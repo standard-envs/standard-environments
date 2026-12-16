@@ -502,46 +502,53 @@ async def _failed_attempts(
             source.scope, ungraded=True, include_run_metrics=False
         )
     else:
-        admitted_pairs = sorted(
-            {
-                (task, version)
-                for pairs in chosen["versions"].values()
-                for task, version in pairs
-                if version is not None
-            }
+        # One digest's owners admit its rows so another digest never wins a rank.
+        admitted = {
+            (digest, task, version)
+            for digest, keys in chosen["digests"].items()
+            for key in keys
+            for task, version in chosen["versions"][key]
+        }
+        if not admitted:
+            return []
+        versioned = sorted(
+            (digest, task, version)
+            for digest, task, version in admitted
+            if version is not None
         )
         versionless = sorted(
-            {
-                task
-                for pairs in chosen["versions"].values()
-                for task, version in pairs
-                if version is None
-            }
+            (digest, task) for digest, task, version in admitted if version is None
         )
-        if not admitted_pairs and not versionless:
-            return []
         raw = numbered_stored_trials(source.scope, ungraded=True)
         clauses: list[sa.ColumnElement[bool]] = []
-        if admitted_pairs:
+        # Review note (PR #4026 r1, admit by run_family version) shown invalid: Dataset
+        # evidence admits on executed `Task.version` (leaderboard_groups.py:320,
+        # leaderboard_model_groups.py:830); `numbered.c.task_version` only ranks reps.
+        if versioned:
             clauses.append(
                 in_arrays(
-                    (raw.c.task_id, Task.version),
-                    uuid_array([task for task, _ in admitted_pairs]),
+                    (raw.c.config_digest, raw.c.task_id, Task.version),
+                    text_array(digest for digest, _, _ in versioned),
+                    uuid_array(task for _, task, _ in versioned),
                     sa.literal(
-                        [version for _, version in admitted_pairs],
+                        [version for _, _, version in versioned],
                         sa.ARRAY(sa.Integer),
                     ),
                 )
             )
         if versionless:
-            clauses.append(raw.c.task_id == sa.any_(uuid_array(versionless)))
-        # Narrow Dataset ungraded rows to admitted (task, version) pairs before
-        # `eligible_round_trials` picks one highest-version representative per ordinal.
+            clauses.append(
+                in_arrays(
+                    (raw.c.config_digest, raw.c.task_id),
+                    text_array(digest for digest, _ in versionless),
+                    uuid_array(task for _, task in versionless),
+                )
+            )
         filtered = (
             sa.select(raw)
             .join(Trial, Trial.trial_id == raw.c.trial_id)
             .outerjoin(Task, Task.task_id == Trial.task_id)
-            .where(raw.c.config_digest.in_(list(chosen["digests"])), sa.or_(*clauses))
+            .where(sa.or_(*clauses))
             .cte("admitted_ungraded_trials")
         )
         failed = eligible_round_trials(

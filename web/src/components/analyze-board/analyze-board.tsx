@@ -431,7 +431,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     {!heldForRun && (read.data.scores_updating || marked) && <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p>}
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
-    {emptyComplete ? <p role="status" className="text-sm text-muted">No complete round yet.</p> : null}
+    {emptyComplete ? <p role="status" className="text-sm text-warn">No complete round yet.</p> : null}
     {attention?.(m, read.data.computed_at)}
 
     <section ref={lineupElement} aria-label="Lineup" style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded border border-border-soft bg-panel p-3">

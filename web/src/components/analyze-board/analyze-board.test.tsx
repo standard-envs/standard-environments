@@ -25,6 +25,17 @@ const [A, B] = stored.configurations;
 /** The selection id the page's URL carries for a stored configuration row. */
 const row = (c: { id: string }) => `row:${c.id}`;
 
+const zero = vi.hoisted(() => ({ parts: undefined as unknown[] | undefined }));
+
+vi.mock("@/lib/zero-reads", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/zero-reads")>();
+  return {
+    ...actual,
+    /** Override replica parts when a test exercises marked-board notice state. */
+    useZeroBoardParts: (id?: string, enabled?: boolean) => (id && zero.parts ? zero.parts : actual.useZeroBoardParts(id, enabled ?? true)),
+  };
+});
+
 vi.mock("next/navigation", () => ({
   /** Return empty query params for DocsProvider in tests. */
   useSearchParams: () => new URLSearchParams(window.location.search),
@@ -41,8 +52,8 @@ vi.mock("./echart", () => ({
       data-values={built.opt?.series?.[0]?.data?.map((d) => (d as { value?: unknown } | null)?.value).join(",")} />,
 }));
 
-beforeEach(() => { localStorage.clear(); HTMLCanvasElement.prototype.getContext = () => null; });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
+beforeEach(() => { zero.parts = undefined; localStorage.clear(); HTMLCanvasElement.prototype.getContext = () => null; });
+afterEach(() => { zero.parts = undefined; cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 /** The status read's fields, which the board read carries too (regrade counts inside the board). */
 const STATUS = { board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null, computed_at: "2026-10-23T14:00:00+00:00",
@@ -942,7 +953,10 @@ it("shows 'No complete round yet.' only for known new empty statistics and never
   const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} />
   </QueryClientProvider>);
-  expect(await screen.findByText("No complete round yet.")).toBeInTheDocument();
+  const emptyNotice = await screen.findByText("No complete round yet.");
+  expect(emptyNotice).toBeInTheDocument();
+  expect(emptyNotice.className).toContain("text-warn");
+  expect(emptyNotice.className).not.toContain("text-muted");
   expect(view.container.querySelector("section#analyze-sectors[data-docs-target='analyze-sectors']")).toBeTruthy();
   cleanup();
 
@@ -964,22 +978,53 @@ it("shows 'No complete round yet.' only for known new empty statistics and never
   expect(screen.queryByText("No complete round yet.")).toBeNull();
   cleanup();
 
-  // Held/updating/stale unknown state must not show the empty-complete notice.
+  // Recalculating (scores_updating alone) hides the empty-complete notice.
   serve({ board: emptyStats, scores_updating: true });
   mount([]);
   await screen.findByText(/Scores are being recalculated/);
   expect(screen.queryByText("No complete round yet.")).toBeNull();
   cleanup();
 
-  serve({ board: emptyStats, scores_updating: true, run_in_progress: true });
+  // In-progress run alone (scores_updating=false) hides the empty-complete notice.
+  serve({ board: emptyStats, scores_updating: false, run_in_progress: true });
   mount([]);
   await screen.findByText(/A run is in progress/);
   expect(screen.queryByText("No complete round yet.")).toBeNull();
   cleanup();
 
+  // Marked replica board alone (scores_updating=false, scores_stale=false) hides it.
+  zero.parts = [
+    { part: '["board"]', digest: "d1", content: emptyStats },
+    { part: '["stale"]', digest: "d2", content: { why: "score" } },
+  ];
+  serve({ board: emptyStats, scores_updating: false, scores_stale: false, replicated: true });
+  mount([]);
+  await screen.findByText(/Scores are being recalculated/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  zero.parts = undefined;
+  cleanup();
+
+  // Out-of-date (scores_stale alone) hides the empty-complete notice.
   serve({ board: emptyStats, scores_stale: true });
   mount([]);
   await screen.findByText(/Some scores are out of date/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // Refresh error (isRefetchError) hides the empty-complete notice while keeping the board.
+  let failNext = false;
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(
+    JSON.stringify(failNext ? { detail: "gateway timeout" } : { ...STATUS, board: emptyStats, judge: null }),
+    { status: failNext ? 500 : 200, headers: { "content-type": "application/json" } },
+  )));
+  const refetchClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={refetchClient}>
+    <AnalyzeBoard source={SOURCE} userId="owner" limit={20} selected={[]} select={vi.fn()} />
+  </QueryClientProvider>);
+  expect(await screen.findByText("No complete round yet.")).toBeInTheDocument();
+  failNext = true;
+  await act(async () => { await refetchClient.refetchQueries(); });
+  await screen.findByText(/Could not refresh/);
   expect(screen.queryByText("No complete round yet.")).toBeNull();
   cleanup();
 

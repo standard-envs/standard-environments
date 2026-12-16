@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: rg -n '\\b(BenchmarkLeaderboardRow|merge_original_configurations|merged_field_label|included_effort_label|effective_reasoning_effort|full_rounds|_SHAPE_DIGEST|compared_set)\\b' hit lines 553, 604 (_SHAPE_DIGEST) and 1787 (effective_reasoning_effort); read lines 550-560, 600-610, 1784-1792; rest of file not read."
   details: "Dependency of schemas.py/leaderboard_groups.py; serialized BenchmarkLeaderboardRow shape and public _SHAPE_DIGEST refresh contract stand unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-867-analyze-full-rounds"
+  at: "2026-12-16T03:55:12.235872Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/analyze-board.md lines 1010-1028 and 2925-2995 against analyze_stats.py:500-595, analyze_statistics.py:328-335, analyze_queries.py:9-38, analyze_sectors.py:19-34,260-275, and analyze-board.tsx:410-436; rest of note not re-read."
+  details: "Updated STA-867 complete-round comparison rule (marking legacy fallback pre-STA-867), joint (config_digest, task_id, Task.version) Dataset failure admission, shared-digest disjoint-window boundary, outcomes vs agent_failure/Sectors boundary, and text-warn empty banner."

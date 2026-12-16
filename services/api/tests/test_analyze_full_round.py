@@ -3,7 +3,9 @@ positional alignment, and I2 backfill markers for Analyze boards (STA-867)."""
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -203,19 +205,50 @@ class _RowsResult:
         return list(self._rows)
 
 
+@dataclass(frozen=True)
+class _UngradedRow:
+    """One stored ungraded trial row in sample order, separating executed and family
+    task versions and carrying `outcome_class` (`failed`, `void`, `unscored`)."""
+
+    digest: str
+    slot_task: UUID
+    family_version: int | None
+    executed_version: int | None
+    outcome_class: str
+    trial_id: UUID
+    pool: str
+    job_id: UUID
+
+
 @dataclass
 class _CompiledCapture:
-    """Mock session that compiles PostgreSQL SQL and returns matching 6-tuple rows."""
+    """Mock session that compiles PostgreSQL SQL and mirrors numbered -> admitted ->
+    represented -> failed/void execution."""
 
-    rows: list[tuple[str, UUID, int | None, UUID, str, UUID]]
+    rows: list[_UngradedRow]
     sqls: list[str]
     params: list[dict[str, Any]]
 
     def __init__(
-        self, rows: list[tuple[str, UUID, int | None, UUID, str, UUID]]
+        self,
+        rows: Sequence[_UngradedRow | tuple[str, UUID, int | None, UUID, str, UUID]],
     ) -> None:
-        """Store candidate ungraded failure rows and empty capture buffers."""
-        self.rows = rows
+        """Store candidate ungraded rows in sample order and empty capture buffers."""
+        self.rows = [
+            row
+            if isinstance(row, _UngradedRow)
+            else _UngradedRow(
+                digest=row[0],
+                slot_task=row[1],
+                family_version=row[2],
+                executed_version=row[2],
+                outcome_class="failed",
+                trial_id=row[3],
+                pool=row[4],
+                job_id=row[5],
+            )
+            for row in rows
+        ]
         self.sqls = []
         self.params = []
 
@@ -228,77 +261,179 @@ class _CompiledCapture:
         self.params.append(params)
         return _RowsResult(self._filter_rows(sql, params))
 
+    def _param_values(
+        self, fragment: str, prefix: str, params: dict[str, Any]
+    ) -> set[Any]:
+        """Collect bound scalar or list values for *prefix* in *fragment*."""
+        out: set[Any] = set()
+        esc = re.escape(prefix)
+        pattern = rf"(?:%\(({esc}[^)]*)\)s|__\[POSTCOMPILE_({esc}[^\]]*)\])"
+        for m in re.finditer(pattern, fragment):
+            name = m.group(1) or m.group(2)
+            val = params.get(name)
+            if isinstance(val, list):
+                out.update(val)
+            elif val is not None:
+                out.add(val)
+        return out
+
     def _filter_rows(
         self, sql: str, params: dict[str, Any]
     ) -> list[tuple[str, UUID, int | None, UUID, str, UUID]]:
-        """Mirror the SQL WHERE and Dataset pre-version_rank highest-version filter."""
-        # Collect digest and pool binds from the outer WHERE.
-        digests = {
-            v
-            for k, v in params.items()
-            if k.startswith("config_digest") and isinstance(v, str)
-        }
-        for k, v in params.items():
-            if k.startswith("config_digest") and isinstance(v, list):
-                digests.update(v)
-        pools: set[str] | None = None
-        if "round_pool IN" in sql:
-            pools = set()
-            for k, v in params.items():
-                if k.startswith("round_pool") and isinstance(v, str):
-                    pools.add(v)
-                elif k.startswith("round_pool") and isinstance(v, list):
-                    pools.update(v)
-        # Extract allowed (task_id, version) pairs if pre-filter CTE is present.
-        admitted_pairs: set[tuple[UUID, int]] | None = None
+        """Mirror numbered -> admitted -> represented -> outer failed/void."""
+        dataset_scope = "community" in sql
+        # 1. Number ordinals over every ungraded row (incl. unscored) before admission.
+        ordinals: dict[tuple[str, str, UUID, int | None], int] = defaultdict(int)
+        numbered: list[tuple[_UngradedRow, int]] = []
+        for row in self.rows:
+            ver_part = row.family_version if dataset_scope else 0
+            key = (row.digest, row.pool, row.slot_task, ver_part)
+            ordinals[key] += 1
+            numbered.append((row, ordinals[key]))
+
+        # 2. Apply Dataset admitted_ungraded_trials pre-filter parsed from compiled SQL.
         if "admitted_ungraded_trials" in sql:
-            uuid_lists = [
-                v
-                for v in params.values()
-                if isinstance(v, list) and v and isinstance(v[0], UUID)
-            ]
-            int_lists = [
-                v
-                for v in params.values()
-                if isinstance(v, list) and v and isinstance(v[0], int)
-            ]
-            if uuid_lists and int_lists:
-                # Pair arrays share identical length for unnest(tasks, versions).
-                for u_list in uuid_lists:
-                    for i_list in int_lists:
-                        if len(u_list) == len(i_list):
-                            admitted_pairs = set(zip(u_list, i_list, strict=True))
-                            break
-                    if admitted_pairs is not None:
-                        break
-        # Allowed task_ids from outer ANY(:tasks) array bind.
-        task_filter: set[UUID] = set()
-        for v in params.values():
-            if isinstance(v, list) and v and isinstance(v[0], UUID):
-                task_filter.update(v)
-        candidates = [
-            row
-            for row in self.rows
-            if (not digests or row[0] in digests)
-            and (not task_filter or row[1] in task_filter)
-            and (pools is None or row[4] in pools)
-            and (admitted_pairs is None or (row[1], row[2]) in admitted_pairs)
-        ]
-        # Mirror Dataset version_rank == 1 per (digest, pool, task, ordinal).
-        if "community" in sql:
-            ordinals: dict[tuple[str, str, UUID, int | None], int] = defaultdict(int)
-            by_slot: dict[tuple[str, str, UUID, int], list[tuple[Any, ...]]] = (
-                defaultdict(list)
+            start = sql.index("admitted_ungraded_trials AS")
+            end = sql.index("represented_stored_trials", start)
+            admitted_sql = sql[start:end]
+            triples_m = re.search(
+                r"\(numbered_stored_trials\.config_digest,\s*"
+                r"numbered_stored_trials\.task_id,\s*"
+                r"(tasks\.version|numbered_stored_trials\.task_version)\)\s+IN\s+"
+                r"\(SELECT\s+unnest\(%\((\w+)\)s[^,]+,\s*"
+                r"unnest\(%\((\w+)\)s[^,]+,\s*"
+                r"unnest\(%\((\w+)\)s",
+                admitted_sql,
             )
-            for row in candidates:
-                key = (row[0], row[4], row[1], row[2])
-                ordinals[key] += 1
-                by_slot[(row[0], row[4], row[1], ordinals[key])].append(row)
+            vless_joint_m = re.search(
+                r"\(numbered_stored_trials\.config_digest,\s*"
+                r"numbered_stored_trials\.task_id\)\s+IN\s+"
+                r"\(SELECT\s+unnest\(%\((\w+)\)s[^,]+,\s*"
+                r"unnest\(%\((\w+)\)s",
+                admitted_sql,
+            )
+            legacy_pairs_m = re.search(
+                r"\(numbered_stored_trials\.task_id,\s*"
+                r"(tasks\.version|numbered_stored_trials\.task_version)\)\s+IN\s+"
+                r"\(SELECT\s+unnest\(%\((\w+)\)s[^,]+,\s*"
+                r"unnest\(%\((\w+)\)s",
+                admitted_sql,
+            )
+            legacy_vless_m = re.search(
+                r"numbered_stored_trials\.task_id\s*=\s*ANY\s*\(%\((\w+)\)s",
+                admitted_sql,
+            )
+            if triples_m or vless_joint_m:
+                admitted_triples: set[tuple[str, UUID, int]] = set()
+                ver_col = "tasks.version"
+                if triples_m:
+                    ver_col = triples_m.group(1)
+                    admitted_triples = set(
+                        zip(
+                            params[triples_m.group(2)],
+                            params[triples_m.group(3)],
+                            params[triples_m.group(4)],
+                            strict=True,
+                        )
+                    )
+                admitted_vless: set[tuple[str, UUID]] = set()
+                if vless_joint_m:
+                    admitted_vless = set(
+                        zip(
+                            params[vless_joint_m.group(1)],
+                            params[vless_joint_m.group(2)],
+                            strict=True,
+                        )
+                    )
+
+                def _keep_joint(r: _UngradedRow) -> bool:
+                    ver = (
+                        r.executed_version
+                        if ver_col == "tasks.version"
+                        else r.family_version
+                    )
+                    return (
+                        ver is not None
+                        and (r.digest, r.slot_task, ver) in admitted_triples
+                    ) or (r.digest, r.slot_task) in admitted_vless
+
+                numbered = [(r, o) for r, o in numbered if _keep_joint(r)]
+            else:
+                legacy_digests = self._param_values(
+                    admitted_sql, "config_digest", params
+                )
+                legacy_pairs: set[tuple[UUID, int]] = set()
+                legacy_ver_col = "tasks.version"
+                if legacy_pairs_m:
+                    legacy_ver_col = legacy_pairs_m.group(1)
+                    legacy_pairs = set(
+                        zip(
+                            params[legacy_pairs_m.group(2)],
+                            params[legacy_pairs_m.group(3)],
+                            strict=True,
+                        )
+                    )
+                legacy_vless: set[UUID] = (
+                    set(params[legacy_vless_m.group(1)]) if legacy_vless_m else set()
+                )
+
+                def _keep_legacy(r: _UngradedRow) -> bool:
+                    ver = (
+                        r.executed_version
+                        if legacy_ver_col == "tasks.version"
+                        else r.family_version
+                    )
+                    return r.digest in legacy_digests and (
+                        (ver is not None and (r.slot_task, ver) in legacy_pairs)
+                        or r.slot_task in legacy_vless
+                    )
+
+                numbered = [(r, o) for r, o in numbered if _keep_legacy(r)]
+
+        # 3. Rank admitted rows by family_version per (digest, pool, task, ordinal).
+        if dataset_scope:
+            by_slot: dict[tuple[str, str, UUID, int], list[_UngradedRow]] = defaultdict(
+                list
+            )
+            for row, ordinal in numbered:
+                by_slot[(row.digest, row.pool, row.slot_task, ordinal)].append(row)
             candidates = [
-                max(group, key=lambda r: r[2] if r[2] is not None else -1)
+                max(
+                    group,
+                    key=lambda r: (
+                        r.family_version if r.family_version is not None else -1
+                    ),
+                )
                 for group in by_slot.values()
             ]
-        return sorted(candidates, key=lambda r: r[3])
+        else:
+            candidates = [row for row, _ in numbered]
+
+        # 4. Apply outer WHERE: failed/void, digests, tasks, and pools.
+        outer_sql = sql[sql.rfind("WHERE") :] if "WHERE" in sql else sql
+        outer_digests = self._param_values(outer_sql, "config_digest", params)
+        outer_task_m = re.search(r"\.task_id\s*=\s*ANY\s*\(%\((\w+)\)s", outer_sql)
+        outer_tasks: set[UUID] = (
+            set(params[outer_task_m.group(1)]) if outer_task_m else set()
+        )
+        outer_pools: set[str] | None = (
+            self._param_values(outer_sql, "round_pool", params)
+            if "round_pool IN" in outer_sql
+            else None
+        )
+        matched = [
+            row
+            for row in candidates
+            if row.outcome_class in ("failed", "void")
+            and (not outer_digests or row.digest in outer_digests)
+            and (not outer_tasks or row.slot_task in outer_tasks)
+            and (outer_pools is None or row.pool in outer_pools)
+        ]
+        matched.sort(key=lambda r: r.trial_id)
+        return [
+            (r.digest, r.slot_task, r.executed_version, r.trial_id, r.pool, r.job_id)
+            for r in matched
+        ]
 
 
 @pytest.mark.asyncio
@@ -745,27 +880,69 @@ async def test_dataset_pair_filter_before_version_rank_and_disjoint_windows() ->
     assert sql.index("admitted_ungraded_trials") < sql.index(
         "represented_stored_trials"
     )
-    assert "(numbered_stored_trials.task_id, tasks.version) IN" in sql
-    assert "config_digest, numbered_stored_trials.task_id" not in sql
-    pair_uuids = [
-        v
-        for v in params.values()
-        if isinstance(v, list) and len(v) == 3 and all(isinstance(x, UUID) for x in v)
-    ]
-    pair_ints = [
-        v
-        for v in params.values()
-        if isinstance(v, list) and len(v) == 3 and all(isinstance(x, int) for x in v)
-    ]
-    assert any(
-        set(zip(u, i, strict=True)) == {(T1, 1), (T2, 1), (T3, 1)}
-        for u in pair_uuids
-        for i in pair_ints
+    expected_tuple = (
+        "(numbered_stored_trials.config_digest, "
+        "numbered_stored_trials.task_id, tasks.version) IN"
     )
+    assert expected_tuple in sql
+    triple_m = re.search(
+        r"\(numbered_stored_trials\.config_digest,\s*"
+        r"numbered_stored_trials\.task_id,\s*tasks\.version\)\s+IN\s+"
+        r"\(SELECT\s+unnest\(%\((\w+)\)s[^,]+,\s*unnest\(%\((\w+)\)s[^,]+,\s*"
+        r"unnest\(%\((\w+)\)s",
+        sql,
+    )
+    assert triple_m is not None
+    assert set(
+        zip(
+            params[triple_m.group(1)],
+            params[triple_m.group(2)],
+            params[triple_m.group(3)],
+            strict=True,
+        )
+    ) == {(STD_DIGEST, T1, 1), (STD_DIGEST, T2, 1), (STD_DIGEST, T3, 1)}
 
-    # Case 2: Disjoint windows sharing STD_DIGEST keep one highest rep (v2).
+    # Case 2: Disjoint windows sharing STD_DIGEST keep one highest rep (v2) when both
+    # complete, while an incomplete v2 sibling leaves v1 intact.
     g1 = _model_group(GROUP_ID_1, name="V1 Only", v_from=1, v_to=1)
     g2 = _model_group(GROUP_ID_2, name="V2 Only", v_from=2, v_to=2)
+    v2_partial = [
+        _sample(T1, 4, digest=STD_DIGEST, pool="community", task_version=2),
+        _sample(T2, 5, digest=STD_DIGEST, pool="community", task_version=2),
+    ]
+    incomplete_rows = _model_rows(
+        [g1, g2],
+        TASK_KEYS,
+        {
+            str(GROUP_ID_1): _scored(v1_samples, rounds=1, covered_tasks=3),
+            str(GROUP_ID_2): _scored(v2_partial, rounds=0, covered_tasks=2),
+        },
+        {
+            str(GROUP_ID_1): [(STD_DIGEST, _cfg_doc())],
+            str(GROUP_ID_2): [(STD_DIGEST, _cfg_doc())],
+        },
+        round_group=DATASET_ID,
+    )
+    chosen_incomplete = _selection(
+        incomplete_rows, {GROUP_ID_1: (1, 1), GROUP_ID_2: (2, 2)}
+    )
+    inc_keys = {m["group_id"]: m["key"] for m in chosen_incomplete["meta"]}
+    creator_src = BoardSource(
+        creator_scope(DATASET_ID, OWNER.user_id), runs=False, counted=sa.true()
+    )
+    session_inc = _CompiledCapture(
+        [
+            _UngradedRow(STD_DIGEST, T1, 1, 1, "failed", f_v1, "community", JOB_R1),
+            _UngradedRow(STD_DIGEST, T1, 2, 2, "failed", f_v2, "community", JOB_R2),
+        ]
+    )
+    failed_inc = await _failed_attempts(
+        cast(Any, session_inc), creator_src, chosen_incomplete
+    )
+    assert [(k, t) for k, t, _ in failed_inc] == [
+        (inc_keys[str(GROUP_ID_1)], str(f_v1))
+    ]
+
     v2_samples = [
         _sample(T1, 4, digest=STD_DIGEST, pool="community", task_version=2),
         _sample(T2, 5, digest=STD_DIGEST, pool="community", task_version=2),
@@ -788,13 +965,10 @@ async def test_dataset_pair_filter_before_version_rank_and_disjoint_windows() ->
         disjoint_rows, {GROUP_ID_1: (1, 1), GROUP_ID_2: (2, 2)}
     )
     key_by_group = {m["group_id"]: m["key"] for m in chosen_disjoint["meta"]}
-    creator_src = BoardSource(
-        creator_scope(DATASET_ID, OWNER.user_id), runs=False, counted=sa.true()
-    )
     session_both = _CompiledCapture(
         [
-            (STD_DIGEST, T1, 1, f_v1, "community", JOB_R1),
-            (STD_DIGEST, T1, 2, f_v2, "community", JOB_R2),
+            _UngradedRow(STD_DIGEST, T1, 1, 1, "failed", f_v1, "community", JOB_R1),
+            _UngradedRow(STD_DIGEST, T1, 2, 2, "failed", f_v2, "community", JOB_R2),
         ]
     )
     failed_both = await _failed_attempts(
@@ -804,6 +978,265 @@ async def test_dataset_pair_filter_before_version_rank_and_disjoint_windows() ->
     assert [(k, t) for k, t, _ in failed_both] == [
         (key_by_group[str(GROUP_ID_2)], str(f_v2))
     ]
+
+
+@pytest.mark.asyncio
+async def test_dataset_joint_admission_cross_digest_failed() -> None:
+    """Completing B(D2, v2) never lets D1/v2 failed displace A(D1, v1) (Q6 1 & 3)."""
+    g_a = _model_group(GROUP_ID_1, name="A v1", v_from=1, v_to=1)
+    g_b = _model_group(GROUP_ID_2, name="B v2", v_from=2, v_to=2)
+    a_samples = [
+        _sample(T1, 1, digest=STD_DIGEST, pool="community", task_version=1),
+        _sample(T2, 2, digest=STD_DIGEST, pool="community", task_version=1),
+        _sample(T3, 3, digest=STD_DIGEST, pool="community", task_version=1),
+    ]
+    b_samples = [
+        _sample(T1, 4, digest=ALT_DIGEST, pool="community", task_version=2),
+        _sample(T2, 5, digest=ALT_DIGEST, pool="community", task_version=2),
+        _sample(T3, 6, digest=ALT_DIGEST, pool="community", task_version=2),
+    ]
+    f_v1 = UUID("30000000-0000-0000-0000-000000000041")
+    f_v2 = UUID("30000000-0000-0000-0000-000000000042")
+    ds_source = BoardSource(community_scope(DATASET_ID), runs=False, counted=sa.true())
+
+    # Control (Q6 case 3): A(D1, 1-1) alone retains f_v1.
+    rows_a = _model_rows(
+        [g_a],
+        TASK_KEYS,
+        {str(GROUP_ID_1): _scored(a_samples, rounds=1, covered_tasks=3)},
+        {str(GROUP_ID_1): [(STD_DIGEST, _cfg_doc())]},
+        round_group=DATASET_ID,
+    )
+    chosen_a = _selection(rows_a, {GROUP_ID_1: (1, 1)})
+    key_a_only = chosen_a["meta"][0]["key"]
+    sess_a = _CompiledCapture(
+        [
+            _UngradedRow(STD_DIGEST, T1, 1, 1, "failed", f_v1, "community", JOB_R1),
+            _UngradedRow(STD_DIGEST, T1, 2, 2, "failed", f_v2, "community", JOB_R2),
+        ]
+    )
+    assert [
+        (k, t)
+        for k, t, _ in await _failed_attempts(cast(Any, sess_a), ds_source, chosen_a)
+    ] == [(key_a_only, str(f_v1))]
+
+    # Q6 case 1: A(D1, 1-1) & B(D2, 2-2) complete; D1/v2 failed must not evict D1/v1.
+    rows_ab = _model_rows(
+        [g_a, g_b],
+        TASK_KEYS,
+        {
+            str(GROUP_ID_1): _scored(a_samples, rounds=1, covered_tasks=3),
+            str(GROUP_ID_2): _scored(b_samples, rounds=1, covered_tasks=3),
+        },
+        {
+            str(GROUP_ID_1): [(STD_DIGEST, _cfg_doc())],
+            str(GROUP_ID_2): [(ALT_DIGEST, _cfg_doc(harness="claude"))],
+        },
+        round_group=DATASET_ID,
+    )
+    chosen_ab = _selection(rows_ab, {GROUP_ID_1: (1, 1), GROUP_ID_2: (2, 2)})
+    key_by_g = {m["group_id"]: m["key"] for m in chosen_ab["meta"]}
+    sess_failed = _CompiledCapture(
+        [
+            _UngradedRow(STD_DIGEST, T1, 1, 1, "failed", f_v1, "community", JOB_R1),
+            _UngradedRow(STD_DIGEST, T1, 2, 2, "failed", f_v2, "community", JOB_R2),
+        ]
+    )
+    assert [
+        (k, t)
+        for k, t, _ in await _failed_attempts(
+            cast(Any, sess_failed), ds_source, chosen_ab
+        )
+    ] == [(key_by_g[str(GROUP_ID_1)], str(f_v1))]
+
+
+@pytest.mark.asyncio
+async def test_dataset_joint_admission_cross_digest_unscored() -> None:
+    """Completing B(D2, v2) never lets unscored D1/v2 displace A(D1, v1), while an
+    admitted unscored v2 still suppresses v1 (Q6 case 2 / findings 2 & 7)."""
+    g_a = _model_group(GROUP_ID_1, name="A v1", v_from=1, v_to=1)
+    g_b = _model_group(GROUP_ID_2, name="B v2", v_from=2, v_to=2)
+    a_samples = [
+        _sample(T1, 1, digest=STD_DIGEST, pool="community", task_version=1),
+        _sample(T2, 2, digest=STD_DIGEST, pool="community", task_version=1),
+        _sample(T3, 3, digest=STD_DIGEST, pool="community", task_version=1),
+    ]
+    b_samples = [
+        _sample(T1, 4, digest=ALT_DIGEST, pool="community", task_version=2),
+        _sample(T2, 5, digest=ALT_DIGEST, pool="community", task_version=2),
+        _sample(T3, 6, digest=ALT_DIGEST, pool="community", task_version=2),
+    ]
+    f_v1 = UUID("30000000-0000-0000-0000-000000000041")
+    u_v2 = UUID("30000000-0000-0000-0000-000000000043")
+    ds_source = BoardSource(community_scope(DATASET_ID), runs=False, counted=sa.true())
+
+    rows_ab = _model_rows(
+        [g_a, g_b],
+        TASK_KEYS,
+        {
+            str(GROUP_ID_1): _scored(a_samples, rounds=1, covered_tasks=3),
+            str(GROUP_ID_2): _scored(b_samples, rounds=1, covered_tasks=3),
+        },
+        {
+            str(GROUP_ID_1): [(STD_DIGEST, _cfg_doc())],
+            str(GROUP_ID_2): [(ALT_DIGEST, _cfg_doc(harness="claude"))],
+        },
+        round_group=DATASET_ID,
+    )
+    chosen_ab = _selection(rows_ab, {GROUP_ID_1: (1, 1), GROUP_ID_2: (2, 2)})
+    key_by_g = {m["group_id"]: m["key"] for m in chosen_ab["meta"]}
+    sess_unscored = _CompiledCapture(
+        [
+            _UngradedRow(STD_DIGEST, T1, 1, 1, "failed", f_v1, "community", JOB_R1),
+            _UngradedRow(STD_DIGEST, T1, 2, 2, "unscored", u_v2, "community", JOB_R2),
+        ]
+    )
+    assert [
+        (k, t)
+        for k, t, _ in await _failed_attempts(
+            cast(Any, sess_unscored), ds_source, chosen_ab
+        )
+    ] == [(key_by_g[str(GROUP_ID_1)], str(f_v1))]
+
+    # Sanity check for _CompiledCapture: when D1 admits v2, unscored v2 suppresses v1.
+    key_a = key_by_g[str(GROUP_ID_1)]
+    chosen_d1_admits_v2 = {
+        "digests": {STD_DIGEST: [key_a]},
+        "runs": {DATASET_ID},
+        "tasks": {T1, T2, T3},
+        "row_runs": {key_a: set()},
+        "versions": {key_a: {(T1, 1), (T1, 2), (T2, 1), (T3, 1)}},
+    }
+    sess_admitted_unscored = _CompiledCapture(
+        [
+            _UngradedRow(STD_DIGEST, T1, 1, 1, "failed", f_v1, "community", JOB_R1),
+            _UngradedRow(STD_DIGEST, T1, 2, 2, "unscored", u_v2, "community", JOB_R2),
+        ]
+    )
+    assert (
+        await _failed_attempts(
+            cast(Any, sess_admitted_unscored), ds_source, chosen_d1_admits_v2
+        )
+        == []
+    )
+
+
+@pytest.mark.asyncio
+async def test_dataset_returned_fork_executed_admission_family_rank() -> None:
+    """Returned fork (executed=1, family=3) vs parent (executed=2, family=2) pins
+    executed-version admission and family-version ranking (Q6 case 5 / finding 8)."""
+    f_fork = UUID("30000000-0000-0000-0000-000000000051")
+    f_parent = UUID("30000000-0000-0000-0000-000000000052")
+    ds_source = BoardSource(community_scope(DATASET_ID), runs=False, counted=sa.true())
+    rows = [
+        _UngradedRow(STD_DIGEST, T1, 3, 1, "failed", f_fork, "community", JOB_R1),
+        _UngradedRow(STD_DIGEST, T1, 2, 2, "failed", f_parent, "community", JOB_R2),
+    ]
+
+    # Window 1-2 admits both executed versions; fork wins ordinal 1 on family 3 > 2.
+    chosen_1_2 = {
+        "digests": {STD_DIGEST: ["g-fork"]},
+        "runs": {DATASET_ID},
+        "tasks": {T1},
+        "row_runs": {"g-fork": set()},
+        "versions": {"g-fork": {(T1, 1), (T1, 2)}},
+    }
+    sess_1_2 = _CompiledCapture(rows)
+    assert [
+        (k, t)
+        for k, t, _ in await _failed_attempts(
+            cast(Any, sess_1_2), ds_source, chosen_1_2
+        )
+    ] == [("g-fork", str(f_fork))]
+
+    # Window 2-3 admits executed 2 & 3 (excluding fork's executed=1), so parent counts.
+    chosen_2_3 = {
+        "digests": {STD_DIGEST: ["g-parent"]},
+        "runs": {DATASET_ID},
+        "tasks": {T1},
+        "row_runs": {"g-parent": set()},
+        "versions": {"g-parent": {(T1, 2), (T1, 3)}},
+    }
+    sess_2_3 = _CompiledCapture(rows)
+    assert [
+        (k, t)
+        for k, t, _ in await _failed_attempts(
+            cast(Any, sess_2_3), ds_source, chosen_2_3
+        )
+    ] == [("g-parent", str(f_parent))]
+
+
+@pytest.mark.asyncio
+async def test_dataset_standard_parity_and_versionless_joint_arm() -> None:
+    """Two Standard Dataset rows keep parity across digests (Q6 case 6) and a
+    versionless `(task, None)` entry matches `(config_digest, task_id)` jointly."""
+    d1_samples = [
+        _sample(T1, 1, digest=STD_DIGEST, pool="community", task_version=1),
+        _sample(T2, 2, digest=STD_DIGEST, pool="community", task_version=1),
+        _sample(T3, 3, digest=STD_DIGEST, pool="community", task_version=1),
+    ]
+    d2_samples = [
+        _sample(T1, 4, digest=ALT_DIGEST, pool="community", task_version=2),
+        _sample(T2, 5, digest=ALT_DIGEST, pool="community", task_version=2),
+        _sample(T3, 6, digest=ALT_DIGEST, pool="community", task_version=2),
+    ]
+    row1 = leaderboard_row(
+        STD_DIGEST,
+        _scored(d1_samples, rounds=1, covered_tasks=3),
+        TASK_KEYS,
+        round_group=DATASET_ID,
+    )
+    row2 = leaderboard_row(
+        ALT_DIGEST,
+        _scored(d2_samples, rounds=1, covered_tasks=3),
+        TASK_KEYS,
+        round_group=DATASET_ID,
+    )
+    chosen_std = _selection([row1, row2], None)
+    f_d1_v1 = UUID("30000000-0000-0000-0000-000000000061")
+    f_d1_v2 = UUID("30000000-0000-0000-0000-000000000062")
+    f_d2_v2 = UUID("30000000-0000-0000-0000-000000000063")
+    ds_source = BoardSource(community_scope(DATASET_ID), runs=False, counted=sa.true())
+    sess_std = _CompiledCapture(
+        [
+            _UngradedRow(STD_DIGEST, T1, 1, 1, "failed", f_d1_v1, "community", JOB_R1),
+            _UngradedRow(STD_DIGEST, T1, 2, 2, "failed", f_d1_v2, "community", JOB_R2),
+            _UngradedRow(ALT_DIGEST, T1, 2, 2, "failed", f_d2_v2, "community", JOB_R2),
+        ]
+    )
+    k_d1 = chosen_std["digests"][STD_DIGEST][0]
+    k_d2 = chosen_std["digests"][ALT_DIGEST][0]
+    assert sorted(
+        (k, t)
+        for k, t, _ in await _failed_attempts(
+            cast(Any, sess_std), ds_source, chosen_std
+        )
+    ) == sorted([(k_d1, str(f_d1_v2)), (k_d2, str(f_d2_v2))])
+
+    # Versionless joint arm: D1 admits (T1, 1); D2 admits (T1, None); D1/v2 stays out.
+    chosen_vless = {
+        "digests": {STD_DIGEST: ["k-d1"], ALT_DIGEST: ["k-d2"]},
+        "runs": {DATASET_ID},
+        "tasks": {T1},
+        "row_runs": {"k-d1": set(), "k-d2": set()},
+        "versions": {"k-d1": {(T1, 1)}, "k-d2": {(T1, None)}},
+    }
+    sess_vless = _CompiledCapture(
+        [
+            _UngradedRow(STD_DIGEST, T1, 1, 1, "failed", f_d1_v1, "community", JOB_R1),
+            _UngradedRow(STD_DIGEST, T1, 2, 2, "failed", f_d1_v2, "community", JOB_R2),
+            _UngradedRow(ALT_DIGEST, T1, 2, 2, "failed", f_d2_v2, "community", JOB_R2),
+        ]
+    )
+    got_vless = await _failed_attempts(cast(Any, sess_vless), ds_source, chosen_vless)
+    assert sorted((k, t) for k, t, _ in got_vless) == [
+        ("k-d1", str(f_d1_v1)),
+        ("k-d2", str(f_d2_v2)),
+    ]
+    assert (
+        "(numbered_stored_trials.config_digest, numbered_stored_trials.task_id) IN"
+        in sess_vless.sqls[0]
+    )
 
 
 def test_analyze_meta_labels_isolated_without_parsing_mixed() -> None:
