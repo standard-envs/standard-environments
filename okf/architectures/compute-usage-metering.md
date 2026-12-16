@@ -188,9 +188,10 @@ the same SKU name, the same nonempty SKU id and unit, positive usage and cost, n
 restatement, and, for a regional kind, the same region (any region backs a global kind's
 `global` row). `_transfer_rates` applies it in `WHERE` before `DISTINCT ON`, so an unbacked
 newer row cannot hide a backed older one, and `_refresh_prices` compares a learned price only
-with a backed row; `catalog` rows need no bill line. Rows stored before the rule stay in
-`compute_prices`: an unbacked one is no longer read, and a kind left with no read row stays
-unpriced.
+with a backed row; `catalog` rows need no bill line. `bill_export` rows stored before the
+rule stay in `compute_prices`: an unbacked one is no longer read, and a kind left with no read
+row stays unpriced. Stored `catalog` rows are read as before, without a service check (STA-994
+found the Americas name's stored Catalog rows all under Compute Engine's `F274`).
 
 An estimate (`pricing.py`) prices each billable part of an attempt's shape (cores,
 RAM, boot disk, GPUs, Cloud Run CPU and memory) at the newest `compute_prices` row in

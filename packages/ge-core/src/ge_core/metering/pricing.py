@@ -449,7 +449,7 @@ def is_transfer_bill_line(
         return False
     if service == DEFAULT_SERVICE:
         return bool(resource_name and _CONTROL_PLANE_VM_RE.search(resource_name))
-    return service in {"Cloud Storage", "Artifact Registry", "Networking"}
+    return service in {_STORAGE, _REGISTRY, _NETWORKING}
 
 
 def same_price(learned: Decimal, held: Decimal) -> bool:
