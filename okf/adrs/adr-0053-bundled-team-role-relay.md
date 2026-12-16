@@ -26,10 +26,11 @@ sandbox gets main, which the hub seeds from Harbor's `environment/` upload.
 
 The checker verdict counts only from the top level of a complete JSON object.
 A missing file, invalid or unfinished JSON or a missing key is recorded as
-missing and does not pass, so a fix round runs when one is left. NaN and
-Infinity count as invalid JSON. Before each checker run the runner removes the
-verdict file from the checker's checkout, so only a verdict that run writes
-counts.
+missing and does not pass, so a fix round runs when one is left. NaN,
+Infinity and a number past double range, such as `1e999`, count as invalid
+JSON. Before each checker run the runner removes the verdict file from the
+checker's checkout, so only a verdict that run writes counts. That removal
+fails the step under the same symlink and mount check as the clears below.
 
 Before a role starts, the runner clears its workdir and declared hide paths in
 that sandbox. It first checks the whole set. A path that is a symlink or is
@@ -43,9 +44,16 @@ declared folders. The harness's team repository already refuses
 non-fast-forward pushes and deletions, and GE's hook runs the harness hook
 first. The hook checks both the resulting tree and the new commits. A role's
 identity may push only from its launch until the runner collects its folders.
-Anything it, or a process it left behind, pushes lands before the next role
-starts, so the next checker reviews it, and after the final checker's folders
-are collected no identity can push.
+When a role's CLI ends or is stopped, the runner first kills every process in
+its sandbox whose parent chain reaches the sandbox's PID 1. It spares PID 1, its
+own processes and any command in a live exec, whose chain ends outside the
+sandbox. The role's launch command has returned by then, and the cleanup holds
+the harness's checkpoint lock, so no checkpoint job is running there. No role process
+outlives its phase, so only the running role can change main, and after the
+final checker's folders are collected no identity can push. A role's pushed
+tree is data: the runner reads
+it through Git, and clears a path from it in a sandbox only after the symlink
+and mount check above.
 Harbor exports that tree and runs the task's grader using its selected verifier
 mode. A separate verifier runs in a separate container on the team's Batch VM.
 

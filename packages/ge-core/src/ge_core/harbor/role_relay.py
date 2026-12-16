@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+import posixpath
 import re
 import shlex
 import time
@@ -16,6 +18,7 @@ from multi_agent_harness.harbor.agent import (
     HANDOFF,
     LOGS,
     SECRETS,
+    _admin,
     clone_script,
 )
 from multi_agent_harness.harbor.hubruntime import TEAM_GIT, VENV_BIN
@@ -40,6 +43,21 @@ _PROTECTED = (SECRETS, HANDOFF, LOGS, CLAUDE_MANAGED_DIR)
 # escapes. A mount with one below plain path components still clashes; only a cleared
 # path that itself has one (a workdir, as hide paths cannot) is compared escaped.
 _MOUNTS = "/proc/self/mountinfo"
+# Each process whose parent chain reaches PID 1 and is not this reap's: a live exec's
+# chain ends at PPid 0, so PID 1, harness commands and the reap itself survive.
+_ORPHANS = r"""{ p = $1 + 0; sub(/.*\) /, ""); up[p] = $2 + 0; if (p > top) top = p }
+END { for (q = me; q > 1 && (q in up); q = up[q]) mine[q] = 1
+  for (p = 2; p <= top; p++) {
+    if (!(p in up) || (p in mine)) continue
+    for (q = p; q > 1 && q != me && (q in up); q = up[q]) ;
+    if (q == 1) print p } }"""
+_REAP = (
+    "last=; while :; do t=$(for s in /proc/[0-9]*/stat; do "
+    'read -r l 2>/dev/null < "$s" && echo "$l"; done | '
+    f"awk -v me=$$ {shlex.quote(_ORPHANS)}); "
+    '[ -n "$t" ] && [ "$t" != "$last" ] || break; '
+    "kill -KILL $t 2>/dev/null; last=$t; done"
+)
 
 
 class Role(BaseModel):
@@ -149,9 +167,12 @@ def _load_plan(root: Path, seats: list[str]) -> tuple[Plan, dict[str, str]]:
     return plan, prompts
 
 
-def _not_json(constant: str) -> float:
-    """Refuse NaN and Infinity, which Python reads but JSON does not define."""
-    raise ValueError(f"not JSON: {constant}")
+def _finite(number: str) -> float:
+    """Read a JSON number, refusing NaN, Infinity and any number past double range."""
+    value = float(number)
+    if not math.isfinite(value):
+        raise ValueError(f"not a finite JSON number: {number}")
+    return value
 
 
 def _fence() -> str:
@@ -188,7 +209,8 @@ def _refresh_script(
     if folders:
         cmd += f"; mkdir -p -- {shlex.join(folders)}"
     if verdict:
-        cmd += f"; rm -f -- {shlex.quote(verdict)}"
+        path = shlex.quote(posixpath.join(workdir, verdict))
+        cmd += f"; fence {path}; rm -f -- {shlex.quote(verdict)}"
     if hide:
         cmd += (
             f"; fence {shlex.join(hide)}; for path in {shlex.join(hide)}; do "
@@ -297,6 +319,10 @@ class RoleRelay(Orchestration):
             if time.monotonic() - start < role.time_limit_sec:
                 return
             await team.stop(seat)
+        # PR #3941 review: end what the role left running before collecting its folders;
+        # the harness runs its checkpoint jobs in seats only under this lock.
+        async with team._ckpt_lock:
+            await self._seat(team, role, _REAP, _admin(team._env))
         if role.writes:
             await self._seat(
                 team,
@@ -382,9 +408,6 @@ class RoleRelay(Orchestration):
 
     async def _authorize(self, team: TeamAgent, role: Role | None) -> None:
         """Let only the active role push its folders; None lets no identity push."""
-        # Review note: a fix round re-authorizes the fixer, but whatever it or a process
-        # it left behind pushes lands before the next checker clones main, so that
-        # checker reviews it; only the checker can push while the checker runs.
         prefixes: dict[str, list[str]] = {}
         if role is not None:
             prefixes[team.facing(self.seats[role.name])] = [
@@ -419,7 +442,7 @@ class RoleRelay(Orchestration):
         ref = shlex.quote(f"main:{want.file}")
         raw = await self._hub(team, f"{_HUB_GIT} show {ref} 2>/dev/null || true")
         try:
-            verdict = json.loads(raw, parse_constant=_not_json)
+            verdict = json.loads(raw, parse_constant=_finite, parse_float=_finite)
         except ValueError:
             return None
         value = verdict.get(want.key) if isinstance(verdict, dict) else None
@@ -438,10 +461,12 @@ class RoleRelay(Orchestration):
             raise RuntimeError(f"role-relay hub command failed ({result.return_code})")
         return result.stdout or ""
 
-    async def _seat(self, team: TeamAgent, role: Role, command: str) -> None:
+    async def _seat(
+        self, team: TeamAgent, role: Role, command: str, user: str | None = None
+    ) -> None:
         """Execute a workspace operation inside the selected role's sandbox."""
         result = await team._env.service_exec(
-            command, service=self.seats[role.name], timeout_sec=300
+            command, service=self.seats[role.name], timeout_sec=300, user=user
         )
         if result.return_code:
             raise RuntimeError(

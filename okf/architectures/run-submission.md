@@ -5547,14 +5547,19 @@ number of ordered roles in the task's `team/team.json`. GE maps the admitted
 name to the strategy installed with the runner. Launch options accept strategy
 names and refuse filesystem paths. Roles receive their own prompt and use the
 board for handoffs. A push to the trial hub may update main only within a
-role's declared folders, from its launch until the runner collects them, so
-anything pushed lands before the next role starts. The task's verifier mode and artifact
+role's declared folders, from its launch until the runner collects them. Before
+that collect, the runner kills every process in the role's sandbox whose parent
+chain reaches the sandbox's PID 1, sparing PID 1, its own processes and any
+command in a live exec (whose chain ends outside the sandbox) and holding the
+harness's checkpoint lock meanwhile, so nothing the role started outlives its
+phase. The task's verifier mode and artifact
 declarations determine how Harbor runs the grader.
 
 On every lane that runs a team trial (local and `gcpbatch`), the checker
 verdict counts only from the top level of a complete JSON object that the
-current checker run wrote (the runner removes the file before each checker run;
-NaN and Infinity count as invalid); anything else
+current checker run wrote (the runner removes the file before each checker run,
+under the same symlink and mount refusals as the clears below; NaN, Infinity and
+numbers past double range count as invalid); anything else
 shows as `missing` in `metadata.role_relay.phases` and does not pass. Before
 each role, the runner refuses to clear a workdir or hide path that is a symlink,
 is reached through one, or overlaps a non-root sandbox mount or harness seat folder, and the trial

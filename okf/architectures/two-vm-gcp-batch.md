@@ -1343,7 +1343,9 @@ Team evaluations (`team-agent`) run on a single GCP Batch VM (`graded_in_place=T
    data assigns roles, prompt files, time limits and writable folders. The
    hub permits pushes to main only within a role's folders, from its launch until
    its folders are collected, and checks
-   the incoming commits as well as the final tree. Harbor exports main and
+   the incoming commits as well as the final tree. Before that collect, the
+   runner kills every process the role left in its `ge-docker` sandbox,
+   sparing PID 1 and live execs. Harbor exports main and
    starts a separate `ge-docker` verifier container when the task declares
    separate mode. That container receives the declared artifacts and runs on
    the same Batch VM. Shared verification still runs on the hub.

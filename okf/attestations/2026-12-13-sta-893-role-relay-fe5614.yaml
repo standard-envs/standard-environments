@@ -147,3 +147,60 @@
   status: pass
   method: "Read two-vm-gcp-batch.md lines 1340-1351 (item 4, Sequential roles) after its round-3 edit, against RoleRelay._authorize and tick. Other sections were not re-read; GCP execution was not exercised."
   details: "Push window restated: from a role's launch until its folders are collected."
+- note: "okf/adrs/adr-0053-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:42.501044Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0053 in full (lines 1-64) after its round-5 edits. Checked the verdict paragraph against _finite (parse_constant and parse_float) and the fence before the verdict rm in _refresh_script, and the push paragraph against tick's reap under team._ckpt_lock before the collect, _ORPHANS and _REAP, and the pinned harness (sandbox.py detached jobs at :250-254 and :604, agent.py _ckpt_lock at :459 and :1554, tick at :1201)."
+  details: "Round 5: the runner kills a role's leftover processes before each collect (replacing round 3's no-reaping wording), fences the verdict removal, and treats numbers past double range as invalid JSON."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:43.731275Z"
+  kind: reread
+  status: pass
+  method: "Read run-submission.md lines 5534-5557 (Sequential team roles) after its round-5 edits, against RoleRelay.tick's reap, _REAP, _finite and _refresh_script. Other sections were not re-read."
+  details: "Sequential team roles: leftover cleanup before the collect, fenced verdict removal, numbers past double range invalid."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:44.974993Z"
+  kind: reread
+  status: pass
+  method: "Read two-vm-gcp-batch.md lines 1340-1351 (item 4, Sequential roles) after its round-5 edit, against RoleRelay.tick's reap and _REAP. Other sections were not re-read; GCP execution was not exercised."
+  details: "Item 4: the runner kills a role's leftover processes before the collect, sparing PID 1 and live execs."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:46.205685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Sequential team roles section changed. Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's and worker-loop's hits are about control-plane worker child reaping, unrelated to the role-relay seat cleanup. The notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:46.205685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Sequential team roles section changed. Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's and worker-loop's hits are about control-plane worker child reaping, unrelated to the role-relay seat cleanup. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:46.205685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Sequential team roles section changed. Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's and worker-loop's hits are about control-plane worker child reaping, unrelated to the role-relay seat cleanup. The notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:46.205685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Sequential team roles section changed. Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's and worker-loop's hits are about control-plane worker child reaping, unrelated to the role-relay seat cleanup. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:46.205685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Sequential team roles section changed. Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's and worker-loop's hits are about control-plane worker child reaping, unrelated to the role-relay seat cleanup. The notes were not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:47.444320Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-format.json's role-relay blocks changed wording (verdict and push rules) without changing the guide format. Searched docs-authoring.md for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: no hits. The note was not re-read."

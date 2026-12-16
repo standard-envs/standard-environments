@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -100,6 +102,7 @@ def role_relay(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
             "HANDOFF": "/run/handoff",
             "LOGS": "/logs/agent",
             "SECRETS": "/run/secrets",
+            "_admin": Mock(return_value="root"),
             "clone_script": Mock(return_value="clone"),
         },
         "hubruntime": {"TEAM_GIT": "/srv/git/team.git", "VENV_BIN": "/opt/harness/bin"},
@@ -164,11 +167,22 @@ async def test_relay_isolates_prompts_and_retries(
     }.items():
         (folder / file).write_text(prompt)
     ok = SimpleNamespace(return_code=0, stdout="")
+    events: list[tuple[str, str]] = []
+
+    def seat_exec(command: str, *, service: str, **kwargs: object) -> object:
+        """Record which kind of seat command ran where."""
+        kind = "collect" if "commit-tree" in command else "refresh"
+        if command == role_relay._REAP:
+            locked = " locked" if team._ckpt_lock.locked() else ""
+            kind = f"reap as {kwargs.get('user')}{locked}"
+        events.append((kind, service))
+        return ok
+
     env = SimpleNamespace(
         environment_dir=tmp_path / "environment",
         team_git_url="http://hub/git/team.git",
         hub=SimpleNamespace(upload_bytes=AsyncMock()),
-        service_exec=AsyncMock(return_value=ok),
+        service_exec=AsyncMock(side_effect=seat_exec),
         exec=AsyncMock(
             side_effect=[
                 ok,
@@ -186,7 +200,8 @@ async def test_relay_isolates_prompts_and_retries(
         launch=Mock(),
         running=set(),
         runs={},
-        stop=AsyncMock(),
+        stop=AsyncMock(side_effect=lambda seat: events.append(("stop", seat))),
+        _ckpt_lock=asyncio.Lock(),
     )
     relay = role_relay.RoleRelay()
     await relay.start(team)
@@ -212,6 +227,16 @@ async def test_relay_isolates_prompts_and_retries(
         ("three", "Check the full spec"),
     ]
     assert relay.end_reason(team) == "verdict_pass"
+    reaped = [("reap as root locked", "one")]
+    if planner_times_out:
+        reaped.insert(0, ("stop", "one"))
+    rounds = [("refresh", "two"), ("reap as root locked", "two"), ("collect", "two")]
+    rounds += [
+        ("refresh", "three"),
+        ("reap as root locked", "three"),
+        ("collect", "three"),
+    ]
+    assert events == [("refresh", "one"), *reaped, *rounds, *rounds]
     refreshes = {
         call.kwargs["service"]: call.args[0]
         for call in env.service_exec.call_args_list
@@ -274,6 +299,8 @@ def test_relay_rejects_a_plan_link_outside_team(
         ('{"passed":truex', None),
         ('{"passed":true,"score":NaN}', None),
         ('{"passed":Infinity}', None),
+        ('{"passed":1e999}', None),
+        ('{"passed":true,"score":-1e999}', None),
         ('{"other":true}', None),
     ],
 )
@@ -479,6 +506,95 @@ def test_checker_counts_only_its_own_verdict(
         ["git", "--git-dir", str(bare), "show", f"main:{verdict}"], capture_output=True
     )
     assert (shown.returncode == 0) is writes
+
+
+def test_refresh_refuses_a_symlinked_verdict_parent(
+    role_relay: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A verdict reached through a symlink in main is refused; its target is kept."""
+    root = tmp_path.resolve()
+    bare, seed, team = root / "team.git", root / "seed", root / "team"
+    (root / "elsewhere").mkdir()
+    (root / "elsewhere" / "result.json").write_text("kept\n")
+    _git(root, "init", "--bare", "--initial-branch=main", str(bare))
+    _git(root, "init", "--initial-branch=main", str(seed))
+    (seed / "submission").mkdir()
+    (seed / "submission" / "out").symlink_to(root / "elsewhere")
+    _git(seed, "add", "-A")
+    _git(seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "seed")
+    _git(seed, "push", str(bare), "main")
+    clone = (
+        f"cd {team} && git init -q && git fetch -q {bare} main"
+        " && git checkout -q -f -B main FETCH_HEAD"
+    )
+    verdict = "submission/out/result.json"
+    result = _refresh(role_relay, monkeypatch, root, [], [], clone, verdict)
+    assert result.returncode != 0
+    assert "through a symlink" in result.stderr
+    assert (root / "elsewhere" / "result.json").read_text() == "kept\n"
+
+
+@pytest.mark.skipif(
+    not (shutil.which("unshare") and shutil.which("nsenter")),
+    reason="needs Linux pid namespaces",
+)
+@pytest.mark.parametrize("detached", [False, True])
+def test_reap_ends_leftovers_and_spares_live_commands(
+    role_relay: ModuleType, tmp_path: Path, detached: bool
+) -> None:
+    """Orphans under PID 1 die; PID 1, a live exec and the reap's own job survive."""
+    # Only ever inside the namespace: a host /proc holds far more processes.
+    reap = "set -- /proc/[0-9]*; [ $# -lt 20 ] || exit 99; "
+    reap += f'{role_relay._REAP}; echo "reaped $?"'
+    go = tmp_path / "go"
+    os.mkfifo(go)
+    box_script = "setsid sh -c 'sleep 30 & echo ready; exec sleep 30' & "
+    if detached:
+        # Like the harness's detached job: sh -c run, a subshell, then the command.
+        job = f'read x < {go}; (sh -c {shlex.quote(reap)}); echo "job $?"'
+        box_script += f"setsid sh -c {shlex.quote(job)} & "
+    box = subprocess.Popen(
+        ["unshare", "-Urpf", "--kill-child", "--mount-proc", "sh", "-c"]
+        + [box_script + "exec sleep 30 >/dev/null"],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    live = None
+    try:
+        assert box.stdout and box.stdout.readline() == "ready\n"
+        children = Path(f"/proc/{box.pid}/task/{box.pid}/children")
+        inner = children.read_text().split()[0]
+        enter = ["nsenter", "-t", inner, "-U", "-p", "-m", "--preserve-credentials"]
+        live = subprocess.Popen(
+            [*enter, "sh", "-c", "echo ready; exec sleep 30"],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        assert live.stdout and live.stdout.readline() == "ready\n"
+        if detached:
+            go.write_text("go\n")
+            assert [box.stdout.readline(), box.stdout.readline()] == [
+                "reaped 0\n",
+                "job 0\n",
+            ]
+        else:
+            ran = subprocess.run(
+                [*enter, "sh", "-c", reap], capture_output=True, text=True, check=True
+            )
+            assert ran.stdout == "reaped 0\n", ran.stderr
+        listing = 'for s in /proc/[0-9]*/stat; do read -r l < "$s" && echo "$l"; done'
+        table = subprocess.run(
+            [*enter, "sh", "-c", listing], capture_output=True, text=True, check=True
+        ).stdout
+        rows = [line.split(") ", 1)[1].split()[:2] for line in table.splitlines()]
+        assert sorted(ppid for state, ppid in rows if state != "Z") == ["0", "0", "0"]
+        assert live.poll() is None
+    finally:
+        box.kill()
+        box.wait()
+        if live:
+            live.kill()
+            live.wait()
 
 
 def test_refresh_clears_workspace_and_hidden_data(
