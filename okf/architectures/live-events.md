@@ -252,7 +252,8 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   Docker daemon on a Local Docker readiness read and at task launch. Choose Recheck readiness
   after a Docker daemon change. If an explicitly chosen grading lane becomes unavailable,
   both grading actions wait for a ready or preparable lane selection.
-- The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections)
+- The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections; and
+  `useDatasetLeaderboardSnapshot` for `BenchmarkAnalyze` SE Analyze, while `analyze-candidates` keeps its run-group wake)
   reads signed-in Zero first (`datasets.rounds` and `canonicalBenchmarks.membersByOrdinals`) and,
   during REST fallback (signed-out, derived corpus, disconnect, withdrawal, or missing members),
   re-reads on `leaderboard:<dataset id>` and, while either unmasked REST section says scores are updating,

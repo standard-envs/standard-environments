@@ -10,7 +10,7 @@ import { buildExport } from "@/data/analysis-export";
 import { fetchRunGroup, fetchRunGroups } from "@/data/run-groups-client";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard } from "@/data/analyze-board";
-import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
+import { fetchAllDatasetLeaderboard, fetchDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchTrialSetObservability, loadRunTraces } from "@/data/run-observability";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
@@ -1400,4 +1400,249 @@ it("reads the launch options under the key its Analyze controls share", async ()
   mount("custom", client, identityStore.PRESETS.admin);
   await screen.findByRole("button", { name: "+ Add run group" });
   expect(fetchAnalysisLaunchOptions).not.toHaveBeenCalled();
+});
+
+/** Build one wire-shaped Zero completed round row for dataset Analyze tests. */
+function zeroAnalyzeRound(roundId: string | null, modelName: string, completedAt = "2026-10-15T12:00:00Z", roundNumber = 3) {
+  return {
+    rowId: `row-${modelName}-${roundNumber}`,
+    roundId,
+    completedRound: { latestAnalysisId: null },
+    publicRow: {
+      configuration: {
+        digest: `sha256:${"a".repeat(64)}`,
+        model_provider: "openai",
+        model_name: modelName,
+        model_quantization: null,
+        model_parameters: null,
+        model_load_settings: null,
+        harness: "codex",
+        harness_version: "0.100.0",
+        reasoning_effort: "high",
+        effective_reasoning_effort: "high",
+        agent_options: {},
+        judges: [{ backend: "openai", model: "gpt-5", effort: "high", model_quantization: null, trial_count: 6 }],
+      },
+      contributor_shares: [{ user_id: "55555555-5555-4555-8555-555555555555", attributed: true, task_count: 6 }],
+      round_number: roundNumber,
+      score: 0.85,
+      completed_at: completedAt,
+      task_count: 6,
+      retained_metrics: null,
+      cost_usd: 0.4,
+      cost_covered_tasks: 6,
+      runtime_seconds: 12,
+      runtime_covered_tasks: 6,
+      attempt_count: 6,
+      imported_task_count: 0,
+      older_version_task_count: 0,
+    },
+  };
+}
+
+/** Build one published Zero `datasets.rounds` header for dataset Analyze tests. */
+function zeroAnalyzeHeader(rows: ReturnType<typeof zeroAnalyzeRound>[], datasetId = FIRST) {
+  return {
+    datasetId,
+    published: true,
+    publicRows: true,
+    storedAt: 1_790_000_000_000,
+    taskCount: 6,
+    completeRoundCount: rows.length,
+    scoresUpdating: false,
+    scoresStale: false,
+    completedRows: rows,
+    incompleteRows: [],
+  };
+}
+
+it("drops a withdrawn replicated round across a pending run-group refetch while keeping eligible groups", async () => {
+  const roundId = "66666666-6666-4666-8666-666666666666";
+  const roundLabel = "zero-round-model · codex@0.100.0 · high · Round 3";
+  synced.publishDatasetRounds(FIRST, zeroAnalyzeHeader([zeroAnalyzeRound(roundId, "zero-round-model")]) as never);
+  const originalGroups = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const originalLeaderboard = vi.mocked(fetchAllDatasetLeaderboard).getMockImplementation()!;
+  const pendingGroups = Promise.withResolvers<Awaited<ReturnType<typeof fetchRunGroups>>>();
+  let groupCalls = 0;
+  vi.mocked(fetchRunGroups).mockImplementation((...args) => {
+    groupCalls += 1;
+    return groupCalls === 1 ? originalGroups(...args) : pendingGroups.promise;
+  });
+  vi.mocked(fetchAllDatasetLeaderboard).mockResolvedValue({
+    items: [], total: 0, limit: 200, offset: 0, taskCount: 6,
+    nearestIncompleteRound: null, incompleteRoundTotal: 0, incompleteRoundOffset: 0, building: true,
+  });
+  vi.mocked(fetchAnalyses).mockImplementation(async (target) => [{
+    analysisId: target.kind === "round" ? target.roundId : target.kind === "run_group" ? target.groupId : FIRST,
+    status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-15T12:00:00Z",
+  } as never]);
+  onTestFinished(() => {
+    vi.mocked(fetchRunGroups).mockImplementation(originalGroups);
+    vi.mocked(fetchAllDatasetLeaderboard).mockImplementation(originalLeaderboard);
+  });
+
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${roundId}&baseline=${FIRST}`);
+  const user = userEvent.setup();
+  mount("dataset");
+  await openAnalyze();
+
+  expect(await screen.findByRole("heading", { name: roundLabel })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Run SE Analyze (2)" })).toBeEnabled();
+  expect(fetchAllDatasetLeaderboard).not.toHaveBeenCalled();
+  expect(fetchDatasetLeaderboard).not.toHaveBeenCalled();
+  expect(synced.membersCalls).toBe(0);
+  expect(synced.personNamesIds).toEqual([]);
+
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(groupCalls).toBe(2));
+
+  act(() => { synced.publishDatasetRounds(FIRST, { zeroReadRevokedAt: 100 }); });
+  await waitFor(() => expect(screen.queryByRole("heading", { name: roundLabel })).not.toBeInTheDocument());
+  expect(screen.queryByRole("checkbox", { name: new RegExp(roundId) })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Run SE Analyze (1)" })).toBeEnabled();
+
+  pendingGroups.resolve(await originalGroups({ kind: "dataset", id: FIRST }, { limit: 200, offset: 0 }));
+  await waitFor(() => expect(fetchAllDatasetLeaderboard).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("heading", { name: roundLabel })).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: new RegExp(roundId) })).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: new RegExp(FIRST) })).toBeChecked();
+  expect(screen.getByRole("button", { name: "Run SE Analyze (1)" })).toBeEnabled();
+
+  await user.click(screen.getByRole("button", { name: "Run SE Analyze (1)" }));
+  await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(1));
+  expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
+  expect(fetchDatasetLeaderboard).not.toHaveBeenCalled();
+});
+
+it("keeps Building off screen when eligible groups remain, filters null roundIds, and preserves saved picks while rounds are pending", async () => {
+  const validRoundId = "77777777-7777-4777-8777-777777777777";
+  const originalLeaderboard = vi.mocked(fetchAllDatasetLeaderboard).getMockImplementation()!;
+  const originalGroups = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  vi.mocked(fetchAllDatasetLeaderboard).mockResolvedValue({
+    items: [], total: 0, limit: 200, offset: 0, taskCount: 6,
+    nearestIncompleteRound: null, incompleteRoundTotal: 0, incompleteRoundOffset: 0, building: true,
+  });
+  onTestFinished(() => {
+    vi.mocked(fetchAllDatasetLeaderboard).mockImplementation(originalLeaderboard);
+    vi.mocked(fetchRunGroups).mockImplementation(originalGroups);
+  });
+
+  // While rounds are ZERO_PENDING, eligible run groups stay visible and the saved round pick stays in the URL.
+  const { ZERO_PENDING } = await import("@/lib/zero-connection");
+  synced.publishDatasetRounds(FIRST, ZERO_PENDING);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${validRoundId}&baseline=${validRoundId}`);
+  mount("dataset");
+  await openAnalyze();
+  expect(await screen.findByRole("checkbox", { name: new RegExp(FIRST) })).toBeInTheDocument();
+  expect(screen.getByText("Loading runs…")).toBeInTheDocument();
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([validRoundId]);
+  expect(new URLSearchParams(window.location.search).get("baseline")).toBe(validRoundId);
+
+  // Deliver a header with one null-id row and one valid row; only the valid row is listed, sorted newest first.
+  act(() => {
+    synced.publishDatasetRounds(FIRST, zeroAnalyzeHeader([
+      zeroAnalyzeRound(null, "unregistered-model", "2026-10-16T12:00:00Z", 1),
+      zeroAnalyzeRound(validRoundId, "registered-model", "2026-10-15T12:00:00Z", 2),
+    ]) as never);
+  });
+  expect(await screen.findByRole("checkbox", { name: new RegExp(validRoundId) })).toBeChecked();
+  expect(screen.queryByText(/unregistered-model/)).not.toBeInTheDocument();
+
+  // Falling back to REST Building while eligible groups exist hides Building message and keeps the saved URL pick.
+  act(() => { synced.publishDatasetRounds(FIRST, { zeroReadRevokedAt: 200 }); });
+  await waitFor(() => expect(fetchAllDatasetLeaderboard).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText(BUILDING_PAGE)).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: new RegExp(FIRST) })).toBeInTheDocument();
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([validRoundId]);
+});
+
+it("keeps snapshot reads off Metrics and custom benchmarks, and handles Refresh, normalized 404, and 403", async () => {
+  const originalLeaderboard = vi.mocked(fetchAllDatasetLeaderboard).getMockImplementation()!;
+  const originalGroups = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  onTestFinished(() => {
+    vi.mocked(fetchAllDatasetLeaderboard).mockImplementation(originalLeaderboard);
+    vi.mocked(fetchRunGroups).mockImplementation(originalGroups);
+  });
+
+  // Custom benchmark never enables dataset rounds snapshot reads even on SE Analyze.
+  const customView = mount("custom");
+  await openAnalyze();
+  expect(synced.datasetRoundsEnabled.size).toBe(0);
+  expect(fetchAllDatasetLeaderboard).not.toHaveBeenCalled();
+  customView.unmount();
+
+  // Dataset Metrics stays disabled and does not leak a cached leaderboard 403 alert.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const refused = Object.assign(new Error("Leaderboard access denied"), { status: 403 });
+  vi.mocked(fetchAllDatasetLeaderboard).mockRejectedValueOnce(refused);
+  const user = userEvent.setup();
+  const datasetView = mount("dataset", client);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  expect(synced.datasetRoundsEnabled.size).toBe(0);
+  expect(fetchAllDatasetLeaderboard).not.toHaveBeenCalled();
+
+  // Opening SE Analyze hits REST fallback, surfaces the 403 alert while keeping eligible run groups, and Refresh retries both.
+  await openAnalyze();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Leaderboard access denied");
+  expect(screen.getByRole("checkbox", { name: new RegExp(FIRST) })).toBeInTheDocument();
+  expect(fetchAllDatasetLeaderboard).toHaveBeenCalledTimes(1);
+
+  // Switching back to Metrics hides the dataset snapshot error alert.
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Returning to SE Analyze rechecks after the 403 (returning normalized 404 null), and Refresh retries again.
+  vi.mocked(fetchRunGroups).mockResolvedValue({ items: [], total: 0, limit: 200, offset: 0 });
+  vi.mocked(fetchAllDatasetLeaderboard).mockResolvedValue(null as never);
+  await openAnalyze();
+  expect(await screen.findByText("No fully completed, graded runs available to compare yet.")).toBeInTheDocument();
+  expect(screen.queryByText(BUILDING_PAGE)).not.toBeInTheDocument();
+  expect(fetchAllDatasetLeaderboard).toHaveBeenCalledTimes(2);
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(fetchAllDatasetLeaderboard).toHaveBeenCalledTimes(3));
+  datasetView.unmount();
+});
+
+it("waits to auto-select a default candidate until both Analyze sources settle", async () => {
+  const roundId = "88888888-8888-4888-8888-888888888888";
+  const originalGroups = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const pendingGroups = Promise.withResolvers<Awaited<ReturnType<typeof fetchRunGroups>>>();
+  vi.mocked(fetchRunGroups).mockImplementationOnce(() => pendingGroups.promise);
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(originalGroups); });
+
+  synced.publishDatasetRounds(FIRST, zeroAnalyzeHeader([zeroAnalyzeRound(roundId, "older-round", "2026-10-10T12:00:00Z", 1)]) as never);
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("dataset");
+  await openAnalyze();
+
+  expect(await screen.findByRole("checkbox", { name: new RegExp(roundId) })).not.toBeChecked();
+  expect(fetchAnalyses).not.toHaveBeenCalled();
+
+  pendingGroups.resolve(await originalGroups({ kind: "dataset", id: FIRST }, { limit: 200, offset: 0 }));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: new RegExp(FIRST) })).toBeChecked());
+  expect(screen.getByRole("checkbox", { name: new RegExp(roundId) })).not.toBeChecked();
+  expect(vi.mocked(fetchAnalyses).mock.calls.some(([target]) => target.kind === "round")).toBe(false);
+});
+
+it("preserves a selected Zero round in URL and storage when switching to Metrics and back to SE Analyze", async () => {
+  const roundId = "99999999-9999-4999-8999-999999999999";
+  synced.publishDatasetRounds(FIRST, zeroAnalyzeHeader([zeroAnalyzeRound(roundId, "metrics-switch-round")]) as never);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${roundId}&baseline=${roundId}`);
+  const user = userEvent.setup();
+  mount("dataset");
+  await openAnalyze();
+
+  expect(await screen.findByRole("checkbox", { name: new RegExp(roundId) })).toBeChecked();
+  expect(screen.getByRole("radio", { name: new RegExp(roundId) })).toBeChecked();
+
+  // Switch to Standard Metrics: datasetRounds disables while runList remains cached; round selection must not be pruned.
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([roundId]);
+  expect(new URLSearchParams(window.location.search).get("baseline")).toBe(roundId);
+
+  // Returning to SE Analyze keeps the round checked and selected as baseline.
+  await openAnalyze();
+  expect(await screen.findByRole("checkbox", { name: new RegExp(roundId) })).toBeChecked();
+  expect(screen.getByRole("radio", { name: new RegExp(roundId) })).toBeChecked();
 });

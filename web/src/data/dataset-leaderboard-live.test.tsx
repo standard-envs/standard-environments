@@ -11,7 +11,7 @@ import { connectTo, listenerOf, resetSync, sync, syncJwt, zeroModule } from "@/l
 import { resetVisibility, showDocument } from "@/test/visibility";
 
 import * as datasetApi from "./dataset-client";
-import { useDatasetLeaderboard } from "./hooks";
+import { useDatasetLeaderboard, useDatasetLeaderboardSnapshot } from "./hooks";
 
 vi.mock("../../../services/zero/src/schema", async () => (await import("@/lib/zero-reads.test-support")).schemaModule);
 vi.mock("../../../services/zero/src/queries", async () => (await import("@/lib/zero-reads.test-support")).queriesModule);
@@ -1094,4 +1094,31 @@ it.each([
 
   // Resolving the obsolete completed refetch must not issue a progress refetch for the previous query/mode.
   expect(progressCalls()).toBe(callsBeforeResolve);
+});
+
+it("keeps a stable Zero snapshot data reference across rerenders in useDatasetLeaderboardSnapshot", async () => {
+  enableZeroRuntime();
+  const seen: unknown[] = [];
+  /** Capture each rendered `data` identity for a live Zero snapshot read. */
+  function Probe({ tick }: { tick: number }) {
+    const snap = useDatasetLeaderboardSnapshot(DATASET_A, VIEWER_A, true);
+    seen.push({ tick, data: snap.data });
+    return <p>{snap.data?.items[0]?.configuration.modelName ?? "pending"}</p>;
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrap = (tick: number) => (
+    <LiveQueryProvider client={client}>
+      <IdentityProvider initialIdentity={{ userId: VIEWER_A, role: "contributor", displayName: "Alice", canReview: false }}>
+        <ZeroReadProvider><Probe tick={tick} /></ZeroReadProvider>
+      </IdentityProvider>
+    </LiveQueryProvider>
+  );
+  const view = render(wrap(0));
+  await waitFor(() => expect(boardOf(DATASET_A)).toBeDefined());
+  act(() => { boardOf(DATASET_A)(makeZeroHeader(DATASET_A, "stable-model"), "complete"); });
+  expect(await screen.findByText("stable-model")).toBeInTheDocument();
+  const before = (seen.at(-1) as { data: unknown }).data;
+  view.rerender(wrap(1));
+  const after = (seen.at(-1) as { data: unknown }).data;
+  expect(after).toBe(before);
 });
