@@ -364,7 +364,7 @@ async def store_readers(
     unread: Collection[UUID] = (),
 ) -> None:
     """Run each benchmark's reader write in its own savepoint; one that fails, and each
-    *unread* holder left unwritten, is marked uncovered for the start pass."""
+    *unread* holder left unwritten, is marked uncovered outside any savepoint."""
     stale = set(unread) - set(writes)
     for benchmark_id, families in sorted(writes.items()):
         if not await _isolated(
@@ -374,9 +374,8 @@ async def store_readers(
         ):
             stale.add(benchmark_id)
     if stale:
-        await _isolated(
-            session, "uncovered", partial(session.execute, _uncovered(stale))
-        )
+        # A failed mark propagates, so no commit keeps a manifest that still covers.
+        await session.execute(_uncovered(stale))
 
 
 async def _store_reader_gap(session: AsyncSession, owner: Owner) -> bool:

@@ -1314,8 +1314,10 @@ Since STA-878b (2026-12-16) the score drain and the start pass store those repla
 - **A failed write.** It is logged `leaderboard reader totals failed benchmark=<id>
   type=<exception> error=<message>`, and the owner's writes commit. The drain stamps that
   manifest on generation -1, which no owner generation equals, so the readers read as uncovered.
-  It does the same for a holder it left unwritten because its state could not be read. The next
-  drain that rewrites the owner, or the start pass, repairs it.
+  It does the same for a holder it left unwritten because its state could not be read. The stamp
+  is outside any reader savepoint, so a failed stamp fails the drain's step for that family,
+  which rolls back its owner and reader writes together and keeps its queue rows for the next
+  change. The next drain that rewrites the owner, or the start pass, repairs it.
 - **The start pass.** `backfill_reader_totals` runs after `backfill_task_totals`. It stores each
   uncovered benchmark whole, under its owner lock and in its own commit, and logs
   `leaderboard reader totals backfill benchmarks=<n> stored=<n> ms=<n>`.

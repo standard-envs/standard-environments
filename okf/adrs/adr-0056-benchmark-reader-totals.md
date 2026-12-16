@@ -94,8 +94,11 @@ record holds the parts later PRs build on.
    the drain's owner writes commit. A lock-order error is not caught. The drain then stamps
    that manifest on generation -1, which no owner generation equals, so the readers read as
    uncovered even when their owner was not written. It does the same for a holder it left
-   unwritten because its state could not be read. The next drain that rewrites the owner
-   rebuilds them whole; otherwise the start pass does. The start pass,
+   unwritten because its state could not be read. That stamp is outside any reader savepoint,
+   so a failed stamp fails the drain's step for that family: the step's savepoint rolls back its
+   owner and reader writes together, and the family's queue rows are kept for the next change.
+   The next drain that rewrites the owner rebuilds them whole; otherwise the start pass does. The
+   start pass,
    `backfill_reader_totals` after `backfill_task_totals`, stores each uncovered benchmark whole,
    each under its owner lock and in its own commit. It covers every custom benchmark and every
    id with an audience row, logs `leaderboard reader totals backfill benchmarks=<n> stored=<n>

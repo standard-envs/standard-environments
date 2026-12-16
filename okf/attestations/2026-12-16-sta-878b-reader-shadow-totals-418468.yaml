@@ -47,3 +47,17 @@
   status: pass
   method: "Whole reread after adding the measured-cost consequence: read all lines of the note in full, uncut; the new line's figures are copied from the recorded real run ran/STA-878b-20261216T170039365082Z.log steps 5 and 6 (owner rewrite 4235.9 vs 4216.8 ms, lap 720.1 vs 652.9 ms); decisions 7-8 unchanged since the earlier reread against the code."
   details: "Consequences gained the trigger and drain-lap cost measured on scratch PostgreSQL 18"
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/sta-878b-reader-shadow-totals"
+  at: "2026-12-16T18:34:54.837071Z"
+  kind: reread
+  status: unknown
+  method: "Whole reread after PR 4085 round 1 (r4950599931): read every line of the note in full, uncut (frontmatter checked unchanged since the 17:19 reread); checked decision 8's new sentence against store_readers (the uncovering stamp now runs through session.execute, outside _isolated) and score_projection's three drain paths (_project_and_mark and _mark_skipped run inside score_projection._isolated with _fail keeping the queue rows; skip_unscored inside begin_nested), so a failed stamp rolls back the family's step, owner and reader writes together."
+  details: "Decision 8: the uncovering stamp is outside any reader savepoint, so a failed stamp fails the drain's step for that family\nRetraction: Retracted: that record's read printed lines 26-134 only, not the frontmatter, so it was not a whole reread as its method said; replaced by the next record."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/sta-878b-reader-shadow-totals"
+  at: "2026-12-16T18:35:16.880601Z"
+  kind: reread
+  status: pass
+  method: "Whole reread after PR 4085 round 1 (r4950599931): printed and read all 134 lines of the note, uncut, frontmatter included; checked decision 8's new sentence against store_readers (the uncovering stamp now runs through session.execute, outside _isolated) and score_projection's three drain paths (_project_and_mark and _mark_skipped inside score_projection._isolated, with _fail keeping the queue rows; skip_unscored inside begin_nested), so a failed stamp rolls back that family's step, owner and reader writes together."
+  details: "Decision 8: the uncovering stamp is outside any reader savepoint, so a failed stamp fails the drain's step for that family"

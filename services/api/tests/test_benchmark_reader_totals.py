@@ -302,7 +302,8 @@ class _Store:
         gone: bool = False,
         fail: str | None = None,
     ) -> None:
-        """Hold the rows each read answers; a write to the table *fail* raises."""
+        """Hold the rows each read answers; a write *fail* names, as its table or as its
+        kind and table (`"insert leaderboard_totals_audiences"`), raises."""
         self.base, self.reader, self.audiences = base, reader, list(audiences)
         self.gone, self.fail = gone, fail
         self.writes: list[tuple[str, str, Any]] = []
@@ -325,9 +326,9 @@ class _Store:
         """Record a write, or answer a read with the rows of the table it reads."""
         if isinstance(statement, sa.Insert | sa.Delete | sa.Update):
             table = statement.table.name
-            if table == self.fail:
-                raise RuntimeError("interrupted")
             kind = type(statement).__name__.lower()
+            if self.fail in (table, f"{kind} {table}"):
+                raise RuntimeError("interrupted")
             self.writes.append((kind, table, statement if params is None else params))
             return SimpleNamespace()
         froms = statement.get_final_froms()
@@ -390,7 +391,7 @@ async def test_an_interrupted_rewrite_cannot_cover_the_new_owner_rows(
         base=[_row("org/f", 1)],
         reader=[_row("org/h", 4, owner=READER)],
         audiences=[_owner_generation(1), old],
-        fail="leaderboard_totals_audiences",
+        fail="insert leaderboard_totals_audiences",
     )
     other = uuid4()
     stored = AsyncMock(side_effect=benchmark_reader_totals.store_reader_totals)
@@ -408,7 +409,9 @@ async def test_an_interrupted_rewrite_cannot_cover_the_new_owner_rows(
         BENCHMARK: None,
         other: {H},
     }
-    assert session.writes == []
+    ((kind, table, statement),) = session.writes
+    assert (kind, table) == ("update", "leaderboard_totals_audiences")
+    assert _uncovered(statement) == (sorted([BENCHMARK, other]), -1)
     assert (
         f"leaderboard reader totals failed benchmark={BENCHMARK} "
         "type=RuntimeError error=interrupted"
@@ -450,6 +453,23 @@ async def test_a_failed_write_of_a_covered_reader_its_owner_kept_uncovers_it(
     assert _uncovered(statement) == ([BENCHMARK], -1)
     manifest = _manifest(base=-1)
     assert not covered(ReaderState(manifest, 0, {"org/h": 1}, stale_owner=False))
+
+
+async def test_a_failed_uncovering_fails_the_drain(monkeypatch):
+    """A covered reader's write fails and so does the stamp marking it uncovered: the
+    error propagates, so no commit can keep a manifest that still covers."""
+    _projection(monkeypatch)
+    session = _Store(
+        base=[],
+        reader=[_row("org/h", 4, owner=READER)],
+        audiences=[_manifest()],
+        fail="leaderboard_totals_audiences",
+    )
+
+    with pytest.raises(RuntimeError, match="interrupted"):
+        await benchmark_reader_totals.store_readers(session, {BENCHMARK: {H}})
+
+    assert session.writes == []
 
 
 async def test_a_holder_never_read_and_never_written_is_uncovered_and_no_other():
