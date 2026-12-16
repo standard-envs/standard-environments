@@ -175,6 +175,27 @@ quiet interleaved 25-repeat `pg18_quiet_proof.py` via `board ran STA-868A` on co
   4-pass commit pairs (`0/10` deadlocks, exact `(20, 20)` deltas, `(0, 0, 0)` pending/marker
   residue), and `downgrade 1b6d2fb52966` -> `upgrade head` round-trip.
 
+## Reader measurements (Slice B)
+
+On 2026-12-16, isolated PostgreSQL 18.7 at schema `3df9c1a670b2` ran the old
+and new probes in alternating order on the same data. On the 660-task owner page
+with 255 groups and 9,039 trial IDs, median time fell from 321.54 to 4.46 ms over
+ten warm pairs and from 278.83 to 16.87 ms over three pairs with PostgreSQL
+restarted before each probe. The OS cache stayed warm. The full GET returned the
+same 510 rows and flags.
+
+The 8-ID contributor page initially had a stored revision of 0 and a live revision
+of 1. The extra check excluded all eight held trials. After recapture, the clean
+probe took 25.35 ms versus 262.39 ms warm (10.35×). With cold shared buffers it
+took 83.34 ms versus 504.40 ms (6.05×), below the 10× target. One-minute load
+during those ten warm and three cold pairs was 5.92–6.00.
+
+In one writing transaction with a pending revision, the pause probe took 1,216.34 ms
+versus 253.04 ms before the change. Five alternating pairs that requalified the
+late outcome in a transaction did not repeat the slowdown. All five returned true
+in both readers, with medians of 238.55 ms versus 407.41 ms at load 7.28–7.82.
+The cause of the first slowdown and its production frequency remain unknown.
+
 ## Consequences
 
 - Slice A shipped as one additive migration release ahead of `STA-868B` with unchanged readers.
