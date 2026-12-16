@@ -269,9 +269,8 @@ async def test_a_rewritten_owner_folds():
 
 
 async def test_a_deleted_benchmark_takes_its_totals_in_its_own_commit(monkeypatch):
-    """With no foreign key on totals, the benchmark's commit removes its rows and then
-    its audience rows, and its owner lock then waits out a drain that wrote some
-    unseen, whose rows go after, the audience rows last again."""
+    """With no foreign key on totals, the benchmark's commit removes its rows, then its
+    audience rows; its owner lock waits out an unseen drain write, and both go again."""
     benchmark = SimpleNamespace(
         benchmark_id=BENCHMARK,
         owner_id="owner",

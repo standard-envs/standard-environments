@@ -382,9 +382,8 @@ async def test_a_rowless_owner_with_one_reader_attempt_stores_complete_coverage(
 async def test_an_interrupted_rewrite_cannot_cover_the_new_owner_rows(
     monkeypatch, caplog
 ):
-    """A drain rewrote the owner, so the trigger raised its generation to 1, and the
-    readers' write failed before its stamp: the failure is logged, the drain goes on,
-    and the manifest stamped on generation 0 covers nothing now."""
+    """The owner was rewritten, raising its generation to 1, and the readers' write
+    failed: that is logged, the drain goes on, and the old manifest covers nothing."""
     _projection(monkeypatch)
     old = _manifest()
     session = _Store(
@@ -553,9 +552,8 @@ async def test_a_gone_benchmark_keeps_no_reader_rows_or_manifest(monkeypatch):
 
 
 def test_each_holder_is_rewritten_narrowed_whole_or_left():
-    """A reader follows its owner whole; a covered one is narrowed to its families when
-    its owner was narrowed or untouched; an uncovered one under a narrowed owner is
-    rewritten whole, and under an untouched owner is left to the start pass."""
+    """Whole under a whole owner, narrowed when covered; uncovered, whole under a
+    narrowed owner, and left to the start pass under an untouched one."""
     ids = sorted(uuid4() for _ in range(5))
     good = ReaderState(_manifest(), 0, {"org/h": 1}, stale_owner=False)
     bad = replace(good, manifest=None)
@@ -607,9 +605,8 @@ async def test_reader_states_reads_each_benchmark_once():
 async def test_the_start_pass_stores_each_uncovered_benchmark_in_its_own_commit(
     monkeypatch, caplog
 ):
-    """Every benchmark and every one with an audience row is a candidate; a covered one
-    is skipped, each other one is re-checked under its owner lock in its own commit,
-    and a failure fails the pass after the rest."""
+    """Each benchmark or audience row's uncovered reader is re-checked and stored under
+    its owner lock in its own commit; a failure fails the pass after the rest."""
     first, second, third, fourth = sorted(uuid4() for _ in range(4))
     good = ReaderState(_manifest(), 0, {"org/h": 1}, stale_owner=False)
     bad = replace(good, manifest=None)
