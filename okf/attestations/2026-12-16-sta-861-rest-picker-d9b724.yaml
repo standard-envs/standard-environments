@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-861-rest-picker"
+  at: "2026-12-16T12:58:52.641952Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for pick.card, agentPickCards, query ttl, query lifetime, inactive.query and 250 ms; did not reread either note."
+  details: "Picker regression and unmeasured resource note only; these notes are named through zero-display-sync dependency."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-861-rest-picker"
+  at: "2026-12-16T12:58:52.641952Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for pick.card, agentPickCards, query ttl, query lifetime, inactive.query and 250 ms; did not reread either note."
+  details: "Picker regression and unmeasured resource note only; these notes are named through zero-display-sync dependency."
