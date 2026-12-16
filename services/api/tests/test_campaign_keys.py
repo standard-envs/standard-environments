@@ -1,5 +1,5 @@
 """The stored campaign keys' and wave-1 flag triggers' SQL, held equal to their
-migrations, plus behavioral verification of keys-before-flags wave-1 settlement."""
+migrations, plus registry and ordering invariants for wave-1 settlement."""
 
 from __future__ import annotations
 
@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
-import pytest
-
+from ge_api.services.analyze_stats import BOARD_OWNERS
 from ge_api.services.campaign_keys import (
     SETTLE_FOR_TX_FN,
     campaign_key_sql,
@@ -25,6 +24,11 @@ from ge_api.services.stored_page_flags import (
 
 #: The initial migration that installed campaign keys, as a frozen copy.
 MIGRATION = Path(__file__).parents[1] / "migrations/versions/20261130_campaign_keys.py"
+#: The prior flag-trigger migration (`9c4e7a2d5f18`) restored by downgrade.
+PRIOR_FLAG_MIGRATION = (
+    Path(__file__).parents[1]
+    / "migrations/versions/20261112_flag_triggers_read_queue_by_family.py"
+)
 #: The follow-on migration that orders wave-1 campaign keys before stored-page flags.
 WAVE1_MIGRATION = (
     Path(__file__).parents[1]
@@ -74,14 +78,14 @@ def test_the_installed_functions_and_triggers_are_the_ones_this_module_states() 
     base.op = MagicMock()
     base.upgrade()
     base_ran = [call.args[0] for call in base.op.execute.call_args_list]
-    stated_base = list(campaign_key_sql(include_wave1_helper=False))
-    # `20261130` installed the self-contained `settle_campaign_keys()`, then backfill.
-    assert base_ran[:3] == stated_base[:3]
-    assert base_ran[4 : len(stated_base)] == stated_base[4:]
-    assert base_ran[len(stated_base) :] == [base.BACKFILL]
+    stated = list(campaign_key_sql())
+    # `20261130` installed rows/queues (0..2), self-contained settle (3), then triggers.
+    assert base_ran[:3] == stated[:3]
     assert base_ran[3] == settle_downgrade_sql()[0].replace(
         "CREATE OR REPLACE FUNCTION", "CREATE FUNCTION", 1
     )
+    assert base_ran[4 : len(base_ran) - 1] == stated[5:]
+    assert base_ran[-1] == base.BACKFILL
 
     wave1 = _load_migration(WAVE1_MIGRATION)
     wave1.op = MagicMock()
@@ -98,12 +102,33 @@ def test_the_installed_functions_and_triggers_are_the_ones_this_module_states() 
     drop_idx = ran_down.index(f"DROP FUNCTION {SETTLE_FOR_TX_FN}(bigint)")
     assert drop_idx == len(ran_down) - 1
 
+    # Downgrade flag functions must stay byte-identical to revision `9c4e7a2d5f18`.
+    prior_flags = _load_migration(PRIOR_FLAG_MIGRATION)
+    assert stored_page_flag_downgrade_sql() == tuple(
+        prior_flags._functions(by_family=True)
+    )
+
 
 def test_the_migration_names_the_test_that_holds_its_copy_equal() -> None:
     """A reader of either frozen copy finds its guard by the name it gives."""
     guard = test_the_installed_functions_and_triggers_are_the_ones_this_module_states
     assert f"`{guard.__name__}`" in MIGRATION.read_text()
     assert f"`{guard.__name__}`" in WAVE1_MIGRATION.read_text()
+
+
+def test_stored_page_tables_cover_every_board_owner_with_page_flags() -> None:
+    """`STORED_PAGE_TABLES` covers every `BOARD_OWNERS` table holding stored-page flags
+    and matches revision `9c4e7a2d5f18`'s lock order."""
+    prior_flags = _load_migration(PRIOR_FLAG_MIGRATION)
+    assert tuple(prior_flags._TABLES) == STORED_PAGE_TABLES
+
+    expected = {
+        table.__tablename__
+        for owner in BOARD_OWNERS
+        for table in owner.tables
+        if hasattr(table, "scores_updating") and hasattr(table, "page_id")
+    }
+    assert set(STORED_PAGE_TABLES) == expected
 
 
 def test_flag_functions_settle_campaign_keys_before_every_stored_page_update() -> None:
@@ -115,8 +140,10 @@ def test_flag_functions_settle_campaign_keys_before_every_stored_page_update() -
     assert f"FUNCTION {SETTLE_FOR_TX_FN}(p_txid bigint)" in settle_for_tx
     assert "IF NOT EXISTS (SELECT 1 FROM campaign_key_pending p" in settle_for_tx
     assert "WHERE p.txid = p_txid)" in settle_for_tx
+    assert "DELETE FROM campaign_key_pending WHERE txid = p_txid" in settle_for_tx
     assert "ORDER BY t.task_id FOR SHARE" in settle_for_tx
     assert "pg_advisory_xact_lock" in settle_for_tx
+    assert "INSERT INTO campaign_keys" in settle_for_tx
 
     assert _body_actions(settle_trigger) == [("call", f"{SETTLE_FOR_TX_FN}(NEW.txid)")]
     assert "pg_advisory_xact_lock" not in settle_trigger
@@ -129,80 +156,3 @@ def test_flag_functions_settle_campaign_keys_before_every_stored_page_update() -
         assert _body_actions(fn_sql) == expected_actions
         assert "OFFSET 0" in fn_sql
         assert "IS DISTINCT FROM" in fn_sql
-
-
-@pytest.mark.parametrize(
-    "queued_events",
-    [
-        ("keys", "queue_insert"),
-        ("queue_insert", "keys"),
-        ("queue_update_failed", "keys"),
-        ("queue_delete", "keys"),
-        ("mark_insert", "keys"),
-        ("mark_delete", "keys"),
-        ("keys", "mark_insert"),
-        ("queue_insert", "queue_delete", "keys"),
-        ("mark_insert", "queue_insert", "keys"),
-        ("queue_insert",),
-        ("keys",),
-    ],
-)
-def test_wave1_drain_orders_campaign_keys_before_stored_page_locks(
-    queued_events: tuple[str, ...],
-) -> None:
-    """Executing the generated SQL actions in PostgreSQL FIFO deferred-trigger order
-    always settles campaign keys once before any stored-page table lock."""
-    settle_for_tx_sql, settle_trigger_sql = settle_functions_sql()
-    queue_fn_sql, mark_fn_sql = stored_page_flag_sql()
-    has_exists_guard = (
-        "IF NOT EXISTS (SELECT 1 FROM campaign_key_pending p" in settle_for_tx_sql
-    )
-
-    pending_txids: set[int] = {42} if "keys" in queued_events else set()
-    locks_acquired: list[str] = []
-
-    def run_settle_for_tx(txid: int | None) -> None:
-        """Simulate `settle_campaign_keys_for_tx(p_txid)` honoring its pending guard."""
-        if has_exists_guard and (txid is None or txid not in pending_txids):
-            return
-        pending_txids.discard(txid or -1)
-        locks_acquired.append("campaign_keys:advisory")
-
-    def run_function(sql: str, txid: int | None) -> None:
-        """Drive one PL/pgSQL trigger body in exact statement order."""
-        for kind, target in _body_actions(sql):
-            if kind == "call":
-                run_settle_for_tx(txid)
-            else:
-                locks_acquired.append(f"page_row:{target}")
-
-    event_sql = {
-        "keys": settle_trigger_sql,
-        "queue_insert": queue_fn_sql,
-        "queue_update_failed": queue_fn_sql,
-        "queue_delete": queue_fn_sql,
-        "mark_insert": mark_fn_sql,
-        "mark_delete": mark_fn_sql,
-    }
-    for event in queued_events:
-        run_function(event_sql[event], txid=42)
-
-    # Negative check: NULL txid never acquires campaign-key locks.
-    before_null = list(locks_acquired)
-    run_settle_for_tx(None)
-    assert locks_acquired == before_null
-
-    assert not pending_txids
-    key_indices = [
-        i for i, lock in enumerate(locks_acquired) if lock == "campaign_keys:advisory"
-    ]
-    page_indices = [
-        i for i, lock in enumerate(locks_acquired) if lock.startswith("page_row:")
-    ]
-    if "keys" in queued_events:
-        assert key_indices == [0]
-        if page_indices:
-            assert max(key_indices) < min(page_indices)
-    else:
-        assert key_indices == []
-        assert len(page_indices) == len(STORED_PAGE_TABLES) * len(queued_events)

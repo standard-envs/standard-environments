@@ -185,15 +185,14 @@ def settle_downgrade_sql() -> tuple[str, str]:
     return (_SETTLE_LEGACY, f"DROP FUNCTION {SETTLE_FOR_TX_FN}(bigint)")
 
 
-def campaign_key_sql(*, include_wave1_helper: bool = True) -> tuple[str, ...]:
+def campaign_key_sql() -> tuple[str, ...]:
     """Every statement that installs the stored keys: the functions, the commit-time
     trigger, then each source table's refresh function and triggers."""
-    settle = settle_functions_sql() if include_wave1_helper else (_SETTLE,)
     return (
         _rows_sql(),
         _queue_sql(CAMPAIGN),
         _queue_sql(SOURCE),
-        *settle,
+        *settle_functions_sql(),
         _SETTLE_TRIGGER,
         *(
             statement
