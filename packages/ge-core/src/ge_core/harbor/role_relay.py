@@ -29,6 +29,9 @@ if TYPE_CHECKING:
 
 _HUB_GIT = f"git -c safe.directory='*' --git-dir={TEAM_GIT}"
 _COMMIT_AS = "-c user.name=team-hub -c user.email=hub@team.local"
+_POLICY = f"{TEAM_GIT}/role-prefixes.json"
+# Review note: this raw string holds single backslashes, and the hub runs each command
+# as one `sh -c` argument, so awk gets `\/` and `\.`; mawk and busybox awk accept it.
 _CACHE_DIRS = r"\/(__pycache__|\.pytest_cache|node_modules)\/"
 _PATH_PART = re.compile(r"[a-zA-Z0-9_.-]+")
 # Harness paths in each seat that no clear may touch, besides the seat's mounts.
@@ -153,9 +156,9 @@ def _fence() -> str:
         "*) return 1;; esac;; esac; "
         'echo "role-relay: refusing to clear $1, which overlaps $2" >&2; }; '
         'fence() { for p in "$@"; do '
-        'if [ -L "$p" ] || [ -f "$p" ]; then d=${p%/*}; '
-        'elif [ -d "$p" ]; then d=$p; else continue; fi; d=${d:-/}; '
-        'if [ "$(cd -P "$d" && pwd -P)" != "$d" ]; then '
+        'if [ -f "$p" ]; then d=${p%/*}; elif [ -d "$p" ] || [ -L "$p" ]; then d=$p; '
+        "else continue; fi; d=${d:-/}; "
+        'if [ -L "$p" ] || [ "$(cd -P "$d" && pwd -P)" != "$d" ]; then '
         'echo "role-relay: refusing to clear $p through a symlink" >&2; return 1; fi; '
         f"for m in {shlex.join(_PROTECTED)}; do "
         'if clash "$p" "$m"; then return 1; fi; done; '
@@ -180,7 +183,7 @@ def _refresh_script(workdir: str, url: str, folders: list[str], hide: list[str])
     if hide:
         cmd += (
             f"; fence {shlex.join(hide)}; for path in {shlex.join(hide)}; do "
-            'if [ -L "$path" ] || [ -f "$path" ]; then rm -f -- "$path"; '
+            'if [ -f "$path" ]; then rm -f -- "$path"; '
             'elif [ -d "$path" ]; then find "$path" -mindepth 1 -delete; fi; done'
             f"; mkdir -p {d}; cd {d}; if [ -e .git ]; then find .git -delete; fi"
             f"; rm -f {shlex.quote(GIT_CREDENTIALS)}; git init -q"
@@ -294,6 +297,7 @@ class RoleRelay(Orchestration):
                     role.name,
                 ),
             )
+            await self._authorize(team, None)
         result = {
             "role": role.name,
             "fix": fix,
@@ -358,24 +362,28 @@ class RoleRelay(Orchestration):
             team.workdir, team._env.team_git_url, self.folders, role.hide
         )
         await self._seat(team, role, script)
+        await self._authorize(team, role)
+
+    async def _authorize(self, team: TeamAgent, role: Role | None) -> None:
+        """Let only the active role push its folders; None lets no identity push."""
+        prefixes: dict[str, list[str]] = {}
+        if role is not None:
+            prefixes[team.facing(self.seats[role.name])] = [
+                path + "/" for path in role.writes
+            ]
+        await team._env.hub.upload_bytes(json.dumps(prefixes).encode(), _POLICY)
 
     async def _install_policy(self, team: TeamAgent) -> None:
         """Install GE's hook beside the upstream hook on this trial's hub."""
         git_hooks = f"{TEAM_GIT}/hooks"
-        policy = f"{TEAM_GIT}/role-prefixes.json"
         script = f"{git_hooks}/role-relay.py"
         upstream = f"{git_hooks}/pre-receive-upstream"
         hook = f"{git_hooks}/pre-receive"
-        prefixes = {
-            team.facing(self.seats[role.name]): [path + "/" for path in role.writes]
-            for role in self.plan.roles
-        }
-        await team._env.hub.upload_bytes(json.dumps(prefixes).encode(), policy)
         await team._env.hub.upload_bytes(
             Path(__file__).with_name("role_relay_git_hook.py").read_bytes(), script
         )
         entrypoint = shlex.quote(
-            f"#!/bin/sh\nexec {VENV_BIN}/python {script} {policy} {upstream}\n"
+            f"#!/bin/sh\nexec {VENV_BIN}/python {script} {_POLICY} {upstream}\n"
         )
         await self._hub(
             team,
@@ -391,6 +399,8 @@ class RoleRelay(Orchestration):
         want = self.plan.verdict
         ref = shlex.quote(f"main:{want.file}")
         raw = await self._hub(team, f"{_HUB_GIT} show {ref} 2>/dev/null || true")
+        # Review note: NaN and Infinity become "NaN" and "Infinity", which equal only
+        # a pass value the task author chose, so they cannot turn a fail into a pass.
         try:
             verdict = json.loads(raw)
         except ValueError:

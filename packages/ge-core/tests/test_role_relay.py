@@ -91,7 +91,7 @@ def role_relay(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     from ge_core.harbor import team_environment
 
     package = "multi_agent_harness.harbor"
-    modules = {
+    modules: dict[str, dict[str, object]] = {
         "agent": {
             "CLAUDE_MANAGED_DIR": "/etc/claude-code",
             "GIT_CREDENTIALS": "/credentials",
@@ -210,6 +210,21 @@ async def test_relay_isolates_prompts_and_retries(
         ("three", "Check the full spec"),
     ]
     assert relay.end_reason(team) == "verdict_pass"
+    assert [
+        json.loads(call.args[0])
+        for call in env.hub.upload_bytes.call_args_list
+        if call.args[1].endswith("role-prefixes.json")
+    ] == [
+        {"ONE": []},
+        {"TWO": ["workspace/"]},
+        {},
+        {"THREE": ["submission/"]},
+        {},
+        {"TWO": ["workspace/"]},
+        {},
+        {"THREE": ["submission/"]},
+        {},
+    ]
     assert [phase["verdict"] for phase in relay.finished if "verdict" in phase] == [
         "fail" if first_verdict.endswith("}") else "missing",
         "pass",
@@ -396,6 +411,25 @@ def test_refresh_refuses_unsafe_clears(
     assert (root / kept).read_text() == "kept\n"
     if link != "team/ws":
         assert (root / "team" / "keep.txt").is_file()
+
+
+@pytest.mark.parametrize("link", ["team", "opt/datasets"])
+def test_refresh_refuses_a_symlinked_path(
+    role_relay: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, link: str
+) -> None:
+    """A workdir or hide path that is a symlink is refused, and its target is kept."""
+    root = tmp_path.resolve()
+    (root / "elsewhere").mkdir()
+    (root / "elsewhere" / "data").write_text("kept\n")
+    (root / link).parent.mkdir(parents=True, exist_ok=True)
+    (root / link).symlink_to(root / "elsewhere")
+    clone = f"echo main > {root / 'team' / 'main.txt'}"
+    hide = [str(root / "opt" / "datasets")]
+    result = _refresh(role_relay, monkeypatch, root, hide, [], clone)
+    assert result.returncode != 0
+    assert "through a symlink" in result.stderr
+    assert [path.name for path in (root / "elsewhere").iterdir()] == ["data"]
+    assert (root / link).is_symlink()
 
 
 def test_refresh_clears_workspace_and_hidden_data(

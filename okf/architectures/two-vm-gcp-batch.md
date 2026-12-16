@@ -1341,7 +1341,7 @@ Team evaluations (`team-agent`) run on a single GCP Batch VM (`graded_in_place=T
    strategy. Batch materializes the task's whole bundle, including `team/`,
    and Harbor passes its `environment/` directory to the team runner. Task
    data assigns roles, prompt files, time limits and writable folders. The
-   hub permits role pushes to main within those folders and checks
+   hub permits pushes to main only from the running role, within its folders, and checks
    the incoming commits as well as the final tree. Harbor exports main and
    starts a separate `ge-docker` verifier container when the task declares
    separate mode. That container receives the declared artifacts and runs on

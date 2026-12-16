@@ -29,8 +29,8 @@ A missing file, invalid or unfinished JSON or a missing key is recorded as
 missing and does not pass, so a fix round runs when one is left.
 
 Before a role starts, the runner clears its workdir and declared hide paths in
-that sandbox. It first checks the whole set. A path reached through a symlink,
-or one that equals, contains or sits inside a non-root mount from the sandbox's
+that sandbox. It first checks the whole set. A path that is a symlink or is
+reached through one, or that equals, contains or sits inside a non-root mount from the sandbox's
 mount table or a harness seat folder, fails the step before anything is
 cleared. Hide paths are checked again after the clone, which can check out a
 committed symlink.
@@ -38,7 +38,10 @@ committed symlink.
 The trial hub accepts fast-forward Git pushes to main within each role's
 declared folders. The harness's team repository already refuses
 non-fast-forward pushes and deletions, and GE's hook runs the harness hook
-first. The hook checks both the resulting tree and the new commits.
+first. The hook checks both the resulting tree and the new commits. Only the
+running role may push: the runner authorizes its identity before launching it
+and withdraws that after collecting its folders, so a process a finished role
+left behind cannot change main.
 Harbor exports that tree and runs the task's grader using its selected verifier
 mode. A separate verifier runs in a separate container on the team's Batch VM.
 

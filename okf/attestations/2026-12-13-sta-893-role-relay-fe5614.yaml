@@ -105,3 +105,24 @@
   status: pass
   method: "Read run-submission.md lines 5534-5549 (Sequential team roles) after its last edit, against RoleRelay._verdict, tick's missing label and _seat's failure message. Other sections were not re-read."
   details: "Adds the lanes, the missing verdict label and the refused-clear failure."
+- note: "okf/adrs/adr-0053-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T04:42:25.423501Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0053 in full (lines 1-53) after its round-2 edits. Checked the clear paragraph against _fence (a path that is itself a symlink is refused) and the push paragraph against RoleRelay._authorize, _prepare and tick's revoke after the collect."
+  details: "Clear guard refuses a workdir or hide path that is itself a symlink; only the running role may push, withdrawn after its collect."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T04:42:26.625855Z"
+  kind: reread
+  status: pass
+  method: "Read run-submission.md lines 5534-5550 (Sequential team roles) after its round-2 edits, against RoleRelay._authorize and _fence. Other sections were not re-read."
+  details: "Push limited to the running role; refused clears include a path that is itself a symlink."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T04:42:27.836602Z"
+  kind: reread
+  status: pass
+  method: "Read two-vm-gcp-batch.md lines 1340-1350 (item 4, Sequential roles) after its round-2 edit, against RoleRelay._authorize. Other sections were not re-read; GCP execution was not exercised."
+  details: "The hub permits pushes only from the running role."
