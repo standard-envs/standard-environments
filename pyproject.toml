@@ -6,14 +6,14 @@ requires-python = ">=3.12"
 # The root depends on every workspace member so a bare `uv sync` at the repo
 # root produces an environment that can run all of them.
 dependencies = [
-    "ge-cli-core",
+    "standardenvs-core",
     "ge-cloud-run-identity",
     "ge-core",
     "ge-criteria[all]",
     "ge-api",
     "ge-worker",
     "ge-orchestrator",
-    "ge-cli",
+    "standardenvs",
     "python-dotenv==1.2.3",
     "ge-okf",
     "ge-gateway-runtime",
@@ -51,14 +51,14 @@ members = ["packages/*", "services/*", "cli"]
 exclude = ["packages/plugins", "services/zero"]
 
 [tool.uv.sources]
-ge-cli-core = { workspace = true }
+standardenvs-core = { workspace = true }
 ge-cloud-run-identity = { workspace = true }
 ge-core = { workspace = true }
 ge-api = { workspace = true }
 ge-worker = { workspace = true }
 ge-orchestrator = { workspace = true }
 ge-criteria = { workspace = true }
-ge-cli = { workspace = true }
+standardenvs = { workspace = true }
 ge-okf = { workspace = true }
 ge-gateway-runtime = { workspace = true }
 

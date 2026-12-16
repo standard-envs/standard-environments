@@ -46,41 +46,70 @@ jobs:
       - name: Build both distributions
         run: |
           build_constraints=images/batch-runner/build-backends/hatchling.txt
-          uv build --no-sources --package ge-cli-core --out-dir dist \
+          uv build --no-sources --package standardenvs-core --out-dir dist/standardenvs-core \
             --build-constraints "$build_constraints" --require-build-hashes
-          uv build --no-sources --package ge-cli --out-dir dist \
+          uv build --no-sources --package standardenvs --out-dir dist/standardenvs \
             --build-constraints "$build_constraints" --require-build-hashes
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-distributions
           path: dist/
 
-  publish-testpypi:
+  publish-testpypi-core:
     needs: build
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: testpypi
+    env:
+      PACKAGE: standardenvs-core
     permissions:
       id-token: write
-    steps:
+    steps: &testpypi-steps
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cli-distributions
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
+          packages-dir: dist/${{ env.PACKAGE }}/
           repository-url: https://test.pypi.org/legacy/
 
-  publish-pypi:
+  publish-testpypi:
+    needs: publish-testpypi-core
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: testpypi-cli
+    env:
+      PACKAGE: standardenvs
+    permissions:
+      id-token: write
+    steps: *testpypi-steps
+
+  publish-pypi-core:
     needs: publish-testpypi
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
     runs-on: ubuntu-latest
     environment: pypi
+    env:
+      PACKAGE: standardenvs-core
     permissions:
       id-token: write
-    steps:
+    steps: &pypi-steps
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cli-distributions
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/${{ env.PACKAGE }}/
+
+  publish-pypi:
+    needs: publish-pypi-core
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
+    runs-on: ubuntu-latest
+    environment: pypi-cli
+    env:
+      PACKAGE: standardenvs
+    permissions:
+      id-token: write
+    steps: *pypi-steps

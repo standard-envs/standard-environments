@@ -49,8 +49,40 @@ def test_both_cli_builds_require_hashes_for_the_shared_backend_lock(
     )
     output = subprocess.check_output(["bash", "-e", "-c", build], text=True)
     commands = [shlex.split(line) for line in output.splitlines()]
-    for package, command in zip(("ge-cli-core", "ge-cli"), commands, strict=True):
+    for package, command in zip(
+        ("standardenvs-core", "standardenvs"), commands, strict=True
+    ):
         assert command[command.index("--package") + 1] == package
+        assert command[command.index("--out-dir") + 1] == f"dist/{package}"
         assert "--require-build-hashes" in command
         constraint = command[command.index("--build-constraints") + 1]
         assert constraint == "images/batch-runner/build-backends/hatchling.txt"
+
+
+@pytest.mark.parametrize(
+    ("name", "needs", "environment", "package"),
+    [
+        ("publish-testpypi-core", "build", "testpypi", "standardenvs-core"),
+        ("publish-testpypi", "publish-testpypi-core", "testpypi-cli", "standardenvs"),
+        ("publish-pypi-core", "publish-testpypi", "pypi", "standardenvs-core"),
+        ("publish-pypi", "publish-pypi-core", "pypi-cli", "standardenvs"),
+    ],
+)
+def test_each_package_has_its_own_trusted_publisher(
+    name: str, needs: str, environment: str, package: str
+) -> None:
+    """Both indexes publish core before the CLI and use distinct publishers."""
+    job = _workflow()["jobs"][name]
+    assert job["needs"] == needs
+    assert "github.event_name == 'push'" in job["if"]
+    assert "always()" not in job["if"]
+    assert job["environment"] == environment
+    assert job["env"]["PACKAGE"] == package
+    download, publish = job["steps"]
+    assert download["with"] == {"name": "cli-distributions", "path": "dist/"}
+    assert publish["uses"].startswith("pypa/gh-action-pypi-publish@")
+    assert publish["with"]["packages-dir"] == "dist/${{ env.PACKAGE }}/"
+    if environment.startswith("testpypi"):
+        assert publish["with"]["repository-url"] == "https://test.pypi.org/legacy/"
+    else:
+        assert "repository-url" not in publish["with"]
