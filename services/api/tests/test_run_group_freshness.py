@@ -171,3 +171,22 @@ def test_rounds_coverage_statement_reads_both_membership_arms_unfiltered() -> No
         "revision",
         "omission_trial_ids",
     ]
+
+
+def test_stored_rounds_write_defaults_coverage_fields_to_none_for_unknown() -> None:
+    """Omitting coverage fields on `StoredRoundsWrite` leaves them `None` (unknown),
+    never empty `[]`/`{}` which STA-868B would treat as known-clean."""
+    from ge_api.services.custom_benchmark_run_scores import StoredRoundsWrite
+
+    written = StoredRoundsWrite(
+        sources=[],
+        unattributed=[],
+        trial_ids=[],
+        run_group_ids=[],
+        named_run_group_ids=[],
+        task_ids=[],
+        page_trial_ids=[],
+    )
+    assert written.coverage_group_ids is None
+    assert written.coverage_group_revisions is None
+    assert written.coverage_omissions is None

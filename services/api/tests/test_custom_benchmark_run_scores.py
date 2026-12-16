@@ -877,7 +877,6 @@ async def test_shadow_writer_stores_omissions_aligned_revisions_and_notifies_sco
     assert headers[0].coverage_group_ids == [visible_group, hidden_group, empty_group]
     assert headers[0].coverage_group_revisions == [2, 4, 0]
     assert headers[0].coverage_omissions == {str(hidden_group): [str(trial_c)]}
-    assert "generation" not in sa.inspect(headers[0]).attrs.generation.history.added
     assert not sa.inspect(headers[0]).attrs.generation.history.has_changes()
     assert any(
         "DELETE FROM stored_benchmark_rounds" in sql for sql in write_session.executed

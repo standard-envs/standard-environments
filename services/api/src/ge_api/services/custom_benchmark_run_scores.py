@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -88,9 +88,9 @@ class StoredRoundsWrite:
     named_run_group_ids: list[UUID]
     task_ids: list[UUID]
     page_trial_ids: list[UUID]
-    coverage_group_ids: list[UUID] = field(default_factory=list)
-    coverage_group_revisions: list[int] = field(default_factory=list)
-    coverage_omissions: dict[str, list[str]] = field(default_factory=dict)
+    coverage_group_ids: list[UUID] | None = None
+    coverage_group_revisions: list[int] | None = None
+    coverage_omissions: dict[str, list[str]] | None = None
 
 
 def _ratio(
