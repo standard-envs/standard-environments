@@ -1623,3 +1623,26 @@ it("waits to auto-select a default candidate until both Analyze sources settle",
   expect(screen.getByRole("checkbox", { name: new RegExp(roundId) })).not.toBeChecked();
   expect(vi.mocked(fetchAnalyses).mock.calls.some(([target]) => target.kind === "round")).toBe(false);
 });
+
+it("preserves a selected Zero round in URL and storage when switching to Metrics and back to SE Analyze", async () => {
+  const roundId = "99999999-9999-4999-8999-999999999999";
+  synced.publishDatasetRounds(FIRST, zeroAnalyzeHeader([zeroAnalyzeRound(roundId, "metrics-switch-round")]) as never);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${roundId}&baseline=${roundId}`);
+  const user = userEvent.setup();
+  mount("dataset");
+  await openAnalyze();
+
+  expect(await screen.findByRole("checkbox", { name: new RegExp(roundId) })).toBeChecked();
+  expect(screen.getByRole("radio", { name: new RegExp(roundId) })).toBeChecked();
+
+  // Switch to Standard Metrics: datasetRounds disables while runList remains cached; round selection must not be pruned.
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([roundId]);
+  expect(new URLSearchParams(window.location.search).get("baseline")).toBe(roundId);
+
+  // Returning to SE Analyze keeps the round checked and selected as baseline.
+  await openAnalyze();
+  expect(await screen.findByRole("checkbox", { name: new RegExp(roundId) })).toBeChecked();
+  expect(screen.getByRole("radio", { name: new RegExp(roundId) })).toBeChecked();
+});
