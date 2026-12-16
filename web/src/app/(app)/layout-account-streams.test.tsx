@@ -11,6 +11,8 @@ vi.mock("@rocicorp/zero", /** Preserve schema helpers and replace only the netwo
   Zero: /** Record the real provider's connection and disposal. */ class {
     /** Track a new identity-scoped replica. */
     constructor() { fake.zeroOpen(); }
+    /** The state a new Zero 1.12 client starts in, which the provider watches (STA-890). */
+    connection = { state: { current: { name: "initializing" }, subscribe: /** Hold no listener: this replica never changes state. */ () => /** Nothing to release. */ () => undefined } };
     /** Record replica disposal. */
     close() { fake.zeroClose(); return Promise.resolve(); }
   },
