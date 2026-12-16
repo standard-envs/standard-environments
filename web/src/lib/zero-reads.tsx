@@ -1336,10 +1336,14 @@ export function useZeroCustomMemberList(
   const partial = typeof result === "object" && "partial" in result && result.partial;
   const [first, setFirst] = useState<{ key: string; restarted: boolean }>();
   const decided = first?.key === deadlineKey ? first : undefined;
-  const shown = useZeroPendingDeadline(result, decided?.restarted ? JSON.stringify([deadlineKey, "first page"]) : deadlineKey, partial, "customBenchmarks.members");
-  // Review findings (same-key disable and enable keep the decision; other deadline reads lack the restart) stand invalid: after a whole
-  // list an enable shows it at once and a reopened first page still gets 3 s from its arrival, and no other read sends a partial window.
-  if (!decided && result !== undefined && (shown === undefined || result !== ZERO_PENDING)) setFirst({ key: deadlineKey, restarted: partial && shown !== undefined });
+  const clockKey = decided?.restarted ? JSON.stringify([deadlineKey, "first page"]) : deadlineKey;
+  const shown = useZeroPendingDeadline(result, clockKey, partial, "customBenchmarks.members");
+  const firstWaitEnded = result !== undefined && (shown === undefined || result !== ZERO_PENDING); // Zero answered or the deadline fired
+  const pageInTime = partial && shown !== undefined;
+  // Review finding (a same-key disable and enable keeps the decision) stands as the contract: only the first wait under a viewer and
+  // benchmark restarts, so Tasks reopened after that wait timed out keeps the enable's clock and a page 2 s in goes to REST 1 s later (T15).
+  // Review finding (other deadline reads lack the restart) stands invalid: no other read sends a partial window.
+  if (!decided && firstWaitEnded) setFirst({ key: deadlineKey, restarted: pageInTime });
   else if (first && !decided) setFirst(undefined); // a switch to another key discards the last key's decision
   return shown;
 }

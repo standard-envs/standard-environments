@@ -495,3 +495,27 @@ it("starts a benchmark's return fresh after its whole first visit and another be
   expect(run.ids()).toEqual(taskIds(601));
   expect(await run.finish()).toEqual(finished(5));
 });
+
+it("keeps the enable's clock when Tasks reopens after a timed-out first wait", /** Deadline at 3 000, hidden at 3 500, shown at 4 500, first page at 6 500 and no rest: REST at 7 500, not 9 500. */ async () => {
+  const run = await start("t15-timeout-toggle", { benchmarkId: A, enabled: true });
+  await run.to(2999);
+  expect(run.state()).toMatchObject({ list: "pending", rest: [] });
+  await run.to(3000);
+  expect(run.state()).toMatchObject({ list: "rest", rest: ["offset0@3000"], slow: 1 });
+  await run.to(3500);
+  await run.rerender({ benchmarkId: A, enabled: false });
+  expect(run.state()).toMatchObject({ list: "rest", rest: ["offset0@3000"] });
+  await run.to(4500);
+  await run.rerender({ benchmarkId: A, enabled: true });
+  expect(run.state()).toMatchObject({ list: "pending", rows: null, rest: ["offset0@3000"] });
+  await run.to(6500);
+  await run.window(A, 601, 0);
+  expect(run.state()).toMatchObject({ list: "partial:100", rows: 100, fromZero: true, waiting: true });
+  await run.to(7499);
+  expect(run.state()).toMatchObject({ list: "partial:100", rows: 100, rest: ["offset0@3000"], slow: 1 });
+  await run.to(7500);
+  expect(run.state()).toMatchObject({ list: "rest", rows: null, rest: ["offset0@3000"], slow: 1 });
+  await run.to(8000);
+  expect(run.state()).toMatchObject({ list: "rest", rows: null, rest: ["offset0@3000"], slow: 1 });
+  expect(await run.finish()).toEqual(finished(3, ["offset0@8000"]));
+});
