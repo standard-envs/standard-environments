@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -96,7 +96,7 @@ class StoredDatasetBuild:
     task_ids: list[UUID]
     trial_ids: list[UUID]
     rounds: list[StoredRound]
-    gap_task_ids: list[UUID] = ()  # type: ignore[assignment]
+    gap_task_ids: list[UUID] = field(default_factory=list)
     complete_round_count: int = 0
 
 
@@ -226,12 +226,8 @@ async def dataset_rounds_for_store(
     fetched = result.mappings().all()
     rows = [row for row in fetched if row["config_digest"] is not None]
     task_ids = list(fetched[0]["member_ids"] or []) if fetched else []
-    ordinals = list(fetched[0].get("member_ordinals") or []) if fetched else []
-    ordinal_to_task = (
-        dict(zip(ordinals, task_ids, strict=True))
-        if len(ordinals) == len(task_ids)
-        else {idx + 1: task_id for idx, task_id in enumerate(task_ids)}
-    )
+    ordinals = list(fetched[0]["member_ordinals"] or []) if fetched else []
+    ordinal_to_task = dict(zip(ordinals, task_ids, strict=True))
     trial_ids = {trial for row in rows for trial in row["dependencies"]}
     # Review finding (hidden member enters `gap_task_ids`) does not hold: `gaps` CTE
     # filters `public_task_clause()` before aggregating `missing_ordinals`, so hidden
