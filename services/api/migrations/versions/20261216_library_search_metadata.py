@@ -149,6 +149,8 @@ def upgrade() -> None:
     under an exclusive lock (570 rows took 38 ms on PostgreSQL 18.7, 2026-12-16)."""
     # bounded: DDL only; defines `search_lower_v1` and touches no rows.
     op.execute(_function())
+    # Review: no lock_timeout of its own: env.py's `bound_lock_waits` sets a 2 s one on
+    # every migration transaction, and a lost lock reruns the whole revision.
     op.add_column(
         "datasets",
         sa.Column(
