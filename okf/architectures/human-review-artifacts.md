@@ -101,7 +101,7 @@ would corrupt the image.
 ## Rendering
 
 The renderer reconstructs allowlisted HTML, passive SVG and a restricted CSS subset
-under display policy `html-revision-passive-v1`. Anchors keep their tag for CSS matching
+under display policy `html-revision-passive-v2`. Anchors keep their tag for CSS matching
 with navigation attributes removed, and buttons stay as forced-disabled `type=button`
 elements. An HTML head title stays document metadata outside body text and redlines.
 
@@ -135,6 +135,8 @@ Prepared documents carry a deny-by-default CSP and no-referrer metadata and are 
 only to an iframe `srcdoc` with an empty `sandbox` attribute. Never add
 `allow-same-origin`, scripts, forms, popups or navigation permissions. Host controls own
 choices and identity revelation, so authored markup cannot save a decision.
+The v2 CSP omits the unsupported `navigate-to` directive; previously stored documents
+keep their original CSP and can still report it as unrecognized.
 
 Public activation requires verified browser sandbox and network isolation, remote lane
 publication and complete authorized CLI import, each recorded with the change that
