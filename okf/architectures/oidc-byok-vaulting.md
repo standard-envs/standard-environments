@@ -129,7 +129,10 @@ Changing the URL or network requires entering the client key again. A manual ref
 the stored secret and discards its result if a replacement or revoke wins.
 The credential row holds the URL, model IDs, listing time, capabilities and optional tailnet ID.
 Proxy discovery sends the pinned Codex version and saves only public model fields.
-Refresh models updates the listing. Check usage cannot read proxy quotas.
+Refresh models replaces older mixed lists with models for the saved provider.
+The API pairs visible slugs with the plain list's `owned_by` field when
+needed. Older ID-only snapshots use the provider's family prefixes until
+refresh. Check usage cannot read proxy quotas.
 Only the URL and tailnet ID join the owner's Zero metadata. A composite foreign key
 binds the link to an owner. Settings lists the owner's active network names and IDs.
 Both create and replace check the submitted network name (120 characters)

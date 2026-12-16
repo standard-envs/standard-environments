@@ -1,0 +1,77 @@
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/fix-proxy-model-ownership"
+  at: "2026-12-16T23:07:12.740551Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for candidate_credentials_for_agent, CLI API proxy and proxy credentials. Checked the two ADR passages on refresh and retry. Did not reread unrelated authorization, submission or retry flows."
+  details: "Analysis choices now follow the selected harness. No subscription refresh, retry, security policy or run submission change."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/fix-proxy-model-ownership"
+  at: "2026-12-16T23:07:12.740551Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for candidate_credentials_for_agent, CLI API proxy and proxy credentials. Checked the two ADR passages on refresh and retry. Did not reread unrelated authorization, submission or retry flows."
+  details: "Analysis choices now follow the selected harness. No subscription refresh, retry, security policy or run submission change."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/fix-proxy-model-ownership"
+  at: "2026-12-16T23:07:12.740551Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for candidate_credentials_for_agent, CLI API proxy and proxy credentials. Checked the two ADR passages on refresh and retry. Did not reread unrelated authorization, submission or retry flows."
+  details: "Analysis choices now follow the selected harness. No subscription refresh, retry, security policy or run submission change."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "codex/fix-proxy-model-ownership"
+  at: "2026-12-16T23:07:12.740551Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for candidate_credentials_for_agent, CLI API proxy and proxy credentials. Checked the two ADR passages on refresh and retry. Did not reread unrelated authorization, submission or retry flows."
+  details: "Analysis choices now follow the selected harness. No subscription refresh, retry, security policy or run submission change."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "codex/fix-proxy-model-ownership"
+  at: "2026-12-16T23:07:12.740551Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for candidate_credentials_for_agent, CLI API proxy and proxy credentials. Checked the two ADR passages on refresh and retry. Did not reread unrelated authorization, submission or retry flows."
+  details: "Analysis choices now follow the selected harness. No subscription refresh, retry, security policy or run submission change."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-proxy-model-ownership"
+  at: "2026-12-16T23:07:12.740551Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for candidate_credentials_for_agent, CLI API proxy and proxy credentials. Checked the two ADR passages on refresh and retry. Did not reread unrelated authorization, submission or retry flows."
+  details: "Analysis choices now follow the selected harness. No subscription refresh, retry, security policy or run submission change."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "codex/fix-proxy-model-ownership"
+  at: "2026-12-16T23:07:28.220372Z"
+  kind: reread
+  status: pass
+  method: "Read proxy and credential choice sections against discover_proxy, proxy_catalog, offers_proxy, list_agent_roster and candidate_credentials_for_agent. Verified ownership and stored counts with the settings refresh service. Did not reread unrelated gateway and trial sections."
+  details: "Match versioned slugs to plain model owners, scope native CLI proxy choices to the harness, and retain family fallback for older listings."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/fix-proxy-model-ownership"
+  at: "2026-12-16T23:07:28.220372Z"
+  kind: reread
+  status: pass
+  method: "Read proxy and credential choice sections against discover_proxy, proxy_catalog, offers_proxy, list_agent_roster and candidate_credentials_for_agent. Verified ownership and stored counts with the settings refresh service. Did not reread unrelated gateway and trial sections."
+  details: "Match versioned slugs to plain model owners, scope native CLI proxy choices to the harness, and retain family fallback for older listings."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/fix-proxy-model-ownership"
+  at: "2026-12-16T23:07:28.220372Z"
+  kind: reread
+  status: pass
+  method: "Read proxy and credential choice sections against discover_proxy, proxy_catalog, offers_proxy, list_agent_roster and candidate_credentials_for_agent. Verified ownership and stored counts with the settings refresh service. Did not reread unrelated gateway and trial sections."
+  details: "Match versioned slugs to plain model owners, scope native CLI proxy choices to the harness, and retain family fallback for older listings."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/fix-proxy-model-ownership"
+  at: "2026-12-16T23:07:28.220372Z"
+  kind: reread
+  status: pass
+  method: "Read proxy and credential choice sections against discover_proxy, proxy_catalog, offers_proxy, list_agent_roster and candidate_credentials_for_agent. Verified ownership and stored counts with the settings refresh service. Did not reread unrelated gateway and trial sections."
+  details: "Match versioned slugs to plain model owners, scope native CLI proxy choices to the harness, and retain family fallback for older listings."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/fix-proxy-model-ownership"
+  at: "2026-12-16T23:07:28.220372Z"
+  kind: reread
+  status: pass
+  method: "Read proxy and credential choice sections against discover_proxy, proxy_catalog, offers_proxy, list_agent_roster and candidate_credentials_for_agent. Verified ownership and stored counts with the settings refresh service. Did not reread unrelated gateway and trial sections."
+  details: "Match versioned slugs to plain model owners, scope native CLI proxy choices to the harness, and retain family fallback for older listings."

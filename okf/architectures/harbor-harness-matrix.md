@@ -192,7 +192,11 @@ which reaches both the catalog route price and the gateway registration.
 
 **CLI API proxy (STA-852).** The pinned Antigravity adapter accepts
 `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_API_KEY` and the OpenAI wire protocol.
-The adapter uses those settings for the proxy endpoint and client key. No
+The adapter uses those settings for the proxy endpoint and client key.
+The picker uses the harness's registered provider for native CLI proxies.
+Antigravity can list both Gemini and Claude IDs. Claude Code lists the
+Anthropic proxy. Generic clients retain explicit proxy choices, and a provider
+without a dedicated CLI remains available to clients using its protocol. No
 LiteLLM route or gateway smoke proof is involved. Proxy routes offer reasoning
 effort when the harness accepts it and the saved model lists compatible levels.
 Harbor checks and trial rendering apply the pinned CLI transport settings
