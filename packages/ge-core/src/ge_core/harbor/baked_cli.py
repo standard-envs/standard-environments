@@ -200,7 +200,6 @@ def _registered_supports_baked_cli_skip(harness: str) -> bool:
 
 def _agent_version_check(
     harness: str,
-    model_name: str | None,
     version: str | None,
     *,
     logs_dir: Path,
@@ -210,7 +209,7 @@ def _agent_version_check(
         cls = AgentFactory.get_agent_class_from_config(AgentConfig(name=harness))
         if not issubclass(cls, BaseInstalledAgent):
             return None
-        kwargs: dict[str, Any] = {"logs_dir": logs_dir, "model_name": model_name}
+        kwargs: dict[str, Any] = {"logs_dir": logs_dir, "model_name": None}
         if version is not None:
             kwargs["version"] = version
         agent = cls(**kwargs)
@@ -516,9 +515,7 @@ def probe_job_baked_clis(
                 False, 0, f"harness {harness} has no baked-CLI skip check"
             )
         version = _requested_version(agent)
-        model = agent.get("model_name")
-        model_name = model if isinstance(model, str) else None
-        spec = _agent_version_check(harness, model_name, version, logs_dir=logs_dir)
+        spec = _agent_version_check(harness, version, logs_dir=logs_dir)
         if spec is None:
             return BakedCliProbeResult(
                 False, 0, f"harness {harness} provides no version command"
