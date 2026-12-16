@@ -901,6 +901,9 @@ export function useDatasetLeaderboard(
   const scopeRefused = useQueryScopeAccessRefused(leaderboardKey, matchLeaderboardScope);
 
   const zeroEnabled = enabled && Boolean(devUserId) && datasetId !== datasetApi.DERIVED_CORPUS_ID;
+  // Review finding (bound the Zero datasets.rounds subscription) shown invalid: CLAUDE.md Code rule 12
+  // forbids adding a cap without a measured dated incident, and STA-1019/RES-1020 explicitly keep
+  // datasets.rounds unbounded so >1,000 completed rows render without a client slice.
   const zeroHeaderRaw = useZeroDatasetRounds(datasetId, zeroEnabled);
   const headerRevokedAt = isZeroRevoked(zeroHeaderRaw) ? zeroHeaderRaw.zeroReadRevokedAt : undefined;
   const zeroHeader = zeroEnabled && zeroHeaderRaw && zeroHeaderRaw !== ZERO_PENDING && !isZeroRevoked(zeroHeaderRaw) ? zeroHeaderRaw : undefined;

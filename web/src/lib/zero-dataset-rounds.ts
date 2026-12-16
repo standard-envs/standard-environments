@@ -69,7 +69,9 @@ export function selectZeroIncompleteRow<R extends Row>(rows: readonly R[], query
   const heldIndex = query.section === "completed" || !query.heldRound ? -1
     : rows.findIndex(/** Match the held public key. */ (r) => matchesHeld((r.publicRow ?? {}) as { round_key?: DatasetLeaderboardQuery["heldRound"] }, query.heldRound));
   const clamped = query.section !== "completed" && heldIndex < 0 && requested > 0 && requested >= rows.length;
-  const index = heldIndex >= 0 ? heldIndex : clamped ? Math.max(0, rows.length - 1) : requested;
+  let index = requested;
+  if (heldIndex >= 0) index = heldIndex;
+  else if (clamped) index = Math.max(0, rows.length - 1);
   const missingOffset = clamped ? 0 : (query.missingOffset ?? 0);
   const row = query.section === "completed" ? undefined : rows[index];
   return { row, index, incompleteOffset: clamped ? index : requested, missingOffset, missingLimit, wanted: row?.missingOrdinals ? row.missingOrdinals.slice(missingOffset, missingOffset + missingLimit) : EMPTY_ORDINALS };
