@@ -5,7 +5,7 @@ import type { Row, Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
-import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold, watchConnection } from "./zero-connection";
+import { ZERO_PENDING, ZERO_QUERY_TTL, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold, watchConnection } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
 import { queries, REPO_IMPORTS_WINDOW, type UsageAttemptsArgs, type ChargeRunsArgs } from "../../../services/zero/src/queries";
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
@@ -150,7 +150,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
     };
     /** Watch the viewer's own row: a list generation past the token's takes over any mint in flight with a fresh one, and the new token makes Zero re-run every query. */
     const watch = (client: Zero<Schema>) => {
-      const view = client.materialize(queries.viewer.generation({}), { ttl: 60 });
+      const view = client.materialize(queries.viewer.generation({}), { ttl: ZERO_QUERY_TTL });
       // Review finding (a failed mint here sends a tab whose old token is still good to REST for 30 s), shown invalid: that is the one rule for a
       // failed mint, the refresh's too, and after a list change REST is the read that checks access now; once the 5 s timers go, a kept client would hold the old answer.
       // Review finding (a mint naming a generation below the row's would mint again on every delivery), shown invalid: the mint reads the primary
@@ -341,7 +341,7 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
 
 /** Keep a narrow metadata subscription live while allowing an absent replica to use REST. */
 export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: string, enabled: boolean) {
-  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.trials.display({ trialId: trialId as string, artifactPath }), { ttl: 60 }), [trialId, artifactPath]);
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.trials.display({ trialId: trialId as string, artifactPath }), { ttl: ZERO_QUERY_TTL }), [trialId, artifactPath]);
   return useZeroDisplay(trialId ? JSON.stringify([trialId, artifactPath]) : undefined, materialize, enabled, "trials.display");
 }
 
@@ -381,7 +381,7 @@ export function isZeroRevoked(value: unknown): value is { zeroReadRevokedAt: num
 
 /** Open the live current canonical publication list in the replica. */
 const openDatasetPublications = (zero: Zero<Schema>) =>
-  zero.materialize(queries.datasets.list({}), { ttl: 60 }) as FileView;
+  zero.materialize(queries.datasets.list({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Read current Library publications from Zero; an empty list is a completed answer. */
 export function useZeroDatasets(
   enabled: boolean,
@@ -451,7 +451,7 @@ export function useZeroDataset(
   const valid = datasetId && UUID_PATTERN.test(datasetId) ? datasetId.toLowerCase() : undefined;
   const materialize = useCallback(
     /** Open one canonical publication header query in Zero. */
-    (zero: Zero<Schema>) => zero.materialize(queries.datasets.get({ datasetId: valid as string }), { ttl: 60 }) as DisplayView,
+    (zero: Zero<Schema>) => zero.materialize(queries.datasets.get({ datasetId: valid as string }), { ttl: ZERO_QUERY_TTL }) as DisplayView,
     [valid],
   );
   return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "datasets.get") as
@@ -471,7 +471,7 @@ export function useZeroCustomBenchmark(
   const materialize = useCallback(
     /** Open the keyed custom benchmark header query in Zero. */
     (zero: Zero<Schema>): DisplayView => {
-      const view = zero.materialize(queries.customBenchmarks.get({ benchmarkId: valid as string }), { ttl: 60 });
+      const view = zero.materialize(queries.customBenchmarks.get({ benchmarkId: valid as string }), { ttl: ZERO_QUERY_TTL });
       if (consumer === "header") return view;
       return {
         /** Community can supply the parent before the owner's relation arrives. Wait for this view's first complete answer. */
@@ -497,7 +497,7 @@ export function useZeroCustomBenchmark(
 
 /** Observe immutable task revisions while fresh workspace capabilities continue to come from REST. */
 export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean) {
-  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.tasks.display({ taskId: taskId as string }), { ttl: 60 }), [taskId]);
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.tasks.display({ taskId: taskId as string }), { ttl: ZERO_QUERY_TTL }), [taskId]);
   return settled(useZeroDisplay(taskId, materialize, enabled));
 }
 
@@ -507,7 +507,7 @@ export type ZeroViewerProfile = { userId: string; firstName: string | null; last
   profileComplete: boolean; recordGatewayCalls: boolean };
 /** The viewer's own profile row; nothing names another account, so the read takes no id. */
 export function useZeroViewerProfile(enabled: boolean, read?: string): ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  const materialize = useCallback(/** The viewer's own profile view. */ (zero: Zero<Schema>) => zero.materialize(queries.viewer.profile({}), { ttl: 60 }), []);
+  const materialize = useCallback(/** The viewer's own profile view. */ (zero: Zero<Schema>) => zero.materialize(queries.viewer.profile({}), { ttl: ZERO_QUERY_TTL }), []);
   return useZeroDisplay("viewer-profile", materialize, enabled, read) as ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
@@ -515,7 +515,7 @@ export function useZeroViewerProfile(enabled: boolean, read?: string): ZeroViewe
 export type ZeroApiKey = { prefix: string; userId: string; label: string | null; createdAt: number;
   lastUsedAt: number | null; expiresAt: number | null; revokedAt: number | null };
 /** The viewer's own key rows, live. */
-const openApiKeys = (zero: Zero<Schema>) => zero.materialize(queries.apiKeys.own({}), { ttl: 60 }) as FileView;
+const openApiKeys = (zero: Zero<Schema>) => zero.materialize(queries.apiKeys.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A key row unchanged; the page decides at each date which rows stay listed. */
 const pickApiKey = (row: ZeroApiKey): ZeroApiKey => row;
 /** The viewer's own API keys, newest first; an empty list is an answer, not a withdrawal. */
@@ -526,7 +526,7 @@ export function useZeroApiKeys(enabled: boolean): ZeroApiKey[] | { zeroReadRevok
 /** The token owner's durable call-record deletion status. */
 export type ZeroGatewayCallDeletion = { userId: string; pending: boolean; generation: number };
 /** Open only the token owner's request. */
-const openGatewayCallDeletion = (zero: Zero<Schema>) => zero.materialize(queries.gatewayCallDeletions.own({}), { ttl: 60 }) as FileView;
+const openGatewayCallDeletion = (zero: Zero<Schema>) => zero.materialize(queries.gatewayCallDeletions.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The status row as published. */
 const pickGatewayCallDeletion = (row: ZeroGatewayCallDeletion): ZeroGatewayCallDeletion => row;
 /** Read the caller's request, including a complete empty answer, with REST fallback on disconnect. */
@@ -541,7 +541,7 @@ export type ZeroApiKeyRuns = ZeroApiKey & { readonly runs: readonly ZeroApiKeyRu
 /** Read an expanded key's stored run summaries from its live replica only. */
 export function useZeroApiKeyRuns(prefix: string, enabled: boolean): ZeroApiKeyRuns | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const connected = useZeroConnected();
-  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.apiKeys.runs({ prefix }), { ttl: 60 }), [prefix]);
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.apiKeys.runs({ prefix }), { ttl: ZERO_QUERY_TTL }), [prefix]);
   const answer = useZeroDisplay(prefix ? JSON.stringify(["api-key-runs", prefix]) : undefined, materialize, enabled && !!prefix);
   return (answer === ZERO_PENDING || connected ? answer : undefined) as ZeroApiKeyRuns | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
@@ -556,7 +556,7 @@ export type ZeroOrg = { name: string; displayName?: string | null; githubLogin?:
   members?: ZeroOrgMember[]; githubGrants?: ZeroGithubGrant[] };
 
 /** The orgs the viewer belongs to by a named row, live. */
-const openNamedOrgs = (zero: Zero<Schema>) => zero.materialize(queries.organizations.named({}), { ttl: 60 }) as FileView;
+const openNamedOrgs = (zero: Zero<Schema>) => zero.materialize(queries.organizations.named({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** An org row unchanged; the page decides which members are fresh. */
 const pickOrg = (row: ZeroOrg) => row;
 /** The viewer's named-member orgs; an empty list is an answer. */
@@ -565,14 +565,14 @@ export function useZeroNamedOrgs(enabled: boolean): ZeroOrg[] | { zeroReadRevoke
 }
 
 /** The orgs the viewer reaches through a fresh GitHub grant, live. */
-const openGithubOrgs = (zero: Zero<Schema>) => zero.materialize(queries.organizations.github({}), { ttl: 60 }) as FileView;
+const openGithubOrgs = (zero: Zero<Schema>) => zero.materialize(queries.organizations.github({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The viewer's GitHub-only orgs; an empty list is an answer. */
 export function useZeroGithubOrgs(enabled: boolean): ZeroOrg[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows<ZeroOrg>("organizations-github", openGithubOrgs, pickOrg, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "organizations.github" });
 }
 
 /** The viewer's fresh Organization grants, the logins an org may link. */
-const openGithubOrganizations = (zero: Zero<Schema>) => zero.materialize(queries.githubOrganizations.own({}), { ttl: 60 }) as FileView;
+const openGithubOrganizations = (zero: Zero<Schema>) => zero.materialize(queries.githubOrganizations.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A grant row unchanged; the hook drops the ones past their 30-day freshness. */
 const pickGithubGrant = (row: ZeroGithubGrant) => row;
 /** The viewer's own fresh Organization grants; an empty list is an answer. */
@@ -592,7 +592,7 @@ export type ZeroBillingDetail = ZeroBillingOrganization & { invitations?: ZeroBi
 export type ZeroReceivedInvitation = ZeroBillingInvitation & { organization?: ZeroBillingOrganization | null; inviter?: { displayName?: string | null } | null };
 
 /** The billing organizations the viewer may use, live. */
-const openUsableOrganizations = (zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.usable({}), { ttl: 60 }) as FileView;
+const openUsableOrganizations = (zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.usable({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A billing organization row unchanged; the page maps it to its shape. */
 const pickBillingOrganization = (row: ZeroBillingOrganization) => row;
 /** The viewer's usable billing organizations; an empty list is an answer. */
@@ -601,7 +601,7 @@ export function useZeroUsableOrganizations(enabled: boolean): ZeroBillingOrganiz
 }
 
 /** The invitations sent to the viewer's own email, live. */
-const openReceivedInvitations = (zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.received({}), { ttl: 60 }) as FileView;
+const openReceivedInvitations = (zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.received({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** An invitation row unchanged; the page maps it to its shape. */
 const pickReceivedInvitation = (row: ZeroReceivedInvitation) => row;
 /** The invitations the viewer can accept; an empty list is an answer. */
@@ -611,7 +611,7 @@ export function useZeroReceivedInvitations(enabled: boolean): ZeroReceivedInvita
 
 /** One billing organization's members and pending invitations, live; REST answers when the replica cannot. */
 export function useZeroOrganizationDetail(organizationId: string | undefined, enabled: boolean): ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.detail({ organizationId: organizationId as string }), { ttl: 60 }), [organizationId]);
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.detail({ organizationId: organizationId as string }), { ttl: ZERO_QUERY_TTL }), [organizationId]);
   return useZeroDisplay(organizationId, materialize, enabled, "billingOrganizations.detail", true) as ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
@@ -626,11 +626,11 @@ export type ZeroPersonInvitation = { invitationId: string; email: string; state:
 export type ZeroPeopleState = { stateId: string; checkedAt: number | null; intervalSeconds: number;
   configured: boolean; invitationsAt: number | null; ownerKey: string };
 /** Open the owner's account view. */
-const openPeopleAccounts = (zero: Zero<Schema>) => zero.materialize(queries.people.accounts({}), { ttl: 60 }) as FileView;
+const openPeopleAccounts = (zero: Zero<Schema>) => zero.materialize(queries.people.accounts({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the owner's pending-invitation view. */
-const openPeopleInvitations = (zero: Zero<Schema>) => zero.materialize(queries.people.invitations({}), { ttl: 60 }) as FileView;
+const openPeopleInvitations = (zero: Zero<Schema>) => zero.materialize(queries.people.invitations({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the owner's directory-state view. */
-const openPeopleState = (zero: Zero<Schema>) => zero.materialize(queries.people.state({}), { ttl: 60 }) as FileView;
+const openPeopleState = (zero: Zero<Schema>) => zero.materialize(queries.people.state({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** An account row unchanged. A new function each render would reopen the view. */
 const pickPersonAccount = (row: ZeroPersonAccount): ZeroPersonAccount => row;
 /** An invitation row unchanged. A new function each render would reopen the view. */
@@ -681,11 +681,11 @@ export type ZeroActivityLaunchBucket = {
 };
 
 /** Open the owner's folded Activity in-flight counts view. */
-const openActivityInFlight = (zero: Zero<Schema>) => zero.materialize(queries.activity.inFlight({}), { ttl: 60 }) as FileView;
+const openActivityInFlight = (zero: Zero<Schema>) => zero.materialize(queries.activity.inFlight({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the owner's unfolded Activity in-flight deltas view. */
-const openActivityInFlightDeltas = (zero: Zero<Schema>) => zero.materialize(queries.activity.inFlightDeltas({}), { ttl: 60 }) as FileView;
+const openActivityInFlightDeltas = (zero: Zero<Schema>) => zero.materialize(queries.activity.inFlightDeltas({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the owner's 30-day plugin-launch bucket view. */
-const openActivityLaunches = (zero: Zero<Schema>) => zero.materialize(queries.activity.launches({}), { ttl: 60 }) as FileView;
+const openActivityLaunches = (zero: Zero<Schema>) => zero.materialize(queries.activity.launches({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Activity in-flight count row unchanged. */
 const pickActivityInFlight = (row: ZeroActivityInFlightCount): ZeroActivityInFlightCount => row;
 /** Activity in-flight delta row unchanged. */
@@ -721,15 +721,15 @@ const usageId = (read: string, month: string | null) => (month === null ? undefi
 /** The month an id from `usageId` names. */
 const usageMonth = (id: string) => id.slice(id.indexOf(":") + 1);
 /** Open the owner's month index view. */
-const openUsageIndex = (zero: Zero<Schema>) => zero.materialize(queries.computeUsage.index({}), { ttl: 60 }) as FileView;
+const openUsageIndex = (zero: Zero<Schema>) => zero.materialize(queries.computeUsage.index({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open one month's stored books. */
-const openUsageMonth = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.month({ month: usageMonth(id) }), { ttl: 60 }) as FileView;
+const openUsageMonth = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.month({ month: usageMonth(id) }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the owner's markup rows. */
-const openUsageMarkups = (zero: Zero<Schema>) => zero.materialize(queries.computeUsage.markups({}), { ttl: 60 }) as FileView;
+const openUsageMarkups = (zero: Zero<Schema>) => zero.materialize(queries.computeUsage.markups({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the probe for a waiting rewrite of one month's lines. */
-const openUsagePendingMonths = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.pendingMonths({ month: usageMonth(id) }), { ttl: 60 }) as FileView;
+const openUsagePendingMonths = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.pendingMonths({ month: usageMonth(id) }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the probe for a waiting rebuild of one month's view. */
-const openUsagePendingViews = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.pendingViews({ month: usageMonth(id) }), { ttl: 60 }) as FileView;
+const openUsagePendingViews = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.pendingViews({ month: usageMonth(id) }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** An index row unchanged. */
 const pickUsageState = (row: ZeroComputeUsageState): ZeroComputeUsageState => row;
 /** A month row unchanged. */
@@ -764,7 +764,7 @@ export type ZeroComputeUsageAttemptsArgs = UsageAttemptsArgs;
 export type ZeroComputeUsageAttempt = { attemptId: string; document: StoredAttemptDocument; ownerKey: string };
 /** Open one sorted window of a person's stored attempts, keyed by its serialised args. */
 const openUsageAttempts = (zero: Zero<Schema>, key: string) =>
-  zero.materialize(queries.computeUsage.attempts(JSON.parse(key) as ZeroComputeUsageAttemptsArgs), { ttl: 60 }) as FileView;
+  zero.materialize(queries.computeUsage.attempts(JSON.parse(key) as ZeroComputeUsageAttemptsArgs), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** An attempt view row copied to the fields the drill-down needs. */
 const pickUsageAttempt = ({ attemptId, document, ownerKey }: ZeroComputeUsageAttempt): ZeroComputeUsageAttempt => ({ attemptId, document, ownerKey });
 /** One user-month's stored attempts in REST's sort order, bounded to *args.limit*. */
@@ -779,9 +779,9 @@ export function useZeroComputeUsageAttempts(
 }
 
 /** Own charge totals, live. */
-const openMineCharges = (zero: Zero<Schema>) => zero.materialize(queries.charges.mine({}), { ttl: 60 }) as FileView;
+const openMineCharges = (zero: Zero<Schema>) => zero.materialize(queries.charges.mine({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** One shared organization's owner-only totals. */
-const openOrganizationCharges = (zero: Zero<Schema>, organizationId: string) => zero.materialize(queries.charges.organization({ organizationId }), { ttl: 60 }) as FileView;
+const openOrganizationCharges = (zero: Zero<Schema>, organizationId: string) => zero.materialize(queries.charges.organization({ organizationId }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Pass through the charge-only total row. */
 const pickChargeTotal = (row: ChargeTotal) => row;
 /** Totals for the account or the selected organization; an empty result is an answer. */
@@ -791,7 +791,7 @@ export function useZeroChargeTotals(organizationId: string | undefined, enabled:
   });
 }
 /** A window of the selected month's newest runs. */
-const openChargeRuns = (zero: Zero<Schema>, key: string) => zero.materialize(queries.charges.runs(JSON.parse(key) as ChargeRunsArgs), { ttl: 60 }) as FileView;
+const openChargeRuns = (zero: Zero<Schema>, key: string) => zero.materialize(queries.charges.runs(JSON.parse(key) as ChargeRunsArgs), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Pass through the charge-only run row. */
 const pickChargeRun = (row: ChargeRun) => row;
 /** The live window, keyed by all query arguments. */
@@ -811,7 +811,7 @@ export function useZeroOrganizationBalance(
   const valid = organizationId && UUID_PATTERN.test(organizationId) ? organizationId.toLowerCase() : undefined;
   const materialize = useCallback(
     /** Open the owner-scoped organization balance view in Zero. */
-    (zero: Zero<Schema>) => zero.materialize(queries.charges.balance({ organizationId: valid as string }), { ttl: 60 }) as DisplayView,
+    (zero: Zero<Schema>) => zero.materialize(queries.charges.balance({ organizationId: valid as string }), { ttl: ZERO_QUERY_TTL }) as DisplayView,
     [valid],
   );
   return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "charges.balance", true) as
@@ -828,7 +828,7 @@ export type ZeroRepoSource = { sourceId: string; ownerId: string; installationId
   fullName: string; defaultBranch: string; manifestPath: string; createdAt: number; benchmarks?: ZeroRepoBenchmark[];
   snapshot?: RepoSnapshot | null; snapshotStaleAt?: number | null };
 /** The viewer's connected repositories with their links, live. */
-const openRepoSources = (zero: Zero<Schema>) => zero.materialize(queries.repoSources.own({}), { ttl: 60 }) as FileView;
+const openRepoSources = (zero: Zero<Schema>) => zero.materialize(queries.repoSources.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A repository row with its links unchanged; the page lists both. */
 const pickRepoSource = (row: ZeroRepoSource): ZeroRepoSource => row;
 /** The viewer's connected repositories, newest first with no cap; an empty list is an answer. */
@@ -850,7 +850,7 @@ export { REPO_IMPORTS_WINDOW };
 /** Open one repository's newest imports with their folders, live. */
 const openRepoImports = (zero: Zero<Schema>, key: string): FileView => {
   const [sourceId, manifestPath] = JSON.parse(key) as [string, string | null];
-  return zero.materialize(queries.repoSources.imports({ sourceId, manifestPath, limit: REPO_IMPORTS_WINDOW }), { ttl: 60 }) as FileView;
+  return zero.materialize(queries.repoSources.imports({ sourceId, manifestPath, limit: REPO_IMPORTS_WINDOW }), { ttl: ZERO_QUERY_TTL }) as FileView;
 };
 /** Copy each import's related task folders while the replica view is live. */
 const pickRepoImport = (row: ZeroRepoImport): ZeroRepoImport => ({ ...row, tasks: [...(row.tasks ?? [])] });
@@ -877,10 +877,10 @@ export type ZeroAgentVerdictViewer = Row<typeof schema.tables.agentVerdictViewer
 
 /** Open a marker with its trial verdicts as one replica view. */
 const openTrialVerdicts = (zero: Zero<Schema>) =>
-  zero.materialize(queries.agentVerdicts.list({ plugin: false }), { ttl: 60 }) as FileView;
+  zero.materialize(queries.agentVerdicts.list({ plugin: false }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open a marker with its plugin verdicts as one replica view. */
 const openPluginVerdicts = (zero: Zero<Schema>) =>
-  zero.materialize(queries.agentVerdicts.list({ plugin: true }), { ttl: 60 }) as FileView;
+  zero.materialize(queries.agentVerdicts.list({ plugin: true }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Copy the related rows while the view is live. */
 const pickAgentVerdictViewer = (row: ZeroAgentVerdictViewer): ZeroAgentVerdictViewer => ({ ...row, verdicts: [...(row.verdicts ?? [])] });
 /** Wait for the first committed build, even if its roster is empty. */
@@ -898,7 +898,7 @@ export type ZeroAgentPickCards = Row<typeof schema.tables.agentVerdictViewers> &
   readonly cards: readonly Row<typeof schema.tables.agentPickCards>[]; readonly arrivedAt: number };
 
 /** Open the account's clean marker with its plugin-pick cards as one replica view. */
-const openPickCards = (zero: Zero<Schema>) => zero.materialize(queries.agentPickCards.own({}), { ttl: 60 }) as FileView;
+const openPickCards = (zero: Zero<Schema>) => zero.materialize(queries.agentPickCards.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Copy the cards while the view is live, dated as they land. */
 const pickPickCards = (row: ZeroAgentPickCards): ZeroAgentPickCards => ({ ...row, cards: [...(row.cards ?? [])], arrivedAt: Date.now() });
 /** The account's plugin-pick cards. A mark hides them until its rebuild, so an empty answer is pending until the deadline, never a revocation. */
@@ -912,7 +912,7 @@ export function useZeroAgentPickCards(userId: string, enabled: boolean) {
 
 /** Open the signed-in account's live credential rows. */
 const openVaultCredentials = (zero: Zero<Schema>) =>
-  zero.materialize(queries.vault.credentials({}), { ttl: 60 }) as FileView;
+  zero.materialize(queries.vault.credentials({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The credential row already holds the fields the vault reads. */
 const pickVaultCredential = (row: ZeroVaultCredential): ZeroVaultCredential => row;
 
@@ -928,7 +928,7 @@ export function useZeroVaultCredentials(userId: string) {
 
 /** Open the token owner's live endpoint display rows. */
 const openVaultEndpoints = (zero: Zero<Schema>) =>
-  zero.materialize(queries.vault.endpoints({}), { ttl: 60 }) as FileView;
+  zero.materialize(queries.vault.endpoints({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The authoritative columns and display payload are decoded together by the Vault. */
 const pickVaultEndpoint = (row: ZeroVaultEndpoint): ZeroVaultEndpoint => row;
 
@@ -958,19 +958,19 @@ export function useZeroVaultEndpoints(userId: string) {
 /** Read the deployment's credential options and display facts through Zero; disconnects fall back to REST. */
 export function useZeroVaultOptions(enabled: boolean) {
   const materialize = useCallback(/** There is one option set per deployment. */ (zero: Zero<Schema>) =>
-    zero.materialize(queries.vault.options({}), { ttl: 60 }), []);
+    zero.materialize(queries.vault.options({}), { ttl: ZERO_QUERY_TTL }), []);
   return useZeroDisplay("vault-options", materialize, enabled, "vault.options", true) as
     ZeroVaultOptions | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** The stored plugin cards the viewer is listed, live. */
-const openPluginCards = (zero: Zero<Schema>) => zero.materialize(queries.plugins.cards({}), { ttl: 60 }) as FileView;
+const openPluginCards = (zero: Zero<Schema>) => zero.materialize(queries.plugins.cards({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The viewer's own plugin picks, live. */
-const openPluginPicks = (zero: Zero<Schema>) => zero.materialize(queries.plugins.picks({}), { ttl: 60 }) as FileView;
+const openPluginPicks = (zero: Zero<Schema>) => zero.materialize(queries.plugins.picks({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The shared plugin picks an admin reads, live. */
-const openPluginSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.settings({}), { ttl: 60 }) as FileView;
+const openPluginSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.settings({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The shared role picks an admin reads, live. */
-const openPluginRoleSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.roleSettings({}), { ttl: 60 }) as FileView;
+const openPluginRoleSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.roleSettings({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A plugin row unchanged; `plugin-cards-zero` joins them. Shown rows stay through a disconnect, which would else drop an open form. */
 const pickPluginRow = <Stored,>(row: Stored): Stored => row;
 
@@ -995,7 +995,7 @@ export function useZeroPluginRoleSettings(enabled: boolean) {
 }
 
 /** The stored harness catalog in REST order. */
-const openHarnessCatalog = (zero: Zero<Schema>) => zero.materialize(queries.harnesses.catalog({}), { ttl: 60 }) as FileView;
+const openHarnessCatalog = (zero: Zero<Schema>) => zero.materialize(queries.harnesses.catalog({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A catalog row unchanged; `agent-catalog-client` decodes its entry. */
 const pickHarnessCatalogRow = (row: ZeroHarnessCatalogRow) => row;
 
@@ -1010,7 +1010,7 @@ export type ZeroPluginSources = { plugin: string; revision: number; view: Source
 /** Read stored provider checks with the shared pending and unavailable states. */
 export function useZeroPluginSources(plugin: string, enabled: boolean) {
   const materialize = useCallback(/** Subscribe to this plugin's published source display. */ (zero: Zero<Schema>): DisplayView => {
-    const view = zero.materialize(queries.plugins.sources({ plugin }), { ttl: 60 });
+    const view = zero.materialize(queries.plugins.sources({ plugin }), { ttl: ZERO_QUERY_TTL });
     return {
       /** Decode published JSON and leave empty results to the shared reader. */
       addListener(listener) {
@@ -1044,7 +1044,7 @@ export interface ZeroPluginRun {
 /** Materialize one exclusive keyset page of plugin runs without reducing its timestamp precision. */
 const openPluginRuns = (zero: Zero<Schema>, id: string) => {
   const [plugin, after] = JSON.parse(id) as [string, PluginHistoryAfter | undefined];
-  return zero.materialize(queries.plugins.runs({ plugin, ...(after ? { after } : {}) }), { ttl: 60 }) as FileView;
+  return zero.materialize(queries.plugins.runs({ plugin, ...(after ? { after } : {}) }), { ttl: ZERO_QUERY_TTL }) as FileView;
 };
 
 /** An admin's live plugin run index; a complete empty page is an answer. */
@@ -1068,7 +1068,7 @@ export interface ZeroPluginConversation {
 /** Materialize one exclusive keyset page without reducing its timestamp precision. */
 const openPluginConversations = (zero: Zero<Schema>, id: string) => {
   const [plugin, after] = JSON.parse(id) as [string, PluginHistoryAfter | undefined];
-  return zero.materialize(queries.plugins.conversations({ plugin, ...(after ? { after } : {}) }), { ttl: 60 }) as FileView;
+  return zero.materialize(queries.plugins.conversations({ plugin, ...(after ? { after } : {}) }), { ttl: ZERO_QUERY_TTL }) as FileView;
 };
 
 /** An admin's live conversation index; a complete empty page is an answer. */
@@ -1252,8 +1252,8 @@ export type ZeroCanonicalMemberQuery = { datasetId: string; after?: number; limi
 /** Open the member count and one keyset window as one composed replica answer. */
 function openCanonicalMemberPage(zero: Zero<Schema>, key: string): FileView {
   const query = JSON.parse(key) as ZeroCanonicalMemberQuery;
-  const countView = zero.materialize(queries.canonicalBenchmarks.taskCount(query), { ttl: 60 }) as FileView;
-  const rowsView = zero.materialize(queries.canonicalBenchmarks.tasks(query), { ttl: 60 }) as FileView;
+  const countView = zero.materialize(queries.canonicalBenchmarks.taskCount(query), { ttl: ZERO_QUERY_TTL }) as FileView;
+  const rowsView = zero.materialize(queries.canonicalBenchmarks.tasks(query), { ttl: ZERO_QUERY_TTL }) as FileView;
   return openCountedKeysetPage<ZeroCanonicalMember>(countView, rowsView, query.limit);
 }
 /** Copy related viewer counts and nested fork facts into plain objects before the composed replica page is torn down. */
@@ -1290,7 +1290,7 @@ export function useZeroCanonicalMemberPage(query: ZeroCanonicalMemberQuery | und
 /** Open the grouped domain or category counts for one benchmark. */
 const openTaskFacets = (zero: Zero<Schema>, key: string): FileView => {
   const query = JSON.parse(key) as { datasetId: string; field: "domain" | "category"; domain?: string; category?: string };
-  return zero.materialize(queries.canonicalBenchmarks.taskFacets(query), { ttl: 60 }) as FileView;
+  return zero.materialize(queries.canonicalBenchmarks.taskFacets(query), { ttl: ZERO_QUERY_TTL }) as FileView;
 };
 /** Copy one group so the next replica event cannot change a count already shown. */
 const pickTaskFacetGroup = (row: TaskFacetGroup): TaskFacetGroup => ({
@@ -1356,7 +1356,7 @@ export function useZeroCustomMemberList(
   return shown;
 }
 /** Open the shared published benchmark list in the replica. */
-const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;
+const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Copy the related viewer rows while the replica view is live. */
 const pickCommunityBenchmark = (row: ZeroCustomBenchmark): ZeroCustomBenchmark => ({
   ...row, viewerShare: [...(row.viewerShare ?? [])], keys: [...(row.keys ?? [])], unapprovedCounts: [...(row.unapprovedCounts ?? [])],
@@ -1458,7 +1458,7 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
 
 /** The replica view of one stored board's parts, which arrive under one of the board's key rows. */
 const openBoardParts = (zero: Zero<Schema>, boardId: string): FileView => {
-  const view = zero.materialize(queries.analyzeBoards.parts({ boardId }), { ttl: 60 });
+  const view = zero.materialize(queries.analyzeBoards.parts({ boardId }), { ttl: ZERO_QUERY_TTL });
   return {
     /** Hand the shared reader the key row's parts; no key row is no parts. */
     // Review finding, shown invalid: a missing key row and one whose parts are unsynced both give [], as a withheld board
@@ -1499,7 +1499,7 @@ export type ZeroCampaignTask = CampaignTask;
 /** A campaign's live row; waits for its first complete replica answer before leaving pending, and a missing or revoked replica leaves REST to answer. */
 export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaignDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const materialize = useCallback(/** Suppress pre-complete cache emissions until this detail view delivers its first complete answer. */ (zero: Zero<Schema>): DisplayView => {
-    const view = zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: 60 });
+    const view = zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: ZERO_QUERY_TTL });
     return {
       /** Pass rows through once the view has answered complete; before then, treat partial cache rows as pending. */
       addListener(listener) {
@@ -1517,7 +1517,7 @@ export function useZeroCampaign(campaignId: string | undefined, enabled: boolean
 }
 
 /** Every campaign the viewer's keys open, with the benchmark its card names; an empty list is an answer. */
-const openCampaignList = (zero: Zero<Schema>) => zero.materialize(queries.campaigns.list({}), { ttl: 60 }) as FileView;
+const openCampaignList = (zero: Zero<Schema>) => zero.materialize(queries.campaigns.list({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A list row unchanged; the page maps it to its `Campaign` shape. */
 const pickCampaignList = (row: ZeroCampaignListRow) => row;
 /** Every readable campaign, newest first; an empty list is an answer. */
@@ -1526,7 +1526,7 @@ export function useZeroCampaignList(enabled: boolean): ZeroCampaignListRow[] | {
 }
 
 /** The replica view of the cards on screen, keyed by their joined ids. */
-const openCampaignCards = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.campaigns.viewport({ campaignIds: ids.split(",") }), { ttl: 60 }) as FileView;
+const openCampaignCards = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.campaigns.viewport({ campaignIds: ids.split(",") }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A campaign copied off the live row. */
 const pickCampaign = (row: ZeroCampaign): ZeroCampaign => ({ ...row });
 
@@ -1539,7 +1539,7 @@ export function useZeroCampaignCards(campaignIds: readonly string[], enabled: bo
 type ZeroCampaignComparison = { payload: unknown };
 /** Open the live view of a campaign's stored comparison. */
 const openCampaignComparison = (zero: Zero<Schema>, campaignId: string) =>
-  zero.materialize(queries.campaigns.comparison({ campaignId }), { ttl: 60 }) as FileView;
+  zero.materialize(queries.campaigns.comparison({ campaignId }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Pick only what the standings use. */
 const pickCampaignComparison = ({ payload }: ZeroCampaignComparison): ZeroCampaignComparison => ({ payload });
 
@@ -1551,7 +1551,7 @@ export function useZeroCampaignComparison(campaignId: string, enabled: boolean) 
 }
 
 /** The replica view of every tile of one campaign. */
-const openCampaignTasks = (zero: Zero<Schema>, campaignId: string) => zero.materialize(queries.campaigns.tasks({ campaignId }), { ttl: 60 }) as FileView;
+const openCampaignTasks = (zero: Zero<Schema>, campaignId: string) => zero.materialize(queries.campaigns.tasks({ campaignId }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A tile copied off the live row. */
 const pickCampaignTask = (row: ZeroCampaignTask): ZeroCampaignTask => ({ ...row });
 
@@ -1563,7 +1563,7 @@ export function useZeroCampaignTasks(campaignId: string | undefined, enabled: bo
 /** One replicated run's status, the field a run list shows that moves most. */
 export type ZeroJob = { jobId: string; status: string; startedAt?: number | null };
 /** The replica view of the runs on screen, keyed by their joined ids. */
-const openJobs = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.jobs.viewport({ jobIds: ids.split(",") }), { ttl: 60 }) as FileView;
+const openJobs = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.jobs.viewport({ jobIds: ids.split(",") }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A run's status and start time (epoch ms) copied off the live row. */
 const pickJob = ({ jobId, status, startedAt }: ZeroJob): ZeroJob => ({ jobId, status, startedAt: startedAt ?? null });
 
@@ -1581,8 +1581,8 @@ type ZeroRunGroupIdRow = { groupId: string };
 const openRunGroupList = (zero: Zero<Schema>, key: string): FileView => {
   const [kind, id] = JSON.parse(key) as [string, string];
   const args = kind === "dataset" ? { datasetId: id } : { customBenchmarkId: id };
-  const rowsView = zero.materialize(queries.runGroups.forSource(args), { ttl: 60 }) as FileView;
-  const idsView = zero.materialize(queries.runGroups.idsForSource(args), { ttl: 60 }) as FileView;
+  const rowsView = zero.materialize(queries.runGroups.forSource(args), { ttl: ZERO_QUERY_TTL }) as FileView;
+  const idsView = zero.materialize(queries.runGroups.idsForSource(args), { ttl: ZERO_QUERY_TTL }) as FileView;
   let destroyed = false;
   return {
     /** Reconcile both views so rows synced by another query never satisfy completeness. */
@@ -1646,7 +1646,7 @@ export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom
 /** The replica view of the viewer's own group rows of one source, keyed by the source's kind and id. */
 const openOwnRunGroupList = (zero: Zero<Schema>, key: string) => {
   const [kind, id] = JSON.parse(key) as [string, string];
-  return zero.materialize(queries.runGroups.ownForSource(kind === "dataset" ? { datasetId: id } : { customBenchmarkId: id }), { ttl: 60 }) as FileView;
+  return zero.materialize(queries.runGroups.ownForSource(kind === "dataset" ? { datasetId: id } : { customBenchmarkId: id }), { ttl: ZERO_QUERY_TTL }) as FileView;
 };
 
 /** The viewer's own stored group rows of a source; the server syncs no other person's group. */
@@ -1655,13 +1655,13 @@ export function useZeroOwnRunGroupList(source: { readonly kind: "dataset" | "cus
 }
 
 /** The replica view of one runs list window, keyed by its serialised args. */
-const openRunList = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.list(JSON.parse(key) as ZeroRunListArgs), { ttl: 60 }) as FileView;
+const openRunList = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.list(JSON.parse(key) as ZeroRunListArgs), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The replica view of the runs in flight, keyed by their serialised args. */
-const openRunActive = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.active(JSON.parse(key) as ZeroRunActiveArgs), { ttl: 60 }) as FileView;
+const openRunActive = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.active(JSON.parse(key) as ZeroRunActiveArgs), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The replica view of the runs a search named, keyed by their joined ids. */
-const openRunsByIds = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.byIds({ jobIds: key.split(",") }), { ttl: 60 }) as FileView;
+const openRunsByIds = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.byIds({ jobIds: key.split(",") }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The replica view of one task family's runs, keyed by its `org/name`. */
-const openRunsByFamily = (zero: Zero<Schema>, family: string) => zero.materialize(queries.runs.byFamily({ family }), { ttl: 60 }) as FileView;
+const openRunsByFamily = (zero: Zero<Schema>, family: string) => zero.materialize(queries.runs.byFamily({ family }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A stored run row copied off the live row, with the parts whose key this reader holds. */
 const pickRunRow = ({ jobId, row, submittedAt, statusRank, hasReward, bestReward, graded, preferenceParts, outcomeParts }: ZeroRunRow): ZeroRunRow => ({ jobId, row, submittedAt, statusRank, hasReward, bestReward: bestReward ?? null, graded, preferenceParts: preferenceParts?.map(({ preference }) => ({ preference })), outcomeParts: outcomeParts?.map(({ outcomes }) => ({ outcomes })) });
 
@@ -1693,7 +1693,7 @@ export type ZeroPersonRow = { userId: string; displayName?: string | null; role:
 // Review finding (send these ids in chunks), shown invalid: zero-cache transforms every new query in one request, so chunks
 // share its 256 KiB body, which only about 7,000 ids fill; REST answers past that, and no incident calls for more (Code rule 12).
 /** The replica view of the accounts a page names, keyed by their serialised ids. */
-const openPersonNames = (zero: Zero<Schema>, key: string) => zero.materialize(queries.people.names({ userIds: JSON.parse(key) as string[] }), { ttl: 60 }) as FileView;
+const openPersonNames = (zero: Zero<Schema>, key: string) => zero.materialize(queries.people.names({ userIds: JSON.parse(key) as string[] }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A named account's three columns copied off the live row. */
 const pickPersonRow = ({ userId, displayName, role }: ZeroPersonRow): ZeroPersonRow => ({ userId, displayName, role });
 

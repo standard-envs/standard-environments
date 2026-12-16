@@ -6,6 +6,9 @@ import { markConnected, useReportFallback, type FallbackReason } from "./page-re
 /** Returned while a replica will answer and has not yet; a page waits instead of reading REST. */
 export const ZERO_PENDING = "pending";
 
+/** Server retention TTL after a view unmounts: 1 minute (`60` as a number is 60 ms in Zero 1.12, STA-861). */
+export const ZERO_QUERY_TTL = "1m" as const;
+
 // 2026-11-16: a connected replica held the Runs page on "loading…" for 14 s; a normal load takes about 1 s.
 export const ZERO_WAIT_DEADLINE_MS = 3_000;
 

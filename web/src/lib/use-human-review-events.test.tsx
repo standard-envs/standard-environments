@@ -4,6 +4,7 @@ import { type ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { humanReviewKeys } from "@/data/human-reviews-client";
 import { useHumanReviewEvents } from "./use-human-review-events";
+import { ZERO_QUERY_TTL } from "./zero-connection";
 
 const sync = vi.hoisted(() => ({
   listener: undefined as undefined | ((value: { groupId: string; revision: number } | undefined, type: string) => void),
@@ -34,7 +35,7 @@ beforeEach(() => {
 
 it("invalidates the identity-scoped group prefix only when an authorized revision changes", () => {
   const view = setup();
-  expect(sync.materialize).toHaveBeenCalledWith({ groupId: "group" }, { ttl: 60 });
+  expect(sync.materialize).toHaveBeenCalledWith({ groupId: "group" }, { ttl: ZERO_QUERY_TTL });
   act(() => sync.listener?.({ groupId: "foreign", revision: 99 }, "complete"));
   expect(view.invalidate).not.toHaveBeenCalled();
   act(() => sync.listener?.({ groupId: "group", revision: 1 }, "complete"));
