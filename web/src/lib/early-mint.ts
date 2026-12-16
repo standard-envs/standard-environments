@@ -8,7 +8,8 @@ export const BENCHMARK_CHANNEL = "ge-benchmark-cache-v1";
 export const TOKEN_DEADLINE_MS = 10_000;
 /** A token lives 300 s; it is renewed 240 s after its request started, 60 s before it expires. */
 export const RENEW_AFTER_MS = 240_000;
-const SYNC_TOKEN_PATH = `${API_BASE_URL}/sync/token`;
+/** The token mint both the early script and the ordinary mint post to. */
+export const SYNC_TOKEN_PATH = `${API_BASE_URL}/sync/token`;
 /** The window event that tells a mounted `BenchmarkSession` the server named another account. */
 const ACCOUNT_CHANGED_EVENT = "ge-account-changed";
 

@@ -20,10 +20,9 @@ import type { DatasetPipelineDefinition, DatasetPipelineRun, DatasetPipelinePage
 import type { RunReadiness } from "@/data/dataset-client";
 import type { TaskFacetGroup } from "@/data/task-facets-zero";
 import type { Role } from "@/contracts";
-import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
-import { announceAccountChange, mintedScope, renewIn, takeEarlyMint, TOKEN_DEADLINE_MS, viewerScope, type EarlyHandoff } from "./early-mint";
+import { announceAccountChange, mintedScope, renewIn, SYNC_TOKEN_PATH, takeEarlyMint, TOKEN_DEADLINE_MS, viewerScope, type EarlyHandoff } from "./early-mint";
 import {
   openCountedKeysetPage,
   openCustomMemberList,
@@ -156,7 +155,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       controller.signal.addEventListener("abort", abandon);
       const startedAt = performance.now();
       try {
-        const response = await fetch(`${API_BASE_URL}/sync/token`, { method: "POST", cache: "no-store", signal: deadline.signal });
+        const response = await fetch(SYNC_TOKEN_PATH, { method: "POST", cache: "no-store", signal: deadline.signal });
         if (!response.ok) throw new Error("Metadata sync unavailable.");
         return accept(await response.json(), startedAt);
       } finally {

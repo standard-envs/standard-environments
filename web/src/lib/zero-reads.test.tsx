@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { useBehindForksSummary } from "@/data/behind-forks-hooks";
 import { zeroCustomBenchmark } from "@/data/custom-benchmarks.test-support";
+import { SYNC_TOKEN_PATH } from "./early-mint";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { zeroPackage, ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaign, useZeroCustomBenchmark, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail } from "./zero-reads";
 import { connectTo, heldZeroImport, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
@@ -148,7 +149,8 @@ it("uses only a dedicated sync credential and closes the old identity's replica"
   vi.stubGlobal("fetch", fetch);
   const view = render(<ZeroReadProvider>REST content</ZeroReadProvider>);
   await waitFor(() => expect(sync.options).toHaveLength(1));
-  expect(fetch).toHaveBeenCalledWith("/api/ge/sync/token", expect.objectContaining({ method: "POST", cache: "no-store" }));
+  // The early script's path, so the two mints cannot drift apart.
+  expect(fetch).toHaveBeenCalledWith(SYNC_TOKEN_PATH, expect.objectContaining({ method: "POST", cache: "no-store" }));
   // A hidden tab keeps its replica: the largest delay setTimeout accepts, since a larger one fires at once.
   expect(sync.options[0]).toMatchObject({ userID: "alice", context: { userId: "alice", email: "alice@example.test" }, auth: "narrow-sync-jwt", kvStore: "mem", hiddenTabDisconnectDelay: 2 ** 31 - 1 });
   sync.userId = "bob";
