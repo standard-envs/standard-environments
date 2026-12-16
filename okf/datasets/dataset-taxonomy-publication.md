@@ -1158,6 +1158,8 @@ fallbacks.
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate
 `section=progress` read; changing its offset does not refetch completed scores.
+For a usable non-Building progress answer, the browser combines each score status
+flag with the completed snapshot, so either section can show the matching notice.
 The original endpoint defaults to the combined response for existing API callers.
 Both public and private browser reads use the [shared query client](../architectures/run-outcome-classification.md#browser-benchmark-reads).
 
