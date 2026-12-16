@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import vectors from "../../../services/api/tests/fixtures/search_words.json";
+import vectors from "./__fixtures__/search-words.json";
 import { isSearchSeparator, pinnedLower, splitSearchWords } from "../../../services/zero/src/search-words.generated";
 
 it.each(vectors)("$name", /** Match the ordered Python query pieces. */ ({ input, lower, words }) => {

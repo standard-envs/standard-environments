@@ -8,7 +8,7 @@ import pytest
 from ge_api.services.catalog_search import split_words
 from scripts.generate_search_words import outputs
 
-_VECTORS = Path(__file__).parent / "fixtures/search_words.json"
+_VECTORS = Path(__file__).parents[3] / "web/src/data/__fixtures__/search-words.json"
 _CASES = json.loads(_VECTORS.read_text(encoding="utf-8"))
 
 

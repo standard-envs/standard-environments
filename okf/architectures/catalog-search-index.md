@@ -25,7 +25,7 @@ covers:
   - "scripts/generate_search_words.py"
   - "scripts/search-words.generated.json"
   - "services/zero/src/search-words.generated.ts"
-  - "services/api/tests/fixtures/search_words.json"
+  - "web/src/data/__fixtures__/search-words.json"
   - "services/api/tests/test_generate_search_words.py"
   - "web/src/data/search-words.generated.test.ts"
 ---
@@ -194,7 +194,7 @@ by its first endpoint and has no overlaps.
 For U+03A3, look in both directions in the original input. Use final sigma (U+03C2)
 when the nearest non-ignored predecessor is cased and the next non-ignored character
 is absent or uncased. Otherwise use the ordinary lowercase mapping. Code points with
-no mapping remain unchanged. Python and Vitest share `services/api/tests/fixtures/search_words.json`.
+no mapping remain unchanged. Python and Vitest share `web/src/data/__fixtures__/search-words.json`.
 
 ## Serving
 
