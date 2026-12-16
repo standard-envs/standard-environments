@@ -869,6 +869,7 @@ let readSequence = 0;
 const EMPTY_ORDINALS: readonly number[] = [];
 const EMPTY_IDS: readonly string[] = [];
 const EMPTY_NAMES: ReadonlyMap<string, string | null> = new Map();
+const COMPLETED_ONLY_QUERY: datasetApi.DatasetLeaderboardQuery = { section: "completed" };
 // Review finding (retain markers in a Set per QueryClient) shown invalid: mirrors `zeroAnsweredByClient`
 // (`zero-revocation-gate.ts:34`); markers must outlive empty caches for offline remount resets and GC with the client.
 const zeroLeaderboardServed = new WeakMap<QueryClient, Set<string>>();
@@ -1073,7 +1074,7 @@ export function useDatasetLeaderboard(
 
 /** Read only the completed dataset rounds snapshot (Zero first, shared scoped REST reset on withdrawal). */
 export function useDatasetLeaderboardSnapshot(datasetId: string, devUserId: string, enabled = true) {
-  return useDatasetLeaderboard(datasetId, devUserId, enabled, { section: "completed" }, true, false);
+  return useDatasetLeaderboard(datasetId, devUserId, enabled, COMPLETED_ONLY_QUERY, true, false);
 }
 
 

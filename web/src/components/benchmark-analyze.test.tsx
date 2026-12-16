@@ -1602,3 +1602,24 @@ it("keeps snapshot reads off Metrics and custom benchmarks, and handles Refresh,
   await waitFor(() => expect(fetchAllDatasetLeaderboard).toHaveBeenCalledTimes(3));
   datasetView.unmount();
 });
+
+it("waits to auto-select a default candidate until both Analyze sources settle", async () => {
+  const roundId = "88888888-8888-4888-8888-888888888888";
+  const originalGroups = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const pendingGroups = Promise.withResolvers<Awaited<ReturnType<typeof fetchRunGroups>>>();
+  vi.mocked(fetchRunGroups).mockImplementationOnce(() => pendingGroups.promise);
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(originalGroups); });
+
+  synced.publishDatasetRounds(FIRST, zeroAnalyzeHeader([zeroAnalyzeRound(roundId, "older-round", "2026-10-10T12:00:00Z", 1)]) as never);
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("dataset");
+  await openAnalyze();
+
+  expect(await screen.findByRole("checkbox", { name: new RegExp(roundId) })).not.toBeChecked();
+  expect(fetchAnalyses).not.toHaveBeenCalled();
+
+  pendingGroups.resolve(await originalGroups({ kind: "dataset", id: FIRST }, { limit: 200, offset: 0 }));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: new RegExp(FIRST) })).toBeChecked());
+  expect(screen.getByRole("checkbox", { name: new RegExp(roundId) })).not.toBeChecked();
+  expect(vi.mocked(fetchAnalyses).mock.calls.some(([target]) => target.kind === "round")).toBe(false);
+});

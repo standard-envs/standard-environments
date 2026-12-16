@@ -639,7 +639,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const roundsPage = datasetAnalyze ? datasetRounds.data : undefined;
   const roundsPending = datasetAnalyze && datasetRounds.isPending;
   const roundsError = datasetAnalyze ? datasetRounds.error : null;
-  const datasetCandidatesIncomplete = !custom && (runList.isPending || roundsPending || Boolean(runList.error) || Boolean(roundsError));
+  const datasetCandidatesPending = !custom && (runList.isPending || roundsPending);
+  const datasetCandidatesIncomplete = datasetCandidatesPending || (!custom && (Boolean(runList.error) || Boolean(roundsError)));
   const datasetRows = useMemo(/** Compose current run groups and dataset rounds in descending date order without caching them together. */ () => {
     const roundRows = roundsPage === undefined ? undefined : roundCandidates(roundsPage);
     if (runList.data === undefined && roundRows === undefined) return undefined;
@@ -695,7 +696,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const savedRows = params.getAll(rowField).filter(Boolean);
   const askedRows = modelRows && groupRows ? savedRows.map((id) => savedGroupRowId(id, groupRows)) : savedRows;
   // A saved group not run yet has no attempts to hand over, so the default skips it.
-  const asked = params.has(rowField) ? askedRows : ((modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data) ?? []).slice(0, 1).map((c) => c.id);
+  const asked = params.has(rowField) ? askedRows : datasetCandidatesPending ? [] : ((modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data) ?? []).slice(0, 1).map((c) => c.id);
   // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
   // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
   const selected = customBoard ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : asked;
