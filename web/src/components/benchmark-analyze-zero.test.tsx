@@ -257,8 +257,8 @@ it("draws the stored board from its replicated parts and redraws it when a part 
   expect(pageReads()).toHaveLength(0);
 });
 
-/** A replicated board whose parts are still coming waits for them with no fixed delay, however large. */
-it("waits for a replicated board's parts past any delay and draws them, reading no board over REST", async () => {
+/** The mock returns ZERO_PENDING directly, bypassing the shared parts reader's deadline. */
+it("waits while the mock reports pending parts, then draws them without fetching the board document over REST", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
