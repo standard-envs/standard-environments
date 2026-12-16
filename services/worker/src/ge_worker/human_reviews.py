@@ -12,6 +12,9 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
+    HumanReviewCaptureState,
+    HumanReviewRecipient,
+    HumanReviewRequest,
     JobSubmission,
     RunGroup,
     RunGroupAttemptExecution,
@@ -26,6 +29,7 @@ from ge_api.services.human_review_preparation import (
     HumanReviewPreparationReceipt,
     prepare_human_review_with_receipt,
 )
+from ge_api.services.human_review_requests import expand_requests
 from ge_api.services.human_reviews import (
     HumanReviewNotFound,
     HumanReviewReadOnly,
@@ -52,19 +56,51 @@ class _Candidate(NamedTuple):
     submitter: str
 
 
-async def prepare_reviews(
+def _sweep(
+    base: sa.Select[Any], pick: sa.Select[Any], deployment: str, deployed: sa.Exists
+) -> sa.Select[Any]:
+    """Compare delivered work alongside the locked pick in one statement snapshot."""
+    recipient = HumanReviewRecipient
+    routed = sa.exists().where(
+        recipient.deployment == deployment,
+        recipient.group_id == RunGroupTask.group_id,
+        recipient.task_id == RunGroupTask.task_id,
+        recipient.scope_key == scope_key(),
+        recipient.task_org == Task.org,
+        recipient.task_name == Task.name,
+        deployed.where(JobSubmission.job_id == recipient.source_job_id).correlate(
+            RunGroupTask, recipient
+        ),
+    )
+    # A shadow row carries an owner but no claim timestamp. The work signal
+    # carries neither. Only the locked branch can produce a timestamp.
+    shadow = base.where(routed).add_columns(sa.null())
+    pending = sa.or_(
+        sa.exists().select_from(HumanReviewRequest),
+        ~sa.exists().where(HumanReviewCaptureState.seed_completed_at.is_not(None)),
+    )
+    signal = sa.select(*(sa.null() for _ in pick.selected_columns)).where(pending)
+    # PostgreSQL disallows FOR UPDATE on UNION arms. Only the pick CTE takes locks.
+    locked = pick.cte("review_pick")
+    combined = sa.union_all(sa.select(locked), shadow, signal).subquery()
+    return sa.select(
+        combined.c.group_id,
+        combined.c.task_id,
+        combined.c.submitted_by,
+        combined.c.scope_key,
+        combined.c.org,
+        combined.c.name,
+        combined.c.claimed_at,
+    ).order_by(combined.c.age, combined.c.group_id, combined.c.ordinal)
+
+
+async def _claim_reviews(
     sessions: async_sessionmaker[AsyncSession],
-    storage: ObjectStorage,
-    lane_outputs: LaneOutputStorage,
-    *,
-    secrets: SecretStore | None = None,
-    original_storage: ObjectStorage | None = None,
     deployment: str,
-    job_id: UUID | None = None,
-    limit: int = 25,
-) -> int:
-    """Prepare what a finished job touched, or what the sweep finds behind; failures
-    never change an agent outcome."""
+    job_id: UUID | None,
+    limit: int,
+) -> tuple[list[Any], bool]:
+    """Commit attempts only for the full selector's fresh, locked owners."""
     membership = group_job_membership(job_ids=[job_id] if job_id else None)
     # Only this deployment's runs, so a worker never prepares with another's storage.
     deployed = sa.exists().where(
@@ -108,39 +144,54 @@ async def prepare_reviews(
         RunGroupTask.review_prepared_at.is_(None),
         sa.exists().where(same_task),
     )
-    async with sessions() as session:
-        rows = list(
-            (
-                await session.execute(
-                    sa.select(
-                        RunGroup.group_id,
-                        RunGroupTask.task_id,
-                        RunGroup.submitted_by,
-                        scope_key(),
-                        Task.org,
-                        Task.name,
-                        sa.func.now().label("_stamped_at"),
-                    )
-                    .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
-                    .join(Task, Task.task_id == RunGroupTask.task_id)
-                    .where(
-                        RunGroupTask.review_snapshot.is_not(None),
-                        finished if job_id else sa.or_(finished, publishing, joining),
-                    )
-                    .order_by(
-                        sa.func.coalesce(
-                            RunGroupTask.review_last_attempted_at, RunGroup.created_at
-                        ),
-                        RunGroup.group_id,
-                        RunGroupTask.ordinal,
-                    )
-                    .limit(limit)
-                    .with_for_update(of=RunGroupTask, skip_locked=True)
-                )
-            ).all()
+    age = sa.func.coalesce(RunGroupTask.review_last_attempted_at, RunGroup.created_at)
+    base = (
+        sa.select(
+            RunGroup.group_id,
+            RunGroupTask.task_id,
+            RunGroup.submitted_by,
+            scope_key().label("scope_key"),
+            Task.org,
+            Task.name,
+            age.label("age"),
+            RunGroupTask.ordinal,
         )
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .join(Task, Task.task_id == RunGroupTask.task_id)
+        .where(RunGroupTask.review_snapshot.is_not(None))
+        .order_by(age, RunGroup.group_id, RunGroupTask.ordinal)
+        .limit(limit)
+    )
+    pick = (
+        base.add_columns(sa.func.now().label("claimed_at"))
+        .where(finished if job_id else sa.or_(finished, publishing, joining))
+        .with_for_update(of=RunGroupTask, skip_locked=True)
+    )
+    async with sessions() as session:
+        expand = False
+        if job_id:
+            rows = [(*row[:6], row[-1]) for row in await session.execute(pick)]
+        else:
+            result = (
+                await session.execute(_sweep(base, pick, deployment, deployed))
+            ).all()
+            rows = [tuple(row) for row in result if row[-1] is not None]
+            expand = any(row[0] is None for row in result)
+            shadow = [
+                row[:2] for row in result if row[0] is not None and row[-1] is None
+            ]
+            selected = [row[:2] for row in rows]
+            logger.info(
+                "human review shadow deployment=%s picked=%d delivered=%d "
+                "backlog=%s divergent=%s",
+                deployment,
+                len(rows),
+                len(shadow),
+                expand,
+                selected != shadow,
+            )
         if not rows:
-            return 0
+            return [], expand
         # Re-read locked rows in a fresh READ COMMITTED snapshot; any scope, family
         # or deployment change committed after the pick snapshot stays pending.
         fresh_rows = (
@@ -174,8 +225,7 @@ async def prepare_reviews(
             if fresh_by_pair.get((row[0], row[1])) == (row[2], row[3], row[4], row[5])
         ]
         if not kept:
-            return 0
-        stamped_at = rows[0][-1]
+            return [], expand
         await session.execute(
             sa.update(RunGroupTask)
             .where(
@@ -186,6 +236,34 @@ async def prepare_reviews(
             .values(review_last_attempted_at=sa.func.now())
         )
         await session.commit()
+    return kept, expand
+
+
+async def prepare_reviews(
+    sessions: async_sessionmaker[AsyncSession],
+    storage: ObjectStorage,
+    lane_outputs: LaneOutputStorage,
+    *,
+    secrets: SecretStore | None = None,
+    original_storage: ObjectStorage | None = None,
+    deployment: str,
+    job_id: UUID | None = None,
+    limit: int = 25,
+) -> int:
+    """Prepare what a finished job touched, or what the sweep finds behind; failures
+    never change an agent outcome."""
+    kept, expand = await _claim_reviews(sessions, deployment, job_id, limit)
+    if expand:
+        try:
+            async with sessions() as session:
+                await expand_requests(session, limit)
+        except Exception as exc:  # noqa: BLE001 -- shadow work never suppresses preparation
+            logger.warning(
+                "human review shadow expansion failed (%s)", type(exc).__name__
+            )
+    if not kept:
+        return 0
+    stamped_at = kept[0][-1]
     # Groups in one scope share each task's comparison across its versions, so prepare
     # it once, as the first selected submitter who still has Edit access.
     pending: dict[tuple[str, TaskFamily], list[_Candidate]] = {}
