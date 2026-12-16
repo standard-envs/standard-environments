@@ -179,14 +179,6 @@ SOURCES: tuple[tuple[str, str, str, str], ...] = (
         " graded_count, solved",
         OWN_FAMILY,
     ),
-    (
-        "trial_metric_values",
-        "I",
-        "",
-        "SELECT NULL::uuid, NULL::uuid, t.org, t.name, NULL::text FROM changed c"
-        " JOIN trials r ON r.trial_id = c.trial_id"
-        " JOIN tasks t ON t.task_id = r.task_id",
-    ),
     # Page inputs of one benchmark: its retained membership and saved definitions.
     (
         "benchmark_membership_snapshots",

@@ -179,7 +179,7 @@ async def drain_reader_asks(
         await session.execute(
             sa.delete(ReaderChangeAsk).where(ReaderChangeAsk.ask_id == sa.any_(served))
         )
-        debtors = {("benchmark", debt["benchmark_id"]) for debt in debts}
+        debtors = {("benchmark", b) for reached in routed.values() for b in reached}
         request_rebuilds(session, debtors, cause="reader change")
     logger.info(
         "reader change asks routed asks=%d debts=%d benchmarks=%d",
@@ -251,6 +251,9 @@ def owed_benchmarks() -> sa.Select[tuple[UUID]]:
 def reader_fresh(benchmark_id: Any) -> sa.ColumnElement[bool]:
     """Whether the benchmark's stored ordinary answer is current, in the reading
     statement's snapshot: covered, owing nothing, and no change waits to reach it."""
+    # Review finding shown invalid ("never run on PostgreSQL"): the STA-878c scratch run
+    # made each clause false alone, with controls, on PostgreSQL 18 (ADR-0056); it found
+    # the count's lost correlation, which the compile test now pins.
     manifest = aliased(LeaderboardTotalsAudience, name="fresh_manifest")
     owner = aliased(LeaderboardTotalsAudience, name="fresh_owner")
     totals = aliased(LeaderboardTaskTotals, name="fresh_totals")

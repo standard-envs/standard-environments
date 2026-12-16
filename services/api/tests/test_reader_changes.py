@@ -372,14 +372,16 @@ def test_the_migration_captures_each_source_and_drops_on_downgrade(
     ]
     sources = {table for table, *_ in migration.SOURCES}
     assert {table.__tablename__ for table in MEMBERSHIP_TABLES} <= sources
+    # The totals build reads no metric value, and the drain writes one per projection.
+    assert "trial_metric_values" not in sources
     for table, events, columns, _ in migration.SOURCES:
-        model = Base.metadata.tables[table].c
+        read = set(Base.metadata.tables[table].c.keys())
         compared = [name.strip() for name in columns.split(",") if name.strip()]
-        assert set(compared) <= set(model.keys()), table
+        assert set(compared) <= read, table
         assert set(events) <= {"I", "U", "D"}
         # A queue row or an outcome that changed in any read column asks.
         if table in ("score_refresh_queue", "trial_outcomes"):
-            assert set(compared) == set(model.keys()) - {"projected_at"}, table
+            assert set(compared) == read - {"projected_at"}, table
     created = [name for _, name, _ in migration.triggers()]
     assert len(created) == len(set(created))
     statements = [call.args[0] for call in execute.call_args_list]

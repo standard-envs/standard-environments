@@ -160,7 +160,7 @@ record holds the parts later PRs build on.
    | slots and membership (`MEMBERSHIP_TABLES`) | `run_group_tasks`, `run_group_jobs`, `run_group_attempt_executions`, `run_group_attempt_slots`, `run_group_attempt_current_executions` | capture on each | group |
    | `trial_evidence_allowed(None)` | `trials.owner_only` | queue on `trials` | family |
    | `trial_evidence_allowed(None)`: `job_evidence_allowed(None)` | `job_submissions.harbor_job_config` privacy | queue on `job_submissions` | family |
-   | scored evidence | `trial_outcomes`, `job_outcomes`, `trial_metric_values` | queue for the drain's own writes; capture of their backfills (UPDATE; metric INSERT) | family |
+   | scored evidence | `trial_outcomes`, `job_outcomes` | queue for the drain's own writes; capture of their backfills' UPDATEs | family |
    | page inputs | `benchmark_membership_snapshots`, `leaderboard_groups`, `leaderboard_model_settings`, `leaderboard_model_groups` | capture on each | benchmark B |
    | configuration efforts | `configuration_observed_efforts` | capture | digest |
 
@@ -175,13 +175,17 @@ record holds the parts later PRs build on.
 - On a scratch PostgreSQL 18 benchmark with 3,200 owner rows (2026-12-16), the triggers added 0.5 %
   to an owner rewrite (median 4,236 against 4,217 ms), and the readers' narrowed write added 67.2 ms
   (10.3 %) to the drain's one-family totals lap (median 720.1 against 652.9 ms).
-- STA-878c's migration (`0f5f56b23476`) creates 69 capture triggers on 20 tables, holding a SHARE
+- STA-878c's migration (`0f5f56b23476`) creates 67 capture triggers on 19 tables, holding a SHARE
   ROW EXCLUSIVE lock on each until it commits, so it ships in a release of its own after 878b's.
   On scratch PostgreSQL 18 (2026-12-16, 172 trials over four benchmarks), creating one table's
   triggers took 1.2 to 1.8 ms and the whole upgrade 2.65 s, alembic start-up included.
 - The start pass rewrites every 878b manifest once. On that scratch database it stored all four
   version-1 manifests in 263.9 ms after the upgrade, and in 190.5, 709.1 and 202.8 ms on three
   later rewrites. Production's benchmark count and time were not measured (no production access).
+- The same scratch run executed `reader_fresh` on PostgreSQL: each of its 14 clauses, made false
+  alone in a rolled-back transaction, turned it false, and three controls (an ask, a queue row and
+  a debt for another benchmark) left it true. The run found that the replaced-key count, two
+  subqueries deep, joined every manifest; `.correlate(manifest, expected)` fixed it.
 - On the same database, a routing pass over one family ask took a median of 7.5 ms, and the
   reader step on a 20-task, four-configuration benchmark took 45.4 ms narrowed to one family and
   57.4 ms whole (10 warm runs each).

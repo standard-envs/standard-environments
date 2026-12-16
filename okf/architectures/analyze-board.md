@@ -2487,7 +2487,8 @@ The line opens `analyze rebuild kind=` and `owner=` (the kind and the owner's id
 counts `again`, `groups`, `partitions`, `held`, `setups`, `mark_score`, `mark_data`,
 `mark_definition`, `listing_hold_analysis` and `listing_hold_measures`, then `groups_ms`, `judge_ms`,
 `setups_ms`, `listing_ms`, `rounds_ms`, `totals_ms` (a dataset pass's creator totals step,
-0 on a benchmark pass), `other_ms` and `total_ms`, then `lock_ms`,
+0 on a benchmark pass), `readers_ms` (a benchmark pass's reader debt step, STA-878c, 0 on a
+dataset pass), `other_ms` and `total_ms`, then `lock_ms`,
 `leaderboard_ms`, `selection_ms`, `descriptive_ms`, `statistics_ms`, `sectors_ms`,
 `clean_ms`, `page_ms`, `parts_ms`, `inputs_ms`, `keys_ms` and `setup_wait_ms`, each as `name=value`.
 
@@ -2509,9 +2510,10 @@ the time went and do not overlap: the group steps of `_rebuild_marked`, the judg
 the public listing refresh, which only a `kind=listing` pass has, and the rounds store,
 which `rebuild_benchmark` runs at its end and `rebuild_dataset` runs for the dataset's rounds
 header right after the creator totals step, which only `rebuild_dataset` runs, first (STA-254),
-and `other_ms`, the pass's time less
-the six phases. The listing refresh is one phase and is not split further. Each field is
-rounded to a millisecond on its own, so `total_ms` is logged as the sum of the six logged
+the reader debt step (`store_reader_debt`), which `rebuild_benchmark` runs after the rounds
+store, and `other_ms`, the pass's time less
+the seven phases. The listing refresh is one phase and is not split further. Each field is
+rounded to a millisecond on its own, so `total_ms` is logged as the sum of the seven logged
 phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time
 by a few ms. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A standard group
 and a model setup run the same code, so a step is summed across both. Before rounding, the
