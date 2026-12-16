@@ -126,3 +126,24 @@
   status: pass
   method: "Read two-vm-gcp-batch.md lines 1340-1350 (item 4, Sequential roles) after its round-2 edit, against RoleRelay._authorize. Other sections were not re-read; GCP execution was not exercised."
   details: "The hub permits pushes only from the running role."
+- note: "okf/adrs/adr-0053-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T05:32:37.214327Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0053 in full (lines 1-57) after its round-3 edits. Checked the verdict paragraph against RoleRelay._prepare (verdict file removed in the checker's refresh) and _verdict's parse_constant, and the push paragraph against _authorize, _prepare and tick's revoke after the collect."
+  details: "Verdict counts only when this checker run writes it, and NaN/Infinity are invalid; the push guarantee now reads from launch until the folders are collected."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T05:32:38.416619Z"
+  kind: reread
+  status: pass
+  method: "Read run-submission.md lines 5534-5553 (Sequential team roles) after its round-3 edits, against RoleRelay._prepare, _verdict and _authorize. Other sections were not re-read."
+  details: "Push window restated; verdict removed before each checker run and strict JSON; non-root sandbox mount."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T05:32:39.621247Z"
+  kind: reread
+  status: pass
+  method: "Read two-vm-gcp-batch.md lines 1340-1351 (item 4, Sequential roles) after its round-3 edit, against RoleRelay._authorize and tick. Other sections were not re-read; GCP execution was not exercised."
+  details: "Push window restated: from a role's launch until its folders are collected."

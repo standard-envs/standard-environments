@@ -149,6 +149,11 @@ def _load_plan(root: Path, seats: list[str]) -> tuple[Plan, dict[str, str]]:
     return plan, prompts
 
 
+def _not_json(constant: str) -> float:
+    """Refuse NaN and Infinity, which Python reads but JSON does not define."""
+    raise ValueError(f"not JSON: {constant}")
+
+
 def _fence() -> str:
     """Define `fence`, which refuses a clear via a symlink or over a protected path."""
     return (
@@ -167,8 +172,10 @@ def _fence() -> str:
     )
 
 
-def _refresh_script(workdir: str, url: str, folders: list[str], hide: list[str]) -> str:
-    """Give a seat the current main, with any hidden paths and Git login removed."""
+def _refresh_script(
+    workdir: str, url: str, folders: list[str], hide: list[str], verdict: str | None
+) -> str:
+    """Give a seat current main without hidden paths, Git login or an old verdict."""
     d = shlex.quote(workdir)
     clone = clone_script(workdir, url)
     # PR #3941 review: peer prompts never reach a seat. The clone holds only main, which
@@ -180,6 +187,8 @@ def _refresh_script(workdir: str, url: str, folders: list[str], hide: list[str])
     )
     if folders:
         cmd += f"; mkdir -p -- {shlex.join(folders)}"
+    if verdict:
+        cmd += f"; rm -f -- {shlex.quote(verdict)}"
     if hide:
         cmd += (
             f"; fence {shlex.join(hide)}; for path in {shlex.join(hide)}; do "
@@ -260,6 +269,8 @@ class RoleRelay(Orchestration):
 
     async def start(self, team: TeamAgent) -> None:
         """Load the task data and install the policy before a role can run."""
+        # Review note: Harbor's agent environment_dir is always <task>/environment
+        # (TaskPaths); steps get no environment/ of their own, so this is the task root.
         root = Path(team._env.environment_dir).parent.resolve()
         self.plan, self.prompts = _load_plan(root, team.agents)
         self.seats = dict(
@@ -358,14 +369,22 @@ class RoleRelay(Orchestration):
 
     async def _prepare(self, team: TeamAgent, role: Role) -> None:
         """Refresh only the sandbox about to run."""
+        checker = role is self.plan.roles[-1]
         script = _refresh_script(
-            team.workdir, team._env.team_git_url, self.folders, role.hide
+            team.workdir,
+            team._env.team_git_url,
+            self.folders,
+            role.hide,
+            self.plan.verdict.file if checker else None,
         )
         await self._seat(team, role, script)
         await self._authorize(team, role)
 
     async def _authorize(self, team: TeamAgent, role: Role | None) -> None:
         """Let only the active role push its folders; None lets no identity push."""
+        # Review note: a fix round re-authorizes the fixer, but whatever it or a process
+        # it left behind pushes lands before the next checker clones main, so that
+        # checker reviews it; only the checker can push while the checker runs.
         prefixes: dict[str, list[str]] = {}
         if role is not None:
             prefixes[team.facing(self.seats[role.name])] = [
@@ -399,10 +418,8 @@ class RoleRelay(Orchestration):
         want = self.plan.verdict
         ref = shlex.quote(f"main:{want.file}")
         raw = await self._hub(team, f"{_HUB_GIT} show {ref} 2>/dev/null || true")
-        # Review note: NaN and Infinity become "NaN" and "Infinity", which equal only
-        # a pass value the task author chose, so they cannot turn a fail into a pass.
         try:
-            verdict = json.loads(raw)
+            verdict = json.loads(raw, parse_constant=_not_json)
         except ValueError:
             return None
         value = verdict.get(want.key) if isinstance(verdict, dict) else None

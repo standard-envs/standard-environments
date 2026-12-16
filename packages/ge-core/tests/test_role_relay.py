@@ -73,6 +73,8 @@ def test_hook_limits_team_pushes(
     _git(work, "commit", "-m", "update")
     if revert:
         _git(work, "revert", "--no-edit", "HEAD")
+    # Review note: fast-forward-only is the harness hub's own denyNonFastForwards
+    # (hubruntime.py), which Git enforces whatever this hook says; this covers paths.
     result = subprocess.run(
         ["git", "-C", str(work), "push", "origin", f"HEAD:refs/heads/{ref}"],
         env={**os.environ, "REMOTE_USER": role},
@@ -210,6 +212,13 @@ async def test_relay_isolates_prompts_and_retries(
         ("three", "Check the full spec"),
     ]
     assert relay.end_reason(team) == "verdict_pass"
+    refreshes = {
+        call.kwargs["service"]: call.args[0]
+        for call in env.service_exec.call_args_list
+        if "fence " in call.args[0]
+    }
+    assert "rm -f -- submission/result.json" in refreshes["three"]
+    assert "submission/result.json" not in refreshes["two"]
     assert [
         json.loads(call.args[0])
         for call in env.hub.upload_bytes.call_args_list
@@ -263,6 +272,8 @@ def test_relay_rejects_a_plan_link_outside_team(
         ('{"checks":[{"passed":true}],"passed":false}', "false"),
         ('{"checks":[{"passed":false}],"passed":true}', "true"),
         ('{"passed":truex', None),
+        ('{"passed":true,"score":NaN}', None),
+        ('{"passed":Infinity}', None),
         ('{"other":true}', None),
     ],
 )
@@ -340,6 +351,7 @@ def _refresh(
     hide: list[str],
     mounts: list[Path],
     clone: str = "true",
+    verdict: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a seat refresh on disposable directories with modeled mount metadata."""
     table = root / "mountinfo"
@@ -354,7 +366,7 @@ def _refresh(
     monkeypatch.setattr(role_relay, "_PROTECTED", protected, raising=False)
     monkeypatch.setattr(role_relay, "GIT_CREDENTIALS", str(root / "credentials"))
     monkeypatch.setattr(role_relay, "clone_script", lambda workdir, url: clone)
-    script = role_relay._refresh_script(str(root / "team"), "unused", [], hide)
+    script = role_relay._refresh_script(str(root / "team"), "unused", [], hide, verdict)
     return subprocess.run(["sh", "-c", script], capture_output=True, text=True)
 
 
@@ -430,6 +442,43 @@ def test_refresh_refuses_a_symlinked_path(
     assert "through a symlink" in result.stderr
     assert [path.name for path in (root / "elsewhere").iterdir()] == ["data"]
     assert (root / link).is_symlink()
+
+
+@pytest.mark.parametrize("writes", [False, True])
+def test_checker_counts_only_its_own_verdict(
+    role_relay: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    writes: bool,
+) -> None:
+    """A verdict already in main is dropped unless this checker run writes one."""
+    root = tmp_path.resolve()
+    bare, seed, team = root / "team.git", root / "seed", root / "team"
+    _git(root, "init", "--bare", "--initial-branch=main", str(bare))
+    _git(root, "init", "--initial-branch=main", str(seed))
+    verdict = "submission/result.json"
+    for file in (verdict, "submission/notes.txt"):
+        (seed / file).parent.mkdir(parents=True, exist_ok=True)
+        (seed / file).write_text('{"verdict":"pass"}\n')
+    _git(seed, "add", "-A")
+    _git(seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "seed")
+    _git(seed, "push", str(bare), "main")
+    clone = (
+        f"cd {team} && git init -q && git fetch -q {bare} main"
+        " && git checkout -q -f -B main FETCH_HEAD"
+    )
+    result = _refresh(role_relay, monkeypatch, root, [], [], clone, verdict)
+    assert result.returncode == 0, result.stderr
+    assert not (team / verdict).exists()
+    assert (team / "submission" / "notes.txt").is_file()
+    if writes:
+        (team / verdict).write_text('{"verdict":"pass"}\n')
+    collect = role_relay._collect_script(str(team), str(bare), ["submission"], "judge")
+    subprocess.run(["sh", "-c", collect], check=True, capture_output=True)
+    shown = subprocess.run(
+        ["git", "--git-dir", str(bare), "show", f"main:{verdict}"], capture_output=True
+    )
+    assert (shown.returncode == 0) is writes
 
 
 def test_refresh_clears_workspace_and_hidden_data(

@@ -5546,13 +5546,16 @@ Set `agent_options.orchestration` to `role-relay` and `team.n_agents` to the
 number of ordered roles in the task's `team/team.json`. GE maps the admitted
 name to the strategy installed with the runner. Launch options accept strategy
 names and refuse filesystem paths. Roles receive their own prompt and use the
-board for handoffs. A push to the trial hub may update main only from the
-running role and only within its declared folders. The task's verifier mode and artifact
+board for handoffs. A push to the trial hub may update main only within a
+role's declared folders, from its launch until the runner collects them, so
+anything pushed lands before the next role starts. The task's verifier mode and artifact
 declarations determine how Harbor runs the grader.
 
 On every lane that runs a team trial (local and `gcpbatch`), the checker
-verdict counts only from the top level of a complete JSON object; anything else
+verdict counts only from the top level of a complete JSON object that the
+current checker run wrote (the runner removes the file before each checker run;
+NaN and Infinity count as invalid); anything else
 shows as `missing` in `metadata.role_relay.phases` and does not pass. Before
 each role, the runner refuses to clear a workdir or hide path that is a symlink,
-is reached through one, or overlaps a sandbox mount or harness seat folder, and the trial
+is reached through one, or overlaps a non-root sandbox mount or harness seat folder, and the trial
 fails with `role-relay sync for <role> failed`.
