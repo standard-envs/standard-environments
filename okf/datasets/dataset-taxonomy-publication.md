@@ -1212,7 +1212,7 @@ list and its paging), its completed round's `round_id`, a `tie_rank` that orders
 REST's `complete_round_order` and `incomplete_round_order` do, and a random `row_id`, and sets
 the header's `public_rows`; it upserts rows by round key, so an unchanged row keeps its
 `row_id`. Signed-in Zero reads them through `datasets.rounds`
-([Zero Display Sync](../architectures/zero-display-sync.md#stored-dataset-rounds), ADR-0053);
+([Zero Display Sync](../architectures/zero-display-sync.md#stored-dataset-rounds), ADR-0053).
 A registration that numbers a new round sets its stored row's `round_id` in its transaction,
 and the follow ask a newly logged level leaves serializes its configuration's stored rows again.
 

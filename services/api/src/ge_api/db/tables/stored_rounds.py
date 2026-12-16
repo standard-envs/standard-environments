@@ -158,9 +158,10 @@ class StoredDatasetRoundRow(Base):
         default=uuid4,
         server_default=sa.text("gen_random_uuid()"),
     )
-    #: The row as REST serializes it at build, less what REST resolves when read.
+    #: The row as REST serializes it, less what REST resolves when read; a newly
+    #: logged effort level serializes it again.
     public_row: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
-    #: The registered id of a complete round when the build ran.
+    #: The registered id of a complete round, set by the build and by its registration.
     round_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     #: Whether the round lacks a task public at its build; ADR-0053 keeps each such task
     #: public while the header is published, so REST pages these incomplete rows alone.
