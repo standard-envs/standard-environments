@@ -1707,11 +1707,11 @@ Focused display-consumer lifecycle tests cover control-only startup, unexpected 
 The worker's `remote-lane-reconcile` housekeeping sweep runs
 `prepare_human_reviews` as an isolated step at the reconcile cadence (default 5 minutes) to recover
 pending preparation left after a finish or retry event. Each pass executes one bounded `limit=25`
-query when idle and selects at most 25 review tasks:
-one that a job finished on after the task's `review_prepared_at`; one with a slot whose
-automatic retry decision settled after it (`automatic_retry_evaluated_at`);
-one whose group was never prepared while its scope already has a round, which is a
-launch joining that round; or one whose scope has any round with `artifacts_pending`
+query with zero commits when idle. The sweep ranks outstanding recipients and unresolved
+requests alongside the full selector before claiming up to 25 owners. The full selector
+includes a job finish or automatic retry decision (`automatic_retry_evaluated_at`)
+after the task's `review_prepared_at`, a never-prepared launch joining a round,
+or any round in that scope and family with `artifacts_pending`
 (`publishing` in `services/worker/src/ge_worker/human_reviews.py`; the API's unchanged check
 reads only the latest round via `_collection` in
 `services/api/src/ge_api/services/human_review_access.py` and `_unchanged` in
@@ -1726,12 +1726,20 @@ before preparing anything.
 Groups that share a task's comparison (one benchmark's shared groups, or one owner's
 private groups) are prepared once per pass, as the first selected submitter who still
 has Edit access; when every selected submitter is refused, the scope's other submitters
-are tried before the task settles. A worker selects only its own deployment's runs. `review_prepared_at` moves only after a preparation commits, or after
-a refusal that only a new finish can change. A crash or an unexpected error therefore
-leaves the task for the next sweep, behind tasks attempted earlier, and an error clears
-the mark on the selected groups, since another preparation may have stamped past a
-finish that had not committed yet. Failures never change an agent outcome or a frozen
-round.
+are tried, then the benchmark owner for a shared scope. A worker credits only its
+own deployment's observed work. The claim token prevents an old failure from
+clearing a newer success. A mismatch leaves the work pending. Failures never
+change an agent outcome or a frozen round.
+
+In `human review shadow`, `backlog=True` means raw work or an unfinished seed.
+During that pass the first statement defers claims, so `picked=0` can precede
+a nonempty batch after transfer. The worker tries successive pages through the
+initial maximum request ID. Each page commits separately. A second shadow line
+can show the combined pick after that pass. Check for `review request` deferrals and
+`human review shadow expansion failed` if a backlog persists. A
+`human review mark deferred` warning means the mark rolled back. The next finish
+or reconcile can try again. Pending file retries remain until the round clears,
+moves or disappears. See [ADR-0055](../adrs/adr-0055-pending-human-review-selection.md).
 
 ## Stored score projection (2026-10-20; in the writing transaction since 2026-10-22)
 

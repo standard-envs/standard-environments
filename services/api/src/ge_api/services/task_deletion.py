@@ -466,7 +466,7 @@ async def remove_version(
             RunGroupTask.task_id.in_(task_versions(family)),
             RunGroupTask.review_snapshot.is_not(None),
         )
-        .values(review_prepared_at=None)
+        .values(review_prepared_at=None, review_claim_token=None)
     )
     # The predecessor now points past this version, so one version stays current.
     # Review note (PR 892): the session synchronizes this update into cached rows, so

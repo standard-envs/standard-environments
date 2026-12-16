@@ -752,7 +752,8 @@ expiry fallback if `campaign_expiries` lost `LISTEN`), `reconcile_orphans`, `clo
 while control workers run one full `reconcile_campaigns()` pass asynchronously at startup: `JobService.finish`,
 retry evaluation, and `claim_and_launch` commit primary review preparation and terminal build
 progress sealing on the finish event, leaving only residual recovery for the reconcile step.
-`prepare_human_reviews` takes only tasks with a job finished after their `review_prepared_at`, a
+`prepare_human_reviews` combines outstanding captured work with the full selector.
+The latter takes tasks with a job finished after their `review_prepared_at`, a
 retry decision settled after it, a launch joining a scope that already has a
 round, or a task whose scope has any round with outputs still publishing
 (`publishing` in `services/worker/src/ge_worker/human_reviews.py`; the API's unchanged check
@@ -760,9 +761,9 @@ reads only the latest round via `_collection` in
 `services/api/src/ge_api/services/human_review_access.py` and `_unchanged` in
 `services/api/src/ge_api/services/human_review_preparation.py`; `limit=25`),
 doing one bounded read
-when idle and never changing a job outcome. A running job is taken at
-most once, when its launch joins a round, and otherwise waits for its finish event, so
-there is no per-item timer.
+when idle and never changing a job outcome. A launch joining a round or a change
+to its comparison can require preparation while a job runs. The worker waits for
+the finish event or the existing reconcile and sets no per-item timer.
 
 The 10 s `batch-status-sweep` schedule was removed on 2026-11-27. Before this change, a
 settings revoke canceled queued plugin rows but requested a dispatcher pass only when it

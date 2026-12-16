@@ -1467,9 +1467,11 @@ authorization and durable evidence rules.
   local recovery or review storage I/O cannot delay revocation wakes; at
   `reconcile_interval_seconds=0` it still runs those local recovery and
   repair steps every 300 s while skipping remote provider scans. Human review uses the
-  same sweep to compare delivered work with the full pick, seed existing owners and
-  expand captured requests (STA-859C). The idle statement reports whether transfer
-  work exists even when it selects no owners. Direct job events bypass expansion.
+  same sweep to seed reviewed owners, transfer captured requests and rank outstanding
+  work alongside the full selector. Direct job events bypass transfer. Both paths
+  commit an attempt token before preparation and credit only observed recipients
+  after checking current job routes. A conflict leaves work for the next finish or
+  reconcile. Private recovery writes add no Zero event or timer.
   Control workers also run one
   full `reconcile_campaigns`, `sync_workos_identities` and harness release sync passes asynchronously
   at startup (with failure-only backoff), and supervise `invitation_expiries` to delete expired

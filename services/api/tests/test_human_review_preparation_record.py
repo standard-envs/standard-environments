@@ -18,7 +18,7 @@ async def test_moved_inventory_refuses_after_lock_before_writing(monkeypatch):
     family = ("org", "task")
     prepared = preparation._Prepared("before", "ready", [], [], False, 2)
     group, contract = object(), object()
-    session = SimpleNamespace(close=AsyncMock(), add=Mock(), flush=AsyncMock())
+    session = Mock(close=AsyncMock(), add=Mock(), flush=AsyncMock())
     tracker = Mock()
     tracker.attach_mock(session.close, "close")
     authorize = AsyncMock(return_value=(group, True))
@@ -62,6 +62,7 @@ class _RecordWorld:
     HumanReviewSample: Mock
     _touch_review_events: AsyncMock
     _lock_scope: AsyncMock
+    _inventory: AsyncMock
     _samples: AsyncMock
 
     def __init__(self, monkeypatch, latest=None, identity="fresh", samples=()):
@@ -77,7 +78,7 @@ class _RecordWorld:
         )
         self.latest, self.identity = latest, identity
         self.sample_rows = dict(samples)
-        self.session = SimpleNamespace(
+        self.session = Mock(
             close=AsyncMock(), flush=AsyncMock(), add=Mock(), add_all=Mock()
         )
         self.tracker = Mock()
@@ -406,10 +407,12 @@ async def test_preparation_selects_ready_waiting_running_and_refused_states(
 ):
     """State precedence follows eligible runs, pending artifacts and running slots."""
     from sqlalchemy.sql import operators, visitors
+    from sqlalchemy.sql.elements import BinaryExpression
 
     group_id, task_id = uuid4(), uuid4()
     scope = _Scope(None, REVIEWER.user_id, "local", "owner:reviewer")
-    family, group, contract, storage = ("org", "task"), object(), object(), object()
+    family, group, contract, storage = ("org", "task"), object(), object(), Mock()
+    original, lane, secrets = Mock(), AsyncMock(), Mock()
     final_a = SimpleNamespace(
         group=SimpleNamespace(group_id=group_id),
         task=SimpleNamespace(task_id=task_id),
@@ -433,7 +436,7 @@ async def test_preparation_selects_ready_waiting_running_and_refused_states(
     )
     rows = [final_a, final_b, running]
     trial = SimpleNamespace(trial_id=uuid4())
-    session = SimpleNamespace()
+    session = AsyncMock()
     choices = SimpleNamespace(cohort=None)
 
     async def scalars(statement):
@@ -442,7 +445,8 @@ async def test_preparation_selects_ready_waiting_running_and_refused_states(
         filters = [
             node
             for node in visitors.iterate(statement)
-            if getattr(getattr(node, "left", None), "name", None) == "job_id"
+            if isinstance(node, BinaryExpression)
+            and getattr(node.left, "name", None) == "job_id"
             and getattr(node, "operator", None) is operators.in_op
         ]
         assert len(filters) == 1 and set(filters[0].right.value) == expected
@@ -478,6 +482,9 @@ async def test_preparation_selects_ready_waiting_running_and_refused_states(
     monkeypatch.setattr(preparation, "_newest_revisions", newest)
     monkeypatch.setattr(preparation, "_intended", intended)
     monkeypatch.setattr(preparation, "_final", lambda row: row.final)
+    monkeypatch.setattr(
+        preparation, "_render_routes", AsyncMock(return_value=frozenset())
+    )
 
     async def cohort(
         received_session,
@@ -498,9 +505,9 @@ async def test_preparation_selects_ready_waiting_running_and_refused_states(
         assert final == [row for row in rows if row.final] and trials == [trial]
         assert kwargs == {
             "revisions": revisions,
-            "original_storage": "original",
-            "lane_output_storage": "lane",
-            "secrets": "secret-store",
+            "original_storage": original,
+            "lane_output_storage": lane,
+            "secrets": secrets,
         }
         if isinstance(choices.cohort, Exception):
             raise choices.cohort
@@ -534,9 +541,9 @@ async def test_preparation_selects_ready_waiting_running_and_refused_states(
                 group_id,
                 task_id,
                 storage,
-                original_storage="original",
-                lane_output_storage="lane",
-                secrets="secret-store",
+                original_storage=original,
+                lane_output_storage=lane,
+                secrets=secrets,
             )
             == "read-result"
         )
@@ -568,6 +575,7 @@ async def test_preparation_selects_ready_waiting_running_and_refused_states(
                 for row in rows
             ]
         else:
+            assert isinstance(outcome, tuple)
             assert prepared.eligible == outcome[0] and prepared.waiting == outcome[2]
             expected_coverage = list(outcome[1]) + (
                 [{"slot_id": str(running.slot.slot_id), "state": "running"}]
@@ -585,16 +593,17 @@ async def test_preparation_skips_empty_or_unchanged_inventory(monkeypatch):
     group_id, task_id = uuid4(), uuid4()
     scope = _Scope(None, REVIEWER.user_id, "local", "owner:reviewer")
     session, group, contract, storage = (
-        SimpleNamespace(scalars=AsyncMock()),
+        AsyncMock(),
         object(),
         object(),
-        object(),
+        Mock(),
     )
     family = ("org", "task")
     inventory = AsyncMock(return_value=(scope, contract, [], "identity"))
     latest = SimpleNamespace(inventory_digest="identity", artifacts_pending=False)
     collection = AsyncMock(return_value=None)
-    read = AsyncMock(return_value="unchanged")
+    unchanged = Mock()
+    read = AsyncMock(return_value=unchanged)
     record = AsyncMock()
     cohort = AsyncMock()
     authorize = AsyncMock(return_value=(group, True))
@@ -606,11 +615,16 @@ async def test_preparation_skips_empty_or_unchanged_inventory(monkeypatch):
     monkeypatch.setattr(preparation, "read_human_review", read)
     monkeypatch.setattr(preparation, "_record_preparation", record)
     monkeypatch.setattr(preparation, "_prepare_cohort", cohort)
+    monkeypatch.setattr(
+        preparation, "_render_routes", AsyncMock(return_value=frozenset())
+    )
+    lock = AsyncMock()
+    monkeypatch.setattr(preparation, "_lock_scope", lock)
     empty_receipt = await preparation._prepare_human_review(
         session, REVIEWER, group_id, task_id, storage
     )
     assert empty_receipt == preparation.HumanReviewPreparationReceipt(
-        read="unchanged",
+        read=unchanged,
         scope_key=scope.key,
         family=family,
         covered_owners=frozenset(),
@@ -628,7 +642,7 @@ async def test_preparation_skips_empty_or_unchanged_inventory(monkeypatch):
         session, REVIEWER, group_id, task_id, storage
     )
     assert unchanged_receipt == preparation.HumanReviewPreparationReceipt(
-        read="unchanged",
+        read=unchanged,
         scope_key=scope.key,
         family=family,
         covered_owners=frozenset({(group_id, task_id)}),
@@ -643,13 +657,14 @@ async def test_preparation_skips_empty_or_unchanged_inventory(monkeypatch):
     session.scalars.assert_not_awaited()
     cohort.assert_not_awaited()
     record.assert_not_awaited()
+    assert lock.await_count == 2
 
 
 def test_round_fields_and_membership_identity(monkeypatch):
     """A round captures its contract and membership independent of candidate order."""
     task_id, first_id, second_id = uuid4(), uuid4(), uuid4()
     scope = _Scope(None, "owner", "local", "owner:key")
-    task = SimpleNamespace(
+    task = Mock(
         task_id=task_id,
         task_digest="source",
         review_snapshot={"digest": "contract", "executed_task_digest": "draft"},
@@ -687,7 +702,7 @@ def test_round_fields_and_membership_identity(monkeypatch):
         result.intended_count,
         result.coverage,
     ) == (reordered, "inventory", False, 3, [{"state": "eligible"}])
-    latest = SimpleNamespace(inventory_digest="inventory", artifacts_pending=False)
+    latest = Mock(inventory_digest="inventory", artifacts_pending=False)
     assert preparation._unchanged(latest, "inventory") is True
     latest.artifacts_pending = True
     assert preparation._unchanged(latest, "inventory") is False
@@ -698,10 +713,11 @@ def test_round_fields_and_membership_identity(monkeypatch):
 async def test_prepare_commits_success_and_rolls_back_errors(monkeypatch):
     """Public and receipt entry points commit success and roll back failures."""
     group_id, task_id = uuid4(), uuid4()
-    session = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
-    storage = object()
+    session = Mock(commit=AsyncMock(), rollback=AsyncMock())
+    storage, original, lane, secrets = Mock(), Mock(), AsyncMock(), Mock()
+    result = Mock()
     receipt = preparation.HumanReviewPreparationReceipt(
-        read="result",
+        read=result,
         scope_key="owner:reviewer:deployment:local",
         family=("org", "task"),
         covered_owners=frozenset({(group_id, task_id)}),
@@ -709,6 +725,8 @@ async def test_prepare_commits_success_and_rolls_back_errors(monkeypatch):
         owner_deployments={(group_id, task_id): frozenset({"local"})},
     )
     inner = AsyncMock(return_value=receipt)
+    fence = AsyncMock()
+    monkeypatch.setattr(preparation, "fence_preparation", fence)
     monkeypatch.setattr(preparation, "_prepare_human_review", inner)
     assert (
         await preparation.prepare_human_review(
@@ -717,11 +735,11 @@ async def test_prepare_commits_success_and_rolls_back_errors(monkeypatch):
             group_id,
             task_id,
             storage,
-            original_storage="original",
-            lane_output_storage="lane",
-            secrets="secrets",
+            original_storage=original,
+            lane_output_storage=lane,
+            secrets=secrets,
         )
-        == "result"
+        is result
     )
     assert (
         await preparation.prepare_human_review_with_receipt(
@@ -730,22 +748,24 @@ async def test_prepare_commits_success_and_rolls_back_errors(monkeypatch):
             group_id,
             task_id,
             storage,
-            original_storage="original",
-            lane_output_storage="lane",
-            secrets="secrets",
+            original_storage=original,
+            lane_output_storage=lane,
+            secrets=secrets,
         )
         == receipt
     )
     assert inner.await_count == 2
+    assert fence.await_count == 2
+    fence.assert_awaited_with(session, group_id, task_id, receipt)
     inner.assert_awaited_with(
         session,
         REVIEWER,
         group_id,
         task_id,
         storage,
-        original_storage="original",
-        lane_output_storage="lane",
-        secrets="secrets",
+        original_storage=original,
+        lane_output_storage=lane,
+        secrets=secrets,
     )
     assert session.commit.await_count == 2
     session.rollback.assert_not_awaited()
@@ -833,7 +853,7 @@ async def test_equal_digest_with_different_scope_or_family_refuses_before_writin
         (private_scope, family, [row_other_dep]),
     ]
     for returned_scope, returned_family, returned_rows in cases:
-        session = SimpleNamespace(close=AsyncMock(), add=Mock(), flush=AsyncMock())
+        session = Mock(close=AsyncMock(), add=Mock(), flush=AsyncMock())
         monkeypatch.setattr(
             preparation, "_authorize", AsyncMock(return_value=(object(), True))
         )
@@ -864,3 +884,89 @@ async def test_equal_digest_with_different_scope_or_family_refuses_before_writin
         session.add.assert_not_called()
         session.flush.assert_not_awaited()
         touch.assert_not_awaited()
+
+
+@pytest.mark.parametrize("retag", [True, False, "predecessor"])
+async def test_route_generation_checked_before_first_write(monkeypatch, retag):
+    """A job moving away and back while rendering invalidates even an equal digest."""
+    world = _RecordWorld(monkeypatch)
+    world.scope = _Scope(
+        None, REVIEWER.user_id, "local", f"owner:{REVIEWER.user_id}:deployment:local"
+    )
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        deployment="local",
+        review_route_token=None,
+        status=preparation.RunStatus.SUCCEEDED,
+    )
+    row = SimpleNamespace(
+        group=SimpleNamespace(group_id=world.group_id, target_count=1),
+        task=world.task,
+        slot=SimpleNamespace(slot_id=uuid4()),
+        current_execution=SimpleNamespace(job_id=job.job_id, attempt_number=1),
+        job=job,
+    )
+
+    predecessor = SimpleNamespace(
+        job_id=uuid4(), deployment="archive", review_route_token=None
+    )
+
+    async def routes(session, owners):
+        """Read the current execution generation, independently of the rendered copy."""
+        owner = (world.group_id, world.task_id)
+        assert owners == {owner}
+        return frozenset(
+            {
+                preparation.ReviewRoute(
+                    owner,
+                    job.job_id,
+                    job.deployment,
+                    job.review_route_token,
+                    row.slot.slot_id,
+                    1,
+                    True,
+                ),
+                preparation.ReviewRoute(
+                    owner,
+                    predecessor.job_id,
+                    predecessor.deployment,
+                    predecessor.review_route_token,
+                    row.slot.slot_id,
+                    0,
+                    False,
+                ),
+            }
+        )
+
+    monkeypatch.setattr(preparation, "review_routes", routes)
+    world.session.scalars = AsyncMock(return_value=[])
+    world._inventory.side_effect = None
+    world._inventory.return_value = (world.scope, world.task, [row], world.identity)
+    monkeypatch.setattr(preparation, "_newest_revisions", Mock(return_value={}))
+
+    async def render(*args, **kwargs):
+        """Rotate generations on actual deployment moves as the capture trigger does."""
+        if retag:
+            moved = predecessor if retag == "predecessor" else job
+            for deployment in ("staging", moved.deployment):
+                moved.deployment = deployment
+                moved.review_route_token = uuid4()
+        return [], [{"slot_id": str(row.slot.slot_id), "state": "unavailable"}], False
+
+    monkeypatch.setattr(preparation, "_prepare_cohort", render)
+    attempt = preparation._prepare_human_review(
+        world.session, REVIEWER, world.group_id, world.task_id, Mock()
+    )
+    if retag:
+        with pytest.raises(HumanReviewConflict, match="membership changed"):
+            await attempt
+        world.session.add.assert_not_called()
+        world.session.flush.assert_not_awaited()
+        world._touch_review_events.assert_not_awaited()
+    else:
+        receipt = await attempt
+        assert receipt.read is world.read_result
+        assert receipt.owner_deployments == {
+            (world.group_id, world.task_id): frozenset({"local", "archive"})
+        }
+        world.session.add.assert_called_once_with(world.new_collection)

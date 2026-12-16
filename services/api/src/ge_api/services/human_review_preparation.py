@@ -15,8 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     Job,
     JobSubmission,
+    RunGroup,
     RunGroupTarget,
     RunGroupTask,
+    Task,
     Trial,
 )
 from ge_api.db.tables.human_reviews import (
@@ -32,6 +34,7 @@ from ge_api.services import human_review_artifacts
 from ge_api.services.human_review_access import (
     _WAITING_ARTIFACT_CODES,
     HumanReviewConflict,
+    ReviewRoute,
     TaskFamily,
     _authorize,
     _collection,
@@ -49,6 +52,8 @@ from ge_api.services.human_review_access import (
     _task_family,
     _touch_review_events,
     _visible_trial_ids,
+    lock_review_routes,
+    review_routes,
 )
 from ge_api.services.human_review_artifacts import (
     POLICY_VERSION,
@@ -363,6 +368,50 @@ class HumanReviewPreparationReceipt:
     covered_owners: frozenset[tuple[UUID, UUID]]
     inventory_digest: str
     owner_deployments: Mapping[tuple[UUID, UUID], frozenset[str]]
+    routes: frozenset[ReviewRoute] = frozenset()
+
+
+async def _render_routes(
+    session: AsyncSession, rows: list[_InventoryRow]
+) -> frozenset[ReviewRoute]:
+    """Keep the exact slots rendered plus all launch and retained predecessor routes."""
+    current = frozenset(
+        ReviewRoute(
+            (row.group.group_id, row.task.task_id),
+            row.job.job_id,
+            row.job.deployment,
+            row.job.review_route_token,
+            row.slot.slot_id,
+            row.current_execution.attempt_number,
+            True,
+        )
+        for row in rows
+    )
+    routes = await review_routes(session, {r.owner for r in current})
+    if current != frozenset(r for r in routes if r.current):
+        raise HumanReviewConflict("execution membership changed during preparation")
+    return routes
+
+
+async def fence_preparation(
+    session: AsyncSession,
+    group_id: UUID,
+    task_id: UUID,
+    receipt: HumanReviewPreparationReceipt,
+) -> None:
+    """Hold source rows through commit and verify fresh inventory."""
+    await lock_review_routes(session, receipt.routes, receipt.family)
+    group = await session.get(RunGroup, group_id, populate_existing=True)
+    task = await session.get(Task, task_id, populate_existing=True)
+    if group is None or task is None or (task.org, task.name) != receipt.family:
+        raise HumanReviewConflict("review group or family changed")
+    scope, _, rows, identity = await _inventory(session, group, task_id)
+    if (
+        scope.key != receipt.scope_key
+        or identity != receipt.inventory_digest
+        or await _render_routes(session, rows) != receipt.routes
+    ):
+        raise HumanReviewConflict("execution membership changed during preparation")
 
 
 def _inventory_evidence(
@@ -390,15 +439,22 @@ def _build_receipt(
     covered_owners: frozenset[tuple[UUID, UUID]],
     identity: str,
     owner_deployments: Mapping[tuple[UUID, UUID], frozenset[str]],
+    routes: frozenset[ReviewRoute],
 ) -> HumanReviewPreparationReceipt:
     """Bundle the public read with the verified scope, family and owner evidence."""
+    # A retained predecessor can owe a retry on another deployment.
+    deployments = dict(owner_deployments)
+    for route in routes:
+        if route.owner in covered_owners:
+            deployments[route.owner] |= frozenset({route.deployment})
     return HumanReviewPreparationReceipt(
         read=read,
         scope_key=scope.key,
         family=family,
         covered_owners=covered_owners,
         inventory_digest=identity,
-        owner_deployments=owner_deployments,
+        owner_deployments=MappingProxyType(deployments),
+        routes=routes,
     )
 
 
@@ -416,6 +472,7 @@ class _Prepared:
     owner_deployments: Mapping[tuple[UUID, UUID], frozenset[str]] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    routes: frozenset[ReviewRoute] = frozenset()
 
 
 async def _prepare_human_review(
@@ -434,14 +491,15 @@ async def _prepare_human_review(
     family = await _task_family(session, task_id)
     scope, contract_task, rows, identity = await _inventory(session, group, task_id)
     covered_owners, owner_deployments = _inventory_evidence(rows)
+    routes = await _render_routes(session, rows)
     latest = await _collection(session, scope, family)
-    # Review finding shown invalid: job completion commits (service.py:8509/:8569)
-    # take no scope lock, so locking here cannot fence finished_at <= stamped_at;
-    # each finished job prepares its own reviews after commit (service.py:8609/:9334).
     if not rows or _unchanged(latest, identity):
+        await _lock_scope(session, scope, family, principal)
+        if rows and not _unchanged(await _collection(session, scope, family), identity):
+            raise HumanReviewConflict("review changed during preparation")
         read = await read_human_review(session, principal, group_id, task_id)
         return _build_receipt(
-            read, scope, family, covered_owners, identity, owner_deployments
+            read, scope, family, covered_owners, identity, owner_deployments, routes
         )
     final = [row for row in rows if _final(row)]
     trials = list(
@@ -500,6 +558,7 @@ async def _prepare_human_review(
         _intended(rows),
         covered_owners,
         owner_deployments,
+        routes,
     )
     return await _record_preparation(
         session, principal, group_id, task_id, scope, family, prepared
@@ -602,10 +661,13 @@ async def _record_preparation(
         raise HumanReviewConflict(
             "execution membership changed during preparation; prepare again"
         )
+    routes = await _render_routes(session, current_rows)
+    if routes != prepared.routes:
+        raise HumanReviewConflict("execution membership changed during preparation")
     if _unchanged(latest, identity):
         read = await read_human_review(session, principal, group_id, task_id)
         return _build_receipt(
-            read, scope, family, covered_owners, identity, owner_deployments
+            read, scope, family, covered_owners, identity, owner_deployments, routes
         )
     if latest is None:
         collection = _new_round(scope, family, contract_task, 1, prepared)
@@ -631,7 +693,7 @@ async def _record_preparation(
         if all(getattr(latest, key) == value for key, value in changes.items()):
             read = await read_human_review(session, principal, group_id, task_id)
             return _build_receipt(
-                read, scope, family, covered_owners, identity, owner_deployments
+                read, scope, family, covered_owners, identity, owner_deployments, routes
             )
         for key, value in changes.items():
             setattr(latest, key, value)
@@ -648,7 +710,7 @@ async def _record_preparation(
     await _touch_review_events(session, scope, family)
     read = await read_human_review(session, principal, group_id, task_id)
     return _build_receipt(
-        read, scope, family, covered_owners, identity, owner_deployments
+        read, scope, family, covered_owners, identity, owner_deployments, routes
     )
 
 
@@ -675,6 +737,7 @@ async def prepare_human_review_with_receipt(
             lane_output_storage=lane_output_storage,
             secrets=secrets,
         )
+        await fence_preparation(session, group_id, task_id, receipt)
         await session.commit()
         return receipt
     except BaseException:
