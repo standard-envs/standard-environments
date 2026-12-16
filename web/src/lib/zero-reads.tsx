@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Row, Zero } from "@rocicorp/zero";
+import type { QueryResultType, Row, Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
@@ -513,6 +513,52 @@ export function useZeroDataset(
     | { zeroReadRevokedAt: number }
     | typeof ZERO_PENDING
     | undefined;
+}
+
+/** The published header with its complete and incomplete rows in server order. */
+export type ZeroDatasetRounds = NonNullable<QueryResultType<typeof queries.datasets.rounds>>;
+
+/** Present the singleton to the complete-list reader as one header or an empty answer. */
+function openDatasetRounds(zero: Zero<Schema>, datasetId: string): FileView {
+  const view = zero.materialize(queries.datasets.rounds({ datasetId }), { ttl: ZERO_QUERY_TTL });
+  return {
+    /** A published board with zero related rows still has a header. */
+    addListener: (listener) => view.addListener((row, type) => listener(row ? [row] : [], type)),
+    /** Close the header and its relations together. */
+    destroy: () => view.destroy(),
+  };
+}
+
+/** Keep the published rows in the order Zero supplies. */
+const pickDatasetRounds = (header: ZeroDatasetRounds) => header;
+
+/** Read the published Standard board for this viewer and dataset. */
+export function useZeroDatasetRounds(datasetId: string | undefined, enabled: boolean) {
+  const valid = datasetId && UUID_PATTERN.test(datasetId) ? datasetId.toLowerCase() : undefined;
+  const rows = useZeroRows(valid, openDatasetRounds, pickDatasetRounds, enabled, {
+    scopeToListener: true, fallbackOnDisconnect: true, read: "datasets.rounds",
+  });
+  return Array.isArray(rows) ? rows[0] : rows;
+}
+
+/** Request only the selected ordinals. The round id distinguishes local windows of the same tasks. */
+function openDatasetRoundMembers(zero: Zero<Schema>, key: string): FileView {
+  const { datasetId, ordinals } = JSON.parse(key) as { datasetId: string; ordinals: number[] };
+  return zero.materialize(queries.canonicalBenchmarks.membersByOrdinals({ datasetId, ordinals }), { ttl: ZERO_QUERY_TTL }) as FileView;
+}
+
+/** Copy the fields the missing-task page displays. */
+const pickRoundMember = ({ ordinal, taskId, org, name, version }: Pick<ZeroCanonicalMember, "ordinal" | "taskId" | "org" | "name" | "version">) =>
+  ({ ordinal, taskId, org, name, version });
+
+/** Resolve the selected incomplete round's visible gap without retaining the previous window. */
+export function useZeroDatasetRoundMembers(datasetId: string | undefined, rowId: string | undefined, ordinals: readonly number[], enabled: boolean) {
+  const valid = datasetId && UUID_PATTERN.test(datasetId) ? datasetId.toLowerCase() : undefined;
+  const key = valid && rowId && ordinals.length ? JSON.stringify({ datasetId: valid, rowId, ordinals }) : undefined;
+  const rows = useZeroRows(key, openDatasetRoundMembers, pickRoundMember, enabled, {
+    scopeToListener: true, fallbackOnDisconnect: true, read: "canonicalBenchmarks.membersByOrdinals",
+  });
+  return enabled && valid && rowId && !ordinals.length ? [] : rows;
 }
 
 /** Read a custom benchmark header from the Zero replica; returns `ZERO_PENDING`, row, revocation, or `undefined` for REST. */
@@ -1149,6 +1195,7 @@ export function useZeroReplica(): boolean {
  *  Review finding shown invalid: names are free strings declared beside their query (ticket 02), so a lane adding a read edits no shared list. */
 type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string, toId: string) => boolean); readonly read?: string;
   /** A list with an event-backed fallback must re-read after its replica disconnects. */ readonly fallbackOnDisconnect?: boolean;
+  /** Accept only the current listener's rows and mark even a first complete absence for a fresh REST read. */ readonly scopeToListener?: boolean;
   /** Held rows run the deadline too, for a read whose caller cannot show them as the asked id's answer. */ readonly heldExpires?: boolean } & (
   | { readonly emptyIsPending?: boolean; readonly emptyIsAnswer?: false }
   /** `true` always accepts `[]`; `"initial"` accepts `[]` only before rows are shown, then treats empty as revoked. */
@@ -1445,13 +1492,23 @@ function heldRowsFor<Row>(read: { zero: Zero<Schema>; id: string; rows?: Row[]; 
   return holds(keep, read.id, id) ? read.rows ?? read.held : undefined;
 }
 
+// The REST cache outlives a listener. Keep its clock across remounts without storing any rows or viewer ids.
+let lastListenerRevocation = 0;
+/** Give separate losses in one millisecond distinct boundaries for the REST reset. */
+function nextListenerRevocation() {
+  lastListenerRevocation = Math.max(Date.now(), lastListenerRevocation + 1);
+  return lastListenerRevocation;
+}
+
 /** The rows' answer before the deadline ends a pending one (rows, a revocation marker, pending or undefined), and whether its rows are held; *deadlineKey* (viewer and id) keys REST's hold. */
-function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, fallbackOnDisconnect = false, read: readName }: ZeroRowsOptions): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
+function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, fallbackOnDisconnect = false, scopeToListener = false, read: readName }: ZeroRowsOptions): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch, hidden } = useZeroConnectionWait(zero);
   const noClient = useZeroNoClientReason();
   const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; held?: Row[]; complete?: boolean; revokedAt?: number; seenNonEmpty?: boolean }>();
+  // A silent intervening view must retire the previous listener's answer even if the same id returns.
+  if (scopeToListener && read && (!enabled || read.zero !== zero || read.id !== id)) setRead(undefined);
   useEffect(() => {
     if (!zero || !enabled || !id || !connected) return;
     let active = true;
@@ -1460,14 +1517,22 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
     view.addListener((rows, resultType) => {
       if (!active) return;
       const picked = [...(rows as Iterable<Row>)].map(pick);
-      if (picked.length) { seen = true; markFirstRows(); }
+      if (picked.length) seen = true;
+      if (scopeToListener && resultType !== "complete") return;
+      if (picked.length) markFirstRows();
       const incomplete = resultType === "incomplete";
       const complete = resultType === "complete" || incomplete;
+      const revokedAt = scopeToListener && !picked.length ? nextListenerRevocation() : undefined;
+      const hadRows = seen;
       setRead((previous) => {
         const sameRead = previous?.zero === zero && previous.id === id;
         const shown = sameRead && !!previous.rows;
         const priorNonEmpty = sameRead && (Boolean(previous.seenNonEmpty) || (previous.rows?.length ?? 0) > 0);
         const seenNonEmpty = priorNonEmpty || picked.length > 0;
+        if (revokedAt !== undefined) {
+          if (sameRead && previous.revokedAt !== undefined && previous.epoch === epoch) return previous;
+          return { zero, id, epoch, complete, seenNonEmpty: hadRows || priorNonEmpty, revokedAt };
+        }
         // A re-sync's partial answer keeps the rows already shown (Open questions Q1, 2026-11-06).
         if (!complete && shown) return previous;
         // With `keepWhilePending`, the id before's rows are kept until this id's first complete answer.
@@ -1483,10 +1548,13 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
       });
     });
     return () => { active = false; view.destroy(); };
-  }, [zero, enabled, id, open, pick, connected, epoch, keepWhilePending, emptyIsAnswer]);
+  }, [zero, enabled, id, open, pick, connected, epoch, keepWhilePending, emptyIsAnswer, scopeToListener]);
   /** The answer, and why REST is to give it when it is. */
   const settle = (): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; reason?: FallbackReason; held?: boolean } => {
     if (!enabled || !id) return { answer: undefined };
+    if (scopeToListener && read?.zero === zero && read?.id === id && read.revokedAt !== undefined) {
+      return { answer: { zeroReadRevokedAt: read.revokedAt }, reason: read.seenNonEmpty ? "withdrawn" : "no-row" };
+    }
     if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.rows)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: "revoked" };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: hidden ? "hidden" : noClient };
     const mine = read?.zero === zero && read.id === id;
