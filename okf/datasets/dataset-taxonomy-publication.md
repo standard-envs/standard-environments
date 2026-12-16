@@ -144,6 +144,7 @@ covers:
   - "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
   - "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
   - "web/src/data/dataset-client.ts"
+  - "web/src/lib/zero-dataset-rounds.ts"
   - "web/src/data/hooks.ts"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
@@ -1217,6 +1218,8 @@ the header's `public_rows`; it upserts rows by round key, so an unchanged row ke
 ([Zero Display Sync](../architectures/zero-display-sync.md#stored-dataset-rounds), ADR-0053).
 A registration that numbers a new round sets its stored row's `round_id` in its transaction,
 and the follow ask a newly logged level leaves serializes its configuration's stored rows again.
+The pure `zero-dataset-rounds.ts` mapper converts the published rows, current names and requested
+missing-task window through the REST decoder; no page reads that mapper yet.
 
 ## Round analyses on the benchmark page (2026-10-11)
 
