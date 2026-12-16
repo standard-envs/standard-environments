@@ -109,6 +109,9 @@ record holds the parts later PRs build on.
 - Every statement that writes a benchmark's owner rows also upserts its generation row. The
   migration's `CREATE TRIGGER` holds a SHARE ROW EXCLUSIVE lock on `leaderboard_task_totals`,
   which stops totals writes until its transaction commits, so it ships in its own release.
+- On a scratch PostgreSQL 18 benchmark with 3,200 owner rows (2026-12-16), the triggers added 0.5 %
+  to an owner rewrite (median 4,236 against 4,217 ms), and the readers' narrowed write added 67.2 ms
+  (10.3 %) to the drain's one-family totals lap (median 720.1 against 652.9 ms).
 - A reader whose access differs from the ordinary class, such as an organization member, an
   operator or the submitter of owner-only runs, is not covered by the shared answer. They keep
   today's live read until personal answers exist (STA-882).

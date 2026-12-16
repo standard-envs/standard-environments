@@ -40,3 +40,10 @@
   status: pass
   method: "Whole reread: read all lines of the note in full, uncut; checked decisions 7-8 and the consequences against the migration's literal trigger SQL, benchmark_reader_totals (covered, reader_states, reader_writes, store_readers, _isolated, _uncovered, backfill_reader_totals), leaderboard_totals.store_task_totals, the score_projection start pass and benchmark_deletion's two windows; dry run 4 on scratch PostgreSQL 18 passed steps 1-10."
   details: "Decisions 7-8 and consequences for STA-878b's reader rows, manifest, triggers, drain, failed-write recovery and deletion"
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/sta-878b-reader-shadow-totals"
+  at: "2026-12-16T17:19:44.173951Z"
+  kind: reread
+  status: pass
+  method: "Whole reread after adding the measured-cost consequence: read all lines of the note in full, uncut; the new line's figures are copied from the recorded real run ran/STA-878b-20261216T170039365082Z.log steps 5 and 6 (owner rewrite 4235.9 vs 4216.8 ms, lap 720.1 vs 652.9 ms); decisions 7-8 unchanged since the earlier reread against the code."
+  details: "Consequences gained the trigger and drain-lap cost measured on scratch PostgreSQL 18"
