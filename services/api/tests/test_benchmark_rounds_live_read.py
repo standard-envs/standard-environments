@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 
 from ge_api.db.tables import StoredBenchmarkRounds
 from ge_api.routers import custom_benchmarks as router_mod
@@ -26,6 +27,7 @@ def _header() -> StoredBenchmarkRounds:
     return StoredBenchmarkRounds(
         benchmark_id=BENCHMARK_ID,
         computed_at=datetime(2026, 12, 11, tzinfo=UTC),
+        generation=17,
         unattributed_failures=[],
         trial_ids=[],
         run_group_ids=[],
@@ -102,3 +104,60 @@ async def test_a_stored_rounds_page_hit_logs_nothing_and_builds_nothing_live(
 
     assert caplog.messages == []
     live.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_rounds_snapshot_precedes_authorization_even_for_a_refused_viewer(
+    monkeypatch,
+) -> None:
+    """A denied reader gets the existing 404 and never reaches header lookup."""
+    session = AsyncMock()
+    message = f"no custom benchmark {BENCHMARK_ID}"
+
+    async def denied(*args):
+        """Record the statements at authorization, before any page query."""
+        assert [call[0] for call in session.mock_calls] == ["execute"]
+        command = str(session.execute.await_args.args[0]).upper()
+        assert command == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+        raise router_mod.CustomBenchmarkNotFound(message)
+
+    monkeypatch.setattr(router_mod, "owned_detail", denied)
+    with pytest.raises(HTTPException) as error:
+        await router_mod.list_benchmark_rounds(
+            BENCHMARK_ID, PRINCIPAL, session, SimpleNamespace(max_page_size=100)
+        )
+    assert (error.value.status_code, error.value.detail) == (404, message)
+    session.get.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_rounds_freeze_the_authorized_generation_before_coverage(
+    monkeypatch,
+) -> None:
+    """A refresh of the ORM instance cannot change the page the viewer may read."""
+    session, header = AsyncMock(), _header()
+    saved, task = uuid4(), uuid4()
+    header.page_trial_ids = [saved]
+    header.task_ids = [task]
+    session.get.return_value = header
+    stored = AsyncMock(return_value=_rounds())
+
+    async def authorize(_session, _principal, _benchmark, coverage):
+        """Simulate replacement by a header with the same computed_at."""
+        stored.assert_not_awaited()
+        assert list(coverage.page_trial_ids) == [saved]
+        header.generation += 1
+        header.page_trial_ids.append(uuid4())
+        header.task_ids.clear()
+        return True
+
+    monkeypatch.setattr(router_mod, "owned_detail", AsyncMock())
+    monkeypatch.setattr(router_mod, "viewer_may_read_stored_page", authorize)
+    monkeypatch.setattr(router_mod, "stored_rounds_page", stored)
+    await router_mod.list_benchmark_rounds(
+        BENCHMARK_ID, PRINCIPAL, session, SimpleNamespace(max_page_size=100)
+    )
+    held = stored.await_args.args[1]
+    assert held.generation == 17 and held.computed_at == header.computed_at
+    assert list(held.page_trial_ids) == [saved]
+    assert list(held.task_ids) == [task]

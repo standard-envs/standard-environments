@@ -39,6 +39,7 @@ from ge_api.services.analyze_parts import marks_of
 from ge_api.services.benchmark_access import benchmark_evaluation_access
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
+    _scoped_stored_trials,
     eligible_round_trials,
     round_score_columns,
 )
@@ -46,7 +47,10 @@ from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import private_group_scope, saved_groups
 from ge_api.services.retained_metrics import retained_metrics_from_row
-from ge_api.services.run_group_freshness import capture_rounds_coverage
+from ge_api.services.run_group_freshness import (
+    capture_rounds_coverage,
+    rounds_candidates,
+)
 from ge_api.services.run_group_settlement import _unsettled
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import run_group_evidence_allowed
@@ -424,14 +428,35 @@ async def _stored_coverage(
     return trial_ids, run_group_ids, task_ids, page_trial_ids
 
 
+@dataclass(frozen=True, slots=True)
+class HeldRounds:
+    """Page identity and flag inputs held across authorization and freshness reads."""
+
+    benchmark_id: UUID
+    computed_at: datetime
+    generation: int
+    page_trial_ids: tuple[UUID, ...]
+    task_ids: tuple[UUID, ...]
+
+    @classmethod
+    def capture(cls, header: StoredBenchmarkRounds) -> HeldRounds:
+        """Keep the original values even if the ORM instance is refreshed."""
+        return cls(
+            header.benchmark_id,
+            header.computed_at,
+            header.generation,
+            tuple(header.page_trial_ids),
+            tuple(header.task_ids),
+        )
+
+
 async def stored_rounds_page(
     session: AsyncSession,
-    header: StoredBenchmarkRounds,
+    header: HeldRounds,
     *,
     principal: Principal,
     limit: int,
     offset: int,
-    authorized_at: datetime,
     group_id: UUID | None = None,
 ) -> CustomBenchmarkRounds | None:
     """One page of the authorized generation, or None once that generation is gone.
@@ -442,6 +467,11 @@ async def stored_rounds_page(
     )
     if group_id is not None:
         row_match = sa.and_(row_match, StoredBenchmarkRoundRow.group_id == group_id)
+    authorized = sa.and_(
+        StoredBenchmarkRounds.benchmark_id == header.benchmark_id,
+        StoredBenchmarkRounds.computed_at == header.computed_at,
+        StoredBenchmarkRounds.generation == header.generation,
+    )
     totals = (
         sa.select(
             StoredBenchmarkRounds.unattributed_failures.label("unattributed_failures"),
@@ -452,10 +482,7 @@ async def stored_rounds_page(
         )
         .select_from(StoredBenchmarkRounds)
         .outerjoin(StoredBenchmarkRoundRow, row_match)
-        .where(
-            StoredBenchmarkRounds.benchmark_id == header.benchmark_id,
-            StoredBenchmarkRounds.computed_at == authorized_at,
-        )
+        .where(authorized)
         .group_by(StoredBenchmarkRounds.benchmark_id)
         .subquery("stored_rounds_totals")
     )
@@ -482,7 +509,7 @@ async def stored_rounds_page(
             sa.and_(
                 StoredBenchmarkRounds.benchmark_id
                 == StoredBenchmarkRoundRow.benchmark_id,
-                StoredBenchmarkRounds.computed_at == authorized_at,
+                authorized,
             ),
         )
         .where(
@@ -577,7 +604,7 @@ def _comparison_covers(
 
 async def _stored_flag_scope(
     session: AsyncSession,
-    header: StoredBenchmarkRounds,
+    header: HeldRounds,
     principal: Principal,
     group_id: UUID | None,
 ) -> tuple[list[UUID], list[UUID]]:
@@ -643,19 +670,40 @@ async def _stored_flag_scope(
 
 async def _finished_trial_missing(
     session: AsyncSession,
-    header: StoredBenchmarkRounds,
+    header: HeldRounds,
     principal: Principal,
     group_id: UUID | None,
+    *,
+    repeatable: bool,
 ) -> bool:
     """Whether this read covers a finished eligible trial the stored page lacks.
     Graded and ungraded stay separate statements; their CTE names collide."""
     benchmark = await session.get(CustomBenchmark, header.benchmark_id)
     if benchmark is None:
         return False
+    held_ids = tuple(header.page_trial_ids)
+    candidates = await rounds_candidates(
+        session,
+        benchmark,
+        header.generation,
+        held_ids,
+        principal,
+        group_id,
+        repeatable=repeatable,
+    )
+    if candidates == []:
+        return False
     scope = private_group_scope(header.benchmark_id, benchmark.owner_id, principal)
-    stored_ids = uuid_array(header.page_trial_ids)
+    stored_ids = uuid_array(held_ids)
     for ungraded in (False, True):
-        eligible = eligible_round_trials(scope, ungraded=ungraded)
+        # Private slots have one version rank per ordinal. Existence needs no ranking.
+        eligible = _scoped_stored_trials(
+            scope,
+            Trial.trial_id,
+            scope.round_pool.label("round_pool"),
+            ungraded=ungraded,
+            candidate_ids=candidates,
+        ).subquery()
         settled = ~_unsettled(
             RunGroupAttemptSlot.group_id == sa.cast(eligible.c.round_pool, sa.Uuid),
             paused=False,
@@ -683,13 +731,13 @@ async def stored_rounds_behind(
     # each call reads the row (the stored-rounds pause test reads one first).
     header = await session.get(StoredBenchmarkRounds, benchmark_id)
     return header is not None and await _finished_trial_missing(
-        session, header, owner, None
+        session, HeldRounds.capture(header), owner, None, repeatable=False
     )
 
 
 async def _stored_rounds_flags(
     session: AsyncSession,
-    header: StoredBenchmarkRounds,
+    header: HeldRounds,
     principal: Principal,
     group_id: UUID | None,
 ) -> tuple[bool, bool]:
@@ -700,7 +748,7 @@ async def _stored_rounds_flags(
     if board_ids:
         updating = updating or bool(await marks_of(session, board_ids))
     if not updating and await _finished_trial_missing(
-        session, header, principal, group_id
+        session, header, principal, group_id, repeatable=True
     ):
         updating = True
     return updating, stale

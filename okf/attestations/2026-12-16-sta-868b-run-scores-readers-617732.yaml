@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-868b-run-scores-readers"
+  at: "2026-12-16T21:28:38.051417Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md with git grep for analyze-board, stored_benchmark_rounds, STA-868, Run scores, held_only, coverage_group and run_group_revision. Its Analyze reference covers round conversion. STA-868B changes the custom Run scores GET and pause freshness checks. I did not reread the rest of the note."

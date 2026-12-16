@@ -167,9 +167,15 @@ stored signal: no header means the read is still live, and a covered reader
 build. Since 2026-12-16 (STA-868A, [ADR-0058](../adrs/adr-0058-custom-benchmark-rounds-freshness.md)),
 `stored_benchmark_rounds` also carries a noncycling identity `generation` and deferred private
 coverage columns (`coverage_group_ids`, `coverage_group_revisions`, `coverage_omissions`)
-shadow-written in one statement (`run_group_freshness.capture_rounds_coverage`) from private
+captured in one statement (`run_group_freshness.capture_rounds_coverage`) from private
 FK-free `run_group_revisions` counters maintained in [ADR-0054](../adrs/adr-0054-deferred-settlement-lock-order.md)
-pass 3; current readers stay unchanged until STA-868B switches them. A completed run outside
+pass 3. Since STA-868B the Run scores GET checks access, rows and flags in one
+read-only repeatable snapshot. An unchanged proof with no visible omissions skips
+the finished-trial check. Otherwise it checks changed groups and visible omissions,
+or every eligible trial if the proof is missing, invalid or for another generation.
+Pause release stays in the writing transaction. It checks every eligible trial against
+the held page on any uncertainty, including that transaction's pending revisions.
+A completed run outside
 every saved comparison still asks for that rebuild, so
 the next pass refreshes the stored rounds. A pause asks it only while the stored page
 lacks a finished trial the owner reads (`stored_rounds_behind`), as it builds only held

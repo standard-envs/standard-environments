@@ -1122,10 +1122,16 @@ scores the owner's run groups per target configuration. A round is one run group
 evaluation-config digest and one attempt number. After a pass, a covered reader
 (`viewer_may_read_stored_page`) is served the rows stored at the end of
 `rebuild_benchmark`; with no header (`rounds_missing`), when that coverage excludes the
-reader (`rounds_viewer`), or when the header's `computed_at` moved after it was
-authorized or the stored payload fails validation (`rounds_raced`), the read is still
+reader (`rounds_viewer`), or when the authorized header generation or timestamp
+no longer matches or the stored payload fails validation (`rounds_raced`), the read is still
 the live build, logged as `leaderboard_live_read reason=` (STA-765); a stored hit logs
-nothing. The graded trial ids stored with those rows are the ones the score statement
+nothing. The GET uses one read-only repeatable snapshot from benchmark authorization
+through the flags. After access is checked, an unchanged group revision with no
+omissions proves that the page includes every qualifying trial in that group. The reader
+rechecks changed groups and visible omissions under current access and settlement
+rules, using the full check for legacy or invalid coverage
+([ADR-0058](../adrs/adr-0058-custom-benchmark-rounds-freshness.md)).
+The graded trial ids stored with those rows are the ones the score statement
 aggregated, and the page names only the runs those rows show. A stored read keeps
 `scores_updating` on while a mark is held on the boards this read passes (every group
 board and the judge board, or, for a named run, the comparison groups whose definition
