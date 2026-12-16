@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -46,6 +46,7 @@ from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import private_group_scope, saved_groups
 from ge_api.services.retained_metrics import retained_metrics_from_row
+from ge_api.services.run_group_freshness import capture_rounds_coverage
 from ge_api.services.run_group_settlement import _unsettled
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import run_group_evidence_allowed
@@ -87,6 +88,9 @@ class StoredRoundsWrite:
     named_run_group_ids: list[UUID]
     task_ids: list[UUID]
     page_trial_ids: list[UUID]
+    coverage_group_ids: list[UUID] = field(default_factory=list)
+    coverage_group_revisions: list[int] = field(default_factory=list)
+    coverage_omissions: dict[str, list[str]] = field(default_factory=dict)
 
 
 def _ratio(
@@ -327,6 +331,9 @@ async def rounds_for_store(
     trial_ids, run_group_ids, task_ids, page_trial_ids = await _stored_coverage(
         session, scope, principal, benchmark.benchmark_id, graded_ids
     )
+    freshness = await capture_rounds_coverage(
+        session, benchmark.benchmark_id, page_trial_ids
+    )
     return StoredRoundsWrite(
         sources=sources,
         unattributed=[item.model_dump(mode="json") for item in rounds.unattributed],
@@ -335,6 +342,9 @@ async def rounds_for_store(
         named_run_group_ids=_sorted_ids(source.read.group_id for source in sources),
         task_ids=task_ids,
         page_trial_ids=page_trial_ids,
+        coverage_group_ids=freshness.group_ids,
+        coverage_group_revisions=freshness.group_revisions,
+        coverage_omissions=freshness.omissions,
     )
 
 

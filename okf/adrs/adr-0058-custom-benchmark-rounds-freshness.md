@@ -1,0 +1,141 @@
+---
+type: adr
+title: "ADR-0058: Per-run-group freshness counter and shadow coverage proof for custom benchmark stored rounds"
+description: "Maintain a private FK-free per-run-group freshness revision counter settled in ADR-0054 pass 3 from a single trigger registry over `trial_outcomes` and both `MEMBERSHIP_TABLES` arms, add a noncycling identity `generation` and deferred private coverage columns to `stored_benchmark_rounds`, and shadow-write aligned group revisions and sparse omissions during `rounds_for_store` while keeping current readers unchanged until slice B."
+resource: "services/api/src/ge_api/services/run_group_freshness.py"
+tags: [adr, database, postgres, triggers, leaderboard, custom-benchmarks]
+status: stable
+timestamp: "2026-12-16"
+sources:
+  - "services/api/src/ge_api/services/run_group_freshness.py"
+  - "services/api/src/ge_api/services/run_group_membership.py"
+  - "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
+  - "services/api/src/ge_api/services/analyze_stats.py"
+  - "services/api/src/ge_api/db/tables/stored_rounds.py"
+  - "services/api/migrations/versions/20261216_run_group_freshness_counter.py"
+related:
+  - "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  - "okf/architectures/analyze-board.md"
+  - "okf/architectures/live-events.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-868"
+---
+
+# ADR-0058: Per-run-group freshness counter and shadow coverage proof for custom benchmark stored rounds
+
+[STA-868](https://linear.app/standard-environments/issue/STA-868): `custom_benchmark_run_scores._finished_trial_missing`
+and `stored_rounds_behind` repeatedly scan every eligible graded and ungraded trial across a custom
+benchmark's run groups to detect whether a stored rounds header lacks a newly settled trial, costing
+1,412–2,270 ms on repeated wide owner reads (and ~207–245 ms on synthetic 4.7k–11k pair PG 18.7
+datasets in EXP-868B). Reusing the existing per-group architecture without polling, timers, or caps
+requires an in-commit freshness signal settled in [ADR-0054](adr-0054-deferred-settlement-lock-order.md)
+pass 3 and a per-header coverage proof captured atomically with the stored page.
+
+## Decision
+
+1. **Single source registry and shared membership arms.**
+   `run_group_membership.MEMBERSHIP_TABLES = (RunGroupJob, RunGroupAttemptExecution)` is the one
+   definition of run-group job membership shared by `group_job_membership` and
+   `run_group_freshness.FRESHNESS_SOURCES`. `FRESHNESS_SOURCES` covers `trial_outcomes` and both
+   membership arms, tracking additions to a superset of possibly missing trials:
+   - `trial_outcomes`: newly added `(root_agent_job_id, trial_id)` pairs where
+     `root_agent_job_id IS NOT NULL AND (eligible OR ungraded)`, mapped to distinct `group_id`s
+     through both `MEMBERSHIP_TABLES` arms (`UNION`).
+   - `run_group_jobs` and `run_group_attempt_executions`: newly added `(group_id, job_id)` pairs,
+     queuing each destination `group_id` even if no qualifying outcome exists yet.
+   - Each watched table gets one statement trigger function (`SET jit = off`) and two `AFTER`
+     statement triggers (`INSERT` with `NEW TABLE AS rgr_new_rows`, `UPDATE` with `OLD TABLE AS
+     rgr_old_rows NEW TABLE AS rgr_new_rows`; no `UPDATE OF`, distinct `EXCEPT` set difference, no
+     `DELETE` triggers). Lost pairs, `DELETE`/cascade alone, arm switches retaining qualification
+     (`eligible` <-> `ungraded`), `projected_at`-only updates, failure/reward/metadata updates, and
+     retry decision/timestamp updates queue nothing.
+   - Migration `20261216_run_group_freshness_counter.py` (revision `868a9c4e2d1f`) freezes the
+     exact DDL produced by `freshness_sql()` / `freshness_downgrade_sql()`, verified by
+     `test_migration_matches_freshness_registry_sql`.
+2. **Private FK-free counter, pending queue, and ADR-0054 pass-3 settlement.**
+   - `run_group_revisions (group_id uuid PK, revision bigint NOT NULL DEFAULT 0)`: FK-free, absent
+     means `0`, never reset or recycled across deletions, kept out of Zero.
+   - `run_group_revision_pending (txid xid8 NOT NULL DEFAULT pg_current_xact_id(), group_id uuid
+     NOT NULL, PK (txid, group_id))`: transactional deduplication using `xid8` so read-only callers
+     can inspect `pg_current_xact_id_if_assigned()` without assigning an XID.
+   - `run_group_revision_markers (txid xid8 NOT NULL DEFAULT pg_current_xact_id(), stage smallint
+     NOT NULL CHECK (stage IN (1, 2, 3)), PK (txid, stage))`: when a source trigger inserts at least
+     one pending row (`RETURNING group_id`), it enqueues `(pg_current_xact_id(), 1)`. The single
+     `DEFERRABLE INITIALLY DEFERRED` constraint trigger `run_group_revision_marker_step`
+     (`settle_run_group_revisions()`, `SET jit = off`) deletes `(NEW.txid, NEW.stage)`, advances
+     stage `1 -> 2` (past wave-1 campaign keys and stored-page flags) and `2 -> 3` (past wave-2
+     `stored_dataset_rounds_settle`), and at stage `3` deletes the transaction's pending rows and
+     atomically upserts `run_group_revisions` in ascending `ORDER BY group_id`, taking zero dataset,
+     mark, or stored-page locks and leaving pass 4 free for `campaign_viewers`.
+   - Rollback and savepoint rollback discard pending rows and markers transactionally.
+3. **Header identity and shadow coverage writer (Slice A boundary).**
+   - `stored_benchmark_rounds` gains noncycling `generation bigint GENERATED ALWAYS AS IDENTITY NOT
+     NULL` (assigned on every insert, including legacy writers) and nullable deferred private columns
+     `coverage_group_ids uuid[]`, `coverage_group_revisions bigint[]`, and `coverage_omissions jsonb`
+     (`deferred=True` in SQLAlchemy so existing header reads ignore them; `NULL` means unknown).
+   - `rounds_for_store` runs `capture_rounds_coverage` as one SQL statement in the existing
+     `reading(sessions)()` read phase immediately after `_stored_coverage`: starting from every
+     `run_groups` row of the benchmark (including empty and invisible groups), left-joining distinct
+     `MEMBERSHIP_TABLES` links, `run_group_revisions` (`coalesce(..., 0)`), and unfiltered qualifying
+     `trial_outcomes` outside `page_trial_ids`, with no viewer, lineage, purge, version, or
+     settlement filter.
+   - `_write_stored_rounds` persists the canonical UUID-ordered `coverage_group_ids`,
+     `coverage_group_revisions`, and sparse `coverage_omissions` alongside the existing delete/insert
+     replacement and `pg_notify('ge_live_changes', 'scores')`, leaving `generation` to PostgreSQL
+     identity.
+   - **Slice A keeps all readers unchanged** (`stored_rounds_page`, `_finished_trial_missing`,
+     `stored_rounds_behind`, `GET /custom-benchmarks/{id}/rounds`). Reader switchover and both
+     snapshot contracts (`REPEATABLE READ READ ONLY` for GET, `READ COMMITTED` exact fallback for
+     held pause) belong to Slice B (`STA-868B`) after this migration ships in its own release.
+4. **Online attachment invariant.**
+   Ordinary live writers create grouped jobs and memberships atomically before worker claim. An
+   exceptional online attachment of an already-live running root is unsafe without external
+   serialization against score projection and requires family-lock serialization or quiesced repair
+   with certificate invalidation.
+
+## Real-schema verification
+
+Replayed on an isolated migrated PostgreSQL 18.7 cluster (`1b6d2fb52966` -> `868a9c4e2d1f`,
+`READ COMMITTED`, `deadlock_timeout = 100ms`, `pg18_proof.py` via `board ran STA-868A`):
+
+- **`generation` `ADD COLUMN` lock and table rewrite:** On 500 pre-existing `stored_benchmark_rounds`
+  rows, `ALTER TABLE ... ADD COLUMN generation bigint GENERATED ALWAYS AS IDENTITY NOT NULL` took
+  `AccessExclusiveLock` (plus `AccessShareLock`, `ShareLock` during the rewrite), **rewrote the
+  table** (`relfilenode` changed), and completed in `3.2 ms` isolated (`2391.49 ms` full Alembic
+  upgrade). Production `stored_benchmark_rounds` holds one row per built custom benchmark.
+- **No-op watched write cost (15 warm repeats on identical freshly seeded DBs, no `TRUNCATE` in
+  loop; target `<= +10%`):**
+  - `trial_outcomes` `projected_at`-only update (200 rows, 0 queued): `4.4473 ms` (min `3.3782`,
+    max `5.7315`, WAL `86,944 B`) -> `4.3381 ms` (min `3.1465`, max `5.7106`, WAL `86,048 B`),
+    **`-2.46%`**, WAL delta `-896 B` (within noise; 0 revision bumps).
+  - `run_group_attempt_executions` retry-decision update (100 rows, 0 queued): `2.3813 ms` (min
+    `2.1107`, max `2.9489`, WAL `14,064 B`) -> `2.0898 ms` (min `1.9269`, max `2.9087`, WAL
+    `14,064 B`), **`-12.24%`**, WAL delta `0 B` (0 revision bumps).
+- **Queued write cost and pass-3 commit settle (15 warm repeats):**
+  - `trial_outcomes` 50-row insert into 1 group: `1.4315 ms` (WAL `34,320 B`) -> `1.5657 ms` (min
+    `1.4430`, max `2.0632`, WAL `35,432 B`; `+0.1342 ms` / `+1,112 B` per queued group).
+  - `run_group_jobs` 50-row insert into 1 group: `3.1164 ms` (WAL `43,632 B`) -> `1.8688 ms` (min
+    `1.7447`, max `2.0590`, WAL `44,872 B`; `+1,240 B` WAL per queued group).
+  - Standalone pass-3 commit settle (10 queued groups): `0.2969 ms` median (min `0.2408`, max
+    `0.5132`), `4,728 B` WAL (`~0.030 ms` and `~473 B` per settled group).
+- **Behavior, 4-pass lock order, and round-trip:** Passed all write paths (`INSERT`, `UPDATE`,
+  `ON CONFLICT DO UPDATE` both halves, `COPY`, `DELETE` no-op, `projected_at`-only no-op,
+  `eligible <-> ungraded` arm switch no-op, metadata no-op, lost-pair no-op, regain, `NULL ->
+  root`, root move, `trial_id` change, membership attach/move, retry-decision no-op, sibling
+  savepoint rollback, total rollback), compiled `rounds_coverage_statement` + capture/commit order
+  checks + legacy NULL header + failed-replace generation preservation, ADR-0054 4-pass lock order
+  (`pass1:campaign_keys -> pass1:stored_page_flags -> pass2:stored_dataset_rounds ->
+  pass3:run_group_revisions -> pass4:campaign_viewers`) in both forward and reverse source orders,
+  10 concurrent opposing-order 4-pass commit pairs (`0/10` deadlocks, exact `(20, 20)` deltas,
+  `(0, 0, 0)` pending/marker residue), and `downgrade 1b6d2fb52966` -> `upgrade head` round-trip.
+
+## Consequences
+
+- Ships as one additive migration release ahead of `STA-868B` with zero reader behavior change;
+  rebuilds begin populating `coverage_*` columns immediately while existing headers remain `NULL`
+  (`unknown`) until rebuilt.
+- Adding `generation` as `GENERATED ALWAYS AS IDENTITY NOT NULL` rewrites `stored_benchmark_rounds`
+  under `AccessExclusiveLock` once during the migration (measured `3.2 ms` on 500 rows).
+- No timers, caps, polling, Zero publication changes, or follow-up schema migrations are required
+  for `STA-868B`.

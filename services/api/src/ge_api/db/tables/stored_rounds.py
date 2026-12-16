@@ -9,8 +9,20 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import UserDefinedType
 
 from ge_api.db.base import Base, created_at
+
+
+class Xid8(UserDefinedType[int]):
+    """PostgreSQL 64-bit transaction id (`xid8`), matching `pg_current_xact_id()`."""
+
+    cache_ok = True
+
+    def get_col_spec(self, **kw: Any) -> str:
+        """Render the native PostgreSQL `xid8` type name."""
+        del kw
+        return "xid8"
 
 
 class StoredBenchmarkRounds(Base):
@@ -33,6 +45,60 @@ class StoredBenchmarkRounds(Base):
     )
     task_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
     page_trial_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
+    #: Monotonic noncycling identity assigned on every insert, including legacy writers.
+    generation: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True, cycle=False), nullable=False
+    )
+    #: Private aligned freshness proof captured with this header; NULL means unknown.
+    coverage_group_ids: Mapped[list[UUID] | None] = mapped_column(
+        ARRAY(sa.Uuid), nullable=True, deferred=True
+    )
+    coverage_group_revisions: Mapped[list[int] | None] = mapped_column(
+        ARRAY(sa.BigInteger), nullable=True, deferred=True
+    )
+    #: Sparse `{group_id: [trial_id, ...]}` qualifying outcomes outside the page.
+    coverage_omissions: Mapped[dict[str, list[str]] | None] = mapped_column(
+        JSONB, nullable=True, deferred=True
+    )
+
+
+class RunGroupRevision(Base):
+    """Per-run-group monotonic freshness counter; absent means 0, never recycled."""
+
+    __tablename__ = "run_group_revisions"
+
+    # No FK: commit settle never locks parents, and deleted groups keep their revision.
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    revision: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, default=0, server_default=sa.text("0")
+    )
+
+
+class RunGroupRevisionPending(Base):
+    """One run group queued in a transaction for pass-3 revision settle at commit."""
+
+    __tablename__ = "run_group_revision_pending"
+
+    txid: Mapped[int] = mapped_column(
+        Xid8(),
+        primary_key=True,
+        server_default=sa.text("pg_current_xact_id()"),
+    )
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+
+
+class RunGroupRevisionMarker(Base):
+    """Per-transaction pass marker advancing revision settlement to ADR-0054 pass 3."""
+
+    __tablename__ = "run_group_revision_markers"
+    __table_args__ = (sa.CheckConstraint("stage IN (1, 2, 3)", name="stage_valid"),)
+
+    txid: Mapped[int] = mapped_column(
+        Xid8(),
+        primary_key=True,
+        server_default=sa.text("pg_current_xact_id()"),
+    )
+    stage: Mapped[int] = mapped_column(sa.SmallInteger, primary_key=True)
 
 
 class StoredBenchmarkRoundRow(Base):

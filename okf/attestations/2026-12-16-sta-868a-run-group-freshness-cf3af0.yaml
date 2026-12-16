@@ -1,0 +1,30 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:35:05.089052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md, and db/tables/__init__.py changed (STA-868A per-run-group freshness counter and shadow writer, ADR-0058). Searched each of the five notes with rg for stored_benchmark_rounds, run_group_revisions, run_group_freshness, capture_rounds_coverage, coverage_omissions, coverage_group_ids, and ADR-0058 (0 matches in all five); none of the five notes was re-read in full."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:35:05.089052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md, and db/tables/__init__.py changed (STA-868A per-run-group freshness counter and shadow writer, ADR-0058). Searched each of the five notes with rg for stored_benchmark_rounds, run_group_revisions, run_group_freshness, capture_rounds_coverage, coverage_omissions, coverage_group_ids, and ADR-0058 (0 matches in all five); none of the five notes was re-read in full."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:35:05.089052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md, and db/tables/__init__.py changed (STA-868A per-run-group freshness counter and shadow writer, ADR-0058). Searched each of the five notes with rg for stored_benchmark_rounds, run_group_revisions, run_group_freshness, capture_rounds_coverage, coverage_omissions, coverage_group_ids, and ADR-0058 (0 matches in all five); none of the five notes was re-read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:35:05.089052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md, and db/tables/__init__.py changed (STA-868A per-run-group freshness counter and shadow writer, ADR-0058). Searched each of the five notes with rg for stored_benchmark_rounds, run_group_revisions, run_group_freshness, capture_rounds_coverage, coverage_omissions, coverage_group_ids, and ADR-0058 (0 matches in all five); none of the five notes was re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:35:05.089052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, live-events.md, and db/tables/__init__.py changed (STA-868A per-run-group freshness counter and shadow writer, ADR-0058). Searched each of the five notes with rg for stored_benchmark_rounds, run_group_revisions, run_group_freshness, capture_rounds_coverage, coverage_omissions, coverage_group_ids, and ADR-0058 (0 matches in all five); none of the five notes was re-read in full."

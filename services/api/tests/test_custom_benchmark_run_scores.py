@@ -15,9 +15,14 @@ import sqlalchemy as sa
 from custom_benchmarks_unit_support import OWNER, Result, Session, benchmark
 
 import ge_api.services.custom_benchmark_run_scores as rs
-from ge_api.db.tables import CustomBenchmark, StoredBenchmarkRounds
+from ge_api.db.tables import (
+    CustomBenchmark,
+    StoredBenchmarkRoundRow,
+    StoredBenchmarkRounds,
+)
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import CustomBenchmarkRoundRead, LeaderboardComparisonGroup
+from ge_api.services import analyze_stats
 from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
 
@@ -765,3 +770,114 @@ async def test_a_given_graded_list_is_kept_without_reading_the_eligible_trials(
     assert found[3] == sorted([*given, ids["ungraded"]], key=str)
     assert not any("FROM eligible_all" in sql for sql in session.asked)
     assert sum("FROM eligible_ungraded" in sql for sql in session.asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_shadow_writer_stores_omissions_aligned_revisions_and_notifies_scores(
+    seams: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Shadow capture stores A+B in `page_trial_ids`, only hidden root C as omission,
+    aligned groups with zero revision, and replaces the header with `scores` notify."""
+    held = benchmark()
+    visible_group, hidden_group, empty_group = sorted(
+        [uuid4(), uuid4(), uuid4()], key=str
+    )
+    trial_a, trial_b, trial_c = uuid4(), uuid4(), uuid4()
+    row = stored(round_row(visible_group, config("gpt-5"), covered_tasks=1)) | {
+        "trial_ids": [trial_a]
+    }
+    pool = str(visible_group)
+
+    read_session = RoundSession(
+        scalar=[1],
+        executes=[
+            [row],
+            [(pool, row["config_digest"], 1)],
+            [],
+            [],
+            [
+                # Deliberately unsorted rows and an extra in-page trial to verify
+                # canonical UUID alignment, revision=0 inclusion, and sparse omissions.
+                {
+                    "group_id": hidden_group,
+                    "revision": 4,
+                    "omission_trial_ids": [trial_c, trial_a],
+                },
+                {
+                    "group_id": empty_group,
+                    "revision": 0,
+                    "omission_trial_ids": [],
+                },
+                {
+                    "group_id": visible_group,
+                    "revision": 2,
+                    "omission_trial_ids": [trial_b],
+                },
+            ],
+        ],
+        scalars=[[visible_group], [trial_b], [visible_group], [], []],
+    )
+
+    written = await rs.rounds_for_store(read_session, held, OWNER)
+
+    assert written.page_trial_ids == sorted([trial_a, trial_b], key=str)
+    assert written.coverage_group_ids == [visible_group, hidden_group, empty_group]
+    assert written.coverage_group_revisions == [2, 4, 0]
+    assert written.coverage_omissions == {str(hidden_group): [str(trial_c)]}
+
+    class _WriteRecorder:
+        """Session double recording deletes, added ORM rows, flushes, and notifies."""
+
+        def __init__(self) -> None:
+            """Initialize recorded operations."""
+            self.executed: list[str] = []
+            self.added: list[Any] = []
+            self.flushes = 0
+
+        async def execute(self, statement: Any) -> Any:
+            """Record each executed SQL statement."""
+            self.executed.append(
+                str(statement.compile(compile_kwargs={"literal_binds": True}))
+            )
+            return Result([])
+
+        async def flush(self) -> None:
+            """Count explicit flush boundaries."""
+            self.flushes += 1
+
+        def add(self, obj: Any) -> None:
+            """Record a single ORM header write."""
+            self.added.append(obj)
+
+        def add_all(self, objs: Iterable[Any]) -> None:
+            """Record bulk ORM round-row writes."""
+            self.added.extend(objs)
+
+    async def _share(_session: Any, _benchmark_id: UUID) -> bool:
+        """Pretend the benchmark row exists and is key-shared."""
+        return True
+
+    monkeypatch.setattr(analyze_stats, "_share_benchmark", _share)
+    write_session: Any = _WriteRecorder()
+    await analyze_stats._write_stored_rounds(write_session, held.benchmark_id, written)
+
+    headers = [
+        obj for obj in write_session.added if isinstance(obj, StoredBenchmarkRounds)
+    ]
+    stored_rows = [
+        obj for obj in write_session.added if isinstance(obj, StoredBenchmarkRoundRow)
+    ]
+    assert len(headers) == 1
+    assert len(stored_rows) == 1
+    assert headers[0].page_trial_ids == sorted([trial_a, trial_b], key=str)
+    assert headers[0].coverage_group_ids == [visible_group, hidden_group, empty_group]
+    assert headers[0].coverage_group_revisions == [2, 4, 0]
+    assert headers[0].coverage_omissions == {str(hidden_group): [str(trial_c)]}
+    assert headers[0].generation is None
+    assert any(
+        "DELETE FROM stored_benchmark_rounds" in sql for sql in write_session.executed
+    )
+    assert any(
+        "pg_notify('ge_live_changes', 'scores')" in sql
+        for sql in write_session.executed
+    )
