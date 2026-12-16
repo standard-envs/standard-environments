@@ -232,7 +232,8 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   useLiveSubjects([liveSubject.benchmarkAnalyses(source.id)], key);
   // The status is read again when the replica shows a part or the mark change, never on a timer; the
   // board itself comes from the replica, or from REST again when its calculation time moves.
-  // Status refresh follows Zero row changes; only writes request rebuilds.
+  // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
+  // (Code rule 10): that viewer's label says to reload, and only a write requests a rebuild.
   return holdRefusal(queryClient, board, useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
