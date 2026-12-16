@@ -149,3 +149,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named by ge-okf impact because prompt-workspaces.md, which both list as a dependency, was edited (require_grant_change now takes the benchmark review key before the prompt-source lock). Searched both notes for grant, share, prompt-source, lock_source, require_grant_change, review key and prompt-workspaces: neither describes grant changes or that lock's order; task-qa.md:1456 is Task QA preparation's own source benchmark lock. The rest of either note was not read."
+- note: "okf/adrs/adr-0038-share-suggestions-from-organization.md"
+  by: "claude/sta-900-dec15-research"
+  at: "2026-12-16T05:59:30.794930Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf freshness (SOURCE_CODE_DRIFT_MTIME) because its resource benchmark_sharing.py changed: require_grant_change now checks the manager unlocked (require_share_manager lock=False) and takes the benchmark review key before the prompt-source lock. Searched the ADR for lock, require_grant_change, require_share_manager, review, FOR SHARE, prompt-source and order: no hits. Its decision is share_candidates' suggestion set, and share_candidates still calls require_share_manager with the default lock=True. The ADR was not reread against organization_access.py or the web dialog."
