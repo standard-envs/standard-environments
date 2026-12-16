@@ -58,6 +58,13 @@
   by: "agent9/sta-867-analyze-full-rounds"
   at: "2026-12-16T03:55:12.235872Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read okf/architectures/analyze-board.md lines 1010-1028 and 2925-2995 against analyze_stats.py:500-595, analyze_statistics.py:328-335, analyze_queries.py:9-38, analyze_sectors.py:19-34,260-275, and analyze-board.tsx:410-436; rest of note not re-read."
-  details: "Updated STA-867 complete-round comparison rule (marking legacy fallback pre-STA-867), joint (config_digest, task_id, Task.version) Dataset failure admission, shared-digest disjoint-window boundary, outcomes vs agent_failure/Sectors boundary, and text-warn empty banner."
+  details: "Updated STA-867 complete-round comparison rule (marking legacy fallback pre-STA-867), joint (config_digest, task_id, Task.version) Dataset failure admission, shared-digest disjoint-window boundary, outcomes vs agent_failure/Sectors boundary, and text-warn empty banner.\nRetraction: Retracted premature 03:55:12Z reread entry whose sed had redirected to /dev/null."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-867-analyze-full-rounds"
+  at: "2026-12-16T03:59:10.036168Z"
+  kind: reread
+  status: pass
+  method: "Visibly read post-edit okf/architectures/analyze-board.md lines 1010-1035 and 2920-2995 against post-edit analyze_stats.py:500-600 and analyze-board.tsx:408-436 (plus earlier visible reads of analyze_statistics.py:315-355, analyze_queries.py:1-45, analyze_sectors.py:1-275); rest of note not re-read."
+  details: "Verified post-edit STA-867 complete-round comparison rule, joint (config_digest, task_id, Task.version) Dataset failure admission, shared-digest boundary, outcomes vs agent_failure/Sectors boundary, and text-warn empty banner."
