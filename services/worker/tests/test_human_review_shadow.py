@@ -266,3 +266,39 @@ async def test_claim_failure_after_drain_does_not_retry_the_claim(
     with pytest.raises(RuntimeError, match="commit failed"):
         await prepare_reviews(MagicMock(), MagicMock(), MagicMock(), deployment="prod")
     assert claim.await_count == 2
+
+
+async def test_backlog_keeps_retained_only_owner_with_null_launch_scope(
+    monkeypatch: Any,
+) -> None:
+    """A retained execution can qualify after the only launch link disappears."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from sqlalchemy.dialects.postgresql import dialect
+
+    from ge_worker import human_reviews
+
+    sessions = MagicMock()
+    _connection(sessions)
+    session = sessions.return_value.__aenter__.return_value
+    owner = (uuid4(), uuid4(), "alice", None, "acme", "report")
+    stamp = datetime(2026, 12, 16, tzinfo=UTC)
+    monkeypatch.setattr(human_reviews, "_backlog", AsyncMock())
+    session.execute = AsyncMock(
+        side_effect=[
+            [(*owner, stamp, 1, stamp)],
+            SimpleNamespace(all=lambda: [owner]),
+            [],
+            None,
+        ]
+    )
+    claimed, _ = await human_reviews._claim_reviews(
+        sessions, "local", None, 25, uuid4(), backlog=True
+    )
+    locked = session.execute.await_args_list[0].args[0]
+    sql = str(locked.compile(dialect=dialect()))
+    assert "IS NOT DISTINCT FROM pg_temp.review_eligible.scope" in sql
+    assert "FOR UPDATE OF run_group_tasks SKIP LOCKED" in sql
+    assert claimed == [(*owner, stamp)]

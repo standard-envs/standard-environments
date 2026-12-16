@@ -295,8 +295,17 @@ async def _claim_reviews(
     async with _backlog_session(sessions) if backlog else sessions() as session:
         if backlog:
             await _backlog(session, deployment, base, due, deployed, limit)
+            # A retained execution can outlive the launch link that supplied
+            # a legacy group's deployment, leaving its scope NULL in both reads.
             pick = pick.where(
-                sa.tuple_(*list(base.selected_columns)[:6]).in_(sa.select(_ELIGIBLE))
+                sa.exists().where(
+                    RunGroup.group_id == _ELIGIBLE.c.group_id,
+                    RunGroupTask.task_id == _ELIGIBLE.c.task_id,
+                    RunGroup.submitted_by == _ELIGIBLE.c.submitter,
+                    scope_key().is_not_distinct_from(_ELIGIBLE.c.scope),
+                    Task.org == _ELIGIBLE.c.org,
+                    Task.name == _ELIGIBLE.c.name,
+                )
             )
         expand = False
         result = None
