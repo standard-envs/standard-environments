@@ -1556,6 +1556,7 @@ GENERATED_TREES = {
 OWNED_TREES = {
     **GENERATED_TREES,
     "services/api/migrations/": "services/api/tests/test_migrations.py",
+    "services/zero/src/": ("packages/ge-core/tests/test_build_hosted_image_script.py"),
 }
 
 

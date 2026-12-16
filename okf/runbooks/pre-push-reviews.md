@@ -523,7 +523,8 @@ a module gaining such a call is one no test names for it.
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks (the alert-triage eval tasks had a row from 2026-12-02 until they were deleted on 2026-12-06), by the
 test that rebuilds and compares them, migrations by
-`services/api/tests/test_migrations.py`. A plugin Python file nothing imports or names is
+`services/api/tests/test_migrations.py`, and since 2026-12-16 Zero sources under
+`services/zero/src/` by `packages/ge-core/tests/test_build_hosted_image_script.py`, which strips every one. A plugin Python file nothing imports or names is
 unmapped and fails the push, as any other source is, never the plugin's suite; the next
 tree is a row. A file in a plugin folder
 that is neither Python nor under its `tests/` — the manifest, a prompt, an asset — runs

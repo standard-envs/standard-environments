@@ -3370,6 +3370,19 @@ def test_zero_sources_are_owned_by_the_npm_package() -> None:
     assert gate.node_packages(paths) == ["services/zero/"]
 
 
+def test_a_zero_source_selects_the_strip_comments_owner_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every Zero source is stripped by the hosted-image test, so an edit selects it."""
+    monkeypatch.chdir(tmp_path)
+    owner = tmp_path / "packages/ge-core/tests/test_build_hosted_image_script.py"
+    owner.parent.mkdir(parents=True)
+    owner.write_text("")
+    _no_pick(monkeypatch)
+    roots, _, _ = gate.touched_surfaces(["services/zero/src/search-words.generated.ts"])
+    assert str(owner.relative_to(tmp_path)) in roots
+
+
 def test_motion_sources_are_owned_by_their_node_package() -> None:
     """Motion's Remotion sources select their package, not the unknown-code fallback."""
     paths = ["motion/src/compositions/how-it-starts.tsx", "motion/remotion.config.ts"]
