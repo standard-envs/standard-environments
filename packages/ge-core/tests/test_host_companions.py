@@ -1,4 +1,4 @@
-"""Companion hosts: reviewed redirect targets an allowlist carries with their source."""
+"""Reviewed companion hosts in build and agent setup allowlists."""
 
 import json
 from types import MappingProxyType
@@ -206,7 +206,7 @@ def _approved(tmp_path, hosts):
 async def test_download_host_companions_reach_both_build_and_run_proxies(
     tmp_path, parent
 ):
-    """A task listing only the download host reaches its redirect targets in RUN too."""
+    """A task listing a download host reaches its companions in RUN too."""
     root = tmp_path / "task"
     root.mkdir()
     (root / "task.toml").write_text(

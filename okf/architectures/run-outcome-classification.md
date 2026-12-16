@@ -1112,12 +1112,15 @@ so a list recorded before a companion row existed is the same list. A nested par
 remains when its complete row adds hosts not covered by other kept parents; an incomplete
 nested row leaves its independent hosts in the list. A standalone
 companion remains an independent host, and the runner's own hosts must appear in the
-recorded list as recorded, so a companion the runner needs itself (claude-code's
-`nodejs.org`, beside `deb.nodesource.com`) still counts. The exception is `github.com`'s row:
-its three hosts (`codeload.github.com`, `release-assets.githubusercontent.com`,
-`raw.githubusercontent.com`) are in every harness's setup list beside `github.com`, so they compare
-out of the required side as well, and a list recorded without them is still the runner's. Any other host leaves
-the run unresolved, as does `stream: true`. From 2026-10-11 to this change every fresh trial was left unresolved by
+recorded list, so a host the runner needs independently (claude-code's `nodejs.org`
+when its derived setup lacks `deb.nodesource.com`) still counts. Every offered harness's
+setup list includes `github.com` with `codeload.github.com`, `release-assets.githubusercontent.com`
+and `raw.githubusercontent.com`. It also includes `dl-cdn.alpinelinux.org` with Alpine 3.25's
+`cdn.alpinelinux.org`, regardless of the task's build policy. The comparison drops these
+companions from the required list and keeps their parents, so older records that include
+the parents but lack the companions still match. After normalization, any recorded setup
+host outside the offered set leaves the run unresolved, as does `stream: true`.
+From 2026-10-11 to this change every fresh trial was left unresolved by
 these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
 
 Harbor 0.25 (the 2026-11-11 pin) records three more things the runner or Harbor writes on every

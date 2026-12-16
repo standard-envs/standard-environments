@@ -1,7 +1,14 @@
 - note: "okf/architectures/source-build-network.md"
   by: "codex/alpine-cdn"
-  at: "2026-12-13T04:54:28.481897Z"
+  at: "2026-12-16T19:24:19.667001Z"
   kind: reread
   status: pass
-  method: "Read the note in full before the edit and checked the changed companion passages against host_companions.py, source_network.py and harness_hosts.py; Alpine 3.25 repositories and matching index evidence are recorded in the research report."
-  details: "Document the one-way Alpine default package CDN companion and extend the criterion to observed first-party default package-host replacements."
+  method: "Checked the companion passages against host_companions.py, source_network.py, reviewed_hosts.py, harness_hosts.py and local_runner.py. Used docker image inspect and docker run --rm --pull never --network none to read /etc/alpine-release and /etc/apk/repositories locally. Other sections were not reverified."
+  details: "Alpine 3.24.4 (alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf) lists https://dl-cdn.alpinelinux.org/alpine/v3.24/main and /alpine/v3.24/community. Alpine 3.25.0 (alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc) lists https://cdn.alpinelinux.org/v3.25/main and /v3.25/community directly. The old host carries the new default in build and setup allowlists."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/alpine-cdn"
+  at: "2026-12-16T19:24:20.923769Z"
+  kind: reread
+  status: pass
+  method: "Checked the runner host comparison paragraph against evaluation_config._without_runner_hosts, host_companions.without_companions, harness_hosts, local_runner and the harness_hosts.json setup lists. Other sections were not reread."
+  details: "Every offered harness includes the Alpine pair in its setup list. Historical lists with the old host still match without the new companion."

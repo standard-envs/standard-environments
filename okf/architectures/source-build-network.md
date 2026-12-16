@@ -55,9 +55,9 @@ only the task's hosts. Entries are exact lowercase DNS names: no wildcards, IP l
 URLs, custom ports, or implicit subdomains. Only TCP ports 80 and 443 are allowed.
 Private and special IP destinations remain forbidden even for an approved name.
 A host with a reviewed companion row (`ge_core/harbor/host_companions.py`) brings its
-companions into the proxy's matchers, so an installer can follow its first-party redirect
-or download its own binaries. `astral.sh` sends the uv installer to `releases.astral.sh`;
-the script from `sh.rustup.rs` downloads Rust binaries from `static.rust-lang.org`, and the
+companions into the proxy's matchers for redirects, downloads and changes to default
+package hosts. `astral.sh` sends the uv installer to `releases.astral.sh`.
+The script from `sh.rustup.rs` downloads Rust binaries from `static.rust-lang.org`, and the
 cargo it installs reads `index.crates.io` and `static.crates.io`; a task that lists
 `deb.nodesource.com` also reaches `nodejs.org`, where node-gyp fetches headers for a native
 module with no prebuilt;
@@ -65,10 +65,12 @@ the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pyt
 Gradle 8.7 distributions from `services.gradle.org` and `downloads.gradle.org` redirect via
 `github.com` to `release-assets.githubusercontent.com`, so each row carries both hosts. A
 task listing either Gradle host gains host-wide access to both through the proxy's matchers.
-Alpine 3.25 changed its default package repository from `dl-cdn.alpinelinux.org` to
-`cdn.alpinelinux.org` directly; the former carries the latter as a companion. Listing the
-former grants host-wide access to the latter in build proxies and agent setup; listing the
-latter alone does not grant the former.
+Alpine 3.25 names `cdn.alpinelinux.org` directly in `/etc/apk/repositories`.
+Listing the previous default, `dl-cdn.alpinelinux.org`, grants host-wide access to
+both hosts for the build daemon and `RUN`. Listing the new host alone grants no
+access to the old one. Independently of the build policy, every offered harness's
+setup list includes both because `INSTALLER_HOSTS` includes the old host.
+The runner can withhold that list when the agent CLIs are already in the image.
 `go.dev`'s row holds `proxy.golang.org` and `sum.golang.org`, which the `go` it installs
 reaches on its first build (job 37f0ec2b). `playwright.azureedge.net` (older Playwright's
 browser CDN) and `cdn.playwright.dev` (newer Playwright's FFmpeg path) each 307 to

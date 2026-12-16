@@ -1,4 +1,4 @@
-"""Hosts an installer's host sends clients on to, which an allowlist must carry too."""
+"""Reviewed hosts that build and agent setup allowlists carry together."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ __all__ = [
     "without_companions",
 ]
 
-#: Observed installer redirects and first-party downloads; each row names the
-#: host an installer actually reaches, never a general wildcard.
+#: Observed first-party redirects, downloads and replacements for default package
+#: hosts. Each row names exact hosts an installer reaches.
 COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "astral.sh": ("releases.astral.sh",),
