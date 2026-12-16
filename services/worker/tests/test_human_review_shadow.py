@@ -140,7 +140,7 @@ async def test_shadow_read_failure_preserves_full_selection(monkeypatch: Any) ->
     session.execute = AsyncMock(
         side_effect=[
             sa.exc.SQLAlchemyError("shadow read unavailable"),
-            [(*owner, stamp)],
+            [(*owner, stamp.replace(day=15), 1, stamp)],
             SimpleNamespace(all=lambda: [owner]),
             None,
         ]
@@ -154,6 +154,7 @@ async def test_shadow_read_failure_preserves_full_selection(monkeypatch: Any) ->
     session.rollback.assert_awaited_once()
     (call,) = prepare.await_args_list
     assert call.args[4] == [owner[:3]]
+    assert call.args[5] == stamp
     recovered = session.execute.await_args_list[1].args[0]
     tables = {getattr(node, "name", None) for node in visitors.iterate(recovered)}
     assert "human_review_collections" in tables
