@@ -275,9 +275,9 @@ def upgrade() -> None:
         "leaderboard_totals_audiences", sa.Column("held_families", ARRAY(sa.Text()))
     )
     for table, events, columns, keys in SOURCES:
-        op.execute(_capture_function(table, keys))
+        op.execute(_capture_function(table, keys))  # bounded: static DDL, 19 functions
         for statement in _capture_triggers(table, events, columns):
-            op.execute(statement)
+            op.execute(statement)  # bounded: static DDL, 67 triggers; touches no rows
 
 
 def downgrade() -> None:
