@@ -6,7 +6,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, NamedTuple
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -24,12 +24,22 @@ from ge_api.db.tables import (
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.db.tables.human_reviews import HumanReviewCollection
 from ge_api.services.benchmark_access import private_group
-from ge_api.services.human_review_access import TaskFamily, scope_key, task_versions
+from ge_api.services.human_review_access import (
+    HumanReviewConflict,
+    ReviewOwner,
+    ReviewRoute,
+    TaskFamily,
+    lock_review_routes,
+    review_routes,
+    scope_key,
+    task_versions,
+)
 from ge_api.services.human_review_preparation import (
     HumanReviewPreparationReceipt,
+    fence_preparation,
     prepare_human_review_with_receipt,
 )
-from ge_api.services.human_review_requests import expand_requests
+from ge_api.services.human_review_requests import expand_requests, unresolved_owners
 from ge_api.services.human_reviews import (
     HumanReviewNotFound,
     HumanReviewReadOnly,
@@ -56,13 +66,10 @@ class _Candidate(NamedTuple):
     submitter: str
 
 
-def _sweep(
-    base: sa.Select[Any], pick: sa.Select[Any], deployment: str, deployed: sa.Exists
-) -> sa.Select[Any]:
-    """Compare delivered work alongside the locked pick in one statement snapshot."""
+def _delivered(deployed: sa.Exists) -> sa.Exists:
+    """Follow the source job even before a retag request moves the stored route."""
     recipient = HumanReviewRecipient
-    routed = sa.exists().where(
-        recipient.deployment == deployment,
+    return sa.exists().where(
         recipient.group_id == RunGroupTask.group_id,
         recipient.task_id == RunGroupTask.task_id,
         recipient.scope_key == scope_key(),
@@ -72,6 +79,44 @@ def _sweep(
             RunGroupTask, recipient
         ),
     )
+
+
+async def _backlog(
+    sessions: async_sessionmaker[AsyncSession],
+    deployment: str,
+    base: sa.Select[Any],
+    due: sa.ColumnElement[bool],
+    deployed: sa.Exists,
+) -> tuple[set[tuple[Any, ...]], frozenset[ReviewRoute]]:
+    """Combine raw effects with delivered and full eligibility in one snapshot."""
+    async with sessions() as session:
+        await session.execute(
+            sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        )
+        raw = await unresolved_owners(session, deployment)
+        pair = sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id)
+        query = (
+            base.limit(None)
+            .order_by(None)
+            .where(
+                sa.or_(
+                    due, _delivered(deployed), sa.and_(deployed, pair.in_(sorted(raw)))
+                )
+            )
+        )
+        identities = {tuple(row[:6]) for row in await session.execute(query)}
+        routes = await review_routes(session, {(row[0], row[1]) for row in identities})
+        return identities, routes
+
+
+def _sweep(
+    base: sa.Select[Any],
+    pick: sa.Select[Any],
+    due: sa.ColumnElement[bool],
+    deployed: sa.Exists,
+) -> sa.Select[Any]:
+    """Lock the combined pick only when no raw work needs virtual resolution."""
+    routed = _delivered(deployed)
     # A shadow row carries an owner but no claim timestamp. The work signal
     # carries neither. Only the locked branch can produce a timestamp.
     shadow = base.where(routed).add_columns(sa.null())
@@ -81,7 +126,7 @@ def _sweep(
     )
     signal = sa.select(*(sa.null() for _ in pick.selected_columns)).where(pending)
     # PostgreSQL disallows FOR UPDATE on UNION arms. Only the pick CTE takes locks.
-    locked = pick.cte("review_pick")
+    locked = pick.where(~pending, sa.or_(due, routed)).cte("review_pick")
     combined = sa.union_all(sa.select(locked), shadow, signal).subquery()
     return sa.select(
         combined.c.group_id,
@@ -99,8 +144,11 @@ async def _claim_reviews(
     deployment: str,
     job_id: UUID | None,
     limit: int,
+    token: UUID,
+    *,
+    backlog: bool = False,
 ) -> tuple[list[Any], bool]:
-    """Commit attempts only for the full selector's fresh, locked owners."""
+    """Rank once and commit attempts for fresh, locked owners."""
     membership = group_job_membership(job_ids=[job_id] if job_id else None)
     # Only this deployment's runs, so a worker never prepares with another's storage.
     deployed = sa.exists().where(
@@ -162,18 +210,26 @@ async def _claim_reviews(
         .order_by(age, RunGroup.group_id, RunGroupTask.ordinal)
         .limit(limit)
     )
-    pick = (
-        base.add_columns(sa.func.now().label("claimed_at"))
-        .where(finished if job_id else sa.or_(finished, publishing, joining))
-        .with_for_update(of=RunGroupTask, skip_locked=True)
+    due = finished if job_id else sa.or_(finished, publishing, joining)
+    pick = base.add_columns(sa.func.now().label("claimed_at")).with_for_update(
+        of=RunGroupTask, skip_locked=True
     )
+    if backlog:
+        identities, routes = await _backlog(sessions, deployment, base, due, deployed)
+        if not identities:
+            return [], False
+        pick = pick.where(
+            sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(
+                [(row[0], row[1]) for row in identities]
+            )
+        )
     async with sessions() as session:
         expand = False
         result = None
-        if job_id is None:
+        if not backlog and job_id is None:
             try:
                 result = (
-                    await session.execute(_sweep(base, pick, deployment, deployed))
+                    await session.execute(_sweep(base, pick, due, deployed))
                 ).all()
             except sa.exc.SQLAlchemyError as exc:
                 await session.rollback()
@@ -181,6 +237,8 @@ async def _claim_reviews(
                     "human review shadow read failed (%s)", type(exc).__name__
                 )
         if result is None:
+            if not backlog:
+                pick = pick.where(due)
             rows = [(*row[:6], row[-1]) for row in await session.execute(pick)]
         else:
             rows = [tuple(row) for row in result if row[-1] is not None]
@@ -232,6 +290,12 @@ async def _claim_reviews(
             for row in rows
             if fresh_by_pair.get((row[0], row[1])) == (row[2], row[3], row[4], row[5])
         ]
+        if backlog:
+            current = await review_routes(session, [(r[0], r[1]) for r in kept])
+            changed = {r.owner for r in routes ^ current}
+            kept = [
+                row for row in kept if row[:6] in identities and row[:2] not in changed
+            ]
         if not kept:
             return [], expand
         await session.execute(
@@ -241,7 +305,7 @@ async def _claim_reviews(
                     [(row[0], row[1]) for row in kept]
                 )
             )
-            .values(review_last_attempted_at=sa.func.now())
+            .values(review_last_attempted_at=sa.func.now(), review_claim_token=token)
         )
         await session.commit()
     return kept, expand
@@ -260,7 +324,8 @@ async def prepare_reviews(
 ) -> int:
     """Prepare what a finished job touched, or what the sweep finds behind; failures
     never change an agent outcome."""
-    kept, expand = await _claim_reviews(sessions, deployment, job_id, limit)
+    token = uuid4()
+    kept, expand = await _claim_reviews(sessions, deployment, job_id, limit, token)
     if expand:
         try:
             async with sessions() as session:
@@ -268,6 +333,10 @@ async def prepare_reviews(
         except Exception as exc:  # noqa: BLE001 -- shadow work never suppresses preparation
             logger.warning(
                 "human review shadow expansion failed (%s)", type(exc).__name__
+            )
+        if not kept:
+            kept, _ = await _claim_reviews(
+                sessions, deployment, None, limit, token, backlog=True
             )
     if not kept:
         return 0
@@ -305,6 +374,7 @@ async def prepare_reviews(
             candidates,
             stamped_at,
             deployment=deployment,
+            token=token,
         )
     return prepared
 
@@ -314,7 +384,7 @@ def _valid_receipt(
     key: str,
     family: TaskFamily,
     owner: tuple[UUID, UUID],
-    deployment: str | None,
+    deployment: str,
 ) -> bool:
     """Require matching scope, family, digest, covered owner and per-owner route."""
     if not (
@@ -325,9 +395,101 @@ def _valid_receipt(
         and owner in receipt.covered_owners
     ):
         return False
-    if deployment is None:
-        return True
     return deployment in receipt.owner_deployments.get(owner, frozenset())
+
+
+class _Credit(NamedTuple):
+    """The claim and exact work observed before any submitter reads inventory."""
+
+    token: UUID
+    claimed: frozenset[ReviewOwner]
+    deployment: str
+    states: dict[ReviewOwner, tuple[UUID | None, datetime | None, datetime | None]]
+    routes: frozenset[ReviewRoute]
+    ids: dict[int, ReviewOwner]
+
+
+async def _observed_ids(
+    session: AsyncSession,
+    key: str,
+    family: TaskFamily,
+    deployment: str,
+    routes: frozenset[ReviewRoute],
+) -> dict[int, ReviewOwner]:
+    """Freeze only matching recipient generations, leaving file retries to transfer."""
+    r = HumanReviewRecipient
+    rows = await session.execute(
+        sa.select(
+            r.recipient_id,
+            r.group_id,
+            r.task_id,
+            r.source_job_id,
+            r.source_route_token,
+            r.reason,
+        ).where(
+            r.deployment == deployment,
+            r.scope_key == key,
+            r.task_org == family[0],
+            r.task_name == family[1],
+        )
+    )
+    sources = {
+        (route.owner, route.job_id, route.token)
+        for route in routes
+        if route.deployment == deployment
+    }
+    return {
+        rid: (group, task)
+        for rid, group, task, job, generation, reason in rows
+        if reason != "artifacts_pending" and ((group, task), job, generation) in sources
+    }
+
+
+async def _owner_states(
+    session: AsyncSession,
+    key: str,
+    family: TaskFamily,
+    owners: frozenset[ReviewOwner] | None = None,
+) -> dict[ReviewOwner, tuple[UUID | None, datetime | None, datetime | None]]:
+    """Read scope siblings, taking ordered owner locks only for a mark."""
+    t = RunGroupTask
+    statement = sa.select(
+        t.group_id,
+        t.task_id,
+        t.review_claim_token,
+        t.review_prepared_at,
+        t.review_last_attempted_at,
+    ).where(
+        t.review_snapshot.is_not(None),
+        t.task_id.in_(task_versions(family)),
+        t.group_id.in_(sa.select(RunGroup.group_id).where(scope_key() == key)),
+    )
+    if owners is not None:
+        statement = (
+            statement.where(sa.tuple_(t.group_id, t.task_id).in_(sorted(owners)))
+            .order_by(t.group_id, t.ordinal)
+            .with_for_update(of=t, nowait=True)
+        )
+    return {
+        (g, t_id): (token, stamp, attempted)
+        for g, t_id, token, stamp, attempted in await session.execute(statement)
+    }
+
+
+async def _observe(
+    session: AsyncSession,
+    key: str,
+    family: TaskFamily,
+    deployment: str,
+    candidates: list[_Candidate],
+    token: UUID,
+) -> _Credit:
+    """Snapshot owner state and recipients before the first inventory read."""
+    states = await _owner_states(session, key, family)
+    routes = await review_routes(session, states.keys())
+    ids = await _observed_ids(session, key, family, deployment, routes)
+    claimed = frozenset((c.group_id, c.task_id) for c in candidates)
+    return _Credit(token, claimed, deployment, states, routes, ids)
 
 
 async def _prepare_scope(
@@ -338,17 +500,23 @@ async def _prepare_scope(
     candidates: list[_Candidate],
     stamped_at: datetime,
     *,
-    deployment: str | None = None,
+    deployment: str,
+    token: UUID,
 ) -> bool:
     """Prepare one scope's task as the first submitter allowed to, mark verified owners
     settled, skip marking on mismatch, or mark due after a failure."""
+    async with sessions() as session:
+        credit = await _observe(session, key, family, deployment, candidates, token)
+    proof = None
     owners_to_mark: set[tuple[UUID, UUID]] | None = None
     mark_due = False
     ready = False
     queue, widened = list(candidates), False
-    seen = [candidate.group_id for candidate in candidates]
+    seen = [(row.group_id, row.task_id) for row in candidates]
     while queue:
         group_id, task_id, owner = queue.pop(0)
+        if (group_id, task_id) not in seen:
+            seen.append((group_id, task_id))
         try:
             async with sessions() as session:
                 receipt = await prepare(session, group_id, task_id, owner)
@@ -366,12 +534,12 @@ async def _prepare_scope(
                 owners_to_mark = None
                 ready = False
                 break
+            proof = receipt
             ready = receipt.read.state == "ready"
             owners_to_mark = {
                 covered
                 for covered in receipt.covered_owners
-                if deployment is None
-                or deployment in receipt.owner_deployments.get(covered, frozenset())
+                if deployment in receipt.owner_deployments.get(covered, frozenset())
             }
             break
         except (HumanReviewReadOnly, HumanReviewNotFound) as exc:
@@ -389,7 +557,6 @@ async def _prepare_scope(
                 tried = {candidate.submitter for candidate in candidates}
                 others = await _other_submitters(sessions, key, family)
                 queue = [row for row in others if row.submitter not in tried]
-                seen += [row.group_id for row in others]
                 widened = True
         except Exception as exc:  # noqa: BLE001 -- a display failure cannot fail the run
             # A multi-attempt group never reaches here: launch refuses repeated attempts
@@ -406,18 +573,26 @@ async def _prepare_scope(
             break
     if owners_to_mark is not None:
         async with sessions() as session:
-            await _mark_prepared(
-                session,
-                key,
-                family,
-                stamped_at,
-                owners=frozenset(owners_to_mark),
-                seen=seen,
-            )
+            try:
+                marked = await _mark_prepared(
+                    session,
+                    key,
+                    family,
+                    stamped_at,
+                    credit,
+                    proof,
+                    owners=frozenset(owners_to_mark),
+                    seen=seen,
+                )
+            except (HumanReviewConflict, sa.exc.DBAPIError) as exc:
+                await session.rollback()
+                logger.warning("human review mark deferred (%s)", type(exc).__name__)
+                return False
+            ready = ready and bool(marked)
     elif mark_due:
         async with sessions() as session:
             await _mark_due(
-                session, [(row.group_id, row.task_id) for row in candidates]
+                session, [(row.group_id, row.task_id) for row in candidates], token
             )
     return ready
 
@@ -467,41 +642,94 @@ async def _mark_prepared(
     key: str,
     family: TaskFamily,
     stamped_at: datetime,
+    credit: _Credit,
+    receipt: HumanReviewPreparationReceipt | None,
     *,
-    owners: frozenset[tuple[UUID, UUID]],
-    seen: list[UUID],
-) -> None:
-    """Record *owners* still in (*key*, *family*) as prepared through *stamped_at*;
-    *seen* are the groups this pass knew of."""
+    owners: frozenset[ReviewOwner],
+    seen: list[ReviewOwner],
+) -> bool:
+    """Stamp only stable, covered owners and consume their exact observed work."""
     if not owners:
-        return
-    # Intersect *owners* with fresh `scope_key() == key` so moved groups stay due.
-    groups = sa.select(RunGroup.group_id).where(scope_key() == key)
+        return False
+    locked = await _owner_states(session, key, family, owners)
+    routes = frozenset(r for r in credit.routes if r.owner in locked)
+    local = {r.owner for r in routes if r.deployment == credit.deployment}
+    eligible = {
+        owner
+        for owner, state in locked.items()
+        if owner in local
+        and state == credit.states.get(owner)
+        and (owner not in credit.claimed or state[0] == credit.token)
+        and (state[1] is not None or owner in seen)
+    }
+    if not eligible:
+        return False
+    if receipt is not None and receipt.routes != frozenset(
+        r for r in credit.routes if r.owner in receipt.covered_owners
+    ):
+        return False
+    t = RunGroupTask
+    pair = sa.tuple_(t.group_id, t.task_id)
+    updated = await session.execute(
+        sa.update(t)
+        .where(
+            t.task_id.in_(task_versions(family)),
+            t.review_snapshot.is_not(None),
+            t.group_id.in_(sa.select(RunGroup.group_id).where(scope_key() == key)),
+            pair.in_(sorted(eligible)),
+            sa.or_(
+                t.review_prepared_at.is_not(None),
+                pair.in_(sorted(set(seen) & eligible)),
+            ),
+        )
+        .values(review_prepared_at=stamped_at, review_claim_token=None)
+        .returning(t.group_id, t.task_id)
+    )
+    marked = {(g, task) for g, task in updated}
+    if not marked:
+        return False
+    ids = [rid for rid, owner in credit.ids.items() if owner in marked]
+    if ids:
+        r = HumanReviewRecipient
+        await session.execute(
+            sa.delete(r).where(
+                r.recipient_id.in_(
+                    sa.select(r.recipient_id)
+                    .where(r.recipient_id.in_(ids))
+                    .order_by(r.recipient_id)
+                    .with_for_update(nowait=True)
+                    .correlate(None)
+                ),
+                r.deployment == credit.deployment,
+                r.scope_key == key,
+                r.task_org == family[0],
+                r.task_name == family[1],
+            )
+        )
+    if receipt is not None:
+        await fence_preparation(
+            session, receipt.read.group_id, receipt.read.task_id, receipt
+        )
+    else:
+        await lock_review_routes(session, routes, family)
+        if await review_routes(session, locked.keys()) != routes:
+            raise HumanReviewConflict("refused route changed")
+    if not marked <= (await _owner_states(session, key, family)).keys():
+        raise HumanReviewConflict("credited owner left scope")
+    await session.commit()
+    return True
+
+
+async def _mark_due(
+    session: AsyncSession, launches: list[ReviewOwner], token: UUID
+) -> None:
+    """Only the attempt still owning a claim may reset the compatibility stamp."""
     await session.execute(
         sa.update(RunGroupTask)
         .where(
-            RunGroupTask.task_id.in_(task_versions(family)),
-            RunGroupTask.review_snapshot.is_not(None),
-            RunGroupTask.group_id.in_(groups),
-            sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(sorted(owners)),
-            # A launch that joined during this pass has no finish yet: a group never
-            # prepared stays due for the sweep unless this pass saw it.
-            sa.or_(
-                RunGroupTask.review_prepared_at.is_not(None),
-                RunGroupTask.group_id.in_(seen),
-            ),
+            sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(launches),
+            RunGroupTask.review_claim_token == token,
         )
-        .values(review_prepared_at=stamped_at)
-    )
-    await session.commit()
-
-
-async def _mark_due(session: AsyncSession, launches: list[tuple[UUID, UUID]]) -> None:
-    """Leave a failed preparation's (group, task) launches to the sweep: another
-    preparation may have stamped past a finish uncommitted when it looked."""
-    await session.execute(
-        sa.update(RunGroupTask)
-        .where(sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(launches))
-        .values(review_prepared_at=None)
+        .values(review_prepared_at=None, review_claim_token=None)
     )
     await session.commit()

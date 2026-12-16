@@ -382,3 +382,77 @@ def test_scope_change_between_round_keys_revisits_prepared_owners() -> None:
         ],
     )
     assert {(r.group_id, r.scope_key) for r in rows} == {(G, SHARED), (H, PRIVATE)}
+
+
+async def test_unresolved_owners_reaches_past_failure_and_foreign_route(monkeypatch):
+    """An untransferred tail can supply the oldest local owner without consuming it."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.services import human_review_requests as requests
+
+    session = AsyncMock(spec=AsyncSession)
+    batch = [
+        HumanReviewRequest(
+            source_table="job_submissions",
+            reason="job_finished",
+            request_id=n,
+            job_id=JOB,
+            new_deployment="worker",
+            created_at=STAMP,
+        )
+        for n in [9, 6, 3]
+    ]
+    session.scalars.return_value = batch
+    foreign = replace(_route(H, SHARED), job_id=JOB, deployment="elsewhere")
+    local = _route(G, SHARED, prepared=True)
+    monkeypatch.setattr(
+        requests,
+        "_routes",
+        AsyncMock(side_effect=[RuntimeError(), [foreign], [local, local]]),
+    )
+    assert await requests.unresolved_owners(session, "worker") == {(G, TASK)}
+    session.delete.assert_not_awaited()
+    session.commit.assert_not_awaited()
+    session.add_all.assert_not_called()
+
+
+async def test_transfer_reconciles_preexisting_recipients_after_pin_loss(monkeypatch):
+    """A scope move also repairs previously delivered destinations for the group."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import Update
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.services import human_review_requests as requests
+
+    session = AsyncMock(spec=AsyncSession)
+    request = HumanReviewRequest(
+        request_id=7,
+        source_table="run_group_task_revisions",
+        reason="pin_removed",
+        group_id=G,
+        task_id=OTHER,
+        created_at=STAMP,
+    )
+    monkeypatch.setattr(
+        requests,
+        "_routes",
+        AsyncMock(
+            return_value=[
+                _route(G, SHARED, prepared=True),
+                _route(H, PRIVATE, prepared=True),
+            ]
+        ),
+    )
+    await requests._transfer(session, request)
+    assert {r.group_id for r in session.add_all.call_args.args[0]} == {G, H}
+    repairs = [
+        c.args[0]
+        for c in session.execute.await_args_list
+        if isinstance(c.args[0], Update)
+    ]
+    assert len(repairs) == 1
+    assert repairs[0].table.name == "human_review_recipients"
+    assert "scope_key" in {col.name for col in repairs[0]._values}

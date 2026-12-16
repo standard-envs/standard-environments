@@ -478,6 +478,9 @@ async def test_preparation_selects_ready_waiting_running_and_refused_states(
     monkeypatch.setattr(preparation, "_newest_revisions", newest)
     monkeypatch.setattr(preparation, "_intended", intended)
     monkeypatch.setattr(preparation, "_final", lambda row: row.final)
+    monkeypatch.setattr(
+        preparation, "_render_routes", AsyncMock(return_value=frozenset())
+    )
 
     async def cohort(
         received_session,
@@ -606,6 +609,11 @@ async def test_preparation_skips_empty_or_unchanged_inventory(monkeypatch):
     monkeypatch.setattr(preparation, "read_human_review", read)
     monkeypatch.setattr(preparation, "_record_preparation", record)
     monkeypatch.setattr(preparation, "_prepare_cohort", cohort)
+    monkeypatch.setattr(
+        preparation, "_render_routes", AsyncMock(return_value=frozenset())
+    )
+    lock = AsyncMock()
+    monkeypatch.setattr(preparation, "_lock_scope", lock)
     empty_receipt = await preparation._prepare_human_review(
         session, REVIEWER, group_id, task_id, storage
     )
@@ -643,6 +651,7 @@ async def test_preparation_skips_empty_or_unchanged_inventory(monkeypatch):
     session.scalars.assert_not_awaited()
     cohort.assert_not_awaited()
     record.assert_not_awaited()
+    assert lock.await_count == 2
 
 
 def test_round_fields_and_membership_identity(monkeypatch):
@@ -709,6 +718,8 @@ async def test_prepare_commits_success_and_rolls_back_errors(monkeypatch):
         owner_deployments={(group_id, task_id): frozenset({"local"})},
     )
     inner = AsyncMock(return_value=receipt)
+    fence = AsyncMock()
+    monkeypatch.setattr(preparation, "fence_preparation", fence)
     monkeypatch.setattr(preparation, "_prepare_human_review", inner)
     assert (
         await preparation.prepare_human_review(
@@ -737,6 +748,8 @@ async def test_prepare_commits_success_and_rolls_back_errors(monkeypatch):
         == receipt
     )
     assert inner.await_count == 2
+    assert fence.await_count == 2
+    fence.assert_awaited_with(session, group_id, task_id, receipt)
     inner.assert_awaited_with(
         session,
         REVIEWER,
@@ -864,3 +877,85 @@ async def test_equal_digest_with_different_scope_or_family_refuses_before_writin
         session.add.assert_not_called()
         session.flush.assert_not_awaited()
         touch.assert_not_awaited()
+
+
+@pytest.mark.parametrize("retag", [True, False, "predecessor"])
+async def test_route_generation_checked_before_first_write(monkeypatch, retag):
+    """A job moving away and back while rendering invalidates even an equal digest."""
+    world = _RecordWorld(monkeypatch)
+    world.scope = _Scope(
+        None, REVIEWER.user_id, "local", f"owner:{REVIEWER.user_id}:deployment:local"
+    )
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        deployment="local",
+        review_route_token=None,
+        status=preparation.RunStatus.SUCCEEDED,
+    )
+    row = SimpleNamespace(
+        group=SimpleNamespace(group_id=world.group_id, target_count=1),
+        task=world.task,
+        slot=SimpleNamespace(slot_id=uuid4()),
+        current_execution=SimpleNamespace(job_id=job.job_id, attempt_number=1),
+        job=job,
+    )
+
+    predecessor = SimpleNamespace(
+        job_id=uuid4(), deployment="local", review_route_token=None
+    )
+
+    async def routes(session, owners):
+        """Read the current execution generation, independently of the rendered copy."""
+        owner = (world.group_id, world.task_id)
+        assert owners == {owner}
+        return frozenset(
+            {
+                preparation.ReviewRoute(
+                    owner,
+                    job.job_id,
+                    job.deployment,
+                    job.review_route_token,
+                    row.slot.slot_id,
+                    1,
+                    True,
+                ),
+                preparation.ReviewRoute(
+                    owner,
+                    predecessor.job_id,
+                    predecessor.deployment,
+                    predecessor.review_route_token,
+                    row.slot.slot_id,
+                    0,
+                    False,
+                ),
+            }
+        )
+
+    monkeypatch.setattr(preparation, "review_routes", routes)
+    world.session.scalars = AsyncMock(return_value=[])
+    world._inventory.side_effect = None
+    world._inventory.return_value = (world.scope, world.task, [row], world.identity)
+    monkeypatch.setattr(preparation, "_newest_revisions", Mock(return_value={}))
+
+    async def render(*args, **kwargs):
+        """Rotate generations on actual deployment moves as the capture trigger does."""
+        if retag:
+            moved = predecessor if retag == "predecessor" else job
+            for deployment in ("staging", "local"):
+                moved.deployment = deployment
+                moved.review_route_token = uuid4()
+        return [], [{"slot_id": str(row.slot.slot_id), "state": "unavailable"}], False
+
+    monkeypatch.setattr(preparation, "_prepare_cohort", render)
+    attempt = preparation._prepare_human_review(
+        world.session, REVIEWER, world.group_id, world.task_id, object()
+    )
+    if retag:
+        with pytest.raises(HumanReviewConflict, match="membership changed"):
+            await attempt
+        world.session.add.assert_not_called()
+        world.session.flush.assert_not_awaited()
+        world._touch_review_events.assert_not_awaited()
+    else:
+        assert (await attempt).read is world.read_result
+        world.session.add.assert_called_once_with(world.new_collection)

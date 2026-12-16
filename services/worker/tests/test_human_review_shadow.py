@@ -35,6 +35,7 @@ async def test_work_signal_without_legacy_rows_expands_after_pick_session(
     claim = sessions.return_value.__aenter__.return_value
     claim.execute = AsyncMock(return_value=MagicMock())
     claim.execute.return_value.all.return_value = [(None,) * 7]
+    claim.scalars = AsyncMock(return_value=[])
     events: list[str] = []
 
     async def expand(session: Any, limit: int) -> None:
@@ -54,11 +55,11 @@ async def test_work_signal_without_legacy_rows_expands_after_pick_session(
     claim.commit.assert_not_awaited()
 
 
-async def test_shadow_only_owner_never_enters_a_claim(
+async def test_backlog_rechecks_locked_owner_after_failed_transfer(
     monkeypatch: Any,
     caplog: Any,
 ) -> None:
-    """A failed transfer and an extra shadow owner cannot alter the pick."""
+    """A failed transfer cannot promote a shadow row over the locked owner."""
     from datetime import UTC, datetime
     from types import SimpleNamespace
     from uuid import uuid4
@@ -72,12 +73,17 @@ async def test_shadow_only_owner_never_enters_a_claim(
     stamp = datetime(2026, 12, 16, tzinfo=UTC)
     claim.execute = AsyncMock(
         side_effect=[
-            SimpleNamespace(
-                all=lambda: [(*other, None), (*chosen, stamp), (None,) * 7]
-            ),
+            SimpleNamespace(all=lambda: [(*other, None), (None,) * 7]),
+            None,
+            [(*other, stamp, 1), (*chosen, stamp, 2)],
+            [(*chosen, stamp, 2, stamp)],
             SimpleNamespace(all=lambda: [chosen]),
             None,
         ]
+    )
+    claim.scalars = AsyncMock(return_value=[])
+    monkeypatch.setattr(
+        human_reviews, "review_routes", AsyncMock(return_value=frozenset())
     )
     monkeypatch.setattr(
         human_reviews, "expand_requests", AsyncMock(side_effect=RuntimeError())
@@ -91,7 +97,15 @@ async def test_shadow_only_owner_never_enters_a_claim(
         )
     (call,) = prepare.await_args_list
     assert call.args[4] == [chosen[:3]]
-    assert "picked=1 delivered=1 backlog=True divergent=True" in caplog.text
+    assert "picked=0 delivered=1 backlog=True divergent=True" in caplog.text
+    snapshot = claim.execute.await_args_list[1].args[0]
+    assert "REPEATABLE READ READ ONLY" in str(snapshot)
+    locked = claim.execute.await_args_list[3].args[0]
+    assert {chosen[:2], other[:2]} in [
+        set(value)
+        for value in locked.compile().params.values()
+        if isinstance(value, list)
+    ]
     claim.commit.assert_awaited_once()
 
 
@@ -159,3 +173,26 @@ async def test_shadow_read_failure_preserves_full_selection(monkeypatch: Any) ->
     tables = {getattr(node, "name", None) for node in visitors.iterate(recovered)}
     assert "human_review_collections" in tables
     assert "human_review_recipients" not in tables
+
+
+async def test_sweep_locks_delivered_work_before_applying_limit() -> None:
+    """A delivered-only owner must compete with legacy work inside the locked pick."""
+    import sqlalchemy as sa
+
+    sessions = MagicMock()
+    session = sessions.return_value.__aenter__.return_value
+    session.execute = AsyncMock(return_value=MagicMock())
+    session.execute.return_value.all.return_value = []
+    await prepare_reviews(sessions, MagicMock(), MagicMock(), deployment="prod")
+    statement = session.execute.await_args.args[0]
+    pick = next(
+        node.element
+        for node in visitors.iterate(statement)
+        if isinstance(node, sa.CTE) and node.name == "review_pick"
+    )
+    tables = {getattr(n, "name", None) for n in visitors.iterate(pick.whereclause)}
+    assert {
+        "human_review_recipients",
+        "human_review_collections",
+        "human_review_requests",
+    } <= tables

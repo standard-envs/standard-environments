@@ -271,8 +271,10 @@ async def test_nonempty_prepare_reviews_marks_attempted_commits_and_prepares_sco
         passed_stamped_at,
         *,
         deployment=None,
+        token,
     ) -> int:
         """Record each scope invocation, stamped timestamp, and deployment."""
+        assert isinstance(token, UUID) and str(token) in executed[2]
         prepared_scopes.append(
             (
                 key,

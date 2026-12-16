@@ -67,9 +67,11 @@ class Route:
         return self.scope_key, self.task_org, self.task_name
 
 
-def resolve(request: Request, routes: list[Route]) -> list[Recipient]:
+def resolve(
+    request: Request, routes: list[Route], *, mismatch: bool = False
+) -> list[Recipient]:
     """Resolve one source event against committed routes, keeping jobs independent."""
-    reason = request.reason
+    reason = "seed_mismatch" if mismatch else request.reason
     old = request.payload or {}
     if reason not in {
         "job_finished",
@@ -375,8 +377,9 @@ async def _seed(session: AsyncSession, limit: int) -> None:
     await session.flush()
 
 
-async def _transfer(session: AsyncSession, request: Request) -> None:
-    """Replace this exact raw ID with recipients, preserving independent older work."""
+async def _resolve_request(session: AsyncSession, request: Request) -> list[Recipient]:
+    """Use the same committed inputs for both transfer and virtual selection."""
+    mismatch = False
     routes = await _routes(session, request)
     if request.reason == "seed_owner" and routes:
         route = routes[0]
@@ -391,7 +394,99 @@ async def _transfer(session: AsyncSession, request: Request) -> None:
                 if latest
                 else route.prepared_at is not None
             ):
-                request.reason = "seed_mismatch"
+                mismatch = True
+    return resolve(request, routes, mismatch=mismatch)
+
+
+async def unresolved_owners(
+    session: AsyncSession, deployment: str
+) -> set[tuple[UUID, UUID]]:
+    """Include the whole raw tail, even a locked request or late lower ID."""
+    owners: set[tuple[UUID, UUID]] = set()
+    for request in await session.scalars(sa.select(Request)):
+        request_id = request.request_id
+        try:
+            async with session.begin_nested():
+                work = await _resolve_request(session, request)
+        except Exception as exc:  # noqa: BLE001 -- leave this raw ID for the next event
+            logger.warning(
+                "review request %s unresolved (%s)", request_id, type(exc).__name__
+            )
+            continue
+        owners.update(
+            (r.group_id, r.task_id) for r in work if r.deployment == deployment
+        )
+    return owners
+
+
+async def _repair_destinations(session: AsyncSession, request: Request) -> None:
+    """Move existing work with its owner and retire only vanished destinations."""
+    r = Recipient
+    old = request.payload or {}
+    affected = sa.or_(
+        r.group_id.in_([request.group_id, old.get("old_group_id")]),
+        r.task_id == request.task_id if request.source_table == "tasks" else sa.false(),
+        r.source_job_id.in_([request.job_id, old.get("old_job_id")]),
+    )
+    members = group_job_membership()
+    live = sa.exists().where(
+        members.c.group_id == r.group_id,
+        members.c.task_id == r.task_id,
+        members.c.job_id == r.source_job_id,
+        RunGroupTask.group_id == r.group_id,
+        RunGroupTask.task_id == r.task_id,
+        RunGroupTask.review_snapshot.is_not(None),
+    )
+    # File retries belong to the original comparison. Resolution supplies the
+    # standing reasons for every surviving peer on either side.
+    same = sa.and_(
+        RunGroup.group_id == r.group_id,
+        Task.task_id == r.task_id,
+        scope_key() == r.scope_key,
+        Task.org == r.task_org,
+        Task.name == r.task_name,
+    )
+    await session.execute(
+        sa.delete(r)
+        .where(
+            affected,
+            sa.or_(
+                ~live,
+                sa.and_(r.reason == "artifacts_pending", ~sa.exists().where(same)),
+            ),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(
+        sa.update(r)
+        .where(
+            affected, RunGroup.group_id == r.group_id, Task.task_id == r.task_id, ~same
+        )
+        .values(scope_key=scope_key(), task_org=Task.org, task_name=Task.name)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def _transfer(session: AsyncSession, request: Request) -> None:
+    """Replace this exact raw ID with recipients, preserving independent older work."""
+    work = await _resolve_request(session, request)
+    if request.reason in {
+        "job_removed",
+        "group_removed",
+        "group_scope_changed",
+        "task_removed",
+        "task_family_changed",
+        "pin_added",
+        "pin_removed",
+        "pin_changed",
+        "owner_removed",
+        "owner_contract_changed",
+        "group_job_moved",
+        "group_job_removed",
+        "execution_moved",
+        "execution_removed",
+    }:
+        await _repair_destinations(session, request)
     if request.reason == "job_retagged":
         job = await session.get(JobSubmission, request.job_id, populate_existing=True)
         if job is not None:
@@ -416,7 +511,7 @@ async def _transfer(session: AsyncSession, request: Request) -> None:
                 ),
             )
         )
-    session.add_all(resolve(request, routes))
+    session.add_all(work)
     await session.delete(request)
 
 
