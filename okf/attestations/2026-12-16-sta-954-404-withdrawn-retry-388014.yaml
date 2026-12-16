@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-954-404"
+  at: "2026-12-16T04:29:13.530314Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs for query client, retry, 403, 404, live events and refusal; the note was not otherwise read."
+  details: "Named only because live-events.md changed its run 404 retry description."

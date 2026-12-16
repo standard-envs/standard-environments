@@ -204,8 +204,8 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   refusal status on its error and is not asked again on a heartbeat. On every page, a 403 on any read also drops the rows that query had
   cached, and the read is not retried (`createQueryClient` in `web/src/lib/query-client.ts`).
   A 404 on a read of a run, its trials or its group drops its rows too (`RUN_ROOTS`, 2026-12-08),
-  because that is how the API refuses one. It is first retried once, like any other 404, so those
-  rows stay a little longer: about 3.5 seconds on a trial page, where one read waits on another.
+  because that is how the API refuses one. Those reads are not retried after a 404; a 404 on
+  another query still gets the usual single retry.
   A viewer who lost access (a run or benchmark made private, removal from an org, a revoked
   key) then sees the page's failure view instead of those rows. Copies a page keeps outside the
   cache are dropped on the same 403 (`refusedAccess`): `usePersonNames` drops the names it kept
