@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/sta-463-import-overlap"
+  at: "2026-12-16T12:31:39.215902Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note (903 lines, sed 1,903) against the code. The new sentence matches zero-reads.tsx connect(), which calls zeroPackage.load() before await mint() and awaits it only in the first-creation branch. The rest of the note was not changed."
+  details: "STA-463-IMPORT: the provider paragraph now says the first creation starts the @rocicorp/zero import alongside the token mint and constructs the client only after both resolve; a refresh only remints."

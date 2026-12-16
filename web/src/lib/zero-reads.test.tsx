@@ -6,8 +6,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useBehindForksSummary } from "@/data/behind-forks-hooks";
 import { zeroCustomBenchmark } from "@/data/custom-benchmarks.test-support";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaign, useZeroCustomBenchmark, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail } from "./zero-reads";
-import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
+import { zeroPackage, ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaign, useZeroCustomBenchmark, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail } from "./zero-reads";
+import { connectTo, heldZeroImport, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
+import { useZeroNoClientReason } from "./zero-connection";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
@@ -30,6 +31,107 @@ vi.mock("../../../services/zero/src/queries", /** Name the Vault query alongside
 vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")).zeroModule);
 
 afterEach(resetSync);
+
+/** Show why the provider has no client, or that one is mounted. */
+function ClientProbe() {
+  const client = useZeroReadClient();
+  const reason = useZeroNoClientReason();
+  return <span data-testid="client">{client ? "mounted" : reason ?? "starting"}</span>;
+}
+
+/** One package import that stays pending until the test lets it go. */
+function holdImport() {
+  let release: (() => void) | undefined;
+  let reject: ((reason: unknown) => void) | undefined;
+  const gate = new Promise<void>((resolve, fail) => { release = resolve; reject = fail; });
+  gate.catch(() => undefined);
+  heldZeroImport.gates.push(gate);
+  return { release: () => release!(), reject: (reason: unknown) => reject!(reason) };
+}
+
+const realLoad = zeroPackage.load;
+/** Serve each queued gate as the next package import, then the real one. */
+function gatedLoad() {
+  heldZeroImport.asked += 1;
+  const gate = heldZeroImport.gates.shift();
+  return (gate ?? Promise.resolve()).then(() => realLoad());
+}
+zeroPackage.load = gatedLoad;
+afterEach(() => { zeroPackage.load = gatedLoad; });
+
+/** A mint and an import that each stay pending until the test lets them go. */
+function holdStart() {
+  const imported = holdImport();
+  let releaseMint: (() => void) | undefined;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { releaseMint = () => resolve(Response.json({ token: "narrow-sync-jwt" })); })));
+  return { releaseMint: () => releaseMint!(), releaseImport: imported.release, rejectImport: imported.reject };
+}
+
+it("starts the package import while the first mint is still pending, and builds no client yet", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  holdStart();
+  render(<ZeroReadProvider><ClientProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(heldZeroImport.asked).toBeGreaterThan(0));
+  expect(sync.options).toHaveLength(0);
+  expect(screen.getByTestId("client")).toHaveTextContent("starting");
+});
+
+it("builds one client with the minted token once the mint and the import both resolve", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  const start = holdStart();
+  render(<ZeroReadProvider><ClientProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(heldZeroImport.asked).toBeGreaterThan(0));
+  await act(async () => { start.releaseMint(); start.releaseImport(); });
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  expect(sync.options[0]).toMatchObject({ userID: "alice", auth: "narrow-sync-jwt", kvStore: "mem" });
+  expect(screen.getByTestId("client")).toHaveTextContent("mounted");
+});
+
+it("reads REST as connect-failed when the package import rejects, and builds no client", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  const start = holdStart();
+  render(<ZeroReadProvider><ClientProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(heldZeroImport.asked).toBeGreaterThan(0));
+  await act(async () => { start.releaseMint(); start.rejectImport(new Error("chunk")); });
+  await waitFor(() => expect(screen.getByTestId("client")).toHaveTextContent("connect-failed"));
+  expect(sync.options).toHaveLength(0);
+});
+
+it("reads REST as mint-failed when the mint fails, even though the import already started", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  holdImport();
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("sync down"); }));
+  render(<ZeroReadProvider><ClientProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(heldZeroImport.asked).toBeGreaterThan(0));
+  await waitFor(() => expect(screen.getByTestId("client")).toHaveTextContent("mint-failed"));
+  expect(sync.options).toHaveLength(0);
+});
+
+it("keeps mint-failed when the import rejects after the mint already failed", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  const start = holdStart();
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("sync down"); }));
+  render(<ZeroReadProvider><ClientProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(screen.getByTestId("client")).toHaveTextContent("mint-failed"));
+  await act(async () => { start.rejectImport(new Error("chunk")); });
+  expect(screen.getByTestId("client")).toHaveTextContent("mint-failed");
+  expect(sync.options).toHaveLength(0);
+});
+
+it("builds one client for the new viewer when both are still pending at the switch", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  const start = holdStart();
+  const next = holdImport();
+  const view = render(<ZeroReadProvider><ClientProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(heldZeroImport.asked).toBe(1));
+  sync.userId = "bob";
+  view.rerender(<ZeroReadProvider><ClientProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(heldZeroImport.asked).toBe(2));
+  await act(async () => { start.releaseMint(); next.release(); });
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  expect(sync.options[0]).toMatchObject({ userID: "bob" });
+  expect(sync.close).not.toHaveBeenCalled();
+});
 
 it("leaves sync disabled without the explicit URL flag", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");

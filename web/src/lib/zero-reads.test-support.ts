@@ -13,6 +13,9 @@ export const identityModule = { useIdentity: () => { sync.identityReads += 1; re
 export const schemaModule = { schema: {} };
 /** The mocked Zero queries module: each query builder returns its arguments. */
 export const queriesModule = { MAX_MEMBER_PAGE_SIZE: 500, REPO_IMPORTS_WINDOW: 20, queries: { datasets: { list: vi.fn(/** Name the Library list query. */ (args) => ({ datasetsList: args })), facets: vi.fn(/** Name the atomic Library facets snapshot query. */ (args) => ({ facets: args })), facetSummaries: vi.fn(/** Name the compact Library facet summary query. */ (args) => ({ facetSummaries: args })), facetCounts: vi.fn(/** Name the narrowed single-select facet counts query. */ (args) => ({ facetCounts: args })), facetState: vi.fn(/** Name the Library facet version query. */ (args) => ({ facetState: args })), viewerOnlyFacetMemberCount: vi.fn(/** Name the viewer-only canonical member count query. */ (args) => ({ viewerOnlyFacetMemberCount: args })), searchWord: vi.fn(/** Name one Library search word query. */ (args) => ({ searchWord: args })) }, customBenchmarks: { community: /** Name the Community query. */ vi.fn((args) => ({ community: args })), members: vi.fn(/** Name the custom member keyset query. */ (args) => ({ customMembers: args })), memberCount: vi.fn(/** Name the custom member count query. */ (args) => ({ customMemberCount: args })), memberDocuments: vi.fn(/** Name the visible member documents query. */ (args) => ({ customMemberDocuments: args })) }, canonicalBenchmarks: { tasks: vi.fn((args) => args), taskCount: vi.fn((args) => args), taskFacets: vi.fn((args) => ({ taskFacets: args })) }, campaigns: { get: vi.fn((args) => args), tasks: vi.fn((args) => args), viewport: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) }, runs: { list: vi.fn((args) => args), active: vi.fn((args) => args), byIds: vi.fn((args) => args), byFamily: vi.fn((args) => args) }, viewer: { generation: vi.fn((args) => ({ viewer: args })), profile: /** The viewer's own profile query. */ vi.fn((args) => ({ profile: args })) }, apiKeys: { own: /** The viewer's own keys query. */ vi.fn((args) => args) }, repoSources: { own: /** The viewer's own repositories query. */ vi.fn((args) => args), imports: /** The eval set's imports query. */ vi.fn((args) => ({ repoImports: args })) }, people: { names: vi.fn(/** The arguments the query was built with. */ (args) => args) } } };
+/** How many times the package import has been evaluated, and the promises that hold each one. */
+export const heldZeroImport = { asked: 0, gates: [] as Promise<void>[] };
+
 /** The mocked `@rocicorp/zero`: a client that records its options and hands out views a test can feed. */
 export const zeroModule = {
   Zero: class {
@@ -50,6 +53,8 @@ export function resetSync() {
   sync.connection = "connected";
   sync.reason = undefined;
   sync.connectionListeners.clear();
+  heldZeroImport.asked = 0;
+  heldZeroImport.gates.length = 0;
 }
 
 /** The listener the newest view of *query* attached, so a test feeds one read among the several a page opens. */
