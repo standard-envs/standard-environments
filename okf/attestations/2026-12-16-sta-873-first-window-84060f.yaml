@@ -34,3 +34,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named by ge-okf impact because docs_seed/custom-benchmarks.json changed (one Tasks-row sentence: the list loads from the server when the rest has not arrived 3 seconds after the first 100 tasks, STA-873). Searched for useZeroCustomMemberList, member list, first page, first window, partial, pending deadline, deadline, ZERO_WAIT, 3 s, 3 seconds, first 100, custom-benchmarks.json, STA-873, useZeroPendingDeadline and useZeroSlow (grep -i), and for custom-benchmarks.json, Tasks row and tasks tab. Hits read: :170-184 (Custom benchmarks guide paragraphs, including the loading wait for Standard and Model groups), :284 (Plugins picker first page), :372-378 (Your keys partial usage), :73, :75, :101, :102, :107, :169, :176, :186-187 (other Custom benchmarks guide sections); none records the Tasks row's first-page wording. The rest of the note not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-873-first-window"
+  at: "2026-12-16T01:14:20.519872Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only, redone after rebasing onto 41ac0d666 (main changed this note): named by ge-okf impact because custom-benchmarks.md changed (the Tasks tab's first page gets 3 seconds before the server list only within the first wait, STA-873). Searched for useZeroCustomMemberList, member list, first page, first window, partial, pending deadline, deadline, ZERO_WAIT, 3 s, 3 seconds, first 100, custom-benchmarks.json, STA-873, useZeroPendingDeadline, useZeroSlow, Tasks row and tasks tab (grep -i -E). Hits read with context: :336-342 (member edits mark boards), :1126-1129 (member-list holding), :1694-1697 (board wait with no fixed delay), :1963-1965 (paused groups), :3036-3038 (partial group); none describes the member list's wait. The rest of the note was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-873-first-window"
+  at: "2026-12-16T01:14:22.852709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only, redone after rebasing onto 41ac0d666 (main changed this note): named by ge-okf impact because docs_seed/custom-benchmarks.json changed (one Tasks-row sentence: when the first 100 tasks arrive within 3 seconds of the list first opening, the rest gets 3 more seconds before the list loads from the server, STA-873). Searched for useZeroCustomMemberList, member list, first page, first window, partial, pending deadline, deadline, ZERO_WAIT, 3 s, 3 seconds, first 100, custom-benchmarks.json, STA-873, useZeroPendingDeadline, useZeroSlow, Tasks row and tasks tab (grep -i -E). Hits read with context: :176-181 (Custom benchmarks guide paragraphs, including the loading wait for Standard and Model groups), :282-285 (Plugins and Run setup), :374-378 (Your keys partial usage); none describes the Tasks list's wait. The rest of the note was not read."
