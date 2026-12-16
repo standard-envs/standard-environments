@@ -414,3 +414,28 @@ describe("malformed and truncated trajectories degrade rather than crash", () =>
     expect(visibleCount()).toEqual({ shown: 2, total: 2 });
   });
 });
+
+describe("a step message keeps its line spacing", () => {
+  /** The merged classes on the paragraph showing *text*; jsdom has no Tailwind CSS, so these are the spacing it gets. */
+  const classes = (text: string) => screen.getByText(text).className.split(" ");
+
+  it("keeps relaxed leading under a scene step's smaller monospace size, clamped and open", async () => {
+    const user = userEvent.setup();
+    renderViewer({
+      ...CODEX,
+      steps: [
+        { step_id: 1, source: "system", message: "scene text" },
+        { step_id: 2, source: "agent", message: "agent text" },
+      ],
+    }, { showScene: true });
+
+    expect(classes("agent text")).toEqual(expect.arrayContaining(["text-[12.5px]", "leading-relaxed"]));
+    expect(classes("agent text")).not.toContain("font-mono");
+    expect(classes("scene text")).toEqual(expect.arrayContaining(["font-mono", "text-[11.5px]", "leading-relaxed", "line-clamp-2"]));
+    expect(classes("scene text")).not.toContain("text-[12.5px]");
+
+    await user.click(screen.getByRole("button", { name: "system ▸", expanded: false }));
+    expect(classes("scene text")).toEqual(expect.arrayContaining(["font-mono", "text-[11.5px]", "leading-relaxed"]));
+    expect(classes("scene text")).not.toContain("line-clamp-2");
+  });
+});
