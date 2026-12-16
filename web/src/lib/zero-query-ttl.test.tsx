@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 
 import * as api from "@/data/client";
-import { useVault } from "@/data/hooks";
+import { useAgentRoster, usePickerRoster, useVault } from "@/data/hooks";
 import { ReadIntentPrefetch } from "@/components/read-intent-prefetch";
 import { installFakeEventSource, liveWrapper } from "./live-events.test-support";
 import { useHumanReviewEvents } from "./use-human-review-events";
@@ -123,6 +123,7 @@ afterEach(() => {
   harness.views.length = 0;
   harness.got.clear();
   harness.pendingEvictions.clear();
+  harness.rttMs = 15;
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -166,6 +167,93 @@ function deliverComplete(name: string, value: unknown, empty: unknown) {
     if (view.active && view.name === name) view.listener(value, "complete");
   }
 }
+
+/** A saved card in the shape written by the pick-card rebuild. */
+function savedCard(model: string) {
+  const catalog = { state: "credential_derived", choices: [], models_ref: "list" };
+  return {
+    row: {
+      name: "codex", state: "available", credential_provider: "openai", credential_kinds: ["oauth_subscription"],
+      satisfying_credential_id: UUID, satisfying_credential_source: "byo_oauth", reason: null,
+      credential_choices: [{ credential_id: UUID, kind: "oauth_subscription", source: "byo_oauth", label: "primary", preferred: false, model_catalog: catalog }],
+      routing: { classification: "subscription-cli", routing_mechanism: "external_cli", accepted_providers: [],
+        model_name_separator: null, credential_channel: "undetermined", source_sha256: null, gateway_blocker: null,
+        gateway_smoke_proven: false, gateway_smoke_model: null, evidence_freshness: "fresh", evidence_error: null },
+      harness_versions: { versions: ["2.0.0"], newest_version: "2.0.0", synced_at: null },
+      model_routes: [], model_catalog: catalog,
+    },
+    shared_models: { list: [{ provider_model_id: model, harbor_model_name: `openai/${model}`, display_name: model, is_free: false, available: true }] },
+    credential_ids: [UUID],
+  };
+}
+
+const SAVED_PICK = [{ harness: "codex", credentialId: UUID }];
+
+/** Keep the list's verdict subscription alive across a picker detail visit. */
+function PickerList() {
+  useAgentRoster("alice", true);
+  return <span>list</span>;
+}
+
+/** Show the model the saved picker actually receives. */
+function PickerDetail() {
+  const picker = usePickerRoster("alice", SAVED_PICK, true);
+  return <span data-testid="picker-model">{picker.rows.get("codex")?.modelCatalog.models?.[0]?.providerModelId}</span>;
+}
+
+it("keeps a covered saved picker on its card across a 250 ms list visit", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  harness.rttMs = 250;
+  stubZeroToken();
+  installFakeEventSource();
+  const get = vi.spyOn(api, "fetchAgentModels").mockImplementation(() => new Promise(() => {}));
+  const verdictGet = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  const { Wrapper, client } = liveWrapper();
+  const marker = (model: string) => [{ userId: "alice", dirtyVersion: null, cards: [{ userId: "alice", harness: "codex", card: savedCard(model) }] }];
+  const empty = [{ userId: "alice", dirtyVersion: null, cards: [] }];
+  const page = (detail: boolean) => <zeroReads.ZeroReadProvider><PickerList />{detail && <PickerDetail />}</zeroReads.ZeroReadProvider>;
+  const view = render(page(true), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
+    act(() => {
+      deliverComplete("agentVerdicts.list", [{ userId: "alice", dirtyVersion: null, verdicts: [] }], []);
+      deliverComplete("agentPickCards.own", marker("first-model"), empty);
+    });
+    await waitFor(() => expect(screen.getByTestId("picker-model")).toHaveTextContent("first-model"));
+    view.rerender(page(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    view.rerender(page(true));
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(61); });
+    expect(get).not.toHaveBeenCalled();
+    expect(verdictGet).not.toHaveBeenCalled();
+    act(() => deliverComplete("agentPickCards.own", marker("second-model"), empty));
+    await waitFor(() => expect(screen.getByTestId("picker-model")).toHaveTextContent("second-model"));
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("immediately reads a saved picker when a complete clean marker lacks its card", async () => {
+  stubZeroToken();
+  installFakeEventSource();
+  const get = vi.spyOn(api, "fetchAgentModels").mockImplementation(() => new Promise(() => {}));
+  const { Wrapper, client } = liveWrapper();
+  const view = render(<zeroReads.ZeroReadProvider><PickerDetail /></zeroReads.ZeroReadProvider>, { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
+    act(() => {
+      deliverComplete("agentVerdicts.list", [{ userId: "alice", dirtyVersion: null, verdicts: [] }], []);
+      deliverComplete("agentPickCards.own", [{ userId: "alice", dirtyVersion: null, cards: [] }], []);
+    });
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
 
 it("never flashes 0 credentials or withdraws Vault reads on rapid Credentials -> Profile -> Credentials returns", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
