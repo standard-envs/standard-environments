@@ -1219,7 +1219,9 @@ the header's `public_rows`; it upserts rows by round key, so an unchanged row ke
 A registration that numbers a new round sets its stored row's `round_id` in its transaction,
 and the follow ask a newly logged level leaves serializes its configuration's stored rows again.
 The pure `zero-dataset-rounds.ts` mapper converts the published rows, current names and requested
-missing-task window through the REST decoder; no page reads that mapper yet.
+missing-task window through the REST decoder; `useDatasetLeaderboard` reads it for signed-in
+BenchmarkLeaderboard views with scoped REST cache reset on withdrawal or disconnect (Analyze stays
+on REST until X3).
 
 ## Round analyses on the benchmark page (2026-10-11)
 

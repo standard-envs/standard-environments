@@ -2840,7 +2840,8 @@ results. A 404 on a detail, member, Standard-group or Model-group read clears th
 benchmark's other reads. There is no stored result to authorize a later call and no
 restore hold: the authenticated shell renders immediately.
 
-The dataset leaderboard's completed and progress sections keep one shared subscription
+Signed-in dataset leaderboards read Zero first (`useZeroDatasetRounds` and `useZeroDatasetRoundMembers`), keeping completed rows visible while missing tasks load and resetting the whole `["datasets", viewer, datasetId, "leaderboard"]` REST scope on withdrawal or disconnect after Zero answered.
+On REST fallback, the dataset leaderboard's completed and progress sections keep one shared subscription
 on the `leaderboard` key prefix, so one event re-reads both once. Each read records a
 monotonic start order; a progress response that started before the completed response
 cannot make a stale Building state win, and equal starts fall back to the completion
