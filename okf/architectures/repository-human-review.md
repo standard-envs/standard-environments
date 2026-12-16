@@ -305,6 +305,21 @@ Seen in the STA-900 replays (synthetic data on a local database):
   prepared".
 - An open whose event bump met another family's deletion holding the same group waited
   for that deletion, then committed.
+- Before archive and deletion start took the benchmark key, an open that passed its
+  recheck committed after `archived_at`, or `deletion_started_at` with its purge audit,
+  had committed.
+- With the key, an open, a save or a preparation that held it first made the archive or
+  deletion start wait on it before any row lock, and its rows committed before the flag.
+  One that started after the transition held the key waited on it, then raised
+  `HumanReviewReadOnly` "this benchmark is read-only" and left no rows. Opens did the
+  same in private scopes.
+- An archive that rolled back, or a deletion start refused because its preview no
+  longer consumed, let the waiting open commit, with no flag or purge audit left. An
+  open that rolled back let the waiting archive commit, with no review rows.
+- An open on another benchmark with the same task committed while an archive held the
+  first benchmark's key.
+- An open that passed its write check before a deletion started, then reached its keys
+  while the final transaction held the key, waited and was refused read-only.
 
 Read from the code and not replayed:
 
@@ -549,9 +564,8 @@ first bump creates each row. The bump's foreign-key check may wait on a deletion
 locks the group. A deletion of the writer's own task holds that family's review key
 before any row, and both transactions of a deletion of the writer's benchmark hold that
 benchmark's review key before any row, so neither waits on the writer while holding the
-group. There are no
-triggers on core tables, so writes to tasks, trials and jobs do not depend on this
-feature. The `runGroups.reviewEvents` query opens a row by the group's stored keys
+group. There are no triggers on core tables, so writes to tasks, trials and jobs do not
+depend on this feature. The `runGroups.reviewEvents` query opens a row by the group's stored keys
 (`run_group_keys`, [zero display sync](zero-display-sync.md)), and the web
 invalidates that group's review reads (an open reader, a run menu's shown line) when the
 revision changes, with no per-item timer. A group with no row simply has no events.

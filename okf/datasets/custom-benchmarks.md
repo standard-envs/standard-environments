@@ -1107,9 +1107,9 @@ review writers (STA-900).
 
 The mocked `test_benchmark_deletion_decisions.py` covers activity, deletion eligibility,
 reference refusals, preview counts, purge admission, publication closure and archive,
-kept or deleted outcomes, and where both deletion transactions take the review key. `test_benchmark_access_decisions.py` records the ordered
-benchmark ID and lock-mode requests and the exact membership and grant scope, plus
-read and private-save decisions. These tests verify the service's inputs, outcomes and
+kept or deleted outcomes, and where both deletion transactions take the review key.
+`test_benchmark_access_decisions.py` records the ordered benchmark ID and lock-mode
+requests and the exact membership and grant scope, plus read and private-save decisions. These tests verify the service's inputs, outcomes and
 operation order, not PostgreSQL lock acquisition, cascade execution or concurrent
 transactions.
 
