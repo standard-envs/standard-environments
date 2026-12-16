@@ -10,9 +10,9 @@ from fastapi import FastAPI
 
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis
-from ge_api.services.analyses import AnalysisFacts
 from ge_api.deps import get_current_user, get_session
 from ge_api.routers import analyses
+from ge_api.services.analyses import AnalysisFacts
 from ge_core.ports.identity import Principal, Role
 
 _ROW_JOBS = 362

@@ -6398,7 +6398,7 @@ class ObservabilityTrialSetWrite(BaseModel):
 
 
 class AnalysisJobsRead(BaseModel):
-    """The jobs whose analyses a row lists; the same target `GET /analyses?job_id=` names."""
+    """The jobs whose analyses a row lists, the target `GET /analyses?job_id=` names."""
 
     model_config = ConfigDict(extra="forbid")
 
