@@ -72,11 +72,12 @@ def _routed(row: StoredDatasetRoundRow) -> StoredDatasetRoundRow:
     return row
 
 
+@pytest.mark.parametrize("incomplete_loaded", [False, True], ids=["plain", "loaded"])
 async def test_public_row_is_rests_row_less_its_read_time_fields(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, incomplete_loaded: bool
 ) -> None:
-    """A complete and an incomplete row's public row equal what REST serves, but for
-    the read-time fields, and carry no argument text, digest or uncredited user."""
+    """Public rows are REST's less read-time fields, with no argument text, uncredited
+    user or complete row's stored digest; incomplete rows keep REST's digest and key."""
     dataset_id = uuid4()
     loaded = _config(load_settings={"llama_extra_args": [SECRET_ARGUMENT]})
     complete = _routed(_stored_row(dataset_id, config=loaded))
@@ -88,6 +89,7 @@ async def test_public_row_is_rests_row_less_its_read_time_fields(
             score=0.5,
             covered_tasks=2,
             missing_ordinals=[0, 2],
+            config=loaded if incomplete_loaded else None,
         )
     )
     header = _header(dataset_id)
@@ -132,6 +134,11 @@ async def test_public_row_is_rests_row_less_its_read_time_fields(
     assert "credential_source" not in json.dumps(public[0])
     assert public[1]["configuration"]["credential_source"] == "platform"
     assert public[1]["configuration"]["judges"][0]["credential_provider"] == "openai"
+    assert public[1]["configuration"]["digest"] == rest[1]["configuration"]["digest"]
+    assert public[1]["round_key"] == rest[1]["round_key"]
+    assert (
+        public[1]["round_key"]["config_digest"] == DIGEST_C
+    ) is not incomplete_loaded
 
 
 async def test_rows_are_upserted_with_their_public_row_and_registered_round(

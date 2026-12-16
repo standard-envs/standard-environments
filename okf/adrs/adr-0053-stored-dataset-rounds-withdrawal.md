@@ -128,7 +128,10 @@ revocation—including a trial's first inclusion.
      `contributor_shares`, with a user id only on a credited share, for `people.names` to name. An
      incomplete row keeps the judge `credential_source`/`credential_provider` labels and the single
      shared `credential_source` that REST's progress shows, since `incomplete_offset` already pages
-     every incomplete round to every reader.
+     every incomplete round to every reader. It also keeps REST's `configuration.digest` and
+     `round_key` (digest, pool, number): the stored `config_digest` without `model_load_settings`,
+     else the public digest, since contributors add runs to that key (STA-1019 ruling 4). A
+     complete row carries only the public digest; the two columns stay unpublished.
    - `row_id` is a random uuid and the replica identity
      (`REPLICA IDENTITY USING INDEX uq_stored_dataset_round_rows_row_id`): PostgreSQL replicates an
      update or delete only when the column list covers the replica identity, and the primary key
