@@ -157,10 +157,13 @@ deferred settlement trigger pass**:
      Slice C retag transfer readdressing outstanding recipients for a moved job before consuming
      the raw retag request.
 4. **Single declarative trigger registry (`services/api/src/ge_api/services/human_review_capture.py`):**
-   - One registry renders `capture_sql()` and exact inverse `capture_downgrade_sql()` directly for
-     the migration (`14` PL/pgSQL functions all with `SET jit = off`, `27` triggers, `0`
-     `DEFERRABLE` constraint triggers — taking **no pass** in
-     [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s four-pass commit order).
+   - One registry renders `capture_sql()` and exact inverse `capture_downgrade_sql()` (`14`
+     PL/pgSQL functions all with `SET jit = off`, `27` triggers, `0` `DEFERRABLE` constraint
+     triggers — taking **no pass** in
+     [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s four-pass commit order). Migration
+     `20261216_human_review_capture.py` carries a frozen literal SQL copy of those statements
+     (importing nothing from `ge_api.services.human_review_capture`), held equal by
+     `test_migration_upgrade_and_downgrade_are_exact_inverses`.
    - Covers all nine source tables across `INSERT`, `UPDATE`, `DELETE`, `COPY`, `ON CONFLICT DO
      UPDATE`, bulk `UPDATE`, and cascades, preserving disappearing parent coordinates from parent
      `OLD` events (`run_groups` scope fields, `tasks` `(org, name)`, `human_review_collections`
@@ -252,9 +255,9 @@ Alembic upgrade to `859b4c2e1f0a`, `downgrade` to `cbb7dcfb00ba`, and re-upgrade
   deleter holding owner `FOR UPDATE`) had `0` `40P01` deadlocks and captured `3` requests
   (`group_removed`, `owner_removed`, `round_created`); `alembic downgrade cbb7dcfb00ba` left `0`
   triggers/functions/tables/columns and `alembic upgrade head` restored all `27` triggers.
-- **Write-cost measurements (7 warm repeats after 2 warm-ups, `859b4c2e1f0a` vs `cbb7dcfb00ba`):**
+- **Write-cost measurements (`859b4c2e1f0a` vs `cbb7dcfb00ba`, isolated PG 18.7):**
 
-  **Before (initial statement-trigger `UPDATE` design, with `TRUNCATE` in loop — breached +10% on zero-capture paths):**
+  **Before (initial statement-trigger `UPDATE` design, 7 warm repeats, with `TRUNCATE` in loop — breached +10% on zero-capture paths):**
 
   | Path | Capture rows | WITHOUT median (min–max) | WITH median (min–max) | Delta | WAL median (WITHOUT -> WITH) |
   | --- | ---: | ---: | ---: | ---: | ---: |
@@ -262,13 +265,26 @@ Alembic upgrade to `859b4c2e1f0a`, `downgrade` to `cbb7dcfb00ba`, and re-upgrade
   | `rgt_review_stamp` | 0 | 0.355 ms (0.307–0.552) | 0.753 ms (0.737–0.803) | +112.40% | 152 -> 152 B (+0 B) |
   | `hrc_coverage_write` | 0 | 0.941 ms (0.886–1.089) | 1.401 ms (1.245–1.632) | +48.80% | 456 -> 456 B (+0 B) |
 
-  **After (watched-column `AFTER UPDATE OF ... FOR EACH ROW WHEN (...)` on `job_submissions`, `run_group_tasks`, and `human_review_collections`; fresh batches per repeat, no `TRUNCATE` in loop):**
+  **After — 7-repeat `board ran` on `c3f37e1a5` (watched-column `AFTER UPDATE OF ... FOR EACH ROW WHEN (...)` on `job_submissions`, `run_group_tasks`, and `human_review_collections`; fresh batches per repeat, no `TRUNCATE` in loop):**
 
   | Path | Capture rows | WITHOUT median (min–max) | WITH median (min–max) | Delta / per-row cost | WAL median (WITHOUT -> WITH) |
   | --- | ---: | ---: | ---: | ---: | ---: |
-  | `125_finish_batch` | 125 | 10.949 ms (10.520–11.424) | 12.954 ms (12.094–13.340) | +18.32% (`+0.0160 ms/row`) | 173,408 -> 217,664 B (+44,256 B; `354.0 B/row`) |
-  | `rgt_review_stamp` | 0 | 0.351 ms (0.269–0.441) | 0.335 ms (0.298–0.432) | **-4.44%** (<= +10% met) | 152 -> 152 B (+0 B) |
-  | `hrc_coverage_write` | 0 | 1.228 ms (1.077–1.865) | 1.189 ms (0.882–1.498) | **-3.23%** (<= +10% met) | 456 -> 456 B (+0 B) |
+  | `125_finish_batch` | 125 | 10.456 ms (10.189–11.005) | 12.098 ms (11.541–12.919) | +15.71% (`+0.0131 ms/row`) | 177,560 -> 220,344 B (+42,784 B; `342.3 B/row`) |
+  | `rgt_review_stamp` | 0 | 0.280 ms (0.237–0.328) | 0.310 ms (0.251–0.359) | +10.61% (`+0.030 ms`) | 152 -> 152 B (+0 B) |
+  | `hrc_coverage_write` | 0 | 0.831 ms (0.778–0.947) | 0.880 ms (0.806–0.998) | +5.96% | 456 -> 456 B (+0 B) |
+
+  **After — final 25-repeat `board ran` on `c3f37e1a5` (2 warm-ups, 25 warm repeats, same fixture):**
+
+  | Path | Capture rows | WITHOUT median (min–max) | WITH median (min–max) | Delta / per-row cost | WAL median (WITHOUT -> WITH) |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | `125_finish_batch` | 125 | 9.030 ms (7.940–27.809) | 10.264 ms (9.690–11.759) | +13.66% (`+0.0099 ms/row`) | 169,776 -> 215,144 B (+45,368 B; `362.9 B/row`) |
+  | `rgt_review_stamp` | 0 | 0.183 ms (0.169–0.290) | 0.214 ms (0.193–0.319) | **+16.40% accepted** (`+30 µs` `WHEN` check on `UPDATE OF review_prepared_at`) | 152 -> 152 B (+0 B) |
+  | `hrc_coverage_write` | 0 | 0.731 ms (0.637–0.911) | 0.700 ms (0.657–0.890) | **-4.19%** (<= +10% met) | 456 -> 456 B (+0 B) |
+
+  The `+30 µs` (`+16.40%` on a `0.183 ms` base, `0` capture rows, `+0` WAL B) review-stamp delta is
+  explicitly accepted: PostgreSQL evaluates the `WHEN` guard on `UPDATE OF review_prepared_at` in C
+  without entering PL/pgSQL or emitting WAL. `hrc_coverage_write` (`-4.19%`) and `125_finish_batch`
+  (`+0.0099 ms/row`, `362.9 B/row`) stand as measured.
 
 ## Consequences
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import re
@@ -262,13 +263,28 @@ def test_migration_upgrade_and_downgrade_are_exact_inverses() -> None:
     assert set(created_fns) == set(dropped_fns)
     assert len(created_fns) == len(dropped_fns)
 
+    migration_text = MIGRATION_PATH.read_text()
+    imported_modules = {
+        *(
+            node.module or ""
+            for node in ast.walk(ast.parse(migration_text))
+            if isinstance(node, ast.ImportFrom)
+        ),
+        *(
+            alias.name
+            for node in ast.walk(ast.parse(migration_text))
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        ),
+    }
+    assert all("human_review_capture" not in mod for mod in imported_modules)
+    assert "`test_migration_upgrade_and_downgrade_are_exact_inverses`" in migration_text
+
     migration = _load_migration()
     migration.op = MagicMock()
     migration.upgrade()
     ran_up = [call.args[0] for call in migration.op.execute.call_args_list]
-    assert "SET LOCAL lock_timeout = '2s'" in ran_up
-    for stmt in up_sql:
-        assert stmt in ran_up
+    assert ran_up == ["SET LOCAL lock_timeout = '2s'", *up_sql]
     created_tables = [call.args[0] for call in migration.op.create_table.call_args_list]
     assert created_tables == [
         "human_review_requests",
@@ -287,9 +303,7 @@ def test_migration_upgrade_and_downgrade_are_exact_inverses() -> None:
     migration.op = MagicMock()
     migration.downgrade()
     ran_down = [call.args[0] for call in migration.op.execute.call_args_list]
-    assert "SET LOCAL lock_timeout = '2s'" in ran_down
-    for stmt in down_sql:
-        assert stmt in ran_down
+    assert ran_down == ["SET LOCAL lock_timeout = '2s'", *down_sql]
     dropped_tables = [call.args[0] for call in migration.op.drop_table.call_args_list]
     assert dropped_tables == [
         "human_review_capture_state",
