@@ -215,6 +215,13 @@ from the same settings and registries as REST, including gateway URL validation.
 Since 2026-12-16 (STA-890) options read through the disconnect-aware display path, as
 organization detail and balance do. REST answers while the client is disconnected or
 failed, and a cached options row never shows before the connection's first complete answer.
+`useVaultReplica` forwards withdrawal markers for metadata, options, usage and endpoints to
+`useVault`, which applies `lib/zero-revocation-gate.ts` per viewer and read key (keeping
+opt-in feeds opt-in and empty-list and pending contracts intact): a withdrawal cancels and
+removes pre-withdrawal REST reads and masks cached data until fresh REST answers, an
+explicit HTTP 401/403/404 refusal survives remounts, cache resets and stale complete
+replica callbacks until a fresh REST read in that scope succeeds, and an offline remount
+after Zero previously answered resets earlier REST cache so a fresh fallback runs.
 Credential, options and usage GETs remain available when Zero cannot answer,
 including when an older browser cannot parse a replica payload. A null health
 answer gets time to repair before the credential read falls back. The picker and Vault
@@ -222,7 +229,10 @@ read the viewer's deferred trial or plugin roster through `agentVerdicts.list`. 
 owner marker and ordered verdicts arrive in one query, and an initially dirty marker
 waits for its first build. A missing or dirty marker is pending until the shared
 deadline, then REST answers. Withdrawn access clears the old answer before REST
-reauthorizes it. While the first build waits, credential, endpoint and platform-model
+reauthorizes it, and explicit HTTP 401/403/404 refusals on the roster key (including its
+authority-handoff key) survive remounts, cache resets and stale complete replica callbacks
+until a fresh REST read succeeds, while an offline remount after Zero answered resets
+earlier cached REST. While the first build waits, credential, endpoint and platform-model
 events invalidate any cached REST roster without starting a GET. The first stale trial
 verdict asks once for an endpoint re-probe;
 a newly stale harness asks again, while an unchanged stale flag does not. Failed
@@ -261,12 +271,13 @@ rows to build. A new endpoint still building leaves the ready list and connector
 form mounted. The last authorized answer for the owner stays visible while
 REST reads run, while Zero reconnects, and after failed REST reads.
 An owner change or Zero authorization withdrawal clears prior rows and aborts
-in-flight history reads. The Vault has no rule of its own for a refused list or
-history read, because `GET /settings/endpoints` refuses only with 401
-(2026-12-03, STA-331). A failed history read never changes the list. A held REST
+in-flight history reads. Explicit HTTP 401/403/404 refusals on the live endpoint list
+use the shared revocation gate and survive remounts, cache resets and stale complete
+replica callbacks until a fresh REST list read succeeds (2026-12-16, STA-890), while
+a failed optional history read never changes the list (2026-12-03, STA-331). A held REST
 list follows later REST answers while Zero is pending. After withdrawal, a
 successful owner REST read authorizes the new answer, which can stay visible
-through subsequent failures. A stored Studio
+through subsequent transient failures. A stored Studio
 request that no longer matches the schema is omitted from the display's prefill.
 
 Since 2026-12-03 (STA-229) the web reads plugin cards and saved picks from
