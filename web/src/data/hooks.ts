@@ -849,6 +849,8 @@ export function mergeLeaderboardSections(
   }
   return {
     ...completed,
+    scoresUpdating: (completed.scoresUpdating ?? false) || (!progress.isError && !progress.isPlaceholderData && (progress.data.scoresUpdating ?? false)),
+    scoresStale: (completed.scoresStale ?? false) || (!progress.isError && !progress.isPlaceholderData && (progress.data.scoresStale ?? false)),
     nearestIncompleteRound: progress.data.nearestIncompleteRound,
     incompleteRoundTotal: progress.data.incompleteRoundTotal,
     incompleteRoundOffset: progress.data.incompleteRoundOffset,
