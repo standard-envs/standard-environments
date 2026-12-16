@@ -195,11 +195,25 @@ which `GET /datasets` reads (`dataset_filters._metadata_holds`). The Library pag
 (STA-938-B). Generating the files leaves the stored chunks unchanged.
 Canonical member rows store `search_lower_v1(concat_ws(' ', name, title))` in
 `canonical_dataset_task_members.search_text`, set by a row trigger (migration
-`20261216_member_search_text.py`, `1b6d2fb52966`). `canonicalBenchmarks.tasks`, `taskCount`
-and `GET /tasks` for non-benchmark tasks need each query piece as a literal case-sensitive
-substring of that string (`canonical_datasets.member_search_text`, STA-938-C). On 2026-12-16,
-on 350,000 synthetic rows, the function took 2.0 s against 0.11 s for `lower`, and the
-revision's backfill fixed 10,674 rows in 11.3 s. `CatalogIndexWriter.add` gives the whitespace
+`20261216_member_search_text.py`, `1b6d2fb52966`). `canonicalBenchmarks.tasks` and `taskCount`
+need each query piece as a literal case-sensitive substring of that string (STA-938-C). On
+2026-12-16, on 350,000 synthetic rows, the function took 2.0 s against 0.11 s for `lower`, and
+the revision's backfill fixed 10,674 rows in 11.3 s. `GET /tasks` still matches a non-benchmark
+task's title and name with PostgreSQL `ILIKE`, which differs from this rule where PostgreSQL's
+`lower` differs from Python 3.13's: on PostgreSQL 18.7 with libc `en_US.UTF-8`, final sigma, İ
+and U+A7CE/U+A7CF (production's collation not checked). Evaluating `search_lower_v1` on each row
+measured 14 to 17 times slower: the count statement's median of three warm runs, 2026-12-16,
+PostgreSQL 18.7, 350,003 synthetic non-benchmark tasks with 3 % non-ASCII titles that each hold
+Σ. A stored copy for tasks is STA-938-D.
+
+| Viewer, query | `ILIKE` (ms) | `search_lower_v1` (ms) |
+|---|---|---|
+| contributor, `parser` | 365.9 | 5,637.1 |
+| contributor, `fix parser module` | 398.4 | 6,801.6 |
+| admin, `parser` | 131.1 | 1,883.1 |
+| admin, `fix parser module` | 143.5 | 2,273.8 |
+
+`CatalogIndexWriter.add` gives the whitespace
 tokenizer `search_tokens` joined by spaces, so NUL, U+0085 and U+001C through U+001F separate
 index tokens as they separate query words; the next full build writes them.
 

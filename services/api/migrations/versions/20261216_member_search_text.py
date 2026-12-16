@@ -10,7 +10,7 @@ depends_on = None
 
 
 def search_text(row: str) -> str:
-    """A frozen copy of `canonical_datasets.member_search_text` over *row*'s columns."""
+    """The pinned lowercase of *row*'s name and title, as the migration stores it."""
     return f"search_lower_v1(concat_ws(' ', {row}name, {row}title))"
 
 

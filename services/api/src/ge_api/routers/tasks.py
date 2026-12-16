@@ -26,7 +26,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task, TaskShare, ValidityGateResult
-from ge_api.db.tables.canonical_datasets import member_search_text
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Storage
 
 # The draft tree's page ceiling, imported rather than restated: the two routes
@@ -224,8 +223,9 @@ async def list_tasks(
                 sa.and_(
                     Task.visibility != TaskVisibility.BENCHMARK,
                     *[
-                        member_search_text(Task.name, Task.title).contains(
-                            word, autoescape=True
+                        sa.or_(
+                            Task.title.icontains(word, autoescape=True),
+                            Task.name.icontains(word, autoescape=True),
                         )
                         for word in words
                     ],

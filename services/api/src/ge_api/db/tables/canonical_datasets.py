@@ -376,14 +376,6 @@ class ImportAttempt(Base):
     created_at: Mapped[datetime] = created_at()
 
 
-def member_search_text(
-    name: sa.ColumnElement[str], title: sa.ColumnElement[str]
-) -> sa.ColumnElement[str]:
-    """The pinned lowercase of a task's name and title: what a member row's trigger
-    stores in `search_text` and what `GET /tasks` matches a non-benchmark task in."""
-    return sa.func.search_lower_v1(sa.func.concat_ws(" ", name, title))
-
-
 class CanonicalDatasetTaskMember(Base):
     """Denormalized member projection synced to Zero for benchmark Tasks pages."""
 
