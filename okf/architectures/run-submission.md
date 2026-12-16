@@ -5480,7 +5480,7 @@ documents live where "Where run files live" says. The review contract and its sc
 (every shared run group on the benchmark, in rounds) are in
 [repository human review](repository-human-review.md). The `run_group_tasks` rows that
 keep a review (`review_snapshot IS NOT NULL`) have their own partial index on `task_id`,
-`ix_run_group_tasks_reviewed`. Four statements filter on that predicate: the reconcile's repair
+`ix_run_group_tasks_reviewed`. The predicate applies to the reconcile's repair
 sweep, a round's other-submitter read (`_other_submitters` in `ge_worker/human_reviews.py`),
 the review inventory (`_inventory_rows` in `services/human_review_access.py`), and a task
 deletion that re-arms the versions left (`services/task_deletion.py`). Migration
@@ -5489,7 +5489,11 @@ adds nullable private `job_submissions.review_route_token` (rotated `BEFORE UPDA
 deployment retag) and `run_group_tasks.review_claim_token`, private FK-free
 `human_review_requests`, `human_review_recipients`, and `human_review_capture_state` tables
 (all excluded from Zero), and single-table capture triggers with no deferred settle pass;
-the reconcile sweep keeps its full selector until Slice E.
+the reconcile sweep keeps its full selector until Slice E. In Slice C the sweep seeds
+reviewed owners once and expands requests into recipients on the current job deployment.
+The launch deployment still defines the comparison. Losing the last draft pin can move
+every reviewed family on a benchmark group to shared scope, even when the removed task
+had no review. The resolver includes the private peers left behind.
 
 
 ## AGY mailbox notification blocker (2026-11-05)

@@ -11,6 +11,7 @@ sources:
   - "services/api/src/ge_api/services/human_review_preparation.py"
   - "services/api/src/ge_api/services/human_review_access.py"
   - "services/api/src/ge_api/services/human_review_capture.py"
+  - "services/api/src/ge_api/services/human_review_requests.py"
   - "services/api/src/ge_api/db/tables/human_reviews.py"
   - "services/api/src/ge_api/db/tables/jobs.py"
   - "services/api/src/ge_api/db/tables/run_groups.py"
@@ -185,21 +186,61 @@ deferred settlement trigger pass**:
        `run_groups` (`UPDATE`/`DELETE`), `run_group_task_revisions` (even on non-reviewed tasks),
        and `tasks` (`UPDATE` of `org`/`name` and `DELETE`), run as single-table statement triggers.
 
-### 4. Five-slice rollout and boundaries deferred past Slice B
+### 4. Slice C (STA-859C) • Expand requests alongside the full selector
+
+Only the full selector claims owners. The reconcile reads its ordered, locked batch,
+an independently ordered batch of owners with delivered recipients, and a signal for raw
+requests or unfinished seeding in one statement. Both batches use the existing limit.
+The shadow read checks current job membership, deployment, scope and family without
+locking owners. An owner appears once even when several source IDs target it.
+A failed SQL comparison rolls back before the worker runs the full selector alone.
+Job completion and startup retry calls bypass shadow work.
+
+The worker releases claim locks before opening a separate transaction for expansion.
+One transaction advisory try-lock serializes transfers across deployments. Contention
+leaves the queue intact. A fresh read orders requests by last attempt (untouched first)
+and ID, skipping locked rows. A savepoint isolates each transfer. A failure retains its
+ID and moves it behind untouched work. Committing inserts the independent recipients and
+removes exactly the raw requests transferred. A late lower ID remains visible.
+This work takes no deferred settlement pass in [ADR-0054](adr-0054-deferred-settlement-lock-order.md).
+
+- Each seed page records reviewed owners as requests and advances the (group, task)
+  cursor in the same transaction. Completion means the scan finished. Seed requests may
+  still be queued. The resolver compares current inventory with the newest round in its
+  scope and checks outstanding finishes, retry decisions, joins and pending files.
+  A reconciliation request for mismatched inventory carries no invented historical ID.
+- Both launch links and retained executions supply job routes. A captured finish or
+  retry survives a newer legacy mark. A retag moves outstanding recipients for that
+  job to its current deployment and route token. Its launch deployment still determines
+  the comparison. Neither transfer nor seeding reads output files.
+- On loss of the last pin, each reviewed family in the moving group reaches both its
+  former private peers and its current shared peers. A remaining pin or owner-only
+  policy keeps the group private. Group, task and round changes carry old coordinates
+  through deletion. Either the first round or a later launch can discover a joiner.
+  Each pending round has its own file retry until it clears, moves or disappears.
+
+Read the worker's `human review shadow` log by deployment. `picked` counts the locked
+batch before its fresh recheck. `delivered` counts the shadow batch. `backlog` reports
+raw work or unfinished seeding. `divergent` compares ordered owner pairs. A partial
+transfer, a skipped lock or delivered work awaiting credit can cause a difference.
+Slice C gives no recipient credit for legacy marks. Reverting to the previous worker
+leaves the private requests and recipients in place.
+
+### 5. Five-slice rollout
 
 - **Slice A (`STA-859A`, merged #4074):** Receipt, recorder recheck, post-lock re-read, and refusal
   semantics; no migration.
-- **Slice B (`STA-859B`, this update):** Private FK-free request/recipient/state tables, trigger
-  registry, route/claim tokens, and one additive migration in its own release; no reader change.
-- **Slice C (`STA-859C`, planned):** Review request resolver, resumable seed (via
-  `human_review_capture_state`), and shadow expansion with full selector retained; no migration.
+- **Slice B (`STA-859B`, merged #4082)** installed private capture tables, triggers and
+  route and claim tokens in a separate migration release. The reader stayed unchanged.
+- **Slice C (`STA-859C`)** adds the resolver and resumable seed using
+  `human_review_capture_state`. The full selector still chooses the claims.
 - **Slice D (`STA-859D`, planned):** Terminal lock/route fence (`A -> B -> A`), exact observed-ID
   acknowledgement, and claim-guarded failure resets; no migration.
 - **Slice E (`STA-859E`, planned):** Bounded idle probe cutover after old workers drain and shadow
   parity and idle plans are verified; no migration.
 
-Slice B installs capture only and keeps `prepare_reviews()` unchanged; transfer, seeding, route
-fencing, and idle probe cutover belong to Slices C–E.
+Check the reconcile logs on dev after release. Compare claim counts and investigate
+ordered differences before switching readers. Slice C adds no migration.
 
 ## Real-schema verification
 
@@ -285,6 +326,33 @@ Alembic upgrade to `859b4c2e1f0a`, `downgrade` to `cbb7dcfb00ba`, and re-upgrade
   explicitly accepted: PostgreSQL evaluates the `WHEN` guard on `UPDATE OF review_prepared_at` in C
   without entering PL/pgSQL or emitting WAL. `hrc_coverage_write` (`-4.19%`) and `125_finish_batch`
   (`+0.0099 ms/row`, `362.9 B/row`) stand as measured.
+
+### Slice C (STA-859C)
+
+The 2026-12-16 replay at 18:40:09 UTC (`184009227250Z`) compared the full selector
+from `aeb379184` with `0c39da6b6` on identical fixtures in isolated PostgreSQL 18.7
+at schema `868a9c4e2d1f` under READ COMMITTED. Earlier runs used `dfa3a85e6` at
+`859b4c2e1f0a` and `04ab7968c` at `868a9c4e2d1f`.
+
+Both join orders found the same owner. Removing a different task's last pin reached
+the shared owner and the remaining private peers. An older pending round survived a newer clear
+until the older sample's slot disappeared. A lower ID committed late with a finish
+equal to the mark. Only the shadow reported that work. Retagging away and back changed
+the generation twice. The retained predecessor's retry reached its original job.
+
+With 620 groups and 36 reviewed owners, one on another deployment, idle used one
+statement and zero commits. Both plans used the reviewed index. The first idle query took
+2.482 ms before and 2.462 ms after. Warm idle times went from 2.196–2.440 to
+2.332–2.493 ms (528 to 530 buffer hits, zero WAL bytes). Warm active times rose from
+2.243–2.328 to 3.033–3.244 ms (506 to 916 hits, 1,350 WAL bytes each). These times
+cover the locking SELECTs and exclude transfer. History reads remain until Slice E.
+
+With owner 1 still raw, the delivered batch began at 2 while both selectors claimed
+1–25. Resolving the remaining raw effects alongside delivered work in the replay
+accounted for every local owner. After transfer both lists started at 1. With owner 1
+locked elsewhere, both selectors claimed 2–26 while the shadow still showed 1–25.
+After release all three returned 1–25. These differences are why delivered recipients
+alone cannot yet choose claims.
 
 ## Consequences
 
