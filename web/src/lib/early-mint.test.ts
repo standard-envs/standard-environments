@@ -172,6 +172,13 @@ describe("the document's early mint", () => {
     expect(calls[1].init.signal?.aborted).toBe(false);
   });
 
+  it("starts nothing for a prerendering document", () => {
+    const { fetcher } = heldFetch();
+    Object.defineProperty(document, "prerendering", { configurable: true, value: true });
+    try { runScript(); } finally { delete (document as unknown as { prerendering?: boolean }).prerendering; }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("starts nothing without a channel to hear another account on", () => {
     const { fetcher } = heldFetch();
     vi.stubGlobal("BroadcastChannel", undefined);

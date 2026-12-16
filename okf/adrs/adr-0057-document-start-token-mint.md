@@ -46,9 +46,8 @@ verified `(app)` layout.
 - **Another account first.** The script listens on `ge-benchmark-cache-v1` from before it posts. A
   different scope, sign-out's empty one included, aborts the mint and leaves a `changed` mark naming the
   viewer the document was rendered for. `BenchmarkSession` adopts the script's channel and, on a mark
-  for its own viewer, blocks with "Your account changed in
-  another tab." and Reload, as it does for the same message after mount. No fallback mint runs for the
-  old document.
+  for its own viewer, blocks with "Your account changed in another tab." and Reload, as it does for the
+  same message after mount. No fallback mint runs for the old document.
 - **Time.** The script and provider apply Zero's 10 s connect deadline for headers and JSON. An unclaimed
   answer is erased 240 s after its request started. The provider renews a token 240 s after its request
   started, by the page's monotonic clock. These are one-shot timers, not polling.

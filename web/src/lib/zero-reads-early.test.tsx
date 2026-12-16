@@ -163,6 +163,34 @@ it("refuses an answer that names only part of its scope", async () => {
   expect(sync.options).toHaveLength(0);
 });
 
+it("waits for a prerendered page to be shown before it mints", async () => {
+  Object.defineProperty(document, "prerendering", { configurable: true, value: true });
+  try {
+    await mount();
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    delete (document as unknown as { prerendering?: boolean }).prerendering;
+  }
+  await act(async () => { document.dispatchEvent(new Event("prerenderingchange")); });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("drops a claimed mint still in flight at pagehide, and mints once when the page comes back from the back/forward cache", async () => {
+  runScript();
+  await mount();
+  await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+  const restored = new Event("pageshow");
+  Object.defineProperty(restored, "persisted", { value: true });
+  await act(async () => { window.dispatchEvent(restored); });
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  posts[1].resolve(answer({ token: "restored-jwt" }));
+  await waitFor(() => expect(screen.getByTestId("client")).toHaveTextContent("mounted"));
+  posts[0].resolve(answer());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
+  expect(sync.options).toHaveLength(1);
+  expect(sync.options[0]).toMatchObject({ auth: "restored-jwt" });
+});
+
 it("mints for itself when the document ran no script", async () => {
   await mount();
   expect(fetch).toHaveBeenCalledTimes(1);
