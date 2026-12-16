@@ -57,6 +57,7 @@ beforeEach(() => {
 afterEach(() => {
   delete (document as unknown as { __geEarlyMint?: unknown }).__geEarlyMint;
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -80,6 +81,14 @@ describe("the document's early mint", () => {
     calls[0].resolve(Response.json(MINTED));
     await vi.advanceTimersByTimeAsync(0);
     expect(earlyMintChanged(SCOPE)).toBe(true);
+    expect(takeEarlyMint(SCOPE)).toBe("changed");
+  });
+
+  it("answers changed only to the viewer it was rendered for", async () => {
+    heldFetch();
+    runScript();
+    await announce({ scope: OTHER, identity: true });
+    expect(takeEarlyMint(OTHER)).toBeUndefined();
     expect(takeEarlyMint(SCOPE)).toBe("changed");
   });
 
@@ -139,6 +148,16 @@ describe("the document's early mint", () => {
     const handoff = takeEarlyMint(SCOPE);
     if (!handoff || handoff === "changed") throw new Error("no handoff");
     await vi.advanceTimersByTimeAsync(10_000);
+    await expect(handoff.settled).resolves.toEqual({ ok: false });
+  });
+
+  it("fails an answer whose JSON completed after the deadline, even if the abort did not stop it", async () => {
+    const { calls } = heldFetch();
+    runScript();
+    const handoff = takeEarlyMint(SCOPE);
+    if (!handoff || handoff === "changed") throw new Error("no handoff");
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 10_001);
+    calls[0].resolve(Response.json(MINTED));
     await expect(handoff.settled).resolves.toEqual({ ok: false });
   });
 
