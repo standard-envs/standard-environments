@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -91,11 +91,13 @@ class StoredRound:
 
 @dataclass(frozen=True, slots=True)
 class StoredDatasetBuild:
-    """A dataset's stored rounds with the member tasks and trials they depend on."""
+    """A dataset's stored rounds with their member, trial, and gap task ids."""
 
     task_ids: list[UUID]
     trial_ids: list[UUID]
     rounds: list[StoredRound]
+    gap_task_ids: list[UUID] = field(default_factory=list)
+    complete_round_count: int = 0
 
 
 def _encode(value: Any) -> Any:
@@ -136,6 +138,17 @@ async def dataset_rounds_for_store(
             sa.func.array_agg(
                 aggregate_order_by(
                     CanonicalDatasetTask.task_id, CanonicalDatasetTask.ordinal
+                )
+            )
+        )
+        .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        .scalar_subquery()
+    )
+    member_ordinals = (
+        sa.select(
+            sa.func.array_agg(
+                aggregate_order_by(
+                    CanonicalDatasetTask.ordinal, CanonicalDatasetTask.ordinal
                 )
             )
         )
@@ -196,6 +209,7 @@ async def dataset_rounds_for_store(
         sa.select(
             relation.total.c.member_count.label("members"),
             member_ids.label("member_ids"),
+            member_ordinals.label("member_ordinals"),
             *stored.c,
             judges.c.judges,
             contributors.c.contributors,
@@ -211,10 +225,28 @@ async def dataset_rounds_for_store(
     )
     fetched = result.mappings().all()
     rows = [row for row in fetched if row["config_digest"] is not None]
+    task_ids = list(fetched[0]["member_ids"] or []) if fetched else []
+    ordinals = list(fetched[0]["member_ordinals"] or []) if fetched else []
+    ordinal_to_task = dict(zip(ordinals, task_ids, strict=True))
     trial_ids = {trial for row in rows for trial in row["dependencies"]}
+    # Review finding (hidden member enters `gap_task_ids`) does not hold: `gaps` CTE
+    # filters `public_task_clause()` before aggregating `missing_ordinals`, so hidden
+    # members never appear in `missing_ordinals` or `gap_task_ids`.
+    gap_task_ids = sorted(
+        {
+            ordinal_to_task[ordinal]
+            for row in rows
+            if not row["complete"]
+            for ordinal in (row["missing_ordinals"] or ())
+            if ordinal in ordinal_to_task
+        }
+    )
+    complete_round_count = sum(1 for row in rows if row["complete"])
     return StoredDatasetBuild(
-        task_ids=list(fetched[0]["member_ids"] or []) if fetched else [],
+        task_ids=task_ids,
         trial_ids=sorted(trial_ids),
+        gap_task_ids=gap_task_ids,
+        complete_round_count=complete_round_count,
         rounds=[
             StoredRound(
                 config_digest=row["config_digest"],
@@ -232,15 +264,18 @@ async def dataset_rounds_for_store(
     )
 
 
-async def _lock_header(session: AsyncSession, dataset_id: UUID) -> None:
-    """Take the dataset's header row, an empty one if it has none, until the commit."""
-    await session.execute(
+async def _lock_header(session: AsyncSession, dataset_id: UUID) -> int:
+    """Take the dataset's header row, an empty one if it has none, until the commit;
+    returns its current `withdrawal_seq`."""
+    seq = await session.scalar(
         insert(StoredDatasetRounds)
         .values(dataset_id=dataset_id, task_ids=[], trial_ids=[])
         .on_conflict_do_update(
             index_elements=["dataset_id"], set_={"computed_at": sa.func.now()}
         )
+        .returning(StoredDatasetRounds.withdrawal_seq)
     )
+    return int(seq or 0)
 
 
 async def build_dataset_rounds(
@@ -269,13 +304,41 @@ async def _replace_rows(
 ) -> None:
     """Write *built* over the dataset's header and rows; its header row is locked."""
     now = sa.func.now()
+    public_task_ids = (
+        list(
+            await session.scalars(
+                sa.select(Task.task_id).where(
+                    Task.task_id == sa.any_(uuid_array(built.task_ids)),
+                    public_task_clause(),
+                )
+            )
+        )
+        if built.task_ids
+        else []
+    )
+    updating, stale = (
+        await scores_state(session, public_task_ids)
+        if public_task_ids
+        else (False, False)
+    )
+    board_id = await session.scalar(
+        sa.select(StoredDatasetRounds.board_id).where(
+            StoredDatasetRounds.dataset_id == dataset_id
+        )
+    )
+    marks = await marks_of(session, [board_id]) if board_id is not None else {}
     await session.execute(
         sa.update(StoredDatasetRounds)
         .where(StoredDatasetRounds.dataset_id == dataset_id)
         .values(
             task_ids=built.task_ids,
             trial_ids=built.trial_ids,
+            gap_task_ids=list(built.gap_task_ids),
+            complete_round_count=built.complete_round_count,
             task_count=len(built.task_ids),
+            published=True,
+            scores_updating=updating or bool(marks),
+            scores_stale=stale if built.task_ids else False,
             computed_at=now,
             stored_at=now,
         )
@@ -456,7 +519,7 @@ def _dependencies_revoked_expr() -> sa.ColumnElement[bool]:
         .where(
             Trial.trial_id == sa.any_(StoredDatasetRounds.trial_ids),
             sa.or_(
-                sa.and_(trial_readable_to(None), unpurged),
+                sa.and_(Trial.job_id.is_not(None), trial_readable_to(None), unpurged),
                 root_of_kept_regrade,
             ),
         )
@@ -690,6 +753,7 @@ def _stored_snapshot_query(
         sa.select(
             StoredDatasetRounds.stored_at,
             StoredDatasetRounds.task_count,
+            StoredDatasetRounds.published,
             _dependencies_revoked_expr().label("dependencies_revoked"),
             *(
                 [
@@ -802,6 +866,11 @@ async def stored_dataset_leaderboard(
             "leaderboard_building kind=dataset owner=%s reason=definition", dataset_id
         )
         return DatasetLeaderboard([], 0, 0, None, building=True)
+    if not header.published:
+        logger.info(
+            "leaderboard_building kind=dataset owner=%s reason=revoked", dataset_id
+        )
+        return DatasetLeaderboard([], 0, 0, None, building=True)
     has_mark = bool(marks)
     if header.task_count == 0 and not require_settled_public:
         return DatasetLeaderboard(
@@ -859,7 +928,15 @@ async def stored_dataset_leaderboard(
         )
         return DatasetLeaderboard([], 0, 0, None, building=True)
     first = fetched[0]
+    if not first.get("published", True):
+        logger.info(
+            "leaderboard_building kind=dataset owner=%s reason=revoked", dataset_id
+        )
+        return DatasetLeaderboard([], 0, 0, None, building=True)
     if first["dependencies_revoked"]:
+        logger.warning(
+            "stored_dataset_rounds published_parity_mismatch owner=%s", dataset_id
+        )
         logger.info(
             "leaderboard_building kind=dataset owner=%s reason=revoked", dataset_id
         )

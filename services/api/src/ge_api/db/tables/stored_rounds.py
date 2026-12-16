@@ -77,6 +77,27 @@ class StoredDatasetRounds(Base):
     task_count: Mapped[int | None] = mapped_column(sa.Integer)
     task_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
     trial_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
+    published: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    complete_round_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=0, server_default=sa.text("0")
+    )
+    scores_updating: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    scores_stale: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    gap_task_ids: Mapped[list[UUID]] = mapped_column(
+        ARRAY(sa.Uuid),
+        nullable=False,
+        default=list,
+        server_default=sa.text("'{}'::uuid[]"),
+    )
+    withdrawal_seq: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, default=0, server_default=sa.text("0")
+    )
 
 
 class StoredDatasetRoundRow(Base):

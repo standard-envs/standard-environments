@@ -177,6 +177,7 @@ from ge_api.services.run_visibility import (
 )
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_dataset_rounds import (
+    _lock_header,
     create_dataset_headers,
     dataset_rounds_for_store,
     write_dataset_rounds,
@@ -2190,7 +2191,10 @@ async def _backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) 
                 sa.select(
                     StoredDatasetRounds.dataset_id, StoredDatasetRounds.board_id
                 ).where(
-                    StoredDatasetRounds.stored_at.is_(None),
+                    sa.or_(
+                        StoredDatasetRounds.stored_at.is_(None),
+                        StoredDatasetRounds.published.is_(False),
+                    ),
                     ~sa.exists().where(
                         AnalyzeBoardPart.board_id == StoredDatasetRounds.board_id,
                         AnalyzeBoardPart.part == MARK,
@@ -3030,25 +3034,43 @@ async def _refresh_dataset_group_saved(
 async def _rebuild_rounds_header(
     sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
 ) -> RebuildPass:
-    """Score the dataset's rounds when its header is marked, no transaction open, then
-    write them in one commit; a failure keeps the previous rows and the mark."""
+    """Score the dataset's rounds when marked or withdrawn, no transaction open, then
+    write them in one commit; skips storing if `withdrawal_seq` moved before commit."""
     header = sa.select(
-        StoredDatasetRounds.dataset_id, StoredDatasetRounds.board_id
+        StoredDatasetRounds.dataset_id,
+        StoredDatasetRounds.board_id,
+        StoredDatasetRounds.published,
     ).where(StoredDatasetRounds.dataset_id == dataset_id)
     async with sessions() as session:
         rows, marks = await _owner_marks(session, header)
     pass_marks(marks)
-    if not marks:
+    needs_publish = any(not row.published for row in rows)
+    if not marks and not needs_publish:
         return RebuildPass()
 
     async def refresh(session: AsyncSession) -> Computed:
-        """Score the rounds of the dataset as it stands, if published."""
+        """Capture `withdrawal_seq` before scoring; skip store if it moves first."""
+        pre_seq = await session.scalar(
+            sa.select(StoredDatasetRounds.withdrawal_seq).where(
+                StoredDatasetRounds.dataset_id == dataset_id
+            )
+        )
         publication = await session.get(CanonicalDatasetPublication, dataset_id)
         built = (
             None
             if publication is None
             else await dataset_rounds_for_store(session, dataset_id)
         )
+
+        async def fresh(writer: AsyncSession) -> bool:
+            """Lock the header after `_lock_dataset` and check `withdrawal_seq`."""
+            if (
+                built is None
+                or await writer.get(CanonicalDatasetPublication, dataset_id) is None
+            ):
+                return True
+            current_seq = await _lock_header(writer, dataset_id)
+            return pre_seq is None or current_seq == int(pre_seq)
 
         async def store(writer: AsyncSession) -> None:
             """Write the rounds, none if the dataset is unpublished once locked."""
@@ -3059,7 +3081,9 @@ async def _rebuild_rounds_header(
             ):
                 await write_dataset_rounds(writer, dataset_id, built)
 
-        return Computed(partial(_lock_dataset, dataset_id=dataset_id), store)
+        return Computed(
+            partial(_lock_dataset, dataset_id=dataset_id), store, fresh=fresh
+        )
 
     boards = [row.board_id for row in rows]
     with pass_lap("rounds"):
@@ -3477,6 +3501,13 @@ async def marked_owners(
             )
             owners |= {(kind.kind, owner) for owner in found}
     if board_ids is None:
+        if owed:
+            withdrawn = await session.scalars(
+                sa.select(StoredDatasetRounds.dataset_id).where(
+                    StoredDatasetRounds.published.is_(False)
+                )
+            )
+            owners |= {("dataset", owner) for owner in withdrawn}
         owners |= await marked_model_group_owners(session)
     return owners
 
