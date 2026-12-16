@@ -1,0 +1,24 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/lock-order-pre-narrow-immediate"
+  at: "2026-12-16T10:05:42.902168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md, okf/research/zero-comparison-2026-10-20.md, and okf/architectures/security-threat-model.md with rg for set constraints, constraints immediate, campaign_keys, harbor_dataset_publish, analysis_deletion, trg_canonical, and fk_analyses_previous. Confirmed campaigns.md:156 and security-threat-model.md:990 state only that campaign_keys rewrites in the writer commit (unchanged) and zero-comparison-2026-10-20.md has zero matches; none makes claims altered by narrowing SET CONSTRAINTS ALL IMMEDIATE. The rest of each note was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/lock-order-pre-narrow-immediate"
+  at: "2026-12-16T10:05:42.902168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md, okf/research/zero-comparison-2026-10-20.md, and okf/architectures/security-threat-model.md with rg for set constraints, constraints immediate, campaign_keys, harbor_dataset_publish, analysis_deletion, trg_canonical, and fk_analyses_previous. Confirmed campaigns.md:156 and security-threat-model.md:990 state only that campaign_keys rewrites in the writer commit (unchanged) and zero-comparison-2026-10-20.md has zero matches; none makes claims altered by narrowing SET CONSTRAINTS ALL IMMEDIATE. The rest of each note was not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/lock-order-pre-narrow-immediate"
+  at: "2026-12-16T10:05:42.902168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md, okf/research/zero-comparison-2026-10-20.md, and okf/architectures/security-threat-model.md with rg for set constraints, constraints immediate, campaign_keys, harbor_dataset_publish, analysis_deletion, trg_canonical, and fk_analyses_previous. Confirmed campaigns.md:156 and security-threat-model.md:990 state only that campaign_keys rewrites in the writer commit (unchanged) and zero-comparison-2026-10-20.md has zero matches; none makes claims altered by narrowing SET CONSTRAINTS ALL IMMEDIATE. The rest of each note was not read."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "agent9/lock-order-pre-narrow-immediate"
+  at: "2026-12-16T10:07:12.053988Z"
+  kind: reread
+  status: pass
+  method: "Read all 119 lines of okf/adrs/adr-0054-deferred-settlement-lock-order.md in full against harbor_dataset_publish.py (CANONICAL_VALIDATION_CONSTRAINTS, _publish_locked), analysis_deletion.py (PREDECESSOR_CONSTRAINT, delete_analysis), gate.py:1274-1285, lock_order.py, campaign_keys.py, stored_dataset_round_withdrawal.py, test_narrow_immediate_constraints.py, and the real migrated PG 18.7 (Alembic head 8e0d251960a9) Section 3 replay and STA-1026 keys/flags 40P01 probe outputs."

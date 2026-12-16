@@ -44,6 +44,8 @@ if TYPE_CHECKING:
 _MAX_PLAN_ITEMS = 1_000
 _PLAN_LIMIT_MESSAGE = "this analysis cannot be deleted; contact an administrator"
 _STALE_MESSAGE = "what this delete removes has changed; preview it again"
+#: Deferred predecessor FK checked during deletion before removing stored files.
+PREDECESSOR_CONSTRAINT = "fk_analyses_previous_analysis_id"
 
 
 @dataclass(frozen=True)
@@ -268,9 +270,11 @@ async def delete_analysis(
     }
     benchmark_owners = await benchmark_analysis_owners(session, deleted)
     try:
-        # The predecessor key is deferred; checked here, a violation is refused before
-        # any file goes rather than failing the commit after.
-        await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+        # Check only the deferred predecessor key through deletion so a violation fails
+        # before any file goes without firing unrelated commit-time settlement triggers.
+        await session.execute(
+            sa.text(f"SET CONSTRAINTS {PREDECESSOR_CONSTRAINT} IMMEDIATE")
+        )
         # Predecessor deletion clears links across authors, as confirmation discloses;
         # finished follow-ups retain their owner and report.
         await session.execute(

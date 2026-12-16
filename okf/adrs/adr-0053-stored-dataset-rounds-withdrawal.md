@@ -13,6 +13,7 @@ sources:
   - "services/api/src/ge_api/services/score_projection.py"
   - "services/api/migrations/versions/20261216_stored_dataset_round_withdrawal.py"
 related:
+  - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/architectures/analyze-board.md"
   - "okf/architectures/live-events.md"
   - "okf/datasets/dataset-taxonomy-publication.md"
@@ -55,7 +56,13 @@ revocation—including a trial's first inclusion.
    into `stored_dataset_rounds_pending` appends `stored_dataset_rounds_settle` to commit wave 2,
    every legacy `stored_page_flags` and `stored_page_mark_flag_*` trigger across the entire
    transaction completes before `settle_stored_dataset_rounds()` acquires any `stored_dataset_rounds`
-   lock, eliminating cross-table lock-order cycles. One `DEFERRABLE INITIALLY DEFERRED` constraint
+   lock, eliminating cross-table lock-order cycles. Application writers never issue
+   `SET CONSTRAINTS ALL IMMEDIATE`—dataset publication (`harbor_dataset_publish.py`) sets only its
+   nine named `trg_canonical_*` validators immediate (then restores them deferred) and analysis
+   deletion (`analysis_deletion.py`) names only `fk_analyses_previous_analysis_id`—keeping
+   `zz_sdr_*`, `stored_dataset_rounds_settle`, and later passes in the four-pass shared settle order
+   ([ADR-0054](adr-0054-deferred-settlement-lock-order.md)). One `DEFERRABLE INITIALLY DEFERRED`
+   constraint
    trigger (`settle_stored_dataset_rounds()`) then drains
    the transaction's pending rows in one set-based pass, expands affected datasets across both
    withdrawals and score/mark flags, locks every affected `stored_dataset_rounds` row once in
