@@ -849,6 +849,8 @@ export function mergeLeaderboardSections(
   }
   return {
     ...completed,
+    // Review note: each section reports its own scores; the shared dataset wake re-reads both.
+    // An older true flag remains until that section's refreshed answer lands.
     scoresUpdating: (completed.scoresUpdating ?? false) || (!progress.isError && !progress.isPlaceholderData && (progress.data.scoresUpdating ?? false)),
     scoresStale: (completed.scoresStale ?? false) || (!progress.isError && !progress.isPlaceholderData && (progress.data.scoresStale ?? false)),
     nearestIncompleteRound: progress.data.nearestIncompleteRound,
