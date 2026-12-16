@@ -71,15 +71,23 @@ def test_stored_dataset_round_withdrawal_sql_parity() -> None:
 
 
 def test_withdrawal_sql_invariants() -> None:
-    """Verify structural invariants of the migration DDL: benchmark-to-listed parent
-    guard, bounded `queued_trials` (no task->trials fanout), and zero mark writes."""
+    """Verify DDL invariants: unified settle flags, `FOR NO KEY UPDATE` round
+    serialization, hidden-gap backfill, and zero mark writes in settle."""
     from ge_api.services.stored_dataset_round_withdrawal import (
+        BACKFILL_STORED_ROUNDS,
+        LATEST_ANALYSIS_HELPER_FN,
         SETTLE_FN,
         withdrawal_sql,
     )
 
     sql = "\n".join(withdrawal_sql())
     assert "OLD.visibility = 'benchmark' AND NEW.visibility <> 'benchmark'" in sql
+    assert "refresh_stored_page_flags" not in sql
+    assert "refresh_stored_page_mark_flag" not in sql
+    assert "zz_sdr_flag_score_queue_write" in sql
+    assert "zz_sdr_flag_board_mark_delete" in sql
+    assert "FOR NO KEY UPDATE" in LATEST_ANALYSIS_HELPER_FN
+    assert "unnest(r.missing_ordinals)" in BACKFILL_STORED_ROUNDS
     assert "UPDATE analyze_board_parts" not in SETTLE_FN
     assert "INSERT INTO analyze_board_parts" not in SETTLE_FN
     assert "DELETE FROM analyze_board_parts" not in SETTLE_FN
@@ -221,7 +229,8 @@ async def test_rebuild_rounds_header_fences_withdrawal_seq(
     result = await analyze_stats._rebuild_rounds_header(_sessions, dataset_id)  # type: ignore[arg-type]
     assert result.again is True
     assert writes == []
-    # Mark digest must be read before scoring, never after scoring.
+    # `_rebuild_rounds_header` no longer calls `marks_of` inside `refresh`; only
+    # `_owner_marks` and `_rebuild_step`'s pre-scoring `seen` read call it.
     assert call_order[-1] == "score"
 
 
@@ -360,17 +369,20 @@ async def test_dataset_rounds_for_store_gap_task_ids_and_complete_count() -> Non
     assert set(built.gap_task_ids) == {t2, t3}
     assert t1 not in built.gap_task_ids
 
+    board_id = uuid4()
     writer = MagicMock()
     writer.execute = AsyncMock()
     writer.scalars = AsyncMock(return_value=[t1, t2, t3])
-    writer.scalar = AsyncMock(return_value=uuid4())
+    writer.scalar = AsyncMock(return_value=board_id)
     writer.flush = AsyncMock()
     writer.add_all = MagicMock()
     original_scores_state = stored_dataset_rounds.scores_state
     original_marks_of = stored_dataset_rounds.marks_of
     try:
-        stored_dataset_rounds.scores_state = AsyncMock(return_value=(True, False))
-        stored_dataset_rounds.marks_of = AsyncMock(return_value={})
+        stored_dataset_rounds.scores_state = AsyncMock(return_value=(False, False))
+        stored_dataset_rounds.marks_of = AsyncMock(
+            return_value={board_id: ("d1", "data")}
+        )
         await stored_dataset_rounds._replace_rows(writer, dataset_id, built)
     finally:
         stored_dataset_rounds.scores_state = original_scores_state
@@ -378,6 +390,7 @@ async def test_dataset_rounds_for_store_gap_task_ids_and_complete_count() -> Non
 
     update_stmt = writer.execute.call_args_list[0].args[0]
     compiled = str(update_stmt.compile(dialect=postgresql.dialect()))
+    params = update_stmt.compile(dialect=postgresql.dialect()).params
     for col in (
         "published",
         "gap_task_ids",
@@ -386,3 +399,7 @@ async def test_dataset_rounds_for_store_gap_task_ids_and_complete_count() -> Non
         "scores_stale",
     ):
         assert col in compiled
+    # While a mark is still present before `clear_mark`, `_replace_rows` keeps
+    # `scores_updating=True`; commit-time `zz_sdr_flag_board_mark_delete` clears it
+    # only if `clear_mark` actually deletes the mark.
+    assert params["scores_updating"] is True

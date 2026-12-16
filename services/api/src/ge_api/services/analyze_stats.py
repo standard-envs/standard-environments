@@ -3049,21 +3049,11 @@ async def _rebuild_rounds_header(
         return RebuildPass()
 
     async def refresh(session: AsyncSession) -> Computed:
-        """Capture `withdrawal_seq` and mark digest before scoring."""
+        """Capture `withdrawal_seq` before scoring; skip store if it moves first."""
         pre_seq = await session.scalar(
             sa.select(StoredDatasetRounds.withdrawal_seq).where(
                 StoredDatasetRounds.dataset_id == dataset_id
             )
-        )
-        # Note: `_rebuild_step` reads `seen` before calling `refresh`; reading here
-        # before `dataset_rounds_for_store` captures the same pre-scoring digest.
-        step_marks = (
-            await marks_of(session, [row.board_id for row in rows]) if rows else {}
-        )
-        seen_digest = (
-            step_marks[rows[0].board_id][0]
-            if rows and rows[0].board_id in step_marks
-            else None
         )
         publication = await session.get(CanonicalDatasetPublication, dataset_id)
         built = (
@@ -3089,9 +3079,7 @@ async def _rebuild_rounds_header(
                 and await writer.get(CanonicalDatasetPublication, dataset_id)
                 is not None
             ):
-                await write_dataset_rounds(
-                    writer, dataset_id, built, clearing_mark_digest=seen_digest
-                )
+                await write_dataset_rounds(writer, dataset_id, built)
 
         return Computed(
             partial(_lock_dataset, dataset_id=dataset_id), store, fresh=fresh

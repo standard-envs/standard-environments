@@ -292,25 +292,15 @@ async def build_dataset_rounds(
 
 
 async def write_dataset_rounds(
-    session: AsyncSession,
-    dataset_id: UUID,
-    built: StoredDatasetBuild,
-    *,
-    clearing_mark_digest: str | None = None,
+    session: AsyncSession, dataset_id: UUID, built: StoredDatasetBuild
 ) -> None:
     """Replace the dataset's stored rows with *built*, scored on another session."""
     await _lock_header(session, dataset_id)
-    await _replace_rows(
-        session, dataset_id, built, clearing_mark_digest=clearing_mark_digest
-    )
+    await _replace_rows(session, dataset_id, built)
 
 
 async def _replace_rows(
-    session: AsyncSession,
-    dataset_id: UUID,
-    built: StoredDatasetBuild,
-    *,
-    clearing_mark_digest: str | None = None,
+    session: AsyncSession, dataset_id: UUID, built: StoredDatasetBuild
 ) -> None:
     """Write *built* over the dataset's header and rows; its header row is locked."""
     now = sa.func.now()
@@ -337,10 +327,6 @@ async def _replace_rows(
         )
     )
     marks = await marks_of(session, [board_id]) if board_id is not None else {}
-    mark = marks.get(board_id) if board_id is not None else None
-    remaining_mark = mark is not None and (
-        clearing_mark_digest is None or mark[0] != clearing_mark_digest
-    )
     await session.execute(
         sa.update(StoredDatasetRounds)
         .where(StoredDatasetRounds.dataset_id == dataset_id)
@@ -351,7 +337,7 @@ async def _replace_rows(
             complete_round_count=built.complete_round_count,
             task_count=len(built.task_ids),
             published=True,
-            scores_updating=updating or remaining_mark,
+            scores_updating=updating or bool(marks),
             scores_stale=stale if built.task_ids else False,
             computed_at=now,
             stored_at=now,

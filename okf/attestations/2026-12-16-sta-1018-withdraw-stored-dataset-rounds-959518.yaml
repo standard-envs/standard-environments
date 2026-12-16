@@ -40,3 +40,24 @@
   status: pass
   method: "Visibly read adr-0053-stored-dataset-rounds-withdrawal.md lines 1-91 in full against stored_dataset_round_withdrawal.py, stored_dataset_rounds.py, analyze_stats.py, score_projection.py, and migration 20261216_stored_dataset_round_withdrawal.py."
   details: "Added ADR-0053 documenting STA-1018 commit-time stored_dataset_rounds withdrawal triggers, withdrawal_seq fence, unmarked recovery, _removes() coverage, live_leaderboard_published_change notify, and stored_benchmark_rounds exclusion."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "agent9/sta-1018-withdraw-stored-dataset-rounds"
+  at: "2026-12-16T06:43:09.203450Z"
+  kind: reread
+  status: pass
+  method: "Visibly re-read edited OKF passages after PR #4059 Round 1 redesign (adr-0053:1-130 in full, analyze-board.md:655-685, dataset-taxonomy-publication.md:1180-1198) against stored_dataset_round_withdrawal.py, stored_dataset_rounds.py, analyze_stats.py, and 20261216_stored_dataset_round_withdrawal.py; rest of analyze-board.md and dataset-taxonomy-publication.md not re-read."
+  details: "Updated for PR #4059 Round 1 redesign: unified set-based score/mark flag updates in settle_stored_dataset_rounds() with zz_sdr_* trigger-order pairs, removed clearing_mark_digest prediction, FOR NO KEY UPDATE serialization for latest_analysis_id, hidden-gap backfill check, and Cubic P3 wording clarifications."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-1018-withdraw-stored-dataset-rounds"
+  at: "2026-12-16T06:43:09.203450Z"
+  kind: reread
+  status: pass
+  method: "Visibly re-read edited OKF passages after PR #4059 Round 1 redesign (adr-0053:1-130 in full, analyze-board.md:655-685, dataset-taxonomy-publication.md:1180-1198) against stored_dataset_round_withdrawal.py, stored_dataset_rounds.py, analyze_stats.py, and 20261216_stored_dataset_round_withdrawal.py; rest of analyze-board.md and dataset-taxonomy-publication.md not re-read."
+  details: "Updated for PR #4059 Round 1 redesign: unified set-based score/mark flag updates in settle_stored_dataset_rounds() with zz_sdr_* trigger-order pairs, removed clearing_mark_digest prediction, FOR NO KEY UPDATE serialization for latest_analysis_id, hidden-gap backfill check, and Cubic P3 wording clarifications."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-1018-withdraw-stored-dataset-rounds"
+  at: "2026-12-16T06:43:09.203450Z"
+  kind: reread
+  status: pass
+  method: "Visibly re-read edited OKF passages after PR #4059 Round 1 redesign (adr-0053:1-130 in full, analyze-board.md:655-685, dataset-taxonomy-publication.md:1180-1198) against stored_dataset_round_withdrawal.py, stored_dataset_rounds.py, analyze_stats.py, and 20261216_stored_dataset_round_withdrawal.py; rest of analyze-board.md and dataset-taxonomy-publication.md not re-read."
+  details: "Updated for PR #4059 Round 1 redesign: unified set-based score/mark flag updates in settle_stored_dataset_rounds() with zz_sdr_* trigger-order pairs, removed clearing_mark_digest prediction, FOR NO KEY UPDATE serialization for latest_analysis_id, hidden-gap backfill check, and Cubic P3 wording clarifications."

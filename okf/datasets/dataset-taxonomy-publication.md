@@ -1182,10 +1182,11 @@ exclusively from `stored_dataset_rounds` and `stored_dataset_round_rows` via
 `stored_dataset_leaderboard` (never calling `dataset_leaderboard` or scoring trials),
 serving the same shared board to every viewer and answering `building: true` when the
 header is missing, unbuilt (`stored_at` null), carries a `definition` mark, or has
-`published = false` (maintained in-commit by `settle_stored_dataset_rounds()`, STA-1018 /
-ADR-0053, alongside `gap_task_ids`, `complete_round_count`, `scores_updating`, `scores_stale`,
-and the `withdrawal_seq` rebuild fence; affects both REST routes and the Benchmarks Library
-Standard view on every lane); a `data` or held
+`published = false` (with `published`, `withdrawal_seq`, `scores_updating`, and `scores_stale`
+maintained in-commit by `settle_stored_dataset_rounds()`, while `gap_task_ids` and
+`complete_round_count` are calculated by rebuild and migration backfill writes, STA-1018 /
+ADR-0053; affects both REST routes and the Benchmarks Library Standard view on every lane); a
+`data` or held
 `score` mark serves the stored rows with `scores_updating: true` until the run-end rebuild
 lands. Since 2026-12-12 (STA-862), public dataset completion and Library campaign conversion
 (`round_completion._round_gap`) also read the settled stored board in one snapshot via

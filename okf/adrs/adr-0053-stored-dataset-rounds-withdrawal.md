@@ -38,36 +38,69 @@ revocation—including a trial's first inclusion.
    publication) plus internal `gap_task_ids` (distinct pinned tasks exposed in stored
    `missing_ordinals`) and `withdrawal_seq` (monotonic concurrency fence). Add
    `completed_rounds.latest_analysis_id` maintained in-commit by `WHEN`-limited triggers on
-   `analyses` for ready non-owner-only round analyses.
-2. **Narrowing-only hot-table triggers and one set-based deferred commit pass.**
-   Row triggers on `tasks`, `job_submissions`, `trials`, `task_run_returns`,
-   `draft_revision_runs`, `canonical_dataset_tasks`, and `analyze_board_parts` (`why = 'definition'`)
-   use `UPDATE OF` and `WHEN` predicates so ordinary trial inserts, score writes, or non-narrowing
-   updates queue nothing. Narrowing writes queue compact `(txid, source, id)` rows into
-   `stored_dataset_rounds_pending`. One `DEFERRABLE INITIALLY DEFERRED` constraint trigger
-   (`settle_stored_dataset_rounds()`) drains the transaction's pending rows in one set-based pass,
-   expands affected datasets by family/returned-fork membership and stored arrays (`trial_ids`,
-   `gap_task_ids`, `task_ids`, `board_id`, `dataset_id`), locks `stored_dataset_rounds` strictly
-   in `ORDER BY dataset_id FOR UPDATE`, never writes `analyze_board_parts`, increments
-   `withdrawal_seq`, and flips `published = false` whenever a direct dataset/definition change
+   `analyses` for ready non-owner-only round analyses, serialized in
+   `refresh_completed_round_latest_analysis` via `PERFORM 1 FROM completed_rounds WHERE round_id =
+   p_round_id FOR NO KEY UPDATE` (compatible with the `analyses.round_id` FK `FOR KEY SHARE` lock,
+   preventing FK-upgrade deadlocks while ensuring a fresh `READ COMMITTED` snapshot before
+   selecting the latest analysis; cross-round `round_id` updates lock in `LEAST`/`GREATEST` order).
+2. **Narrowing/flag triggers and one set-based deferred commit pass.**
+   `UPDATE OF`/`WHEN`-filtered triggers on hot tables (`tasks`, `job_submissions`, `trials`,
+   `analyze_board_parts`, `score_refresh_queue` `failed_at`) plus event-scoped triggers on
+   `task_run_returns` (`UPDATE`/`DELETE`), `draft_revision_runs` (`INSERT`/`UPDATE OF job_id`),
+   `canonical_dataset_tasks` (`INSERT`/`UPDATE`/`DELETE`), and `score_refresh_queue`
+   (`INSERT`/`DELETE`, queuing one representative task per family via `ORDER BY version DESC LIMIT
+   1`) queue compact `(txid, source, id)` rows into `stored_dataset_rounds_pending`. One
+   `DEFERRABLE INITIALLY DEFERRED` constraint trigger (`settle_stored_dataset_rounds()`) drains
+   the transaction's pending rows in one set-based pass, expands affected datasets across both
+   withdrawals and score/mark flags, locks every affected `stored_dataset_rounds` row once in
+   `ORDER BY dataset_id FOR UPDATE`, never writes `analyze_board_parts`, increments
+   `withdrawal_seq`, flips `published = false` whenever a direct dataset/definition change
    occurred, any trial in `trial_ids` fails public readability (`r.job_id IS NOT NULL`, unpurged,
    non-private, non-draft, public/returned-fork task, preserving the `root_of_kept_regrade`
-   exception), or any task in `gap_task_ids` ceased to be public.
-3. **Rebuild fencing and unmarked recovery.** `_rebuild_rounds_header` reads `withdrawal_seq`
-   before calling `dataset_rounds_for_store` and checks it inside `Computed.fresh` after locking
-   the dataset and header (`_lock_dataset` -> `_lock_header`). If `withdrawal_seq` moved, the
-   rebuild skips storing and returns `RebuildPass(again=True)`. `marked_owners(owed=True)`,
+   exception), or any task in `gap_task_ids` ceased to be public, and refreshes `scores_updating` /
+   `scores_stale` using public tasks only. Legacy `refresh_stored_page_flags()` and
+   `refresh_stored_page_mark_flag()` remain untouched for the four stored-page tables.
+   Alphabetical trigger-order pairs (`zz_sdr_*` after existing triggers on the same table and
+   event):
+   - `tasks` (`UPDATE`): `score_refresh_update` -> `zz_sdr_withdraw_tasks_update`,
+     `zz_sdr_widen_tasks_flags`; (`DELETE`): `score_refresh_delete` ->
+     `zz_sdr_withdraw_tasks_delete`.
+   - `job_submissions` (`UPDATE`): `score_refresh_update` -> `zz_sdr_withdraw_jobs_update`;
+     (`DELETE`): `score_refresh_delete` -> `zz_sdr_withdraw_jobs_delete`.
+   - `trials` (`UPDATE`): `score_refresh_update` -> `zz_sdr_withdraw_trials_update`; (`DELETE`):
+     `score_refresh_delete` -> `zz_sdr_withdraw_trials_delete`.
+   - `task_run_returns` (`UPDATE`/`DELETE`): `score_refresh_update`, `score_refresh_delete` ->
+     `zz_sdr_withdraw_task_run_returns`.
+   - `draft_revision_runs` (`INSERT`/`UPDATE`): `score_refresh_insert`, `score_refresh_update` ->
+     `zz_sdr_withdraw_draft_revision_runs`.
+   - `canonical_dataset_tasks` (`INSERT`/`UPDATE`/`DELETE`): `score_refresh_insert`,
+     `score_refresh_update`, `score_refresh_delete` -> `zz_sdr_withdraw_canonical_dataset_tasks`.
+   - `score_refresh_queue` (`INSERT`/`DELETE`/`UPDATE OF failed_at`): `stored_page_flags` ->
+     `zz_sdr_flag_score_queue_write`, `zz_sdr_flag_score_queue_failed`.
+   - `analyze_board_parts` (`INSERT`): `stored_page_mark_flag_insert` ->
+     `zz_sdr_flag_board_mark_insert`, `zz_sdr_withdraw_definition_mark_insert`; (`DELETE`):
+     `stored_page_mark_flag_delete` -> `zz_sdr_flag_board_mark_delete`.
+3. **Rebuild fencing, unmarked recovery, and post-settlement flag parity.**
+   `_rebuild_rounds_header` reads `withdrawal_seq` before calling `dataset_rounds_for_store` and
+   checks it inside `Computed.fresh` after locking the dataset and header (`_lock_dataset` ->
+   `_lock_header`). If `withdrawal_seq` moved, the rebuild skips storing and returns
+   `RebuildPass(again=True)`. `_replace_rows` writes `scores_updating = updating or bool(marks)`
+   without predicting mark clearance; if `clear_mark` subsequently deletes the mark,
+   `zz_sdr_flag_board_mark_delete` clears `scores_updating` in the same commit, whereas if
+   `clear_mark` converts a `DATA`/`DEFINITION` mark with nonempty `changes` into a `SCORE` mark
+   (or `hold_mark` holds it), `scores_updating` stays `true`. `marked_owners(owed=True)`,
    `_rebuild_rounds_header`, and `_backfill_dataset_headers` also recover any `published = false`
    header even when no `analyze_board_parts` mark exists. `score_projection._removes()` also
-   treats private jobs, owner-only trials, draft-linked jobs, and trial-less jobs as removals.
-4. **Live wake and flag parity.** `AFTER UPDATE OF published ON stored_dataset_rounds` fires
-   `pg_notify('ge_live_changes', 'leaderboard:' || NEW.dataset_id)` when `OLD.published IS
-   DISTINCT FROM NEW.published`. `refresh_stored_page_flags` and `refresh_stored_page_mark_flag`
-   also maintain `stored_dataset_rounds.scores_updating` and `scores_stale` using public tasks
-   only and locking in `ORDER BY dataset_id FOR UPDATE`. REST `stored_dataset_leaderboard`
-   answers `building=True` immediately when `published` is false while keeping
-   `_dependencies_revoked_expr()` (with `Trial.job_id IS NOT NULL`) as a logged defense-in-depth
-   parity check; signed-out REST behavior is unchanged.
+   treats non-insert private jobs, owner-only trials, draft-linked jobs, and trial-less jobs as
+   removals.
+4. **Live wake, backfill parity, and REST defense-in-depth.** `AFTER UPDATE OF published ON
+   stored_dataset_rounds` fires `pg_notify('ge_live_changes', 'leaderboard:' || NEW.dataset_id)`
+   when `OLD.published IS DISTINCT FROM NEW.published`. The migration backfill sets `published =
+   false` if any stored incomplete row's `missing_ordinals` points to a non-public or missing
+   canonical task, in addition to definition marks and revoked `trial_ids`. REST
+   `stored_dataset_leaderboard` answers `building=True` immediately when `published` is false
+   while keeping `_dependencies_revoked_expr()` (with `Trial.job_id IS NOT NULL`) as a logged
+   defense-in-depth parity check; signed-out REST behavior is unchanged.
 
 ## Consequences
 
