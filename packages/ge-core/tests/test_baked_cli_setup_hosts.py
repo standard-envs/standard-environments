@@ -494,6 +494,12 @@ def test_appsci_style_compose_is_probed_and_mutating_compose_retains_hosts(
         "services:\n  main:\n    entrypoint: [/bin/custom]\n",
         "services:\n  main:\n    volumes:\n      - ./x:/usr/local/bin\n",
         "services:\n  main:\n    environment:\n      PATH: /empty\n",
+        "services:\n  main:\n    environment:\n      BASH_ENV: /opt/override.sh\n",
+        "services:\n  main:\n    environment:\n      LD_LIBRARY_PATH: /opt/badlib\n",
+        (
+            "services:\n  main:\n    environment:\n"
+            "      - BASH_FUNC_claude%%=() { exit 1; }\n"
+        ),
         "services:\n  main:\n    environment:\n      - HOME=/other\n",
         "services:\n  main:\n    env_file: .env\n",
         "services:\n  main:\n    image: ${CUSTOM_IMG}\n",
@@ -698,6 +704,49 @@ def test_mixed_multi_agent_job_retains_setup_hosts(tmp_path: Path) -> None:
         run=fake_probe,
     )
     assert outcome.omit_setup_hosts is False
+
+
+@pytest.mark.parametrize(
+    ("env_key", "env_value"),
+    [
+        ("BASH_ENV", "/opt/init.sh"),
+        ("ENV", "/opt/shinit.sh"),
+        ("LD_LIBRARY_PATH", "/opt/lib"),
+        ("LD_AUDIT", "/opt/audit.so"),
+        ("BASH_FUNC_claude%%", "() { exit 1; }"),
+    ],
+)
+def test_task_env_shell_or_loader_override_retains_setup_hosts(
+    tmp_path: Path, env_key: str, env_value: str
+) -> None:
+    """Task [environment.env] shell or loader overrides skip probing and keep hosts."""
+    task_dir = _write_task(
+        tmp_path / "task",
+        docker_image="example.org/appsci:v1",
+        env_vars={env_key: env_value},
+    )
+    _, _, rendered = _render_job(
+        tmp_path,
+        tasks=[{"path": str(task_dir)}],
+        agents=[{"name": "claude-code", "model_name": "anthropic/claude-sonnet-5-5"}],
+    )
+    calls: list[list[str]] = []
+
+    def fake_probe(
+        cmd: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="2.1.12\n", stderr="")
+
+    outcome = probe_job_baked_clis(
+        rendered,
+        frozen_aliases={},
+        source_image_builds=False,
+        logs_dir=tmp_path / "job",
+        run=fake_probe,
+    )
+    assert outcome.omit_setup_hosts is False
+    assert calls == []
 
 
 def test_submit_sync_writes_empty_setup_hosts_for_baked_cli(tmp_path: Path) -> None:

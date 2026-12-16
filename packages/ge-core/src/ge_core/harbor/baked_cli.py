@@ -39,7 +39,19 @@ __all__ = [
 #: One-shot deadline for each offline `docker run` CLI version probe (no retry).
 PROBE_TIMEOUT_SECONDS = 30
 _NO_STDBUF_EXIT = 125
-_UNSAFE_ENV_KEYS = frozenset({"PATH", "HOME", "NVM_DIR", "LD_PRELOAD"})
+_UNSAFE_ENV_KEYS = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "NVM_DIR",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "LD_AUDIT",
+        "BASH_ENV",
+        "ENV",
+    }
+)
+_UNSAFE_ENV_PREFIXES = ("BASH_FUNC_",)
 _MUTATING_COMPOSE_KEYS = frozenset({"build", "entrypoint", "command", "env_file"})
 _COMPOSE_INHERITED_IMAGES = frozenset({"${PREBUILT_IMAGE_NAME}", "${MAIN_IMAGE_NAME}"})
 _FROM_RE = re.compile(
@@ -250,18 +262,23 @@ def _literal_single_from_image(
     return _resolve_alias(ref, frozen_aliases)
 
 
+def _is_unsafe_env_key(key: str) -> bool:
+    """True when *key* can alter Bash startup, binary lookup, or dynamic loading."""
+    return key in _UNSAFE_ENV_KEYS or key.startswith(_UNSAFE_ENV_PREFIXES)
+
+
 def _compose_env_sets_unsafe_key(raw_env: Any) -> bool:
-    """True if Compose `environment` alters PATH, HOME, NVM_DIR or LD_PRELOAD."""
+    """True if Compose `environment` alters shell startup, PATH, HOME, or loaders."""
     if raw_env is None:
         return False
     if isinstance(raw_env, Mapping):
-        return any(str(key) in _UNSAFE_ENV_KEYS for key in raw_env)
+        return any(_is_unsafe_env_key(str(key)) for key in raw_env)
     if isinstance(raw_env, list):
         for entry in raw_env:
             if not isinstance(entry, str):
                 return True
             key = entry.partition("=")[0].strip()
-            if key in _UNSAFE_ENV_KEYS:
+            if _is_unsafe_env_key(key):
                 return True
         return False
     return True
@@ -371,8 +388,11 @@ def _task_probe_targets(
         restricted_count += 1
         if task_cfg.environment.os != TaskOS.LINUX:
             return None, "non-Linux task environment"
-        if any(key in _UNSAFE_ENV_KEYS for key in (task_cfg.environment.env or {})):
-            return None, "task environment overrides PATH/HOME/NVM_DIR/LD_PRELOAD"
+        if any(_is_unsafe_env_key(key) for key in (task_cfg.environment.env or {})):
+            return (
+                None,
+                "task environment overrides shell startup, PATH, HOME, or loader",
+            )
         env_dir = task_dir / "environment"
         if should_use_prebuilt_docker_image(
             env_dir,
