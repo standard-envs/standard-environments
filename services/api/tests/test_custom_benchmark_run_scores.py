@@ -397,10 +397,10 @@ async def test_a_store_build_keeps_each_round_its_trials_and_what_it_covered(
         executes=[
             [first, second],
             [(pool, first["config_digest"], 4), (pool, second["config_digest"], 4)],
-            [(str(failing), None, 1)],
+            [(str(failing), None, 1, [ungraded])],
             [],
         ],
-        scalars=[[run], [ungraded], [failing, run], [slot_task], [trial_task]],
+        scalars=[[run], [failing, run], [slot_task], [trial_task]],
     )
 
     written = await rs.rounds_for_store(session, held, OWNER)
@@ -777,6 +777,27 @@ async def test_a_given_graded_list_is_kept_without_reading_the_eligible_trials(
 
 
 @pytest.mark.asyncio
+async def test_given_graded_and_ungraded_lists_skip_both_eligible_reads(
+    coverage: tuple[Coverage, dict[str, UUID]],
+) -> None:
+    """When both graded and ungraded lists are supplied, neither eligible read runs."""
+    session: Any
+    session, _ids = coverage
+    scope: Any = SimpleNamespace()
+    given_graded = [UUID(int=2), UUID(int=1)]
+    given_ungraded = [UUID(int=3)]
+
+    found = await rs._stored_coverage(
+        session, scope, OWNER, uuid4(), given_graded, given_ungraded
+    )
+
+    assert found[0] == sorted(given_graded, key=str)
+    assert found[3] == sorted([*given_graded, *given_ungraded], key=str)
+    assert not any("FROM eligible_all" in sql for sql in session.asked)
+    assert not any("FROM eligible_ungraded" in sql for sql in session.asked)
+
+
+@pytest.mark.asyncio
 async def test_shadow_writer_stores_omissions_aligned_revisions_and_notifies_scores(
     seams: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -797,7 +818,7 @@ async def test_shadow_writer_stores_omissions_aligned_revisions_and_notifies_sco
         executes=[
             [row],
             [(pool, row["config_digest"], 1)],
-            [],
+            [(pool, row["config_digest"], 1, [trial_b])],
             [],
             [
                 # Deliberately unsorted rows and an extra in-page trial to verify
@@ -819,7 +840,7 @@ async def test_shadow_writer_stores_omissions_aligned_revisions_and_notifies_sco
                 },
             ],
         ],
-        scalars=[[visible_group], [trial_b], [visible_group], [], []],
+        scalars=[[visible_group], [visible_group], [], []],
     )
 
     written = await rs.rounds_for_store(read_session, held, OWNER)
@@ -885,3 +906,68 @@ async def test_shadow_writer_stores_omissions_aligned_revisions_and_notifies_sco
         "pg_notify('ge_live_changes', 'scores')" in sql
         for sql in write_session.executed
     )
+
+
+@pytest.mark.asyncio
+async def test_rounds_for_store_excludes_late_ungraded_trial_from_page_trial_ids(
+    seams: SimpleNamespace,
+) -> None:
+    """An ungraded outcome committing after `_target_totals` must not enter
+    `page_trial_ids` and must remain in `coverage_omissions`."""
+    held = benchmark()
+    visible_group = uuid4()
+    trial_a, trial_late = uuid4(), uuid4()
+    row = stored(round_row(visible_group, config("gpt-5"), covered_tasks=1)) | {
+        "trial_ids": [trial_a]
+    }
+    pool = str(visible_group)
+
+    class _RecordingRoundSession(RoundSession):
+        """Track SQL statements and simulate a late ungraded read if re-queried."""
+
+        def __init__(self) -> None:
+            """Seed aggregates before `trial_late` and capture seeing `trial_late`."""
+            super().__init__(
+                scalar=[1],
+                executes=[
+                    [row],
+                    [(pool, row["config_digest"], 1)],
+                    [],
+                    [],
+                    [
+                        {
+                            "group_id": visible_group,
+                            "revision": 2,
+                            "omission_trial_ids": [trial_late],
+                        }
+                    ],
+                ],
+                scalars=[[visible_group], [visible_group], [], []],
+            )
+            self.capture_sql: str | None = None
+
+        async def scalars(self, statement: Any) -> list[Any]:
+            """Return `trial_late` if `_stored_coverage` re-reads ungraded trials."""
+            sql = str(statement)
+            if "trial_outcomes.ungraded" in sql:
+                return [trial_late]
+            return await super().scalars(statement)
+
+        async def execute(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+            """Record the capture statement's bound `page_trial_ids`."""
+            sql = str(statement)
+            if "run_group_revisions" in sql:
+                self.capture_sql = str(
+                    statement.compile(compile_kwargs={"literal_binds": True})
+                )
+            return await super().execute(statement, *args, **kwargs)
+
+    session = _RecordingRoundSession()
+    written = await rs.rounds_for_store(session, held, OWNER)
+
+    assert written.page_trial_ids == [trial_a]
+    assert trial_late not in written.page_trial_ids
+    assert written.coverage_group_revisions == [2]
+    assert written.coverage_omissions == {str(visible_group): [str(trial_late)]}
+    assert session.capture_sql is not None
+    assert str(trial_late) not in session.capture_sql

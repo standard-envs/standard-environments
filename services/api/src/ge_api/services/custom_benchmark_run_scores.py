@@ -118,7 +118,7 @@ async def custom_benchmark_rounds(
 ) -> CustomBenchmarkRounds:
     """Rank the benchmark's rounds, complete ones first; unknown cost, tokens or
     runtime reduce coverage, never eligibility."""
-    rounds, _sources = await _ranked_rounds(
+    rounds, _sources, _ungraded = await _ranked_rounds(
         session,
         benchmark,
         principal,
@@ -138,7 +138,7 @@ async def _ranked_rounds(
     offset: int,
     group_id: UUID | None = None,
     for_store: bool = False,
-) -> tuple[CustomBenchmarkRounds, list[StoredRoundSource]]:
+) -> tuple[CustomBenchmarkRounds, list[StoredRoundSource], list[UUID]]:
     """Rank one page of rounds, or every round when the store asks.
     A store build skips the live task-state read; `limit` None omits the page clause."""
     scope = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
@@ -232,7 +232,9 @@ async def _ranked_rounds(
     )
     ordered = page if limit is None else page.limit(limit).offset(offset)
     page_rows = (await session.execute(ordered)).mappings().all()
-    graded, errors, unattributed = await _target_totals(session, scope, eligible)
+    graded, errors, unattributed, ungraded_ids = await _target_totals(
+        session, scope, eligible, for_store=for_store
+    )
     # A group with no round at all appears on no page, so the first page lists it.
     ranked = set(await session.scalars(sa.select(selected.c.group_id).distinct()))
     shown = {row["group_id"] for row in page_rows}
@@ -243,7 +245,11 @@ async def _ranked_rounds(
         and (group in shown or (offset == 0 and group not in ranked))
     ]
     if not page_rows:
-        return CustomBenchmarkRounds([], total, failures, updating, stale), []
+        return (
+            CustomBenchmarkRounds([], total, failures, updating, stale),
+            [],
+            ungraded_ids,
+        )
 
     judges = await _round_judges(
         session, eligible, [r["round_pool"] for r in page_rows]
@@ -313,15 +319,19 @@ async def _ranked_rounds(
                     ),
                 )
             )
-    return CustomBenchmarkRounds(rows, total, failures, updating, stale), sources
+    return (
+        CustomBenchmarkRounds(rows, total, failures, updating, stale),
+        sources,
+        ungraded_ids,
+    )
 
 
 async def rounds_for_store(
     session: AsyncSession, benchmark: CustomBenchmark, principal: Principal
 ) -> StoredRoundsWrite:
     """Every round and the coverage one rebuild stores, in the owner's principal.
-    Graded trial ids come from the same statement as the stored scores."""
-    rounds, sources = await _ranked_rounds(
+    Graded and ungraded trial ids come from the same aggregate reads as the page."""
+    rounds, sources, ungraded_ids = await _ranked_rounds(
         session, benchmark, principal, limit=None, offset=0, for_store=True
     )
     scope = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
@@ -329,12 +339,17 @@ async def rounds_for_store(
         trial_id for source in sources for trial_id in source.trial_ids
     )
     trial_ids, run_group_ids, task_ids, page_trial_ids = await _stored_coverage(
-        session, scope, principal, benchmark.benchmark_id, graded_ids
+        session,
+        scope,
+        principal,
+        benchmark.benchmark_id,
+        graded_ids,
+        _sorted_ids(ungraded_ids),
     )
-    # Review note (local review #1): a trial committing between _stored_coverage and
-    # capture_rounds_coverage is absent from page_trial_ids, so capture lists it in
-    # coverage_omissions[group]; in STA-868B every visible omission forces a recheck
-    # even at equal revision (RES-868A §4 step 1: early-false requires zero omissions).
+    # Review note (local review #1): a trial committing after the aggregate reads is
+    # absent from page_trial_ids, so capture lists it in coverage_omissions[group]; in
+    # STA-868B every visible omission forces a recheck even at equal revision
+    # (RES-868A §4 step 1: early-false requires zero omissions).
     freshness = await capture_rounds_coverage(
         session, benchmark.benchmark_id, page_trial_ids
     )
@@ -358,20 +373,24 @@ async def _stored_coverage(
     principal: Principal,
     benchmark_id: UUID,
     graded_ids: list[UUID] | None = None,
+    ungraded_ids: list[UUID] | None = None,
 ) -> tuple[list[UUID], list[UUID], list[UUID], list[UUID]]:
     """Graded trial ids, run groups, task ids and every eligible trial id.
-    A given graded list is kept; ungraded is separate, its CTE name collides."""
+    Given graded and ungraded lists are kept so no second read shifts coverage."""
     if graded_ids is None:
         graded = list(
             await session.scalars(sa.select(eligible_round_trials(scope).c.trial_id))
         )
     else:
         graded = graded_ids
-    ungraded = list(
-        await session.scalars(
-            sa.select(eligible_round_trials(scope, ungraded=True).c.trial_id)
+    if ungraded_ids is None:
+        ungraded = list(
+            await session.scalars(
+                sa.select(eligible_round_trials(scope, ungraded=True).c.trial_id)
+            )
         )
-    )
+    else:
+        ungraded = ungraded_ids
     page_trial_ids = _sorted_ids([*graded, *ungraded])
     trial_ids = _sorted_ids(graded)
     run_group_ids = _sorted_ids(
@@ -721,10 +740,19 @@ async def _round_judges(
 
 
 async def _target_totals(
-    session: AsyncSession, scope: RoundScope, eligible: sa.CTE
-) -> tuple[dict[tuple[str, str], int], dict[tuple[str, str], int], dict[UUID, int]]:
-    """Per (group, digest): graded trials and errored trials; per group: errored
-    trials that never resolved a configuration, which no target can own."""
+    session: AsyncSession,
+    scope: RoundScope,
+    eligible: sa.CTE,
+    *,
+    for_store: bool = False,
+) -> tuple[
+    dict[tuple[str, str], int],
+    dict[tuple[str, str], int],
+    dict[UUID, int],
+    list[UUID],
+]:
+    """Per (group, digest): graded and errored trials; per group: unattributed errors.
+    When `for_store` is set, also aggregates the ungraded trial ids from that read."""
     graded: dict[tuple[str, str], int] = {}
     result = await session.execute(
         sa.select(
@@ -736,14 +764,30 @@ async def _target_totals(
     failed = eligible_round_trials(scope, ungraded=True)
     errors: dict[tuple[str, str], int] = {}
     unattributed: dict[UUID, int] = {}
+    ungraded_ids: list[UUID] = []
+    columns: list[Any] = [
+        failed.c.round_pool,
+        failed.c.config_digest,
+        sa.func.count(),
+    ]
+    if for_store:
+        columns.append(
+            sa.cast(sa.func.array_agg(failed.c.trial_id), ARRAY(sa.Uuid)).label(
+                "trial_ids"
+            )
+        )
     result = await session.execute(
-        sa.select(
-            failed.c.round_pool, failed.c.config_digest, sa.func.count()
-        ).group_by(failed.c.round_pool, failed.c.config_digest)
+        sa.select(*columns).group_by(failed.c.round_pool, failed.c.config_digest)
     )
-    for pool, digest, count in result.all():
+    for row in result.all():
+        pool, digest, count = row[0], row[1], row[2]
+        if for_store:
+            ungraded_ids.extend(
+                item if isinstance(item, UUID) else UUID(str(item))
+                for item in (row[3] or ())
+            )
         if digest is None:
             unattributed[UUID(pool)] = int(count)
         else:
             errors[(pool, digest)] = int(count)
-    return graded, errors, unattributed
+    return graded, errors, unattributed, ungraded_ids
