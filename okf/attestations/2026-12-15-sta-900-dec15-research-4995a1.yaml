@@ -71,16 +71,16 @@
   by: "claude/sta-900-dec15-research"
   at: "2026-12-16T04:10:34.830179Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read against the code at 7cc1a319d plus this note edit: the preparation lock paragraph (lines 160-169), the deletion and archive key paragraphs, the waiting-writer and recheck paragraphs, the replay list and the code-only list (245-334), and Events (559-566). Checked against review_benchmark_key and lock_benchmark_reviews (human_review_access.py:289-304), _lock_scope and _recheck_benchmark_state (307-338), archive_custom_benchmark (custom_benchmarks.py:617-648, key at 624, flag at 634), delete_benchmark (benchmark_deletion.py:266-409, keys at 294 and 338, flags at 305 and 370), delete_owned_runs' admission commit (owned_run_deletion.py:375-411), the only three flag setters (rg over services, excluding tests and migrations), and the replay records C1-C2 at d45e563d7 and M1-M12, P1-P4, R1-R3, U1, F1 at 7cc1a319d (board ran). The 403 for HumanReviewReadOnly is read from routers/human_reviews.py:52-57, not observed over HTTP. The rest of the note was not read."
-  details: "Archive and deletion start take the benchmark review key exclusively before the benchmark row and hold it until archived_at or deletion_started_at commits; the final deletion transaction takes it again. A writer whose recheck passed commits before either flag; one that waited reads the committed flag and gets the existing read-only refusal. Replays at 7cc1a319d covered open, save and prepare against both transitions in both orders, private-scope opens, rollbacks, another benchmark and a final-first open; the controls at d45e563d7 showed an open committing after either flag (STA-900)."
+  details: "Archive and deletion start take the benchmark review key exclusively before the benchmark row and hold it until archived_at or deletion_started_at commits; the final deletion transaction takes it again. A writer whose recheck passed commits before either flag; one that waited reads the committed flag and gets the existing read-only refusal. Replays at 7cc1a319d covered open, save and prepare against both transitions in both orders, private-scope opens, rollbacks, another benchmark and a final-first open; the controls at d45e563d7 showed an open committing after either flag (STA-900).\nRetraction: Retraction of the 04:10:34 reread; nothing re-read for it.\nRetracted: the attested note said a request load_owned or _deletable later refuses still takes the review key first; Ruling 2 (cubic r4940831541) moved an unlocked access check before the key, so that text is gone."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/sta-900-dec15-research"
   at: "2026-12-16T04:10:50.752896Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the Deleting a benchmark section (lines 1071-1113: the fence paragraph, the Locks and Order bullets in full, the new archive paragraph and the tests paragraph) against benchmark_deletion.delete_benchmark (266-409: identities 287-291, review key 294, _deletable 295, deletion_started_at 305, delete_owned_runs admission commit owned_run_deletion.py:411, final key 338), custom_benchmarks.archive_custom_benchmark (617-648: key 624 before load_owned, flag 634) and the order tests in test_benchmark_deletion_decisions.py and test_custom_benchmarks.py. The rest of the note was not read."
-  details: "Benchmark deletion's confirm takes the benchmark review key after its task identities and before the row, holds it until purge admission commits deletion_started_at, and takes it again in the final transaction; archive takes the same key before its row until archived_at commits (STA-900)."
+  details: "Benchmark deletion's confirm takes the benchmark review key after its task identities and before the row, holds it until purge admission commits deletion_started_at, and takes it again in the final transaction; archive takes the same key before its row until archived_at commits (STA-900).\nRetraction: Retraction of the 04:10:50 reread; nothing re-read for it.\nRetracted: the attested Locks bullet and archive paragraph put the review key straight after the identities and before the row; Ruling 2 added an unlocked access check before the key in archive and both deletion transactions."
 - note: "okf/architectures/run-submission.md"
   by: "claude/sta-900-dec15-research"
   at: "2026-12-16T04:11:04.584187Z"
@@ -123,3 +123,17 @@
   status: unknown
   method: "Dependency-only: Named by ge-okf impact because custom_benchmarks.py and benchmark_deletion.py changed. Searched all three for lock_benchmark_reviews, review key, human_review, archive_custom_benchmark, delete_benchmark, deletion_started_at, and benchmark-builder and the README for archive/lock/review wording: only analyze-board hits (lines 386, 454, 458, 1162: board queueing on delete and the flags, and the final deletion's owner lock), none stating a review key or archive lock order. The rest of the three notes was not read."
   details: "STA-900 adds the benchmark review key before archive's and deletion start's row; none of these notes states that order."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-900-dec15-research"
+  at: "2026-12-16T04:55:59.581286Z"
+  kind: reread
+  status: pass
+  method: "Read against the code at 472023973 plus this note edit, output shown: the preparation lock paragraph (lines 160-169), the deletion and archive key paragraphs, the waiting-writer, recheck and flag paragraphs (245-294). Checked against archive_custom_benchmark (custom_benchmarks.py:617-651: unlocked load_owned edit=True at 625, key at 626, flag at 636), _deletable (benchmark_deletion.py:126-155, lock keyword, populate_existing on both reads, pins only when locked), delete_benchmark (270-416: unlocked check 298, key 299, flag 310, final unlocked check 347, key 348, archive 377), review_benchmark_key and lock_benchmark_reviews (human_review_access.py:289-304). The replay and code-only lists (296-345) and Events were not re-read this time; their text is unchanged since the 04:10:34 read. The rest of the note was not read."
+  details: "Archive and both deletion transactions check access from an unlocked read before the benchmark review key, so a caller they refuse takes no key; the locked read after the key checks again. Both flags are still set only under the key (STA-900, Ruling 2)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-900-dec15-research"
+  at: "2026-12-16T04:56:01.895081Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Locks clause of line 1090 (from the identity-then-benchmark sentence to the final re-lock), the Order bullet's start (1092), the archive paragraph (1104-1107) and the tests paragraph (1109-1112), output shown, against delete_benchmark (benchmark_deletion.py:270-416: identities 291-295, unlocked _deletable 298, key 299, deletion_started_at 310, final unlocked check 347 and key 348), _deletable's lock keyword (126-155) and archive_custom_benchmark (custom_benchmarks.py:617-651: unlocked Edit load 625, key 626), and the order tests in test_benchmark_deletion_decisions.py and test_custom_benchmarks.py at 686f508c1. The rest of the note was not read."
+  details: "The confirm checks the delete rule from an unlocked read before the review key and again after it; archive checks Edit access unlocked before the key; a caller either check refuses takes no review key (STA-900, Ruling 2)."

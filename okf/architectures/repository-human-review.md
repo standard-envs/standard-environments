@@ -251,13 +251,16 @@ its cascade reaches or sets a read-only flag (STA-900).
   draft's org and name, so a draft removal takes one family key, or none when the draft
   has no published version.
 - A benchmark's archive (`custom_benchmarks.archive_custom_benchmark`) takes the
-  benchmark's one review key (`lock_benchmark_reviews`) before it locks the benchmark
-  row, and holds it until `archived_at` commits.
-- A benchmark deletion's start takes that key after its preview's task identities and
-  before it locks the benchmark row (`benchmark_deletion.delete_benchmark`), and holds it
-  until purge admission commits `deletion_started_at`
+  benchmark's one review key (`lock_benchmark_reviews`) after an unlocked Edit check
+  (`load_owned` without a row lock) and before it locks the benchmark row, and holds it
+  until `archived_at` commits.
+- A benchmark deletion's start takes that key after its preview's task identities and an
+  unlocked delete check (`_deletable(..., lock=False)`, the same D1/D8 rule from a fresh
+  read), and before it locks the benchmark row (`benchmark_deletion.delete_benchmark`).
+  It holds the key until purge admission commits `deletion_started_at`
   (`owned_run_deletion.delete_owned_runs`). That commit releases the key, so the final
-  deletion transaction takes it again before it re-locks the benchmark.
+  deletion transaction takes it again, after the same unlocked check, before it re-locks
+  the benchmark.
 - One key covers the benchmark however many tasks it has. The review rows its deletion
   reaches belong to the benchmark's groups and rounds, and only writers in the
   benchmark's own scopes touch those.
@@ -284,10 +287,11 @@ if every one passes. The outcomes below are examples, not a complete list of wha
 waiting writer can get.
 
 Both flags are set only under that key, so a writer whose recheck passed commits before
-either flag commits, and a writer that waited reads the committed flag. A request that
-`load_owned` or `_deletable` later refuses still takes the key first, and holds off the
-benchmark's writers until it rolls back. A writer and an archive or deletion on
-different versions keep the behavior each version had.
+either flag commits, and a writer that waited reads the committed flag. A caller the
+unlocked check refuses (no Edit access for an archive, D1/D8 for a deletion, or a gone
+benchmark) takes no key, so it holds off no writer; the locked read after the key checks
+again. A writer and an archive or deletion on different versions keep the behavior each
+version had.
 
 Seen in the STA-900 replays (synthetic data on a local database):
 
