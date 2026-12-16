@@ -1644,6 +1644,14 @@ is read only after the saved opening view answers; until then Metrics shows "Loa
 statistics…" and draws no board. Under Model groups the hidden Standard group's loading,
 empty ("No graded attempts in this group yet.") and error lines are not shown.
 
+On a dataset, Metrics also shows Standard when it falls back from Model groups.
+If the selected group is listed but its page read fails with no usable data,
+Metrics says it could not load the comparison. When the reader can retry,
+Refresh requests that page in place of the analysis candidates. Another click
+while the retry runs leaves it in progress. A refused group list takes priority.
+After a page refusal (401, 403 or 404), a returning replica alone cannot restore
+the cards. The page needs a successful REST read. A replica can cover a 503.
+
 Both reads assemble the document from its parts. `GET .../analyze/status` (custom
 benchmark or dataset, same parameters and the same read rule) returns the board's and
 the pairing's ids (`board_id`, `judge_board_id`), `computed_at`, the two flags, the
