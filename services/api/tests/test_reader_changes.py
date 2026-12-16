@@ -380,12 +380,26 @@ def test_the_migration_captures_each_source_and_drops_on_downgrade(
     assert "trial_metric_values" not in sources
     for table, events, columns, _ in migration.SOURCES:
         read = set(Base.metadata.tables[table].c.keys())
-        compared = [name.strip() for name in columns.split(",") if name.strip()]
-        assert set(compared) <= read, table
+        listed = columns.removeprefix("OF ").split(",")
+        compared = read if columns == "*" else {name.strip() for name in listed}
+        assert compared <= read, table
         assert set(events) <= {"I", "U", "D"}
         # A queue row or an outcome that changed in any read column asks.
         if table in ("score_refresh_queue", "trial_outcomes"):
-            assert set(compared) == read - {"projected_at"}, table
+            assert compared == read - {"projected_at"}, table
+    # The bridge's whole-row compare means these columns; a new one must be decided.
+    assert set(Base.metadata.tables["score_refresh_queue"].c.keys()) == {
+        "queue_id",
+        "task_org",
+        "task_name",
+        "job_id",
+        "xact_id",
+        "queued_by_insert",
+        "drain_only",
+        "queued_at",
+        "failed_at",
+        "last_error",
+    }
     created = [s.split()[2] for s in statements if s.startswith("CREATE TRIGGER")]
     assert len(created) == len(set(created))
     assert all(f"reader_change_{table}_truncate" in created for table in sources)
@@ -397,7 +411,11 @@ def test_the_migration_captures_each_source_and_drops_on_downgrade(
     migration.downgrade()
 
     dropped = [call.args[0] for call in execute.call_args_list]
-    made = [s.split()[2:7:4] for s in statements if s.startswith("CREATE TRIGGER")]
+    made = [
+        (s.split()[2], s.split("\n")[0].rsplit(" ON ", 1)[1])
+        for s in statements
+        if s.startswith("CREATE TRIGGER")
+    ]
     for name, table in made:
         assert f"DROP TRIGGER IF EXISTS {name} ON {table}" in dropped
     for table in sources:
@@ -416,6 +434,17 @@ def test_capture_is_static_and_an_update_that_changes_nothing_calls_nothing() ->
     """Each source runs its own function with no dynamic SQL; an update fires per row
     only when a compared column moved, and an insert or delete with no rows returns."""
     statements = reader_changes.capture_sql()
+    compared = {
+        table: columns for table, _, columns, _ in reader_changes.CAPTURE_SOURCES
+    }
+    # Whole row where every column is compared; UPDATE OF only where no BEFORE trigger
+    # assigns a compared column (ADR-0056 decision 9).
+    assert {table for table, c in compared.items() if c == "*"} == {
+        "score_refresh_queue"
+    }
+    assert {table for table, c in compared.items() if c[:3] == "OF "} == {
+        "trial_outcomes"
+    }
     for table, events, columns, _ in reader_changes.CAPTURE_SOURCES:
         function = f"capture_reader_change_{table}()"
         (body,) = [s for s in statements if s.startswith(f"CREATE FUNCTION {function}")]
@@ -433,13 +462,20 @@ def test_capture_is_static_and_an_update_that_changes_nothing_calls_nothing() ->
         }, table
         for name, trigger in made.items():
             assert trigger.endswith(f"EXECUTE FUNCTION {function}"), name
-            assert "UPDATE OF" not in trigger, name
-        listed = [name.strip() for name in columns.split(",")]
+        listed = [name.strip() for name in columns.removeprefix("OF ").split(",")]
+        old = ", ".join(f"OLD.{name}" for name in listed)
+        new = ", ".join(f"NEW.{name}" for name in listed)
+        named = (
+            f"UPDATE OF {', '.join(listed)}" if columns.startswith("OF ") else "UPDATE"
+        )
+        moved = (
+            "OLD IS DISTINCT FROM NEW"
+            if columns == "*"
+            else f"({old}) IS DISTINCT FROM ({new})"
+        )
         if "U" in events:
             update = made[f"reader_change_{table}_update"]
-            old = ", ".join(f"OLD.{name}" for name in listed)
-            new = ", ".join(f"NEW.{name}" for name in listed)
-            assert f"FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))" in update
+            assert f"AFTER {named} ON {table} FOR EACH ROW WHEN ({moved})" in update
             assert "REFERENCING" not in update
         for event, side in (("insert", "NEW"), ("delete", "OLD")):
             if event[0].upper() in events:

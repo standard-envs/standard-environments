@@ -55,14 +55,14 @@ _OWN_FAMILY_KEYS = (
     "SELECT NULL::uuid, NULL::uuid, c.task_org, c.task_name, NULL::text FROM changed c"
 )
 #: Per source: its events (I, U, D; every source also gets T), the columns an update
-#: must change, and its rows' keys as (benchmark_id, group_id, org, name, digest).
+#: must change (`*` the whole row, `OF` also listed in `UPDATE OF`), and its rows'
+#: keys as (benchmark_id, group_id, org, name, digest).
 CAPTURE_SOURCES: tuple[tuple[str, str, str, str], ...] = (
     # Every score queue write, its dequeue and its failure: the family it names.
     (
         "score_refresh_queue",
         "IUD",
-        "queue_id, task_org, task_name, job_id, xact_id, queued_by_insert, drain_only,"
-        " queued_at, failed_at, last_error",
+        "*",
         _OWN_FAMILY_KEYS,
     ),
     (
@@ -129,11 +129,12 @@ CAPTURE_SOURCES: tuple[tuple[str, str, str, str], ...] = (
         " SELECT NULL::uuid, NULL::uuid, t.org, t.name, NULL::text FROM changed c"
         " JOIN tasks t ON t.task_id = c.fork_task_id",
     ),
-    # The projector's own rewrites dequeue a score row; these catch the backfills.
+    # The projector's rewrites dequeue a score row; this catches backfills. UPDATE OF
+    # is safe: no BEFORE trigger sets a compared column here (ADR-0056 decision 9).
     (
         "trial_outcomes",
         "U",
-        "trial_id, job_id, task_id, task_org, task_name, task_version, task_digest,"
+        "OF trial_id, job_id, task_id, task_org, task_name, task_version, task_digest,"
         " root_trial_id, authoritative, eligible, outcome_class, no_answer,"
         " score_reward, display_reward, evaluation_config_digest, contributor_user_id,"
         " order_started_at, root_agent_job_id, root_finished_at, finished_at, cost_usd,"
@@ -232,21 +233,27 @@ $$"""
 
 
 def _capture_triggers(table: str, events: str, columns: str) -> list[str]:
-    """The source's triggers: an update per row whose *columns* moved, an insert or a
-    delete per statement over its rows, and a truncate."""
+    """The source's triggers: an update per row whose *columns* (or whole row) moved,
+    an insert or a delete per statement over its rows, and a truncate."""
     run = f"EXECUTE FUNCTION capture_reader_change_{table}()"
-    listed = [name.strip() for name in columns.split(",")]
+    listed = [name.strip() for name in columns.removeprefix("OF ").split(",")]
     old = ", ".join(f"OLD.{name}" for name in listed)
     new = ", ".join(f"NEW.{name}" for name in listed)
+    moved = (
+        "OLD IS DISTINCT FROM NEW"
+        if columns == "*"
+        else f"({old}) IS DISTINCT FROM ({new})"
+    )
+    update = f"UPDATE OF {', '.join(listed)}" if columns.startswith("OF ") else "UPDATE"
     made = []
     for event, verb, rows in (
         ("I", "INSERT", "REFERENCING NEW TABLE AS reader_rows FOR EACH STATEMENT"),
-        ("U", "UPDATE", f"FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))"),
+        ("U", update, f"FOR EACH ROW WHEN ({moved})"),
         ("D", "DELETE", "REFERENCING OLD TABLE AS reader_rows FOR EACH STATEMENT"),
     ):
         if event in events:
             made.append(
-                f"CREATE TRIGGER reader_change_{table}_{verb.lower()}"
+                f"CREATE TRIGGER reader_change_{table}_{verb.split()[0].lower()}"
                 f" AFTER {verb} ON {table}\n    {rows}\n    {run}"
             )
     made.append(
