@@ -78,25 +78,14 @@ LANGUAGE sql AS $$
 $$"""
 
 
-# Review finding shown invalid (2026-12-01): no retry here and no ordered row locks in
-# task writers. A write that takes two members out of id order can meet a campaign's
-# share lock in a cycle; PostgreSQL ends one of the two with an error and its rollback
-# leaves no key stale. Ordering task writers is a rule each new one would have to keep.
-#: At commit: holds the member tasks of a queued campaign, or of a queued dataset's
-#: campaigns, locks what the queued ids reach, then finds and rewrites each campaign.
-_SETTLE = """CREATE FUNCTION settle_campaign_keys() RETURNS trigger
-LANGUAGE plpgsql AS $$
-DECLARE
-    named uuid[];
-    moved uuid[];
-    targets uuid[];
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM campaign_key_pending p
-            WHERE p.txid = NEW.txid AND p.source = NEW.source AND p.id = NEW.id) THEN
-        RETURN NULL;
-    END IF;
-    WITH taken AS (
-        DELETE FROM campaign_key_pending WHERE txid = NEW.txid RETURNING id, source)
+#: Name of the txid-scoped campaign-key settlement helper called in wave 1.
+SETTLE_FOR_TX_FN = "settle_campaign_keys_for_tx"
+
+
+def _settle_body(txid_expr: str) -> str:
+    """Drain `campaign_key_pending` for *txid_expr* in sorted lock order."""
+    return f"""    WITH taken AS (
+        DELETE FROM campaign_key_pending WHERE txid = {txid_expr} RETURNING id, source)
     SELECT array_agg(id) FILTER (WHERE NOT source), array_agg(id) FILTER (WHERE source)
         INTO named, moved FROM taken;
     PERFORM 1 FROM tasks t WHERE t.task_id IN (
@@ -128,7 +117,52 @@ BEGIN
         WHERE w.campaign_id = k.campaign_id AND w.key = k.key);
     INSERT INTO campaign_keys (campaign_id, key)
         SELECT w.campaign_id, w.key FROM campaign_key_rows(targets) w
-        ON CONFLICT DO NOTHING;
+        ON CONFLICT DO NOTHING;"""
+
+
+# Review finding shown invalid (2026-12-01): no retry here and no ordered row locks in
+# task writers. A write that takes two members out of id order can meet a campaign's
+# share lock in a cycle; PostgreSQL ends one of the two with an error and its rollback
+# leaves no key stale. Ordering task writers is a rule each new one would have to keep.
+#: Drains all pending campaign-key ids for `p_txid` before any stored-page flag lock.
+_SETTLE_FOR_TX = f"""CREATE OR REPLACE FUNCTION {SETTLE_FOR_TX_FN}(p_txid bigint)
+RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+    named uuid[];
+    moved uuid[];
+    targets uuid[];
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM campaign_key_pending p
+            WHERE p.txid = p_txid) THEN
+        RETURN;
+    END IF;
+{_settle_body("p_txid")}
+END;
+$$"""
+
+#: Trigger wrapper delegating to `settle_campaign_keys_for_tx(NEW.txid)` at commit.
+_SETTLE = f"""CREATE OR REPLACE FUNCTION settle_campaign_keys() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM {SETTLE_FOR_TX_FN}(NEW.txid);
+    RETURN NULL;
+END;
+$$"""
+
+#: Pre-STA-1026 self-contained trigger function restored by downgrade.
+_SETTLE_LEGACY = f"""CREATE OR REPLACE FUNCTION settle_campaign_keys() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    named uuid[];
+    moved uuid[];
+    targets uuid[];
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM campaign_key_pending p
+            WHERE p.txid = NEW.txid AND p.source = NEW.source AND p.id = NEW.id) THEN
+        RETURN NULL;
+    END IF;
+{_settle_body("NEW.txid")}
     RETURN NULL;
 END;
 $$"""
@@ -140,6 +174,17 @@ _SETTLE_TRIGGER = """CREATE CONSTRAINT TRIGGER campaign_keys_settle
     FOR EACH ROW EXECUTE FUNCTION settle_campaign_keys()"""
 
 
+def settle_functions_sql() -> tuple[str, str]:
+    """The wave-1 txid helper and delegating trigger function for campaign keys."""
+    return (_SETTLE_FOR_TX, _SETTLE)
+
+
+def settle_downgrade_sql() -> tuple[str, str]:
+    """Downgrade DDL restoring self-contained `settle_campaign_keys` before dropping
+    the txid helper."""
+    return (_SETTLE_LEGACY, f"DROP FUNCTION {SETTLE_FOR_TX_FN}(bigint)")
+
+
 def campaign_key_sql() -> tuple[str, ...]:
     """Every statement that installs the stored keys: the functions, the commit-time
     trigger, then each source table's refresh function and triggers."""
@@ -147,7 +192,7 @@ def campaign_key_sql() -> tuple[str, ...]:
         _rows_sql(),
         _queue_sql(CAMPAIGN),
         _queue_sql(SOURCE),
-        _SETTLE,
+        *settle_functions_sql(),
         _SETTLE_TRIGGER,
         *(
             statement
