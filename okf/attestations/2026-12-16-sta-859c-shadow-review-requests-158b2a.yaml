@@ -34,3 +34,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched all six notes for STA-859, review requests, recipients, capture, prepare_reviews, prepare_human_reviews, human-review-repair, shadow expansion, review_prepared_at and human_reviews.py. Read the matching reconcile sections in temporal-orchestration and worker-loop only. The cadence and claims stay unchanged. Both say newest where the existing selector checks any pending round. No full reread."
+- note: "okf/adrs/adr-0055-pending-human-review-selection.md"
+  by: "agent4/sta-859c-shadow-review-requests"
+  at: "2026-12-16T18:44:14.721803Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0055 in full. Checked the receipt, recheck and marking paths in human_review_preparation.py and human_reviews.py, the capture registry, migration, models and publication tests, and the seed, transfer and comparison against human_review_requests.py and the worker. Matched Slice C figures to PostgreSQL 18.7 replay 184009227250Z on 0c39da6b6 at schema 868a9c4e2d1f. Slice A and B measurements are historical and were not repeated."

@@ -329,19 +329,23 @@ Alembic upgrade to `859b4c2e1f0a`, `downgrade` to `cbb7dcfb00ba`, and re-upgrade
 
 ### Slice C (STA-859C)
 
-On isolated PostgreSQL 18.7 at schema `859b4c2e1f0a`, the paired replay compared
-`aeb379184` with `dfa3a85e6` on identical fixtures under READ COMMITTED. Both join
-orders found the same owner. Removing a different task's last pin reached the shared
-owner and the remaining private peers. An older pending round survived a newer clear
+The 2026-12-16 replay at 18:40:09 UTC (`184009227250Z`) compared the full selector
+from `aeb379184` with `0c39da6b6` on identical fixtures in isolated PostgreSQL 18.7
+at schema `868a9c4e2d1f` under READ COMMITTED. Earlier runs used `dfa3a85e6` at
+`859b4c2e1f0a` and `04ab7968c` at `868a9c4e2d1f`.
+
+Both join orders found the same owner. Removing a different task's last pin reached
+the shared owner and the remaining private peers. An older pending round survived a newer clear
 until the older sample's slot disappeared. A lower ID committed late with a finish
 equal to the mark. Only the shadow reported that work. Retagging away and back changed
 the generation twice. The retained predecessor's retry reached its original job.
 
 With 620 groups and 36 reviewed owners, one on another deployment, idle used one
-statement and zero commits. Both plans used the reviewed index. Warm idle execution
-rose from 2.234–2.292 to 2.346–2.374 ms (528 to 530 hits). Warm active execution rose
-from 2.217–2.306 to 2.870–2.910 ms (506 to 916 hits). These are execution times for
-the locking SELECTs, excluding transfer. History reads remain until Slice E.
+statement and zero commits. Both plans used the reviewed index. The first idle query took
+2.482 ms before and 2.462 ms after. Warm idle times went from 2.196–2.440 to
+2.332–2.493 ms (528 to 530 buffer hits, zero WAL bytes). Warm active times rose from
+2.243–2.328 to 3.033–3.244 ms (506 to 916 hits, 1,350 WAL bytes each). These times
+cover the locking SELECTs and exclude transfer. History reads remain until Slice E.
 
 With owner 1 still raw, the delivered batch began at 2 while both selectors claimed
 1–25. Resolving the remaining raw effects alongside delivered work in the replay
