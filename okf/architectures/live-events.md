@@ -597,7 +597,11 @@ unavailable tasks or runs or no active owner, deletes it, and its mark with it).
 Migration `20261127_live_rounds_header_built` adds `stored_dataset_rounds` to that lookup
 and the delete trigger, so a dataset's rounds lap sends `leaderboard:<dataset id>` even
 when no saved group compares it (the header's mark clears in the commit that writes its
-rows; an update of the header is not a delete, so a lap sends once). A save's
+rows; an update of the header is not a delete, so a lap sends once). Migration
+`20261216_stored_dataset_round_withdrawal` (STA-1018, ADR-0053) adds
+`live_leaderboard_published_change` on `stored_dataset_rounds` (`AFTER UPDATE OF published`,
+`WHEN (OLD.published IS DISTINCT FROM NEW.published)`), sending `leaderboard:<dataset id>`
+immediately when a write transaction withdraws a header or a rebuild republishes it. A save's
 marked placeholder sends nothing. A leaderboard answered Building waits on it and reads its page once more
 (`okf/architectures/analyze-board.md`). Its kind is `open_id`, which `readable_subjects`
 admits for any viewer when the key parses as a row id; the subject carries no content, so it

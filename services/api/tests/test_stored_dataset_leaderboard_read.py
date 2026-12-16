@@ -95,6 +95,7 @@ def _header(
     *,
     stored_at: datetime | None = BUILT_AT,
     task_count: int | None = 4,
+    published: bool = True,
 ) -> StoredDatasetRounds:
     """Build one stored header row for *dataset_id*."""
     return StoredDatasetRounds(
@@ -105,6 +106,7 @@ def _header(
         task_count=task_count,
         task_ids=[uuid4() for _ in range(task_count or 0)],
         trial_ids=[],
+        published=published,
     )
 
 
@@ -131,6 +133,7 @@ def _snapshot_rows(
     *,
     stored_at: datetime | None = BUILT_AT,
     task_count: int | None = 4,
+    published: bool = True,
     revoked: bool = False,
     total: int | None = None,
     progress_total: int | None = None,
@@ -153,6 +156,7 @@ def _snapshot_rows(
     base: dict[str, Any] = {
         "stored_at": stored_at,
         "task_count": task_count,
+        "published": published,
         "dependencies_revoked": revoked,
         "total": total if total is not None else len(entries),
         "progress_total": (
@@ -828,3 +832,46 @@ async def test_stored_dataset_leaderboard_settled_public_guard_runs_in_snapshot(
     assert "AS has_hidden_member" not in default_sql
     assert "AS has_queued_scores" not in default_sql
     assert "AS has_board_mark" not in default_sql
+
+
+async def test_stored_dataset_leaderboard_published_and_parity_guard(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An unpublished header returns building=True early without snapshot SQL; a
+    published header whose `dependencies_revoked` disagrees logs WARNING and hides."""
+    import logging
+
+    _wire_stored_read(monkeypatch)
+    caplog.set_level(logging.INFO, logger=stored_dataset_rounds.__name__)
+    dataset_id = uuid4()
+
+    # Early exit when header.published is False (no snapshot query executed).
+    withdrawn_session = _ScriptedSession(header=_header(dataset_id, published=False))
+    withdrawn_board = await _read(withdrawn_session, dataset_id)
+    assert (withdrawn_board.building, withdrawn_board.rows, withdrawn_board.total) == (
+        True,
+        [],
+        0,
+    )
+    assert withdrawn_session.executed_statements == []
+    assert any("reason=revoked" in m for m in caplog.messages)
+
+    # Defense-in-depth: header.published=True but snapshot dependencies_revoked=True
+    # logs a WARNING parity mismatch and still answers building=True.
+    caplog.clear()
+    mismatch_session = _ScriptedSession(
+        header=_header(dataset_id, published=True),
+        scalars=[[uuid4()]],
+        executed=[_snapshot_rows(published=True, revoked=True)],
+    )
+    mismatch_board = await _read(mismatch_session, dataset_id)
+    assert mismatch_board.building is True
+    assert any(
+        r.levelno == logging.WARNING and "published_parity_mismatch" in r.message
+        for r in caplog.records
+    )
+    snapshot_sql = str(
+        mismatch_session.executed_statements[-1].compile(dialect=postgresql.dialect())
+    )
+    assert "trials.job_id IS NOT NULL" in snapshot_sql

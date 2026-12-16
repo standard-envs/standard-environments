@@ -654,6 +654,25 @@ is current: each change class the tests drive (a task made private, a review sta
 an owner-only trial, a re-score, a fork return and its undo, a Skill2Env approval, a
 publish) queues its family or marks in the writing transaction, and a drain that fails keeps
 its queue row for the next pass.
+Since 2026-12-16 (STA-1018, ADR-0053, migration `20261216_stored_dataset_round_withdrawal`),
+`stored_dataset_rounds` carries a commit-time publication gate (`published`, `withdrawal_seq`,
+`gap_task_ids`, `complete_round_count`, `scores_updating`, `scores_stale`) and
+`completed_rounds` carries `latest_analysis_id`. Narrowing triggers (`UPDATE OF` / `WHEN`) on
+`tasks`, `job_submissions`, `trials`, `task_run_returns`, `draft_revision_runs`,
+`canonical_dataset_tasks`, and `definition` marks in `analyze_board_parts` queue ids into
+`stored_dataset_rounds_pending`; one set-based deferred trigger
+(`settle_stored_dataset_rounds()`, `stored_dataset_round_withdrawal.py`) locks affected headers
+in `ORDER BY dataset_id FOR UPDATE` (never writing `analyze_board_parts`), increments
+`withdrawal_seq`, and flips `published = false` whenever a stored trial (`r.job_id IS NOT NULL`,
+keeping `root_of_kept_regrade`), a stored `gap_task_ids` member, or a direct dataset/definition
+dependency is revoked. `_rebuild_rounds_header` captures `withdrawal_seq` before scoring and
+skips storing (returning `again=True`) if it advances before the store commit;
+`marked_owners(owed=True)`, `_rebuild_rounds_header`, and `_backfill_dataset_headers` also
+recover unmarked `published = false` headers, and `score_projection._removes()` also treats
+private jobs, owner-only trials, draft-linked jobs, and trial-less jobs as removals. REST
+`stored_dataset_leaderboard` answers `building: true` (`reason=revoked`) immediately when
+`published` is false and logs `stored_dataset_rounds published_parity_mismatch` at `WARNING`
+if `_dependencies_revoked_expr()` (now requiring `Trial.job_id IS NOT NULL`) ever disagrees.
 
 Since 2026-11-06 a dataset group's row also holds its Standard page, as a custom benchmark's
 does (`analyze_stats._keep_page`, `StoredPage` columns; migration

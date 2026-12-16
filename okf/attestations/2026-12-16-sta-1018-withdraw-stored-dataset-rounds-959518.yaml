@@ -1,0 +1,35 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-1018-withdraw-stored-dataset-rounds"
+  at: "2026-12-16T04:43:48.938767Z"
+  kind: reread
+  status: pass
+  method: "Visibly re-read edited passages (analyze-board.md:650-680, live-events.md:595-615, dataset-taxonomy-publication.md:1180-1200) against stored_dataset_round_withdrawal.py, stored_dataset_rounds.py, analyze_stats.py, score_projection.py, and migration 20261216_stored_dataset_round_withdrawal.py; rest of notes not re-read."
+  details: "Documented STA-1018 commit-time stored_dataset_rounds withdrawal triggers, withdrawal_seq rebuild fence, unmarked recovery, _removes() coverage, live_leaderboard_published_change notify, and completed_rounds.latest_analysis_id."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-1018-withdraw-stored-dataset-rounds"
+  at: "2026-12-16T04:43:48.938767Z"
+  kind: reread
+  status: pass
+  method: "Visibly re-read edited passages (analyze-board.md:650-680, live-events.md:595-615, dataset-taxonomy-publication.md:1180-1200) against stored_dataset_round_withdrawal.py, stored_dataset_rounds.py, analyze_stats.py, score_projection.py, and migration 20261216_stored_dataset_round_withdrawal.py; rest of notes not re-read."
+  details: "Documented STA-1018 commit-time stored_dataset_rounds withdrawal triggers, withdrawal_seq rebuild fence, unmarked recovery, _removes() coverage, live_leaderboard_published_change notify, and completed_rounds.latest_analysis_id."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-1018-withdraw-stored-dataset-rounds"
+  at: "2026-12-16T04:43:48.938767Z"
+  kind: reread
+  status: pass
+  method: "Visibly re-read edited passages (analyze-board.md:650-680, live-events.md:595-615, dataset-taxonomy-publication.md:1180-1200) against stored_dataset_round_withdrawal.py, stored_dataset_rounds.py, analyze_stats.py, score_projection.py, and migration 20261216_stored_dataset_round_withdrawal.py; rest of notes not re-read."
+  details: "Documented STA-1018 commit-time stored_dataset_rounds withdrawal triggers, withdrawal_seq rebuild fence, unmarked recovery, _removes() coverage, live_leaderboard_published_change notify, and completed_rounds.latest_analysis_id."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-1018-withdraw-stored-dataset-rounds"
+  at: "2026-12-16T04:43:52.057859Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md and in-app-docs.md with rg for stored_dataset_rounds, StoredDatasetRounds, withdrawal_seq, latest_analysis_id, live_leaderboard_published_change (0 matches). Rest of notes not read."
+  details: "Named because analyze-board.md and live-events.md changed; neither dependent note covers stored_dataset_rounds withdrawal or rebuild fencing."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-1018-withdraw-stored-dataset-rounds"
+  at: "2026-12-16T04:43:52.057859Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md and in-app-docs.md with rg for stored_dataset_rounds, StoredDatasetRounds, withdrawal_seq, latest_analysis_id, live_leaderboard_published_change (0 matches). Rest of notes not read."
+  details: "Named because analyze-board.md and live-events.md changed; neither dependent note covers stored_dataset_rounds withdrawal or rebuild fencing."
