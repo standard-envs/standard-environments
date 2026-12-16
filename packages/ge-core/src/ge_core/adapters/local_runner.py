@@ -80,6 +80,7 @@ from ge_core.adapters.local_runner_waiters import (
 from ge_core.benchmark_agents.port_keys import PROMPT_CACHE_MODELS_ENV
 from ge_core.filesystem_events import _NativeTreeChanges
 from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.harbor.baked_cli import probe_job_baked_clis
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
     admit_continuation_kwargs,
@@ -654,7 +655,9 @@ class LocalHarborRunner:
 
     # -- submit ----------------------------------------------------------
 
-    def _render_config(self, spec: JobSpec) -> dict[str, Any]:
+    def _render_config(
+        self, spec: JobSpec, *, omit_setup_hosts: bool = False
+    ) -> dict[str, Any]:
         """Render the Harbor job config with agent, environment, and gateway fields."""
         from ge_core.harbor.custom_agent_loader import (
             custom_agent_binding,
@@ -794,7 +797,8 @@ class LocalHarborRunner:
                 raise UnsafeModelRoute(
                     f"Source builds have no host coverage for {host_agent}"
                 )
-            setup_hosts.extend(hosts.setup)
+            if not omit_setup_hosts:
+                setup_hosts.extend(hosts.setup)
             model_hosts.update(hosts.inference)
             if not team_job:
                 # A team job's agents reach only the hub; only it reaches the gateway.
@@ -1658,9 +1662,33 @@ class LocalHarborRunner:
         plugin_root, plugin_state = self._prepare_harbor_plugin(
             job_dir, spec.job_id, run_id
         )
-        (job_dir / _CONFIG_FILE).write_text(
-            yaml.safe_dump(self._render_config(spec), sort_keys=True)
-        )
+        rendered = self._render_config(spec)
+        if rendered["environment"].get("extra_allowed_hosts"):
+            source_image_builds = (
+                self._source_image_builds
+                or "source_build_images" in spec.environment_kwargs
+            )
+            frozen_aliases = {
+                alias: ref
+                for alias, ref in frozen_images(spec.environment_kwargs).items()
+                if alias != ref
+            }
+            baked = probe_job_baked_clis(
+                rendered,
+                frozen_aliases=frozen_aliases,
+                source_image_builds=source_image_builds,
+                logs_dir=job_dir,
+            )
+            if baked.omit_setup_hosts:
+                logger.info(
+                    "job %s: withholding setup hosts (%s)", spec.job_id, baked.reason
+                )
+                rendered = self._render_config(spec, omit_setup_hosts=True)
+            else:
+                logger.debug(
+                    "job %s: retaining setup hosts (%s)", spec.job_id, baked.reason
+                )
+        (job_dir / _CONFIG_FILE).write_text(yaml.safe_dump(rendered, sort_keys=True))
         (job_dir / _EXIT_CODE_FILE).unlink(missing_ok=True)
         (job_dir / _CANCEL_REQUESTED_FILE).unlink(missing_ok=True)
         try:

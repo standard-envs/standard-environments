@@ -1,0 +1,35 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/f-setup-hosts-baked-cli"
+  at: "2026-12-16T17:19:57.329437Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1050-1067 ('Agents on every task') after editing against baked_cli.py, local_runner.py (_render_config, _submit_sync), gcp_batch/runner.py (run_phase), and test_baked_cli_setup_hosts.py; the rest of the note was not re-read."
+  details: "Documented offline baked-CLI setup-host withholding in LocalHarborRunner._submit_sync and added baked_cli.py to sources."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/f-setup-hosts-baked-cli"
+  at: "2026-12-16T17:19:58.606039Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1095-1122 ('Controls the runner sets for itself are not identity') after editing against evaluation_config._without_runner_hosts and test_a_baked_cli_run_with_empty_setup_hosts_keeps_its_evaluation_identity; the rest of the note was not re-read."
+  details: "Noted that empty environment.extra_allowed_hosts also occurs for baked-CLI prebuilt runs since 2026-12-16 with identical evaluation identity."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/f-setup-hosts-baked-cli"
+  at: "2026-12-16T17:19:59.882035Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all three notes via rg for setup host, extra_allowed_hosts, run_hosts, _submit_sync, _render_config, baked, and install host; live-events.md:1384 (signal blocking), platform-gateway.md:1094,1949 (verifier hosts and team-agent), and security-threat-model.md (vendor CLI model listing and build recipe) are unchanged by this diff. The rest of each note was not read."
+  details: "LocalHarborRunner._submit_sync baked-CLI setup-host withholding leaves live events, team-agent gateway isolation, and security threat model controls unchanged."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent9/f-setup-hosts-baked-cli"
+  at: "2026-12-16T17:19:59.882035Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all three notes via rg for setup host, extra_allowed_hosts, run_hosts, _submit_sync, _render_config, baked, and install host; live-events.md:1384 (signal blocking), platform-gateway.md:1094,1949 (verifier hosts and team-agent), and security-threat-model.md (vendor CLI model listing and build recipe) are unchanged by this diff. The rest of each note was not read."
+  details: "LocalHarborRunner._submit_sync baked-CLI setup-host withholding leaves live events, team-agent gateway isolation, and security threat model controls unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/f-setup-hosts-baked-cli"
+  at: "2026-12-16T17:19:59.882035Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all three notes via rg for setup host, extra_allowed_hosts, run_hosts, _submit_sync, _render_config, baked, and install host; live-events.md:1384 (signal blocking), platform-gateway.md:1094,1949 (verifier hosts and team-agent), and security-threat-model.md (vendor CLI model listing and build recipe) are unchanged by this diff. The rest of each note was not read."
+  details: "LocalHarborRunner._submit_sync baked-CLI setup-host withholding leaves live events, team-agent gateway isolation, and security threat model controls unchanged."

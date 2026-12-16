@@ -1101,7 +1101,9 @@ writes `environment.stream: false`. `evaluation_config` removes both host lists 
 may add exactly one endpoint host (its gateway). A model list recorded before a host in its
 row's `added_inference` joined (agy's `www.googleapis.com`, 2026-11-25) matches the row
 without that host, so it is the same run. The environment list may be empty (runs
-ingested before 2026-10-12), or hold this harness's setup hosts plus other offered harnesses'
+ingested before 2026-10-12, or since 2026-12-16 when `baked_cli.probe_job_baked_clis` proves
+every active agent CLI and `stdbuf` are already baked into the restricted task images and
+withholds setup hosts), or hold this harness's setup hosts plus other offered harnesses'
 (`offered_setup_hosts`), since one job's agents share one environment. Companion hosts
 (`host_companions.py`, including `releases.astral.sh`, `static.rust-lang.org`, and
 `download-r2.pytorch.org`)

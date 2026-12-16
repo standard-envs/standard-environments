@@ -14,6 +14,7 @@ status: stable
 sources:
   - resource: "services/api/migrations/versions/20261127_score_cost_authority.py"
   - "okf/architectures/run-submission.md"
+  - resource: "packages/ge-core/src/ge_core/harbor/baked_cli.py"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
   - resource: "packages/ge-core/src/ge_core/runner_build_events.py"
   - resource: "services/worker/src/ge_worker/runner_build_events.py"
@@ -1046,15 +1047,24 @@ builder inventory confirms its absence; failed inventory retains pending cleanup
 Cleanup failure is reported alongside the original error while retaining uploaded
 evidence and any existing failure/cancellation status.
 
-Agents on every task (on-demand builds 2026-10-08, prebuilt images 2026-10-28): the phase
-runner and the Docker lane share `LocalHarborRunner._render_config`, which adds each
-harness's derived setup hosts to the environment and only the run's route host (gateway,
-BYO base URL, or the accepted provider's endpoint) plus reviewed sign-in hosts to the agent
-phase. Harbor applies them only to allowlist and no-network tasks, so a prebuilt-image task
-that allowlists only model hosts now installs its agent. Until 2026-10-28 every agent install
-on such a task was refused (the DeepSWE 1.1 forks). An on-demand build refuses a
-harness with no knowable model host before build state exists; a prebuilt task runs it with
-nothing added.
+Agents on every task (on-demand builds 2026-10-08, prebuilt images 2026-10-28, baked-CLI
+withholding 2026-12-16): the phase runner and the Docker lane share
+`LocalHarborRunner._render_config`, which adds each harness's derived setup hosts to the
+environment and only the run's route host (gateway, BYO base URL, or the accepted provider's
+endpoint) plus reviewed sign-in hosts to the agent phase. Harbor applies them only to allowlist
+and no-network tasks, so a prebuilt-image task that allowlists only model hosts now installs
+its agent. Until 2026-10-28 every agent install on such a task was refused (the DeepSWE 1.1
+forks). Since 2026-12-16, after staging frozen images on the execution host (the lane VM on GCP
+Batch via `gcp_batch/runner.py`, never the control plane), `LocalHarborRunner._submit_sync`
+runs an offline probe (`baked_cli.probe_job_baked_clis`, `docker run --pull=never --network=none`,
+30 s one-shot deadline, no retry) over every restricted task's pinned prebuilt, bare-`FROM`, or
+non-mutating Compose image when every active agent's pinned Harbor `install()` skips via
+`is_requested_version_installed()`. When every restricted task image carries `stdbuf` and the
+requested CLI version for every active agent, `_render_config(..., omit_setup_hosts=True)` leaves
+`environment.extra_allowed_hosts` empty while keeping `agent.extra_allowed_hosts`. On-demand
+source builds, `team-agent`, `user_agent`, unsupported harnesses, public-only jobs, and mixed
+baked/unbaked jobs conservatively retain setup hosts. An on-demand build refuses a harness with
+no knowable model host before build state exists; a prebuilt task runs it with nothing added.
 
 Network initialization, builder creation, and explicit bootstrap failures or
 timeouts produce retryable `task_image_build_setup_failed` outcomes. Scoped client
