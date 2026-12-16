@@ -323,11 +323,11 @@ class _Store:
 
     async def execute(self, statement: Any, params: Any = None) -> Any:
         """Record a write, or answer a read with the rows of the table it reads."""
-        if isinstance(statement, sa.Insert | sa.Delete):
+        if isinstance(statement, sa.Insert | sa.Delete | sa.Update):
             table = statement.table.name
             if table == self.fail:
                 raise RuntimeError("interrupted")
-            kind = "insert" if isinstance(statement, sa.Insert) else "delete"
+            kind = type(statement).__name__.lower()
             self.writes.append((kind, table, statement if params is None else params))
             return SimpleNamespace()
         froms = statement.get_final_froms()
@@ -417,6 +417,59 @@ async def test_an_interrupted_rewrite_cannot_cover_the_new_owner_rows(
     before = ReaderState(old, 0, {"org/h": 1}, stale_owner=False)
     assert covered(before)
     assert not covered(replace(before, owner_generation=1))
+
+
+def _uncovered(statement: Any) -> tuple[list[UUID], int]:
+    """The benchmarks an uncovering update names and the base generation it sets."""
+    (named, audience) = _criteria(statement)
+    assert audience == (
+        "leaderboard_totals_audiences.audience = %(audience_1)s",
+        ORDINARY_AUDIENCE,
+    )
+    params = statement.compile(dialect=postgresql.dialect()).params
+    return named[1], params["base_generation"]
+
+
+async def test_a_failed_write_of_a_covered_reader_its_owner_kept_uncovers_it(
+    monkeypatch, caplog
+):
+    """A rowless owner's readers are covered and the drain narrows them with no owner
+    write, so no generation moves: a failed write marks the manifest uncovered."""
+    _projection(monkeypatch)
+    session = _Store(
+        base=[],
+        reader=[_row("org/h", 4, owner=READER)],
+        audiences=[_manifest()],
+        fail="leaderboard_task_totals",
+    )
+
+    with caplog.at_level(logging.WARNING, logger=benchmark_reader_totals.logger.name):
+        await benchmark_reader_totals.store_readers(session, {BENCHMARK: {H}})
+
+    ((kind, table, statement),) = session.writes
+    assert (kind, table) == ("update", "leaderboard_totals_audiences")
+    assert _uncovered(statement) == ([BENCHMARK], -1)
+    manifest = _manifest(base=-1)
+    assert not covered(ReaderState(manifest, 0, {"org/h": 1}, stale_owner=False))
+
+
+async def test_a_holder_never_read_and_never_written_is_uncovered_and_no_other():
+    """A failed state read leaves the drain unable to tell a covered holder: each one it
+    did not write is marked uncovered, and one it wrote keeps its fresh manifest."""
+    other = uuid4()
+    session = _Store(base=[], reader=[], audiences=[])
+    stored = AsyncMock()
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(benchmark_reader_totals, "store_reader_totals", stored)
+        await benchmark_reader_totals.store_readers(
+            session, {BENCHMARK: None}, unread=[BENCHMARK, other]
+        )
+
+    stored.assert_awaited_once_with(session, BENCHMARK, None)
+    ((kind, table, statement),) = session.writes
+    assert (kind, table) == ("update", "leaderboard_totals_audiences")
+    assert _uncovered(statement) == ([other], -1)
 
 
 @pytest.mark.parametrize(

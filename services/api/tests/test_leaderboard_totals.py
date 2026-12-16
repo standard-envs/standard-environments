@@ -480,7 +480,7 @@ async def test_the_readers_are_judged_before_their_owners_move_and_written_after
         """Record an owner write."""
         order.append(owner)
 
-    async def written(session: Any, wanted: dict) -> None:
+    async def written(session: Any, wanted: dict, unread: Any = ()) -> None:
         """Record the readers written after the owner writes."""
         order.append("written")
 
@@ -506,7 +506,8 @@ async def test_the_readers_are_judged_before_their_owners_move_and_written_after
     plan.assert_called_once_with(
         before, holders, {BENCHMARK: False, SIBLING_OWNER[1]: True}
     )
-    write.assert_awaited_once_with(session, writes)
+    # The fake states named only BENCHMARK, so the other two count as never read.
+    write.assert_awaited_once_with(session, writes, unread={SIBLING_OWNER[1], rowless})
 
 
 async def test_a_creators_own_run_rewrites_their_pool_with_no_board_marked(monkeypatch):

@@ -611,8 +611,11 @@ async def store_task_totals(
         await store_owner_totals(session, owner, families if owner in stored else None)
         if owner[0] == "benchmark":
             rewritten[owner[1]] = owner not in stored
+    # A holder whose state was never read may be covered, so if left it is uncovered.
     await readers.store_readers(
-        session, readers.reader_writes(before, holders, rewritten)
+        session,
+        readers.reader_writes(before, holders, rewritten),
+        unread=holders.keys() - before.keys(),
     )
     wanted = {
         owner_id: {*filled.get(("dataset", owner_id), ()), *pools.get(owner_id, ())}

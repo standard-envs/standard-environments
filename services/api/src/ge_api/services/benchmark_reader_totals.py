@@ -336,16 +336,46 @@ def reader_writes(
     return writes
 
 
+async def _written(
+    session: AsyncSession, benchmark_id: UUID, families: Collection[Family] | None
+) -> bool:
+    """`store_reader_totals`, then True, so `_isolated`'s None tells a failure."""
+    await store_reader_totals(session, benchmark_id, families)
+    return True
+
+
+def _uncovered(benchmark_ids: Collection[UUID]) -> sa.Update:
+    """Stamp these readers' manifests on no owner generation, which covers nothing, so
+    the start pass stores them whole."""
+    audiences = LeaderboardTotalsAudience
+    return (
+        sa.update(audiences)
+        .where(
+            audiences.benchmark_id == sa.any_(uuid_array(sorted(benchmark_ids))),
+            audiences.audience == ORDINARY_AUDIENCE,
+        )
+        .values(base_generation=-1, updated_at=sa.func.now())
+    )
+
+
 async def store_readers(
-    session: AsyncSession, writes: Mapping[UUID, Collection[Family] | None]
+    session: AsyncSession,
+    writes: Mapping[UUID, Collection[Family] | None],
+    unread: Collection[UUID] = (),
 ) -> None:
-    """Run each benchmark's reader write in its own savepoint, so one that fails leaves
-    its manifest on the old owner generation, which covers nothing."""
+    """Run each benchmark's reader write in its own savepoint; one that fails, and each
+    *unread* holder left unwritten, is marked uncovered for the start pass."""
+    stale = set(unread) - set(writes)
     for benchmark_id, families in sorted(writes.items()):
-        await _isolated(
+        if not await _isolated(
             session,
             f"benchmark={benchmark_id}",
-            partial(store_reader_totals, session, benchmark_id, families),
+            partial(_written, session, benchmark_id, families),
+        ):
+            stale.add(benchmark_id)
+    if stale:
+        await _isolated(
+            session, "uncovered", partial(session.execute, _uncovered(stale))
         )
 
 
