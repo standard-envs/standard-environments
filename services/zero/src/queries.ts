@@ -217,6 +217,9 @@ type CanonicalTaskFilter = Partial<z.output<typeof canonicalTaskArgs>> & {datase
 const canonicalTaskRows = (args: CanonicalTaskFilter, keys: string[] | undefined) => {
   let rows = zql.canonicalDatasetTaskMembers.where('datasetId', args.datasetId);
   if (args.after !== undefined) rows = rows.where('ordinal', '>', args.after);
+  // Review note, shown invalid: each 100-code-point piece matches alone, as in REST's
+  // `GET /tasks` fallback (`split_words`, routers/tasks.py), so a long word may add rows and
+  // never drops one; matching it whole would make Zero and that fallback disagree.
   for (const word of splitSearchWords(args.q ?? '')) rows = rows.where('searchText', 'LIKE', containing(word));
   if (args.domain) rows = rows.where('domain', args.domain);
   if (args.category) rows = rows.where('category', args.category);
