@@ -641,7 +641,7 @@ populated by the combobox search in `openrouter-model-combobox.tsx`)
 overrides a stale embedded snapshot: the pick's own proof outranks the
 snapshot it was found outside of.
 
-Page-absence is not permanent leniency, though: `useDelistedTargetConfirmation`
+In run setup, the benchmark launcher and external plugin cards, `useDelistedTargetConfirmation`
 confirms an absent-but-selected pick with one exact live lookup per id per
 roster refresh, deduped, and never blocking on a failed lookup or on one whose
 catalog came back `stale` or `unavailable` (2026-10-07: only a fresh catalog can
@@ -651,6 +651,8 @@ also has an OpenRouter route (2026-11-15). Once that
 lookup comes back with no match, the pick is refused with `"no longer
 offered"` instead of staying silently current until the provider itself
 rejects it at execution time.
+In-app plugin settings skip this lookup; plugin run admission validates the saved model against
+its credential and refuses an unavailable gateway model.
 
 The same absence rule covers the platform gateway's list (2026-10-07). A row's
 `gateway_models` is also one page (`truncated`), and `agentOffersGatewayModel`
@@ -692,7 +694,7 @@ or populated route keeps "does not offer", and Save and Run stay off, on every l
 On the plugin page a stored card's whole fresh list of a key (STA-872) is that key's listing in the
 form (`storedListings`) and sends no listing read; run setup and the benchmark launcher take no
 stored lists, and their launch reads' own-key routes carry choices only, so both still read each key.
-`useDelistedTargetConfirmation` gives such a pick the same exact lookup a page-absent
+In the launchers and external plugin cards, `useDelistedTargetConfirmation` gives such a pick the same exact lookup a page-absent
 native pick gets (the route's retained smoke model excepted), and one the lookup finds
 gone is refused with `"no longer offered"`. The rule is in the form, before a lane is
 chosen, so it applies to every lane.
