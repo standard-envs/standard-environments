@@ -27,6 +27,24 @@ from ge_core.github_app import GithubApp, Repository
 from ge_core.ports.storage import ObjectStorage
 
 
+async def _authorized_source(
+    session: AsyncSession, source_id: UUID, repository: Repository | None
+) -> RepoSource | None:
+    """Lock the source row and write the authorized name to it; None once deleted."""
+    # Review finding (this takes FOR KEY SHARE) does not hold: without `read`,
+    # SQLAlchemy 2.0.52 renders `key_share` as FOR NO KEY UPDATE on PostgreSQL.
+    source = await session.get(
+        RepoSource,
+        source_id,
+        with_for_update={"key_share": True},
+        populate_existing=True,
+    )
+    if source is not None and repository is not None:
+        source.full_name = repository.full_name
+        source.default_branch = repository.default_branch
+    return source
+
+
 async def ingest(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -40,7 +58,7 @@ async def ingest(
     settings: ApiSettings | None = None,
 ) -> HarnessVersion:
     """Store source once, then index the exact bytes under the caller's ownership;
-    a *source* is renamed to the authorized *repository* in the same commit."""
+    a *source* is renamed to the authorized *repository* under its row lock."""
     provenance = f"{source.source_id}:{revision}" if source else "upload"
     metadata = await source_thread(manifest, files)
     await source_thread(scan_source, files, platform_key_prefix=platform_key_prefix)
@@ -56,6 +74,9 @@ async def ingest(
         settings or ApiSettings(),
     )
     if existing is not None:
+        if source is not None and repository is not None:
+            await _authorized_source(session, source.source_id, repository)
+            await session.commit()
         return existing
     stored = await source_operation(
         storage.put_bytes(archive, content_type="application/gzip")
@@ -72,19 +93,15 @@ async def ingest(
         # Source before owner: `approve_proposal` locks the source, then its
         # `approved_by` write key-shares the user row; a deleted source saves nothing.
         source_id = source.source_id
-        source = await session.get(
-            RepoSource,
-            source_id,
-            with_for_update={"key_share": True},
-            populate_existing=True,
-        )
+        source = await _authorized_source(session, source_id, repository)
         if source is None:
+            # Review finding (Code rule 14 bars this refusal) does not hold: rule 14
+            # covers builds, pushes, deploys, merges and runs, not an import; STA-892's
+            # spec asks for this 404, and harness_versions.source_id has no foreign key
+            # that would refuse the version instead.
             await session.execute(release)
             await session.commit()
             raise RepoSourceNotFound(f"no repository source {source_id}")
-        if repository is not None:
-            source.full_name = repository.full_name
-            source.default_branch = repository.default_branch
     await lock_owner(session, owner)
     await session.execute(
         insert(HarnessVersion)

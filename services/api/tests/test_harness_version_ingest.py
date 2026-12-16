@@ -168,3 +168,30 @@ async def test_ingest_locks_the_source_then_the_owner_and_renames_in_the_save(
     ]
     values = saved.compile(dialect=postgresql.dialect()).params
     assert values["upstream_url"] == "https://github.com/o/renamed"
+
+
+@pytest.mark.parametrize("connected", [True, False])
+async def test_ingest_renames_the_source_when_the_commit_is_already_saved(
+    monkeypatch, connected
+):
+    """A commit already saved still writes the authorized name to the locked source
+    row in its own commit, and returns the saved version even once disconnected."""
+    existing = SimpleNamespace()
+    monkeypatch.setattr(harness_versions, "reserve", AsyncMock(return_value=existing))
+    locked = _source() if connected else None
+    session, calls = _saving_session(locked)
+    storage = _storage()
+    saved = await harness_versions.ingest(
+        session,
+        storage,
+        "alice",
+        {"se.toml": b'[harness]\nname="kept"\n'},
+        source=_source(),
+        repository=Repository(1, "o/renamed", "trunk", False),
+        revision="a" * 40,
+    )
+    assert saved is existing
+    assert calls == ["lock repo_sources", "commit"]
+    if locked is not None:
+        assert (locked.full_name, locked.default_branch) == ("o/renamed", "trunk")
+    storage.put_bytes.assert_not_awaited()
