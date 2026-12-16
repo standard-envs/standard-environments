@@ -906,7 +906,10 @@ entry of the groups summary, calculated as the owner) and `scores_updating` and
 `scores_stale`; `page`, `page_orders` and `group_summary` are deferred columns, so the board
 read never loads them. A deferred constraint trigger on `score_refresh_queue` (`stored_page_flags`,
 `refresh_stored_page_flags()`) keeps the two flags equal to `scores_state` in the
-transaction that changes the queue. It fires once per queue row, and both flag functions
+transaction that changes the queue; since revision `c4f8a1d7e2b9` (STA-1026, ADR-0054), both
+`refresh_stored_page_flags()` and `refresh_stored_page_mark_flag()` first invoke
+`settle_campaign_keys_for_tx(txid_current())` so campaign-key advisory locks always precede
+stored-page row locks at commit (`services/stored_page_flags.py`). It fires once per queue row, and both flag functions
 probe the queue once per covered task through its family index (an `OFFSET 0` subquery, so
 the planner cannot turn the probe into a join). The queue's statistics cannot be trusted
 for that choice: it fills and empties all day, so it is analysed while empty with its pages
@@ -1698,7 +1701,8 @@ group's page names its partition before the rebuild stores it, so the read answe
 row and the page waits for its parts, drawing none of them). `scores_updating` is true while the score queue
 holds a change for a task the group compares or the board carries a mark. The stored
 `analyze_group_stats.scores_updating` follows the mark too (`stored_page_mark_flag_*`
-triggers, migration `6e1b9d4a7c25`): it flips when a mark is inserted or deleted, never on
+triggers, migration `6e1b9d4a7c25`, updated in `c4f8a1d7e2b9` to call
+`settle_campaign_keys_for_tx(txid_current())` before locking stored-page rows): it flips when a mark is inserted or deleted, never on
 a bump of its digest, so the published `leaderboardPages` row says updating to every viewer
 Zero serves the page, and the page shows the flag it receives.
 

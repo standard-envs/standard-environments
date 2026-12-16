@@ -12,6 +12,8 @@ sources:
   - "services/api/src/ge_api/services/gate.py"
   - "services/api/src/ge_api/services/lock_order.py"
   - "services/api/src/ge_api/services/campaign_keys.py"
+  - "services/api/src/ge_api/services/stored_page_flags.py"
+  - "services/api/migrations/versions/20261216_ordered_wave1_keys_before_flags.py"
   - "services/api/src/ge_api/services/stored_dataset_round_withdrawal.py"
 related:
   - "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
@@ -43,12 +45,24 @@ later locks and writes, breaking the commit-end lock order.
    first (`lock_order.py`). Deferred commit-time settlement then runs in four ordered passes using
    transactional marker hops (`DEFERRABLE INITIALLY DEFERRED` constraint triggers), so neither new
    projection acquires a parent lock after settling or modifies earlier sources:
-   - **Pass 1 (existing keys, page flags, and capture/queueing):** `campaign_keys_settle`
-     (`campaign_keys.py`) and legacy `stored_page_flags` / `stored_page_mark_flag_*` settle;
-     `zz_sdr_*` queues `(txid, source, id)` rows into `stored_dataset_rounds_pending`; STA-868A
-     statement triggers write pending groups and enqueue a pass-1 marker; STA-1024-A captures
-     changed `(campaign_id, user_id)` pairs (including its rolling-version bridge without taking
-     viewer locks early) and enqueues its pass-1 marker.
+   - **Pass 1 (ordered keys-before-flags and capture/queueing):** Since revision `c4f8a1d7e2b9`
+     ([STA-1026](https://linear.app/standard-environments/issue/STA-1026)),
+     `settle_campaign_keys()` delegates to `settle_campaign_keys_for_tx(p_txid bigint)`
+     (`campaign_keys.py`), and both `refresh_stored_page_flags()` (`score_refresh_queue`) and
+     `refresh_stored_page_mark_flag()` (`analyze_board_parts`, `stored_page_flags.py`) invoke
+     `PERFORM settle_campaign_keys_for_tx(txid_current());` before updating any stored-page table
+     (`analyze_group_stats`, `analyze_model_stats`, `analyze_dataset_model_stats`,
+     `analyze_dataset_stats`). Trigger-name ordering cannot enforce this across distinct source
+     tables because PostgreSQL executes deferred triggers in FIFO statement-enqueue order, and
+     deferring page flags to pass 2 via a new pending table would collide with
+     `stored_dataset_rounds_settle`. Factoring `settle_campaign_keys_for_tx` guarantees campaign
+     key advisory locks always precede stored-page row locks in pass 1 using `CREATE OR REPLACE
+     FUNCTION` only (zero table locks, preserving the `9c4e7a2d5f18` per-task `OFFSET 0` queue
+     probes); subsequent `campaign_keys_settle` or flag callbacks hit the empty `IF NOT EXISTS`
+     PK-prefix check. `zz_sdr_*` still queues `(txid, source, id)` rows into
+     `stored_dataset_rounds_pending`; STA-868A statement triggers write pending groups and enqueue
+     a pass-1 marker; STA-1024-A captures changed `(campaign_id, user_id)` pairs (including its
+     rolling-version bridge without taking viewer locks early) and enqueues its pass-1 marker.
    - **Pass 2 (dataset rounds):** `stored_dataset_rounds_settle` drains
      `stored_dataset_rounds_pending` once, locking `stored_dataset_rounds` in
      `ORDER BY dataset_id FOR UPDATE` and never writing `analyze_board_parts` (ADR-0053). The
@@ -88,7 +102,7 @@ later locks and writes, breaking the commit-end lock order.
    before either the STA-868A or STA-1024-A trigger migration ships; each subsequent trigger
    migration ships in a release of its own.
 
-## Real-schema verification and known defect on `main`
+## Real-schema verification
 
 - **Migrated PG 18.7 replay (Alembic head `8e0d251960a9`):** Verified all 10 named constraints
   exist in `pg_constraint` as `DEFERRABLE INITIALLY DEFERRED`. Confirmed four invalid publication
@@ -109,25 +123,32 @@ later locks and writes, breaking the commit-end lock order.
   landed in `stored_dataset_rounds_pending` or `campaign_key_pending` in
   that run. The static transitive trigger closure of `delete_analysis` is **unverified** and not
   relied upon because file deletion now runs after `session.commit()`.
-- **Known wave-1 defect on `main` ([STA-1026](https://linear.app/standard-environments/issue/STA-1026)):**
-  Main does not globally order `campaign_keys_settle` against legacy `stored_page_flags`. On the
-  same migrated PG 18.7 schema (`8e0d251960a9`, `READ COMMITTED`, `deadlock_timeout=100ms`), two
-  concurrent sessions touching disjoint task families (`fam_a`, `fam_b`) on one shared
-  `analyze_group_stats` row and two `'filling'` campaigns (`c1`, `c2`) on one shared
-  `custom_benchmarks` row in opposite orders (`UPDATE campaigns` then `INSERT score_refresh_queue`
-  vs `INSERT score_refresh_queue` then `UPDATE campaigns`, zero `SET CONSTRAINTS`) deadlocked with
-  SQLSTATE `40P01` in **20/20** natural concurrent commits (`refresh_stored_page_flags()` waiting
-  on `analyze_group_stats` tuple lock while `campaign_keys_settle` waited on the
-  `campaign_keys:<benchmark_id>` advisory lock). That pre-existing wave-1 inversion is tracked in
-  `STA-1026` as an isolated follow-on database migration (draining pending campaign keys by `txid`
-  before page-flag updates acquire stored-page row locks).
+- **Wave-1 ordered drain resolution ([STA-1026](https://linear.app/standard-environments/issue/STA-1026), revision `c4f8a1d7e2b9`):**
+  Before `c4f8a1d7e2b9`, head `8e0d251960a9` (`READ COMMITTED`, `deadlock_timeout=100ms`, zero
+  `SET CONSTRAINTS`) deadlocked with SQLSTATE `40P01` in **20/20** natural concurrent commits on
+  both `campaigns` vs `score_refresh_queue` (`stored_page_flags`) and `campaigns` +
+  `score_refresh_queue` vs `analyze_board_parts` `["stale"]` mark (`stored_page_mark_flag_insert`),
+  and in the deterministic opposite `SET CONSTRAINTS` step (`campaign_keys_settle` vs
+  `stored_page_flags`). A catalog audit of all 80 deferrable non-internal triggers (37 functions)
+  at `8e0d251960a9` confirmed zero deferrable triggers write to `campaigns`, `tasks`,
+  `canonical_dataset_tasks`, or `custom_benchmarks`, and only `refresh_stored_page_flags` and
+  `refresh_stored_page_mark_flag` update the four stored-page tables. After `alembic upgrade head`
+  (`c4f8a1d7e2b9`), the same PG 18.7 proof recorded **0/20** `40P01` across queue `INSERT`, queue
+  `UPDATE OF failed_at`, queue `DELETE`, mark `INSERT`, mark `DELETE`, concurrent wave-1 + wave-2
+  (`stored_dataset_rounds_settle`) dataset commits, and `committed`/`committed` on the
+  deterministic `SET CONSTRAINTS` step, with exact flags across all four stored-page tables plus
+  `public_benchmark_parts`, clean `ROLLBACK TO SAVEPOINT` isolation, zero pending residue, clean
+  `downgrade 8e0d251960a9` / `upgrade head` round-trip, and `+2.68%` warm median overhead
+  (`122.03 ms` -> `125.30 ms`, ~`6.5 µs`/row) on a 500-row empty-pending `score_refresh_queue`
+  batch (cold `125.00 ms` -> `124.87 ms`).
 
 ## Consequences
 
 - Dataset publication and analysis deletion preserve exact in-method failure attribution without
   firing `campaign_keys_settle`, `zz_sdr_*`, `stored_dataset_rounds_settle`, or future STA-868A /
   STA-1024-A drains early.
-- STA-868A and STA-1024-A can land in either order once this prerequisite rolls out, with
-  `campaign_viewers` always settling last.
-- Neither this ADR nor its prerequisite PR fixes the pre-existing wave-1 `campaign_keys_settle` vs
-  `stored_page_flags` cycle (`STA-1026`).
+- Revision `c4f8a1d7e2b9` (`STA-1026`) closes the pre-existing wave-1 `campaign_keys_settle` vs
+  `stored_page_flags` / `stored_page_mark_flag_*` deadlock in an additive function-only migration
+  release ahead of STA-868A and STA-1024-A.
+- STA-868A and STA-1024-A can land in either order once `LOCK-ORDER-PRE` and `STA-1026` roll out,
+  with `campaign_viewers` always settling last.
