@@ -44,7 +44,7 @@ verified `(app)` layout.
   ordinary, and refuses a partial triple. Development identity skips the comparison, because the
   bridge sends only `X-Dev-User` and the API's fixture need not match the page's switched role or
   review toggle. An early answer with no triple (an older API), or one whose
-  request started 240 s or more before the take, gets one ordinary mint.
+  request started 240 s or more before the provider reads it, gets one ordinary mint.
 - **Another account first.** The script listens on `ge-benchmark-cache-v1` from before it posts. A
   different scope, sign-out's empty one included, aborts the mint and leaves a `changed` mark naming the
   viewer the document was rendered for. `BenchmarkSession` adopts the script's channel and, on a mark
@@ -53,9 +53,10 @@ verified `(app)` layout.
 - **Time.** The script and provider apply Zero's 10 s connect deadline for headers and JSON. An unclaimed
   answer is erased 240 s after its request started. The provider renews a token 240 s after its request
   started, by the page's monotonic clock. These are one-shot timers, not polling.
-- **Lifecycle.** A prerendering document starts nothing until `prerenderingchange`. `pagehide` cancels
-  an unclaimed mint and drops a claimed one still in flight; a persisted `pageshow` mints again.
-  `clearBenchmarkSession` cancels the mint at any stage. The generation watch is unchanged.
+- **Lifecycle.** The script starts nothing in a prerendering document, and the provider mints at
+  `prerenderingchange`. `pagehide` cancels an unclaimed mint and drops a claimed one still in flight;
+  a persisted `pageshow` mints again. `clearBenchmarkSession` cancels the mint at any stage. The
+  generation watch is unchanged.
 
 ## Alternatives considered
 

@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: Named because docs-rendering.md changed. Searched for account, identity, cross-tab and docs-rendering and read lines 34-40 and 295-299 (editor recovery and server list on an identity change); the rest was not read."
   details: "docs-rendering.md adds one sentence: an account change another tab announces before the shell mounts now blocks the shell too (ADR-0057); the passages read here are unchanged by it."
+- note: "okf/adrs/adr-0057-document-start-token-mint.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T14:41:47.754872Z"
+  kind: reread
+  status: pass
+  method: "Read all lines of okf/adrs/adr-0057-document-start-token-mint.md in full against web/src/app/(app)/layout.tsx:16,34-38 (dev branch renders no script; script under IdentityProvider), web/src/app/layout.tsx (no authenticatedIdentity, so the root renders before verification), web/next.config.ts and web/src/proxy.ts (no CSP or nonce), web/src/lib/early-mint.ts:38-80 (prerender/slot/BroadcastChannel skip, deadline timer and late-JSON check, 240 s expiry, slot reserved before fetch, onmessage set before fetch, changed = scope, pagehide), 115, zero-reads.tsx:138-179 (accept, malformed, dev skip, mint deadline, adopt pagehide/pageshow, legacy or 240 s answer gets one mint), 246, 257-269 (microtask take, prerenderingchange), benchmark-session.tsx:71,105,138,142, app-shell.tsx:29 (notice text) and routers/sync_reads.py:27-29. Two statements were corrected in this PR (the 240 s check runs when the provider reads the answer; the script never runs in a prerendering document). Not checkable against code: the Measurement section (from the 2026-12-16 experiment file) and the beforeInteractive queue claim (from the research verdict's reading of Next 16.4.6)."
+  details: "New ADR for STA-463-EARLYMINT; reread after its last edit."
