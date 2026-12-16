@@ -23,6 +23,7 @@ import type { Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
+import { announceAccountChange, mintedScope, renewIn, takeEarlyMint, TOKEN_DEADLINE_MS, viewerScope, type EarlyHandoff } from "./early-mint";
 import {
   openCountedKeysetPage,
   openCustomMemberList,
@@ -65,10 +66,10 @@ export type {
 /** A hidden tab keeps its replica, so showing it costs nothing: as long as Zero's timer can wait. */
 export const HIDDEN_TAB_DISCONNECT_MS = MAX_TIMEOUT_MS;
 
-// Zero's own connect deadline (CONNECT_TIMEOUT_MS, 10 s), applied to the token mint that comes before the connect.
-const TOKEN_DEADLINE_MS = 10_000;
 /** The Zero package, loaded on its own so the first creation overlaps it with the mint. */
 export const zeroPackage = { load: (): Promise<typeof import("@rocicorp/zero")> => import("@rocicorp/zero") };
+/** A usable mint answer: its token, when its request started, its expiry, list generation and key prefix. */
+type Minted = { token: string; startedAt: number; expiresAt?: number; listGeneration?: number; keyPrefix?: string };
 /** An overlay read beside REST: a pending replica changes nothing REST already shows. */
 const settled = <T,>(read: T | typeof ZERO_PENDING): T | undefined => (read === ZERO_PENDING ? undefined : read);
 /** The reason a revoked client sends a read to REST: only a read that names a resource has one to report. */
@@ -82,8 +83,10 @@ const ZeroListChangedContext = createContext<number | undefined>(undefined);
 
 /** Mount an optional, memory-only metadata replica bound to the current verified identity. */
 export function ZeroReadProvider({ children }: { children: ReactNode }) {
-  const { identity } = useIdentity();
+  const { identity, isDevelopment } = useIdentity();
   const userId = identity.userId;
+  // The viewer a mint must name: the server's scope fields, compared with the verified page's.
+  const scope = viewerScope(identity);
   // Invitations store their email in lower case.
   // Review findings left as is. It cannot arrive late and restart the client: the server sends it with `userId`. Dropping the match
   // because `users.email` may differ would list other people's invitations, which `billingOrganizations.detail` syncs.
@@ -132,22 +135,56 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       refresh = setTimeout(() => void connect(), Math.min(30_000 * 2 ** (skews - 1), MAX_TIMEOUT_MS));
     };
     /** A sync credential from the server-owned bridge, the list generation it was minted under and the deployment's key prefix; a mint still pending at the deadline fails like a refused one. */
-    const mint = async (): Promise<{ token: string; listGeneration?: number; keyPrefix?: string }> => {
+    /** A mint answer this viewer may use, with when to renew it; one naming another account blocks the page through the session. */
+    const accept = (payload: unknown, startedAt: number, jsonAt?: number): Minted => {
+      if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
+      const minted = mintedScope(payload);
+      if (minted === "malformed") throw new Error("Invalid metadata sync credential.");
+      if (minted !== "legacy" && minted !== scope) { announceAccountChange(); throw new Error("Metadata sync credential names another account."); }
+      const expiresAt = "expires_at" in payload && Number.isSafeInteger(payload.expires_at) ? payload.expires_at as number : undefined;
+      // A fresh answer already inside its renewal margin fails here, so the 30 s retry applies instead of a tight loop.
+      if (expiresAt !== undefined && renewIn(expiresAt, startedAt) <= 0) throw new Error("Metadata sync credential expires too soon.");
+      markToken(jsonAt);
+      return { token: payload.token, startedAt, expiresAt, listGeneration: "permissions_generation" in payload && typeof payload.permissions_generation === "number" ? payload.permissions_generation : undefined,
+        keyPrefix: "api_key_prefix" in payload && typeof payload.api_key_prefix === "string" ? payload.api_key_prefix : undefined };
+    };
+    /** A sync credential from the server-owned bridge, the list generation it was minted under and the deployment's key prefix; a mint still pending at the deadline fails like a refused one. */
+    const mint = async (): Promise<Minted> => {
       const deadline = new AbortController();
       const abandon = () => deadline.abort();
       const timer = setTimeout(abandon, TOKEN_DEADLINE_MS);
       controller.signal.addEventListener("abort", abandon);
+      const startedAt = performance.now();
       try {
         const response = await fetch(`${API_BASE_URL}/sync/token`, { method: "POST", cache: "no-store", signal: deadline.signal });
         if (!response.ok) throw new Error("Metadata sync unavailable.");
-        const payload: unknown = await response.json();
-        if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
-        markToken();
-        return { token: payload.token, listGeneration: "permissions_generation" in payload && typeof payload.permissions_generation === "number" ? payload.permissions_generation : undefined,
-          keyPrefix: "api_key_prefix" in payload && typeof payload.api_key_prefix === "string" ? payload.api_key_prefix : undefined };
+        return accept(await response.json(), startedAt);
       } finally {
         clearTimeout(timer);
         controller.signal.removeEventListener("abort", abandon);
+      }
+    };
+    /** The document's own mint, used when it names this viewer and is still fresh; an older API's answer or a stale one gets one ordinary mint instead. */
+    const adopt = async (handoff: EarlyHandoff): Promise<Minted> => {
+      const abandon = () => handoff.abort();
+      // Leaving for the back/forward cache drops this attempt; a restored page starts an ordinary one.
+      const hide = () => {
+        attempt += 1;
+        handoff.abort();
+        window.addEventListener("pageshow", (event) => { if (event.persisted && active) void connect(); }, { once: true });
+      };
+      controller.signal.addEventListener("abort", abandon);
+      window.addEventListener("pagehide", hide, { once: true });
+      try {
+        const answer = await handoff.settled;
+        if (!answer.ok) throw new Error("Metadata sync unavailable.");
+        const payload = answer.payload && typeof answer.payload === "object" ? answer.payload : undefined;
+        const expiresAt = payload && "expires_at" in payload && Number.isSafeInteger(payload.expires_at) ? payload.expires_at as number : undefined;
+        if (payload && (mintedScope(payload) === "legacy" || (expiresAt !== undefined && renewIn(expiresAt, handoff.startedAt) <= 0))) return await mint();
+        return accept(answer.payload, handoff.startedAt, answer.jsonAt);
+      } finally {
+        controller.signal.removeEventListener("abort", abandon);
+        window.removeEventListener("pagehide", hide);
       }
     };
     /** Watch the viewer's own row: a list generation past the token's takes over any mint in flight with a fresh one, and the new token makes Zero re-run every query. */
@@ -167,8 +204,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       /** Stop the watch and drop its view. */
       unwatch = () => { unwatch = undefined; unsubscribe(); view.destroy(); };
     };
-    /** Refresh a dedicated sync credential through the server-owned authenticated bridge. */
-    const connect = async () => {
+    /** Refresh a dedicated sync credential through the server-owned authenticated bridge, the first time from the document's own mint when it has one. */
+    const connect = async (early?: EarlyHandoff) => {
       const mine = attempt;
       /** False once this effect ends or a skew has started a newer attempt. */
       const current = () => active && mine === attempt;
@@ -180,7 +217,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       // The catch is attached where the import is created, so a rejection before the await is not unhandled.
       const loading = zero ? undefined : zeroPackage.load().then((loaded) => ({ loaded }), (error: unknown) => ({ error }));
       try {
-        const answer = await mint();
+        const answer = early ? await adopt(early) : await mint();
         const token = answer.token;
         const listGeneration = answer.listGeneration;
         keyPrefix = answer.keyPrefix;
@@ -209,8 +246,9 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         }
         if (!current()) return;
         if (zero && minted !== undefined && !unwatch) watch(zero);
-        // A client that ran the whole interval unskewed is healthy, so the next skew starts again at 30 s.
-        refresh = setTimeout(() => { skews = 0; void connect(); }, 4 * 60_000);
+        // A client that ran the whole interval unskewed is healthy, so the next skew starts again at 30 s; an answer with no expiry keeps the 4 minutes.
+        const renewal = answer.expiresAt === undefined ? 4 * 60_000 : Math.max(0, renewIn(answer.expiresAt, answer.startedAt));
+        refresh = setTimeout(() => { skews = 0; void connect(); }, renewal);
       } catch {
         if (!current()) return;
         setConnection({ generation, userId, revokedAt, failed: true, cause: failure, keyPrefix });
@@ -220,16 +258,26 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         refresh = setTimeout(() => void connect(), 30_000);
       }
     };
+    /** Start one microtask later, so a Strict Mode replay retires first; a hosted viewer's first start takes the document's mint. */
+    const start = () => queueMicrotask(() => {
+      if (!active) return;
+      const early = isDevelopment ? undefined : takeEarlyMint(scope);
+      // Another account was announced before this mounted: the session blocks the page, so nothing starts.
+      if (early !== "changed") void connect(early);
+    });
+    const prerendering = (document as Document & { prerendering?: boolean }).prerendering;
     if (revokedAt !== undefined) refresh = setTimeout(() => void connect(), 30_000);
-    else void connect();
+    else if (prerendering) document.addEventListener("prerenderingchange", start, { once: true });
+    else start();
     return () => {
       active = false;
+      document.removeEventListener("prerenderingchange", start);
       controller.abort();
       if (refresh) clearTimeout(refresh);
       unwatch?.();
       if (zero) void zero.close();
     };
-  }, [cacheURL, userId, email, generation, revokedAt]);
+  }, [cacheURL, userId, email, generation, revokedAt, scope, isDevelopment]);
   // A failure no mounted read saw still keeps the next read on REST, as one a read saw does (STA-890).
   useEffect(() => (connection.zero ? watchConnection(connection.zero) : undefined), [connection.zero]);
   const mine = connection.userId === userId;

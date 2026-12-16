@@ -54,6 +54,20 @@ it("renders a neutral recovery shell without opening account-scoped reads", () =
   expect(fake.liveMount).not.toHaveBeenCalled();
 });
 
+it("blocks with the reload notice when the document's mint heard another account before mount", () => {
+  // What the early-mint script leaves after another tab announces a different account: a credential-free mark.
+  Object.assign(document, { __geEarlyMint: { take: () => "changed", cancel: vi.fn(), adopt: () => undefined, changed: true } });
+  try {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "admin-a", role: "admin", displayName: "Admin", canReview: true }}><AccountScopedShell><p>Private route content</p></AccountScopedShell></IdentityProvider></QueryClientProvider>);
+    expect(screen.getByText("Your account changed in another tab.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeVisible();
+    expect(screen.queryByText("Private route content")).not.toBeInTheDocument();
+  } finally {
+    delete (document as unknown as { __geEarlyMint?: unknown }).__geEarlyMint;
+  }
+});
+
 it("shows navigation and private content immediately, then hides it on account change", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "admin-a", role: "admin", displayName: "Admin", canReview: true }}><AccountScopedShell><p>Private route content</p></AccountScopedShell></IdentityProvider></QueryClientProvider>);
