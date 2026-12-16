@@ -353,6 +353,46 @@ async def _prepare_cohort(
 
 
 @dataclass(frozen=True)
+class HumanReviewPreparationReceipt:
+    """Internal preparation proof of the scope, family, owners and routes settled."""
+
+    read: HumanReviewRead
+    scope_key: str
+    family: TaskFamily
+    covered_owners: frozenset[tuple[UUID, UUID]]
+    inventory_digest: str
+    deployments: frozenset[str]
+
+
+def _inventory_evidence(
+    rows: list[_InventoryRow],
+) -> tuple[frozenset[tuple[UUID, UUID]], frozenset[str]]:
+    """Collect covered (group, task) owners and job deployments from *rows*."""
+    owners = frozenset((row.group.group_id, row.task.task_id) for row in rows)
+    deployments = frozenset(row.job.deployment for row in rows)
+    return owners, deployments
+
+
+def _build_receipt(
+    read: HumanReviewRead,
+    scope: _Scope,
+    family: TaskFamily,
+    covered_owners: frozenset[tuple[UUID, UUID]],
+    identity: str,
+    deployments: frozenset[str],
+) -> HumanReviewPreparationReceipt:
+    """Bundle the public read with the verified scope, family and owner evidence."""
+    return HumanReviewPreparationReceipt(
+        read=read,
+        scope_key=scope.key,
+        family=family,
+        covered_owners=covered_owners,
+        inventory_digest=identity,
+        deployments=deployments,
+    )
+
+
+@dataclass(frozen=True)
 class _Prepared:
     """One preparation's outcome, recorded only if its inventory has not moved."""
 
@@ -362,6 +402,8 @@ class _Prepared:
     coverage: list[dict[str, Any]]
     waiting: bool
     intended: int
+    covered_owners: frozenset[tuple[UUID, UUID]] = frozenset()
+    deployments: frozenset[str] = frozenset()
 
 
 async def _prepare_human_review(
@@ -374,14 +416,18 @@ async def _prepare_human_review(
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
     secrets: SecretStore | None = None,
-) -> HumanReviewRead:
+) -> HumanReviewPreparationReceipt:
     """Render the scope's finished runs outside locks, then record what changed."""
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
     family = await _task_family(session, task_id)
     scope, contract_task, rows, identity = await _inventory(session, group, task_id)
+    covered_owners, deployments = _inventory_evidence(rows)
     latest = await _collection(session, scope, family)
     if not rows or _unchanged(latest, identity):
-        return await read_human_review(session, principal, group_id, task_id)
+        read = await read_human_review(session, principal, group_id, task_id)
+        return _build_receipt(
+            read, scope, family, covered_owners, identity, deployments
+        )
     final = [row for row in rows if _final(row)]
     trials = list(
         await session.scalars(
@@ -430,7 +476,16 @@ async def _prepare_human_review(
         state = "collecting_runs"
     else:
         state = "insufficient_eligible_outputs"
-    prepared = _Prepared(identity, state, eligible, coverage, waiting, _intended(rows))
+    prepared = _Prepared(
+        identity,
+        state,
+        eligible,
+        coverage,
+        waiting,
+        _intended(rows),
+        covered_owners,
+        deployments,
+    )
     return await _record_preparation(
         session, principal, group_id, task_id, scope, family, prepared
     )
@@ -511,19 +566,32 @@ async def _record_preparation(
     scope: _Scope,
     family: TaskFamily,
     prepared: _Prepared,
-) -> HumanReviewRead:
-    """Serialize on the scope's task, then record unless its inventory moved."""
+) -> HumanReviewPreparationReceipt:
+    """Serialize on the scope's task, then record unless scope or inventory moved."""
     await session.close()
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
     await _lock_scope(session, scope, family, principal)
     latest = await _collection(session, scope, family)
-    _, contract_task, _, identity = await _inventory(session, group, task_id)
-    if identity != prepared.identity:
+    current_family = await _task_family(session, task_id)
+    current_scope, contract_task, current_rows, identity = await _inventory(
+        session, group, task_id
+    )
+    covered_owners, deployments = _inventory_evidence(current_rows)
+    if (
+        current_scope != scope
+        or current_family != family
+        or identity != prepared.identity
+        or covered_owners != prepared.covered_owners
+        or deployments != prepared.deployments
+    ):
         raise HumanReviewConflict(
             "execution membership changed during preparation; prepare again"
         )
     if _unchanged(latest, identity):
-        return await read_human_review(session, principal, group_id, task_id)
+        read = await read_human_review(session, principal, group_id, task_id)
+        return _build_receipt(
+            read, scope, family, covered_owners, identity, deployments
+        )
     if latest is None:
         collection = _new_round(scope, family, contract_task, 1, prepared)
         session.add(collection)
@@ -546,7 +614,10 @@ async def _record_preparation(
         if latest.state != "ready":
             changes |= _round_fields(contract_task, prepared)
         if all(getattr(latest, key) == value for key, value in changes.items()):
-            return await read_human_review(session, principal, group_id, task_id)
+            read = await read_human_review(session, principal, group_id, task_id)
+            return _build_receipt(
+                read, scope, family, covered_owners, identity, deployments
+            )
         for key, value in changes.items():
             setattr(latest, key, value)
         latest.updated_at = datetime.now(UTC)
@@ -560,7 +631,38 @@ async def _record_preparation(
         )
         await session.flush()
     await _touch_review_events(session, scope, family)
-    return await read_human_review(session, principal, group_id, task_id)
+    read = await read_human_review(session, principal, group_id, task_id)
+    return _build_receipt(read, scope, family, covered_owners, identity, deployments)
+
+
+async def prepare_human_review_with_receipt(
+    session: AsyncSession,
+    principal: Principal,
+    group_id: UUID,
+    task_id: UUID,
+    storage: ObjectStorage,
+    *,
+    original_storage: ObjectStorage | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
+    secrets: SecretStore | None = None,
+) -> HumanReviewPreparationReceipt:
+    """Freeze one comparison and return internal scope and owner proof."""
+    try:
+        receipt = await _prepare_human_review(
+            session,
+            principal,
+            group_id,
+            task_id,
+            storage,
+            original_storage=original_storage,
+            lane_output_storage=lane_output_storage,
+            secrets=secrets,
+        )
+        await session.commit()
+        return receipt
+    except BaseException:
+        await session.rollback()
+        raise
 
 
 async def prepare_human_review(
@@ -575,8 +677,8 @@ async def prepare_human_review(
     secrets: SecretStore | None = None,
 ) -> HumanReviewRead:
     """Freeze one comparison; concurrent callers settle on the first committed row."""
-    try:
-        result = await _prepare_human_review(
+    return (
+        await prepare_human_review_with_receipt(
             session,
             principal,
             group_id,
@@ -586,8 +688,4 @@ async def prepare_human_review(
             lane_output_storage=lane_output_storage,
             secrets=secrets,
         )
-        await session.commit()
-        return result
-    except BaseException:
-        await session.rollback()
-        raise
+    ).read

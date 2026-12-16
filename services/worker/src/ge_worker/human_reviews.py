@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -20,13 +20,15 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.db.tables.human_reviews import HumanReviewCollection
-from ge_api.human_review_schemas import HumanReviewRead
 from ge_api.services.benchmark_access import private_group
 from ge_api.services.human_review_access import TaskFamily, scope_key, task_versions
+from ge_api.services.human_review_preparation import (
+    HumanReviewPreparationReceipt,
+    prepare_human_review_with_receipt,
+)
 from ge_api.services.human_reviews import (
     HumanReviewNotFound,
     HumanReviewReadOnly,
-    prepare_human_review,
 )
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_group_retries import owner_principal
@@ -37,7 +39,9 @@ from ge_core.ports.storage import ObjectStorage
 logger = logging.getLogger(__name__)
 
 #: Prepare one group's task as its submitter: (session, group, task, submitter).
-_Prepare = Callable[[AsyncSession, UUID, UUID, str], Awaitable[HumanReviewRead]]
+_Prepare = Callable[
+    [AsyncSession, UUID, UUID, str], Awaitable[HumanReviewPreparationReceipt]
+]
 
 
 class _Candidate(NamedTuple):
@@ -137,12 +141,46 @@ async def prepare_reviews(
         )
         if not rows:
             return 0
+        # Re-read locked rows in a fresh snapshot; any scope, family or deployment
+        # change while waiting for the row lock stays pending for the next pass.
+        fresh_rows = (
+            await session.execute(
+                sa.select(
+                    RunGroup.group_id,
+                    RunGroupTask.task_id,
+                    RunGroup.submitted_by,
+                    scope_key(),
+                    Task.org,
+                    Task.name,
+                )
+                .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+                .join(Task, Task.task_id == RunGroupTask.task_id)
+                .where(
+                    sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(
+                        [(row[0], row[1]) for row in rows]
+                    ),
+                    RunGroupTask.review_snapshot.is_not(None),
+                    deployed,
+                )
+            )
+        ).all()
+        fresh_by_pair = {
+            (group_id, task_id): (owner, key, org, name)
+            for group_id, task_id, owner, key, org, name in fresh_rows
+        }
+        kept = [
+            row
+            for row in rows
+            if fresh_by_pair.get((row[0], row[1])) == (row[2], row[3], row[4], row[5])
+        ]
+        if not kept:
+            return 0
         stamped_at = rows[0][-1]
         await session.execute(
             sa.update(RunGroupTask)
             .where(
                 sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(
-                    [(row.group_id, row.task_id) for row in rows]
+                    [(row[0], row[1]) for row in kept]
                 )
             )
             .values(review_last_attempted_at=sa.func.now())
@@ -151,16 +189,16 @@ async def prepare_reviews(
     # Groups in one scope share each task's comparison across its versions, so prepare
     # it once, as the first selected submitter who still has Edit access.
     pending: dict[tuple[str, TaskFamily], list[_Candidate]] = {}
-    for group_id, task_id, owner, key, org, name, _ in rows:
+    for group_id, task_id, owner, key, org, name, _ in kept:
         pending.setdefault((key, (org, name)), []).append(
             _Candidate(group_id, task_id, owner)
         )
 
     async def prepare(
         session: AsyncSession, group_id: UUID, task_id: UUID, owner: str
-    ) -> HumanReviewRead:
-        """Prepare as *owner*, with this worker's own storage and secrets."""
-        return await prepare_human_review(
+    ) -> HumanReviewPreparationReceipt:
+        """Prepare as *owner*, returning internal scope and owner proof."""
+        return await prepare_human_review_with_receipt(
             session,
             await owner_principal(session, owner),
             group_id,
@@ -174,9 +212,33 @@ async def prepare_reviews(
     prepared = 0
     for (key, family), candidates in pending.items():
         prepared += await _prepare_scope(
-            sessions, prepare, key, family, candidates, stamped_at
+            sessions,
+            prepare,
+            key,
+            family,
+            candidates,
+            stamped_at,
+            deployment=deployment,
         )
     return prepared
+
+
+def _valid_receipt(
+    receipt: Any,
+    key: str,
+    family: TaskFamily,
+    owner: tuple[UUID, UUID],
+    deployment: str | None,
+) -> bool:
+    """Require matching scope, family, digest, covered owner and route evidence."""
+    return (
+        isinstance(receipt, HumanReviewPreparationReceipt)
+        and receipt.scope_key == key
+        and receipt.family == family
+        and bool(receipt.inventory_digest)
+        and owner in receipt.covered_owners
+        and (deployment is None or deployment in receipt.deployments)
+    )
 
 
 async def _prepare_scope(
@@ -186,10 +248,13 @@ async def _prepare_scope(
     family: TaskFamily,
     candidates: list[_Candidate],
     stamped_at: datetime,
+    *,
+    deployment: str | None = None,
 ) -> bool:
-    """Prepare one scope's task as the first submitter allowed to, then mark it settled,
-    or due again after a failure; returns whether its newest round is ready."""
-    settled: list[UUID] | None = None
+    """Prepare one scope's task as the first submitter allowed to, mark verified owners
+    settled, skip marking on mismatch, or mark due after a failure."""
+    owners_to_mark: set[tuple[UUID, UUID]] | None = None
+    mark_due = False
     ready = False
     queue, widened = list(candidates), False
     seen = [candidate.group_id for candidate in candidates]
@@ -197,10 +262,23 @@ async def _prepare_scope(
         group_id, task_id, owner = queue.pop(0)
         try:
             async with sessions() as session:
-                result = await prepare(session, group_id, task_id, owner)
+                receipt = await prepare(session, group_id, task_id, owner)
                 await session.commit()
-            ready = result.state == "ready"
-            settled = []
+            if not _valid_receipt(
+                receipt, key, family, (group_id, task_id), deployment
+            ):
+                # A stale, empty or mismatched receipt invalidates the whole mark.
+                logger.warning(
+                    "human review scope mismatch group=%s task=%s expected=%s",
+                    group_id,
+                    task_id,
+                    key,
+                )
+                owners_to_mark = None
+                ready = False
+                break
+            ready = receipt.read.state == "ready"
+            owners_to_mark = set(receipt.covered_owners)
             break
         except (HumanReviewReadOnly, HumanReviewNotFound) as exc:
             # A refusal only a new finish can change; the next submitter may pass.
@@ -210,7 +288,7 @@ async def _prepare_scope(
                 task_id,
                 type(exc).__name__,
             )
-            settled = [*(settled or []), group_id]
+            owners_to_mark = {*(owners_to_mark or set()), (group_id, task_id)}
             if not queue and not widened:
                 # The scope's other submitters, then a shared scope's benchmark owner,
                 # so revoked grants strand no run.
@@ -229,12 +307,21 @@ async def _prepare_scope(
                 task_id,
                 type(exc).__name__,
             )
-            settled = None
+            owners_to_mark = None
+            mark_due = True
             break
-    async with sessions() as session:
-        if settled is not None:
-            await _mark_prepared(session, key, family, stamped_at, settled, seen)
-        else:
+    if owners_to_mark is not None:
+        async with sessions() as session:
+            await _mark_prepared(
+                session,
+                key,
+                family,
+                stamped_at,
+                owners=frozenset(owners_to_mark),
+                seen=seen,
+            )
+    elif mark_due:
+        async with sessions() as session:
             await _mark_due(
                 session, [(row.group_id, row.task_id) for row in candidates]
             )
@@ -286,20 +373,23 @@ async def _mark_prepared(
     key: str,
     family: TaskFamily,
     stamped_at: datetime,
-    refused: list[UUID],
+    *,
+    owners: frozenset[tuple[UUID, UUID]],
     seen: list[UUID],
 ) -> None:
-    """Record the scope's task as prepared through *stamped_at*, or only the *refused*
-    groups when nobody prepared; *seen* are the groups this pass knew of."""
-    # Stamping the whole scope loses no run that committed after the inventory read:
-    # its own finish step (`JobService.finish`, a retried Temporal activity) prepares
-    # the task after that commit, with no watermark filter.
+    """Record *owners* still in (*key*, *family*) as prepared through *stamped_at*;
+    *seen* are the groups this pass knew of."""
+    if not owners:
+        return
+    # Intersect *owners* with fresh `scope_key() == key` so moved groups stay due.
     groups = sa.select(RunGroup.group_id).where(scope_key() == key)
     await session.execute(
         sa.update(RunGroupTask)
         .where(
             RunGroupTask.task_id.in_(task_versions(family)),
-            RunGroupTask.group_id.in_(refused or groups),
+            RunGroupTask.review_snapshot.is_not(None),
+            RunGroupTask.group_id.in_(groups),
+            sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(sorted(owners)),
             # A launch that joined during this pass has no finish yet: a group never
             # prepared stays due for the sweep unless this pass saw it.
             sa.or_(

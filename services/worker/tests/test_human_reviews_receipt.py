@@ -1,0 +1,596 @@
+"""Mocked <1s tests for STA-859A receipt validation, refusal scope, and re-read."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import operators, visitors
+
+from ge_api.human_review_schemas import HumanReviewRead
+from ge_api.services.human_review_access import (
+    HumanReviewConflict,
+    HumanReviewNotFound,
+    HumanReviewReadOnly,
+)
+from ge_api.services.human_review_preparation import HumanReviewPreparationReceipt
+from ge_worker import human_reviews
+from ge_worker.human_reviews import _Candidate
+
+STAMPED_AT = datetime(2026, 12, 16, 11, 0, tzinfo=UTC)
+FAMILY = ("acme", "review-task")
+BENCHMARK_ID = uuid4()
+KP = f"benchmark:{BENCHMARK_ID}:owner:alice:deployment:prod"
+KS = f"benchmark:{BENCHMARK_ID}:deployment:prod"
+
+
+def _read(group_id: UUID, task_id: UUID, *, state: str = "ready") -> HumanReviewRead:
+    """Build a minimal schema-valid public review read."""
+    return HumanReviewRead(
+        group_id=group_id,
+        task_id=task_id,
+        state=state,
+        intended_count=2,
+        eligible_count=2 if state == "ready" else 0,
+        unavailable_count=0,
+        can_review=True,
+    )
+
+
+def _receipt(
+    group_id: UUID,
+    task_id: UUID,
+    *,
+    scope_key: str = KP,
+    family: tuple[str, str] = FAMILY,
+    covered_owners: frozenset[tuple[UUID, UUID]] | None = None,
+    inventory_digest: str = "sha256:" + "a" * 64,
+    deployments: frozenset[str] = frozenset({"prod"}),
+    state: str = "ready",
+) -> HumanReviewPreparationReceipt:
+    """Build an internal preparation receipt with explicit scope and owner proof."""
+    owners = (
+        frozenset({(group_id, task_id)}) if covered_owners is None else covered_owners
+    )
+    return HumanReviewPreparationReceipt(
+        read=_read(group_id, task_id, state=state),
+        scope_key=scope_key,
+        family=family,
+        covered_owners=owners,
+        inventory_digest=inventory_digest,
+        deployments=deployments,
+    )
+
+
+def _session_factory(session: Any | None = None):
+    """Wrap one mocked AsyncSession in an async context manager factory."""
+    current = session if session is not None else AsyncMock()
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield the mocked async session."""
+        yield current
+
+    return sessions, current
+
+
+def _compile(statement: Any) -> str:
+    """Compile SQLAlchemy statement text for PostgreSQL dialect checks."""
+    return str(
+        statement.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+
+async def test_scope_mismatch_receipt_credits_neither_h_nor_prior_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """G and H selected at Kp with a Ks receipt (with or without a prior refusal)
+    skip marking completely; same-key control marks covered owners."""
+    g_id, h_id, r_id = uuid4(), uuid4(), uuid4()
+    t_g, t_h, t_r = uuid4(), uuid4(), uuid4()
+    sessions, _ = _session_factory()
+    mark_prepared = AsyncMock()
+    mark_due = AsyncMock()
+    monkeypatch.setattr(human_reviews, "_mark_prepared", mark_prepared)
+    monkeypatch.setattr(human_reviews, "_mark_due", mark_due)
+
+    # 1. Direct C1 mismatch: G and H selected at Kp, G returns a successful Ks receipt.
+    async def prepare_ks(_session, group_id, task_id, _owner):
+        """Simulate G moving to Ks before preparation and preparing Ks alone."""
+        assert (group_id, task_id) == (g_id, t_g)
+        return _receipt(
+            g_id, t_g, scope_key=KS, covered_owners=frozenset({(g_id, t_g)})
+        )
+
+    ready = await human_reviews._prepare_scope(
+        sessions,  # type: ignore[arg-type]
+        prepare_ks,
+        KP,
+        FAMILY,
+        [_Candidate(g_id, t_g, "alice"), _Candidate(h_id, t_h, "alice")],
+        STAMPED_AT,
+        deployment="prod",
+    )
+    assert ready is False
+    mark_prepared.assert_not_awaited()
+    mark_due.assert_not_awaited()
+
+    # 2. Prior refusal followed by a Ks receipt invalidates the whole mark.
+    calls: list[tuple[UUID, UUID, str]] = []
+
+    async def refuse_then_ks(_session, group_id, task_id, owner):
+        """Refuse first candidate, then return a mismatched Ks receipt on the second."""
+        calls.append((group_id, task_id, owner))
+        if group_id == r_id:
+            raise HumanReviewReadOnly("benchmark Edit access is required")
+        return _receipt(
+            g_id, t_g, scope_key=KS, covered_owners=frozenset({(g_id, t_g)})
+        )
+
+    ready = await human_reviews._prepare_scope(
+        sessions,  # type: ignore[arg-type]
+        refuse_then_ks,
+        KP,
+        FAMILY,
+        [
+            _Candidate(r_id, t_r, "bob"),
+            _Candidate(g_id, t_g, "alice"),
+            _Candidate(h_id, t_h, "alice"),
+        ],
+        STAMPED_AT,
+        deployment="prod",
+    )
+    assert ready is False
+    assert calls == [(r_id, t_r, "bob"), (g_id, t_g, "alice")]
+    mark_prepared.assert_not_awaited()
+    mark_due.assert_not_awaited()
+
+    # 3. Same-key control: Kp receipt covering G and H marks both and reports ready.
+    covered = frozenset({(g_id, t_g), (h_id, t_h)})
+
+    async def prepare_kp(_session, group_id, task_id, _owner):
+        """Return a matching Kp receipt covering both G and H."""
+        return _receipt(group_id, task_id, scope_key=KP, covered_owners=covered)
+
+    ready = await human_reviews._prepare_scope(
+        sessions,  # type: ignore[arg-type]
+        prepare_kp,
+        KP,
+        FAMILY,
+        [_Candidate(g_id, t_g, "alice"), _Candidate(h_id, t_h, "alice")],
+        STAMPED_AT,
+        deployment="prod",
+    )
+    assert ready is True
+    mark_due.assert_not_awaited()
+    mark_prepared.assert_awaited_once()
+    args = mark_prepared.await_args.args
+    assert args[1:4] == (KP, FAMILY, STAMPED_AT)
+    assert mark_prepared.await_args.kwargs == {
+        "owners": covered,
+        "seen": [g_id, h_id],
+    }
+
+
+async def test_widened_alternative_mismatch_invalidates_prior_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mismatched receipt from a widened submitter skips marking earlier refusals."""
+    g_id, w_id, t_g, t_w = uuid4(), uuid4(), uuid4(), uuid4()
+    sessions, _ = _session_factory()
+    mark_prepared = AsyncMock()
+    mark_due = AsyncMock()
+    monkeypatch.setattr(human_reviews, "_mark_prepared", mark_prepared)
+    monkeypatch.setattr(human_reviews, "_mark_due", mark_due)
+    monkeypatch.setattr(
+        human_reviews,
+        "_other_submitters",
+        AsyncMock(return_value=[_Candidate(w_id, t_w, "carol")]),
+    )
+
+    async def refuse_then_widened_ks(_session, group_id, task_id, _owner):
+        """Refuse initial candidate; widened alternative returns a Ks receipt."""
+        if group_id == g_id:
+            raise HumanReviewNotFound("no human review group")
+        return _receipt(
+            w_id, t_w, scope_key=KS, covered_owners=frozenset({(w_id, t_w)})
+        )
+
+    ready = await human_reviews._prepare_scope(
+        sessions,  # type: ignore[arg-type]
+        refuse_then_widened_ks,
+        KP,
+        FAMILY,
+        [_Candidate(g_id, t_g, "alice")],
+        STAMPED_AT,
+        deployment="prod",
+    )
+    assert ready is False
+    mark_prepared.assert_not_awaited()
+    mark_due.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "empty-owners",
+        "missing-attempted-owner",
+        "wrong-family",
+        "empty-digest",
+        "wrong-deployment",
+        "bare-read",
+        "none",
+    ],
+)
+async def test_invalid_or_empty_receipt_never_credits_owners(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Empty reads, missing receipts, wrong family, or wrong deployment never mark."""
+    g_id, h_id, t_g, t_h = uuid4(), uuid4(), uuid4(), uuid4()
+    sessions, _ = _session_factory()
+    mark_prepared = AsyncMock()
+    mark_due = AsyncMock()
+    monkeypatch.setattr(human_reviews, "_mark_prepared", mark_prepared)
+    monkeypatch.setattr(human_reviews, "_mark_due", mark_due)
+
+    payloads: dict[str, Any] = {
+        "empty-owners": _receipt(g_id, t_g, covered_owners=frozenset()),
+        "missing-attempted-owner": _receipt(
+            g_id, t_g, covered_owners=frozenset({(h_id, t_h)})
+        ),
+        "wrong-family": _receipt(
+            g_id, t_g, family=("acme", "other"), covered_owners=frozenset({(g_id, t_g)})
+        ),
+        "empty-digest": _receipt(
+            g_id, t_g, inventory_digest="", covered_owners=frozenset({(g_id, t_g)})
+        ),
+        "wrong-deployment": _receipt(
+            g_id,
+            t_g,
+            deployments=frozenset({"staging"}),
+            covered_owners=frozenset({(g_id, t_g)}),
+        ),
+        "bare-read": _read(g_id, t_g),
+        "none": None,
+    }
+
+    async def prepare(_session, _group_id, _task_id, _owner):
+        """Return the invalid or incomplete preparation result under test."""
+        return payloads[case]
+
+    ready = await human_reviews._prepare_scope(
+        sessions,  # type: ignore[arg-type]
+        prepare,
+        KP,
+        FAMILY,
+        [_Candidate(g_id, t_g, "alice"), _Candidate(h_id, t_h, "alice")],
+        STAMPED_AT,
+        deployment="prod",
+    )
+    assert ready is False
+    mark_prepared.assert_not_awaited()
+    mark_due.assert_not_awaited()
+
+
+async def test_all_refused_and_success_marks_keep_scope_and_owner_filters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """All-refused intersects refused owners with fresh scope_key() == key; success
+    marks only covered owners in that fresh scope."""
+    g_id, h_id, t_g, t_h = uuid4(), uuid4(), uuid4(), uuid4()
+    executed: list[Any] = []
+    session = AsyncMock()
+
+    async def execute(statement: Any) -> Any:
+        """Record each UPDATE statement executed by `_mark_prepared`."""
+        executed.append(statement)
+        return SimpleNamespace()
+
+    session.execute = execute
+    sessions, _ = _session_factory(session)
+    monkeypatch.setattr(human_reviews, "_other_submitters", AsyncMock(return_value=[]))
+
+    async def always_refuse(_session, _group_id, _task_id, _owner):
+        """Refuse every submitter so the scope ends in the all-refused path."""
+        raise HumanReviewReadOnly("this benchmark is read-only")
+
+    ready = await human_reviews._prepare_scope(
+        sessions,  # type: ignore[arg-type]
+        always_refuse,
+        KP,
+        FAMILY,
+        [_Candidate(g_id, t_g, "alice"), _Candidate(h_id, t_h, "bob")],
+        STAMPED_AT,
+        deployment="prod",
+    )
+    assert ready is False
+    assert len(executed) == 1
+    sql = _compile(executed[0])
+    assert "UPDATE run_group_tasks" in sql
+    # Fresh scope filter must NEVER be replaced by the refused list.
+    assert "FROM run_groups" in sql
+    assert KP in sql
+    assert str(g_id) in sql and str(h_id) in sql
+    assert str(t_g) in sql and str(t_h) in sql
+    assert "review_snapshot IS NOT NULL" in sql
+    assert "review_prepared_at IS NOT NULL" in sql
+    session.commit.assert_awaited_once()
+
+    # Success path where only G is in covered_owners must constrain UPDATE to G only.
+    executed.clear()
+    session.commit.reset_mock()
+
+    async def prepare_only_g(_session, _group_id, _task_id, _owner):
+        """Return a valid Kp receipt whose inventory covered only G."""
+        return _receipt(
+            g_id,
+            t_g,
+            scope_key=KP,
+            covered_owners=frozenset({(g_id, t_g)}),
+            state="collecting_runs",
+        )
+
+    ready = await human_reviews._prepare_scope(
+        sessions,  # type: ignore[arg-type]
+        prepare_only_g,
+        KP,
+        FAMILY,
+        [_Candidate(g_id, t_g, "alice"), _Candidate(h_id, t_h, "bob")],
+        STAMPED_AT,
+        deployment="prod",
+    )
+    assert ready is False
+    assert len(executed) == 1
+    sql = _compile(executed[0])
+    assert "FROM run_groups" in sql and KP in sql
+    assert str(g_id) in sql and str(t_g) in sql
+    assert str(t_h) not in sql
+
+
+async def test_conflict_or_error_marks_selected_candidates_due(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unexpected error or HumanReviewConflict leaves selected candidates due."""
+    g_id, h_id, t_g, t_h = uuid4(), uuid4(), uuid4(), uuid4()
+    sessions, _ = _session_factory()
+    mark_prepared = AsyncMock()
+    mark_due = AsyncMock()
+    monkeypatch.setattr(human_reviews, "_mark_prepared", mark_prepared)
+    monkeypatch.setattr(human_reviews, "_mark_due", mark_due)
+
+    async def raise_conflict(_session, _group_id, _task_id, _owner):
+        """Simulate recorder rejecting a mid-render scope or inventory move."""
+        raise HumanReviewConflict("execution membership changed during preparation")
+
+    ready = await human_reviews._prepare_scope(
+        sessions,  # type: ignore[arg-type]
+        raise_conflict,
+        KP,
+        FAMILY,
+        [_Candidate(g_id, t_g, "alice"), _Candidate(h_id, t_h, "alice")],
+        STAMPED_AT,
+        deployment="prod",
+    )
+    assert ready is False
+    mark_prepared.assert_not_awaited()
+    mark_due.assert_awaited_once()
+    assert mark_due.await_args.args[1] == [(g_id, t_g), (h_id, t_h)]
+
+
+async def test_prepare_reviews_post_lock_reread_drops_changed_rows_keeping_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After FOR UPDATE locks rows, a fresh SELECT re-checks scope, family, submitter,
+    and deployment; changed rows stay pending and kept rows keep pick order."""
+    g_keep_1, g_moved, g_retagged, g_keep_2 = uuid4(), uuid4(), uuid4(), uuid4()
+    t1, t2, t3, t4 = uuid4(), uuid4(), uuid4(), uuid4()
+    picked = [
+        (g_keep_1, t1, "alice", KP, "acme", "t-first", STAMPED_AT),
+        (g_moved, t2, "alice", KP, "acme", "t-moved", STAMPED_AT),
+        (g_retagged, t3, "alice", KP, "acme", "t-retag", STAMPED_AT),
+        (g_keep_2, t4, "bob", KP, "acme", "t-second", STAMPED_AT),
+    ]
+    # Fresh re-read returns rows out of order; g_moved changed to Ks; g_retagged gone.
+    fresh = [
+        (g_keep_2, t4, "bob", KP, "acme", "t-second"),
+        (g_moved, t2, "alice", KS, "acme", "t-moved"),
+        (g_keep_1, t1, "alice", KP, "acme", "t-first"),
+    ]
+    executed: list[Any] = []
+    session = AsyncMock()
+
+    async def execute(statement: Any) -> Any:
+        """Serve locked pick, fresh re-read, and attempt-timestamp update in order."""
+        executed.append(statement)
+        if len(executed) == 1:
+            return SimpleNamespace(all=lambda: picked)
+        if len(executed) == 2:
+            return SimpleNamespace(all=lambda: fresh)
+        return SimpleNamespace()
+
+    session.execute = execute
+    sessions, _ = _session_factory(session)
+
+    seen_scopes: list[tuple[str, tuple[str, str], list[_Candidate], str | None]] = []
+
+    async def fake_prepare_scope(
+        _sessions,
+        _prepare,
+        key,
+        family,
+        candidates,
+        passed_stamped_at,
+        *,
+        deployment=None,
+    ) -> bool:
+        """Record kept scope order and deployment forwarded from prepare_reviews."""
+        assert passed_stamped_at == STAMPED_AT
+        seen_scopes.append((key, family, list(candidates), deployment))
+        return True
+
+    monkeypatch.setattr(human_reviews, "_prepare_scope", fake_prepare_scope)
+
+    prepared = await human_reviews.prepare_reviews(
+        sessions,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        deployment="prod",
+    )
+
+    assert prepared == 2
+    assert len(executed) == 3
+    reread_sql = _compile(executed[1])
+    assert "review_snapshot IS NOT NULL" in reread_sql
+    assert "job_submissions.deployment = 'prod'" in reread_sql
+    update_sql = _compile(executed[2])
+    assert str(g_keep_1) in update_sql and str(g_keep_2) in update_sql
+    assert str(g_moved) not in update_sql and str(g_retagged) not in update_sql
+    session.commit.assert_awaited_once_with()
+    assert seen_scopes == [
+        (KP, ("acme", "t-first"), [_Candidate(g_keep_1, t1, "alice")], "prod"),
+        (KP, ("acme", "t-second"), [_Candidate(g_keep_2, t4, "bob")], "prod"),
+    ]
+
+
+async def test_prepare_reviews_returns_zero_without_commit_when_all_locked_rows_changed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If every locked row changed before re-read, leave all pending without commit."""
+    g_id, t_id = uuid4(), uuid4()
+    picked = [(g_id, t_id, "alice", KP, "acme", "task", STAMPED_AT)]
+    fresh = [(g_id, t_id, "alice", KS, "acme", "task")]
+    executed: list[Any] = []
+    session = AsyncMock()
+
+    async def execute(statement: Any) -> Any:
+        """Return one picked row whose scope changed on fresh re-read."""
+        executed.append(statement)
+        return SimpleNamespace(all=lambda: picked if len(executed) == 1 else fresh)
+
+    session.execute = execute
+    sessions, _ = _session_factory(session)
+    prepare_scope = AsyncMock()
+    monkeypatch.setattr(human_reviews, "_prepare_scope", prepare_scope)
+
+    prepared = await human_reviews.prepare_reviews(
+        sessions,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        deployment="prod",
+    )
+
+    assert prepared == 0
+    assert len(executed) == 2
+    session.commit.assert_not_awaited()
+    prepare_scope.assert_not_awaited()
+    # Ensure operators import stays clean / verify tuple filter shape on reread.
+    tuple_filters = [
+        node
+        for node in visitors.iterate(executed[1])
+        if getattr(node, "operator", None) is operators.in_op
+    ]
+    assert tuple_filters
+
+
+async def test_widened_alternative_valid_receipt_marks_covered_owners(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After an initial refusal, a valid Kp receipt from a widened submitter marks."""
+    g_id, w_id, t_g, t_w = uuid4(), uuid4(), uuid4(), uuid4()
+    sessions, _ = _session_factory()
+    mark_prepared = AsyncMock()
+    mark_due = AsyncMock()
+    monkeypatch.setattr(human_reviews, "_mark_prepared", mark_prepared)
+    monkeypatch.setattr(human_reviews, "_mark_due", mark_due)
+    monkeypatch.setattr(
+        human_reviews,
+        "_other_submitters",
+        AsyncMock(return_value=[_Candidate(w_id, t_w, "carol")]),
+    )
+    covered = frozenset({(g_id, t_g), (w_id, t_w)})
+
+    async def refuse_then_widened_kp(_session, group_id, task_id, _owner):
+        """Refuse initial candidate; widened submitter returns a valid Kp receipt."""
+        if group_id == g_id:
+            raise HumanReviewReadOnly("revoked edit")
+        return _receipt(w_id, t_w, scope_key=KP, covered_owners=covered)
+
+    ready = await human_reviews._prepare_scope(
+        sessions,  # type: ignore[arg-type]
+        refuse_then_widened_kp,
+        KP,
+        FAMILY,
+        [_Candidate(g_id, t_g, "alice")],
+        STAMPED_AT,
+        deployment="prod",
+    )
+    assert ready is True
+    mark_due.assert_not_awaited()
+    mark_prepared.assert_awaited_once()
+    assert mark_prepared.await_args.kwargs == {
+        "owners": covered,
+        "seen": [g_id, w_id],
+    }
+
+
+async def test_prepare_reviews_reread_rejects_family_or_submitter_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Post-lock re-read drops rows whose family org, name, or submitter changed."""
+    g_org, g_name, g_owner = uuid4(), uuid4(), uuid4()
+    t1, t2, t3 = uuid4(), uuid4(), uuid4()
+    picked = [
+        (g_org, t1, "alice", KP, "acme", "task", STAMPED_AT),
+        (g_name, t2, "alice", KP, "acme", "task", STAMPED_AT),
+        (g_owner, t3, "alice", KP, "acme", "task", STAMPED_AT),
+    ]
+    fresh = [
+        (g_org, t1, "alice", KP, "other-org", "task"),
+        (g_name, t2, "alice", KP, "acme", "other-task"),
+        (g_owner, t3, "bob", KP, "acme", "task"),
+    ]
+    executed: list[Any] = []
+    session = AsyncMock()
+
+    async def execute(statement: Any) -> Any:
+        """Serve picked rows and mutated fresh rows."""
+        executed.append(statement)
+        return SimpleNamespace(all=lambda: picked if len(executed) == 1 else fresh)
+
+    session.execute = execute
+    sessions, _ = _session_factory(session)
+    prepare_scope = AsyncMock()
+    monkeypatch.setattr(human_reviews, "_prepare_scope", prepare_scope)
+
+    prepared = await human_reviews.prepare_reviews(
+        sessions,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        deployment="prod",
+    )
+    assert prepared == 0
+    session.commit.assert_not_awaited()
+    prepare_scope.assert_not_awaited()
+
+
+async def test_mark_prepared_with_empty_owners_writes_nothing() -> None:
+    """An empty owner set never issues an UPDATE or commits."""
+    session = AsyncMock()
+    await human_reviews._mark_prepared(
+        session,
+        KP,
+        FAMILY,
+        STAMPED_AT,
+        owners=frozenset(),
+        seen=[],
+    )
+    session.execute.assert_not_awaited()
+    session.commit.assert_not_awaited()
