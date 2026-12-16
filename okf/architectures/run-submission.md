@@ -5493,7 +5493,11 @@ the reconcile sweep keeps its full selector until Slice E. In Slice C the sweep 
 reviewed owners once and expands requests into recipients on the current job deployment.
 The launch deployment still defines the comparison. Losing the last draft pin can move
 every reviewed family on a benchmark group to shared scope, even when the removed task
-had no review. The resolver includes the private peers left behind.
+had no review. The resolver includes the private peers left behind. Slice D moves
+their outstanding work with the current scope and family. Removing a task version
+clears both the surviving versions' preparation stamps and their claim tokens.
+A worker checks the original claim and source job generations before crediting
+observed work, including a retry on a retained execution.
 
 
 ## AGY mailbox notification blocker (2026-11-05)

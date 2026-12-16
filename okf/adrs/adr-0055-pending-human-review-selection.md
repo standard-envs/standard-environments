@@ -226,21 +226,78 @@ transfer, a skipped lock or delivered work awaiting credit can cause a differenc
 Slice C gives no recipient credit for legacy marks. Reverting to the previous worker
 leaves the private requests and recipients in place.
 
-### 5. Five-slice rollout
+### 5. Slice D (STA-859D) • Claim outstanding work and credit observed recipients
+
+The full selector stays in service. A review owner is one `(group_id, task_id)` pair.
+With no raw requests or unfinished seed, the same statement locks owners due under
+the full selector **or** carrying a recipient whose source job runs on this deployment.
+The ordered shadow still counts delivered owners separately. If the comparison query
+fails, the worker rolls back and uses the full selector alone.
+
+A backlog signal suppresses the initial claim. After one transfer batch or a failed
+try-lock, a read-only `REPEATABLE READ` transaction combines the full selection,
+delivered work and every remaining request's effects. It uses the transfer resolver
+without consuming any raw ID. Each resolution has its own savepoint. The snapshot
+ends before claiming or rendering. The worker locks distinct candidate owners under
+`READ COMMITTED`, ordered by last attempt or group creation, group ID and ordinal,
+using the existing `LIMIT 25 FOR UPDATE OF run_group_tasks SKIP LOCKED`. It rechecks
+identity, deployment and the snapshot's route evidence. Changed or locked owners
+stay pending. Structural transfer also moves previously delivered work to its
+owner's current scope and family and removes vanished destinations.
+
+The claim commits a fresh UUID in `run_group_tasks.review_claim_token` with the attempt
+time. Before reading inventory the worker saves sibling claim and stamp values, source
+routes and exact recipient IDs for this deployment, scope and family. The receipt
+covers owners in the current inventory. Each owner's routes include launch links,
+retained executions, current pointers and every job's deployment and
+`review_route_token`. A retag away and back changes that evidence even when the
+stored digest matches. A predecessor's retry can belong to a different deployment
+from its replacement.
+
+**Lock order.** Rendering holds no review locks. The recorder takes the existing
+shared family and benchmark keys, then the comparison key, including on unchanged
+reads. It checks the rendered inventory and routes before writing. It flushes
+rounds, samples and event bumps before the terminal checks below. It never locks
+owners for credit. Credit runs in a separate transaction after the recorder commits.
+
+1. The mark locks reviewed owners by group and ordinal with `FOR UPDATE NOWAIT`.
+   It requires the selected claim UUID and unchanged observed state for each owner.
+   A successful receipt must cover the owner. A never-prepared owner must also have
+   been seen. After every submitter refuses, only attempted refusals qualify.
+   The mark stamps qualifying owners, clears their tokens and locks the observed
+   recipient IDs in ascending order with `FOR UPDATE NOWAIT` for deletion.
+2. Both transactions then take `FOR SHARE NOWAIT` on jobs by ID, launch links and
+   retained executions by primary key, then current pointers by slot. They take
+   `FOR KEY SHARE NOWAIT` on existing pins by group and task, including private peers
+   whose last pin could disappear. Fresh reads verify routes, scope and family, and
+   verify the inventory digest for a successful preparation. These source locks
+   precede [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s existing four
+   commit passes. Capture adds no deferred pass.
+3. Contention or failed terminal validation rolls back the transaction. A stale
+   receipt confers no credit, including for earlier refusals. Only the current
+   claim can reset a stamp after preparation fails. Version deletion invalidates
+   the claim with its reset. A later finish or the existing reconcile can recover.
+   A new link or pin absent at validation leaves a new request. Late IDs, other
+   routes and standing file retries survive the mark.
+
+### 6. Five-slice rollout
 
 - **Slice A (`STA-859A`, merged #4074):** Receipt, recorder recheck, post-lock re-read, and refusal
   semantics; no migration.
 - **Slice B (`STA-859B`, merged #4082)** installed private capture tables, triggers and
   route and claim tokens in a separate migration release. The reader stayed unchanged.
-- **Slice C (`STA-859C`)** adds the resolver and resumable seed using
-  `human_review_capture_state`. The full selector still chooses the claims.
-- **Slice D (`STA-859D`, planned):** Terminal lock/route fence (`A -> B -> A`), exact observed-ID
-  acknowledgement, and claim-guarded failure resets; no migration.
+- **Slice C (`STA-859C`, merged #4089)** added the resolver and resumable seed using
+  `human_review_capture_state`. The full selector alone chose claims.
+- **Slice D (`STA-859D`)** adds outstanding work, verifies route generations and
+  credits observed recipients. It uses the existing token columns without migration.
 - **Slice E (`STA-859E`, planned):** Bounded idle probe cutover after old workers drain and shadow
   parity and idle plans are verified; no migration.
 
-Check the reconcile logs on dev after release. Compare claim counts and investigate
-ordered differences before switching readers. Slice C adds no migration.
+Before D merges, check the latest Slice C shadow line for `backlog=False` and
+`divergent=False` and check for expansion failures since `r20261216-1937`.
+This confirms a finished seed and empty raw queue at that snapshot. Compare claim
+counts and investigate differences after release. Rolling the worker back to C
+preserves capture and outstanding IDs but suspends exact recovery and credit.
 
 ## Real-schema verification
 
@@ -353,6 +410,31 @@ accounted for every local owner. After transfer both lists started at 1. With ow
 locked elsewhere, both selectors claimed 2–26 while the shadow still showed 1–25.
 After release all three returned 1–25. These differences are why delivered recipients
 alone cannot yet choose claims.
+
+### Slice D (STA-859D)
+
+On 2026-12-16 isolated PostgreSQL 18.7 at schema `1024a7c3e9b1` ran the
+`415c3041b` selector and `d5540223f` against 35 local reviewed owners and one
+foreign owner. Both seeded idle paths issued one statement and zero commits.
+Paired `EXPLAIN (ANALYZE, BUFFERS)` returned zero rows in 1.010 and 0.861 ms
+with 92 and 97 hits and zero reads. Both still scanned group and collection
+history. Slice E owns the idle change.
+
+With transfer blocked, the oldest owner's late finish predated its stamp. C picked
+2–26 and D picked 1–25. Holding owner 1 made both pick 2–26. Moving its stamp
+before the finish gave both the same 1–25 for timing, with one request still raw
+and 35 recipients delivered. After three warm-up pairs, 26 warm pairs alternated
+C first and D first. `uptime` before, at each pair and after reported 2.17, 2.93
+and 3.16 for the one-, five- and fifteen-minute loads on the shared host.
+
+| Claim and blocked transfer, excluding preparation | Median ms | Range ms |
+| --- | ---: | ---: |
+| C | 12.975 | 11.707–17.138 |
+| D | 30.9025 | 28.119–41.247 |
+| Read-only backlog snapshot within D | 13.096 | 12.088–15.763 |
+
+The extra work includes resolving the raw tail and reading routes. Cost increases
+with unresolved requests. This fixture measures one raw request.
 
 ## Consequences
 

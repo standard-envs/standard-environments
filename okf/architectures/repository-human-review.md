@@ -565,9 +565,9 @@ non-ready one counts eligible coverage entries.
 Only the worker prepares, so the API process never reads a run's retained outputs for a
 review. Job finish triggers preparation after its execution transaction, and the
 `human_reviews` step of the deployment's one reconcile (every 300 s) repairs pending work
-in bounded batches ordered by each pair's last attempt. It reads the tasks that keep a
-review through `ix_run_group_tasks_reviewed` (`task_id` where `review_snapshot IS NOT
-NULL`), not the whole `run_group_tasks` table. The sweep takes only tasks with a job that finished after their
+in bounded batches ordered by each pair's last attempt. The predicate
+`review_snapshot IS NOT NULL` matches the partial index `ix_run_group_tasks_reviewed`
+on `task_id`. The full selector takes tasks with a job that finished after their
 `review_prepared_at`, a slot whose automatic retry decision was settled
 after it (`automatic_retry_evaluated_at`, with no new finish), or any matching round with
 `artifacts_pending`. The start-time retry drain prepares each source it settles once its
@@ -585,12 +585,13 @@ settles. An operator's
 launch of someone else's benchmark therefore prepares. Selection locks task rows with
 `SKIP LOCKED`, re-reads those locked rows in a fresh statement to drop any whose scope,
 family, submitter or deployment membership changed after the pick snapshot (keeping
-pick order and leaving changed rows pending), and commits `review_last_attempted_at` on
-the kept rows first, so a revoked grant or a failing task cannot monopolize the window.
+pick order and leaving changed rows pending). The worker commits `review_last_attempted_at`
+and a fresh `review_claim_token` on the kept rows before preparation, so a revoked grant
+or a failing task cannot monopolize the window.
 The worker calls `prepare_human_review_with_receipt`, which returns an internal
 `HumanReviewPreparationReceipt` carrying the verified `scope_key`, `family`,
-`covered_owners`, `inventory_digest` and per-owner `owner_deployments` on every successful exit
-(empty, fast unchanged, locked unchanged, no-op update and written round), while public
+`covered_owners`, `inventory_digest`, per-owner `owner_deployments` and source routes
+on every successful exit (empty, unchanged, no-op update and written round). Public
 `prepare_human_review` keeps returning `HumanReviewRead`. Under `_lock_scope`,
 `_record_preparation` verifies that scope, family, covered owners and per-owner deployments match
 alongside `inventory_digest` before writing, rejecting an equal digest in a moved scope
@@ -601,18 +602,23 @@ including earlier refusals, skips marking and leaves the scope retryable. `revie
 moves only for `covered_owners` belonging to that deployment and still in the fresh scope after
 a matching preparation commits, or on all-refused only for attempted refused `(group_id, task_id)`
 owners still in that fresh scope (never replacing the scope filter with a list). A crash or error
-leaves the task for the next sweep, and a preparation that raises clears the mark on its
-selected groups: another preparation may have stamped past a finish whose transaction had
-not committed when it looked. A preparation failure never changes a run's outcome.
-See [ADR-0055](../adrs/adr-0055-pending-human-review-selection.md) for the receipt and
-refusal semantics and the five-slice rollout.
+leaves the task for the next sweep. A failed preparation can clear a stamp only
+while its claim still matches. Failures never change a run's outcome.
 
-The reconcile also compares the ordered pick with owners that have received private
-review work (STA-859C). It logs differences without changing who prepares a review.
-After releasing claim locks, it transfers captured changes in a separate transaction.
-Seed pages cover existing reviewed owners. A transfer failure leaves its request for
-a later reconcile. Only a cleared or vanished pending round loses its standing file
-retry in that comparison. Legacy preparation stamps never acknowledge recipients.
+The reconcile includes delivered work and unresolved changes alongside the full
+selector. A finish that commits late still counts even if its timestamp precedes
+the stamp. When the seed or raw queue needs work, the worker tries one transfer
+batch, then resolves the remaining requests in a read-only snapshot before ranking
+owners. Direct job events still select by job.
+
+Before inventory, the worker records exact recipient IDs, owner state and job
+routes. Preparation verifies the current slots and retained predecessors, even
+when a round appears unchanged. Both the recorder and the later mark check source
+generations and pin membership under row locks before commit. The mark consumes
+only observed IDs for qualifying owners on this deployment. A lower ID committed
+later remains due. A pending round keeps its file retry until transfer observes
+that it cleared, moved or disappeared. See
+[ADR-0055](../adrs/adr-0055-pending-human-review-selection.md) for lock order and rollout.
 
 ## Events
 
