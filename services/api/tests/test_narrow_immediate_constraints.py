@@ -13,7 +13,6 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.base import Base
 from ge_api.db.tables import Analysis
 from ge_api.services import analysis_deletion as deletion_service
 from ge_api.services import harbor_dataset_publish as publish_service
@@ -116,6 +115,7 @@ class _OrderRecordingSession:
         deferred_callbacks: dict[str, Callable[[], None]],
         locked_rows: list[Analysis] | None = None,
         predecessor_violation: bool = False,
+        commit_error: Exception | None = None,
     ) -> None:
         """Store ordered event sink and deferred callbacks without modeling Postgres."""
         self.events = events
@@ -123,6 +123,7 @@ class _OrderRecordingSession:
         self._locked_rows = list(locked_rows or ())
         self._predecessor_violation = predecessor_violation
         self._predecessor_immediate = False
+        self._commit_error = commit_error
         self.rolled_back = False
 
     def add(self, row: object) -> None:
@@ -191,6 +192,9 @@ class _OrderRecordingSession:
             )
         for name in list(self._callbacks):
             self._callbacks.pop(name)()
+        if self._commit_error is not None:
+            self.events.append("commit_failed")
+            raise self._commit_error
         self.events.append("commit")
 
 
@@ -360,10 +364,10 @@ def _patch_deletion_helpers(monkeypatch: pytest.MonkeyPatch, root: Analysis) -> 
     return plan.token
 
 
-async def test_delete_analysis_defers_unrelated_viewer_callback_until_commit(
+async def test_delete_analysis_commits_before_removing_files_and_defers_viewer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Valid deletion checks only predecessor FK early and leaves viewer deferred."""
+    """Deletion commits (running deferred callbacks) before removing run files."""
     events: list[str] = []
     root = _sample_analysis()
     token = _patch_deletion_helpers(monkeypatch, root)
@@ -390,9 +394,40 @@ async def test_delete_analysis_defers_unrelated_viewer_callback_until_commit(
     )
 
     assert deleted == [root.analysis_id]
-    assert events.index("delete_analysis") < events.index("delete_prefix")
-    assert events.index("delete_prefix") < events.index("deferred:viewer_callback")
+    assert events.index("delete_analysis") < events.index("deferred:viewer_callback")
     assert events.index("deferred:viewer_callback") < events.index("commit")
+    assert events.index("commit") < events.index("delete_prefix")
+
+
+async def test_delete_analysis_leaves_files_untouched_when_commit_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A commit failure never removes run files while the analysis rows survive."""
+    events: list[str] = []
+    root = _sample_analysis()
+    token = _patch_deletion_helpers(monkeypatch, root)
+    session = _OrderRecordingSession(
+        events=events,
+        deferred_callbacks={},
+        locked_rows=[root],
+        commit_error=RuntimeError("40P01 deadlock at commit"),
+    )
+    store = AsyncMock()
+    store.delete_prefix = AsyncMock(
+        side_effect=lambda _prefix: events.append("delete_prefix")
+    )
+
+    with pytest.raises(RuntimeError, match="40P01 deadlock at commit"):
+        await delete_analysis(
+            session,  # type: ignore[arg-type]
+            root,
+            Principal(user_id="admin-1", role=Role.ADMIN, display_name="Admin"),
+            token,
+            store,
+        )
+
+    assert "commit_failed" in events
+    assert "delete_prefix" not in events
 
 
 async def test_delete_analysis_refuses_predecessor_violation_before_file_removal(
@@ -432,10 +467,10 @@ async def test_delete_analysis_refuses_predecessor_violation_before_file_removal
     assert "deferred:viewer_callback" not in events
 
 
-async def test_delete_analysis_keeps_rows_uncommitted_when_file_deletion_fails(
+async def test_delete_analysis_commits_rows_before_failed_file_deletion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Failed file deletion aborts before commit so DB rows stay intact for retry."""
+    """Failed post-commit file deletion leaves rows deleted and roots recorded."""
     events: list[str] = []
     root = _sample_analysis()
     token = _patch_deletion_helpers(monkeypatch, root)
@@ -462,8 +497,7 @@ async def test_delete_analysis_keeps_rows_uncommitted_when_file_deletion_fails(
             store,
         )
 
-    assert "delete_prefix" in events
-    assert "commit" not in events
+    assert events.index("commit") < events.index("delete_prefix")
 
 
 def _strip_downgrade(source: str, tree: ast.Module) -> str:
@@ -525,101 +559,6 @@ def _ordered_migration_upgrades() -> list[tuple[Path, str]]:
     return ordered
 
 
-_DELETION_DIRECT_TABLES = frozenset(
-    {"analyses", "deleted_analysis_runs", "deleted_analysis_trees"}
-)
-_DELETION_IMMEDIATE_TRIGGER_TARGETS = frozenset(
-    {
-        "completed_rounds",
-        "plugin_history_runs",
-        "activity_in_flight_deltas",
-        "activity_launch_buckets",
-    }
-)
-
-
-def _deletion_reachable_tables() -> set[str]:
-    """Return direct, FK-cascade, and immediate-trigger tables touched by deletion."""
-    reachable = set(_DELETION_DIRECT_TABLES) | set(_DELETION_IMMEDIATE_TRIGGER_TARGETS)
-    changed = True
-    while changed:
-        changed = False
-        for table in Base.metadata.tables.values():
-            if table.name in reachable:
-                continue
-            if any(fk.column.table.name in reachable for fk in table.foreign_keys):
-                reachable.add(table.name)
-                changed = True
-    return reachable
-
-
-def _call_string_arg(node: ast.expr) -> str | None:
-    """Unwrap a string literal or `op.f("...")` call argument."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "f"
-        and node.args
-    ):
-        return _call_string_arg(node.args[0])
-    return None
-
-
-def _active_deferrable_on_tables(
-    migration_sources: list[tuple[Path, str]],
-    tables: set[str],
-) -> set[tuple[str, str]]:
-    """Return active `(table, name)` deferrable triggers/FKs on *tables*."""
-    active: set[tuple[str, str]] = set()
-    create_trg = re.compile(
-        r"CREATE\s+CONSTRAINT\s+TRIGGER\s+(\w+)\s+.*?\bON\s+(?:public\.)?(\w+)\b",
-        re.IGNORECASE | re.DOTALL,
-    )
-    drop_trg = re.compile(
-        r"DROP\s+TRIGGER\s+(?:IF\s+EXISTS\s+)?(\w+)\s+ON\s+(?:public\.)?(\w+)\b",
-        re.IGNORECASE,
-    )
-
-    for path, src in migration_sources:
-        for match in drop_trg.finditer(src):
-            name, tbl = match.group(1), match.group(2)
-            if tbl in tables:
-                active.discard((tbl, name))
-        for match in create_trg.finditer(src):
-            name, tbl = match.group(1), match.group(2)
-            if tbl in tables:
-                active.add((tbl, name))
-        try:
-            tree = ast.parse(src, filename=str(path))
-        except SyntaxError:
-            continue
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or not isinstance(
-                node.func, ast.Attribute
-            ):
-                continue
-            attr = node.func.attr
-            if attr == "drop_constraint" and len(node.args) >= 2:
-                cname = _call_string_arg(node.args[0])
-                tbl = _call_string_arg(node.args[1])
-                if cname and tbl and tbl in tables:
-                    active.discard((tbl, cname))
-            elif attr == "create_foreign_key" and len(node.args) >= 2:
-                cname = _call_string_arg(node.args[0])
-                tbl = _call_string_arg(node.args[1])
-                deferrable = any(
-                    kw.arg == "deferrable"
-                    and isinstance(kw.value, ast.Constant)
-                    and kw.value.value is True
-                    for kw in node.keywords
-                )
-                if cname and tbl and tbl in tables and deferrable:
-                    active.add((tbl, cname))
-    return active
-
-
 def test_canonical_validation_constraints_match_migrations() -> None:
     """Named publisher constraints match active trg_canonical_* migration triggers."""
     active: set[str] = set()
@@ -653,39 +592,3 @@ def test_predecessor_constraint_matches_migrations() -> None:
             )
     assert deletion_service.PREDECESSOR_CONSTRAINT == "fk_analyses_previous_analysis_id"
     assert deferrable_state is True
-
-
-def test_analysis_deletion_closure_has_only_predecessor_deferrable() -> None:
-    """Only the predecessor FK is deferrable across all tables touched by deletion."""
-    closure = _deletion_reachable_tables()
-    assert closure >= _DELETION_DIRECT_TABLES
-    assert closure >= _DELETION_IMMEDIATE_TRIGGER_TARGETS
-
-    metadata_deferrable = {
-        (table.name, constraint.name)
-        for name in closure
-        for table in [Base.metadata.tables[name]]
-        for constraint in table.constraints
-        if getattr(constraint, "deferrable", False)
-    }
-    assert metadata_deferrable == {
-        ("analyses", deletion_service.PREDECESSOR_CONSTRAINT)
-    }
-
-    upgrades = _ordered_migration_upgrades()
-    active = _active_deferrable_on_tables(upgrades, closure)
-    assert active == {("analyses", deletion_service.PREDECESSOR_CONSTRAINT)}
-
-    # Negative check: adding a deferrable trigger on any deletion table is caught.
-    synthetic = [
-        *upgrades,
-        (
-            Path("synthetic_future.py"),
-            "CREATE CONSTRAINT TRIGGER trg_future_settle "
-            "AFTER DELETE ON completed_rounds "
-            "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION noop();",
-        ),
-    ]
-    assert ("completed_rounds", "trg_future_settle") in _active_deferrable_on_tables(
-        synthetic, closure
-    )

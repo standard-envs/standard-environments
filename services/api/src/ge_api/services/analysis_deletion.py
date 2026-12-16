@@ -220,8 +220,8 @@ async def delete_analysis(
     preview_token: str,
     run_files_store: RunFiles | None,
 ) -> list[UUID]:
-    """Delete the previewed set: rows first (flushed, not committed), then each run's
-    named files, then commit; their report trees wait for the content-store sweep."""
+    """Delete the previewed set: commit rows and known CAS roots first, then remove each
+    run's named files; report trees wait for the content-store sweep."""
     root_id = root.analysis_id
     plan = await _plan(session, root, principal)
     if plan.token != preview_token:
@@ -308,10 +308,10 @@ async def delete_analysis(
     except IntegrityError as exc:
         await session.rollback()
         raise PluginRunRefused(_STALE_MESSAGE, code="stale") from exc
-    # Failed file deletion keeps rows and known roots; manual cleanup leaves unknown
-    # in-flight CAS objects alone because publication and removal are not atomic.
+    await session.commit()
+    # Commit before removing named run files so a commit failure never drops files for
+    # live rows; committed deleted_analysis_runs/deleted_analysis_trees mark orphans.
     if run_files_store is not None:
         for analysis_id in deleted:
             await run_files_store.delete_prefix(run_files(analysis_id))
-    await session.commit()
     return deleted

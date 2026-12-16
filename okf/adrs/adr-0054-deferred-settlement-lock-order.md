@@ -73,15 +73,15 @@ later locks and writes, breaking the commit-end lock order.
      `trg_canonical_task_app_binding_reviewed`, `trg_canonical_task_app_binding_private`)
      `IMMEDIATE` and immediately restores those nine names to `DEFERRED`.
    - `analysis_deletion.delete_analysis` forces only `PREDECESSOR_CONSTRAINT`
-     (`fk_analyses_previous_analysis_id`) `IMMEDIATE` through the delete loop and flush so a
-     surviving follow-up violation fails before stored files are deleted. Keeping `delete_prefix`
-     before `session.commit()` preserves the rollback-on-file-failure contract (rows stay intact if
-     object removal fails) and moves zero deferred triggers past file removal because no table in
-     the deletion write/FK/trigger closure has any other deferrable trigger or constraint.
+     (`fk_analyses_previous_analysis_id`) `IMMEDIATE` through the delete loop and flush, then
+     commits the database transaction **before** calling `run_files_store.delete_prefix(run_files(id))`.
+     A predecessor violation or commit-time failure leaves both rows and stored files intact; if
+     post-commit `delete_prefix` fails, no live `analyses` row points to missing files, CAS report
+     roots are already durably recorded in `deleted_analysis_trees` (`remember_deleted_analysis_trees`)
+     for `sweep_content_store`, and deleted IDs are recorded in `deleted_analysis_runs` so any
+     leftover `plugin-runs/{analysis_id}/` named objects are known orphans.
    - Drift tests (`services/api/tests/test_narrow_immediate_constraints.py`) verify that both
-     constants match the active deferrable constraints installed by Alembic migrations and that
-     `fk_analyses_previous_analysis_id` remains the sole deferrable constraint or trigger across
-     all tables reachable from `delete_analysis`.
+     constants match the active deferrable constraints installed by Alembic migrations.
 3. **Rollout order.** This no-migration prerequisite deploys across all API and worker binaries
    before either the STA-868A or STA-1024-A trigger migration ships; each subsequent trigger
    migration ships in a release of its own.
@@ -99,12 +99,14 @@ later locks and writes, breaking the commit-end lock order.
   whereas the named checks kept all four waves at `COMMIT` in exact order
   (`wave1 -> wave2 -> wave3 -> wave4`) across forward and reverse source orders, rolled-back
   savepoints, and concurrent opposing-order wave-3/wave-4 commits (`rev_deltas=(2, 2)`, zero
-  pending/marker residue). Audited the full 23-table `delete_analysis` write, transitive FK, and
-  immediate-trigger closure (`analyses`, `deleted_analysis_runs`, `deleted_analysis_trees`, 16
-  FK-child tables, plus `completed_rounds`, `plugin_history_runs`, `activity_in_flight_deltas`,
-  and `activity_launch_buckets`): **0 deferrable triggers** and **1 deferrable constraint**
-  (`analyses.fk_analyses_previous_analysis_id`), with `notify_leaderboard_pages` and
-  `notify_benchmark_analyses` executing `pg_notify` only.
+  pending/marker residue). Ran a real end-to-end `delete_analysis()` transaction against migrated
+  PG 18.7 (`8e0d251960a9`) deleting a `ready` `completed_rounds` analysis, its dependent comparison,
+  `analysis_files`, and `improvement_issues` while clearing a surviving follow-up: `session.commit()`
+  completed before `delete_prefix`, `completed_rounds.latest_analysis_id` cleared to `NULL`,
+  `deleted_analysis_runs` (2 rows) and `deleted_analysis_trees` (2 roots) committed, and 0 inserts
+  landed in `stored_dataset_rounds_pending` or `campaign_key_pending` in
+  that run. The static transitive trigger closure of `delete_analysis` is **unverified** and not
+  relied upon because file deletion now runs after `session.commit()`.
 - **Known wave-1 defect on `main` ([STA-1026](https://linear.app/standard-environments/issue/STA-1026)):**
   Main does not globally order `campaign_keys_settle` against legacy `stored_page_flags`. On the
   same migrated PG 18.7 schema (`8e0d251960a9`, `READ COMMITTED`, `deadlock_timeout=100ms`), two
