@@ -1,6 +1,7 @@
 import { humanPreferenceFromWire, type HumanPreference } from "@/lib/human-preference";
 import type { UnrecordedReason } from "@/lib/leaderboard-unrecorded";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
+import { trimSearchSeparators } from "../../../services/zero/src/search-words";
 /**
  * The corpus-browsing seam: datasets, their tasks, and one task's contents.
  *
@@ -521,7 +522,8 @@ function appendFilterValues(params: URLSearchParams, key: string, value?: string
 
 export function datasetFilterParams(filters: DatasetFilters): URLSearchParams {
   const params = new URLSearchParams();
-  if (filters.q?.trim()) params.set("q", filters.q.trim());
+  const q = trimSearchSeparators(filters.q ?? "");
+  if (q) params.set("q", q);
   appendFilterValues(params, "domain", filters.domain);
   appendFilterValues(params, "capability", filters.capability);
   if (filters.category) params.set("category", filters.category);

@@ -681,3 +681,98 @@ describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cro
     client.clear();
   });
 });
+
+describe("Library search on the pinned Python 3.13 word rule", /** Cards, facets and word reads lower and split as `split_words` does. */ () => {
+  const CE_ID = "33333333-3333-4333-8333-333333333333";
+  const CF_ID = "44444444-4444-4444-8444-444444444444";
+  const SIGMA_ID = "55555555-5555-4555-8555-555555555555";
+
+  /** One live publication whose name and description are *text*. */
+  function namedPublication(datasetId: string, text: string): ZeroDatasetPublication {
+    return zeroPublication({
+      datasetId,
+      name: `lab/${text}`,
+      dataset: { datasetId, name: `lab/${text}`, org: "lab", taskCount: 3, description: `Notes on ${text}.` },
+    });
+  }
+
+  /** One publication per A7 form: Python 3.13 keeps U+A7CE and U+A7CF apart, native Node 24 lowers the first to the second. */
+  const a7Pair = () => [namedPublication(CE_ID, "\ua7ce"), namedPublication(CF_ID, "\ua7cf")];
+
+  it("matches each A7 form only to its own benchmark in cards, facets and the word read", /** Query either form and get only its id and facet count. */ () => {
+    replica.list = a7Pair();
+    replica.facets = zeroFacetsSnapshot({
+      publications: a7Pair(),
+      pairs: [
+        { pairId: 1, datasetId: CE_ID, domainKey: "health_medicine", domainLabel: "Health & Medicine", capabilityKey: null, capabilityLabel: null },
+        { pairId: 2, datasetId: CF_ID, domainKey: "software_computing", domainLabel: "Software & Computing", capabilityKey: null, capabilityLabel: null },
+      ],
+    });
+    const fetchCards = vi.spyOn(datasetApi, "fetchDatasets");
+    const fetchFacets = vi.spyOn(datasetApi, "fetchDatasetFacets");
+    const { Wrapper } = makeWrapper();
+
+    for (const [form, id, domain] of [["\ua7ce", CE_ID, "health_medicine"], ["\ua7cf", CF_ID, "software_computing"]] as const) {
+      const cards = renderHook(/** Cards for one A7 form. */ () => useDatasets("dev-contributor", { q: form }), { wrapper: Wrapper });
+      expect(cards.result.current.fromZero).toBe(true);
+      expect(cards.result.current.data?.items.map(/** Matching ids. */ (item) => item.id)).toEqual([id]);
+      expect(replica.searchWordsCalls.at(-1)).toEqual({ words: [form], enabled: true });
+      const facets = renderHook(/** Facets for one A7 form. */ () => useDatasetFacets("dev-contributor", { q: form }), { wrapper: Wrapper });
+      expect(facets.result.current.data?.domains.map(/** Key and count. */ (item) => [item.key, item.benchmark_count])).toEqual([[domain, 1]]);
+    }
+    expect(fetchCards).not.toHaveBeenCalled();
+    expect(fetchFacets).not.toHaveBeenCalled();
+  });
+
+  it("lowers a final sigma as Python does beside a letter Unicode 15.1 leaves uncased", /** `AΣ` before U+A7CE lowers to `aς`, not native `aσ`. */ () => {
+    replica.list = [namedPublication(SIGMA_ID, "AΣ\ua7ce"), namedPublication(CF_ID, "\ua7cf")];
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets");
+    const { Wrapper } = makeWrapper();
+
+    const typed = renderHook(/** The spelling stored in the name. */ () => useDatasets("dev-contributor", { q: "AΣ\ua7ce" }), { wrapper: Wrapper });
+    expect(replica.searchWordsCalls.at(-1)).toEqual({ words: ["aς\ua7ce"], enabled: true });
+    expect(typed.result.current.data?.items.map(/** Matching ids. */ (item) => item.id)).toEqual([SIGMA_ID]);
+    const lowered = renderHook(/** Python's lowercase of that spelling. */ () => useDatasets("dev-contributor", { q: "aς\ua7ce" }), { wrapper: Wrapper });
+    expect(lowered.result.current.data?.items.map(/** Matching ids. */ (item) => item.id)).toEqual([SIGMA_ID]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("decides task search and keyword presence from the words, for cards and facets", /** Separators alone filter nothing; a lone U+FEFF is a word. */ async () => {
+    replica.list = [zeroPublication(), namedPublication(CE_ID, "\ufeff")];
+    replica.facets = zeroFacetsSnapshot();
+    const restCards: datasetApi.DatasetCollection = { items: [], total: 0 };
+    const fetchCards = vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(restCards);
+    const fetchFacets = vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], capabilities: [], categories: [] });
+    const { Wrapper } = makeWrapper();
+
+    const blankCards = renderHook(/** NUL and U+0085 with the task flag. */ () => useDatasets("dev-contributor", { q: "\u0000\u0085", searchTasks: true }), { wrapper: Wrapper });
+    expect(blankCards.result.current.fromZero).toBe(true);
+    expect(blankCards.result.current.data?.total).toBe(2);
+    const blankFacets = renderHook(/** The same query's facets. */ () => useDatasetFacets("dev-contributor", { q: "\u0000\u0085", searchTasks: true }), { wrapper: Wrapper });
+    expect(blankFacets.result.current.data?.domains.length).toBeGreaterThan(0);
+    expect(fetchCards).not.toHaveBeenCalled();
+    expect(fetchFacets).not.toHaveBeenCalled();
+
+    const bom = renderHook(/** A lone U+FEFF is one word. */ () => useDatasets("dev-contributor", { q: "\ufeff" }), { wrapper: Wrapper });
+    expect(replica.searchWordsCalls.at(-1)).toEqual({ words: ["\ufeff"], enabled: true });
+    expect(bom.result.current.data?.items.map(/** Matching ids. */ (item) => item.id)).toEqual([CE_ID]);
+
+    const bomTasks = renderHook(/** That word with the task flag reads REST. */ () => useDatasets("dev-contributor", { q: "\ufeff", searchTasks: true }), { wrapper: Wrapper });
+    const bomTaskFacets = renderHook(/** And so do its facets. */ () => useDatasetFacets("dev-contributor", { q: "\ufeff", searchTasks: true }), { wrapper: Wrapper });
+    await waitFor(/** REST answers the task search. */ () => expect(bomTasks.result.current.data).toEqual(restCards));
+    await waitFor(/** REST answers its facets. */ () => expect(bomTaskFacets.result.current.isSuccess).toBe(true));
+    expect(fetchCards).toHaveBeenCalledWith(expect.any(AbortSignal), { q: "\ufeff", searchTasks: true });
+    expect(fetchFacets).toHaveBeenCalledWith({ q: "\ufeff", searchTasks: true }, expect.any(AbortSignal));
+  });
+
+  it("keeps each spelling's REST read apart for signed-out visitors", /** Lowercasing is for matching only, never the cache key or the request. */ async () => {
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue({ items: [], total: 0 });
+    const { Wrapper } = makeWrapper();
+
+    const upper = renderHook(/** Spelled with a capital. */ () => useDatasets("", { q: "Ab" }), { wrapper: Wrapper });
+    await waitFor(/** First REST answer. */ () => expect(upper.result.current.isSuccess).toBe(true));
+    const lower = renderHook(/** Spelled in lowercase. */ () => useDatasets("", { q: "ab" }), { wrapper: Wrapper });
+    await waitFor(/** Second REST answer. */ () => expect(lower.result.current.isSuccess).toBe(true));
+    expect(fetch.mock.calls.map(/** The q each read sent. */ (call) => call[1]?.q)).toEqual(["Ab", "ab"]);
+  });
+});

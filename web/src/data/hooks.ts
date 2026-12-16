@@ -599,10 +599,10 @@ export function useInfiniteOwnTaskRows(
 /** Read Library domain and capability facets from Zero stored pairs when signed in, falling back to REST otherwise. */
 export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
   const filterKey = datasetApi.datasetFilterParams(filters).toString();
-  const taskTextSearch = Boolean(filters.q?.trim()) && Boolean(filters.searchTasks);
+  const words = useMemo(/** The search words the stored word sets are asked for. */ () => splitSearchWords(filters.q ?? ""), [filters.q]);
+  const taskTextSearch = words.length > 0 && Boolean(filters.searchTasks);
   const zeroEnabled = Boolean(devUserId) && !taskTextSearch;
   const zero = useZeroDatasetFacets(zeroEnabled);
-  const words = useMemo(/** The search words the stored word sets are asked for. */ () => splitSearchWords(filters.q ?? ""), [filters.q]);
   const zeroWords = useZeroDatasetSearchWords(words, zeroEnabled);
   const found = zeroWords instanceof Map ? zeroWords : undefined;
   const zeroSnapshot = zero && typeof zero === "object" && "pairs" in zero ? zero : undefined;
