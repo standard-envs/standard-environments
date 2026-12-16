@@ -125,13 +125,17 @@ class RepoImportActivities:
         async with self._github_app() as github, self._sessionmaker() as session:
             try:
                 source = await load_repo_source_by_id(session, UUID(source_id))
+                # Release the pooled connection before the GitHub reads.
+                await session.commit()
+                reports = await read_sets(
+                    session,
+                    source,
+                    github,
+                    reads=self._github_reads,
+                    keep_manifests=False,
+                )
             except RepoSourceNotFound:
                 return  # disconnected since the event; nothing to refresh
-            # Release the pooled connection before the GitHub reads; commit after them.
-            await session.commit()
-            reports = await read_sets(
-                session, source, github, reads=self._github_reads, keep_manifests=False
-            )
             await resolve_legacy(session, source.source_id, reports)
             await session.commit()
 

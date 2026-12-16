@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import HarnessVersion, RepoSource
@@ -112,6 +113,34 @@ def _storage() -> AsyncMock:
 def _source() -> RepoSource:
     """A connected source as the import loaded it, before GitHub renamed it."""
     return RepoSource(source_id=uuid4(), full_name="o/r", default_branch="main")
+
+
+async def test_owned_maps_a_source_deleted_during_rename_to_not_found(monkeypatch):
+    """Stop a private content read when its source vanishes during authorization."""
+    source = RepoSource(
+        source_id=uuid4(),
+        owner_id="alice",
+        installation_id=11,
+        github_repo_id=1,
+        github_user_id=33,
+        full_name="o/r",
+        default_branch="main",
+        manifest_path="se.toml",
+    )
+    version = SimpleNamespace(owner_id="alice", source_id=source.source_id)
+    session = AsyncMock()
+    session.get.side_effect = [version, source, None]
+    github = AsyncMock()
+    github.repository.return_value = Repository(1, "o/renamed", "trunk", False)
+    github.can_read.return_value = True
+    monkeypatch.setattr(harness_versions, "github_app_config", lambda _: object())
+    monkeypatch.setattr(harness_versions, "GithubApp", lambda *_: github)
+
+    with pytest.raises(HTTPException) as caught:
+        await harness_versions.owned(session, "alice", uuid4(), AsyncMock())
+    assert caught.value.status_code == 404
+    session.flush.assert_not_awaited()
+    session.commit.assert_awaited_once()
 
 
 async def test_ingest_refuses_a_source_removed_before_the_save(monkeypatch):

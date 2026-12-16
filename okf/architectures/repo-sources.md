@@ -107,9 +107,13 @@ An eval set is keyed by its manifest's path under the newest name (`MANIFEST_PRE
 The manifest migration test uses the shared reflected-table insert at the prior revision
 and checks that an omitted path takes the historical `ge.toml` default.
 
-Repository authorization separates `authorize_source_access`, which uses GitHub
-without a DB session, from `authorize_source`, which also flushes an authorized
-rename in the caller transaction. Prompts discovery reuses the remote-only helper
+After `authorize_source_access` checks GitHub, `authorize_source` refreshes the
+stored name and default branch only if GitHub reports a change. It locks the row
+with `FOR NO KEY UPDATE` and compares both fields with their values before the
+GitHub call. If another writer moved either field, its pair stays. If the source
+is gone at that lock, manifest reads, eval imports and benchmark links return
+404, and a worker snapshot refresh stops. An unchanged name and branch require
+no lock for authorization. Prompts discovery reuses the remote-only helper
 on detached inputs and revalidates source/import rows before storing authorized
 metadata changes (`prompt-workspaces.md`).
 
@@ -140,5 +144,5 @@ it does not re-read the repository manifest when the page loads. The import and
 launch binding is described in [repository imports](repo-imports.md).
 
 <!-- Review finding declined (STA-892 local review): the save's `key_share` lock without `read`
-renders FOR NO KEY UPDATE, not FOR KEY SHARE (SQLAlchemy 2.0.52, `_authorized_source`). -->
+renders FOR NO KEY UPDATE in SQLAlchemy 2.0.52 (`lock_authorized_source`). -->
 Harness source imports reuse connected repositories through `POST /harnesses/imports`; they create private immutable source archives rather than task imports. A harness import can run alongside another import or source read (STA-892). It ends the source lookup transaction before GitHub authorization. The transaction that saves the version locks the source row (`FOR NO KEY UPDATE`), then the user row, the order Task QA approval takes them (it locks the source, then its `approved_by` write key-shares the user row), and writes the authorized repository name and default branch to that locked row in the version's commit, unless the row's name or branch moved since the import read it (a newer value another read stored stays, as `revalidate_repo_read` compares). A source disconnected while the archive arrived gets 404: no version is saved, and the import's storage reservation stays charged because the archive is already in CAS. An import of a commit already saved writes the authorized name to the locked source row in a commit of its own and returns the existing version, without the 404. A single commit archive, parsed as it arrives, replaces per-blob downloads, with its file set, sizes and executable modes verified against the commit tree. Saved source reads reauthorize repository access, and disconnecting a source leaves its harness version metadata but refuses its content (`harness-library.md`).

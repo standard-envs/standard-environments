@@ -60,6 +60,7 @@ __all__ = [
     "delete_repo_source",
     "list_repo_sources",
     "load_repo_source",
+    "lock_authorized_source",
     "commit_tree",
     "eval_sets",
     "manifest_at",
@@ -355,6 +356,30 @@ async def authorize_source_access(
     return token, repository
 
 
+async def lock_authorized_source(
+    session: AsyncSession, source: RepoSource, repository: Repository | None
+) -> RepoSource | None:
+    """Lock a surviving source and apply the authorized rename unless another
+    writer already changed its name or default branch."""
+    # populate_existing can refresh the very same instance in place.
+    loaded = (source.full_name, source.default_branch)
+    # Without `read`, SQLAlchemy's `key_share` takes FOR NO KEY UPDATE on PostgreSQL.
+    locked = await session.get(
+        RepoSource,
+        source.source_id,
+        with_for_update={"key_share": True},
+        populate_existing=True,
+    )
+    if (
+        locked is not None
+        and repository is not None
+        and (locked.full_name, locked.default_branch) == loaded
+    ):
+        locked.full_name = repository.full_name
+        locked.default_branch = repository.default_branch
+    return locked
+
+
 async def authorize_source(
     session: AsyncSession, source: RepoSource, github: GithubApp
 ) -> str:
@@ -364,8 +389,9 @@ async def authorize_source(
         source.full_name,
         source.default_branch,
     ):
-        source.full_name = repository.full_name
-        source.default_branch = repository.default_branch
+        source_id = source.source_id
+        if await lock_authorized_source(session, source, repository) is None:
+            raise RepoSourceNotFound(f"no repository source {source_id}")
         await session.flush()
     return token
 
