@@ -21,14 +21,17 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import ComputeBillLine, ComputeMonthClose, ComputePrice
+from ge_api.services.compute_usage import transfer_price_evidence
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.cost_classes import COST_CLASS_VERSION, BillLineFacts, classify
 from ge_core.metering.pricing import (
     GLOBAL_REGION,
+    TRANSFER_SKU,
     learned_price,
+    learns_price,
     price_region_for,
-    prices_sku,
     same_price,
+    transfer_kind_of,
 )
 from ge_core.metering.usage import IMPORT_LOCK, PriceSource, next_month
 
@@ -183,8 +186,10 @@ async def _refresh_prices(
     sku_ids: dict[tuple[str, str, str | None, str, date], str] = {}
     for row in rows:
         sku, micros, used = row["sku"], row["cost_micros"], row["usage_amount"]
-        if micros <= 0 or used <= 0 or not prices_sku(sku):
-            continue  # free, rounded away, or a SKU no estimate prices
+        if micros <= 0 or used <= 0:
+            continue  # free or rounded away
+        if not learns_price(sku, row["service"], row["sku_id"]):
+            continue  # no estimate prices it, or another service bills the name
         # Addresses and global transfer SKUs price under `global` whatever region the
         # export names, so one day's lines learn one price under one sku id.
         is_global = price_region_for(sku, None) == GLOBAL_REGION
@@ -204,6 +209,10 @@ async def _refresh_prices(
         if price is None:
             continue
         await session.flush()  # a row added for an earlier date is the one to compare
+        kind = transfer_kind_of(sku)
+        evidence = (
+            () if kind is None else (transfer_price_evidence(TRANSFER_SKU[kind]),)
+        )
         latest = await session.scalar(
             sa.select(ComputePrice.unit_price)
             .where(
@@ -212,6 +221,7 @@ async def _refresh_prices(
                 ComputePrice.region.is_not_distinct_from(region),
                 ComputePrice.unit == unit,
                 ComputePrice.effective_from <= day,  # the row in force on that date
+                *evidence,  # a transfer row counts only with its service's line
             )
             .order_by(
                 ComputePrice.effective_from.desc(), ComputePrice.recorded_at.desc()

@@ -61,6 +61,8 @@ CLOUD_RUN_LANE = "cloudrun"
 #: The bill service each metered lane's machines are billed under.
 LANE_SERVICE = {CLOUD_RUN_LANE: "Cloud Run"}
 DEFAULT_SERVICE = "Compute Engine"
+#: The other bill services that own transfer kinds in `TRANSFER_SKU`.
+_STORAGE, _REGISTRY, _NETWORKING = "Cloud Storage", "Artifact Registry", "Networking"
 #: Minimum billable seconds per service once an attempt runs; 0 s never-started stays 0.
 SERVICE_MINIMUM_SECONDS: dict[str, Decimal] = {
     DEFAULT_SERVICE: Decimal(60),
@@ -136,6 +138,8 @@ class TransferSku:
     region: str | None = None
     #: Reconciliation bucket for owner-only monthly transfer summaries.
     category: str = "api_egress"
+    #: The bill service whose lines and Catalog SKUs may price this kind.
+    service: str = ""
 
 
 #: Google Cloud Storage names these zones in this order in its SKU descriptions.
@@ -192,6 +196,7 @@ def _gcs_pair_sku(zone_a: str, zone_b: str) -> TransferSku:
         (f"GCP Storage Data Transfer between {first} and {second}",),
         region=GLOBAL_REGION,
         category="vm_inter_region",
+        service=_STORAGE,
     )
 
 
@@ -204,6 +209,7 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
         ),
         region=None,
         category="api_egress",
+        service=DEFAULT_SERVICE,
     ),
     TransferKind.GCS_INTERNET_EGRESS: TransferSku(
         sku_prefixes=(
@@ -212,6 +218,7 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
         ),
         region=GLOBAL_REGION,
         category="api_egress",
+        service=_STORAGE,
     ),
     TransferKind.GCS_INTER_REGION_NA: TransferSku(
         sku_prefixes=(
@@ -222,6 +229,7 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
         ),
         region=GLOBAL_REGION,
         category="vm_inter_region",
+        service=_STORAGE,
     ),
     TransferKind.AR_INTER_REGION_US: TransferSku(
         sku_prefixes=(
@@ -232,13 +240,16 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
         ),
         region=GLOBAL_REGION,
         category="vm_inter_region",
+        service=_REGISTRY,
     ),
     **{
         kind: _gcs_pair_sku(zone_a, zone_b)
         for (zone_a, zone_b), kind in GCS_ZONE_PAIR_KIND.items()
     },
     **{
-        kind: TransferSku(prefixes, region=GLOBAL_REGION, category="vm_inter_region")
+        kind: TransferSku(
+            prefixes, region=GLOBAL_REGION, category="vm_inter_region", service=_STORAGE
+        )
         for kind, prefixes in {
             TransferKind.GCS_INTER_REGION_EU: (
                 "Network Data Transfer GCP Inter Region within Europe",
@@ -257,6 +268,16 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
             TransferKind.GCS_INTER_REGION_ME: (
                 "Network Data Transfer GCP Inter Region within Middle East",
             ),
+        }.items()
+    },
+    **{
+        kind: TransferSku(
+            prefixes,
+            region=GLOBAL_REGION,
+            category="vm_inter_region",
+            service=_REGISTRY,
+        )
+        for kind, prefixes in {
             TransferKind.AR_INTER_REGION_EU: (
                 "Artifact Registry Network Inter Region Egress Europe to Europe",
             ),
@@ -296,6 +317,7 @@ TRANSFER_SKU: dict[TransferKind, TransferSku] = {
         # global, and booked owner reconciliation reads bill lines independently.
         region=GLOBAL_REGION,
         category="cloud_nat",
+        service=_NETWORKING,
     ),
     TransferKind.INGRESS: TransferSku(sku_prefixes=(), region=None, category="ingress"),
 }
@@ -407,6 +429,15 @@ def price_region_for(sku: str, region: str | None) -> str | None:
 def prices_sku(sku: str) -> bool:
     """Whether compute or transfer estimates price *sku*, so its price is learned."""
     return part_of(sku) != OTHER_PART or transfer_kind_of(sku) is not None
+
+
+def learns_price(sku: str, service: str, sku_id: str) -> bool:
+    """Whether a bill line or Catalog SKU may set *sku*'s price: `prices_sku`, and a
+    transfer SKU also needs its kind's `service` and a SKU id (STA-1001)."""
+    kind = transfer_kind_of(sku)
+    if kind is None:
+        return prices_sku(sku)
+    return service == TRANSFER_SKU[kind].service and bool(sku_id)
 
 
 def is_transfer_bill_line(

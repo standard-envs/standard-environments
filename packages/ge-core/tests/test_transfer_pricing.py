@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from ge_core.adapters.price_catalog import CATALOG_SERVICES
 from ge_core.metering.charges import transfer_charge_cents
 from ge_core.metering.pricing import (
     BYTES_PER_GIB,
@@ -18,6 +19,7 @@ from ge_core.metering.pricing import (
     TransferKind,
     TransferSku,
     is_transfer_bill_line,
+    learns_price,
     part_of,
     price_region_for,
     prices_sku,
@@ -28,6 +30,7 @@ from ge_core.metering.pricing import (
 from ge_core.metering.usage import PriceSource
 
 DEC = date(2026, 12, 13)
+AMERICAS = "Network Internet Data Transfer Out from Americas to Americas"
 NAT_PROCESSING = "Networking Cloud Nat Data Processing"
 NAT_OLD = "NAT Gateway: Data processing charge"
 OTHER_NAT_SKUS = (
@@ -265,6 +268,65 @@ def test_transfer_skus_are_priced_without_changing_compute_part_of() -> None:
             assert transfer_kind_of(sku) is kind
             assert prices_sku(sku)
             assert part_of(sku) == OTHER_PART
+
+
+@pytest.mark.parametrize(
+    ("sku", "service", "sku_id", "expected"),
+    [
+        (AMERICAS, "Compute Engine", "F274-1692-F213", True),
+        # STA-994: Cloud SQL bills the same name at $0.19/GiB.
+        (AMERICAS, "Cloud SQL", "238B-D94B-7243", False),
+        (AMERICAS, "Networking", "NET-AMERICAS", False),
+        (AMERICAS, "Compute Engine", "", False),
+        (
+            "GCP Storage Data Transfer between Northern America and Europe",
+            "Cloud Storage",
+            "C7FF-4F9E-C0DB",
+            True,
+        ),
+        (
+            "GCP Storage Data Transfer between Northern America and Europe",
+            "Compute Engine",
+            "C7FF-4F9E-C0DB",
+            False,
+        ),
+        (
+            "Network Data Transfer GCP Inter Region within Europe",
+            "Cloud Storage",
+            "68F8-91DC-CFA9",
+            True,
+        ),
+        (
+            "Artifact Registry Network Inter Region Egress Europe to Europe",
+            "Artifact Registry",
+            "EC12-0EE6-29FB",
+            True,
+        ),
+        (
+            "Artifact Registry Network Inter Region Egress Europe to Europe",
+            "Cloud Storage",
+            "EC12-0EE6-29FB",
+            False,
+        ),
+        (NAT_PROCESSING, "Networking", "015F-5732-FFF0", True),
+        (NAT_PROCESSING, "Compute Engine", "015F-5732-FFF0", False),
+        # Machine SKUs keep `prices_sku`, whatever the service or id.
+        ("N2 Instance Core running in Americas", "Cloud SQL", "", True),
+        ("Storage PD Snapshot", "Compute Engine", "SNAP-1", False),
+    ],
+)
+def test_learns_price_scopes_transfer_skus_to_their_kinds_service(
+    sku: str, service: str, sku_id: str, expected: bool
+) -> None:
+    """A transfer SKU's price is learned only from its kind's service with an id."""
+    assert learns_price(sku, service, sku_id) is expected
+
+
+def test_every_priced_transfer_kind_names_a_catalog_service() -> None:
+    """Each kind with prefixes names a service the Catalog sync reads."""
+    for kind, spec in TRANSFER_SKU.items():
+        if spec.sku_prefixes:
+            assert spec.service in CATALOG_SERVICES, kind
 
 
 def test_global_transfer_region_fallback_and_price_region_normalization() -> None:

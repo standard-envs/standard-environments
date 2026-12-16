@@ -26,6 +26,7 @@ from ge_api.db.tables import (
     ComputeBillLine,
     ComputeMarkup,
     ComputeMonthClose,
+    ComputePrice,
     ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageAttemptNumbers,
@@ -45,6 +46,7 @@ from ge_core.metering.pricing import (
     OTHER_PART,
     TRANSFER_SKU,
     TransferKind,
+    TransferSku,
     is_gpu_part,
     is_transfer_bill_line,
     part_of,
@@ -612,6 +614,28 @@ async def current_markup(session: AsyncSession, today: date) -> Markup | None:
         Markup(row.markup_id, Decimal(row.multiplier), row.effective_from)
         if row
         else None
+    )
+
+
+def transfer_price_evidence(spec: TransferSku) -> sa.ColumnElement[bool]:
+    """Whether a learnable bill line of *spec*'s service backs a `compute_prices` row:
+    its day, SKU, SKU id and unit, and its region unless *spec* prices globally."""
+    line = ComputeBillLine
+    return sa.exists().where(
+        line.usage_date == ComputePrice.effective_from,
+        line.service == spec.service,
+        line.sku == ComputePrice.sku,
+        line.sku_id == ComputePrice.sku_id,
+        line.sku_id != "",
+        line.usage_unit == ComputePrice.unit,
+        line.usage_amount > 0,
+        line.cost_micros > 0,
+        line.is_restatement.is_(sa.false()),
+        *(
+            (line.region.is_not_distinct_from(ComputePrice.region),)
+            if spec.region is None
+            else ()
+        ),
     )
 
 

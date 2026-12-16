@@ -377,6 +377,46 @@ async def test_transfer_rate_query_filters_by_transfer_sku_prefixes() -> None:
     assert "LIKE" in sql
 
 
+@pytest.mark.parametrize(
+    ("transfer_kind", "service", "regional"),
+    [
+        (TransferKind.API_EGRESS, "Compute Engine", True),
+        (TransferKind.GCS_INTERNET_EGRESS, "Cloud Storage", False),
+    ],
+)
+async def test_transfer_rate_query_needs_bill_line_evidence_before_distinct_on(
+    transfer_kind: TransferKind, service: str, regional: bool
+) -> None:
+    """A `bill_export` row is a candidate only with a learnable line of the kind's
+    service behind it, checked in WHERE so `DISTINCT ON` never sees unbacked rows."""
+    session = _FakeSession(prices=[_price_row()], markup=_markup_row("1.25"))
+    await record_transfer_event(
+        cast(AsyncSession, session),
+        _meta(transfer_kind=transfer_kind),
+        ONE_GIB,
+        occurred_at=NOW,
+    )
+    sql = session.price_queries[0]
+    where = sql[sql.index("WHERE") : sql.index("ORDER BY")]
+    assert "compute_prices.source = 'catalog' OR (EXISTS (SELECT" in where
+    for clause in (
+        "compute_bill_lines.usage_date = compute_prices.effective_from",
+        f"compute_bill_lines.service = '{service}'",
+        "compute_bill_lines.sku = compute_prices.sku",
+        "compute_bill_lines.sku_id = compute_prices.sku_id",
+        "compute_bill_lines.sku_id != ''",
+        "compute_bill_lines.usage_unit = compute_prices.unit",
+        "compute_bill_lines.usage_amount > 0",
+        "compute_bill_lines.cost_micros > 0",
+        "compute_bill_lines.is_restatement IS false",
+    ):
+        assert clause in where
+    region_match = (
+        "compute_bill_lines.region IS NOT DISTINCT FROM compute_prices.region"
+    )
+    assert (region_match in where) is regional
+
+
 async def _run_asgi(
     response: Any,
     *,

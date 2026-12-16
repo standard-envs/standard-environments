@@ -213,6 +213,77 @@ async def test_catalog_reads_networking_cloud_nat_processing_only() -> None:
     assert session.calls == [("GET", url, {"pageSize": 5000}, {})]
 
 
+def _raw_sku(sku_id: str, description: str, region: str, nanos: int) -> dict[str, Any]:
+    """One Catalog `skus[]` entry with a single USD per-gibibyte tier."""
+    return {
+        "skuId": sku_id,
+        "description": description,
+        "serviceRegions": [region],
+        "pricingInfo": [
+            {
+                "effectiveTime": "2026-12-14T08:00:00Z",
+                "pricingExpression": {
+                    "usageUnitDescription": "gibibyte",
+                    "displayQuantity": 1,
+                    "tieredRates": [
+                        {
+                            "startUsageAmount": 0,
+                            "unitPrice": {
+                                "currencyCode": "USD",
+                                "units": "0",
+                                "nanos": nanos,
+                            },
+                        }
+                    ],
+                },
+            }
+        ],
+    }
+
+
+async def test_catalog_keeps_a_transfer_sku_only_under_its_kinds_service() -> None:
+    """The API egress name listed by Networking at an equal price is dropped; Compute
+    Engine's listing and Networking's own NAT SKU are kept."""
+    americas = "Network Internet Data Transfer Out from Americas to Americas"
+    base = "https://cloudbilling.googleapis.com/v1/services/"
+    ce_id, net_id = CATALOG_SERVICES["Compute Engine"], CATALOG_SERVICES["Networking"]
+    session = _FakeSession(
+        {
+            (f"{base}{ce_id}/skus", None): _Response(
+                200,
+                {
+                    "skus": [
+                        _raw_sku("F274-1692-F213", americas, "us-east1", 120_000_000)
+                    ]
+                },
+            ),
+            (f"{base}{net_id}/skus", None): _Response(
+                200,
+                {
+                    "skus": [
+                        _raw_sku("NET-AMERICAS", americas, "us-east1", 120_000_000),
+                        _raw_sku(
+                            "015F-5732-FFF0",
+                            "Networking Cloud Nat Data Processing",
+                            "us-east1",
+                            45_000_000,
+                        ),
+                    ]
+                },
+            ),
+        }
+    )
+
+    got = await PriceCatalog(
+        services={"Compute Engine": ce_id, "Networking": net_id}, session=session
+    ).prices()
+
+    assert [(row.sku_id, row.region, row.unit_price) for row in got] == [
+        ("F274-1692-F213", "us-east1", Decimal("0.12")),
+        ("015F-5732-FFF0", "global", Decimal("0.045")),
+    ]
+
+
 async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
     """Multi-region SKUs expand per region, unpriced SKUs drop, pagination continues."""
     ce_url = (

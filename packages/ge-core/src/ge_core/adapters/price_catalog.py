@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from ge_core.adapters.google_rest import AuthorizedHttpSession, AuthorizedJsonClient
-from ge_core.metering.pricing import price_region_for, prices_sku
+from ge_core.metering.pricing import learns_price, price_region_for
 from ge_core.metering.usage import BILL_DAY
 
 API = "https://cloudbilling.googleapis.com/v1"
@@ -78,9 +78,9 @@ class PriceCatalog(AuthorizedJsonClient):
         return payload if isinstance(payload, dict) else {}
 
     async def prices(self) -> list[CatalogPrice]:
-        """All regional prices matching `prices_sku()` across configured services."""
+        """All regional prices `learns_price()` accepts across configured services."""
         found: list[CatalogPrice] = []
-        for service_id in self._services.values():
+        for service, service_id in self._services.items():
             url = f"{API}/services/{service_id}/skus"
             token: str | None = None
             while True:
@@ -89,7 +89,7 @@ class PriceCatalog(AuthorizedJsonClient):
                     params["pageToken"] = token
                 page = await self._get(url, params)
                 for raw in page.get("skus") or []:
-                    found.extend(_parse_sku(raw))
+                    found.extend(_parse_sku(raw, service))
                 token = page.get("nextPageToken") or None
                 if not token:
                     break
@@ -146,13 +146,14 @@ def _select_pricing_info(
     return valid[-1][1], None
 
 
-def _parse_sku(raw: Any) -> list[CatalogPrice]:
-    """Expand one raw Catalog SKU into one `CatalogPrice` per `serviceRegions` entry."""
+def _parse_sku(raw: Any, service: str) -> list[CatalogPrice]:
+    """Expand one raw Catalog SKU listed under *service* into one `CatalogPrice` per
+    `serviceRegions` entry."""
     if not isinstance(raw, Mapping):
         return []
     sku = str(raw.get("description") or "")
     sku_id = str(raw.get("skuId") or "")
-    if not sku or not sku_id or not prices_sku(sku):
+    if not sku or not sku_id or not learns_price(sku, service, sku_id):
         return []
     pricing_info = raw.get("pricingInfo") or []
     if not isinstance(pricing_info, list) or not pricing_info:

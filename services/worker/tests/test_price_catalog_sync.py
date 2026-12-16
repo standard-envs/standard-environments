@@ -213,6 +213,7 @@ async def test_refresh_prices_isolates_bill_export_from_catalog() -> None:
         session,  # type: ignore[arg-type]
         [
             {
+                "service": "Compute Engine",
                 "sku": "N2 Instance Core running in Americas",
                 "sku_id": "BB77",
                 "region": "us-east1",
@@ -243,6 +244,7 @@ def _bill_row(
 ) -> dict[str, Any]:
     """One non-restatement bill line as `_refresh_prices` reads it."""
     return {
+        "service": "Compute Engine",
         "sku": sku,
         "sku_id": sku_id,
         "region": region,

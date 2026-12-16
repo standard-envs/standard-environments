@@ -26,7 +26,7 @@ from ge_api.db.tables import (
     TransferLedgerWatermark,
     TransferUsageEvent,
 )
-from ge_api.services.compute_usage import current_markup
+from ge_api.services.compute_usage import current_markup, transfer_price_evidence
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
@@ -41,6 +41,7 @@ from ge_core.metering.pricing import (
 from ge_core.metering.usage import (
     BILL_DAY,
     PLATFORM_TRANSFER_ACCOUNT,
+    PriceSource,
     account_for,
 )
 from ge_core.models.market import LedgerEntryKind
@@ -124,6 +125,11 @@ async def _transfer_rates(
                 sku_filter,
                 sa.or_(*(ComputePrice.region.is_not_distinct_from(r) for r in regions)),
                 ComputePrice.effective_from <= on,
+                # Before DISTINCT ON, so an unbacked newer row cannot hide a backed one.
+                sa.or_(
+                    ComputePrice.source == PriceSource.CATALOG,
+                    transfer_price_evidence(spec),
+                ),
             )
             .order_by(
                 *newest_per,

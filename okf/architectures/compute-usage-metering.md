@@ -175,6 +175,23 @@ for each matched prefix and region, Catalog prices take precedence over bill-exp
 prices. This registry does not assign
 routes to VM measurements; that wiring is separate.
 
+Each priced `TRANSFER_SKU` kind names the bill service that owns it (STA-1001): API egress
+`Compute Engine`, the Cloud Storage routes `Cloud Storage`, the Artifact Registry routes
+`Artifact Registry`, Cloud NAT processing `Networking`. Google bills other services under the
+same names: Cloud SQL's `238B-D94B-7243` "Network Internet Data Transfer Out from Americas to
+Americas" at $0.19/GiB sits beside Compute Engine's `F274-1692-F213` at $0.12 (STA-994). So
+`learns_price` learns a transfer SKU's price only from a bill line or Catalog listing of its
+kind's service with a SKU id; machine SKUs keep `prices_sku`. A stored `bill_export` transfer
+row is read only when `transfer_price_evidence` (`ge_api/services/compute_usage.py`) finds a
+`compute_bill_lines` row behind it: usage day equal to `effective_from`, the kind's service,
+the same SKU name, the same nonempty SKU id and unit, positive usage and cost, not a
+restatement, and, for a regional kind, the same region (any region backs a global kind's
+`global` row). `_transfer_rates` applies it in `WHERE` before `DISTINCT ON`, so an unbacked
+newer row cannot hide a backed older one, and `_refresh_prices` compares a learned price only
+with a backed row; `catalog` rows need no bill line. Rows stored before the rule stay in
+`compute_prices`: an unbacked one is no longer read, and a kind left with no read row stays
+unpriced.
+
 An estimate (`pricing.py`) prices each billable part of an attempt's shape (cores,
 RAM, boot disk, GPUs, Cloud Run CPU and memory) at the newest `compute_prices` row in
 effect when it started (`rate_micros`), choosing by `PRICE_SOURCE_PRECEDENCE`
@@ -357,8 +374,8 @@ failed" alert in `alerting.tf`; the next pass starts from the import's watermark
 Catalog sync writes `source='catalog'` rows dated `min(effectiveTime's BILL_DAY date, pass's bill day)`
 (falling back to the pass's bill day when `effectiveTime` is absent) and diffs only
 against earlier `catalog` rows via `same_price()`, while `_refresh_prices` writes and diffs
-only `source='bill_export'` rows, so the two streams never silently overwrite or ping-pong
-each other.
+only `source='bill_export'` rows (for a transfer SKU, only rows its own service's bill lines
+back), so the two streams never silently overwrite or ping-pong each other.
 
 The import writes each window with one bulk insert, and `write_billed` reads every
 waiting line's attempts in one query, so neither costs a round trip per row.
