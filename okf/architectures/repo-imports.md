@@ -73,6 +73,11 @@ An import reads the eval tasks a connected repository already commits, at the ne
 
 ## Finding the tasks
 
+When GitHub reports a rename or default branch change during eval set selection,
+an import or benchmark link returns 404 if the source was removed before the
+metadata update could lock it. The worker skips a snapshot refresh in the same
+case, before resolving legacy links.
+
 `POST /repo-sources/{id}/imports` needs the contributor role, as `POST /bundles` does, since an import writes and trusts versions; making an import current and linking a benchmark need it too. It reads the source's eval sets at the default branch's newest commit (`chosen_set`; each `se.toml` is a set, `repo-sources.md`) and imports one: the body's `manifest_path` names it, and may be left out only when the repository has one set. A repository with several refuses an import that names none with 409 "this repository has several eval sets; name one: …", and a path that is no set with "no eval set at …"; the pages always name the set, so only an API caller meets these. A removed App, lost access or an invalid manifest refuses the import with 409 too. With a manifest, `[generate] output` names the folder of tasks (`.` is the repository root, and `./` segments are dropped, since git paths never carry them); without one, the folder is `evals`. One recursive tree listing of the commit (`GET /repos/{full_name}/git/trees/{sha}?recursive=1`) finds every folder under it holding a `task.toml` (`task_folders`); a `task.toml` inside another task's folder belongs to that task. A listing GitHub truncates is refused rather than read in part. No folder found is a 409, which adds why no manifest was read when there is a reason (no `se.toml` in the repository, say). The import records its set in `repo_imports.manifest_path`.
 
 The commit tarball was probed and not used: it was 151 MB for `code_review_private`, most of it outside the task folders.

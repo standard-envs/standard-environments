@@ -1,0 +1,30 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-1025-source-lock"
+  at: "2026-12-16T18:54:13.555843Z"
+  kind: reread
+  status: pass
+  method: "STA-1025. Read the changed authorization, private content and eval selection passages against lock_authorized_source, authorize_source, owned, the repository routes and RepoImportActivities.snapshot. Checked the calls from chosen_set and harness import. Unrelated sections were not reverified."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-1025-source-lock"
+  at: "2026-12-16T18:54:13.555843Z"
+  kind: reread
+  status: pass
+  method: "STA-1025. Read the changed authorization, private content and eval selection passages against lock_authorized_source, authorize_source, owned, the repository routes and RepoImportActivities.snapshot. Checked the calls from chosen_set and harness import. Unrelated sections were not reverified."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1025-source-lock"
+  at: "2026-12-16T18:54:13.555843Z"
+  kind: reread
+  status: pass
+  method: "STA-1025. Read the changed authorization, private content and eval selection passages against lock_authorized_source, authorize_source, owned, the repository routes and RepoImportActivities.snapshot. Checked the calls from chosen_set and harness import. Unrelated sections were not reverified."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1025-source-lock"
+  at: "2026-12-16T18:54:14.804888Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1025. Searched for repo import, repo snapshot and repo source references. Checked worker queue descriptions and the import controls in TM-29 against the snapshot-only diff. The queue and folder activities are unchanged. Other sections were not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1025-source-lock"
+  at: "2026-12-16T18:54:14.804888Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1025. Searched for repo import, repo snapshot and repo source references. Checked worker queue descriptions and the import controls in TM-29 against the snapshot-only diff. The queue and folder activities are unchanged. Other sections were not read."

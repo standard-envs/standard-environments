@@ -7,6 +7,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from selected_reads_support import passes, selected_rows
 
 from ge_api.db.tables import GithubInstallationGrant, RepoBenchmark, RepoSource
@@ -239,15 +240,91 @@ async def test_authorize_access_refusals_do_not_disclose_new_name(failure):
         github.repository.assert_not_awaited()
 
 
-@pytest.mark.parametrize("changed", [True, False], ids=["renamed", "unchanged"])
-async def test_authorize_source_flushes_only_authorized_metadata_changes(changed):
+async def test_authorize_source_lost_before_rename():
+    """A deletion during authorization stops the rename before changing the row."""
+    source, session = source_row(), AsyncMock()
+    session.get.return_value = None
+    with pytest.raises(service.RepoSourceNotFound, match=str(SOURCE_ID)):
+        await service.authorize_source(session, source, github_double())
+    assert (source.full_name, source.default_branch) == ("old/name", "main")
+    session.flush.assert_not_awaited()
+
+
+@pytest.mark.parametrize("moved", [("later/name", "main"), ("old/name", "later")])
+async def test_authorize_source_keeps_a_concurrent_change(moved):
+    """Refreshing the same ORM object must preserve a newer name or branch as a pair."""
+    source, session = source_row(), AsyncMock()
+
+    def refresh(*args, **kwargs):
+        """Simulate populate_existing on the identity already held by this session."""
+        source.full_name, source.default_branch = moved
+        return source
+
+    session.get.side_effect = refresh
+    assert (
+        await service.authorize_source(session, source, github_double()) == "repo-token"
+    )
+    assert (source.full_name, source.default_branch) == moved
+
+
+@pytest.mark.parametrize("ref", [None, "topic"])
+async def test_manifest_source_disappears_during_authorization(ref):
+    """Both explicit and default manifest reads map a lost rename to 404."""
+    from ge_api.routers.repo_sources import read_source_manifest
+
+    session = AsyncMock()
+    session.scalar.return_value = source_row()
+    session.get.return_value = None
+    github = github_double()
+    github.head_commit = AsyncMock(side_effect=GithubFileMissing("empty"))
+    with pytest.raises(HTTPException) as caught:
+        await read_source_manifest(
+            Principal(user_id="alice", role=Role.CONTRIBUTOR),
+            session,
+            github,
+            SOURCE_ID,
+            ref,
+        )
+    assert caught.value.status_code == 404
+    github.head_commit.assert_not_awaited()
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("name", "branch", "changed"),
+    [
+        ("old/name", "main", True),
+        ("new/name", "main", True),
+        ("old/name", "next", True),
+        ("new/name", "next", False),
+    ],
+)
+async def test_authorize_source_flushes_only_authorized_metadata_changes(
+    name, branch, changed
+):
     """An authorized rename is saved, while an unchanged repository is not flushed."""
-    source, github, session = source_row(), github_double(), Rows()
-    if not changed:
-        source.full_name, source.default_branch = "new/name", "next"
+    source, github, session = source_row(branch=branch), github_double(), AsyncMock()
+    source.full_name = name
+
+    def lock(*args, **kwargs):
+        """The row is still clean when the authorized read takes the lock."""
+        github.can_read.assert_awaited_once()
+        assert (source.full_name, source.default_branch) == (name, branch)
+        return source
+
+    session.get.side_effect = lock
     assert await service.authorize_source(session, source, github) == "repo-token"
     assert (source.full_name, source.default_branch) == ("new/name", "next")
     assert session.flush.await_count == int(changed)
+    if changed:
+        session.get.assert_awaited_once_with(
+            RepoSource,
+            SOURCE_ID,
+            with_for_update={"key_share": True},
+            populate_existing=True,
+        )
+    else:
+        session.get.assert_not_awaited()
 
 
 async def test_authorize_source_refusal_does_not_write_new_name():
