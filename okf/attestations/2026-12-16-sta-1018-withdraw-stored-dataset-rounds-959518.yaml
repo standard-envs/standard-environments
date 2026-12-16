@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: searched campaigns.md and in-app-docs.md with rg for stored_dataset_rounds, StoredDatasetRounds, withdrawal_seq, latest_analysis_id, live_leaderboard_published_change (0 matches). Rest of notes not read."
   details: "Named because analyze-board.md and live-events.md changed; neither dependent note covers stored_dataset_rounds withdrawal or rebuild fencing."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "agent9/sta-1018-withdraw-stored-dataset-rounds"
+  at: "2026-12-16T05:12:58.928059Z"
+  kind: reread
+  status: pass
+  method: "Visibly read adr-0053-stored-dataset-rounds-withdrawal.md lines 1-91 in full against stored_dataset_round_withdrawal.py, stored_dataset_rounds.py, analyze_stats.py, score_projection.py, and migration 20261216_stored_dataset_round_withdrawal.py."
+  details: "Added ADR-0053 documenting STA-1018 commit-time stored_dataset_rounds withdrawal triggers, withdrawal_seq fence, unmarked recovery, _removes() coverage, live_leaderboard_published_change notify, and stored_benchmark_rounds exclusion."
