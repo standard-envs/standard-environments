@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from collections import deque
 from dataclasses import dataclass
 from itertools import batched
@@ -46,6 +47,7 @@ _PLAN_LIMIT_MESSAGE = "this analysis cannot be deleted; contact an administrator
 _STALE_MESSAGE = "what this delete removes has changed; preview it again"
 #: Deferred predecessor FK checked during deletion before removing stored files.
 PREDECESSOR_CONSTRAINT = "fk_analyses_previous_analysis_id"
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -305,13 +307,22 @@ async def delete_analysis(
         await session.flush()
         await notify_leaderboard_pages(session, rounds=rounds)
         await notify_benchmark_analyses(session, owner_ids=benchmark_owners)
+        await session.commit()
     except IntegrityError as exc:
         await session.rollback()
         raise PluginRunRefused(_STALE_MESSAGE, code="stale") from exc
-    await session.commit()
-    # Commit before removing named run files so a commit failure never drops files for
-    # live rows; committed deleted_analysis_runs/deleted_analysis_trees mark orphans.
+    # Commit before removing named run files so commit failures never drop live files;
+    # log per-prefix errors so remaining prefixes and workflow wakes still run.
     if run_files_store is not None:
         for analysis_id in deleted:
-            await run_files_store.delete_prefix(run_files(analysis_id))
+            prefix = run_files(analysis_id)
+            try:
+                await run_files_store.delete_prefix(prefix)
+            except Exception:
+                _LOG.warning(
+                    "Post-commit run-file cleanup failed for deleted analysis %s (%s)",
+                    analysis_id,
+                    prefix,
+                    exc_info=True,
+                )
     return deleted

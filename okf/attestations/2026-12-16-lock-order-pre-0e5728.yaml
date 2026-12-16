@@ -35,3 +35,9 @@
   kind: reread
   status: pass
   method: "Read all 131 lines of okf/adrs/adr-0054-deferred-settlement-lock-order.md in full against harbor_dataset_publish.py, analysis_deletion.py (commit before delete_prefix), deleted_analysis_trees.py, content_store_sweep.py:360-366, plugin_exec.py:242-255, gate.py:1274-1285, test_narrow_immediate_constraints.py (16 tests), and real migrated PG 18.7 (Alembic head 8e0d251960a9) Section 3 + real delete_analysis() replay and STA-1026 probe."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "agent9/lock-order-pre-narrow-immediate"
+  at: "2026-12-16T10:31:45.449100Z"
+  kind: reread
+  status: pass
+  method: "Read all 133 lines of okf/adrs/adr-0054-deferred-settlement-lock-order.md in full against harbor_dataset_publish.py, analysis_deletion.py (commit inside except IntegrityError before best-effort per-prefix delete_prefix), deleted_analysis_trees.py, content_store_sweep.py:360-366, plugin_exec.py:242-255, gate.py:1274-1285, test_narrow_immediate_constraints.py (17 tests), and real migrated PG 18.7 (Alembic head 8e0d251960a9) Section 3 + real delete_analysis() replay and STA-1026 probe."

@@ -467,10 +467,10 @@ async def test_delete_analysis_refuses_predecessor_violation_before_file_removal
     assert "deferred:viewer_callback" not in events
 
 
-async def test_delete_analysis_commits_rows_before_failed_file_deletion(
+async def test_delete_analysis_maps_commit_integrity_error_to_stale(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Failed post-commit file deletion leaves rows deleted and roots recorded."""
+    """A commit-time IntegrityError rolls back, returns stale, and deletes no files."""
     events: list[str] = []
     root = _sample_analysis()
     token = _patch_deletion_helpers(monkeypatch, root)
@@ -478,17 +478,14 @@ async def test_delete_analysis_commits_rows_before_failed_file_deletion(
         events=events,
         deferred_callbacks={},
         locked_rows=[root],
+        commit_error=IntegrityError("COMMIT", {}, Exception("deferred_violation")),
     )
     store = AsyncMock()
+    store.delete_prefix = AsyncMock(
+        side_effect=lambda _prefix: events.append("delete_prefix")
+    )
 
-    async def _fail_delete(_prefix: str) -> int:
-        """Record file removal attempt and raise an object-store error."""
-        events.append("delete_prefix")
-        raise OSError("storage unavailable")
-
-    store.delete_prefix = AsyncMock(side_effect=_fail_delete)
-
-    with pytest.raises(OSError, match="storage unavailable"):
+    with pytest.raises(PluginRunRefused) as exc_info:
         await delete_analysis(
             session,  # type: ignore[arg-type]
             root,
@@ -497,7 +494,62 @@ async def test_delete_analysis_commits_rows_before_failed_file_deletion(
             store,
         )
 
-    assert events.index("commit") < events.index("delete_prefix")
+    assert exc_info.value.code == "stale"
+    assert session.rolled_back is True
+    assert "commit_failed" in events
+    assert "delete_prefix" not in events
+
+
+async def test_delete_analysis_continues_post_commit_file_cleanup_on_store_error(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed post-commit delete_prefix logs and continues removing remaining runs."""
+    events: list[str] = []
+    first, second = _sample_analysis(), _sample_analysis()
+    plan = _Plan(ordered=[first, second], followups=[])
+    monkeypatch.setattr(deletion_service, "_plan", AsyncMock(return_value=plan))
+    monkeypatch.setattr(
+        deletion_service, "_observed_results", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(
+        deletion_service, "benchmark_analysis_owners", AsyncMock(return_value=set())
+    )
+    monkeypatch.setattr(
+        deletion_service, "remember_deleted_analysis_trees", AsyncMock()
+    )
+    monkeypatch.setattr(deletion_service, "notify_leaderboard_pages", AsyncMock())
+    monkeypatch.setattr(deletion_service, "notify_benchmark_analyses", AsyncMock())
+    session = _OrderRecordingSession(
+        events=events,
+        deferred_callbacks={},
+        locked_rows=[first, second],
+    )
+    store = AsyncMock()
+
+    async def _delete_with_first_failure(prefix: str) -> int:
+        """Fail on the first run's prefix and succeed on the second."""
+        events.append(f"delete_prefix:{prefix}")
+        if str(first.analysis_id) in prefix:
+            raise OSError("storage unavailable")
+        return 1
+
+    store.delete_prefix = AsyncMock(side_effect=_delete_with_first_failure)
+
+    with caplog.at_level("WARNING"):
+        deleted = await delete_analysis(
+            session,  # type: ignore[arg-type]
+            second,
+            Principal(user_id="admin-1", role=Role.ADMIN, display_name="Admin"),
+            plan.token,
+            store,
+        )
+
+    assert deleted == [first.analysis_id, second.analysis_id]
+    first_idx = events.index(f"delete_prefix:plugin-runs/{first.analysis_id}/")
+    second_idx = events.index(f"delete_prefix:plugin-runs/{second.analysis_id}/")
+    assert events.index("commit") < first_idx < second_idx
+    assert str(first.analysis_id) in caplog.text
 
 
 def _strip_downgrade(source: str, tree: ast.Module) -> str:

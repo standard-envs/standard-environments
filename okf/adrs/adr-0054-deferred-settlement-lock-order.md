@@ -73,13 +73,15 @@ later locks and writes, breaking the commit-end lock order.
      `trg_canonical_task_app_binding_reviewed`, `trg_canonical_task_app_binding_private`)
      `IMMEDIATE` and immediately restores those nine names to `DEFERRED`.
    - `analysis_deletion.delete_analysis` forces only `PREDECESSOR_CONSTRAINT`
-     (`fk_analyses_previous_analysis_id`) `IMMEDIATE` through the delete loop and flush, then
-     commits the database transaction **before** calling `run_files_store.delete_prefix(run_files(id))`.
-     A predecessor violation or commit-time failure leaves both rows and stored files intact; if
-     post-commit `delete_prefix` fails, no live `analyses` row points to missing files, CAS report
-     roots are already durably recorded in `deleted_analysis_trees` (`remember_deleted_analysis_trees`)
-     for `sweep_content_store`, and deleted IDs are recorded in `deleted_analysis_runs` so any
-     leftover `plugin-runs/{analysis_id}/` named objects are known orphans.
+     (`fk_analyses_previous_analysis_id`) `IMMEDIATE` through the delete loop and flush, and
+     commits the database transaction inside the same `IntegrityError` rollback/stale handler
+     **before** calling `run_files_store.delete_prefix(run_files(id))`. A predecessor violation or
+     commit-time failure leaves both rows and stored files intact. Post-commit `delete_prefix` runs
+     best-effort per analysis (logging failures without aborting remaining prefixes or caller
+     workflow wakes): no live `analyses` row points to missing files, CAS report roots are already
+     durably recorded in `deleted_analysis_trees` (`remember_deleted_analysis_trees`) for
+     `sweep_content_store`, and deleted IDs are recorded in `deleted_analysis_runs` for audit/manual
+     cleanup of any leftover `plugin-runs/{analysis_id}/` named objects.
    - Drift tests (`services/api/tests/test_narrow_immediate_constraints.py`) verify that both
      constants match the active deferrable constraints installed by Alembic migrations.
 3. **Rollout order.** This no-migration prerequisite deploys across all API and worker binaries
