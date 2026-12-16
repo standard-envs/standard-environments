@@ -8,7 +8,8 @@ import { ZeroReadProvider, useZeroReadClient } from "./zero-reads";
 import { resetSync, sync } from "./zero-reads.test-support";
 
 const VIEWER = { userId: "alice", role: "contributor", canReview: false, email: "alice@example.test" } as const;
-vi.mock("@/lib/identity", () => ({ useIdentity: /** A verified hosted viewer. */ () => ({ identity: VIEWER, isDevelopment: false }) }));
+const mode = vi.hoisted(() => ({ isDevelopment: false }));
+vi.mock("@/lib/identity", () => ({ useIdentity: /** A verified hosted viewer, or the local switcher's in development. */ () => ({ identity: VIEWER, isDevelopment: mode.isDevelopment }) }));
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
 vi.mock("../../../services/zero/src/queries", async () => (await import("./zero-reads.test-support")).queriesModule);
 vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")).zeroModule);
@@ -64,6 +65,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => posts.push({ resolve }))));
 });
 afterEach(() => {
+  mode.isDevelopment = false;
   cleanup();
   delete (document as unknown as { __geEarlyMint?: unknown }).__geEarlyMint;
   resetSync();
@@ -122,6 +124,22 @@ it("starts nothing when another account was announced before it mounted", async 
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(sync.options).toHaveLength(0);
   expect(screen.getByTestId("client")).toHaveTextContent("starting");
+});
+
+it("connects in development, where the dev API's fixture need not match the switched identity", async () => {
+  mode.isDevelopment = true;
+  const changed = vi.fn();
+  window.addEventListener("ge-account-changed", changed);
+  try {
+    await mount();
+    // The page toggled review locally; X-Dev-User carries only the id, so the fixture still answers its own grant.
+    posts[0].resolve(answer({ token: "dev-jwt", can_review: true }));
+    await waitFor(() => expect(screen.getByTestId("client")).toHaveTextContent("mounted"));
+    expect(sync.options[0]).toMatchObject({ auth: "dev-jwt" });
+    expect(changed).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("ge-account-changed", changed);
+  }
 });
 
 it("replaces an answer from an API older than the scope fields with one ordinary mint", async () => {

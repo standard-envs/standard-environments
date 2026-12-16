@@ -41,7 +41,9 @@ verified `(app)` layout.
   only in the script's closure until that take.
 - **Scope.** `/sync/token` also answers `user_id`, `role` and `can_review` (the stored capability, not
   admin's implicit one). The provider refuses a token whose triple names another viewer, early or
-  ordinary, and refuses a partial triple. An early answer with no triple (an older API), or one whose
+  ordinary, and refuses a partial triple. Development identity skips the comparison, because the
+  bridge sends only `X-Dev-User` and the API's fixture need not match the page's switched role or
+  review toggle. An early answer with no triple (an older API), or one whose
   request started 240 s or more before the take, gets one ordinary mint.
 - **Another account first.** The script listens on `ge-benchmark-cache-v1` from before it posts. A
   different scope, sign-out's empty one included, aborts the mint and leaves a `changed` mark naming the

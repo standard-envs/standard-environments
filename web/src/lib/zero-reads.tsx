@@ -134,12 +134,13 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       skews += 1;
       refresh = setTimeout(() => void connect(), Math.min(30_000 * 2 ** (skews - 1), MAX_TIMEOUT_MS));
     };
-    /** A mint answer this viewer may use; one naming another account blocks the page through the session. */
+    /** A mint answer this viewer may use; outside development, one naming another account blocks the page through the session. */
     const accept = (payload: unknown, startedAt: number, jsonAt?: number): Minted => {
       if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
       const minted = mintedScope(payload);
       if (minted === "malformed") throw new Error("Invalid metadata sync credential.");
-      if (minted !== "legacy" && minted !== scope) { announceAccountChange(scope); throw new Error("Metadata sync credential names another account."); }
+      // In development X-Dev-User carries only the id, so the API's fixture can differ from the page's switched role or review toggle.
+      if (!isDevelopment && minted !== "legacy" && minted !== scope) { announceAccountChange(scope); throw new Error("Metadata sync credential names another account."); }
       markToken(jsonAt);
       return { token: payload.token, startedAt, listGeneration: "permissions_generation" in payload && typeof payload.permissions_generation === "number" ? payload.permissions_generation : undefined,
         keyPrefix: "api_key_prefix" in payload && typeof payload.api_key_prefix === "string" ? payload.api_key_prefix : undefined };
