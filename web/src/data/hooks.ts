@@ -1,10 +1,11 @@
 "use client";
 
-import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasetSearchWords, useZeroDatasets, useZeroTaskDisplay, useZeroTaskFacets } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasetRoundMembers, useZeroDatasetRounds, useZeroDatasetSearchWords, useZeroDatasets, useZeroReadRevokedAt, useZeroTaskDisplay, useZeroTaskFacets, type ZeroDatasetRounds } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { zeroDatasetRoundsToPage } from "@/lib/zero-dataset-rounds";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
-import { isKeyAccessRefused, isQueryAccessRefused, nextRevocationBoundary, useQueryScopeAccessRefused, useZeroFallbackBoundary, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { isKeyAccessRefused, isQueryAccessRefused, nextRevocationBoundary, scopeRefusal, useQueryScopeAccessRefused, useZeroFallbackBoundary, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
@@ -21,6 +22,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
  */
 
 import {
+  hashKey,
   type QueryClient,
   type UseQueryResult,
   useInfiniteQuery,
@@ -73,6 +75,7 @@ import { endpointQueryKey, useVaultEndpoints } from "./vault-endpoints";
 import { taskPreviewQuery } from "./task-preview-query";
 import { trialDetailQuery } from "./trial-detail-query";
 import { usePreparedDisplay, type TranscriptReadState } from "./prepared-display-hooks";
+import { usePersonNames } from "./person-names-hooks";
 import { PreparedDisplayUnsupported } from "./prepared-display";
 import type { RunLaunchRequest } from "./run-setup";
 import * as authoringApi from "./authoring-client";
@@ -863,6 +866,37 @@ export function mergeLeaderboardSections(
 const readOrders = new WeakMap<object, number>();
 let readSequence = 0;
 
+const EMPTY_ORDINALS: readonly number[] = [];
+const EMPTY_IDS: readonly string[] = [];
+const EMPTY_NAMES: ReadonlyMap<string, string | null> = new Map();
+const zeroLeaderboardServed = new WeakMap<QueryClient, Set<string>>();
+
+/** Select the active incomplete Zero row and visible missing-task ordinals with REST offset clamping. */
+function selectZeroIncomplete(header: ZeroDatasetRounds, query: datasetApi.DatasetLeaderboardQuery) {
+  const requested = query.incompleteOffset ?? 0;
+  const held = query.heldRound;
+  const heldIndex = held ? header.incompleteRows.findIndex((r) => {
+    const k = (r.publicRow as { round_key?: typeof held } | null)?.round_key;
+    return k?.config_digest === held.config_digest && k.round_pool === held.round_pool && k.round_number === held.round_number;
+  }) : -1;
+  const clamped = heldIndex < 0 && requested > 0 && requested >= header.incompleteRows.length;
+  const index = heldIndex >= 0 ? heldIndex : clamped ? Math.max(0, header.incompleteRows.length - 1) : requested;
+  const missingOffset = clamped ? 0 : (query.missingOffset ?? 0);
+  const row = query.section === "completed" ? undefined : header.incompleteRows[index];
+  return { row, incompleteOffset: clamped ? index : requested, missingOffset, ordinals: row?.missingOrdinals ? row.missingOrdinals.slice(missingOffset, missingOffset + (query.missingLimit ?? 20)) : EMPTY_ORDINALS };
+}
+
+/** Collect attributed contributor account ids from the rows currently mapped out of *header*. */
+function collectZeroContributorIds(header: ZeroDatasetRounds, selected: ZeroDatasetRounds["incompleteRows"][number] | undefined, query: datasetApi.DatasetLeaderboardQuery, allCompleted: boolean): readonly string[] {
+  const completed = query.section === "progress" ? [] : allCompleted ? header.completedRows : header.completedRows.slice(query.offset ?? 0, query.limit == null ? undefined : (query.offset ?? 0) + query.limit);
+  const ids = new Set<string>();
+  for (const row of selected ? [...completed, selected] : completed) {
+    const shares = (row.publicRow as { contributor_shares?: { attributed?: boolean; user_id?: string | null }[] } | null)?.contributor_shares;
+    if (Array.isArray(shares)) for (const s of shares) if (s?.attributed && typeof s.user_id === "string" && s.user_id) ids.add(s.user_id);
+  }
+  return ids.size ? [...ids].sort() : EMPTY_IDS;
+}
+
 /** Keep completed snapshots visible while independently loading, paging, and retrying round progress. */
 export function useDatasetLeaderboard(
   datasetId: string,
@@ -872,8 +906,80 @@ export function useDatasetLeaderboard(
   allCompleted = false,
 ) {
   const queryClient = useQueryClient();
+  const providerRevokedAt = useZeroReadRevokedAt();
   const leaderboardKey = [...queryKeys.dataset(datasetId, devUserId), "leaderboard"];
+  const scopeHash = hashKey(leaderboardKey);
+  /** Match every cached snapshot, section, offset, and held progress entry for this viewer and dataset. */
+  const matchLeaderboardScope = (candidate: readonly unknown[]) =>
+    candidate[0] === "datasets" && candidate[1] === devUserId && candidate[2] === datasetId && candidate[3] === "leaderboard";
   const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
+  const scopeRefused = useQueryScopeAccessRefused(leaderboardKey, matchLeaderboardScope, true);
+
+  const zeroEnabled = enabled && Boolean(devUserId) && datasetId !== datasetApi.DERIVED_CORPUS_ID;
+  const zeroHeaderRaw = useZeroDatasetRounds(datasetId, zeroEnabled);
+  const headerRevokedAt = isZeroRevoked(zeroHeaderRaw) ? zeroHeaderRaw.zeroReadRevokedAt : undefined;
+  const zeroHeader = zeroEnabled && zeroHeaderRaw && zeroHeaderRaw !== ZERO_PENDING && !isZeroRevoked(zeroHeaderRaw) ? zeroHeaderRaw : undefined;
+  const selected = zeroHeader ? selectZeroIncomplete(zeroHeader, query) : undefined;
+  const membersEnabled = Boolean(zeroHeader && selected?.row?.missingOrdinals && selected.ordinals.length > 0);
+  const zeroMembersRaw = useZeroDatasetRoundMembers(datasetId, selected?.row?.rowId, selected?.ordinals ?? EMPTY_ORDINALS, membersEnabled);
+  const membersRevokedAt = membersEnabled && isZeroRevoked(zeroMembersRaw) ? zeroMembersRaw.zeroReadRevokedAt : undefined;
+  const membersPending = membersEnabled && zeroMembersRaw === ZERO_PENDING;
+  const membersReady = Boolean(zeroHeader && !(selected?.row && !selected.row.missingOrdinals) && (!membersEnabled || Array.isArray(zeroMembersRaw)));
+
+  const contributorIds = useMemo(
+    /** Collect attributed contributor ids only when a published Zero header is active. */
+    () => (zeroHeader ? collectZeroContributorIds(zeroHeader, selected?.row, query, allCompleted) : EMPTY_IDS),
+    [zeroHeader, selected?.row, query, allCompleted],
+  );
+  const personNames = usePersonNames(contributorIds);
+  const zeroData = useMemo(() => {
+    if (!zeroHeader || (!membersReady && !(membersPending && allCompleted))) return undefined;
+    const names = contributorIds.length && personNames.isSuccess && personNames.data
+      ? new Map(contributorIds.map((id) => [id, personNames.data!.get(id)?.name ?? null]))
+      : EMPTY_NAMES;
+    const base = { incompleteOffset: selected?.incompleteOffset ?? query.incompleteOffset ?? 0, missingLimit: query.missingLimit ?? 20, missingOffset: selected?.missingOffset ?? query.missingOffset ?? 0 };
+    const zeroQuery = allCompleted ? { ...base, ...(query.heldRound ? { heldRound: query.heldRound } : {}) } : { ...query, ...base };
+    return membersReady
+      ? zeroDatasetRoundsToPage(zeroHeader, { names, members: membersEnabled && Array.isArray(zeroMembersRaw) ? zeroMembersRaw : [], query: zeroQuery })
+      : zeroDatasetRoundsToPage(zeroHeader, { names, members: [], query: { ...zeroQuery, section: "completed" } });
+  }, [zeroHeader, membersReady, membersPending, allCompleted, membersEnabled, zeroMembersRaw, contributorIds, personNames.isSuccess, personNames.data, selected?.incompleteOffset, selected?.missingOffset, query]);
+
+  const completedCachedRefused = isKeyAccessRefused(queryClient, completedKey) || isQueryAccessRefused(queryClient.getQueryCache().find({ queryKey: completedKey, exact: true }));
+  const initialRefusal = scopeRefused || completedCachedRefused;
+  const zeroLive = enabled && !initialRefusal && zeroData !== undefined;
+  const zeroPending = enabled && !initialRefusal && !zeroLive && ((zeroEnabled && zeroHeaderRaw === ZERO_PENDING) || (membersPending && !allCompleted));
+  const restEnabled = enabled && !zeroLive && !zeroPending;
+  const rawRevokedAt = headerRevokedAt !== undefined && membersRevokedAt !== undefined ? Math.max(headerRevokedAt, membersRevokedAt) : headerRevokedAt ?? membersRevokedAt;
+
+  const [resetState, setResetState] = useState<{ scopeHash: string; wasZero: boolean; rawRevokedAt?: number; boundary?: number }>({ scopeHash, wasZero: false });
+  const baseReset = resetState.scopeHash === scopeHash ? resetState : { scopeHash, wasZero: false };
+  let nextReset = baseReset;
+  if (!enabled) {
+    if (baseReset.wasZero || baseReset.rawRevokedAt !== undefined || baseReset.boundary !== undefined) nextReset = { scopeHash, wasZero: false };
+  } else if (zeroLive) {
+    if (!baseReset.wasZero || baseReset.rawRevokedAt !== undefined || baseReset.boundary !== undefined) nextReset = { scopeHash, wasZero: true };
+  } else if (rawRevokedAt !== undefined && (baseReset.wasZero || baseReset.rawRevokedAt !== rawRevokedAt)) {
+    const reuseProvider = !baseReset.wasZero && baseReset.rawRevokedAt === undefined && rawRevokedAt === providerRevokedAt;
+    nextReset = { scopeHash, wasZero: false, rawRevokedAt, boundary: reuseProvider ? rawRevokedAt : Math.max(rawRevokedAt, nextRevocationBoundary(queryClient, leaderboardKey)) };
+  } else if (restEnabled && rawRevokedAt === undefined) {
+    const priorZero = baseReset.wasZero || (Boolean(zeroLeaderboardServed.get(queryClient)?.has(scopeHash))
+      && queryClient.getQueryCache().findAll({ predicate: (item) => matchLeaderboardScope(item.queryKey) }).some((item) => item.state.data !== undefined || item.state.fetchStatus === "fetching"));
+    if (priorZero && baseReset.boundary === undefined) nextReset = { scopeHash, wasZero: false, boundary: nextRevocationBoundary(queryClient, leaderboardKey) };
+    else if (baseReset.wasZero) nextReset = { scopeHash, wasZero: false, boundary: baseReset.boundary };
+  }
+  if (nextReset !== resetState) setResetState(nextReset);
+  const effectiveRevokedAt = enabled ? nextReset.boundary : undefined;
+
+  const resetting = useZeroRevocationReset(completedKey, effectiveRevokedAt, { scopeKey: leaderboardKey, match: matchLeaderboardScope });
+  useEffect(/** Track live Zero ownership for offline remount resets and cancel pre-Zero REST fetches. */ () => {
+    if (!zeroLive) return;
+    const served = zeroLeaderboardServed.get(queryClient) ?? new Set<string>();
+    served.add(scopeHash);
+    zeroLeaderboardServed.set(queryClient, served);
+    void queryClient.cancelQueries({ predicate: (item) => matchLeaderboardScope(item.queryKey) && item.state.fetchStatus === "fetching" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryClient, scopeHash, zeroLive]);
+
   // Each dataset wake invalidates these reads through the shared query client (okf/architectures/live-events.md).
   const completed = useBenchmarkQuery({
     queryKey: completedKey,
@@ -885,29 +991,30 @@ export function useDatasetLeaderboard(
       if (page) readOrders.set(page, order);
       return page;
     },
-    enabled,
-    staleTime: 30_000,
+    enabled: restEnabled && !resetting,
+    staleTime: effectiveRevokedAt !== undefined || scopeRefused || completedCachedRefused || zeroHeader !== undefined ? 0 : 30_000,
     structuralSharing: false,
     refetchOnWindowFocus: false,
   });
+  const completedGate = useZeroRevocationGate({ queryKey: completedKey, revokedAt: effectiveRevokedAt, resetting, enabled: restEnabled, rest: completed });
+  const visibleCompleted = completedGate.maskCachedData || scopeRefused ? undefined : completed.data;
   const progressPage = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
   const progressScopeRefused = useQueryScopeAccessRefused(progressPage);
   const progressKey = [...progressPage, query.heldRound ?? null];
+  const progressEnabled = restEnabled && !resetting && allCompleted && !!visibleCompleted && !visibleCompleted.building && !scopeRefused;
   const progress = useBenchmarkQuery<datasetApi.DatasetLeaderboardPage | null>({
     queryKey: progressKey,
     // Review finding (defer unheld read in test) shown invalid: `benchmarks-index.test.tsx`'s
     // Cancel test uses an `async` mock that yields while React renders `Cancel`, so removing
     // `!leaderboard.progressPlaceholder` already fails line 1076 (`1 failed | 63 skipped`).
     // Holding or releasing a round keeps the page shown until its own read answers.
-    placeholderData: /** Keep same progress page while loading unless the prior query or scope was refused. */ (previous, previousQuery) =>
-      JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) &&
-      !isQueryAccessRefused(previousQuery) &&
-      !progressScopeRefused
-        ? previous
-        : undefined,
+    placeholderData: /** Keep same progress page while loading unless resetting or the prior query or scope was refused. */ (previous, previousQuery) =>
+      !resetting && !completedGate.maskCachedData && !scopeRefused && !progressScopeRefused && !isQueryAccessRefused(previousQuery)
+      && JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(progressPage) ? previous : undefined,
     queryFn: async ({ signal }) => {
       let order = ++readSequence;
       let page: datasetApi.DatasetLeaderboardPage | null | undefined = await datasetApi.fetchDatasetLeaderboard(datasetId, signal, { ...query, section: "progress" });
+      if (signal.aborted) return null;
       if (page && !page.building && !page.nearestIncompleteRound && (query.incompleteOffset ?? 0) > 0) {
         const offset = Math.max(0, page.incompleteRoundTotal - 1);
         if (offset !== query.incompleteOffset) {
@@ -919,33 +1026,76 @@ export function useDatasetLeaderboard(
       if (page) readOrders.set(page, order);
       return page ?? null;
     },
-    enabled: enabled && allCompleted && !!completed.data && !completed.data.building,
+    enabled: progressEnabled,
+    ...(effectiveRevokedAt !== undefined || scopeRefused || zeroHeader !== undefined ? { staleTime: 0 } : {}),
     structuralSharing: false,
     refetchOnWindowFocus: false,
     retry: (failures, error) => firstLoadRetries(queryClient, progressKey, failures, error),
   });
-  // Both sections re-read on the dataset's wake and, while either says scores are updating, on the drain, which can complete a round.
+  const progressGate = useZeroRevocationGate({ queryKey: progressKey, revokedAt: effectiveRevokedAt, resetting, enabled: progressEnabled, rest: progress });
+  const maskedProgress = progressGate.maskCachedData || scopeRefused ? { ...progress, data: undefined, isPlaceholderData: false } : progress;
+  useEffect(/** Clear the prior-Zero marker once a fresh post-fallback REST read settles. */ () => {
+    if (!zeroLive && restEnabled && !resetting && !completedGate.awaitingFreshRest && (completed.data !== undefined || completed.error !== null)) {
+      zeroLeaderboardServed.get(queryClient)?.delete(scopeHash);
+    }
+  }, [queryClient, scopeHash, zeroLive, restEnabled, resetting, completedGate.awaitingFreshRest, completed.data, completed.error]);
+
+  const refusalError = completedGate.refusalError ?? progressGate.refusalError ?? (scopeRefused ? scopeRefusal(queryClient, { predicate: matchLeaderboardScope }) : undefined);
+  const accessRefused = refusalError !== undefined;
+  // Both sections re-read on the dataset's wake and, while either says scores are updating on REST fallback, on the drain.
   // One subscription on their shared key: one per section would invalidate and notify other tabs twice.
-  useLiveSubjects([enabled && liveSubject.leaderboard(datasetId), (progress.data?.scoresUpdating || completed.data?.scoresUpdating) && liveSubject.scores], leaderboardKey);
-  /** Refresh both sections, retaining the completed query result and caller refetch options. */
+  useLiveSubjects([restEnabled && liveSubject.leaderboard(datasetId), restEnabled && !resetting && !accessRefused && (maskedProgress.data?.scoresUpdating || visibleCompleted?.scoresUpdating) && liveSubject.scores], leaderboardKey);
+
+  const guardRef = useRef({ mounted: true, epoch: 0, scopeHash, effectiveRevokedAt, restEnabled, resetting, zeroLive });
+  useEffect(/** Sync live REST scope and reset flags so awaited Refresh skips obsolete continuations. */ () => {
+    const guard = guardRef.current;
+    if (guard.scopeHash !== scopeHash || guard.effectiveRevokedAt !== effectiveRevokedAt || guard.zeroLive !== zeroLive) guard.epoch += 1;
+    Object.assign(guard, { scopeHash, effectiveRevokedAt, restEnabled, resetting, zeroLive });
+  }, [scopeHash, effectiveRevokedAt, restEnabled, resetting, zeroLive]);
+  useEffect(/** Mark unmounted so awaited Refresh never starts progress for an obsolete mount. */ () => {
+    const guard = guardRef.current;
+    guard.mounted = true;
+    return () => { guard.mounted = false; };
+  }, []);
+
+  /** Refresh both REST sections when active, skipping continuation if scope or Zero ownership changed. */
   const refetch: typeof completed.refetch = async (options) => {
+    if (!restEnabled || resetting) return completed;
+    const startEpoch = guardRef.current.epoch;
     const result = await completed.refetch(options);
-    if (allCompleted && result.data && !result.data.building) await progress.refetch(options);
+    const after = guardRef.current;
+    if (allCompleted && after.mounted && after.epoch === startEpoch && after.scopeHash === scopeHash && after.effectiveRevokedAt === effectiveRevokedAt && after.restEnabled && !after.resetting && !after.zeroLive && result.data && !result.data.building) {
+      await progress.refetch(options);
+    }
     return result;
   };
+  /** Retry REST progress only while REST fallback is active and not resetting. */
+  const refreshProgress: typeof progress.refetch = async (options) =>
+    !allCompleted || !restEnabled || resetting ? progress : progress.refetch(options);
+
+  if (zeroLive && !accessRefused) {
+    return { ...completed, refetch, refreshProgress, data: zeroData, error: null, isError: false as const, isPending: false as const, isLoading: false as const, isSuccess: true as const, status: "success" as const, isFetching: false, dataUpdatedAt: zeroHeader?.storedAt ?? 0, progressError: null, progressPending: allCompleted && membersPending, progressPlaceholder: false };
+  }
+  if (zeroPending || (restEnabled && (resetting || completedGate.awaitingFreshRest))) {
+    return { ...completed, refetch, refreshProgress, data: undefined, error: null, isError: false as const, isPending: true as const, isLoading: true as const, isSuccess: false as const, status: "pending" as const, isFetching: true, progressError: null, progressPending: false, progressPlaceholder: false };
+  }
+  if (accessRefused) {
+    const error = (completed.error ?? progress.error ?? (refusalError instanceof Error ? refusalError : new Error("Access refused"))) as Error;
+    return { ...completed, refetch, refreshProgress, data: undefined, error, isError: true as const, isPending: false as const, isLoading: false as const, isSuccess: false as const, status: "error" as const, isFetching: completed.isFetching || (allCompleted && progress.isFetching), progressError: allCompleted ? progress.error : null, progressPending: false, progressPlaceholder: false };
+  }
   return {
     ...completed,
     refetch,
     isFetching: completed.isFetching || (allCompleted && progress.isFetching),
-    data: mergeLeaderboardSections(completed.data, progress, allCompleted, completed.dataUpdatedAt, {
-      completed: completed.data ? readOrders.get(completed.data) ?? 0 : 0,
-      progress: progress.data ? readOrders.get(progress.data) ?? 0 : 0,
+    data: mergeLeaderboardSections(visibleCompleted, maskedProgress, allCompleted, completed.dataUpdatedAt, {
+      completed: visibleCompleted ? readOrders.get(visibleCompleted) ?? 0 : 0,
+      progress: maskedProgress.data ? readOrders.get(maskedProgress.data) ?? 0 : 0,
     }),
     progressError: allCompleted ? progress.error : null,
-    progressPending: allCompleted && progress.isPending,
+    progressPending: allCompleted && (progress.isPending || progressGate.awaitingFreshRest),
     // True while the progress read shows the page cached under the other `heldRound` key until its own read answers.
-    progressPlaceholder: allCompleted && progress.isPlaceholderData,
-    refreshProgress: progress.refetch,
+    progressPlaceholder: allCompleted && maskedProgress.isPlaceholderData,
+    refreshProgress,
   };
 }
 
