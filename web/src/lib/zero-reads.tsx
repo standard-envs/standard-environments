@@ -1090,11 +1090,12 @@ type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string,
   /** A list with an event-backed fallback must re-read after its replica disconnects. */ readonly fallbackOnDisconnect?: boolean;
   /** Held rows run the deadline too, for a read whose caller cannot show them as the asked id's answer. */ readonly heldExpires?: boolean } & (
   | { readonly emptyIsPending?: boolean; readonly emptyIsAnswer?: false }
+  /** `true` always accepts `[]`; `"initial"` accepts `[]` only before rows are shown, then treats empty as revoked. */
   | { readonly emptyIsPending?: false; readonly emptyIsAnswer: true | "initial" }
 );
 
-/** The replica's rows once complete, kept through a reconnect. Pending while a replica will answer, up to the deadline (the id before's rows with `keepWhilePending`); undefined, so REST answers,
- *  when none will, it answers none (pending with `emptyIsPending`) or it has shown no rows for the deadline. With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
+/** The replica's rows once complete, kept through a reconnect; undefined when REST answers.
+ *  With `emptyIsAnswer` `true`, `[]` is an answer; with `"initial"`, only before rows are shown; otherwise empty after rows is revoked. */
 export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRowsHeld(id, open, pick, enabled, options).rows;
 }
@@ -1410,6 +1411,7 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
         // Review finding (#1932), shown invalid: holding follows the last id read, so a quick second Only mine change can show loading
         // where the first would hold; each path shows only the new submitter's rows or loading, never the other setting's.
         const held = heldRowsFor(previous, zero, id, keepWhilePending);
+        // An incomplete combined view has listed ids without rows; drop to REST immediately without flagging revoked.
         if (incomplete) return { zero, id, epoch, complete, held, rows: undefined };
         if (emptyIsAnswer !== true && (seen || (emptyIsAnswer === "initial" ? wasNonEmpty : shown)) && !picked.length && complete) {
           return { zero, id, epoch, complete, held, revokedAt: Date.now() };
@@ -1622,6 +1624,9 @@ const pickRunGroupRow = ({ groupId, summary }: ZeroRunGroupRow): ZeroRunGroupRow
 /** Every stored group row of a source once both `forSource` and `idsForSource` are server-complete
  *  and every listed group id has a summary row; an initial empty list is `[]`, and an incomplete one falls back to REST. */
 export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  // Review note (STA-1022): `run_group_keys` are written in the launch commit, so an initial complete
+  // empty `idsForSource` means 0 groups with 0 REST; `ids.length > 0 && !allPresent` still falls back
+  // via `"incomplete"`, and an empty list after rows were shown still triggers `withdrawn`.
   return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled, { emptyIsAnswer: "initial", read: "runGroups.forSource" });
 }
 

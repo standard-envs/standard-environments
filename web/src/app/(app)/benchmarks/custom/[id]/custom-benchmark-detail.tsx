@@ -275,7 +275,7 @@ function CustomBenchmarkDetailView({
   const followsGrant = !!data && !owned && !capabilities.isAdmin;
   // Membership can change without a grant change; reread it independently of access.
   useLiveSubjects([followsGrant && liveSubject.comparisonDefinition(benchmarkId, identity.userId)],
-    customBenchmarkKeys.members(identity.userId, benchmarkId), !members.fromZero);
+    customBenchmarkKeys.members(identity.userId, benchmarkId), !members.fromZero || members.restFallbackPending);
   // Review finding shown invalid: the benchmark API makes archive permanent,
   // so a masked grant cannot return its mounted draft to active editing.
   // Archived detail masks Edit even when the underlying share did not change.

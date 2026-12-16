@@ -41,6 +41,7 @@ const synced = vi.hoisted(
   () => ({
     zero: undefined as unknown,
     benchmark: undefined as unknown,
+    members: undefined as unknown,
     /** Stub Zero client invalidation by closing the passed client handle. */
     invalidate: (client: { close: () => Promise<void> }) => {
       void client.close();
@@ -54,6 +55,8 @@ vi.mock("@/lib/zero-reads", /** Provide controllable Zero read stubs for benchma
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
   /** Return current stubbed Zero custom benchmark row or revocation sentinel. */
   useZeroCustomBenchmark: () => synced.benchmark,
+  /** Return current stubbed Zero custom member list when set. */
+  useZeroCustomMemberList: () => synced.members,
   /** Disable replicated run group list by default. */
   useZeroRunGroupList: () => undefined,
   /** Disable replicated repo sources so detail tests use stubbed REST sources. */
@@ -141,6 +144,7 @@ const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: fal
 beforeEach(/** Reset Zero stubs and default API mocks before each detail test. */ () => {
   synced.zero = undefined;
   synced.benchmark = undefined;
+  synced.members = undefined;
   Object.assign(qaAccess, { known: true, shown: true, needsPick: false, closed: false, failed: false });
   // No repository keeps these benchmarks, so the repository panel stays empty.
   vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
@@ -3332,4 +3336,47 @@ it("does not refetch custom benchmark detail on initial SSE ready while served f
     stream.emit("ready");
   });
   await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(3));
+});
+
+it("keeps SSE ready catch-up on members when partial Zero keeps REST rows, and skips it for whole Zero members", /** Confirm members catchUp tracks restFallbackPending while skipping ready for a whole Zero list. */ async () => {
+  synced.benchmark = zeroCustomBenchmark({
+    benchmarkId: BENCHMARK_ID,
+    ownerId: "someone-else",
+    name: "Shared Zero Detail",
+    description: "Loaded from Zero replica",
+  });
+  serve([member(1)]);
+  const subject = `comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`;
+  const membersKey = customBenchmarkKeys.members(identityStore.PRESETS.contributor.userId, BENCHMARK_ID);
+  const partialMember = {
+    benchmarkId: BENCHMARK_ID, ordinal: 0, taskId: member(1).task.id, taskDigest: member(1).task.digest,
+    contributorId: "someone-else", org: "dev-contributor", name: "task-1-fork", title: "Task 1",
+    domain: null, category: null, difficulty: null, tags: [], appSlugs: [], primaryDomainKey: null,
+    primaryCapabilityKey: null, visibility: "private", provenance: "human", state: "accepted", version: 1,
+    digest: member(1).task.digest, forkedFromDigest: null, signedInRunCount: 0, signedInGradedTrialCount: 0,
+    runReadiness: { runnable: true, admission: "accepted", reason: null }, runKeys: [], viewerCounts: [],
+    forkFacts: null, createdAt: Date.parse("2026-12-01T00:00:00Z"),
+  };
+  installFakeEventSource();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = <LiveQueryProvider client={client}><CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="tasks" /></LiveQueryProvider>;
+  const { rerender } = render(ui);
+  await waitFor(() => expect(client.getQueryState(membersKey)?.status).toBe("success"));
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+
+  // Whole Zero members: initial SSE ready leaves the members query un-invalidated.
+  synced.members = { items: [partialMember], partial: false };
+  rerender(ui);
+  await act(async () => { markReady(); });
+  expect(client.getQueryState(membersKey)?.isInvalidated).toBe(false);
+
+  // Partial Zero window keeping REST rows (`restFallbackPending: true`): new ready marks it invalidated.
+  synced.members = { items: [partialMember], partial: true };
+  rerender(ui);
+  await act(async () => {
+    const stream = FakeSource.instances.at(-1)!;
+    stream.emit("ready", JSON.stringify([]));
+    stream.emit("ready");
+  });
+  expect(client.getQueryState(membersKey)?.isInvalidated).toBe(true);
 });
