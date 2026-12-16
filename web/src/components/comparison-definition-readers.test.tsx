@@ -265,6 +265,55 @@ it("hides a retained Standard page after the recipient's summary is refused", /*
   expect(screen.queryByRole("table", { name: "Ranked configurations" }), "STANDARD_REVOKED_STORED_TABLE").toBeNull();
 });
 
+// This viewer is sent no definition notice and no resync, so the stored row's delivery is its only signal here (STA-970).
+it.each([
+  { stamp: 1, label: "IMPLICIT_FIRST_GROUP_TIE", follows: true },
+  { stamp: 0, label: "IMPLICIT_FIRST_GROUP_ZERO", follows: false },
+])("re-reads the Standard list when the implicit first group changes at stamp $stamp", /** A new first group at an equal stamp reaches the selector through one summary read. */ async ({ stamp, label, follows }) => {
+  const [alpha, beta] = standardGroups.groups;
+  const path = `${API_BASE_URL}/custom-benchmarks/${ID}/leaderboard/groups/summary`;
+  let groups = [alpha, beta];
+  let summaries = 0;
+  /** Store one group's page as production does: the page names its benchmark and group, and its evidence is split into parts. */
+  const stored = (args: Parameters<typeof pageRow>[0], groupId: string, board: string, items = standardPage.items) => {
+    const row = pageRow({ ...args, groupId }, { calculation: stamp, items });
+    /** Replace each row's inline evidence with its stored part reference. */
+    const split = <T extends { evidence: unknown[] }>(rows: T[]) => rows.map(({ evidence, ...item }) => ({ ...item, evidence_count: evidence.length, evidence_part: "part" }));
+    return { ...row, page: { ...row.page, benchmark_id: args.benchmarkId, group_id: groupId, evidence_board_id: board, items: split(row.page.items), incomplete: split(row.page.incomplete) } };
+  };
+  const replica = pageReplica(/** Alpha's stored page is first. */ (args) => stored(args, alpha.group_id, "00000000-0000-4000-8000-0000000000b1"));
+  ports.replica = replica;
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  vi.stubGlobal("fetch", /** Answer the summary in the server's current order. */ async (input: RequestInfo | URL) => {
+    if (new URL(String(input), "http://localhost").pathname !== path) return jsonResponse(standardPage);
+    summaries += 1;
+    return jsonResponse({ ...standardGroups, groups });
+  });
+  localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
+  const { client } = mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
+  const selector = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Leaderboard group" });
+  await waitFor(() => {
+    expect(selector).toHaveValue(alpha.group_id);
+    expect(client.isFetching()).toBe(0);
+  });
+  const before = summaries;
+
+  groups = [beta, alpha];
+  act(() => replica.publish(/** Beta's stored page becomes first at the same stamp. */ (args) => ({
+    ...stored(args, beta.group_id, "00000000-0000-4000-8000-0000000000b2",
+      standardPage.items.map(/** Distinguish Beta's stored scores. */ (item) => ({ ...item, mean_score: 0.73 }))),
+    pageId: "00000000-0000-4000-8000-0000000000be",
+  })));
+  await waitFor(() => {
+    expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.7300");
+    expect(client.isFetching()).toBe(0);
+  });
+
+  if (follows) await waitFor(() => expect(selector, label).toHaveValue(beta.group_id));
+  else expect(selector, label).toHaveValue(alpha.group_id);
+  expect(summaries - before, `${label}_SUMMARY_GETS`).toBe(follows ? 1 : 0);
+});
+
 /** Mount Standard Analyze and count the comparison's metadata and score reads. */
 function mountStandardAnalyze(kind: OwnerKind, readSummary: (attempt: number) => Response | Promise<Response>, scores = standardPage) {
   const ownerPath = `${API_BASE_URL}/${kind === "custom" ? "custom-benchmarks" : "datasets"}/${ID}`;

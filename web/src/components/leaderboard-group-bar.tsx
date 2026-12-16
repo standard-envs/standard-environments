@@ -112,7 +112,11 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const groupsQuery = summaryRefused ? hiddenResult<Awaited<ReturnType<typeof owner.summary>>>(summaryRead) : summaryRead;
   useReadRefusedAgain(enabled && summaryRefused, summaryRead, live.row);
   // Same key, read again: a new key starts pending, and the page read gated on it refetches each time it settles.
-  useRefreshComparisonMetadata(enabled ? changedAt : 0, summaryKey);
+  // With no group named, the first group can change at an equal stamp, so its id joins the signal (STA-970).
+  // Review finding (naming the first group adds a summary read) shown invalid: naming a group also changes
+  // the page key, so the old signal moved at that step too, and the STA-970 replay counted equal reads.
+  const rowGroup = groupId === null && live.row && "groupId" in live.row ? live.row.groupId : undefined;
+  useRefreshComparisonMetadata(enabled && changedAt ? (rowGroup ? `${rowGroup}@${changedAt}` : changedAt) : 0, summaryKey);
   useLayoutEffect(/** Retire pending editor loads when the grant changes or this view closes. */ () => {
     return /** Invalidate this editor session. */ () => { editorSession.current += 1; };
   }, [editReset]);
