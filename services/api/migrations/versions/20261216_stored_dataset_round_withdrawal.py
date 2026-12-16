@@ -538,19 +538,27 @@ def upgrade() -> None:
         sa.Column("source", sa.Text(), primary_key=True),
         sa.Column("id", sa.Uuid(), primary_key=True),
     )
-    op.execute(BACKFILL_LATEST_ANALYSIS)
-    op.execute(BACKFILL_STORED_ROUNDS)
+    op.execute(  # bounded: single set-based update of ready round analyses
+        BACKFILL_LATEST_ANALYSIS
+    )
+    op.execute(  # bounded: single set-based update over stored_dataset_rounds (~569)
+        BACKFILL_STORED_ROUNDS
+    )
     for statement in _upgrade_ddl():
-        op.execute(statement)
-    op.execute(BACKFILL_LATEST_ANALYSIS)
-    op.execute(BACKFILL_STORED_ROUNDS)
+        op.execute(statement)  # bounded: static DDL functions and triggers
+    op.execute(  # bounded: catch-up update of ready round analyses after DDL
+        BACKFILL_LATEST_ANALYSIS
+    )
+    op.execute(  # bounded: catch-up update over stored_dataset_rounds (~569)
+        BACKFILL_STORED_ROUNDS
+    )
 
 
 def downgrade() -> None:
     """Restore prior flag functions and drop all triggers, functions, table, columns."""
     op.execute("SET LOCAL lock_timeout = '2s'")
     for statement in _downgrade_ddl():
-        op.execute(statement)
+        op.execute(statement)  # bounded: static DDL drops and flag restores
     op.drop_table("stored_dataset_rounds_pending")
     op.drop_column("completed_rounds", "latest_analysis_id")
     for column in (
