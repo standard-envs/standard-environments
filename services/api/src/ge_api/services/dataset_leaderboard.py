@@ -1252,13 +1252,7 @@ async def dataset_leaderboard(
     )
     page = (
         sa.select(complete_rounds)
-        .order_by(
-            complete_rounds.c.score.desc(),
-            complete_rounds.c.completed_at.desc(),
-            complete_rounds.c.config_digest,
-            complete_rounds.c.round_pool,
-            complete_rounds.c.round_number,
-        )
+        .order_by(*complete_round_order(complete_rounds))
         .limit(limit)
         .offset(offset)
         .where(sa.true() if section != "progress" else sa.false())
@@ -1401,13 +1395,7 @@ async def dataset_leaderboard(
         .outerjoin(round_contributors, round_matches(page, round_contributors))
         .outerjoin(progress_judges, round_matches(nearest, progress_judges))
         .outerjoin(progress_contributors, round_matches(nearest, progress_contributors))
-        .order_by(
-            page.c.score.desc(),
-            page.c.completed_at.desc(),
-            page.c.config_digest,
-            page.c.round_pool,
-            page.c.round_number,
-        )
+        .order_by(*complete_round_order(page))
     )
     result_rows = result.mappings().all()
     task_count = int(result_rows[0]["members"])

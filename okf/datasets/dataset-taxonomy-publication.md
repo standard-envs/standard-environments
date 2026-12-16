@@ -1206,6 +1206,14 @@ returned-fork families), and `_has_board_mark` are all false in the same SQL sna
 parity tests.
 The shared round statement still carries the representative rule, and a score drain reads it
 through `family_round_rows`.
+Since 2026-12-16 (STA-1019), the writer also stores each row's `public_row` (REST's own
+serialization at build time, less contributor names, latest analysis id and the missing-task
+list and its paging), its completed round's `round_id`, a `tie_rank` that orders tied rows as
+REST's `complete_round_order` and `incomplete_round_order` do, and a random `row_id`, and sets
+the header's `public_rows`; it upserts rows by round key, so an unchanged row keeps its
+`row_id`. Signed-in Zero reads them through `datasets.rounds`
+([Zero Display Sync](../architectures/zero-display-sync.md#stored-dataset-rounds), ADR-0053);
+REST still reads round ids, observed effort and names when it serves a row.
 
 ## Round analyses on the benchmark page (2026-10-11)
 

@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0053: Withdraw stored dataset rounds in the write transaction and fence concurrent rebuilds"
-description: "Stored dataset rounds carry a commit-maintained publication gate (`published`, `withdrawal_seq`, `gap_task_ids`, `complete_round_count`, `scores_updating`, `scores_stale`) settled once per transaction by deferred SQL triggers so revoked evidence or hidden gap tasks withdraw in the writer's own commit, wake settled REST tabs via `pg_notify`, and fence any in-flight rebuild without timers, polling, caps, or in-memory state."
+description: "Stored dataset rounds carry a commit-maintained publication gate (`published`, `withdrawal_seq`, `gap_task_ids`, `complete_round_count`, `scores_updating`, `scores_stale`) settled once per transaction by deferred SQL triggers so revoked evidence or hidden gap tasks withdraw in the writer's own commit, wake settled REST tabs via `pg_notify`, and fence any in-flight rebuild without timers, polling, caps, or in-memory state; part B publishes each row's REST-serialized `public_row` over signed-in Zero by a random `row_id`, never its payload or digest."
 resource: "services/api/src/ge_api/services/stored_dataset_round_withdrawal.py"
 tags: [adr, datasets, leaderboard, postgres, triggers, zero]
 status: stable
@@ -12,13 +12,18 @@ sources:
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/src/ge_api/services/score_projection.py"
   - "services/api/migrations/versions/20261216_stored_dataset_round_withdrawal.py"
+  - "services/api/migrations/versions/20261216_stored_dataset_round_public_rows.py"
+  - "services/zero/src/schema.ts"
+  - "services/zero/src/queries.ts"
 related:
   - "okf/architectures/analyze-board.md"
   - "okf/architectures/live-events.md"
   - "okf/datasets/dataset-taxonomy-publication.md"
+  - "okf/architectures/zero-display-sync.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-869"
   - "https://linear.app/standard-environments/issue/STA-1018"
+  - "https://linear.app/standard-environments/issue/STA-1019"
 ---
 
 # ADR-0053: Withdraw stored dataset rounds in the write transaction and fence concurrent rebuilds
@@ -108,6 +113,44 @@ revocation—including a trial's first inclusion.
    while keeping `_dependencies_revoked_expr()` (with `Trial.job_id IS NOT NULL`) as a logged
    defense-in-depth parity check; signed-out REST behavior is unchanged.
 
+5. **Part B: signed-in Zero reads the stored rounds
+   ([STA-1019](https://linear.app/standard-environments/issue/STA-1019)).** Zero publishes the
+   header's `dataset_id`, `published`, `public_rows`, `stored_at`, `task_count`,
+   `complete_round_count`, `scores_updating` and `scores_stale`; each row's `row_id`, `dataset_id`,
+   `complete`, `score`, `completed_at`, `covered_tasks`, `round_number`, `tie_rank`, `round_id`,
+   `has_public_gap`, `missing_ordinals` and `public_row`; and `completed_rounds.round_id` and
+   `latest_analysis_id`. It never publishes a row's `payload` (the raw evaluation config, judges
+   with their routes, credential sources and contributor user ids), its `config_digest` (taken over
+   argument text a guessed list could be checked against) or `round_pool`.
+   - `public_row` is REST's own row (`round_row` or `progress_read`, through `public_round`) less
+     what REST fills in when read: `contributors`, `round_id`, `latest_analysis_id`,
+     `missing_tasks`, `missing_task_total`, `missing_task_limit` and `missing_task_offset`. It adds
+     `contributor_shares`, with a user id only on a credited share, for `people.names` to name. An
+     incomplete row keeps the judge `credential_source`/`credential_provider` labels and the single
+     shared `credential_source` that REST's progress shows, since `incomplete_offset` already pages
+     every incomplete round to every reader.
+   - `row_id` is a random uuid and the replica identity
+     (`REPLICA IDENTITY USING INDEX uq_stored_dataset_round_rows_row_id`): PostgreSQL replicates an
+     update or delete only when the column list covers the replica identity, and the primary key
+     holds the digest. `_replace_rows` upserts on the primary key, writes a row only when a value
+     moved and deletes rows the build lacks, so a kept round keeps its `row_id`.
+   - `tie_rank` is a row's place in REST's own order (`complete_round_order`,
+     `incomplete_round_order`) among rows tied on the order's visible keys (complete: `score`,
+     `completed_at`; incomplete: `covered_tasks`, `round_number`, `completed_at`), so Zero orders
+     by those keys and `tie_rank` as REST orders by the digest.
+   - `has_public_gap` is generated as `missing_ordinals IS NOT NULL`. While `published` holds, §2
+     keeps every gap task public, so it equals REST's `_has_public_missing_task`, and
+     `datasets.rounds` sends exactly the incomplete rows REST pages.
+   - **Recovery predicate.** A header is owed when `published = false OR public_rows = false`.
+     `_replace_rows` sets `public_rows = true` in the commit that writes every row's `public_row`,
+     and the migration leaves every existing header `false`. The start pass's
+     `marked_owners(owed=True)` and `_rebuild_rounds_header` rebuild each such header once with no
+     mark, so REST shows no updating banner meanwhile. `_backfill_dataset_headers` keeps its
+     `published = false` predicate, because it marks with `DATA`.
+   - `datasets.rounds` reads a header only while `published AND public_rows`; with no header the web
+     reads REST. `canonicalBenchmarks.membersByOrdinals` gives the members at the asked ordinals
+     whose task the viewer holds a key to.
+
 ## Consequences
 
 - Zero post-commit exposure window across concurrent rebuilds, failed projections, and raw SQL
@@ -117,6 +160,15 @@ revocation—including a trial's first inclusion.
   `analyze_board_parts`.
 - The migration ships in its own release (part A of `STA-869`) before signed-in Zero publishes the
   new columns (part B, `STA-1019`) and before the web reads them (part C).
+- **Parity gaps on Zero, named at STA-1019 Stop 1.** A complete row's `round_id` is read from the
+  round registry at build: a round `register_completed_rounds` registers after the build has no
+  `round_id`, and so no analysis link, on Zero until the next rebuild, where REST joins it when read.
+  `effective_reasoning_effort` is read from `configuration_observed_efforts` at build: a level
+  logged after the build shows on REST at once and on Zero at the next rebuild. Contributor names
+  are read live on both.
+- No row limit on Zero; REST's snapshot `limit=1000` is unchanged.
+- The part B migration rewrites `stored_dataset_round_rows` once, under its `ACCESS EXCLUSIVE` lock,
+  for the random `row_id` default and the stored generated column.
 - **Custom benchmarks (`stored_benchmark_rounds`) left out:** custom benchmark stored rounds are
   not published over Zero, are scoped to one benchmark owner's principal (which may legitimately
   include private tasks and private runs via explicit shares or org membership), and already fall

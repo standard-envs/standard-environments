@@ -227,7 +227,7 @@ async def test_rebuild_rounds_header_fences_withdrawal_seq(
     )
     monkeypatch.setattr(analyze_stats, "_lock_header", AsyncMock(return_value=4))
 
-    result = await analyze_stats._rebuild_rounds_header(_sessions, dataset_id)  # type: ignore[arg-type]
+    result = await analyze_stats._rebuild_rounds_header(_sessions, dataset_id)
     assert result.again is True
     assert writes == []
     # `_rebuild_rounds_header` no longer calls `marks_of` inside `refresh`; only
@@ -316,7 +316,7 @@ async def test_marked_owners_and_rebuild_recover_withdrawn_unmarked_header(
     )
     monkeypatch.setattr(analyze_stats, "_lock_header", AsyncMock(return_value=7))
 
-    result = await analyze_stats._rebuild_rounds_header(_sessions, dataset_id)  # type: ignore[arg-type]
+    result = await analyze_stats._rebuild_rounds_header(_sessions, dataset_id)
     assert result.failed is False
     assert written == [dataset_id]
 

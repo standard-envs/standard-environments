@@ -1,0 +1,26 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1019-zero-dataset-rounds"
+  at: "2026-12-16T08:53:49.016872Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored dataset rounds paragraph and the new STA-1019 lines against stored_dataset_rounds.py (_replace_rows, public_round, _tie_ranks) and stored_rounds.py. The rest of the note was not re-read."
+  details: "Added that rows store public_row, round_id, tie_rank and row_id, the header sets public_rows, rows are upserted by round key, and signed-in Zero reads them through datasets.rounds."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1019-zero-dataset-rounds"
+  at: "2026-12-16T08:53:51.303779Z"
+  kind: reread
+  status: pass
+  method: "Read the round computation paragraphs (RoundScope through the STA-135 stored-read sentence) against dataset_leaderboard.py. The diff adds complete_round_order and the live page and its join now order through it with the same five columns and directions; the note does not name the order. The rest of the note was not re-read."
+  details: "No text change needed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1019-zero-dataset-rounds"
+  at: "2026-12-16T08:53:53.593015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched this note for Zero, stored_dataset_round and datasets.rounds; its Zero claims cover campaigns and campaign_tasks, which the new Stored dataset rounds section does not touch. The note was not re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1019-zero-dataset-rounds"
+  at: "2026-12-16T08:53:55.890677Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Read its front matter and opening; it records a 2026-10-20 prepared-comparison experiment, and searched it for stored_dataset_round and datasets.rounds with no hit. The rest was not re-read."
