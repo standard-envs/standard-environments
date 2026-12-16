@@ -28,3 +28,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because analyze-board.md, live-events.md, and db/tables/__init__.py changed (STA-868A per-run-group freshness counter and shadow writer, ADR-0058). Searched each of the five notes with rg for stored_benchmark_rounds, run_group_revisions, run_group_freshness, capture_rounds_coverage, coverage_omissions, coverage_group_ids, and ADR-0058 (0 matches in all five); none of the five notes was re-read in full."
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "agent9/sta-868a-run-group-freshness"
+  at: "2026-12-16T16:53:05.659675Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md lines 1-155 in full against run_group_freshness.py, run_group_membership.py, stored_rounds.py, custom_benchmark_run_scores.py, analyze_stats.py, and 20261216_run_group_freshness_counter.py; all 731 unit/guard tests, ruff, mypy (9 files), and quiet 25-repeat PG 18.7 proof passed."
+  details: "Initial STA-868A ADR-0058 verification for per-run-group freshness counter, pass-3 settle migration 868a9c4e2d1f, and shadow coverage writer."

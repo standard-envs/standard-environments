@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.types import UserDefinedType
 
 revision: str = "868a9c4e2d1f"
-down_revision: str | Sequence[str] | None = "1b6d2fb52966"
+down_revision: str | Sequence[str] | None = "859b4c2e1f0a"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

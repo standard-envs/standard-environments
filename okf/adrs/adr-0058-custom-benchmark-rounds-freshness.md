@@ -97,8 +97,9 @@ pass 3 and a per-header coverage proof captured atomically with the stored page.
 ## Real-schema verification
 
 Replayed on an isolated migrated PostgreSQL 18.7 cluster (`1b6d2fb52966` -> `868a9c4e2d1f`,
-`READ COMMITTED`, `deadlock_timeout = 100ms`, quiet interleaved 25-repeat `pg18_quiet_proof.py`
-via `board ran STA-868A` on commit `ca06632e8`; `uptime` load `3.72` before, `3.91` after):
+re-chained onto `859b4c2e1f0a` after PR #4082 merged; `READ COMMITTED`, `deadlock_timeout = 100ms`,
+quiet interleaved 25-repeat `pg18_quiet_proof.py` via `board ran STA-868A` on commit `ca06632e8`;
+`uptime` load `3.72` before, `3.91` after):
 
 - **`generation` `ADD COLUMN` lock and table rewrite:** On 500 pre-existing `stored_benchmark_rounds`
   rows, `ALTER TABLE ... ADD COLUMN generation bigint GENERATED ALWAYS AS IDENTITY NOT NULL` took
