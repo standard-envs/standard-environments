@@ -59,6 +59,8 @@ function matchesHeld(row: ReturnType<typeof publicRow>, held: DatasetLeaderboard
     && row.round_key.round_pool === held.round_pool && row.round_key.round_number === held.round_number;
 }
 
+// Review: M1 supplies only this pure mapper; X1 owns the subscription and X2 the page wiring.
+// REST remains the reader until those slices are integrated (STA-1020).
 /** Map a published Zero board and its current missing-task window to the REST client shape. */
 export function zeroDatasetRoundsToPage(header: Header, { names, members, query = {} }: Options): DatasetLeaderboardPage | undefined {
   if (header.taskCount == null) return undefined;
