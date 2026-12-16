@@ -82,3 +82,38 @@ class LeaderboardTotalsCreator(Base):
         sa.SmallInteger, nullable=False, server_default="1"
     )
     updated_at: Mapped[datetime] = created_at()
+
+
+class LeaderboardTotalsAudience(Base):
+    """A custom benchmark's totals per audience: `''` holds the owner's generation, a
+    trigger's count of owner row writes; a reader audience holds its manifest."""
+
+    __tablename__ = "leaderboard_totals_audiences"
+
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    #: "" for the owner's own rows, else a reader audience (`ORDINARY_AUDIENCE`).
+    audience: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: The owner's row writes (`raise_benchmark_owner_generation`), or this answer's.
+    generation: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default="0"
+    )
+    #: The owner generation this answer was compared with.
+    base_generation: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default="0"
+    )
+    #: Every family key the answer covers, sorted.
+    families: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )
+    #: Each replaced family and the rows it holds (0 for none), in key order.
+    replaced_keys: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )
+    replaced_rows: Mapped[list[int]] = mapped_column(
+        ARRAY(sa.Integer), nullable=False, server_default="{}"
+    )
+    #: The writer that stamped the manifest; 0 on the owner's row.
+    writer_version: Mapped[int] = mapped_column(
+        sa.SmallInteger, nullable=False, server_default="0"
+    )
+    updated_at: Mapped[datetime] = created_at()

@@ -3,7 +3,7 @@ drain's commit (STA-125) and folded back into the evidence they hold (STA-136)."
 
 import logging
 import time
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import replace
 from typing import Any, cast
 from uuid import UUID
@@ -588,6 +588,20 @@ async def store_task_totals(
     creators = [owner for owner in owners if owner[2]]
     owners = [owner for owner in owners if not owner[2]]
     stored = await stored_owners(session, owners)
+    # Imported here because the readers' module imports this one (STA-878b).
+    from ge_api.services import benchmark_reader_totals as readers
+
+    # A benchmark's readers' answer is judged before its owner's rows move (ADR-0056).
+    holders = {
+        owner_id: mine
+        for (kind, owner_id), mine in (*unmarked.items(), *filled.items())
+        if kind == "benchmark"
+    }
+    # Review finding (local review, leave out unmarked owners with no rows) does not
+    # hold: their readers can hold rows the owner lacks and no owner write moves its
+    # generation, so a skipped narrowed write leaves a covered manifest on stale rows.
+    before = await readers.states_before(session, holders)
+    rewritten: dict[UUID, bool] = {}
     # Review finding (PR 3077, bound this per-owner loop) stands as decided: the drain
     # already locks, reads and asks a rebuild of each owner here (`mark_family_boards`);
     # this adds one delete and one family-narrowed insert each, `totals_ms` times it,
@@ -598,6 +612,14 @@ async def store_task_totals(
         # a whole store leaves an owner rowless only when its scope has no attempt, so
         # that read returns nothing; telling it from unstored needs a new marker column.
         await store_owner_totals(session, owner, families if owner in stored else None)
+        if owner[0] == "benchmark":
+            rewritten[owner[1]] = owner not in stored
+    # A holder whose state was never read may be covered, so if left it is uncovered.
+    await readers.store_readers(
+        session,
+        readers.reader_writes(before, holders, rewritten),
+        unread=holders.keys() - before.keys(),
+    )
     wanted = {
         owner_id: {*filled.get(("dataset", owner_id), ()), *pools.get(owner_id, ())}
         for _, owner_id, _ in creators
@@ -748,17 +770,20 @@ async def _store_gap(session: AsyncSession, owner: Owner) -> bool:
 
 
 async def _sync_pending(
-    sessions: async_sessionmaker[AsyncSession], pending: Iterable[Owner], caller: str
+    sessions: async_sessionmaker[AsyncSession],
+    pending: Iterable[Owner],
+    caller: str,
+    store: Callable[[AsyncSession, Owner], Awaitable[bool]] | None = None,
 ) -> tuple[int, Exception | None]:
-    """Sync each of *pending* still unstored under its owner lock, each in its own
-    commit; returns the count and the first failure."""
+    """Sync each of *pending* through *store* (`_store_gap` when None) under its owner
+    lock, each in its own commit; returns the count written and the first failure."""
     done = 0
     failed: Exception | None = None
     for owner in pending:
         try:
             async with sessions() as session, session.begin():
                 await lock_owners(session, [owner[1]])
-                done += await _store_gap(session, owner)
+                done += await (store or _store_gap)(session, owner)
         except Exception as exc:
             failed = failed or exc
             logger.warning(

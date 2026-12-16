@@ -10,6 +10,9 @@ sources:
   - "services/api/src/ge_api/services/benchmark_reader_totals.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_totals.py"
+  - "services/api/src/ge_api/db/tables/leaderboard_totals.py"
+  - "services/api/migrations/versions/20261216_leaderboard_totals_audiences.py"
+  - "services/api/src/ge_api/services/benchmark_deletion.py"
   - "services/api/src/ge_api/services/benchmark_access.py"
   - "services/api/src/ge_api/services/task_access.py"
   - "services/api/tests/test_benchmark_reader_totals.py"
@@ -64,14 +67,54 @@ record holds the parts later PRs build on.
    `owner_kind = 'dataset'`, so the label cannot collide with one, and it grants no access. A benchmark fold will not use the dataset creator rule in
    `folded_evidence`, which keeps the base family whenever no replacement row exists.
 6. **Delivery order.** STA-878a builds and compares, and stores nothing. STA-878b stores the
-   replacements with a manifest per benchmark and audience (families compared, replacement
-   keys, expected row counts), so an empty replacement and a missing one differ. STA-878c
-   routes the changes that make them stale. STA-879 to STA-882 serve them on GETs and Zero
+   replacements with a manifest per benchmark and audience (decisions 7 and 8), so an empty
+   replacement and a missing one differ. STA-878c routes the remaining changes that make them
+   stale, such as pending score rows and asks. STA-879 to STA-882 serve them on GETs and Zero
    and add personal answers. STA-363 closes when no custom benchmark GET scores live.
+7. **Stored with a manifest, covered only on the owner's current generation (STA-878b).**
+   `leaderboard_totals_audiences` has one row per benchmark and audience. Audience `''` holds
+   the owner's generation. Statement triggers on `leaderboard_task_totals` add 1 to it for each
+   INSERT, UPDATE or DELETE that touches the benchmark's `creator = ''` rows, so an older pod's
+   or a rollback's owner write counts too, and a TRUNCATE deletes every audience row. The
+   `audience:ordinary` row is the manifest: its own generation, the owner generation it was
+   built on, the families compared, the replaced keys with their row counts, and its writer
+   version (`READER_WRITER_VERSION`, 1). `covered` holds only when all of these are true: the
+   manifest is at that writer version or newer; it was built on the owner's current generation
+   (a missing owner row counts as 0); no owner row is below `WRITER_VERSION`; and each replaced
+   key's nonzero row count matches its stored reader rows. The drain's `store_task_totals`
+   reads each benchmark holder's state before its owner rows move, then writes the readers
+   after them. The write is whole when the owner was rewritten whole, or when the readers were
+   uncovered and the owner was rewritten. It covers only the drain's families when the readers
+   were covered. A holder that was neither covered nor rewritten is left to the start pass.
+   Deleting a benchmark deletes its audience rows right after its totals, in the deletion
+   transaction and again in the post-commit re-drop.
+8. **A failed reader write is recovered, not lost.** Each benchmark's reader write runs in its
+   own savepoint. A failure rolls back that benchmark's reader rows and manifest, logs
+   `leaderboard reader totals failed benchmark=<id> type=<exception> error=<message>`, and lets
+   the drain's owner writes commit. A lock-order error is not caught. The drain then stamps
+   that manifest on generation -1, which no owner generation equals, so the readers read as
+   uncovered even when their owner was not written. It does the same for a holder it left
+   unwritten because its state could not be read. That stamp is outside any reader savepoint,
+   so a failed stamp fails the drain's step for that family: the step's savepoint rolls back its
+   owner and reader writes together, and the family's queue rows are kept for the next change.
+   The next drain that rewrites the owner rebuilds them whole; otherwise the start pass does. The
+   start pass,
+   `backfill_reader_totals` after `backfill_task_totals`, stores each uncovered benchmark whole,
+   each under its owner lock and in its own commit. It covers every custom benchmark and every
+   id with an audience row, logs `leaderboard reader totals backfill benchmarks=<n> stored=<n>
+   ms=<n>`, and fails the pass after the rest are stored, so the pass is retried.
 
 ## Consequences
 
-- STA-878a changes no behavior: nothing in production calls the new functions.
+- STA-878a changes no behavior: nothing in production calls the new functions. STA-878b writes
+  the readers' rows and manifests in the drain and the start pass, and nothing reads them until
+  STA-879.
+- Every statement that writes a benchmark's owner rows also upserts its generation row. The
+  migration's `CREATE TRIGGER` holds a SHARE ROW EXCLUSIVE lock on `leaderboard_task_totals`,
+  which stops totals writes until its transaction commits, so it ships in its own release.
+- On a scratch PostgreSQL 18 benchmark with 3,200 owner rows (2026-12-16), the triggers added 0.5 %
+  to an owner rewrite (median 4,236 against 4,217 ms), and the readers' narrowed write added 67.2 ms
+  (10.3 %) to the drain's one-family totals lap (median 720.1 against 652.9 ms).
 - A reader whose access differs from the ordinary class, such as an organization member, an
   operator or the submitter of owner-only runs, is not covered by the shared answer. They keep
   today's live read until personal answers exist (STA-882).

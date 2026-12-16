@@ -240,6 +240,10 @@ async def test_startup_reconciliation_runs_refresh_all_canonical_task_counts(
         "ge_api.services.leaderboard_totals.backfill_task_totals",
         AsyncMock(return_value=0),
     )
+    monkeypatch.setattr(
+        "ge_api.services.benchmark_reader_totals.backfill_reader_totals",
+        AsyncMock(return_value=0),
+    )
 
     @asynccontextmanager
     async def sessions():

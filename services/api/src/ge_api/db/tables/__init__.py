@@ -280,6 +280,7 @@ from ge_api.db.tables.jobs import (
 from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
 from ge_api.db.tables.leaderboard_totals import (
     LeaderboardTaskTotals,
+    LeaderboardTotalsAudience,
     LeaderboardTotalsCreator,
 )
 from ge_api.db.tables.ledger import (
@@ -625,6 +626,7 @@ __all__ = [
     "JobSubmission",
     "LeaderboardGroup",
     "LeaderboardTaskTotals",
+    "LeaderboardTotalsAudience",
     "LeaderboardTotalsCreator",
     "LeaderboardModelGroup",
     "LeaderboardModelSettings",
