@@ -170,6 +170,7 @@ BEGIN
                 'old_scope_key', OLD.scope_key,
                 'old_task_org', OLD.task_org,
                 'old_task_name', OLD.task_name,
+                'old_task_id', OLD.task_id,
                 'old_artifacts_pending', OLD.artifacts_pending
             )
         );
@@ -181,10 +182,11 @@ $$""",
     (
         "CREATE TRIGGER hr_cap_human_review_collections_update\n"
         "    AFTER UPDATE OF collection_id, artifacts_pending, scope_key, task_org, "
-        "task_name ON human_review_collections\n    FOR EACH ROW\n"
+        "task_name, task_id ON human_review_collections\n    FOR EACH ROW\n"
         "    WHEN ((NEW.collection_id, NEW.artifacts_pending, NEW.scope_key, "
-        "NEW.task_org, NEW.task_name) IS DISTINCT FROM (OLD.collection_id, "
-        "OLD.artifacts_pending, OLD.scope_key, OLD.task_org, OLD.task_name))\n"
+        "NEW.task_org, NEW.task_name, NEW.task_id) IS DISTINCT FROM "
+        "(OLD.collection_id, OLD.artifacts_pending, OLD.scope_key, OLD.task_org, "
+        "OLD.task_name, OLD.task_id))\n"
         "    EXECUTE FUNCTION hr_cap_human_review_collections_update()"
     ),
     """CREATE FUNCTION hr_cap_job_submissions() RETURNS trigger

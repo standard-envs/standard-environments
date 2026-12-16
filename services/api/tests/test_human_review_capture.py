@@ -90,6 +90,7 @@ def test_registry_covers_all_nine_tables_real_columns_and_predicates() -> None:
         "scope_key",
         "task_org",
         "task_name",
+        "task_id",
     }
 
     rendered = "\n".join(capture_sql())
@@ -124,7 +125,8 @@ def test_registry_covers_all_nine_tables_real_columns_and_predicates() -> None:
         stmt for stmt in capture_sql() if "hr_cap_run_group_attempt_executions" in stmt
     )
 
-    # Ordinary coverage writes on human_review_collections do not enqueue capture rows.
+    # Ordinary coverage writes on human_review_collections do not enqueue capture rows;
+    # task_id is watched because a non-ready round refresh can repoint it.
     coll_entry = next(
         e for e in CAPTURE_REGISTRY if e.table == "human_review_collections"
     )
@@ -133,7 +135,15 @@ def test_registry_covers_all_nine_tables_real_columns_and_predicates() -> None:
         "scope_key",
         "task_org",
         "task_name",
+        "task_id",
     }
+    coll_update_sql = "\n".join(
+        stmt
+        for stmt in capture_sql()
+        if "hr_cap_human_review_collections_update" in stmt
+    )
+    assert "task_id" in coll_update_sql
+    assert "'old_task_id', OLD.task_id" in coll_update_sql
     for ignored in (
         "coverage",
         "state",

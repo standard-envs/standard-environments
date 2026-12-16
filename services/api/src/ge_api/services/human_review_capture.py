@@ -180,11 +180,13 @@ COLLECTION_UPDATE_TRIGGER = RowTriggerSpec(
         "scope_key",
         "task_org",
         "task_name",
+        "task_id",
     ),
     when=(
         "(NEW.collection_id, NEW.artifacts_pending, NEW.scope_key, NEW.task_org, "
-        "NEW.task_name) IS DISTINCT FROM (OLD.collection_id, OLD.artifacts_pending, "
-        "OLD.scope_key, OLD.task_org, OLD.task_name)"
+        "NEW.task_name, NEW.task_id) IS DISTINCT FROM (OLD.collection_id, "
+        "OLD.artifacts_pending, OLD.scope_key, OLD.task_org, OLD.task_name, "
+        "OLD.task_id)"
     ),
     body="""IF OLD.collection_id IS DISTINCT FROM NEW.collection_id THEN
         INSERT INTO human_review_requests (
@@ -216,6 +218,7 @@ COLLECTION_UPDATE_TRIGGER = RowTriggerSpec(
                 'old_scope_key', OLD.scope_key,
                 'old_task_org', OLD.task_org,
                 'old_task_name', OLD.task_name,
+                'old_task_id', OLD.task_id,
                 'old_artifacts_pending', OLD.artifacts_pending
             )
         );
@@ -518,7 +521,13 @@ CAPTURE_REGISTRY: tuple[StatementCaptureSpec, ...] = (
     StatementCaptureSpec(
         table="human_review_collections",
         pk_columns=("collection_id",),
-        watched_columns=("artifacts_pending", "scope_key", "task_org", "task_name"),
+        watched_columns=(
+            "artifacts_pending",
+            "scope_key",
+            "task_org",
+            "task_name",
+            "task_id",
+        ),
         events=("INSERT", "DELETE"),
         insert_sql="""INSERT INTO human_review_requests (
             source_table, reason, collection_id, custom_benchmark_id,

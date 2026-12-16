@@ -177,8 +177,8 @@ deferred settlement trigger pass**:
        NULL AND NEW.review_prepared_at IS NULL)` -> `owner_due_reset` capturing null-watermark
        resets while ignoring attempt-only and positive compatibility stamps), and
        `human_review_collections` (`collection_id, artifacts_pending, scope_key, task_org,
-       task_name` -> `round_changed`; ordinary coverage/state/digest/intended/updated_at writes
-       emit zero capture rows).
+       task_name, task_id` -> `round_changed`; ordinary coverage/state/digest/intended/updated_at
+       writes emit zero capture rows).
      - `INSERT` and `DELETE` on those three tables, plus all events on
        `run_group_attempt_executions` (including retained-predecessor `retry_evaluated`),
        `run_group_jobs`, `run_group_attempt_current_executions` (ignoring `updated_at`-only writes),
