@@ -200,18 +200,21 @@ record holds the parts later PRs build on.
   releases of 878b's `2af575335cb5`, STA-1024-A's `1024a7c3e9b1`, STA-983's `c4e8a91b2d70` and
   STA-938-D's `3df9c1a670b2`, the revision it follows.
   On scratch PostgreSQL 18 (2026-12-16, 172 trials over four benchmarks), creating one table's
-  function and triggers took 1.1 ms (`score_refresh_queue`) and 3.9 ms (`trial_outcomes`), and
-  the whole upgrade from `c4e8a91b2d70` (before STA-938-D) 2.90 s, alembic start-up included.
+  function and triggers took 0.8 ms (`score_refresh_queue`) and 2.6 ms (`trial_outcomes`), and
+  the whole upgrade from `3df9c1a670b2` 2.16 s, alembic start-up included.
 - The start pass rewrites every 878b manifest once. On that scratch database it stored all four
-  version-1 manifests in 231.8 ms after the upgrade, and in 213.5, 230.2 and 212.1 ms on three
-  later rewrites. Production's benchmark count and time were not measured (no production access).
+  version-1 manifests in 208.6 ms after the upgrade, and all six (two more seeded since) in
+  230.0, 228.6 and 237.0 ms on three later rewrites. Production's benchmark count and time were not measured (no production access).
 - The same scratch run executed `reader_fresh` on PostgreSQL: each of its 14 clauses, made false
   alone in a rolled-back transaction, turned it false, and three controls (an ask, a queue row and
   a debt for another benchmark) left it true. The run found that the replaced-key count, two
   subqueries deep, joined every manifest; `.correlate(manifest, expected)` fixed it.
-- On the same database, a routing pass over one family ask took a median of 9.5 ms, and the
-  reader step on a 20-task, four-configuration benchmark took 50.7 ms narrowed to one family and
-  71.2 ms whole (10 warm runs each).
+- On the same database, a routing pass over one family ask took a median of 5.4 ms, and the
+  reader step on a 20-task, four-configuration benchmark took 36.3 ms narrowed to one family and
+  49.0 ms whole (10 warm runs each).
+- The run also covers a benchmark holding only a returned fork: its stored dependencies name the
+  fork's parent, so it reads not fresh while a change to the parent waits, and routing owes it
+  both families.
 - Write cost on that scratch database (2026-12-16): 31 timed pairs per case after 5 warm, each
   pair run with the capture triggers on and off back to back in a shuffled order. Loads are
   `/proc/loadavg`'s 1-minute figure, which refreshes every 5 s, so one short run reads one value.
