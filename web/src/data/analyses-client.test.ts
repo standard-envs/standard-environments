@@ -114,7 +114,7 @@ it("reads a jobs target from the request body, with no job id in the URL", async
 
 it("asks for a run group's comparisons on the list route", async () => {
   const groupId = "5b1e9d7a-3c42-4f8e-a6d1-2e9b7c4f0a13";
-  const fetch = vi.fn(async () => new Response(JSON.stringify([]), { status: 200 }));
+  const fetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify([]), { status: 200 }));
   vi.stubGlobal("fetch", fetch);
 
   await fetchAnalyses({ kind: "run_group", groupId }, undefined, true);
