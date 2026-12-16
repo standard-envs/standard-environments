@@ -79,6 +79,11 @@ STA-919 adds GET /custom-benchmarks/{benchmark_id}/analyze/owned-run-groups.
 The inventory lists it as a page-read called by web/src/data/analyze-run-ownership.ts.
 It reads one benchmark's caller-owned group IDs when the replica cannot answer.
 
+STA-463-EARLYMINT (2026-12-16) adds `user_id`, `role` and `can_review` to the response of
+`POST /sync/token`, so its schema's values now include booleans. Its row stays a `write` with no
+`files`: its callers, `ZeroReadProvider` (`web/src/lib/zero-reads.tsx`) and the verified layout's
+early-mint script (`web/src/lib/early-mint.ts`), are outside `web/src/data`. [ADR-0057](../adrs/adr-0057-document-start-token-mint.md)
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.
