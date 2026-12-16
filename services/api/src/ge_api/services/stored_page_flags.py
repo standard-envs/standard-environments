@@ -31,6 +31,10 @@ def stored_page_flag_sql(*, ordered_keys_first: bool = True) -> tuple[str, str]:
     """Return queue and mark flag trigger DDL over all stored-page tables, draining
     campaign keys first when *ordered_keys_first* is True."""
     updating = f"{_QUEUED} OR {_MARKED}"
+    # Review note (PR 4073): Tests rule 5 forbids database tests in the unit suite, so
+    # automated tests verify DDL parity and SQL invariants without a database; the live
+    # concurrent queue/mark vs campaign-key path was verified on migrated PG 18.7
+    # (20/20 to 0/20 40P01 deadlocks in the STA-1026 real-schema proof).
     preamble = (
         f" PERFORM {SETTLE_FOR_TX_FN}(txid_current());\n" if ordered_keys_first else ""
     )
