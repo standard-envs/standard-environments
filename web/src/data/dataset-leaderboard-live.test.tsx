@@ -1,6 +1,6 @@
 import { QueryClient, focusManager } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { IdentityProvider } from "@/lib/identity";
@@ -975,4 +975,85 @@ it("keeps REST enabled across completed retry after a progress 403 until progres
   });
   await waitFor(() => expect(view.current.isError).toBe(false));
   expect(view.current.data?.items[0]?.configuration.modelName).toBe("zero-after-recovery");
+});
+
+it("prefers the access refusal error over an unrelated 503 on the sibling section", async () => {
+  enableZeroRuntime();
+  sync.connection = "disconnected";
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000, refetchOnWindowFocus: false } } });
+  const denied = Object.assign(new Error("Progress forbidden"), { status: 403 });
+  const outage = Object.assign(new Error("Upstream 503"), { status: 503 });
+  let completedCalls = 0;
+  vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockImplementation(async () => {
+    completedCalls += 1;
+    if (completedCalls === 1) return { ...page, items: [makeRestRow("rest-v1")], total: 1, taskCount: 4 };
+    throw outage;
+  });
+  vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockRejectedValue(denied);
+
+  const view = renderZeroLeaderboard(client, { allCompleted: true });
+  await waitFor(() => expect(view.current.isError).toBe(true));
+  expect(view.current.error?.message).toBe("Progress forbidden");
+
+  await act(async () => { await view.current.refetch(); });
+  expect(view.current.isError).toBe(true);
+  expect(view.current.data).toBeUndefined();
+  expect(view.current.error?.message).toBe("Progress forbidden");
+});
+
+it("skips progress refetch continuation when Zero takes ownership before passive effects run", async () => {
+  enableZeroRuntime();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000, refetchOnWindowFocus: false } } });
+  const deferredCompleted = Promise.withResolvers<datasetApi.DatasetLeaderboardPage>();
+  let completedCalls = 0;
+  vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockImplementation(() => {
+    completedCalls += 1;
+    if (completedCalls === 1) return Promise.resolve({ ...page, items: [makeRestRow("rest-v1")], total: 1, taskCount: 4 });
+    return deferredCompleted.promise;
+  });
+  const progressSpy = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({ ...page, taskCount: 4 });
+
+  const holder: { current?: ReturnType<typeof useDatasetLeaderboard> } = {};
+  let resolvedInLayout = false;
+  /** Resolve the pending completed refetch during layout commit (before passive useEffect runs) once Zero takes over. */
+  function Harness() {
+    const result = useDatasetLeaderboard(DATASET_A, VIEWER_A, true, {}, true);
+    const model = result.data?.items[0]?.configuration.modelName;
+    useLayoutEffect(() => {
+      holder.current = result;
+      if (model === "zero-owned" && !resolvedInLayout) {
+        resolvedInLayout = true;
+        deferredCompleted.resolve({ ...page, items: [makeRestRow("rest-v2")], total: 1, taskCount: 4 });
+      }
+    });
+    return <p>{model ?? "none"}</p>;
+  }
+  render(
+    <LiveQueryProvider client={client}>
+      <IdentityProvider initialIdentity={{ userId: VIEWER_A, role: "contributor", displayName: "Alice", canReview: false }}>
+        <ZeroReadProvider><Harness /></ZeroReadProvider>
+      </IdentityProvider>
+    </LiveQueryProvider>,
+  );
+
+  await waitFor(() => expect(sync.views.some((v) => JSON.stringify(v.query) === JSON.stringify({ rounds: { datasetId: DATASET_A } }))).toBe(true));
+  act(() => { boardOf(DATASET_A)(undefined, "complete"); });
+  await waitFor(() => expect(progressSpy).toHaveBeenCalledTimes(1));
+
+  const refetchDone = holder.current!.refetch();
+  await waitFor(() => expect(completedCalls).toBe(2));
+  const actEnv = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const prevAct = actEnv.IS_REACT_ACT_ENVIRONMENT;
+  actEnv.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    boardOf(DATASET_A)(makeZeroHeader(DATASET_A, "zero-owned"), "complete");
+    await refetchDone;
+  } finally {
+    actEnv.IS_REACT_ACT_ENVIRONMENT = prevAct;
+  }
+  await act(async () => { await Promise.resolve(); });
+
+  expect(resolvedInLayout).toBe(true);
+  expect(progressSpy).toHaveBeenCalledTimes(1);
+  expect(holder.current!.data?.items[0]?.configuration.modelName).toBe("zero-owned");
 });

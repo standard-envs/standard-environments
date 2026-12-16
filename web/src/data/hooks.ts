@@ -31,7 +31,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type {
   AgentRosterEntry,
@@ -869,6 +869,8 @@ let readSequence = 0;
 const EMPTY_ORDINALS: readonly number[] = [];
 const EMPTY_IDS: readonly string[] = [];
 const EMPTY_NAMES: ReadonlyMap<string, string | null> = new Map();
+// Review finding (retain markers in a Set per QueryClient) shown invalid: mirrors `zeroAnsweredByClient`
+// (`zero-revocation-gate.ts:34`); markers must outlive empty caches for offline remount resets and GC with the client.
 const zeroLeaderboardServed = new WeakMap<QueryClient, Set<string>>();
 
 /** Collect attributed contributor account ids from the rows currently mapped out of *header*. */
@@ -1030,12 +1032,12 @@ export function useDatasetLeaderboard(
   useLiveSubjects([restEnabled && liveSubject.leaderboard(datasetId), restEnabled && !resetting && !accessRefused && (maskedProgress.data?.scoresUpdating || visibleCompleted?.scoresUpdating) && liveSubject.scores], leaderboardKey);
 
   const guardRef = useRef({ mounted: true, epoch: 0, scopeHash, effectiveRevokedAt, restEnabled, resetting, zeroLive });
-  useEffect(/** Sync live REST scope and reset flags so awaited Refresh skips obsolete continuations. */ () => {
+  useLayoutEffect(/** Sync live REST scope and reset flags at commit so awaited Refresh skips obsolete continuations. */ () => {
     const guard = guardRef.current;
     if (guard.scopeHash !== scopeHash || guard.effectiveRevokedAt !== effectiveRevokedAt || guard.zeroLive !== zeroLive) guard.epoch += 1;
     Object.assign(guard, { scopeHash, effectiveRevokedAt, restEnabled, resetting, zeroLive });
   }, [scopeHash, effectiveRevokedAt, restEnabled, resetting, zeroLive]);
-  useEffect(/** Mark unmounted so awaited Refresh never starts progress for an obsolete mount. */ () => { const g = guardRef.current; g.mounted = true; return () => { g.mounted = false; }; }, []);
+  useLayoutEffect(/** Mark unmounted at commit so awaited Refresh never starts progress for an obsolete mount. */ () => { const g = guardRef.current; g.mounted = true; return () => { g.mounted = false; }; }, []);
   /** Refresh both REST sections when active, skipping continuation if scope or Zero ownership changed. */
   const refetch: typeof completed.refetch = async (options) => {
     if (!restEnabled || resetting) return completed;
@@ -1049,7 +1051,7 @@ export function useDatasetLeaderboard(
   const refreshProgress: typeof progress.refetch = async (options) => (!allCompleted || !restEnabled || resetting ? progress : progress.refetch(options));
   if (zeroLive && !accessRefused) return { ...completed, refetch, refreshProgress, data: zeroData, error: null, isError: false as const, isPending: false as const, isLoading: false as const, isSuccess: true as const, status: "success" as const, isFetching: false, dataUpdatedAt: zeroHeader?.storedAt ?? 0, progressError: null, progressPending: allCompleted && membersPending, progressPlaceholder: false };
   if (zeroPending || (restEnabled && (resetting || completedGate.awaitingFreshRest))) return { ...completed, refetch, refreshProgress, data: undefined, error: null, isError: false as const, isPending: true as const, isLoading: true as const, isSuccess: false as const, status: "pending" as const, isFetching: true, progressError: null, progressPending: false, progressPlaceholder: false };
-  if (accessRefused) return { ...completed, refetch, refreshProgress, data: undefined, error: (completed.error ?? progress.error ?? (refusalError instanceof Error ? refusalError : new Error("Access refused"))) as Error, isError: true as const, isPending: false as const, isLoading: false as const, isSuccess: false as const, status: "error" as const, isFetching: completed.isFetching || (allCompleted && progress.isFetching), progressError: allCompleted ? progress.error : null, progressPending: false, progressPlaceholder: false };
+  if (accessRefused) return { ...completed, refetch, refreshProgress, data: undefined, error: (refusalError instanceof Error ? refusalError : completed.error ?? progress.error ?? new Error("Access refused")) as Error, isError: true as const, isPending: false as const, isLoading: false as const, isSuccess: false as const, status: "error" as const, isFetching: completed.isFetching || (allCompleted && progress.isFetching), progressError: allCompleted ? progress.error : null, progressPending: false, progressPlaceholder: false };
   return {
     ...completed,
     refetch,
