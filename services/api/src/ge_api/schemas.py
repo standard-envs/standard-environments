@@ -5057,6 +5057,18 @@ class BenchmarkLeaderboardRow(BaseModel):
     evidence: list[BenchmarkLeaderboardEvidence]
     original_configurations: list[dict[str, Any]] = Field(default_factory=list)
     usage: BenchmarkLeaderboardUsage = Field(default_factory=BenchmarkLeaderboardUsage)
+    #: Build-only display effort across included digests; never serialized or stored.
+    _included_effort_label: str | None = PrivateAttr(default=None)
+
+    def with_included_effort(self, label: str | None) -> Self:
+        """Record the build-only display effort across included digests."""
+        self._included_effort_label = label
+        return self
+
+    @property
+    def included_effort_label(self) -> str | None:
+        """Build-only display effort across included digests, or None if unset."""
+        return self._included_effort_label
 
     @computed_field  # type: ignore[prop-decorator]
     @property

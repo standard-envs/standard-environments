@@ -4,8 +4,11 @@ import { DEFAULT_EFFORT_LABEL, PROVIDER_DEFAULT } from "@/lib/effort-label";
 type Cell = Board["cells"][number];
 type ConfigRow = Board["configs"][number];
 
-/** Standard's rule for choosing the run groups it compares, which a model board's help leaves out. */
+/** Standard's legacy rule for choosing compared run groups on pre-STA-867 boards. */
 const STANDARD_RULE = ": the complete ones, or with fewer than three, the leading ones by tasks covered";
+
+/** Whether *m* was built under complete-rounds-only Analyze eligibility (STA-867). */
+export const isFullRounds = (m: Model): boolean => m.d.full_rounds === true;
 
 /** Why each measure matters; the label only where no registry row names the measure. A
     grader's reward dimensions carry no entry: they show under the grader's names. */
@@ -309,9 +312,10 @@ export function meta(m: Model, key: string): { label: string; unit: string; dire
 export function whatWhy(m: Model, key: string): { label: string; what: string; why: string } {
   const i = INFO[key], r = m.reg[key];
   const text = r?.method || i?.[1] || "";
-  // A model board compares every group with attempts, so its help drops Standard's rule for choosing run groups.
-  const what = m.d.group.kind === "model"
-    ? text.replace(STANDARD_RULE, "").replaceAll("compared run groups", setName(m, "")) : text;
+  const what = isFullRounds(m)
+    ? text.replace(STANDARD_RULE, "").replaceAll("compared run groups", m.d.group.kind === "model" ? setName(m, "") : "complete run groups")
+    : m.d.group.kind === "model"
+      ? text.replace(STANDARD_RULE, "").replaceAll("compared run groups", setName(m, "")) : text;
   return { label: meta(m, key).label, what: say(m, what), why: say(m, i?.[2] ?? "") };
 }
 
@@ -321,10 +325,13 @@ export function whatWhy(m: Model, key: string): { label: string; what: string; w
 // stored by #1382, whose builder writes each group's name, so every model board row carries one.
 export const boardRowId = (c: BoardConfiguration) => (c.name ? `group:${c.key}` : `row:${c.id}`);
 
-/** How a board's text names the run groups its field statistics compare: a model board's groups with
-    attempts (`one` for a single member), else the Standard wording the caller gives. */
+/** How a board's text names the run groups its field statistics compare: complete model groups on
+    rebuilt model boards, model groups with attempts on legacy ones, else the Standard wording. */
 export const setName = (m: Model, standard: string, one = false) => (m.d.group.kind === "model"
-  ? (one ? "model group with attempts" : "model groups with attempts") : standard);
+  ? (isFullRounds(m)
+    ? (one ? "complete model group" : "complete model groups")
+    : (one ? "model group with attempts" : "model groups with attempts"))
+  : standard);
 
 /** A value in its unit: money, durations, token counts, fractions and p-values. */
 export function fmt(unit: string, v: number | null | undefined): string {

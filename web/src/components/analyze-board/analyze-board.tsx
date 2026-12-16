@@ -7,7 +7,7 @@ import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { BarsRow } from "./board-bars";
 import { CARDS, SECTORS, type Card } from "./board-cards";
-import { boardRowId, buildModel, distinguish, EFFORTS, fmt, meta, modelShort, say, whatWhy, type Model } from "./board-model";
+import { boardRowId, buildModel, distinguish, EFFORTS, fmt, isFullRounds, meta, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip, OutsideLineup } from "./board-ui";
 import { scopedChart, widened, type Built, type Fit, type View } from "./chart-primitives";
@@ -398,15 +398,17 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const familyNames = distinguish(families, (ids) => modelShort(m.cfg[ids[0]].model), [(ids) => m.cfg[ids[0]].harness, (ids) => m.cfg[ids[0]].provider, (ids) => m.cfg[ids[0]].harness_version, (ids) => m.cfg[ids[0]].model]);
   /** A family's preset name, adding the agent, provider, version or full model where names collide. */
   const familyName = (ids: string[]) => `${familyNames.get(ids)}, every effort`;
-  // A model board's groups may each miss tasks; its presets pick from the groups it compares.
-  const model = m.d.group.kind === "model", picked = new Set(model ? m.compared : m.complete);
+  // Legacy model boards without `full_rounds` may compare incomplete groups; rebuilt boards pick complete ones.
+  const legacyModel = m.d.group.kind === "model" && !isFullRounds(m), picked = new Set(legacyModel ? m.compared : m.complete);
   const presets: [string, string[]][] = [
     [say(m, `Every run group${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`), m.order],
     ["Top 3 by reward", m.order.filter((id) => m.compared.includes(id)).slice(0, 3)],
     ...families.map((ids): [string, string[]] => [familyName(ids), [...ids].sort((a, b) => EFFORTS.indexOf(m.cfg[a].effort ?? "") - EFFORTS.indexOf(m.cfg[b].effort ?? ""))]),
-    [`${model ? "All compared" : "All complete"} (${picked.size})`, m.order.filter((id) => picked.has(id))],
+    [`${legacyModel ? "All compared" : "All complete"} (${picked.size})`, m.order.filter((id) => picked.has(id))],
     ["Clear", []],
   ];
+  const emptyComplete = isFullRounds(m) && m.ids.length === 0 && m.complete.length === 0
+    && !heldForRun && !read.data.scores_updating && !marked && !read.data.scores_stale && !read.isRefetchError;
   const judge = read.data.judge;
   /** Whether *c* has data to draw on this board. */
   const hasCard = (c: Card) => (!c.show || c.show(v, judge)) && (!c.list || c.list(v, judge).length > 0 || (c.flat?.(v).length ?? 0) > 0);
@@ -429,6 +431,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     {!heldForRun && (read.data.scores_updating || marked) && <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p>}
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
+    {emptyComplete ? <p role="status" className="text-sm text-warn">No complete round yet.</p> : null}
     {attention?.(m, read.data.computed_at)}
 
     <section ref={lineupElement} aria-label="Lineup" style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded border border-border-soft bg-panel p-3">

@@ -926,9 +926,11 @@ a section `BOARD_SECTIONS` names, holds a usage round without a field
 pages on production, scanned in 1.6 ms), or is a custom or dataset group board whose
 stored page lacks `saved_order` (added 2026-11-27; no earlier build wrote it, so each is
 rebuilt once), and asks its owner's rebuild, in one commit
-(`backfill_board_sections`). The
+(`backfill_board_sections`). Since 2026-12-15 (STA-867), `BOARD_SECTIONS` includes
+`full_rounds`, written into `BOARD_PART` so pre-STA-867 group, dataset, and model setup
+boards rebuild once. The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
-listing missing a part's digest or stored under an older shape of the public models or figure precision
+listing missing a part's digest or stored under an older shape of the public models, figure precision, or complete-rounds rule (`full_rounds` in `public_benchmarks._SHAPE_DIGEST`)
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
 control worker still serving during a deployment can run that pass. On
 production (read-only, 2026-11-03) the statistics check matches 17 boards in 50 to 89 ms. It reads group and dataset boards (`analyze_group_stats`,
@@ -1008,25 +1010,17 @@ fixtures, both builds wrote the same value for every key the new one keeps. The 
 migration (`20261201_sta110_board_cleanup`) deleted these fields from every stored
 `["board"]` part and re-digested each changed part by md5. The app digests by sha256, so a
 board's next store rewrites each such part once.
-On a model setup's board (2026-11-02), `compared_set` receives every model group with
-attempts, complete or not, as its complete set. Its field statistics therefore compare all of
-those groups over the tasks every one of them has a reward on, as a Standard board compares its
-complete run
-groups; a group with no attempts is left out. `build_model_setup`'s store writes a group as complete
-only when it has a completed round (`completed_rounds`); an unfinished group, whose mean so far
-counts each covered task's first attempt, keeps every attempt on the board, as Standard's
-incomplete rows do (2026-11-02). Three groups covering 253, 254 and 255 of 256
-tasks are compared over the tasks all three ran. Each configuration carries `compared`: true
-when it has attempts on a model board, or when it is complete on Standard. The web reads the
-board's `compared` set; on a board stored before that set existed it reads each configuration's
-`compared`, and on an older board `complete`. Migration
-`e4a9c7d21f58` marks every stored model setup as `mark_setups` does (the settings row dirty,
-its board given a data mark), so the owner rebuild, which stores only dirty setups, rebuilds
-each with its compared set (a definition mark stays one). `setName` in `board-model.ts` names
-the set in every card subtitle, empty state and (i) help: "model groups with attempts" on a
-model board, Standard's own words elsewhere. A model board's captions open "Over N model groups
-with attempts on M shared tasks" with no fallback clause, and its (i) help leaves out Standard's
-rule for choosing run groups (`STANDARD_RULE`).
+On a legacy model setup's board built before STA-867 (without `full_rounds`, 2026-11-02),
+`compared_set` received every model group with attempts, complete or not, as its complete set,
+and `setName` in `board-model.ts` named them "model groups with attempts" with captions opening
+"Over N model groups with attempts on M shared tasks" and `All compared` as the preset.
+Since STA-867 (2026-12-15), rebuilt `full_rounds: true` boards omit incomplete model groups in
+`_selection`, `compared_set` returns only complete groups over their shared reward tasks with no
+fallback (`analyze_statistics.py`), and `setName`/presets use complete-group wording and
+`All complete` (legacy boards without `full_rounds` retain their truthful legacy wording).
+The web reads the board's `compared` set; on a board stored before that set existed it reads each
+configuration's `compared`, and on an older board `complete`. Migration `e4a9c7d21f58` marked
+historical model setups so owner rebuilds stored their compared set (a definition mark stays one).
 Each configuration also lists `trial_ids`, every trial the board counts for that run
 group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
@@ -2920,16 +2914,28 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   (`okf/architectures/docs-rendering.md`). A test mounts the stored board and checks that each `SECTORS` entry draws a section with `id="analyze-<id>"`,
   its `data-docs-target` and `tabindex="-1"`.
 
+- **Only complete rounds enter Analyze statistics, sectors, and model board counts (2026-12-15, STA-867).**
+  Across every execution lane (local, Docker, GCP Batch, Modal, Daytona, and CLI imports) and every board surface (Standard Benchmark, Standard Dataset, Model Benchmark, Model Dataset, and Public listings):
+  `_selection` admits only complete rows (`completed_rounds > 0`), omitting incomplete rows from `document["configurations"]` and `analyze_board_configs` while keeping full partial progress on the stored `row.page` and `page_trial_ids`.
+  `compared_set` returns only complete configurations with no leading-incomplete fallback.
+  Public listings keep positional alignment with leaderboard `items` by returning `None` from `_item_keys` for omitted incomplete rows, yielding `None` means and null measures in `analysis`, `measures`, and `bytask` parts while keeping `STRANGER` scope free of owner state.
+  After a complete round, `_selection` collects digests, tasks, board-wide sampled `(task_id, task_version)` pairs, runs, and per-row `row_runs` only from `included=True` evidence.
+  Analyze `meta` derives `harness` and `harness_version` from included `original_configurations` via `merged_field_label`, and `effort_label` from a build-only `PrivateAttr` (`BenchmarkLeaderboardRow.included_effort_label`) computed in `merge_original_configurations` from `observed` levels of included digests only (retained across `_model_rows` rewrap, never serialized on `row.page`).
+  A partial next round does not freeze every board field unconditionally: same-pool unpositioned failures/voids (below), global per-digest `ConfigurationObservedEfforts` updates on an already-included `PROVIDER_DEFAULT` digest, and upstream graded replacements for an existing ordinal (`eligible_round_trials(ungraded=False)` regrades or Dataset existing-ordinal higher-version replacements) still update the board, while partial next-ordinal graded samples (`included=False`) stay out until the next round completes.
+  On the web Analyze board, legacy boards without `full_rounds` keep their truthful legacy wording and `All compared` model preset; rebuilt `full_rounds: true` boards use `All complete` and complete-group wording and render `No complete round yet.` in `text-warn` (matching the four board notices) only when zero configurations exist and no run-in-progress, recalculation/mark, out-of-date, or refresh-error notice is active.
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
-  attempts, so the board adds each counted configuration's errored attempts (the failed
+  attempts, so the board adds each complete configuration's errored attempts (the failed
   or void ones of the run scores' `ungraded` set; a failed job's scored sibling is no
-  error and adds nothing) in the runs and on the task versions the board's samples come
-  from; a version the group's range or members leave out adds none, and nor does an
-  admitted version no configuration has a graded attempt on. On a model setup's board each
-  model group's range is its own saved window, so a group's error on a version its window
-  admits counts once any group sampled that version, though none of its own samples did
-  (2026-11-02). The version is the one the attempt ran (`Task.version` of its task), since
-  a dataset names every version by the task it pins. Only a failed attempt takes a failure
+  error and adds nothing) in that configuration's included runs (`row_runs` when `source.runs=True`; never compared when `source.runs=False`) and on the board-wide included complete-round task versions its row admits.
+  Standard boards with known `executed_version` (Saved Standard Benchmarks and Standard Datasets) filter by board-wide included `(task_id, version)` pairs, while Legacy Standard Benchmarks (`custom_benchmark_leaderboard.py`, which drops `executed_version`) preserve versionless `(task_id, None)` admission without widening Model windows.
+  On a model setup's board each model group's range is its own saved window, so a complete group's error on a version its window admits counts once any complete group sampled that version, though none of its own samples did (2026-11-02).
+  On Dataset scopes (`source.runs=False`), `_failed_attempts` numbers ordinals over every ungraded attempt (unscored rows included) in `numbered_stored_trials(source.scope, ungraded=True)` before admission, then filters by joint `(config_digest, task_id, Task.version)` triples (and `(config_digest, task_id)` pairs for versionless entries) admitted by a complete owner of that digest via `in_arrays`, before `eligible_round_trials` picks the highest family-version (`numbered.c.task_version`) representative per `(config_digest, round_pool, task_id, ordinal)` and the outer query filters `outcome_class IN ('failed', 'void')`.
+  Admission uses the executed `Task.version` (matching Dataset evidence and model windows), while representative ranking uses the family version (so a returned fork ranks at its parent's version).
+  **Shared-digest disjoint-window boundary:** two complete groups sharing one `config_digest` with disjoint version windows still share one representative per digest ordinal (matching the graded leaderboard), so a group that completes on the newer version takes that ordinal from its sibling.
+  **Same-pool unpositioned boundary:** because `trial_outcomes.ungraded` carries no round identity and `trials` carries no attempt-slot column, a late partial-round failed or void attempt sharing the exact same `round_pool` (a multi-attempt Benchmark `RunGroup` or Dataset `'community'` pool), `config_digest`, and already-sampled admitted `(task_id, version)` remains unpositioned and counts in `outcomes`, `meta["trial_ids"]`, and `analyze_board_trials`.
+  A failed attempt whose `fclass` is not `system` also counts in `agent_failure`, including the board's Sectors `agent_failure` cells (`analyze_sectors.KEYS`); a void or system failure counts in `outcomes` only.
+  None counts in reward, cost, tokens, wall time, reward Sectors cells, or the public `measures`, `bytask`, and sectors parts (which read reward cells and `MEASURED` only).
+  Only a failed attempt takes a failure
   class from its job's reason, so a scored attempt in a job with a reason stays plain
   scored. An agent failure, including a failed
   attempt with no job reason, counts in the outcome breakdown (class `agent`) and the
@@ -2959,27 +2965,27 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   trial-set read, which omits such tasks' identities. Its values still count.
 - **The field statistics compare one set of run groups on the tasks they all share.**
   Omnibus tests, the Holm family, rank intervals and tiers, task discrimination, and the
-  field's bands and medians run over the compared set
-  (`compared_set` in `analyze_statistics.py`): the complete run groups when three or more exist;
-  otherwise the run groups ordered by tasks covered, taking the leading three or more whose count
-  times shared tasks is largest (at least two shared tasks); with no such set, the complete ones as
-  before. A task some of them did not run is left out of those statistics, except that a measure's
+  field's bands and medians run over the compared set (`compared_set` in `analyze_statistics.py`),
+  which since STA-867 (2026-12-15) returns the complete run groups only over the tasks every one
+  of them has a reward on, with no leading-by-coverage fallback.
+  On legacy stored boards without `full_rounds` (built before STA-867), `compared_set` fell back
+  when fewer than three complete groups existed to the leading run groups by coverage maximizing
+  `configs * shared_tasks` (at least two shared tasks), and on production (read-only, 2026-11-01)
+  RandomBench compared three incomplete groups on 224 of 253 tasks.
+  A task some of them did not run is left out of those statistics, except that a measure's
   task and metric fields also read any task every compared run group recorded it on (`RECORDED`
   in `analyze_queries.py`, 2026-11-02, both board kinds), so a task some of them only failed keeps
   those failures in the failure field while its reward field leaves it out. Migration
-  `e4a9c7d21f58` marks each stored Standard board whose compared set holds an incomplete run
-  group, the only boards `RECORDED` changes (2 of 15 on production, read-only, 2026-11-02). A pair inside the
+  `e4a9c7d21f58` marked historical Standard boards whose compared set held an incomplete run
+  group (2 of 15 on production, read-only, 2026-11-02). A pair inside the
   set is tested on its shared tasks too, so its Holm-adjusted row and its win counts read the
   omnibus's sample; a pair outside the set keeps every task the two share. "Complete" keeps its
   leaderboard meaning (hollow marks, the "All complete" preset); "Top 3 by reward" picks from the
-  compared set. On production (read-only,
-  2026-11-01) RandomBench, where no run group ran all 253 tasks, compares three run groups on 224;
-  the eight boards with three or more complete run groups keep exactly that set. The cards these
-  statistics feed open with "Over N run groups on M shared tasks"; the difficulty card adds that its
-  difficulty card plots each task's field mean on that set against its discrimination (2026-11-03; it no longer plots Rasch difficulty). The frontier cards draw each
-  run group at its mean over every task it ran, with its interval, and rank on those same means
-  (below). The set is the leading run groups by coverage, so two wide run groups on disjoint
-  tasks would hide a narrower set that shares more. This applies to every lane alike.
+  compared set. The cards these
+  statistics feed open with "Over N run groups on M shared tasks"; the difficulty card plots each
+  task's field mean on that set against its discrimination (2026-11-03; it no longer plots Rasch
+  difficulty). The frontier cards draw each run group at its mean over every task it ran, with its
+  interval, and rank on those same means (below). This applies to every lane alike.
 - **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
   board lists every task the stored task list holds, complete configuration or not, and
   the "By task" task select lists every task some group in scope has a value for; the field's

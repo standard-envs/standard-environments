@@ -118,6 +118,7 @@ from ge_api.services.dataset_leaderboard import (
     community_scope,
     creator_scope,
     eligible_round_trials,
+    numbered_stored_trials,
 )
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT
 from ge_api.services.group_owners import benchmark_owner, benchmarks_hold
@@ -126,6 +127,7 @@ from ge_api.services.leaderboard_evidence_parts import split_evidence, store_evi
 from ge_api.services.leaderboard_groups import (
     benchmark_member_families,
     group_rows,
+    merged_field_label,
     saved_definitions,
     saved_groups,
     selected_families,
@@ -356,11 +358,15 @@ def _row_id(row: BenchmarkLeaderboardRow) -> str:
 
 def _admitted(
     sampled: set[tuple[UUID, int | None]], window: tuple[int, int] | None
-) -> set[tuple[UUID, int | None]] | None:
-    """The sampled (task, version) pairs a model group's window admits; None for a
-    Standard row, whose errors count on every version of a task the page sampled."""
+) -> set[tuple[UUID, int | None]]:
+    """The sampled (task, version) pairs a complete row admits: a model group's window,
+    else every sampled pair (None version admits any version of that task)."""
+    # Review note (Standard known-version narrowing): Saved Standard and Dataset narrow
+    # failures to board-wide included (task, version) pairs, while private Legacy
+    # Standard drops `executed_version` (custom_benchmark_leaderboard.py:305) and stays
+    # versionless via `(task, None)` without widening Model windows.
     if window is None:
-        return None
+        return set(sampled)
     return {
         (task, version)
         for task, version in sampled
@@ -368,36 +374,58 @@ def _admitted(
     }
 
 
+def _included_labels(
+    row: BenchmarkLeaderboardRow, included_digests: set[str]
+) -> tuple[str, str | None, str | None]:
+    """Authoritative (harness, harness_version, effort_label) for included digests,
+    reusing `merged_field_label` and build-only `included_effort_label`."""
+    cfg = row.configuration
+    effort_label = (
+        row.included_effort_label
+        if row.included_effort_label is not None
+        else cfg.effective_reasoning_effort
+    )
+    originals = [
+        item
+        for item in row.original_configurations
+        if item.get("configuration_id") in included_digests
+    ]
+    if not originals:
+        return cfg.harness, cfg.harness_version, effort_label
+    return (
+        merged_field_label(originals, "harness") or "",
+        merged_field_label(originals, "harness_version"),
+        effort_label,
+    )
+
+
 def _selection(
     items: Sequence[BenchmarkLeaderboardRow],
-    incomplete: Sequence[BenchmarkLeaderboardRow],
     windows: Mapping[UUID, tuple[int, int]] | None = None,
 ) -> dict[str, Any]:
-    """The trials leaderboard rows count, under short keys: a complete row's included
-    attempts and every attempt of an incomplete one."""
+    """Included complete-round trials of complete rows under short keys; incomplete
+    rows stay on the leaderboard page and never enter Analyze (STA-867)."""
     configs, trials, trial_runs, complete, meta = [], [], [], [], []
     row_ids: dict[str, str] = {}
     runs: set[UUID] = set()
+    row_runs: dict[str, set[str]] = {}
     digests: dict[str, list[str]] = {}
     tasks: set[UUID] = set()
-    # Every task version some row sampled; a row's errors count on the ones its
-    # window admits, as a Standard row's count on every one the page sampled.
+    # Board-wide complete-round sampled pairs; overlapping complete model windows still
+    # admit versions sampled by a complete sibling (`analyze-board.md`).
     sampled: set[tuple[UUID, int | None]] = set()
     compares: dict[str, UUID | None] = {}
-    rows = [(row, True) for row in items] + [(row, False) for row in incomplete]
-    keys = config_keys([_row_id(row) for row, _ in rows])
-    for row, finished in rows:
+    complete_items = [row for row in items if row.completed_rounds]
+    keys = config_keys([_row_id(row) for row in complete_items])
+    for row in complete_items:
         key, cfg = keys[_row_id(row)], row.configuration
         row_ids[key] = _row_id(row)
-        # `compared_set` takes a model board's groups with attempts as its complete set,
-        # and a Standard board's complete rows.
-        # Review finding (PR 1383, a group with only failed attempts drops out of the
-        # failure field): main's `_selection` also takes digests and runs from evidence,
-        # so a row with none adds no failures on either board kind, as on Standard.
-        # Review finding (PR 1383, an all-failed group empties the shared set) does not
-        # hold: a failed attempt is no leaderboard sample, and each evidence item is a
-        # scored one (`leaderboard_scoring.py`), so a compared group has rewards.
-        compared = finished or (_row_group(row) is not None and bool(row.evidence))
+        included_digests = {
+            evidence.configuration_id or row.configuration_id
+            for evidence in row.evidence
+            if evidence.included
+        }
+        harness, harness_version, effort_label = _included_labels(row, included_digests)
         meta.append(
             {
                 "key": key,
@@ -413,26 +441,25 @@ def _selection(
                 ),
                 "model": cfg.model_name,
                 "provider": cfg.model_provider,
-                "harness": cfg.harness,
-                "harness_version": cfg.harness_version,
+                "harness": harness,
+                "harness_version": harness_version,
                 "effort": cfg.reasoning_effort,
                 # What the board prints; `effort` stays the request it matches on.
-                "effort_label": cfg.effective_reasoning_effort,
-                # Review finding (PR 1383, a partly covered model group stored complete)
-                # does not hold: a complete row has a completed round, which needs every
-                # task (`leaderboard_scoring.py`); a mean so far is no completed round.
-                "complete": finished,
-                "compared": compared,
+                "effort_label": effort_label,
+                "complete": True,
+                "compared": True,
                 "rank": row.rank,
                 "tasks": row.covered_tasks,
                 "task_count": row.task_count,
             }
         )
-        if compared:
-            complete.append(key)
+        complete.append(key)
         compares[key] = _row_group(row)
+        mine_runs = row_runs.setdefault(key, set())
         for evidence in row.evidence:
-            # Two model groups may admit one configuration: each counts its errors.
+            if not evidence.included:
+                continue
+            # Two complete model groups may admit one digest: each counts its errors.
             owners = digests.setdefault(
                 evidence.configuration_id or row.configuration_id, []
             )
@@ -440,20 +467,17 @@ def _selection(
                 owners.append(key)
             tasks.add(evidence.task_id)
             sampled.add((evidence.task_id, evidence.task_version))
-            # Review finding (PR 1174, values from runs a viewer cannot see) does not
-            # hold: a skipped attempt adds no value, and every attempt that adds one is
-            # in `runs`, which the read checks against the viewer's own run scope.
-            if finished and not evidence.included:
-                continue
             configs.append(key)
             trials.append(str(evidence.trial_id))
             trial_runs.append([str(evidence.group_id), str(evidence.job_id)])
             runs.add(evidence.group_id)
+            mine_runs.add(str(evidence.group_id))
     return {
         "configs": configs,
         "trials": trials,
         "trial_runs": trial_runs,
         "runs": sorted(runs),
+        "row_runs": row_runs,
         "complete": complete,
         "meta": meta,
         "row_ids": row_ids,
@@ -469,13 +493,67 @@ def _selection(
 async def _failed_attempts(
     session: AsyncSession, source: BoardSource, chosen: dict[str, Any]
 ) -> list[tuple[str, str, list[str]]]:
-    """The errored attempts the run scores count, as (key, trial, [round pool, job]), of
-    the counted configurations in the runs and task versions their samples come from."""
-    if not chosen["digests"] or not chosen["runs"]:
+    """Errored attempts counted as (key, trial, [round pool, job]) for complete
+    configurations in their included runs and admitted sampled task versions."""
+    if not chosen["digests"] or not chosen["runs"] or not chosen["tasks"]:
         return []
-    failed = eligible_round_trials(
-        source.scope, ungraded=True, include_run_metrics=False
-    )
+    if source.runs:
+        failed = eligible_round_trials(
+            source.scope, ungraded=True, include_run_metrics=False
+        )
+    else:
+        # One digest's owners admit its rows so another digest never wins a rank.
+        admitted = {
+            (digest, task, version)
+            for digest, keys in chosen["digests"].items()
+            for key in keys
+            for task, version in chosen["versions"][key]
+        }
+        if not admitted:
+            return []
+        versioned = sorted(
+            (digest, task, version)
+            for digest, task, version in admitted
+            if version is not None
+        )
+        versionless = sorted(
+            (digest, task) for digest, task, version in admitted if version is None
+        )
+        raw = numbered_stored_trials(source.scope, ungraded=True)
+        clauses: list[sa.ColumnElement[bool]] = []
+        # Review note (PR #4026 r1, admit by run_family version) shown invalid: Dataset
+        # evidence admits on executed `Task.version` (leaderboard_groups.py:320,
+        # leaderboard_model_groups.py:830); `numbered.c.task_version` only ranks reps.
+        if versioned:
+            clauses.append(
+                in_arrays(
+                    (raw.c.config_digest, raw.c.task_id, Task.version),
+                    text_array(digest for digest, _, _ in versioned),
+                    uuid_array(task for _, task, _ in versioned),
+                    sa.literal(
+                        [version for _, _, version in versioned],
+                        sa.ARRAY(sa.Integer),
+                    ),
+                )
+            )
+        if versionless:
+            clauses.append(
+                in_arrays(
+                    (raw.c.config_digest, raw.c.task_id),
+                    text_array(digest for digest, _ in versionless),
+                    uuid_array(task for _, task in versionless),
+                )
+            )
+        filtered = (
+            sa.select(raw)
+            .join(Trial, Trial.trial_id == raw.c.trial_id)
+            .outerjoin(Task, Task.task_id == Trial.task_id)
+            .where(sa.or_(*clauses))
+            .cte("admitted_ungraded_trials")
+        )
+        failed = eligible_round_trials(
+            source.scope, ungraded=True, include_run_metrics=False, numbered=filtered
+        )
     # The versions the samples ran: the leaderboard already left out every other one.
     # Errors only: a failed job's scored sibling, which it also left out, is none.
     query = (
@@ -503,11 +581,18 @@ async def _failed_attempts(
             failed.c.round_pool.in_([str(run) for run in chosen["runs"]])
         )
     rows = await session.execute(query)
+    # Review note (same-pool unpositioned boundary): `trial_outcomes.ungraded` has no
+    # round identity and `trials` has no attempt slot; cutoffs and stored membership
+    # freeze were rejected, so same-pool/same-digest/same-version errors count.
     return [
         (key, str(trial), [pool, str(job)])
         for digest, task, version, trial, pool, job in rows
         for key in chosen["digests"][digest]
-        if chosen["versions"][key] is None or (task, version) in chosen["versions"][key]
+        if (not source.runs or pool in chosen["row_runs"][key])
+        and (
+            (task, version) in chosen["versions"][key]
+            or (task, None) in chosen["versions"][key]
+        )
     ]
 
 
@@ -702,7 +787,6 @@ async def _document(
     session: AsyncSession,
     source: BoardSource,
     items: Sequence[BenchmarkLeaderboardRow],
-    incomplete: Sequence[BenchmarkLeaderboardRow],
     group: dict[str, Any],
     windows: Mapping[UUID, tuple[int, int]] | None = None,
     board: UUID | None = None,
@@ -710,7 +794,7 @@ async def _document(
     """One board's counted trials and runs, its document and the stored inputs that
     choice makes; no document for a built *board* held for a run still going."""
     with pass_lap("selection"):
-        chosen = _selection(items, incomplete, windows)
+        chosen = _selection(items, windows)
     samples = len(chosen["trials"])
     # The leaderboard samples only graded attempts; the outcome tables count failures.
     with pass_lap("selection"):
@@ -737,6 +821,7 @@ async def _document(
         "group": group,
         "configurations": chosen["meta"],
         "metrics": [_described(m) for m in STORED_METRICS],
+        "full_rounds": True,
     }
     runs = chosen["runs"] if source.runs else []
     changes = (SCORED.get() or {}).get(board) if board is not None else None
@@ -847,7 +932,7 @@ async def public_sectors(
     items: Sequence[BenchmarkLeaderboardRow],
     labels: Sequence[Any],
     chosen: Mapping[str, Any] | None = None,
-) -> tuple[dict[str, Any], list[str]]:
+) -> tuple[dict[str, Any], list[str | None]]:
     """`_document`'s sector section over *viewer*'s page *items* and *labels* rows,
     reward cells only, with each item's config key; *chosen*, their `page_selection`."""
     if chosen is None:
@@ -889,11 +974,7 @@ async def page_selection(
         runs=True,
         counted=counted_trials(viewer),
     )
-    chosen = _selection(
-        [row for row in items if row.completed_rounds],
-        [row for row in items if not row.completed_rounds],
-        await _group_windows(session, settings_id),
-    )
+    chosen = _selection(items, await _group_windows(session, settings_id))
     for key, trial, _ in await _failed_attempts(session, source, chosen):
         chosen["configs"].append(key)
         chosen["trials"].append(trial)
@@ -902,10 +983,10 @@ async def page_selection(
 
 def _item_keys(
     chosen: Mapping[str, Any], items: Sequence[BenchmarkLeaderboardRow]
-) -> list[str]:
-    """The config key of each of *items*, in order, under the selection *chosen*."""
+) -> list[str | None]:
+    """Config key of each row in *items*, in order, or None for omitted incomplete."""
     keys = {row_id: key for key, row_id in chosen["row_ids"].items()}
-    return [keys[_row_id(row)] for row in items]
+    return [keys.get(_row_id(row)) for row in items]
 
 
 def _board_row_id(meta: Mapping[str, Any]) -> str:
@@ -976,7 +1057,7 @@ async def public_measures(
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
-    list[str],
+    list[str | None],
     list[str],
     list[dict[str, Any]],
 ]:
@@ -1307,7 +1388,6 @@ async def _refresh_group(
             session,
             source,
             current.items,
-            current.incomplete,
             {
                 "id": str(group.group_id),
                 "name": group.name,
@@ -1779,7 +1859,6 @@ async def _refresh_dataset_group(
         session,
         BoardSource(scope, runs=False, counted=counted_trials(viewer)),
         page.items,
-        page.incomplete,
         {
             "id": str(group.group_id),
             "name": group.definition["name"],
@@ -1858,13 +1937,11 @@ async def build_model_setup(
                 else creator_scope(owner_id, viewer.user_id)
             )
             source = BoardSource(scope, runs=False, counted=counted_trials(viewer))
-        # Model groups lists an unranked group among its items too: it counts once.
-        ranked = [row for row in page.items if row.completed_rounds]
+        # Model groups lists unranked rows too; `_selection` keeps complete ones only.
         trials, runs, document, inputs = await _document(
             session,
             source,
-            ranked,
-            [row for row in page.items if not row.completed_rounds],
+            page.items,
             {
                 "id": str(settings.id),
                 "name": "Model groups",
@@ -2285,7 +2362,7 @@ async def mark_default_effort_pages(sessions: async_sessionmaker[AsyncSession]) 
 
 #: The sections the current build writes into every board document; a built board stored
 #: without one predates it, and `backfill_board_sections` has it rebuilt once.
-BOARD_SECTIONS = ("usage", "compared", "tool_names")
+BOARD_SECTIONS = ("usage", "compared", "tool_names", "full_rounds")
 #: The fields the current build writes into every usage round, held to the same rule: a
 #: round without `retried` summed its retried attempts into its total.
 USAGE_ROUND_FIELDS = ("retried", "retried_tasks")

@@ -48,7 +48,11 @@ from ge_api.services.dataset_leaderboard import (
     RoundScope,
     eligible_round_trials,
 )
-from ge_api.services.effective_effort import logged_levels, mixed_label
+from ge_api.services.effective_effort import (
+    effective_effort,
+    logged_levels,
+    mixed_label,
+)
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_scoring import (
@@ -1046,6 +1050,17 @@ def projected_configuration_id(config_key: str) -> str:
     )
 
 
+def merged_field_label(
+    documents: Sequence[Mapping[str, Any]], field: str
+) -> str | None:
+    """Single value when every document agrees on *field*, else `Mixed (...)`."""
+    values = {document.get(field) for document in documents}
+    if len(values) == 1:
+        value = next(iter(values))
+        return None if value is None else str(value)
+    return mixed_label(str(value or "Unspecified") for value in values)
+
+
 def merge_original_configurations(
     row: BenchmarkLeaderboardRow,
     configs: list[Any],
@@ -1070,13 +1085,25 @@ def merge_original_configurations(
     ]
     documents = list(originals.values())
     for field in ("harness", "harness_version", "model_quantization"):
-        values = {document.get(field) for document in documents}
-        if len(values) > 1:
-            setattr(
-                row.configuration,
-                field,
-                mixed_label(value or "Unspecified" for value in values),
+        if len({document.get(field) for document in documents}) > 1:
+            setattr(row.configuration, field, merged_field_label(documents, field))
+    included_digests = {
+        e.configuration_id or row.configuration_id for e in row.evidence if e.included
+    }
+    included_docs = {
+        digest: doc for digest, doc in originals.items() if digest in included_digests
+    }
+    if included_docs:
+        included_levels = {
+            level
+            for digest, doc in included_docs.items()
+            for level in logged_levels(
+                doc.get("harness"), doc.get("model_name"), observed.get(digest, ())
             )
+        }
+        row.with_included_effort(
+            effective_effort(row.configuration.reasoning_effort, included_levels)
+        )
     for field in ("model_parameters", "model_load_settings"):
         variants = [document.get(field) for document in documents]
         if any(value != variants[0] for value in variants[1:]):
