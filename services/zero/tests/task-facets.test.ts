@@ -159,7 +159,7 @@ test('canonical member search matches the pinned lowercase literally, and the co
     ['bom', '﻿dog', 'bom ﻿dog'],
     ['dog', 'Dog', 'dog dog'],
   ];
-  stored.forEach(([name, title, searchText], index) => {
+  stored.forEach(/** Store one member, open to every signed-in account. */ ([name, title, searchText], index) => {
     const taskId = `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`;
     insertMember.run(DATASET, index + 1, taskId, name, title, searchText);
     db.prepare('INSERT INTO "taskKeys" VALUES (?, ?)').run(taskId, 'audience:signed_in');
@@ -171,12 +171,12 @@ test('canonical member search matches the pinned lowercase literally, and the co
     const args = {datasetId: DATASET, limit: 50, q} as any;
     const rows = await delegate.run(mustGetQuery(queries, 'canonicalBenchmarks.tasks').fn({args, ctx}) as any) as any[];
     const count = await delegate.run(mustGetQuery(queries, 'canonicalBenchmarks.taskCount').fn({args, ctx}) as any);
-    return {names: rows.map(row => row.name), count};
+    return {names: rows.map(/** The member's name. */ row => row.name), count};
   };
   assert.deepEqual(await search('꟎'), {names: ['a7ce', 'sigma'], count: 2});
   assert.deepEqual(await search('X꟏'), {names: ['a7cf'], count: 1});
   assert.deepEqual(await search('ΑΣ꟎'), {names: ['sigma'], count: 1});
   assert.deepEqual(await search('﻿DOG'), {names: ['bom'], count: 1});
   assert.deepEqual(await search('dog'), {names: ['bom', 'dog'], count: 2});
-  assert.deepEqual(await search('\u0000\u0085\u001c'), {names: stored.map(([name]) => name), count: 5});
+  assert.deepEqual(await search('\u0000\u0085\u001c'), {names: stored.map(/** The stored member's name. */ ([name]) => name), count: 5});
 });
