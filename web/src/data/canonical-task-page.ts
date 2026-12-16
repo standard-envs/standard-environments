@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { isZeroRevoked, useZeroCanonicalMemberPage, type ZeroCanonicalMember, type ZeroCanonicalViewerCount } from "@/lib/zero-reads";
+import { trimSearchSeparators } from "../../../services/zero/src/search-words";
 
 import { corpusTasksKey, useCorpusTasks } from "./corpus-task-hooks";
 import { forkOriginFromWire, forkOriginWireSchema } from "./client";
@@ -91,7 +92,7 @@ export function useCanonicalTaskPage(
   live = false,
 ) {
   const hasCursor = query.offset === undefined || query.offset === 0 || query.after !== undefined;
-  const search = query.q?.trim();
+  const search = trimSearchSeparators(query.q ?? "");
   const zeroQuery = query.datasetId === undefined || !hasCursor ? undefined : {
     datasetId: query.datasetId, after: query.after, limit: query.limit ?? 50,
     ...(search ? { q: search } : {}), ...(query.domain ? { domain: query.domain } : {}),

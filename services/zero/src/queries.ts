@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {isAdminRole, MEMBER_KEY} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
 import {zql, type Schema, type SyncContext} from './schema.ts';
-import {isSearchWord, pinnedLower} from './search-words.ts';
+import {isSearchWord, pinnedLower, splitSearchWords} from './search-words.ts';
 
 const taskId = z.object({taskId: z.uuid()});
 /** One artifact of a trial, the agent's trajectory unless another path is named. */
@@ -198,7 +198,8 @@ const canonicalTaskArgs = z.object({
   // and REST clamps. Zero does not load ApiSettings, so a GE_API_* override
   // stays on the API process and the literal stays here.
   limit: z.number().int().min(1).max(MAX_MEMBER_PAGE_SIZE).default(50),
-  q: z.string().trim().min(1).optional(),
+  // The words decide the filter: `split_words` adds none for a q of separators alone.
+  q: z.string().optional(),
   domain: z.string().trim().min(1).optional(),
   category: z.string().trim().min(1).optional(),
 }).strict();
@@ -216,9 +217,10 @@ type CanonicalTaskFilter = Partial<z.output<typeof canonicalTaskArgs>> & {datase
 const canonicalTaskRows = (args: CanonicalTaskFilter, keys: string[] | undefined) => {
   let rows = zql.canonicalDatasetTaskMembers.where('datasetId', args.datasetId);
   if (args.after !== undefined) rows = rows.where('ordinal', '>', args.after);
-  if (args.q) for (const word of new Set(args.q.split(/\s+/).filter((word) => word.length > 0))) {
-    rows = rows.where('searchText', 'ILIKE', containing(word));
-  }
+  // Review note, shown invalid: each 100-code-point piece matches alone, as in REST's
+  // `GET /tasks` fallback (`split_words`, routers/tasks.py), so a long word may add rows and
+  // never drops one; matching it whole would make Zero and that fallback disagree.
+  for (const word of splitSearchWords(args.q ?? '')) rows = rows.where('searchText', 'LIKE', containing(word));
   if (args.domain) rows = rows.where('domain', args.domain);
   if (args.category) rows = rows.where('category', args.category);
   return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
@@ -778,7 +780,7 @@ export const queries = defineQueries({
     }),
     // Review finding (rate-limit batched searchWord scans) does not hold: a per-account work limit is a cap and a new refusal,
     // which Code rules 12 and 14 admit only with a dated incident or the principal's ask, and none exists; one transform batches
-    // every existing Zero query the same way, canonicalTaskRows' ILIKE included, so this query adds no new exposure.
+    // every existing Zero query the same way, canonicalTaskRows' LIKE included, so this query adds no new exposure.
     // One search word: each current publication drives one indexed chunk read (`flip: false`), so a match syncs at most 3 chunks.
     searchWord: defineQuery(searchWordArgs, /** Current publications whose stored word set holds *word* inside one of its tokens. */ ({args}) =>
       zql.canonicalDatasetPublications.where('isCurrent', true)
