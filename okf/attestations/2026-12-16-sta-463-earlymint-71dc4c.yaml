@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Named because zero-display-sync.md changed. Searched both notes for sync/token, mint, ZeroReadProvider, zero-reads and zero-display-sync: campaigns.md links that note for triggers and audience checks (lines 156, 239), the research note only lists it; neither was read in full."
   details: "zero-display-sync.md adds two paragraphs on the document-start token mint (ADR-0057); nothing these notes cite from it changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-463-earlymint"
+  at: "2026-12-16T14:17:20.160308Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs-rendering.md changed. Searched for account, identity, cross-tab and docs-rendering and read lines 34-40 and 295-299 (editor recovery and server list on an identity change); the rest was not read."
+  details: "docs-rendering.md adds one sentence: an account change another tab announces before the shell mounts now blocks the shell too (ADR-0057); the passages read here are unchanged by it."
