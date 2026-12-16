@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0053: Withdraw stored dataset rounds in the write transaction and fence concurrent rebuilds"
-description: "Stored dataset rounds carry a commit-maintained publication gate (`published`, `withdrawal_seq`, `gap_task_ids`, `complete_round_count`, `scores_updating`, `scores_stale`) settled once per transaction by deferred SQL triggers so revoked evidence or hidden gap tasks withdraw in the writer's own commit, wake settled REST tabs via `pg_notify`, and fence any in-flight rebuild without timers, polling, caps, or in-memory state; part B publishes each row's REST-serialized `public_row` over signed-in Zero by a random `row_id`, never its payload or digest."
+description: "Stored dataset rounds carry a commit-maintained publication gate (`published`, `withdrawal_seq`, `gap_task_ids`, `complete_round_count`, `scores_updating`, `scores_stale`) settled once per transaction by deferred SQL triggers so revoked evidence or hidden gap tasks withdraw in the writer's own commit, wake settled REST tabs via `pg_notify`, and fence any in-flight rebuild without timers, polling, caps, or in-memory state; part B publishes each row's REST-serialized `public_row` over signed-in Zero by a random `row_id`, never its `payload` or `config_digest` column."
 resource: "services/api/src/ge_api/services/stored_dataset_round_withdrawal.py"
 tags: [adr, datasets, leaderboard, postgres, triggers, zero]
 status: stable
@@ -119,9 +119,9 @@ revocation—including a trial's first inclusion.
    `complete_round_count`, `scores_updating` and `scores_stale`; each row's `row_id`, `dataset_id`,
    `complete`, `score`, `completed_at`, `covered_tasks`, `round_number`, `tie_rank`, `round_id`,
    `has_public_gap`, `missing_ordinals` and `public_row`; and `completed_rounds.round_id` and
-   `latest_analysis_id`. It never publishes a row's `payload` (the raw evaluation config, judges
-   with their routes, credential sources and contributor user ids), its `config_digest` (taken over
-   argument text a guessed list could be checked against) or `round_pool`.
+   `latest_analysis_id`. It never publishes a row's `payload` column (the raw evaluation config,
+   judges with their routes, credential sources and contributor user ids), nor its `config_digest`
+   (taken over argument text a guessed list could be checked against) and `round_pool` columns.
    - `public_row` is REST's own row (`round_row` or `progress_read`, through `public_round`) less
      what REST fills in when read: `contributors`, `round_id`, `latest_analysis_id`,
      `missing_tasks`, `missing_task_total`, `missing_task_limit` and `missing_task_offset`. It adds
