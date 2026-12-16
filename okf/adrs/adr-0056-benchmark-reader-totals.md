@@ -194,7 +194,8 @@ record holds the parts later PRs build on.
   (10.3 %) to the drain's one-family totals lap (median 720.1 against 652.9 ms).
 - STA-878c's migration (`0f5f56b23476`) creates 67 capture triggers on 19 tables, holding a SHARE
   ROW EXCLUSIVE lock on each until it commits, so it ships in a release of its own, after the
-  releases of 878b's `2af575335cb5` and STA-1024-A's `1024a7c3e9b1`, the revision it follows.
+  releases of 878b's `2af575335cb5`, STA-1024-A's `1024a7c3e9b1` and STA-983's `c4e8a91b2d70`,
+  the revision it follows.
   On scratch PostgreSQL 18 (2026-12-16, 172 trials over four benchmarks), creating one table's
   triggers took 0.6 to 1.8 ms and the whole upgrade 2.19 s, alembic start-up included.
 - The start pass rewrites every 878b manifest once. On that scratch database it stored all four
@@ -207,6 +208,25 @@ record holds the parts later PRs build on.
 - On the same database, a routing pass over one family ask took a median of 6.2 ms, and the
   reader step on a 20-task, four-configuration benchmark took 42.2 ms narrowed to one family and
   57.2 ms whole (10 warm runs each).
+- Write cost on that scratch database (2026-12-16): 31 timed pairs per case after 5 warm, each
+  pair run with the capture triggers on and off back to back in a shuffled order. Loads are
+  `/proc/loadavg`'s 1-minute figure, which refreshes every 5 s, so one short run reads one value.
+  A statement that changes nothing asks nothing. Before the last two trigger changes (load 2.23
+  to 2.33): `trial_outcomes` every row, projected_at only, +1.5 %; `job_outcomes` every row
+  +8.6 %, one row +8.9 %; `run_group_jobs` on-conflict re-insert +2.7 %, every row +1.4 %, one
+  row +1.8 %. On this shape (load 3.43): `trial_outcomes` one row, projected_at only, +1.0 %;
+  `score_refresh_queue` one row +2.4 %, every row (40 rows) +20.0 % (0.140 against 0.117 ms).
+  That last case sits at the floor of any row trigger: on the same statement a `WHEN (false)`
+  trigger read +12.5 % (load 2.15) and −4.3 % (load 1.72), and this whole-row WHEN +8.1 % (load
+  1.72) and +20.0 % (load 3.43). The app's own no-op queue update, the private-family bridge's
+  `xact_id` bump, touches one row per family per statement, the one-row case.
+- A real change asks once per changed row on an update and once per statement on an insert or a
+  delete, and pays for its ask (load 2.23 to 2.33, before the last two trigger changes). Every
+  row of `trial_outcomes` (172) took 7.383 against 3.505 ms (+110.6 %, 172 asks) and every row
+  of `job_outcomes` (172) 4.083 against 0.623 ms (+555.0 %, 172 asks); one row of each +49.5 %
+  and +47.4 %. `score_refresh_queue` every row (40) +2.3 %, one row +9.3 %. Deleting and
+  re-inserting `run_group_jobs` rows in one transaction +1.4 % (every row) and +11.1 % (one row),
+  two asks each.
 - A reader whose access differs from the ordinary class, such as an organization member, an
   operator or the submitter of owner-only runs, is not covered by the shared answer. They keep
   today's live read until personal answers exist (STA-882).
