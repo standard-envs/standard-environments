@@ -1733,7 +1733,9 @@ change an agent outcome or a frozen round.
 
 In `human review shadow`, `backlog=True` means raw work or an unfinished seed.
 During that pass the first statement defers claims, so `picked=0` can precede
-a nonempty batch after transfer. Check for `review request` deferrals and
+a nonempty batch after transfer. The worker tries successive pages through the
+initial maximum request ID. Each page commits separately. A second shadow line
+can show the combined pick after that pass. Check for `review request` deferrals and
 `human review shadow expansion failed` if a backlog persists. A
 `human review mark deferred` warning means the mark rolled back. The next finish
 or reconcile can try again. Pending file retries remain until the round clears,

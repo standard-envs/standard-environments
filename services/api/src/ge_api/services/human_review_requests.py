@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from collections.abc import AsyncIterator, Sequence
+from contextlib import AsyncExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from types import SimpleNamespace
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncResult, AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from ge_api.db.tables import (
@@ -70,7 +73,11 @@ class Route:
 
 
 def resolve(
-    request: Request, routes: list[Route], *, mismatch: bool = False
+    request: Request,
+    routes: list[Route],
+    *,
+    mismatch: bool = False,
+    pin_peer: bool = False,
 ) -> list[Recipient]:
     """Resolve one source event against committed routes, keeping jobs independent."""
     reason = "seed_mismatch" if mismatch else request.reason
@@ -148,7 +155,7 @@ def resolve(
         owner = (route.group_id, route.task_id) == (request.group_id, request.task_id)
         source = route.job_id == request.job_id
         if reason in {"pin_added", "pin_removed", "pin_changed"}:
-            if route.comparison in comparisons:
+            if pin_peer or route.comparison in comparisons:
                 add(route, reason)
             elif reason != "pin_added" or route.group_id != request.group_id:
                 continue
@@ -320,14 +327,38 @@ def _affected(key: str) -> sa.ColumnElement[bool]:
     return current
 
 
-async def _route_batch(
-    session: AsyncSession, route_key: str, ids: list[int]
-) -> dict[int, list[Route]]:
-    """Read all matching jobs and rounds once for requests sharing a join."""
+def _route_query(route_key: str, ids: list[int]) -> sa.Select[Any]:
+    """Keep each source and round contiguous even when a fetch splits them."""
     selected = Request.request_id == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
     jobs = sa.select(Request.job_id).where(selected) if route_key == "job" else None
     members = group_job_membership(job_ids=jobs)
     key = scope_key()
+    peer: sa.ColumnElement[bool] = sa.false()
+    if route_key == "benchmark":
+        # A pin may move a prepared group between scopes. Resolve both sides
+        # over the entire family before fetching any of its peers.
+        other = sa.case(
+            (Request.reason == "pin_removed", _side(True)), else_=_side(False)
+        )
+        moved = sa.and_(
+            RunGroup.group_id == Request.group_id,
+            ~RunGroup.owner_only,
+            key != other,
+            sa.or_(
+                Request.reason == "pin_removed",
+                sa.and_(
+                    Request.reason == "pin_added",
+                    RunGroupTask.review_prepared_at.is_not(None),
+                ),
+            ),
+        )
+        family = (Request.request_id, Task.org, Task.name)
+        peer = sa.or_(
+            *(
+                key == sa.func.max(side).filter(moved).over(partition_by=family)
+                for side in (key, other)
+            )
+        )
     query = (
         sa.select(
             Request.request_id,
@@ -347,6 +378,7 @@ async def _route_batch(
             Execution.automatic_retry_evaluated_at,
             Round.collection_id,
             Round.artifacts_pending,
+            peer,
         )
         .select_from(members)
         .join(
@@ -379,16 +411,36 @@ async def _route_batch(
             RunGroupTask.review_snapshot.is_not(None), selected, _affected(route_key)
         )
     )
-    routes: dict[int, list[Route]] = defaultdict(list)
-    for request_id, *row in await session.execute(query):
-        routes[request_id].append(Route(*row))
-    return routes
+    return query.order_by(
+        Request.request_id,
+        RunGroup.group_id,
+        RunGroupTask.task_id,
+        JobSubmission.job_id,
+        Round.collection_id,
+    )
 
 
-async def _routes(session: AsyncSession, request: Request) -> list[Route]:
-    """Transfer one locked request using the same joins as the backlog."""
-    routes = await _route_batch(session, _route_key(request), [request.request_id])
-    return routes.get(request.request_id, [])
+class _Routes:
+    """Merge the ordered request page with one server cursor per join key."""
+
+    def __init__(self, rows: AsyncResult[Any]):
+        """Hold at most one lookahead row beyond the current request."""
+        self.rows = rows.__aiter__()
+        self.row: Any = None
+        self.failed = False
+
+    async def for_request(self, request_id: int) -> AsyncIterator[tuple[Route, bool]]:
+        """Skip the rest of a failed ID and stop before the next ID."""
+        while True:
+            if self.row is None:
+                self.failed = True
+                self.row = await anext(self.rows, None)
+                self.failed = False
+            if self.row is None or self.row[0] > request_id:
+                return
+            row, self.row = self.row, None
+            if row[0] == request_id:
+                yield Route(*row[1:-1]), row[-1]
 
 
 async def _seed(session: AsyncSession, limit: int) -> None:
@@ -426,36 +478,51 @@ async def _seed(session: AsyncSession, limit: int) -> None:
     await session.flush()
 
 
-async def _resolve_request(
-    session: AsyncSession, request: Request, routes: list[Route]
-) -> list[Recipient]:
-    """Use the same committed inputs for both transfer and virtual selection."""
-    mismatch = False
-    if request.reason == "seed_owner" and routes:
-        route = routes[0]
-        group = await session.get(RunGroup, route.group_id, populate_existing=True)
-        if group is not None:
-            scope, _, rows, digest = await _inventory(session, group, route.task_id)
-            latest = await _collection(
-                session, scope, (route.task_org, route.task_name)
-            )
-            if rows and (
-                latest.inventory_digest != digest
-                if latest
-                else route.prepared_at is not None
-            ):
-                mismatch = True
-    return resolve(request, routes, mismatch=mismatch)
+async def _seed_mismatch(session: AsyncSession, route: Route) -> bool:
+    """Check the inventory once per seed owner, even across many rounds."""
+    group = await session.get(RunGroup, route.group_id, populate_existing=True)
+    if group is None:
+        return False
+    scope, _, rows, digest = await _inventory(session, group, route.task_id)
+    latest = await _collection(session, scope, (route.task_org, route.task_name))
+    return bool(rows) and (
+        latest.inventory_digest != digest if latest else route.prepared_at is not None
+    )
+
+
+async def _work(
+    session: AsyncSession, request: Request, routes: _Routes
+) -> AsyncIterator[Recipient]:
+    """Collapse repeated join paths within a source without retaining its rounds."""
+    resolve(request, [])
+    mismatch = None
+    previous = None
+    standing: set[str] = set()
+    last_pending = None
+    async for route, peer in routes.for_request(request.request_id):
+        if request.reason == "seed_owner" and mismatch is None:
+            mismatch = await _seed_mismatch(session, route)
+        source = route.group_id, route.task_id, route.job_id
+        if source != previous:
+            previous = source
+            standing.clear()
+            last_pending = None
+        for item in resolve(request, [route], mismatch=bool(mismatch), pin_peer=peer):
+            if item.reason == "artifacts_pending":
+                if last_pending == item.source_collection_id:
+                    continue
+                last_pending = item.source_collection_id
+            elif item.reason in standing:
+                continue
+            else:
+                standing.add(item.reason)
+            yield item
 
 
 async def unresolved_owners(
-    session: AsyncSession, deployment: str
-) -> set[tuple[UUID, UUID]]:
-    """Include the whole raw tail, even a locked request or late lower ID."""
-    owners: set[tuple[UUID, UUID]] = set()
-    batches: dict[str, list[Request]] = defaultdict(list)
-    # Only virtual selection can collapse equivalent effects. Transfer still
-    # consumes each raw ID independently, including late lower IDs.
+    session: AsyncSession, deployment: str, limit: int
+) -> AsyncIterator[set[tuple[UUID, UUID]]]:
+    """Stream all virtual effects, including locked requests and late lower IDs."""
     effects = sa.select(Request).distinct(
         Request.source_table,
         Request.reason,
@@ -473,34 +540,15 @@ async def unresolved_owners(
         Request.owner_only,
         Request.payload,
     )
-    for request in await session.scalars(effects):
-        batches[_route_key(request)].append(request)
-    for key, batch in batches.items():
-        try:
-            async with session.begin_nested():
-                routes = await _route_batch(session, key, [r.request_id for r in batch])
-        except sa.exc.SQLAlchemyError as exc:
-            logger.warning("review %s routes unresolved (%s)", key, type(exc).__name__)
-            continue
-        for request in batch:
-            matched = routes.get(request.request_id, [])
-            try:
-                if request.reason == "seed_owner" and matched:
-                    async with session.begin_nested():
-                        work = await _resolve_request(session, request, matched)
-                else:
-                    work = resolve(request, matched)
-            except Exception as exc:  # noqa: BLE001 -- leave this ID for the next event
-                logger.warning(
-                    "review request %s unresolved (%s)",
-                    request.request_id,
-                    type(exc).__name__,
-                )
-                continue
-            owners.update(
-                (r.group_id, r.task_id) for r in work if r.deployment == deployment
-            )
-    return owners
+    stream = await session.stream_scalars(effects.execution_options(yield_per=limit))
+    try:
+        async for page in stream.partitions(limit):
+            async for owners in _page(
+                session, sorted(page, key=lambda r: r.request_id), limit, deployment
+            ):
+                yield owners
+    finally:
+        await stream.close()
 
 
 async def _repair_destinations(session: AsyncSession, request: Request) -> None:
@@ -553,9 +601,8 @@ async def _repair_destinations(session: AsyncSession, request: Request) -> None:
     )
 
 
-async def _transfer(session: AsyncSession, request: Request) -> None:
-    """Replace this exact raw ID with recipients, preserving independent older work."""
-    work = await _resolve_request(session, request, await _routes(session, request))
+async def _repair(session: AsyncSession, request: Request) -> None:
+    """Repair prior destinations before delivering this event."""
     if request.reason in {
         "job_removed",
         "group_removed",
@@ -597,39 +644,109 @@ async def _transfer(session: AsyncSession, request: Request) -> None:
                 ),
             )
         )
-    session.add_all(work)
-    await session.delete(request)
 
 
-async def expand_requests(session: AsyncSession, limit: int) -> None:
-    """Serialize private transfers and move failures behind untouched work."""
-    if not await session.scalar(
+async def _page(
+    session: AsyncSession,
+    requests: Sequence[Request],
+    limit: int,
+    deployment: str | None = None,
+) -> AsyncIterator[set[tuple[UUID, UUID]]]:
+    """Transfer exact IDs or report virtual owners from the same ordered streams."""
+    batches: dict[str, list[int]] = defaultdict(list)
+    for request in requests:
+        batches[_route_key(request)].append(request.request_id)
+    cursors: dict[str, _Routes] = {}
+    owners: set[tuple[UUID, UUID]] = set()
+    async with AsyncExitStack() as stack:
+        for key, ids in batches.items():
+            try:
+                async with session.begin_nested():
+                    result = await session.stream(
+                        _route_query(key, ids).execution_options(yield_per=limit)
+                    )
+                    stack.push_async_callback(result.close)
+                    cursors[key] = _Routes(result)
+            except sa.exc.SQLAlchemyError as exc:
+                logger.warning(
+                    "review %s routes unresolved (%s)", key, type(exc).__name__
+                )
+        for request in requests:
+            request_id = request.request_id
+            routes = cursors.get(_route_key(request))
+            try:
+                if routes is None or routes.failed:
+                    raise ValueError("unavailable review routes")
+                async with (
+                    session.begin_nested()
+                    if deployment is None or request.reason == "seed_owner"
+                    else nullcontext()
+                ):
+                    work = []
+                    if deployment is None:
+                        await _repair(session, request)
+                    async for item in _work(session, request, routes):
+                        if deployment is None:
+                            work.append(item)
+                            if len(work) >= limit:
+                                session.add_all(work)
+                                await session.flush()
+                                work = []
+                        elif item.deployment == deployment:
+                            owners.add((item.group_id, item.task_id))
+                            if len(owners) >= limit:
+                                yield owners
+                                owners = set()
+                    if deployment is None:
+                        if work:
+                            session.add_all(work)
+                        await session.delete(request)
+            except Exception as exc:  # noqa: BLE001 -- isolate a failed event
+                logger.warning(
+                    "review request %s deferred (%s)", request_id, type(exc).__name__
+                )
+                if deployment is None:
+                    await session.execute(
+                        sa.update(Request)
+                        .where(Request.request_id == request_id)
+                        .values(last_attempted_at=sa.func.clock_timestamp())
+                    )
+    if owners:
+        yield owners
+
+
+async def expand_requests(session: AsyncSession, limit: int) -> bool:
+    """Return whether the pass reached its end without losing the transfer lock."""
+    high = last = None
+    while await session.scalar(
         sa.select(
             sa.func.pg_try_advisory_xact_lock(
                 sa.func.hashtext("human_review_requests"), 0
             )
         )
     ):
-        return
-    await _seed(session, limit)
-    requests = await session.scalars(
-        sa.select(Request)
-        .order_by(Request.last_attempted_at.nulls_first(), Request.request_id)
-        .limit(limit)
-        .with_for_update(skip_locked=True)
-    )
-    for request in requests:
-        request_id = request.request_id
-        try:
-            async with session.begin_nested():
-                await _transfer(session, request)
-        except Exception as exc:  # noqa: BLE001 -- one failure cannot strand other work
-            logger.warning(
-                "review request %s deferred (%s)", request_id, type(exc).__name__
+        if high is None:
+            await _seed(session, limit)
+            high = await session.scalar(sa.select(sa.func.max(Request.request_id)))
+            if high is None:
+                await session.commit()
+                return True
+        query = sa.select(Request).where(Request.request_id <= high)
+        if last is not None:
+            query = query.where(Request.request_id > last)
+        page = list(
+            await session.scalars(
+                query.order_by(Request.request_id)
+                .limit(limit)
+                .with_for_update(skip_locked=True)
             )
-            await session.execute(
-                sa.update(Request)
-                .where(Request.request_id == request_id)
-                .values(last_attempted_at=sa.func.clock_timestamp())
-            )
-    await session.commit()
+        )
+        if not page:
+            if last is None:
+                await session.commit()
+            return True
+        last = page[-1].request_id
+        async for _ in _page(session, page, limit):
+            pass
+        await session.commit()
+    return False

@@ -234,15 +234,32 @@ the full selector **or** carrying a recipient whose source job runs on this depl
 The ordered shadow still counts delivered owners separately. If the comparison query
 fails, the worker rolls back and uses the full selector alone.
 
-A backlog signal suppresses the initial claim. After one transfer batch or a failed
-try-lock, a read-only `REPEATABLE READ` transaction combines the full selection,
-delivered work and every remaining request's effects. Virtual selection groups
-equivalent events and reads routes once per join key in separate savepoints.
-A failed query leaves that group pending. Seed inventory checks still have individual
-savepoints. The transfer resolver evaluates the results without consuming any raw ID.
-Only transfer acknowledges individual requests. Paired UUID arrays carry candidates
-through the snapshot and claim without one bind per ID. The snapshot ends before
-claiming or rendering. The worker locks distinct candidate owners under
+A backlog signal defers the claim. Slice D replaces C's single transfer batch.
+After seeding one page, take the greatest visible request ID once. Work forward by ID
+through that value with the existing batch size and `FOR UPDATE SKIP LOCKED`.
+Each page takes the transaction advisory try-lock and commits separately. Stop on
+contention or an empty page. Each ID has its own savepoint. A failed ID keeps its
+attempt time and waits for the next pass. Only successful transfers remove exact IDs.
+The upper bound expires with the pass. A skipped or late lower ID remains eligible.
+
+Both transfer and virtual selection stream routes in request, owner, job and round
+order. Each page opens one cursor per join key. A window over the whole request
+and task family finds both sides of a pin move before the first fetch. The worker
+keeps the standing reasons for the current source and the last pending round.
+Virtual selection alone can collapse equivalent events. A failed route query leaves
+those requests pending.
+
+After reaching the end, run the combined pick again. If raw or seed work remains,
+or transfer failed, one pooled connection creates temporary tables before starting
+a read-only `REPEATABLE READ` snapshot. In that snapshot the worker stages raw
+owners, combines them with the full selector and delivered work, and records
+eligible identities and route evidence. Only the temporary tables receive writes.
+PostgreSQL holds the full candidate set. The worker ends the snapshot before
+locking and checks both directions of the route difference for locked owners.
+It drops the tables before pool return and invalidates the connection on cleanup
+failure. This requires the worker's direct connection to PostgreSQL across commits.
+
+The worker locks distinct candidate owners under
 `READ COMMITTED`, ordered by last attempt or group creation, group ID and ordinal,
 using the existing `LIMIT 25 FOR UPDATE OF run_group_tasks SKIP LOCKED`. It rechecks
 identity, deployment and the snapshot's route evidence. Changed or locked owners
@@ -437,12 +454,16 @@ and 3.16 for the one-, five- and fifteen-minute loads on the shared host.
 | D | 30.9025 | 28.119–41.247 |
 | Read-only backlog snapshot within D | 13.096 | 12.088–15.763 |
 
-The extra work includes resolving the raw tail and reading routes. Cost increases
-with distinct unresolved effects. This fixture measures one raw request before
-route batching. A separate fixture with 12 owners and 60 raw launch and finish
-events returned the same 11 local owners with 4 SELECTs and 3 savepoint pairs
-after batching, down from 61 SELECTs and 60 savepoint pairs. Memory still grows
-with the distinct requests, matching routes and eligible owners.
+These measurements predate the change to transfer multiple pages. On an isolated
+PostgreSQL 18.7 database with 235 finishes and 940 launch requests on 2026-12-16,
+`8f47bf4f7` left 1,150 raw requests per pass. The draft redesign drained all
+1,175 in 47 transactions with 123 route queries, taking 2.51, 1.66 and 1.68 s.
+With transfer blocked, increasing distinct requests from 1,175 to 4,700 raised
+peak traced Python allocations from 4.05 to 10.92 MB before the change and from
+2.11 to 2.76 MB in the draft. Resolving that tail still costs database work per
+page. At 4,700 requests the untraced draft pass took 1.12 s versus 0.17 s before.
+The shared host's one-minute load was 1.83–2.01 before and 4.58–4.65 in the draft.
+These are scratch measurements. Production throughput is unknown.
 
 ## Consequences
 

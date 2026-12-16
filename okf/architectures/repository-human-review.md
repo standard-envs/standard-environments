@@ -607,9 +607,11 @@ while its claim still matches. Failures never change a run's outcome.
 
 The reconcile includes delivered work and unresolved changes alongside the full
 selector. A finish that commits late still counts even if its timestamp precedes
-the stamp. When the seed or raw queue needs work, the worker tries one transfer
-batch, then resolves the remaining requests in a read-only snapshot before ranking
-owners. Direct job events still select by job.
+the stamp. The worker transfers requests in short transactions through the highest
+ID visible at the start of the pass. Each pass starts over, so a lower ID that
+commits late still counts. For outstanding work, the worker streams requests and
+routes and stages eligible owners in temporary tables before locking the oldest
+available owners. Direct job events still select by job.
 
 Before inventory, the worker records exact recipient IDs, owner state and job
 routes. Preparation verifies the current slots and retained predecessors, even

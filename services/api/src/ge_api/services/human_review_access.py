@@ -668,6 +668,16 @@ async def review_routes(
     """Read both membership arms and current pointers from a single snapshot."""
     if not owners:
         return frozenset()
+    rows = await session.execute(review_route_query(owners))
+    return frozenset(
+        ReviewRoute((group, task), *values) for group, task, *values in rows
+    )
+
+
+def review_route_query(
+    owners: Collection[ReviewOwner] | sa.Select[Any],
+) -> sa.CompoundSelect[Any]:
+    """Use the same membership evidence for individual owners and staged candidates."""
     current = RunGroupAttemptCurrentExecution
     arms = []
     for link in MEMBERSHIP_TABLES:
@@ -683,7 +693,11 @@ async def review_routes(
                 ),
             )
             if link is RunGroupAttemptExecution
-            else (sa.null(), sa.null(), sa.false())
+            else (
+                sa.null().label("slot_id"),
+                sa.null().label("attempt_number"),
+                sa.false(),
+            )
         )
         arms.append(
             sa.select(
@@ -695,12 +709,13 @@ async def review_routes(
                 *columns,
             )
             .join(JobSubmission, JobSubmission.job_id == link.job_id)
-            .where(review_owner_filter(link, owners))
+            .where(
+                sa.tuple_(link.group_id, link.task_id).in_(owners)
+                if isinstance(owners, sa.Select)
+                else review_owner_filter(link, owners)
+            )
         )
-    rows = await session.execute(sa.union_all(*arms))
-    return frozenset(
-        ReviewRoute((group, task), *values) for group, task, *values in rows
-    )
+    return sa.union_all(*arms)
 
 
 async def lock_review_routes(

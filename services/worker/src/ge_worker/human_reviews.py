@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+import sys
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
@@ -30,7 +33,7 @@ from ge_api.services.human_review_access import (
     ReviewRoute,
     TaskFamily,
     lock_review_routes,
-    review_owner_filter,
+    review_route_query,
     review_routes,
     scope_key,
     task_versions,
@@ -82,33 +85,106 @@ def _delivered(deployed: sa.Exists) -> sa.Exists:
     )
 
 
-async def _backlog(
+def _temporary(name: str, *columns: sa.Column[Any], unique: bool = True) -> sa.Table:
+    """Keep temporary table definitions local to this worker, outside Alembic."""
+    return sa.Table(
+        name,
+        sa.MetaData(),
+        sa.Column("group_id", sa.Uuid, primary_key=unique),
+        sa.Column("task_id", sa.Uuid, primary_key=unique),
+        *columns,
+        schema="pg_temp",
+        prefixes=["TEMPORARY"],
+    )
+
+
+_RAW = _temporary("review_raw")
+_ELIGIBLE = _temporary(
+    "review_eligible",
+    *(sa.Column(name, sa.Text) for name in ("submitter", "scope", "org", "name")),
+)
+_EVIDENCE = _temporary(
+    "review_evidence",
+    sa.Column("job_id", sa.Uuid),
+    sa.Column("deployment", sa.Text),
+    sa.Column("token", sa.Uuid),
+    sa.Column("slot", sa.Uuid),
+    sa.Column("attempt", sa.Integer),
+    sa.Column("is_current", sa.Boolean),
+    unique=False,
+)
+_STAGING = (_RAW, _ELIGIBLE, _EVIDENCE)
+
+
+@asynccontextmanager
+async def _backlog_session(
     sessions: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[AsyncSession]:
+    """Keep the temporary relations on one backend across snapshot and claim."""
+    async with sessions.kw["bind"].connect() as conn:
+        try:
+            for table in _STAGING:
+                await conn.execute(sa.schema.CreateTable(table))
+            await conn.commit()
+            async with sessions(bind=conn) as session:
+                yield session
+        finally:
+            failed = sys.exception() is not None
+            try:
+                await conn.rollback()
+                for table in _STAGING:
+                    await conn.execute(sa.schema.DropTable(table, if_exists=True))
+                await conn.commit()
+            except BaseException:
+                await conn.invalidate()
+                if not failed:
+                    raise
+
+
+async def _backlog(
+    session: AsyncSession,
     deployment: str,
     base: sa.Select[Any],
     due: sa.ColumnElement[bool],
     deployed: sa.Exists,
-) -> tuple[set[tuple[Any, ...]], frozenset[ReviewRoute]]:
-    """Combine raw effects with delivered and full eligibility in one snapshot."""
-    async with sessions() as session:
+    limit: int,
+) -> None:
+    """Freeze all eligible identities and routes without holding owner locks."""
+    await session.execute(
+        sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+    )
+    async for owners in unresolved_owners(session, deployment, limit):
         await session.execute(
-            sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            insert(_RAW).values(list(owners)).on_conflict_do_nothing()
         )
-        raw = await unresolved_owners(session, deployment)
-        query = (
-            base.limit(None)
-            .order_by(None)
-            .where(
-                sa.or_(
-                    due,
-                    _delivered(deployed),
-                    sa.and_(deployed, review_owner_filter(RunGroupTask, raw)),
-                )
-            )
+    raw = sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(sa.select(_RAW))
+    eligible = (
+        base.limit(None)
+        .order_by(None)
+        .with_only_columns(*list(base.selected_columns)[:6])
+        .where(sa.or_(due, _delivered(deployed), sa.and_(deployed, raw)))
+    )
+    await session.execute(_ELIGIBLE.insert().from_select(_ELIGIBLE.c.keys(), eligible))
+    routes = review_route_query(sa.select(_ELIGIBLE.c.group_id, _ELIGIBLE.c.task_id))
+    await session.execute(_EVIDENCE.insert().from_select(_EVIDENCE.c.keys(), routes))
+    await session.commit()
+
+
+async def _changed_routes(
+    session: AsyncSession, owners: list[ReviewOwner]
+) -> set[ReviewOwner]:
+    """Compare both directions for only the locked owners, including nullable tokens."""
+    old = sa.select(_EVIDENCE).where(
+        sa.tuple_(_EVIDENCE.c.group_id, _EVIDENCE.c.task_id).in_(owners)
+    )
+    live = sa.select(review_route_query(owners).subquery())
+    changes = sa.union_all(old.except_(live), live.except_(old)).subquery()
+    return {
+        tuple(row)
+        for row in await session.execute(
+            sa.select(changes.c.group_id, changes.c.task_id).distinct()
         )
-        identities = {tuple(row[:6]) for row in await session.execute(query)}
-        routes = await review_routes(session, {(row[0], row[1]) for row in identities})
-        return identities, routes
+    }
 
 
 def _sweep(
@@ -216,14 +292,12 @@ async def _claim_reviews(
     pick = base.add_columns(sa.func.now().label("claimed_at")).with_for_update(
         of=RunGroupTask, skip_locked=True
     )
-    if backlog:
-        identities, routes = await _backlog(sessions, deployment, base, due, deployed)
-        if not identities:
-            return [], False
-        pick = pick.where(
-            review_owner_filter(RunGroupTask, [(row[0], row[1]) for row in identities])
-        )
-    async with sessions() as session:
+    async with _backlog_session(sessions) if backlog else sessions() as session:
+        if backlog:
+            await _backlog(session, deployment, base, due, deployed, limit)
+            pick = pick.where(
+                sa.tuple_(*list(base.selected_columns)[:6]).in_(sa.select(_ELIGIBLE))
+            )
         expand = False
         result = None
         if not backlog and job_id is None:
@@ -290,12 +364,9 @@ async def _claim_reviews(
             for row in rows
             if fresh_by_pair.get((row[0], row[1])) == (row[2], row[3], row[4], row[5])
         ]
-        if backlog:
-            current = await review_routes(session, [(r[0], r[1]) for r in kept])
-            changed = {r.owner for r in routes ^ current}
-            kept = [
-                row for row in kept if row[:6] in identities and row[:2] not in changed
-            ]
+        if backlog and kept:
+            changed = await _changed_routes(session, [(r[0], r[1]) for r in kept])
+            kept = [row for row in kept if row[:2] not in changed]
         if not kept:
             return [], expand
         await session.execute(
@@ -329,12 +400,17 @@ async def prepare_reviews(
     if expand:
         try:
             async with sessions() as session:
-                await expand_requests(session, limit)
+                finished_pass = await expand_requests(session, limit)
         except Exception as exc:  # noqa: BLE001 -- shadow work never suppresses preparation
             logger.warning(
                 "human review shadow expansion failed (%s)", type(exc).__name__
             )
-        if not kept:
+        else:
+            if finished_pass:
+                kept, expand = await _claim_reviews(
+                    sessions, deployment, None, limit, token
+                )
+        if expand and not kept:
             kept, _ = await _claim_reviews(
                 sessions, deployment, None, limit, token, backlog=True
             )

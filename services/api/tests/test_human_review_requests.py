@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import astuple, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -285,6 +285,31 @@ async def test_seed_page_resumes_with_distinct_tasks_of_the_same_group() -> None
     ] == [(G, first, "seed_owner"), (G, second, "seed_owner")]
 
 
+def _stream(rows: list[Any]) -> Any:
+    """Stream one cursor and refuse eager consumption."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    result = MagicMock()
+    result.__aiter__.return_value = rows
+    result.close = AsyncMock()
+    result.all.side_effect = AssertionError("eager route fetch")
+    return result
+
+
+def _effects(rows: list[HumanReviewRequest]) -> Any:
+    """Produce partitions at the size the worker requested."""
+    from collections.abc import AsyncIterator
+
+    async def partitions(size: int) -> AsyncIterator[list[HumanReviewRequest]]:
+        """A request can have destinations in multiple fetches."""
+        for i in range(0, len(rows), size):
+            yield rows[i : i + size]
+
+    result = _stream(rows)
+    result.partitions = partitions
+    return result
+
+
 async def test_one_failed_transfer_keeps_its_id_and_does_not_block_the_next(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -297,7 +322,7 @@ async def test_one_failed_transfer_keeps_its_id_and_does_not_block_the_next(
     from ge_api.services import human_review_requests as requests
 
     session = AsyncMock(spec=AsyncSession)
-    session.scalar.return_value = True
+    session.scalar.side_effect = [True, 6, True]
     session.get.return_value = HumanReviewCaptureState(id=True, seed_completed_at=STAMP)
     bad, good = [
         HumanReviewRequest(
@@ -310,11 +335,17 @@ async def test_one_failed_transfer_keeps_its_id_and_does_not_block_the_next(
         )
         for n in [4, 6]
     ]
-    session.scalars.return_value = [bad, good]
+    session.scalars.side_effect = [[bad, good], []]
+    session.stream.return_value = _stream(
+        [
+            (4, *astuple(_route(G, SHARED)), False),
+            (6, *astuple(_route(G, SHARED)), False),
+        ]
+    )
     monkeypatch.setattr(
         requests,
-        "_routes",
-        AsyncMock(side_effect=[RuntimeError(), [_route(G, SHARED)]]),
+        "_repair",
+        AsyncMock(side_effect=[RuntimeError(), None]),
     )
     await requests.expand_requests(session, 25)
     assert [call.args[0].request_id for call in session.delete.await_args_list] == [6]
@@ -384,7 +415,7 @@ def test_scope_change_between_round_keys_revisits_prepared_owners() -> None:
     assert {(r.group_id, r.scope_key) for r in rows} == {(G, SHARED), (H, PRIVATE)}
 
 
-async def test_unresolved_owners_reaches_past_failure_and_foreign_route(monkeypatch):
+async def test_unresolved_owners_reaches_past_failure_and_foreign_route() -> None:
     """An untransferred tail can supply the oldest local owner without consuming it."""
     from unittest.mock import AsyncMock
 
@@ -403,28 +434,37 @@ async def test_unresolved_owners_reaches_past_failure_and_foreign_route(monkeypa
             new_deployment="worker",
             created_at=STAMP,
         )
-        for n in [9, 6, 3]
+        for n in [3, 6, 9]
     ]
     batch[0].source_table = "run_group_tasks"
     batch[0].reason = "owner_created"
     batch[0].group_id, batch[0].task_id = H, TASK
     batch[0].job_id = batch[0].new_deployment = None
     batch[1].job_id = PEER_JOB
-    session.scalars.return_value = batch
+    session.stream_scalars.return_value = _effects(batch)
+    session.scalars.side_effect = AssertionError("eager requests")
     foreign = replace(_route(H, SHARED), deployment="elsewhere")
     local = _route(G, SHARED, prepared=True)
-    monkeypatch.setattr(
-        requests,
-        "_route_batch",
-        AsyncMock(side_effect=[SQLAlchemyError(), {6: [foreign], 3: [local, local]}]),
-    )
-    assert await requests.unresolved_owners(session, "worker") == {(G, TASK)}
+    session.stream.side_effect = [
+        SQLAlchemyError(),
+        _stream(
+            [
+                (6, *astuple(foreign), False),
+                (9, *astuple(local), False),
+                (9, *astuple(local), False),
+            ]
+        ),
+    ]
+    assert [
+        owners async for owners in requests.unresolved_owners(session, "worker", 25)
+    ] == [{(G, TASK)}]
+    session.stream_scalars.return_value.close.assert_awaited_once()
     session.delete.assert_not_awaited()
     session.commit.assert_not_awaited()
     session.add_all.assert_not_called()
 
 
-async def test_transfer_reconciles_preexisting_recipients_after_pin_loss(monkeypatch):
+async def test_transfer_reconciles_preexisting_recipients_after_pin_loss() -> None:
     """A scope move also repairs previously delivered destinations for the group."""
     from unittest.mock import AsyncMock
 
@@ -442,17 +482,15 @@ async def test_transfer_reconciles_preexisting_recipients_after_pin_loss(monkeyp
         task_id=OTHER,
         created_at=STAMP,
     )
-    monkeypatch.setattr(
-        requests,
-        "_routes",
-        AsyncMock(
-            return_value=[
-                _route(G, SHARED, prepared=True),
-                _route(H, PRIVATE, prepared=True),
-            ]
-        ),
+    session.stream.return_value = _stream(
+        [
+            (7, *astuple(_route(G, SHARED, prepared=True)), True),
+            (7, *astuple(_route(H, PRIVATE, prepared=True)), True),
+        ]
     )
-    await requests._transfer(session, request)
+    session.scalar.side_effect = [True, 7, True]
+    session.scalars.side_effect = [[request], []]
+    await requests.expand_requests(session, 25)
     assert {r.group_id for r in session.add_all.call_args.args[0]} == {G, H}
     repairs = [
         c.args[0]
@@ -474,7 +512,7 @@ async def test_unresolved_owners_batches_capture_routes() -> None:
     from ge_api.services.human_review_requests import unresolved_owners
 
     session = AsyncMock(spec=AsyncSession)
-    session.scalars.return_value = [
+    events = [
         HumanReviewRequest(
             request_id=n,
             source_table="job_submissions",
@@ -485,11 +523,17 @@ async def test_unresolved_owners_batches_capture_routes() -> None:
         )
         for n in range(1, 37)
     ]
-    last = replace(_route(G, SHARED), job_id=session.scalars.return_value[-1].job_id)
-    session.execute.return_value = [(36, *astuple(last))]
-    assert await unresolved_owners(session, "worker") == {(G, TASK)}
-    session.execute.assert_awaited_once()
-    query = session.execute.await_args.args[0]
+    session.stream_scalars.return_value = _effects(events)
+    session.scalars.side_effect = AssertionError("eager requests")
+    job = events[-1].job_id
+    assert job is not None
+    last = replace(_route(G, SHARED), job_id=job)
+    session.stream.return_value = _stream([(36, *astuple(last), False)])
+    assert [owners async for owners in unresolved_owners(session, "worker", 36)] == [
+        {(G, TASK)}
+    ]
+    session.stream.assert_awaited_once()
+    query = session.stream.await_args.args[0]
     assert list(range(1, 37)) in query.compile().params.values()
     session.begin_nested.assert_called_once()
 
@@ -513,3 +557,113 @@ async def test_review_route_binds_scale_with_columns() -> None:
         .params.values()
     )
     assert bindings.count([G, H]) == bindings.count([TASK, OTHER]) == 2
+
+
+async def test_transfer_drains_visible_pages_and_skips_locked_and_failed_ids() -> None:
+    """A missed lower ID returns on the next pass, while new higher IDs wait."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects.postgresql import dialect
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.db.tables import HumanReviewCaptureState
+    from ge_api.services.human_review_requests import expand_requests
+
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = HumanReviewCaptureState(id=True, seed_completed_at=STAMP)
+    session.scalar.side_effect = [True, 28, True, True, True, 29, True]
+    events = {
+        n: HumanReviewRequest(
+            request_id=n,
+            source_table="job_submissions",
+            reason="future_reason" if n == 2 else "job_finished",
+            job_id=uuid4(),
+            new_deployment="worker",
+            created_at=STAMP,
+        )
+        for n in range(1, 30)
+    }
+    session.scalars.side_effect = [
+        [events[i] for i in range(2, 27)],
+        [events[27], events[28]],
+        [],
+        [events[1], events[2], events[29]],
+        [],
+    ]
+    session.stream.return_value = _stream([])
+    session.execute.return_value = []
+    await expand_requests(session, 25)
+    assert [c.args[0].request_id for c in session.delete.await_args_list] == list(
+        range(3, 29)
+    )
+    assert session.stream.await_count == 2
+    await expand_requests(session, 25)
+    assert [c.args[0].request_id for c in session.delete.await_args_list][-2:] == [
+        1,
+        29,
+    ]
+    pages = [
+        str(
+            c.args[0].compile(dialect=dialect(), compile_kwargs={"literal_binds": True})
+        )
+        for c in session.scalars.await_args_list
+    ]
+    assert all("LIMIT 25 FOR UPDATE SKIP LOCKED" in sql for sql in pages)
+    assert "request_id > 26" in pages[1] and "request_id <= 28" in pages[1]
+    assert "request_id <= 29" in pages[3]
+    assert session.commit.await_count == 3
+    assert [
+        set(c.args[0].compile().params.values())
+        for c in session.execute.await_args_list
+    ] == [{2}, {2}]
+
+
+async def test_streamed_pin_keeps_peers_and_distinct_rounds_across_fetches() -> None:
+    """A moving pin covers another group and sends each pending round once."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.db.tables import HumanReviewCaptureState
+    from ge_api.services.human_review_requests import expand_requests
+
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = HumanReviewCaptureState(id=True, seed_completed_at=STAMP)
+    session.scalar.side_effect = [True, 1, True]
+    request = HumanReviewRequest(
+        request_id=1,
+        source_table="run_group_task_revisions",
+        reason="pin_removed",
+        group_id=G,
+        task_id=OTHER,
+        created_at=STAMP,
+    )
+    session.scalars.side_effect = [[request], []]
+    second = uuid4()
+    peer = replace(_route(H, PRIVATE, prepared=True, has_round=True), pending=True)
+    stream = _stream(
+        [
+            (1, *astuple(_route(G, SHARED, prepared=True)), True),
+            (1, *astuple(peer), True),
+            (1, *astuple(peer), True),
+            (1, *astuple(replace(peer, round_id=second)), True),
+        ]
+    )
+    session.stream.return_value = stream
+    session.execute.return_value = []
+    await expand_requests(session, 1)
+    work = [
+        (r.group_id, r.reason, r.source_collection_id)
+        for call in session.add_all.call_args_list
+        for r in call.args[0]
+    ]
+    assert work == [
+        (G, "pin_removed", None),
+        (H, "pin_removed", None),
+        (H, "artifacts_pending", ROUND),
+        (H, "artifacts_pending", second),
+    ]
+    query = session.stream.await_args.args[0]
+    assert "PARTITION BY" in str(query)
+    assert query.get_execution_options()["yield_per"] == 1
+    session.delete.assert_awaited_once_with(request)
