@@ -33,6 +33,9 @@ _CACHE_DIRS = r"\/(__pycache__|\.pytest_cache|node_modules)\/"
 _PATH_PART = re.compile(r"[a-zA-Z0-9_.-]+")
 # Harness paths in each seat that no clear may touch, besides the seat's mounts.
 _PROTECTED = (SECRETS, HANDOFF, LOGS, CLAUDE_MANAGED_DIR)
+# Review note: the kernel writes whitespace and backslash in mount paths as octal
+# escapes. A mount with one below plain path components still clashes; only a cleared
+# path that itself has one (a workdir, as hide paths cannot) is compared escaped.
 _MOUNTS = "/proc/self/mountinfo"
 
 
@@ -401,6 +404,8 @@ class RoleRelay(Orchestration):
 
     async def _hub(self, team: TeamAgent, command: str) -> str:
         """Execute a strategy command on the trusted trial hub."""
+        # Review note: this and _seat's one-shot deadline are waits under Code rule 11,
+        # not rule 12 caps, and match the harness's own per-command deadlines.
         result = await team._env.exec(command, user="root", timeout_sec=120)
         if result.return_code:
             raise RuntimeError(f"role-relay hub command failed ({result.return_code})")

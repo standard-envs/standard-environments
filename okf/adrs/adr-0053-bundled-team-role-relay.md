@@ -36,7 +36,9 @@ cleared. Hide paths are checked again after the clone, which can check out a
 committed symlink.
 
 The trial hub accepts fast-forward Git pushes to main within each role's
-declared folders. The hook checks both the resulting tree and the new commits.
+declared folders. The harness's team repository already refuses
+non-fast-forward pushes and deletions, and GE's hook runs the harness hook
+first. The hook checks both the resulting tree and the new commits.
 Harbor exports that tree and runs the task's grader using its selected verifier
 mode. A separate verifier runs in a separate container on the team's Batch VM.
 

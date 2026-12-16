@@ -30,6 +30,7 @@ def _git(repo: Path, *args: str) -> str:
         ("planner", "unowned.txt", "main", False, False),
         ("executor", "unowned.txt", "main", False, False),
         ("executor", "unowned.txt", "main", False, True),
+        ("executor", "workspace-x/sibling.txt", "main", False, False),
         ("checker", "workspace/blocked.txt", "main", False, False),
         ("checker", "submission/verdict.json", "checker/draft", False, False),
         ("unknown", "workspace/blocked.txt", "main", False, False),
@@ -268,10 +269,23 @@ async def test_checker_normalizes_json_verdict(
     assert await relay._verdict(team) == expected
 
 
+@pytest.mark.parametrize(
+    ("current", "cache", "restored"),
+    [
+        pytest.param("x\n", False, True, id="shrunk"),
+        pytest.param("saved version of the projec\n", False, False, id="within-ratio"),
+        pytest.param("saved version of the project\n", True, False, id="cache-only"),
+    ],
+)
 def test_shrink_recovery_keeps_sibling_paths(
-    role_relay: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    role_relay: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    current: str,
+    cache: bool,
+    restored: bool,
 ) -> None:
-    """Restore the saved workspace while keeping the current attestation."""
+    """Restore only a folder that shrank past the ratio, keeping the attestation."""
     _git(tmp_path, "init", "--initial-branch=main")
     _git(tmp_path, "config", "user.name", "Role relay")
     _git(tmp_path, "config", "user.email", "role-relay@example.invalid")
@@ -280,11 +294,16 @@ def test_shrink_recovery_keeps_sibling_paths(
     work.mkdir()
     submission.mkdir()
     (work / "project.txt").write_text("saved version of the project\n")
+    if cache:
+        (work / "node_modules").mkdir()
+        (work / "node_modules" / "big.js").write_text("x" * 1000)
     (submission / "result.json").write_text("initial\n")
     _git(tmp_path, "add", ".")
     _git(tmp_path, "commit", "-m", "snapshot")
     saved = _git(tmp_path, "rev-parse", "main")
-    (work / "project.txt").write_text("x\n")
+    (work / "project.txt").write_text(current)
+    if cache:
+        _git(tmp_path, "rm", "-rq", "workspace/node_modules")
     (submission / "result.json").write_text("current\n")
     _git(tmp_path, "commit", "-am", "fix")
     monkeypatch.setattr(role_relay, "_HUB_GIT", f"git -C {shlex.quote(str(tmp_path))}")
@@ -292,9 +311,9 @@ def test_shrink_recovery_keeps_sibling_paths(
     result = subprocess.check_output(
         ["sh", "-c", role_relay._recovery_script(guard, [saved])], text=True
     )
-    assert result.strip() == saved
+    assert result.strip() == (saved if restored else "")
     assert _git(tmp_path, "show", "main:workspace/project.txt") == (
-        "saved version of the project"
+        "saved version of the project" if restored else current.strip()
     )
     assert _git(tmp_path, "show", "main:submission/result.json") == "current"
 
