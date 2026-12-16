@@ -67,6 +67,8 @@ export const HIDDEN_TAB_DISCONNECT_MS = MAX_TIMEOUT_MS;
 
 // Zero's own connect deadline (CONNECT_TIMEOUT_MS, 10 s), applied to the token mint that comes before the connect.
 const TOKEN_DEADLINE_MS = 10_000;
+/** The Zero package, loaded on its own so the first creation overlaps it with the mint. */
+export const zeroPackage = { load: (): Promise<typeof import("@rocicorp/zero")> => import("@rocicorp/zero") };
 /** An overlay read beside REST: a pending replica changes nothing REST already shows. */
 const settled = <T,>(read: T | typeof ZERO_PENDING): T | undefined => (read === ZERO_PENDING ? undefined : read);
 /** The reason a revoked client sends a read to REST: only a read that names a resource has one to report. */
@@ -174,6 +176,9 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       let failure: FallbackReason = "mint-failed";
       // The prefix a mint answered with, kept for the failure and creation paths below.
       let keyPrefix: string | undefined;
+      // The first creation loads the package while the mint is in flight; a refresh already holds its client.
+      // The catch is attached where the import is created, so a rejection before the await is not unhandled.
+      const loading = zero ? undefined : zeroPackage.load().then((loaded) => ({ loaded }), (error: unknown) => ({ error }));
       try {
         const answer = await mint();
         const token = answer.token;
@@ -193,7 +198,9 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         if (keyPrefix !== undefined) setConnection((current) => current.userId === userId ? { ...current, keyPrefix } : current);
         if (zero) await zero.connection.connect({ auth: token });
         else {
-          const { Zero } = await import("@rocicorp/zero");
+          const loaded = await loading;
+          if (loaded && "error" in loaded) throw loaded.error;
+          const { Zero } = loaded!.loaded;
           if (!current()) return;
           const created: Zero<Schema> = new Zero<Schema>({ schema, userID: userId, context: { userId, email }, auth: token, cacheURL, kvStore: "mem",
             hiddenTabDisconnectDelay: HIDDEN_TAB_DISCONNECT_MS, onUpdateNeeded: () => skewed(created) });
