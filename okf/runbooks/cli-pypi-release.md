@@ -100,7 +100,9 @@ workflow and environment.
    command succeeds, update `landing/src/pages/docs/cli.astro` and the in-app guide
    in `services/api/src/ge_api/docs_seed/cli.json`.
    Pin both `uv tool install standardenvs==<version>` and `pip install standardenvs==<version>`
-   to the verified version. Update the expected commands in
+   to the verified version. Update the `uv tool install` command in the root
+   `README.md` to match. Its version badge reads from PyPI automatically.
+   Update the expected commands in
    `landing/tests/landing-build.test.mjs` and `services/api/tests/test_docs_seed_content.py`.
 
 ## Recover a partial upload

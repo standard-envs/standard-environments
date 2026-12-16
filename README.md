@@ -1,5 +1,7 @@
 # Standard Environments
 
+[![standardenvs on PyPI](https://img.shields.io/pypi/v/standardenvs.svg)](https://pypi.org/project/standardenvs/)
+
 **Evaluate and refine agentic workflows for any business outcome.**
 
 Take a workflow, create or refine a skill from it, set it up to refine itself, build
@@ -15,6 +17,18 @@ and subscriptions, and analysis that puts the cost next to the score and keeps
 every transcript. Anyone can read the public results at
 [standardenvs.com](https://standardenvs.com); running work there is invite-only
 early access for now.
+
+## Install the `se` CLI
+
+Use Python 3.12 or newer with [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv tool install standardenvs==0.1.0
+se --help
+```
+
+See the [CLI reference](https://standardenvs.com/docs/cli/) for installation with
+`pip`, authentication and task creation with Harbor.
 
 ## From workflow to benchmark
 
