@@ -178,7 +178,10 @@ recounting the campaign. The repair also marks a comparison when it reopens a ca
 whose trial was deleted. Republishing marks the benchmark's
 historical campaigns by benchmark id, even if their pinned tasks differ from its members.
 New observed reasoning levels queue the digest. The follow worker marks saved comparisons
-that contain it and pending builds in pools reached by its eligible scores.
+that contain it and pending builds in pools reached by its eligible scores. Since 2026-12-16
+(STA-1019) it also serializes that digest's stored dataset round rows again in the same commit
+(`refresh_public_rows`), so their effort label on Zero matches REST's
+([Zero Display Sync](zero-display-sync.md#stored-dataset-rounds)).
 
 The campaign follow worker runs separate follow and comparison queues under one lifecycle.
 Comparison marks send `queue:campaign-comparisons`; builds use the existing forced custom

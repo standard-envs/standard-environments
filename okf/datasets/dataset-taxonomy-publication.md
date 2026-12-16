@@ -1213,7 +1213,8 @@ REST's `complete_round_order` and `incomplete_round_order` do, and a random `row
 the header's `public_rows`; it upserts rows by round key, so an unchanged row keeps its
 `row_id`. Signed-in Zero reads them through `datasets.rounds`
 ([Zero Display Sync](../architectures/zero-display-sync.md#stored-dataset-rounds), ADR-0053);
-REST still reads round ids, observed effort and names when it serves a row.
+A registration that numbers a new round sets its stored row's `round_id` in its transaction,
+and the follow ask a newly logged level leaves serializes its configuration's stored rows again.
 
 ## Round analyses on the benchmark page (2026-10-11)
 

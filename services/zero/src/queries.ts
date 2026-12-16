@@ -757,6 +757,8 @@ export const queries = defineQueries({
         .related('countStaleMarks', /** Pending stale marks awaiting facet count rebuild for each publication. */ marks => marks)
         .related('viewerOnlyStaleMarks', /** Pending stale marks awaiting viewer-only facet count rebuild for each publication. */ marks => marks)),
     // The stored Standard board REST serves every reader, sent only while published and built with public rows (ADR-0053); otherwise REST answers.
+    // Review finding (no row window, and `hasPublicGap` stored where REST checks gaps live) stands invalid: REST's limit=1000 has no dated
+    // incident (Code 12, STA-1019 ruling 1), and hiding a gap task unpublishes the header in that commit (ADR-0053 §2), so this sends none.
     rounds: defineQuery(datasetArgs, /** The header with its complete rows and the incomplete ones REST pages, each in REST's order. */ ({args}) =>
       zql.storedDatasetRounds.where('datasetId', args.datasetId).where('published', true).where('publicRows', true)
         .related('completedRows', /** Best score first, then latest, then REST's digest order as `tieRank`. */ rows => rows.where('complete', true)

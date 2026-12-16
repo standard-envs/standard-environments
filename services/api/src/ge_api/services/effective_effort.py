@@ -89,7 +89,8 @@ async def record_observed_efforts(
             index_elements=[_TABLE.config_digest], set_={"efforts": _UNION}
         )
     )
-    # The follow worker marks comparisons after this score writer releases its locks.
+    # The follow worker marks comparisons and relabels stored dataset rounds after this
+    # score writer releases its locks.
     await session.execute(
         sa.insert(CampaignFollowAsk).values(
             job_ids=[], campaign_ids=[], comparison_configs=[digest]

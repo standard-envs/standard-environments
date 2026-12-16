@@ -233,6 +233,10 @@ def follows(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             ("mark", set(campaigns), list(configs), list(jobs), withdrawing)
         )
 
+    async def refresh_public_rows(session: AskSession, digest: str) -> None:
+        """Log the stored dataset rows relabelled for a digest."""
+        session.log.append(("relabel", digest))
+
     for seam in (
         lock_families,
         project_before_locks,
@@ -240,6 +244,7 @@ def follows(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         follow_jobs,
         recount_campaigns,
         mark_campaign_comparisons,
+        refresh_public_rows,
     ):
         monkeypatch.setattr(campaign_follow_asks, seam.__name__, seam)
     return state
@@ -266,12 +271,17 @@ async def test_a_missing_ask_finishes_with_nothing_to_publish(
 async def test_a_comparison_ask_marks_its_configs_and_is_deleted(
     follows: dict[str, Any],
 ) -> None:
-    """A label-only ask marks the comparisons of its configs and follows no tile."""
+    """A label-only ask marks the comparisons of its configs, relabels their stored
+    dataset rounds and follows no tile."""
     store = Asks([ask(1, comparison_configs=["sha256:" + "a" * 64])])
 
     assert await finish(store, 1) == []
 
-    assert store.log == [("mark", set(), ["sha256:" + "a" * 64], [], False), "commit"]
+    assert store.log == [
+        ("mark", set(), ["sha256:" + "a" * 64], [], False),
+        ("relabel", "sha256:" + "a" * 64),
+        "commit",
+    ]
     assert store.asks == {}
 
 

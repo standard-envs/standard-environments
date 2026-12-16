@@ -15,6 +15,9 @@ sources:
   - "services/api/migrations/versions/20261216_stored_dataset_round_public_rows.py"
   - "services/zero/src/schema.ts"
   - "services/zero/src/queries.ts"
+  - "services/api/src/ge_api/services/completed_rounds.py"
+  - "services/api/src/ge_api/services/effective_effort.py"
+  - "services/api/src/ge_api/services/campaign_follow_asks.py"
 related:
   - "okf/architectures/analyze-board.md"
   - "okf/architectures/live-events.md"
@@ -163,12 +166,18 @@ revocation—including a trial's first inclusion.
   `analyze_board_parts`.
 - The migration ships in its own release (part A of `STA-869`) before signed-in Zero publishes the
   new columns (part B, `STA-1019`) and before the web reads them (part C).
-- **Parity gaps on Zero, named at STA-1019 Stop 1.** A complete row's `round_id` is read from the
-  round registry at build: a round `register_completed_rounds` registers after the build has no
-  `round_id`, and so no analysis link, on Zero until the next rebuild, where REST joins it when read.
-  `effective_reasoning_effort` is read from `configuration_observed_efforts` at build: a level
-  logged after the build shows on REST at once and on Zero at the next rebuild. Contributor names
-  are read live on both.
+- **No build-time parity gap on Zero (STA-1019 rulings 5 and 6).** The two values REST reads live
+  and a row stores follow the event that changes them, each after locking the stored header
+  `FOR NO KEY UPDATE` as a rebuild's write does. `_register_dataset` runs `refresh_round_ids` in
+  its own transaction when it numbers a new round; the build sets `round_id` with the same
+  `_stored_round_ids` statement. A newly logged level is relabelled by the follow ask
+  `record_observed_efforts` already writes: `finish_ask` runs `refresh_public_rows`, which
+  serializes that digest's rows again, so the ingest takes no stored header lock its commit-time
+  settle could take in the opposite order. Contributor names and `latest_analysis_id` are live.
+- **Contributor ids (STA-1019 rulings 1 and 6).** A credited share's `user_id` is published for
+  `people.names`; REST sends only `contributor_label` names. A signed-in reader can therefore link
+  one contributor across rounds and datasets where REST shows only `Contributor`, and read that
+  account's role through `people.names`.
 - No row limit on Zero; REST's snapshot `limit=1000` is unchanged.
 - The part B migration rewrites `stored_dataset_round_rows` once, under its `ACCESS EXCLUSIVE` lock,
   for the random `row_id` default and the stored generated column.

@@ -112,7 +112,6 @@ _ROW_VALUES = (
     "payload",
     "missing_ordinals",
     "public_row",
-    "round_id",
 )
 
 
@@ -373,7 +372,6 @@ async def _replace_rows(
         )
     )
     rounds = built.rounds
-    registered = await _registered_rounds(session, dataset_id) if rounds else {}
     observed = await observed_efforts(session, {s.config_digest for s in rounds})
     table = StoredDatasetRoundRow
     await session.execute(
@@ -417,32 +415,89 @@ async def _replace_rows(
                     "public_row": public_round(
                         stored, task_count=len(built.task_ids), observed=observed
                     ),
-                    "round_id": registered.get(
-                        (stored.config_digest, stored.round_pool, stored.round_number)
-                    )
-                    if stored.complete
-                    else None,
                 }
                 for stored in rounds
             ],
         )
+    await session.execute(_stored_round_ids(dataset_id))
     await session.execute(_tie_ranks(dataset_id))
     await session.flush()
 
 
-async def _registered_rounds(
-    session: AsyncSession, dataset_id: UUID
-) -> dict[tuple[str, str, int], UUID]:
-    """Each registered round's id by its key, as REST joins a complete row when read."""
-    rows = await session.execute(
-        sa.select(
-            CompletedRound.round_id,
-            CompletedRound.config_digest,
-            CompletedRound.round_pool,
-            CompletedRound.round_number,
-        ).where(CompletedRound.dataset_id == dataset_id)
+def _stored_round_ids(dataset_id: UUID) -> sa.Update:
+    """Give each complete stored row its registered round's id, as REST joins the
+    registry when it reads; the build and each registration run it."""
+    table = StoredDatasetRoundRow
+    registered = (
+        sa.select(CompletedRound.round_id)
+        .where(
+            CompletedRound.dataset_id == table.dataset_id,
+            CompletedRound.config_digest == table.config_digest,
+            CompletedRound.round_pool == table.round_pool,
+            CompletedRound.round_number == table.round_number,
+        )
+        .scalar_subquery()
     )
-    return {(d, p, n): round_id for round_id, d, p, n in rows.tuples().all()}
+    value = sa.case((table.complete, registered), else_=sa.null())
+    return (
+        sa.update(table)
+        .where(table.dataset_id == dataset_id, table.round_id.is_distinct_from(value))
+        .values(round_id=value)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def _hold_headers(
+    session: AsyncSession, which: sa.ColumnElement[bool]
+) -> dict[UUID, int]:
+    """Lock the built headers *which* names in id order, as a rebuild's write locks its
+    header before its rows; returns each one's task count."""
+    held = await session.execute(
+        sa.select(StoredDatasetRounds.dataset_id, StoredDatasetRounds.task_count)
+        .where(which, StoredDatasetRounds.task_count.is_not(None))
+        .order_by(StoredDatasetRounds.dataset_id)
+        .with_for_update(key_share=True)
+    )
+    return dict(held.tuples().all())
+
+
+async def refresh_round_ids(session: AsyncSession, dataset_id: UUID) -> None:
+    """Bring the dataset's stored complete rows to the registry's round ids in the
+    registering transaction, which Zero publishes and REST joins when it reads."""
+    if await _hold_headers(session, StoredDatasetRounds.dataset_id == dataset_id):
+        await session.execute(_stored_round_ids(dataset_id))
+
+
+async def refresh_public_rows(session: AsyncSession, digest: str) -> None:
+    """Serialize *digest*'s stored rows again once a level is newly logged for it, from
+    the follow ask that logging leaves, as REST labels the effort when it reads."""
+    table = StoredDatasetRoundRow
+    counts = await _hold_headers(
+        session,
+        StoredDatasetRounds.dataset_id.in_(
+            sa.select(table.dataset_id).where(table.config_digest == digest)
+        ),
+    )
+    if not counts:
+        return
+    observed = await observed_efforts(session, {digest})
+    changed = []
+    for row in await session.scalars(
+        sa.select(table).where(
+            table.config_digest == digest, table.dataset_id.in_(list(counts))
+        )
+    ):
+        shown = public_round(row, task_count=counts[row.dataset_id], observed=observed)
+        if shown != row.public_row:
+            changed.append({"row": row.row_id, "shown": shown})
+    if changed:
+        rows = table.__table__
+        await session.execute(
+            sa.update(rows)
+            .where(rows.c.row_id == sa.bindparam("row"))
+            .values(public_row=sa.bindparam("shown")),
+            changed,
+        )
 
 
 def _tie_ranks(dataset_id: UUID) -> sa.Update:
@@ -518,7 +573,10 @@ def stored_round(row: StoredDatasetRoundRow | StoredRound) -> dict[str, Any]:
 
 
 def public_round(
-    stored: StoredRound, *, task_count: int, observed: Mapping[str, Iterable[str]]
+    stored: StoredDatasetRoundRow | StoredRound,
+    *,
+    task_count: int,
+    observed: Mapping[str, Iterable[str]],
 ) -> dict[str, Any]:
     """The round as REST serializes it, less `_READ_TIME`, with each share's user id
     only where REST credits one; Zero publishes this and never the payload."""

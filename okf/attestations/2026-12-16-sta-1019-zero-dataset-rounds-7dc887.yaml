@@ -12,12 +12,6 @@
   status: unknown
   method: "Read the round computation paragraphs (RoundScope through the STA-135 stored-read sentence) against dataset_leaderboard.py. The diff adds complete_round_order and the live page and its join now order through it with the same five columns and directions; the note does not name the order. The rest of the note was not re-read."
   details: "No text change needed.\nRetraction: Retracted: only part of the note was read, so the pass stamp overstated the reread."
-- note: "okf/architectures/campaigns.md"
-  by: "claude/sta-1019-zero-dataset-rounds"
-  at: "2026-12-16T08:53:53.593015Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named because zero-display-sync.md changed. Searched this note for Zero, stored_dataset_round and datasets.rounds; its Zero claims cover campaigns and campaign_tasks, which the new Stored dataset rounds section does not touch. The note was not re-read in full."
 - note: "okf/research/zero-comparison-2026-10-20.md"
   by: "claude/sta-1019-zero-dataset-rounds"
   at: "2026-12-16T08:53:55.890677Z"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -141,12 +142,12 @@ async def test_public_row_is_rests_row_less_its_read_time_fields(
     ) is not incomplete_loaded
 
 
-async def test_rows_are_upserted_with_their_public_row_and_registered_round(
+async def test_rows_are_upserted_with_their_public_row_then_given_registered_ids(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The writer upserts each round on its key with its public row, a complete round's
-    registered id and no ORM re-insert, then marks the header's rows public."""
-    dataset_id, board_id, round_id = uuid4(), uuid4(), uuid4()
+    """The writer upserts each round on its key with its public row and no ORM
+    re-insert, then sets complete rows' registered ids, as a registration does."""
+    dataset_id, board_id = uuid4(), uuid4()
     complete = _stored(_stored_row(dataset_id))
     incomplete = _stored(
         _stored_row(
@@ -157,17 +158,8 @@ async def test_rows_are_upserted_with_their_public_row_and_registered_round(
             missing_ordinals=[1],
         )
     )
-    registered = MagicMock()
-    registered.tuples.return_value.all.return_value = [
-        (round_id, complete.config_digest, complete.round_pool, complete.round_number),
-        (uuid4(), incomplete.config_digest, incomplete.round_pool, 1),
-    ]
     writer = MagicMock()
-    writer.execute = AsyncMock(
-        side_effect=lambda statement, *rest: (
-            registered if "completed_rounds" in str(statement) else MagicMock()
-        )
-    )
+    writer.execute = AsyncMock(return_value=MagicMock())
     writer.scalars = AsyncMock(return_value=[])
     writer.scalar = AsyncMock(return_value=board_id)
     writer.flush = AsyncMock()
@@ -185,6 +177,7 @@ async def test_rows_are_upserted_with_their_public_row_and_registered_round(
     await stored_dataset_rounds._replace_rows(writer, dataset_id, built)
 
     writer.add_all.assert_not_called()
+    sqls = [_sql(call.args[0]) for call in writer.execute.call_args_list]
     header = (
         writer.execute.call_args_list[0].args[0].compile(dialect=postgresql.dialect())
     )
@@ -192,13 +185,17 @@ async def test_rows_are_upserted_with_their_public_row_and_registered_round(
     upserts = [
         call.args
         for call in writer.execute.call_args_list
-        if len(call.args) == 2
-        and "ON CONFLICT" in str(call.args[0].compile(dialect=postgresql.dialect()))
+        if len(call.args) == 2 and "ON CONFLICT" in _sql(call.args[0])
     ]
     assert len(upserts) == 1
     written = {row["config_digest"]: row for row in upserts[0][1]}
-    assert written[complete.config_digest]["round_id"] == round_id
-    assert written[incomplete.config_digest]["round_id"] is None
+    assert not any("round_id" in row for row in written.values())
+    ids = next(i for i, sql in enumerate(sqls) if "SET round_id=" in sql)
+    assert sqls.index(_sql(upserts[0][0])) < ids
+    assert (
+        "CASE WHEN stored_dataset_round_rows.complete THEN (SELECT "
+        "completed_rounds.round_id"
+    ) in sqls[ids]
     for stored in (complete, incomplete):
         shown = written[stored.config_digest]["public_row"]
         assert shown["round_number"] == 1
@@ -306,3 +303,131 @@ async def test_a_header_whose_rows_lack_public_rows_is_owed_and_rebuilt(
     result = await analyze_stats._rebuild_rounds_header(_sessions, dataset_id)
     assert result.failed is False
     assert written == [dataset_id]
+
+
+def _sql(statement: Any) -> str:
+    """*statement* as PostgreSQL runs it."""
+    return str(statement.compile(dialect=postgresql.dialect()))
+
+
+def _locks_then(sqls: list[str], changed: str) -> list[int | None]:
+    """Where the stored header lock and the *changed* row update fall in *sqls*."""
+    lock = next(
+        (
+            i
+            for i, sql in enumerate(sqls)
+            if "FROM stored_dataset_rounds" in sql and "FOR NO KEY UPDATE" in sql
+        ),
+        None,
+    )
+    update = next(
+        (
+            i
+            for i, sql in enumerate(sqls)
+            if sql.startswith("UPDATE stored_dataset_round_rows") and changed in sql
+        ),
+        None,
+    )
+    return [lock, update]
+
+
+async def test_registering_a_round_sets_its_stored_rows_round_id_in_that_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A round the registry inserts after a build gives the stored complete row its id
+    in the registry's own transaction, after the header lock a rebuild also takes."""
+    from ge_api.services import completed_rounds
+
+    dataset_id = uuid4()
+    executed: list[str] = []
+
+    async def _execute(statement: Any, *rest: Any) -> Any:
+        """Record each statement; the header lock finds the dataset's built header."""
+        sql = _sql(statement) if hasattr(statement, "compile") else str(statement)
+        executed.append(sql)
+        result = MagicMock()
+        result.all.return_value = [
+            (DIGEST_C, "community", 1, [uuid4()], datetime(2026, 12, 16, tzinfo=UTC))
+        ]
+        result.tuples.return_value.all.return_value = [(dataset_id, 4)]
+        return result
+
+    session = MagicMock()
+    session.execute = AsyncMock(side_effect=_execute)
+    session.scalars = AsyncMock(return_value=[])
+    session.flush = AsyncMock()
+    monkeypatch.setattr(
+        completed_rounds, "database_now", AsyncMock(return_value=datetime.now(UTC))
+    )
+    monkeypatch.setattr(completed_rounds, "_apply", AsyncMock(return_value=1))
+    monkeypatch.setattr(completed_rounds, "notify_leaderboard_pages", AsyncMock())
+
+    await completed_rounds._register_dataset(session, dataset_id, 4)
+
+    lock, update = _locks_then(executed, "SET round_id=")
+    assert lock is not None and update is not None and lock < update
+    assert (
+        "completed_rounds.round_number = stored_dataset_round_rows.round_number"
+        in (executed[update])
+    )
+
+
+async def test_a_new_logged_level_relabels_its_digests_stored_rows_from_the_follow_ask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Logging a level locks no stored header in the ingest; the follow ask it leaves
+    relabels the digest's stored rows as REST would, and no explicit-level row."""
+    from ge_api.services import campaign_follow_asks, effective_effort
+    from ge_api.services.evaluation_config import PROVIDER_DEFAULT
+
+    dataset_id = uuid4()
+    defaulted = _stored_row(
+        dataset_id,
+        digest=DIGEST_C,
+        config={**_config(), "reasoning_effort": PROVIDER_DEFAULT},
+    )
+    explicit = _stored_row(dataset_id, digest=DIGEST_C, score=0.5)
+    for row in (defaulted, explicit):
+        row.row_id = uuid4()
+        row.public_row = stored_dataset_rounds.public_round(
+            row, task_count=4, observed={}
+        )
+    assert defaulted.public_row["configuration"]["effective_reasoning_effort"] == (
+        "default effort"
+    )
+    executed: list[tuple[str, Any]] = []
+    ask = SimpleNamespace(comparison_configs=[DIGEST_C])
+
+    async def _execute(statement: Any, *rest: Any) -> Any:
+        """Record each statement and its rows; the ask read finds the ask, and the
+        header lock finds one built header."""
+        executed.append((_sql(statement), rest[0] if rest else None))
+        result = MagicMock()
+        result.one_or_none.return_value = (ask, None)
+        result.tuples.return_value.all.return_value = [(dataset_id, 4)]
+        return result
+
+    session = MagicMock()
+    session.scalar = AsyncMock(return_value=None)
+    session.execute = AsyncMock(side_effect=_execute)
+    session.scalars = AsyncMock(return_value=[defaulted, explicit])
+    session.delete = AsyncMock()
+    monkeypatch.setattr(
+        stored_dataset_rounds,
+        "observed_efforts",
+        AsyncMock(return_value={DIGEST_C: ("high",)}),
+    )
+    monkeypatch.setattr(campaign_follow_asks, "mark_campaign_comparisons", AsyncMock())
+
+    assert await effective_effort.record_observed_efforts(session, DIGEST_C, ["high"])
+    assert _locks_then([sql for sql, _ in executed], "SET public_row=") == [None, None]
+
+    executed.clear()
+    await campaign_follow_asks.finish_ask(session, 1)
+
+    lock, update = _locks_then([sql for sql, _ in executed], "SET public_row=")
+    assert lock is not None and update is not None and lock < update
+    written = executed[update][1]
+    assert [row["row"] for row in written] == [defaulted.row_id]
+    assert written[0]["shown"]["configuration"]["effective_reasoning_effort"] == "high"
+    session.delete.assert_awaited_once_with(ask)
