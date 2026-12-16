@@ -39,6 +39,7 @@ def upgrade() -> None:
         " GENERATED ALWAYS AS (missing_ordinals IS NOT NULL) STORED"
     )
     op.create_index(ROW_KEY, ROWS, ["row_id"], unique=True)
+    # bounded: DDL only; names the replica identity index and touches no rows.
     op.execute(f"ALTER TABLE {ROWS} REPLICA IDENTITY USING INDEX {ROW_KEY}")
 
 
