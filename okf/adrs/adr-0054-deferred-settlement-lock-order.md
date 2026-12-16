@@ -138,9 +138,9 @@ later locks and writes, breaking the commit-end lock order.
   (`stored_dataset_rounds_settle`) dataset commits, and `committed`/`committed` on the
   deterministic `SET CONSTRAINTS` step, with exact flags across all four stored-page tables plus
   `public_benchmark_parts`, clean `ROLLBACK TO SAVEPOINT` isolation, zero pending residue, clean
-  `downgrade 8e0d251960a9` / `upgrade head` round-trip, and `+2.68%` warm median overhead
-  (`122.03 ms` -> `125.30 ms`, ~`6.5 µs`/row) on a 500-row empty-pending `score_refresh_queue`
-  batch (cold `125.00 ms` -> `124.87 ms`).
+  `downgrade 8e0d251960a9` / `upgrade head` round-trip, and `+2.42%` warm median overhead
+  (`122.55 ms` -> `125.52 ms`, ~`5.9 µs`/row; cold `121.88 ms` -> `127.15 ms`; populated batch
+  `+0.80%`, `235.86 ms` -> `237.76 ms`) on a 500-row empty-pending `score_refresh_queue` batch.
 
 ## Consequences
 
