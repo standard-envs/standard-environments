@@ -1,0 +1,36 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-873-first-window"
+  at: "2026-12-16T00:50:43.715484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because zero-display-sync.md changed (the custom member list's one first-page deadline restart, STA-873). Searched each for useZeroCustomMemberList, member list, first page, first window, partial, pending deadline, deadline, ZERO_WAIT, 3 s, 3 seconds, first 100, custom-benchmarks.json, STA-873, useZeroPendingDeadline and useZeroSlow (grep -i). campaigns.md hits read in full: :60 (member copy into campaign_tasks), :62 (filling), :132 (campaign rows and carried tiles), :146 (reservation and claim expiry), :158 (campaign board reads and their own deadline); none describes the member list's wait. zero-comparison-2026-10-20.md: no hit. The rest of each note not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-873-first-window"
+  at: "2026-12-16T00:50:43.715484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because zero-display-sync.md changed (the custom member list's one first-page deadline restart, STA-873). Searched each for useZeroCustomMemberList, member list, first page, first window, partial, pending deadline, deadline, ZERO_WAIT, 3 s, 3 seconds, first 100, custom-benchmarks.json, STA-873, useZeroPendingDeadline and useZeroSlow (grep -i). campaigns.md hits read in full: :60 (member copy into campaign_tasks), :62 (filling), :132 (campaign rows and carried tiles), :146 (reservation and claim expiry), :158 (campaign board reads and their own deadline); none describes the member list's wait. zero-comparison-2026-10-20.md: no hit. The rest of each note not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-873-first-window"
+  at: "2026-12-16T00:50:46.015911Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because custom-benchmarks.md changed (the Tasks tab's first page then 3 seconds before the server list, STA-873). Searched each for useZeroCustomMemberList, member list, first page, first window, partial, pending deadline, deadline, ZERO_WAIT, 3 s, 3 seconds, first 100, custom-benchmarks.json, STA-873, useZeroPendingDeadline and useZeroSlow (grep -i). analyze-board.md hits read: :336-342 (member edits mark boards), :1127-1129 (member-list holding), :1686-1690 (board wait with no fixed delay), :1955-1957 (paused groups), :3028-3030 (partial group); none describes the member list's wait. benchmark-builder.md hits read in full: :49 (search_benchmarks first page), :143 (timings). randombench-hardening README: no hit. The rest of each note not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-873-first-window"
+  at: "2026-12-16T00:50:46.015911Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because custom-benchmarks.md changed (the Tasks tab's first page then 3 seconds before the server list, STA-873). Searched each for useZeroCustomMemberList, member list, first page, first window, partial, pending deadline, deadline, ZERO_WAIT, 3 s, 3 seconds, first 100, custom-benchmarks.json, STA-873, useZeroPendingDeadline and useZeroSlow (grep -i). analyze-board.md hits read: :336-342 (member edits mark boards), :1127-1129 (member-list holding), :1686-1690 (board wait with no fixed delay), :1955-1957 (paused groups), :3028-3030 (partial group); none describes the member list's wait. benchmark-builder.md hits read in full: :49 (search_benchmarks first page), :143 (timings). randombench-hardening README: no hit. The rest of each note not read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-873-first-window"
+  at: "2026-12-16T00:50:46.015911Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because custom-benchmarks.md changed (the Tasks tab's first page then 3 seconds before the server list, STA-873). Searched each for useZeroCustomMemberList, member list, first page, first window, partial, pending deadline, deadline, ZERO_WAIT, 3 s, 3 seconds, first 100, custom-benchmarks.json, STA-873, useZeroPendingDeadline and useZeroSlow (grep -i). analyze-board.md hits read: :336-342 (member edits mark boards), :1127-1129 (member-list holding), :1686-1690 (board wait with no fixed delay), :1955-1957 (paused groups), :3028-3030 (partial group); none describes the member list's wait. benchmark-builder.md hits read in full: :49 (search_benchmarks first page), :143 (timings). randombench-hardening README: no hit. The rest of each note not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-873-first-window"
+  at: "2026-12-16T00:50:48.318819Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because docs_seed/custom-benchmarks.json changed (one Tasks-row sentence: the list loads from the server when the rest has not arrived 3 seconds after the first 100 tasks, STA-873). Searched for useZeroCustomMemberList, member list, first page, first window, partial, pending deadline, deadline, ZERO_WAIT, 3 s, 3 seconds, first 100, custom-benchmarks.json, STA-873, useZeroPendingDeadline and useZeroSlow (grep -i), and for custom-benchmarks.json, Tasks row and tasks tab. Hits read: :170-184 (Custom benchmarks guide paragraphs, including the loading wait for Standard and Model groups), :284 (Plugins picker first page), :372-378 (Your keys partial usage), :73, :75, :101, :102, :107, :169, :176, :186-187 (other Custom benchmarks guide sections); none records the Tasks row's first-page wording. The rest of the note not read."

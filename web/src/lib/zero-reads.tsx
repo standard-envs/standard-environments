@@ -1332,13 +1332,13 @@ export function useZeroCustomMemberList(
   });
   const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
   // A first page still waits for the rest; the first wait under a key restarts its deadline once at that page,
-  // unless the deadline fired first or the wait ended without a page. Later pages and waits keep the clock.
+  // unless the deadline fired first or the wait ended without a page. Later pages and same-key waits keep the running deadline.
   const partial = typeof result === "object" && "partial" in result && result.partial;
   const [first, setFirst] = useState<{ key: string; restarted: boolean }>();
   const decided = first?.key === deadlineKey ? first : undefined;
   const shown = useZeroPendingDeadline(result, decided?.restarted ? JSON.stringify([deadlineKey, "first page"]) : deadlineKey, partial, "customBenchmarks.members");
   if (!decided && result !== undefined && (partial || shown === undefined || result !== ZERO_PENDING)) setFirst({ key: deadlineKey, restarted: partial && shown !== undefined });
-  else if (first && !decided) setFirst(undefined); // another key's decision never outlives a switch
+  else if (first && !decided) setFirst(undefined); // a switch to another key discards the last key's decision
   return shown;
 }
 /** Open the shared published benchmark list in the replica. */
