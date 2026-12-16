@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from collections import deque
 from dataclasses import dataclass
 from itertools import batched
@@ -44,6 +45,9 @@ if TYPE_CHECKING:
 _MAX_PLAN_ITEMS = 1_000
 _PLAN_LIMIT_MESSAGE = "this analysis cannot be deleted; contact an administrator"
 _STALE_MESSAGE = "what this delete removes has changed; preview it again"
+#: Deferred predecessor FK checked during deletion before removing stored files.
+PREDECESSOR_CONSTRAINT = "fk_analyses_previous_analysis_id"
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -218,8 +222,8 @@ async def delete_analysis(
     preview_token: str,
     run_files_store: RunFiles | None,
 ) -> list[UUID]:
-    """Delete the previewed set: rows first (flushed, not committed), then each run's
-    named files, then commit; their report trees wait for the content-store sweep."""
+    """Delete the previewed set: commit rows and known CAS roots first, then remove each
+    run's named files; report trees wait for the content-store sweep."""
     root_id = root.analysis_id
     plan = await _plan(session, root, principal)
     if plan.token != preview_token:
@@ -268,9 +272,11 @@ async def delete_analysis(
     }
     benchmark_owners = await benchmark_analysis_owners(session, deleted)
     try:
-        # The predecessor key is deferred; checked here, a violation is refused before
-        # any file goes rather than failing the commit after.
-        await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+        # Check only the deferred predecessor key through deletion so a violation fails
+        # before any file goes without firing unrelated commit-time settlement triggers.
+        await session.execute(
+            sa.text(f"SET CONSTRAINTS {PREDECESSOR_CONSTRAINT} IMMEDIATE")
+        )
         # Predecessor deletion clears links across authors, as confirmation discloses;
         # finished follow-ups retain their owner and report.
         await session.execute(
@@ -301,13 +307,22 @@ async def delete_analysis(
         await session.flush()
         await notify_leaderboard_pages(session, rounds=rounds)
         await notify_benchmark_analyses(session, owner_ids=benchmark_owners)
+        await session.commit()
     except IntegrityError as exc:
         await session.rollback()
         raise PluginRunRefused(_STALE_MESSAGE, code="stale") from exc
-    # Failed file deletion keeps rows and known roots; manual cleanup leaves unknown
-    # in-flight CAS objects alone because publication and removal are not atomic.
+    # Commit before removing named run files so commit failures never drop live files;
+    # log per-prefix errors so remaining prefixes and workflow wakes still run.
     if run_files_store is not None:
         for analysis_id in deleted:
-            await run_files_store.delete_prefix(run_files(analysis_id))
-    await session.commit()
+            prefix = run_files(analysis_id)
+            try:
+                await run_files_store.delete_prefix(prefix)
+            except Exception:
+                _LOG.warning(
+                    "Post-commit run-file cleanup failed for deleted analysis %s (%s)",
+                    analysis_id,
+                    prefix,
+                    exc_info=True,
+                )
     return deleted

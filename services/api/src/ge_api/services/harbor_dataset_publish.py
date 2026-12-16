@@ -154,6 +154,20 @@ from ge_core.taxonomy_evidence import TaxonomyEvidenceError
 
 SessionScope = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
+#: Deferred canonical validators checked at flush without firing commit drains.
+CANONICAL_VALIDATION_CONSTRAINTS: tuple[str, ...] = (
+    "trg_canonical_dataset_membership_publication",
+    "trg_canonical_dataset_membership_publication_id",
+    "trg_canonical_dataset_membership_tasks",
+    "trg_canonical_component_binding",
+    "trg_canonical_app_binding_reviewed",
+    "trg_canonical_app_binding_private",
+    "trg_canonical_task_app_binding_tasks",
+    "trg_canonical_task_app_binding_reviewed",
+    "trg_canonical_task_app_binding_private",
+)
+_CANONICAL_CONSTRAINTS_SQL = ", ".join(CANONICAL_VALIDATION_CONSTRAINTS)
+
 
 @dataclass(frozen=True, slots=True)
 class ResolvedComponent:
@@ -1264,15 +1278,16 @@ class PostgresDatasetPublisher:
         writes, because `validate_canonical_dataset_membership()` compares the
         two and a count derived from anything else is a second source of truth.
 
-        Flushes but never commits -- the `SessionScope` owns that edge. The one
-        thing it does force is `SET CONSTRAINTS ALL IMMEDIATE`, which runs the
-        deferred membership and component-binding triggers here rather than at
-        commit. Same rows either way; the difference is that a violation
-        surfaces inside the publisher, where it can be attributed, instead of
-        out of whatever statement happens to end the transaction. With M3 that
-        now covers the two binding triggers as well: the disjointness of the
-        reviewed and private component tables, and the rule that every app
-        identity a task names binds exactly one of them.
+        Flushes but never commits -- the `SessionScope` owns that edge. It forces
+        only `CANONICAL_VALIDATION_CONSTRAINTS` immediate (then restores them
+        deferred), running the membership and component-binding validators here
+        while leaving commit-time settlement triggers deferred. Same rows either
+        way; the difference is that a violation surfaces inside the publisher,
+        where it can be attributed, instead of out of whatever statement happens
+        to end the transaction. With M3 that now covers the two binding triggers
+        as well: the disjointness of the reviewed and private component tables,
+        and the rule that every app identity a task names binds exactly one of
+        them.
 
         Takes the whole `PublicationPrecheck` rather than its reviewed half
         because the two halves are one decision. Handing this method only the
@@ -1436,7 +1451,12 @@ class PostgresDatasetPublisher:
                 )
             )
         await session.flush()
-        await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+        await session.execute(
+            sa.text(f"SET CONSTRAINTS {_CANONICAL_CONSTRAINTS_SQL} IMMEDIATE")
+        )
+        await session.execute(
+            sa.text(f"SET CONSTRAINTS {_CANONICAL_CONSTRAINTS_SQL} DEFERRED")
+        )
         # Lock new, prior-current, and contributing fork families in one sorted pass
         # before projection so crossed publishes and run completions cannot deadlock.
         from ge_api.services.canonical_task_counts import (
