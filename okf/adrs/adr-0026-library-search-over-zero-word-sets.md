@@ -83,9 +83,12 @@ that matched each task's text with `ILIKE` inside zero-cache took 3.4–6.5 s a 
    A canonical benchmark's Tasks page matches a member's name and title the same way through
    `search_lower_v1`, which a row trigger stores in the member row (STA-938-C). The trigger
    replaces RES-938's plan to rewrite both writer functions: it covers every write path and
-   waits out writers compiled before it, so none stores the old `lower` afterwards. `GET /tasks`
-   keeps PostgreSQL `ILIKE` for non-benchmark tasks, because evaluating the function on each row
-   measured 14 to 17 times slower ([catalog search index](../architectures/catalog-search-index.md)).
+   waits out writers compiled before it, so none stores the old `lower` afterwards.
+   For non-benchmark tasks, `GET /tasks` matches each piece against `tasks.search_text`
+   (STA-938-D). A row trigger stores the same pinned name and title for every visibility,
+   so visibility changes need no refresh. Keeping the text on the task gives the planner
+   column statistics and preserves the single-table page scan. Computing it during search
+   made counts [14 to 17 times slower](../architectures/catalog-search-index.md#generated-word-rule).
 
 Node 24.22.1 maps U+A7CE to U+A7CF. Python 3.13 keeps them distinct. With the decimal words
 0 through 18 and both characters, that gives 20 query pieces in Node and 21 in Python.
