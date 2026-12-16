@@ -1337,7 +1337,9 @@ export function useZeroCustomMemberList(
   const [first, setFirst] = useState<{ key: string; restarted: boolean }>();
   const decided = first?.key === deadlineKey ? first : undefined;
   const shown = useZeroPendingDeadline(result, decided?.restarted ? JSON.stringify([deadlineKey, "first page"]) : deadlineKey, partial, "customBenchmarks.members");
-  if (!decided && result !== undefined && (partial || shown === undefined || result !== ZERO_PENDING)) setFirst({ key: deadlineKey, restarted: partial && shown !== undefined });
+  // Review findings (same-key disable and enable keep the decision; other deadline reads lack the restart) stand invalid: after a whole
+  // list an enable shows it at once and a reopened first page still gets 3 s from its arrival, and no other read sends a partial window.
+  if (!decided && result !== undefined && (shown === undefined || result !== ZERO_PENDING)) setFirst({ key: deadlineKey, restarted: partial && shown !== undefined });
   else if (first && !decided) setFirst(undefined); // a switch to another key discards the last key's decision
   return shown;
 }
