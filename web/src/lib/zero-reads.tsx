@@ -1331,9 +1331,15 @@ export function useZeroCustomMemberList(
     emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.members",
   });
   const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
-  // A first page still waits for the rest, so the deadline that hands the list to REST keeps running.
+  // A first page still waits for the rest; the first wait under a key restarts its deadline once at that page,
+  // unless the deadline fired first or the wait ended without a page. Later pages and waits keep the clock.
   const partial = typeof result === "object" && "partial" in result && result.partial;
-  return useZeroPendingDeadline(result, deadlineKey, partial, "customBenchmarks.members");
+  const [first, setFirst] = useState<{ key: string; restarted: boolean }>();
+  const decided = first?.key === deadlineKey ? first : undefined;
+  const shown = useZeroPendingDeadline(result, decided?.restarted ? JSON.stringify([deadlineKey, "first page"]) : deadlineKey, partial, "customBenchmarks.members");
+  if (!decided && result !== undefined && (partial || shown === undefined || result !== ZERO_PENDING)) setFirst({ key: deadlineKey, restarted: partial && shown !== undefined });
+  else if (first && !decided) setFirst(undefined); // another key's decision never outlives a switch
+  return shown;
 }
 /** Open the shared published benchmark list in the replica. */
 const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;
