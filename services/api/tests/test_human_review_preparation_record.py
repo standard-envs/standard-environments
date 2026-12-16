@@ -908,7 +908,7 @@ async def test_route_generation_checked_before_first_write(monkeypatch, retag):
     )
 
     predecessor = SimpleNamespace(
-        job_id=uuid4(), deployment="local", review_route_token=None
+        job_id=uuid4(), deployment="archive", review_route_token=None
     )
 
     async def routes(session, owners):
@@ -948,7 +948,7 @@ async def test_route_generation_checked_before_first_write(monkeypatch, retag):
         """Rotate generations on actual deployment moves as the capture trigger does."""
         if retag:
             moved = predecessor if retag == "predecessor" else job
-            for deployment in ("staging", "local"):
+            for deployment in ("staging", moved.deployment):
                 moved.deployment = deployment
                 moved.review_route_token = uuid4()
         return [], [{"slot_id": str(row.slot.slot_id), "state": "unavailable"}], False
@@ -964,5 +964,9 @@ async def test_route_generation_checked_before_first_write(monkeypatch, retag):
         world.session.flush.assert_not_awaited()
         world._touch_review_events.assert_not_awaited()
     else:
-        assert (await attempt).read is world.read_result
+        receipt = await attempt
+        assert receipt.read is world.read_result
+        assert receipt.owner_deployments == {
+            (world.group_id, world.task_id): frozenset({"local", "archive"})
+        }
         world.session.add.assert_called_once_with(world.new_collection)

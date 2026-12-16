@@ -442,13 +442,18 @@ def _build_receipt(
     routes: frozenset[ReviewRoute],
 ) -> HumanReviewPreparationReceipt:
     """Bundle the public read with the verified scope, family and owner evidence."""
+    # A retained predecessor can owe a retry on another deployment.
+    deployments = dict(owner_deployments)
+    for route in routes:
+        if route.owner in covered_owners:
+            deployments[route.owner] |= frozenset({route.deployment})
     return HumanReviewPreparationReceipt(
         read=read,
         scope_key=scope.key,
         family=family,
         covered_owners=covered_owners,
         inventory_digest=identity,
-        owner_deployments=owner_deployments,
+        owner_deployments=MappingProxyType(deployments),
         routes=routes,
     )
 
