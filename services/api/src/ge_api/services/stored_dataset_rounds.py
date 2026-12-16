@@ -233,6 +233,9 @@ async def dataset_rounds_for_store(
         else {idx + 1: task_id for idx, task_id in enumerate(task_ids)}
     )
     trial_ids = {trial for row in rows for trial in row["dependencies"]}
+    # Review finding (hidden member enters `gap_task_ids`) does not hold: `gaps` CTE
+    # filters `public_task_clause()` before aggregating `missing_ordinals`, so hidden
+    # members never appear in `missing_ordinals` or `gap_task_ids`.
     gap_task_ids = sorted(
         {
             ordinal_to_task[ordinal]

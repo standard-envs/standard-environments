@@ -78,3 +78,8 @@ revocation—including a trial's first inclusion.
   `analyze_board_parts`.
 - The migration ships in its own release (part A of `STA-869`) before signed-in Zero publishes the
   new columns (part B, `STA-1019`) and before the web reads them (part C).
+- **Custom benchmarks (`stored_benchmark_rounds`) left out:** custom benchmark stored rounds are
+  not published over Zero, are scoped to one benchmark owner's principal (which may legitimately
+  include private tasks and private runs via explicit shares or org membership), and already fall
+  back to live reads when absent; commit-time public withdrawal applies only to public
+  `stored_dataset_rounds`.

@@ -939,7 +939,7 @@ async def project_changes(
 
 async def _removes(session: AsyncSession, rows: Sequence[Any]) -> bool:
     """Whether queue rows may remove or hide data: a family-wide row a task's change
-    or delete queued, or a job gone, purged, private, draft-linked or trial-less."""
+    or delete queued, or a non-insert job gone, purged, private, draft, or empty."""
     if any(row.job_id is None and not row.queued_by_insert for row in rows):
         return True
     jobs = {row.job_id for row in rows if row.job_id is not None}
@@ -954,9 +954,19 @@ async def _removes(session: AsyncSession, rows: Sequence[Any]) -> bool:
     )
     if len(set(alive)) < len(jobs):
         return True
+    # Only non-insert rows (updates/deletes) can hide previously public data;
+    # a freshly inserted job or private launch has nothing to withdraw.
+    non_insert_jobs = {
+        row.job_id
+        for row in rows
+        if row.job_id is not None and not row.queued_by_insert
+    }
+    if not non_insert_jobs:
+        return False
+    non_insert_ids = uuid_array(non_insert_jobs)
     hidden_or_empty = sa.select(
         sa.exists().where(
-            JobSubmission.job_id == sa.any_(ids),
+            JobSubmission.job_id == sa.any_(non_insert_ids),
             sa.or_(
                 ~job_evidence_allowed(None),
                 sa.exists().where(

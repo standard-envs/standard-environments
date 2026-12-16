@@ -91,6 +91,7 @@ _ROW_TRIGGERS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
                 " version, digest ON tasks FOR EACH ROW WHEN ("
                 f"({_PUBLIC_TASK.format(t='OLD')}"
                 f" AND NOT {_PUBLIC_TASK.format(t='NEW')})"
+                " OR (OLD.visibility = 'benchmark' AND NEW.visibility <> 'benchmark')"
                 " OR (OLD.generated_origin IS DISTINCT FROM 'unapproved'"
                 " AND NEW.generated_origin = 'unapproved')"
                 " OR OLD.org IS DISTINCT FROM NEW.org"
@@ -319,8 +320,6 @@ BEGIN
         SELECT id AS trial_id FROM taken WHERE source = 'trial'
         UNION SELECT r.trial_id FROM trials r
             JOIN taken tk ON tk.source = 'job' AND tk.id = r.job_id
-        UNION SELECT r.trial_id FROM trials r
-            JOIN queued_tasks qt ON qt.task_id = r.task_id
     ),
     queued_families AS (
         SELECT DISTINCT t.org, t.name FROM tasks t
