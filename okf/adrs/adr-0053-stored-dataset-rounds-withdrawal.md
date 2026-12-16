@@ -49,8 +49,14 @@ revocation—including a trial's first inclusion.
    `task_run_returns` (`UPDATE`/`DELETE`), `draft_revision_runs` (`INSERT`/`UPDATE OF job_id`),
    `canonical_dataset_tasks` (`INSERT`/`UPDATE`/`DELETE`), and `score_refresh_queue`
    (`INSERT`/`DELETE`, queuing one representative task per family via `ORDER BY version DESC LIMIT
-   1`) queue compact `(txid, source, id)` rows into `stored_dataset_rounds_pending`. One
-   `DEFERRABLE INITIALLY DEFERRED` constraint trigger (`settle_stored_dataset_rounds()`) drains
+   1`) are installed as `DEFERRABLE INITIALLY DEFERRED` constraint triggers (`zz_sdr_*`) that queue
+   compact `(txid, source, id)` rows into `stored_dataset_rounds_pending` during commit wave 1
+   (taking zero locks on `stored_dataset_rounds` or stored-page tables). Because each wave-1 insert
+   into `stored_dataset_rounds_pending` appends `stored_dataset_rounds_settle` to commit wave 2,
+   every legacy `stored_page_flags` and `stored_page_mark_flag_*` trigger across the entire
+   transaction completes before `settle_stored_dataset_rounds()` acquires any `stored_dataset_rounds`
+   lock, eliminating cross-table lock-order cycles. One `DEFERRABLE INITIALLY DEFERRED` constraint
+   trigger (`settle_stored_dataset_rounds()`) then drains
    the transaction's pending rows in one set-based pass, expands affected datasets across both
    withdrawals and score/mark flags, locks every affected `stored_dataset_rounds` row once in
    `ORDER BY dataset_id FOR UPDATE`, never writes `analyze_board_parts`, increments

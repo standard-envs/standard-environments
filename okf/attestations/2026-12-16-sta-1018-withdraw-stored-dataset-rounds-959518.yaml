@@ -61,3 +61,10 @@
   status: pass
   method: "Visibly re-read edited OKF passages after PR #4059 Round 1 redesign (adr-0053:1-130 in full, analyze-board.md:655-685, dataset-taxonomy-publication.md:1180-1198) against stored_dataset_round_withdrawal.py, stored_dataset_rounds.py, analyze_stats.py, and 20261216_stored_dataset_round_withdrawal.py; rest of analyze-board.md and dataset-taxonomy-publication.md not re-read."
   details: "Updated for PR #4059 Round 1 redesign: unified set-based score/mark flag updates in settle_stored_dataset_rounds() with zz_sdr_* trigger-order pairs, removed clearing_mark_digest prediction, FOR NO KEY UPDATE serialization for latest_analysis_id, hidden-gap backfill check, and Cubic P3 wording clarifications."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "agent9/sta-1018-withdraw-stored-dataset-rounds"
+  at: "2026-12-16T06:51:34.590495Z"
+  kind: reread
+  status: pass
+  method: "Visibly re-read adr-0053 lines 46-89 after adding Wave 1->Wave 2 deferred constraint trigger details against stored_dataset_round_withdrawal.py and 20261216_stored_dataset_round_withdrawal.py."
+  details: "Documented Wave 1->Wave 2 deferred constraint triggers preventing cross-table deadlocks with legacy stored_page_flags."

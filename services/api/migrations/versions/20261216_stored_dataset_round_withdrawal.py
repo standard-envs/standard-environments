@@ -336,103 +336,59 @@ _LATEST_ANALYSIS_HELPER_FN = (
     " WHERE c.round_id = p_round_id AND c.latest_analysis_id IS DISTINCT FROM v_latest;"
     " END; $$"
 )
-_SETTLE_FN = f"""CREATE OR REPLACE FUNCTION settle_stored_dataset_rounds()
-RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-    v_has_flag_change boolean;
-    v_direct_datasets uuid[];
-    v_withdrawal_datasets uuid[];
-    v_affected uuid[];
+_SETTLE_FN = f"""CREATE OR REPLACE FUNCTION settle_stored_dataset_rounds() RETURNS trigger
+LANGUAGE plpgsql AS $$ DECLARE
+    v_has_flag_change boolean; v_direct_datasets uuid[]; v_withdrawal_datasets uuid[]; v_affected uuid[];
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM stored_dataset_rounds_pending p
-        WHERE p.txid = NEW.txid AND p.source = NEW.source AND p.id = NEW.id) THEN
-        RETURN NULL;
-    END IF;
-    WITH taken AS (
-        DELETE FROM stored_dataset_rounds_pending WHERE txid = NEW.txid
-        RETURNING source, id
-    ),
+    IF NOT EXISTS (SELECT 1 FROM stored_dataset_rounds_pending p WHERE p.txid = NEW.txid AND p.source = NEW.source AND p.id = NEW.id) THEN RETURN NULL; END IF;
+    WITH taken AS (DELETE FROM stored_dataset_rounds_pending WHERE txid = NEW.txid RETURNING source, id),
     queued_tasks AS (
         SELECT id AS task_id FROM taken WHERE source IN ('task', 'family_task')
-        UNION SELECT r.task_id FROM trials r
-            JOIN taken tk ON tk.source = 'trial' AND tk.id = r.trial_id
-        UNION SELECT j.task_id FROM job_submissions j
-            JOIN taken tk ON tk.source = 'job' AND tk.id = j.job_id
-        UNION SELECT r.task_id FROM trials r
-            JOIN taken tk ON tk.source = 'job' AND tk.id = r.job_id
-    ),
+        UNION SELECT r.task_id FROM trials r JOIN taken tk ON tk.source = 'trial' AND tk.id = r.trial_id
+        UNION SELECT j.task_id FROM job_submissions j JOIN taken tk ON tk.source = 'job' AND tk.id = j.job_id
+        UNION SELECT r.task_id FROM trials r JOIN taken tk ON tk.source = 'job' AND tk.id = r.job_id),
     flag_tasks AS (
         SELECT id AS task_id FROM taken WHERE source = 'task_flag'
-        UNION SELECT t2.task_id FROM taken tk
-            JOIN tasks t1 ON t1.task_id = tk.id
-            JOIN tasks t2 ON t2.org = t1.org AND t2.name = t1.name
-            WHERE tk.source = 'family_flag'
-    ),
+        UNION SELECT t2.task_id FROM taken tk JOIN tasks t1 ON t1.task_id = tk.id JOIN tasks t2 ON t2.org = t1.org AND t2.name = t1.name WHERE tk.source = 'family_flag'),
     mark_boards AS (SELECT id AS board_id FROM taken WHERE source = 'mark_flag'),
     queued_trials AS (
         SELECT id AS trial_id FROM taken WHERE source = 'trial'
-        UNION SELECT r.trial_id FROM trials r
-            JOIN taken tk ON tk.source = 'job' AND tk.id = r.job_id
-    ),
+        UNION SELECT r.trial_id FROM trials r JOIN taken tk ON tk.source = 'job' AND tk.id = r.job_id),
     queued_families AS (
-        SELECT DISTINCT t.org, t.name FROM tasks t
-            JOIN queued_tasks qt ON qt.task_id = t.task_id
-        UNION SELECT DISTINCT trr.parent_org AS org, trr.parent_name AS name
-            FROM task_run_returns trr JOIN queued_tasks qt ON qt.task_id = trr.fork_task_id
-    ),
+        SELECT DISTINCT t.org, t.name FROM tasks t JOIN queued_tasks qt ON qt.task_id = t.task_id
+        UNION SELECT DISTINCT trr.parent_org AS org, trr.parent_name AS name FROM task_run_returns trr JOIN queued_tasks qt ON qt.task_id = trr.fork_task_id),
     direct_ds AS (
         SELECT id AS dataset_id FROM taken WHERE source = 'dataset'
-        UNION SELECT s.dataset_id FROM stored_dataset_rounds s
-            JOIN taken tk ON tk.source = 'board' AND tk.id = s.board_id
-    ),
+        UNION SELECT s.dataset_id FROM stored_dataset_rounds s JOIN taken tk ON tk.source = 'board' AND tk.id = s.board_id),
     withdrawal_ds AS (
         SELECT dataset_id FROM direct_ds
-        UNION SELECT DISTINCT m.dataset_id FROM canonical_dataset_tasks m
-            JOIN tasks t ON t.task_id = m.task_id
-            JOIN queued_families qf ON qf.org = t.org AND qf.name = t.name
+        UNION SELECT DISTINCT m.dataset_id FROM canonical_dataset_tasks m JOIN tasks t ON t.task_id = m.task_id JOIN queued_families qf ON qf.org = t.org AND qf.name = t.name
         UNION SELECT s.dataset_id FROM stored_dataset_rounds s
             WHERE s.trial_ids && COALESCE((SELECT array_agg(trial_id) FROM queued_trials), '{{}}'::uuid[])
                OR s.gap_task_ids && COALESCE((SELECT array_agg(task_id) FROM queued_tasks), '{{}}'::uuid[])
-               OR s.task_ids && COALESCE((SELECT array_agg(task_id) FROM queued_tasks), '{{}}'::uuid[])
-    ),
+               OR s.task_ids && COALESCE((SELECT array_agg(task_id) FROM queued_tasks), '{{}}'::uuid[])),
     affected_ds AS (
         SELECT dataset_id FROM withdrawal_ds
         UNION SELECT s.dataset_id FROM stored_dataset_rounds s
             WHERE s.task_ids && COALESCE((SELECT array_agg(task_id) FROM flag_tasks), '{{}}'::uuid[])
-               OR s.board_id = ANY(COALESCE((SELECT array_agg(board_id) FROM mark_boards), '{{}}'::uuid[]))
-    )
-    SELECT
-        EXISTS (SELECT 1 FROM taken WHERE source IN ('task', 'task_flag', 'family_flag', 'mark_flag')),
+               OR s.board_id = ANY(COALESCE((SELECT array_agg(board_id) FROM mark_boards), '{{}}'::uuid[])))
+    SELECT EXISTS (SELECT 1 FROM taken WHERE source IN ('task', 'task_flag', 'family_flag', 'mark_flag')),
         COALESCE((SELECT array_agg(DISTINCT dataset_id) FROM direct_ds), '{{}}'::uuid[]),
         COALESCE((SELECT array_agg(DISTINCT dataset_id) FROM withdrawal_ds), '{{}}'::uuid[]),
-        COALESCE((SELECT array_agg(s.dataset_id ORDER BY s.dataset_id)
-            FROM stored_dataset_rounds s WHERE s.dataset_id IN (SELECT dataset_id FROM affected_ds)), '{{}}'::uuid[])
+        COALESCE((SELECT array_agg(s.dataset_id ORDER BY s.dataset_id) FROM stored_dataset_rounds s WHERE s.dataset_id IN (SELECT dataset_id FROM affected_ds)), '{{}}'::uuid[])
     INTO v_has_flag_change, v_direct_datasets, v_withdrawal_datasets, v_affected;
     IF cardinality(v_affected) = 0 THEN RETURN NULL; END IF;
-    PERFORM 1 FROM stored_dataset_rounds s WHERE s.dataset_id = ANY(v_affected)
-        ORDER BY s.dataset_id FOR UPDATE;
+    PERFORM 1 FROM stored_dataset_rounds s WHERE s.dataset_id = ANY(v_affected) ORDER BY s.dataset_id FOR UPDATE;
     UPDATE stored_dataset_rounds s SET
-        withdrawal_seq = CASE WHEN s.dataset_id = ANY(v_withdrawal_datasets)
-            THEN s.withdrawal_seq + 1 ELSE s.withdrawal_seq END,
-        published = CASE
-            WHEN s.dataset_id = ANY(v_direct_datasets) THEN false
-            WHEN s.dataset_id = ANY(v_withdrawal_datasets) AND s.published
-                 AND ({_TRIAL_DEPENDENCIES_REVOKED} OR {_GAP_TASKS_REVOKED}) THEN false
-            ELSE s.published END,
-        scores_updating = CASE WHEN v_has_flag_change
-            THEN ({_PUBLIC_QUEUED} OR {_MARKED}) ELSE s.scores_updating END,
-        scores_stale = CASE WHEN v_has_flag_change
-            THEN {_PUBLIC_STALE} ELSE s.scores_stale END
-    WHERE s.dataset_id = ANY(v_affected)
-      AND (
-        s.dataset_id = ANY(v_withdrawal_datasets)
-        OR (v_has_flag_change AND (s.scores_updating, s.scores_stale) IS DISTINCT FROM (
-            {_PUBLIC_QUEUED} OR {_MARKED}, {_PUBLIC_STALE}
-        ))
-      );
+        withdrawal_seq = CASE WHEN s.dataset_id = ANY(v_withdrawal_datasets) THEN s.withdrawal_seq + 1 ELSE s.withdrawal_seq END,
+        published = CASE WHEN s.dataset_id = ANY(v_direct_datasets) THEN false
+            WHEN s.dataset_id = ANY(v_withdrawal_datasets) AND s.published AND ({_TRIAL_DEPENDENCIES_REVOKED} OR {_GAP_TASKS_REVOKED}) THEN false ELSE s.published END,
+        scores_updating = CASE WHEN v_has_flag_change THEN ({_PUBLIC_QUEUED} OR {_MARKED}) ELSE s.scores_updating END,
+        scores_stale = CASE WHEN v_has_flag_change THEN {_PUBLIC_STALE} ELSE s.scores_stale END
+    WHERE s.dataset_id = ANY(v_affected) AND (s.dataset_id = ANY(v_withdrawal_datasets)
+        OR (v_has_flag_change AND (s.scores_updating, s.scores_stale) IS DISTINCT FROM ({_PUBLIC_QUEUED} OR {_MARKED}, {_PUBLIC_STALE})));
     RETURN NULL;
-END;
-$$"""  # noqa: E501
+END; $$"""  # noqa: E501
 _SETTLE_TRIGGER = (
     "CREATE CONSTRAINT TRIGGER stored_dataset_rounds_settle"
     " AFTER INSERT ON stored_dataset_rounds_pending DEFERRABLE INITIALLY DEFERRED"
@@ -482,9 +438,18 @@ def _upgrade_ddl() -> tuple[str, ...]:
             f" LANGUAGE plpgsql AS $$ BEGIN {body} RETURN NULL; END; $$"
         )
         for trg_name, _table, event_when in triggers:
-            stmts.append(
-                f"CREATE TRIGGER {trg_name} {event_when} EXECUTE FUNCTION {fn_name}()"
-            )
+            if trg_name.startswith("zz_sdr_"):
+                ev, rest = event_when.split(" FOR EACH ROW", 1)
+                stmts.append(
+                    f"CREATE CONSTRAINT TRIGGER {trg_name} {ev}"
+                    f" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW{rest}"
+                    f" EXECUTE FUNCTION {fn_name}()"
+                )
+            else:
+                stmts.append(
+                    f"CREATE TRIGGER {trg_name} {event_when}"
+                    f" EXECUTE FUNCTION {fn_name}()"
+                )
     return tuple(stmts)
 
 
@@ -547,20 +512,12 @@ def upgrade() -> None:
         sa.Column("source", sa.Text(), primary_key=True),
         sa.Column("id", sa.Uuid(), primary_key=True),
     )
-    op.execute(  # bounded: single set-based update of ready round analyses
-        BACKFILL_LATEST_ANALYSIS
-    )
-    op.execute(  # bounded: single set-based update over stored_dataset_rounds (~569)
-        BACKFILL_STORED_ROUNDS
-    )
+    op.execute(BACKFILL_LATEST_ANALYSIS)  # bounded: ready round analyses
+    op.execute(BACKFILL_STORED_ROUNDS)  # bounded: stored_dataset_rounds (~569)
     for statement in _upgrade_ddl():
         op.execute(statement)  # bounded: static DDL functions and triggers
-    op.execute(  # bounded: catch-up update of ready round analyses after DDL
-        BACKFILL_LATEST_ANALYSIS
-    )
-    op.execute(  # bounded: catch-up update over stored_dataset_rounds (~569)
-        BACKFILL_STORED_ROUNDS
-    )
+    op.execute(BACKFILL_LATEST_ANALYSIS)  # bounded: catch-up ready analyses
+    op.execute(BACKFILL_STORED_ROUNDS)  # bounded: catch-up stored rounds (~569)
 
 
 def downgrade() -> None:
