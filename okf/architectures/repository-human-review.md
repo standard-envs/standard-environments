@@ -8,6 +8,7 @@ sources:
   - resource: "services/api/src/ge_api/services/human_review_bindings.py"
   - resource: "services/api/src/ge_api/services/human_reviews.py"
   - resource: "services/api/src/ge_api/services/human_review_access.py"
+  - resource: "services/api/src/ge_api/services/human_review_capture.py"
   - resource: "services/api/src/ge_api/services/human_review_reads.py"
   - resource: "services/api/src/ge_api/routers/human_reviews.py"
   - resource: "services/api/src/ge_api/db/tables/human_reviews.py"
@@ -20,6 +21,7 @@ covers:
   - "services/api/src/ge_api/routers/human_reviews.py"
   - "services/api/migrations/versions/20261101_human_reviews.py"
   - "services/api/migrations/versions/20261101_review_across_groups.py"
+  - "services/api/migrations/versions/20261216_human_review_capture.py"
   - "services/worker/src/ge_worker/human_reviews.py"
   - "web/src/components/human-review*"
   - "web/src/components/run-delete.tsx"
@@ -614,8 +616,19 @@ first bump creates each row. The bump's foreign-key check may wait on a deletion
 locks the group. A deletion of the writer's own task holds that family's review key
 before any row, and both transactions of a deletion of the writer's benchmark hold that
 benchmark's review key before any row, so neither waits on the writer while holding the
-group. There are no triggers on core tables, so writes to tasks, trials and jobs do not
-depend on this feature. The `runGroups.reviewEvents` query opens a row by the group's stored keys
+group. Zero display events (`run_group_review_events`) install no triggers on core tables.
+Separately, migration `859b4c2e1f0a` (`STA-859B`, rendered from
+`services/api/src/ge_api/services/human_review_capture.py`) installs private, FK-free
+append-only capture triggers into `human_review_requests` across the nine review source
+tables (`job_submissions`, `run_group_attempt_executions`, `run_group_jobs`,
+`run_group_attempt_current_executions`, `run_group_tasks`, `run_groups`,
+`run_group_task_revisions`, `human_review_collections`, and `tasks`), plus
+`job_submissions.review_route_token` (rotated `BEFORE UPDATE` on deployment changes),
+`run_group_tasks.review_claim_token`, and private `human_review_recipients` and
+`human_review_capture_state` tables. These capture triggers take no foreign keys, no
+advisory locks, and no deferred settlement pass in ADR-0054's four-pass commit order, and
+none of the capture tables or token columns is published to Zero; `prepare_reviews()` keeps
+the full selector until Slice E (`ADR-0055`). The `runGroups.reviewEvents` query opens a row by the group's stored keys
 (`run_group_keys`, [zero display sync](zero-display-sync.md)), and the web
 invalidates that group's review reads (an open reader, a run menu's shown line) when the
 revision changes, with no per-item timer. A group with no row simply has no events.
