@@ -1,21 +1,36 @@
 """A benchmark's ordinary readers get its committed groups through its own read context,
-and each family whose totals differ from the owner's is replaced whole (STA-878a)."""
+each differing family is replaced whole (STA-878a), and the drain stores it (STA-878b)."""
 
+import logging
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
+from run_group_summary_support import _migration
 from sqlalchemy.dialects import postgresql
 
-from ge_api.db.tables import LeaderboardTaskTotals, RunGroup
+from ge_api.db.tables import (
+    LeaderboardTaskTotals,
+    LeaderboardTotalsAudience,
+    RunGroup,
+)
 from ge_api.services import benchmark_reader_totals, leaderboard_groups
 from ge_api.services.benchmark_reader_totals import (
     ORDINARY_AUDIENCE,
+    READER_WRITER_VERSION,
+    ReaderState,
+    covered,
     family_replacement,
+    reader_writes,
 )
-from ge_api.services.leaderboard_totals import TOTALS_COLUMNS
+from ge_api.services.leaderboard_totals import TOTALS_COLUMNS, WRITER_VERSION
 
 BENCHMARK = uuid4()
 #: The owner's stored key, and the ordinary readers' rows of the same benchmark.
@@ -239,3 +254,407 @@ def test_a_named_family_empty_on_both_sides_is_compared_and_kept():
     found = family_replacement([], [], ["org/gone"])
 
     assert found.compared == {"org/gone"} and found.families == {}
+
+
+#: The revision that adds the audience manifests and the owner generation (STA-878b).
+AUDIENCE_MIGRATION = (
+    Path(__file__).resolve().parents[1]
+    / "migrations/versions/20261216_leaderboard_totals_audiences.py"
+)
+
+
+def _manifest(
+    generation: int = 1,
+    base: int = 0,
+    replaced: dict[str, int] | None = None,
+    families: list[str] | None = None,
+    version: int = READER_WRITER_VERSION,
+) -> dict[str, Any]:
+    """A reader audience row as `leaderboard_totals_audiences` holds it."""
+    replaced = {"org/h": 1} if replaced is None else replaced
+    return {
+        "benchmark_id": BENCHMARK,
+        "audience": ORDINARY_AUDIENCE,
+        "generation": generation,
+        "base_generation": base,
+        "families": sorted(replaced) if families is None else families,
+        "replaced_keys": sorted(replaced),
+        "replaced_rows": [replaced[key] for key in sorted(replaced)],
+        "writer_version": version,
+    }
+
+
+def _owner_generation(generation: int) -> dict[str, Any]:
+    """The owner's row, whose generation the trigger raises on each owner write."""
+    return {**_manifest(generation=generation, replaced={}), "audience": ""}
+
+
+class _Store:
+    """One drain transaction for the benchmark: answers its audience rows, the owner's
+    stored rows and the readers' projection, and keeps each write in order."""
+
+    def __init__(
+        self,
+        base: list[dict],
+        reader: list[dict],
+        audiences: list[dict] = (),  # type: ignore[assignment]
+        *,
+        gone: bool = False,
+        fail: str | None = None,
+    ) -> None:
+        """Hold the rows each read answers; a write to the table *fail* raises."""
+        self.base, self.reader, self.audiences = base, reader, list(audiences)
+        self.gone, self.fail = gone, fail
+        self.writes: list[tuple[str, str, Any]] = []
+
+    async def get(self, entity: Any, key: Any) -> Any:
+        """The benchmark row, unless it is gone."""
+        return None if self.gone else SimpleNamespace(benchmark_id=key)
+
+    @asynccontextmanager
+    async def begin_nested(self):
+        """A savepoint that drops the writes made inside it when it raises."""
+        kept = len(self.writes)
+        try:
+            yield
+        except Exception:
+            del self.writes[kept:]
+            raise
+
+    async def execute(self, statement: Any, params: Any = None) -> Any:
+        """Record a write, or answer a read with the rows of the table it reads."""
+        if isinstance(statement, sa.Insert | sa.Delete):
+            table = statement.table.name
+            if table == self.fail:
+                raise RuntimeError("interrupted")
+            kind = "insert" if isinstance(statement, sa.Insert) else "delete"
+            self.writes.append((kind, table, statement if params is None else params))
+            return SimpleNamespace()
+        froms = statement.get_final_froms()
+        if LeaderboardTotalsAudience.__table__ in froms:
+            rows = self.audiences
+        elif LeaderboardTaskTotals.__table__ in froms:
+            rows = self.base
+        else:
+            rows = self.reader
+        return SimpleNamespace(mappings=lambda: iter(rows))
+
+
+def _stamp(statement: Any) -> dict[str, Any]:
+    """The values an audience upsert writes, by column."""
+    params = statement.compile(dialect=postgresql.dialect()).params
+    columns = LeaderboardTotalsAudience.__table__.c.keys()
+    return {name: params[name] for name in columns if name in params}
+
+
+def _counts(rows: list[dict]) -> dict[str, int]:
+    """The readers' rows per family, as stored."""
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row["task_key"]] = counts.get(row["task_key"], 0) + 1
+    return counts
+
+
+async def test_a_rowless_owner_with_one_reader_attempt_stores_complete_coverage(
+    monkeypatch,
+):
+    """The owner holds no rows and no generation yet and its readers one attempt in H:
+    H is replaced by that row alone, and the stamp on generation 0 covers it."""
+    _projection(monkeypatch)
+    d = _row("org/h", 4, owner=READER)
+    session = _Store(base=[], reader=[d])
+
+    await benchmark_reader_totals.store_reader_totals(session, BENCHMARK, None)
+
+    dropped, inserted, stamped = session.writes
+    assert dropped[:2] == ("delete", "leaderboard_task_totals")
+    assert _criteria(dropped[2]) == [
+        *OWNER_ROWS[:2],
+        ("leaderboard_task_totals.creator = %(creator_1)s", ORDINARY_AUDIENCE),
+    ]
+    assert inserted == ("insert", "leaderboard_task_totals", [d])
+    assert stamped[:2] == ("insert", "leaderboard_totals_audiences")
+    manifest = _stamp(stamped[2])
+    assert manifest == _manifest()
+    assert covered(ReaderState(manifest, 0, _counts(inserted[2]), stale_owner=False))
+
+
+async def test_an_interrupted_rewrite_cannot_cover_the_new_owner_rows(
+    monkeypatch, caplog
+):
+    """A drain rewrote the owner, so the trigger raised its generation to 1, and the
+    readers' write failed before its stamp: the failure is logged, the drain goes on,
+    and the manifest stamped on generation 0 covers nothing now."""
+    _projection(monkeypatch)
+    old = _manifest()
+    session = _Store(
+        base=[_row("org/f", 1)],
+        reader=[_row("org/h", 4, owner=READER)],
+        audiences=[_owner_generation(1), old],
+        fail="leaderboard_totals_audiences",
+    )
+    other = uuid4()
+    stored = AsyncMock(side_effect=benchmark_reader_totals.store_reader_totals)
+    monkeypatch.setattr(benchmark_reader_totals, "store_reader_totals", stored)
+
+    with caplog.at_level(logging.WARNING, logger=benchmark_reader_totals.logger.name):
+        await benchmark_reader_totals.store_readers(
+            session, {BENCHMARK: None, other: {H}}
+        )
+
+    assert [call.args[1:] for call in stored.await_args_list] == [
+        (BENCHMARK, None),
+        (other, {H}),
+    ][:: 1 if BENCHMARK < other else -1]
+    assert session.writes == []
+    assert (
+        f"leaderboard reader totals failed benchmark={BENCHMARK} "
+        "type=RuntimeError error=interrupted"
+    ) in caplog.messages
+    before = ReaderState(old, 0, {"org/h": 1}, stale_owner=False)
+    assert covered(before)
+    assert not covered(replace(before, owner_generation=1))
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({}, True),
+        ({"manifest": None}, False),
+        ({"manifest": _manifest(version=READER_WRITER_VERSION - 1)}, False),
+        ({"owner_generation": 2}, False),
+        ({"rows": {}}, False),
+        ({"rows": {"org/h": 2}}, False),
+        ({"rows": {"org/h": 1, "org/g": 1}}, False),
+        ({"stale_owner": True}, False),
+        ({"manifest": _manifest(replaced={"org/h": 1, "org/f": 0})}, True),
+    ],
+    ids=[
+        "stamped",
+        "no-manifest",
+        "older-writer",
+        "owner-moved",
+        "missing-row",
+        "extra-row",
+        "stray-family",
+        "older-owner-row",
+        "empty-replacement",
+    ],
+)
+def test_covered_needs_every_part_of_the_stamp(change, expected):
+    """An answer covers its owner rows only when stamped by this writer on the owner's
+    current generation, with exactly the rows it expects and no older owner row."""
+    state = ReaderState(_manifest(), 0, {"org/h": 1}, stale_owner=False)
+
+    assert covered(replace(state, **change)) is expected
+
+
+async def test_a_narrowed_rewrite_merges_into_the_manifest(monkeypatch):
+    """Rewriting G and F keeps H's replacement, adds G's, drops F's now that the
+    readers' F equals the owner's, and leaves out a named family neither side holds."""
+    _projection(monkeypatch)
+    old = _manifest(generation=4, base=6, replaced={"org/f": 0, "org/h": 1})
+    old["families"] = ["org/f", "org/g", "org/h"]
+    session = _Store(
+        base=[_row("org/f", 1), _row("org/g", 3)],
+        reader=[_row("org/f", 1, owner=READER), _row("org/g", 5, owner=READER)],
+        audiences=[_owner_generation(7), old],
+    )
+
+    await benchmark_reader_totals.store_reader_totals(
+        session, BENCHMARK, {F, G, ("org", "gone")}
+    )
+
+    dropped, inserted, stamped = session.writes
+    assert _criteria(dropped[2])[-1] == (
+        "leaderboard_task_totals.task_key = ANY (%(param_1)s::TEXT[])",
+        ["org/f", "org/g", "org/gone"],
+    )
+    assert inserted[2] == [session.reader[1]]
+    manifest = _stamp(stamped[2])
+    assert manifest["families"] == ["org/f", "org/g", "org/h"]
+    assert dict(zip(manifest["replaced_keys"], manifest["replaced_rows"])) == {
+        "org/g": 1,
+        "org/h": 1,
+    }
+    assert (manifest["generation"], manifest["base_generation"]) == (5, 7)
+
+
+async def test_a_gone_benchmark_keeps_no_reader_rows_or_manifest(monkeypatch):
+    """Once the benchmark row is gone its readers' rows and audience rows are deleted
+    and nothing is built or stamped."""
+    built, _ = _projection(monkeypatch)
+    session = _Store(base=[], reader=[_row("org/h", 4, owner=READER)], gone=True)
+
+    await benchmark_reader_totals.store_reader_totals(session, BENCHMARK, None)
+
+    assert [write[:2] for write in session.writes] == [
+        ("delete", "leaderboard_task_totals"),
+        ("delete", "leaderboard_totals_audiences"),
+    ]
+    assert built == []
+
+
+def test_each_holder_is_rewritten_narrowed_whole_or_left():
+    """A reader follows its owner whole; a covered one is narrowed to its families when
+    its owner was narrowed or untouched; an uncovered one under a narrowed owner is
+    rewritten whole, and under an untouched owner is left to the start pass."""
+    ids = sorted(uuid4() for _ in range(5))
+    good = ReaderState(_manifest(), 0, {"org/h": 1}, stale_owner=False)
+    bad = replace(good, manifest=None)
+    before = dict(zip(ids, [good, good, bad, good, bad], strict=True))
+    holders = {benchmark: {F} for benchmark in ids}
+    rewritten = {ids[0]: True, ids[1]: False, ids[2]: False}
+
+    assert reader_writes(before, holders, rewritten) == {
+        ids[0]: None,
+        ids[1]: {F},
+        ids[2]: None,
+        ids[3]: {F},
+    }
+
+
+async def test_reader_states_reads_each_benchmark_once():
+    """One read of the audience rows and one of the totals give each benchmark its
+    manifest, owner generation, readers' rows per family and any older owner row."""
+    first, second, third = sorted(uuid4() for _ in range(3))
+    audiences = [
+        {**_owner_generation(3), "benchmark_id": first},
+        {**_manifest(base=3), "benchmark_id": first},
+        {**_owner_generation(2), "benchmark_id": second},
+    ]
+    totals = [
+        {"owner_id": first, "creator": ORDINARY_AUDIENCE, "task_key": "org/h"}
+        | {"rows": 1, "oldest": WRITER_VERSION},
+        {"owner_id": first, "creator": "", "task_key": "org/f"}
+        | {"rows": 2, "oldest": WRITER_VERSION},
+        {"owner_id": second, "creator": "", "task_key": "org/f"}
+        | {"rows": 1, "oldest": WRITER_VERSION - 1},
+    ]
+    session = _Store(base=totals, reader=[], audiences=audiences)
+    session.execute = AsyncMock(side_effect=session.execute)
+
+    states = await benchmark_reader_totals.reader_states(
+        session, [third, second, first]
+    )
+
+    assert session.execute.await_count == 2
+    assert states == {
+        first: ReaderState(audiences[1], 3, {"org/h": 1}, stale_owner=False),
+        second: ReaderState(None, 2, {}, stale_owner=True),
+        third: ReaderState(None, 0, {}, stale_owner=False),
+    }
+    assert covered(states[first])
+
+
+async def test_the_start_pass_stores_each_uncovered_benchmark_in_its_own_commit(
+    monkeypatch, caplog
+):
+    """Every benchmark and every one with an audience row is a candidate; a covered one
+    is skipped, each other one is re-checked under its owner lock in its own commit,
+    and a failure fails the pass after the rest."""
+    first, second, third, fourth = sorted(uuid4() for _ in range(4))
+    good = ReaderState(_manifest(), 0, {"org/h": 1}, stale_owner=False)
+    bad = replace(good, manifest=None)
+    listed = {first: bad, second: good, third: bad, fourth: bad}
+    rechecked = {first: bad, third: bad, fourth: good}
+    log: dict[str, list] = {"locked": [], "commits": [], "stored": []}
+
+    @asynccontextmanager
+    async def begin():
+        """One commit."""
+        yield
+        log["commits"].append(len(log["locked"]))
+
+    @asynccontextmanager
+    async def sessions():
+        """One session listing three benchmarks and a fourth by its audience row."""
+        yield SimpleNamespace(
+            scalars=AsyncMock(side_effect=[[first, second, third], [fourth, first]]),
+            begin=begin,
+        )
+
+    async def states(session, ids):
+        """The listing's states first, then each re-check's."""
+        found = rechecked if log["locked"] else listed
+        return {benchmark: found[benchmark] for benchmark in ids}
+
+    async def store(session, benchmark_id, families):
+        """Record a whole store, or fail for the first benchmark."""
+        assert families is None
+        if benchmark_id == first:
+            raise RuntimeError("boom")
+        log["stored"].append(benchmark_id)
+
+    async def lock(session, owners):
+        """Record the owner lock."""
+        log["locked"].extend(owners)
+
+    monkeypatch.setattr(benchmark_reader_totals, "reader_states", states)
+    monkeypatch.setattr(benchmark_reader_totals, "store_reader_totals", store)
+    monkeypatch.setattr(benchmark_reader_totals.leaderboard_totals, "lock_owners", lock)
+
+    with (
+        caplog.at_level(logging.WARNING, logger="ge_api.services.leaderboard_totals"),
+        pytest.raises(RuntimeError, match="boom"),
+    ):
+        await benchmark_reader_totals.backfill_reader_totals(sessions)
+
+    assert log == {"locked": [first, third, fourth], "commits": [2, 3], "stored": [third]}
+    assert (
+        f"leaderboard totals reader_backfill failed kind=benchmark owner={first} "
+        f"creator={ORDINARY_AUDIENCE} type=RuntimeError error=boom"
+    ) in caplog.messages
+
+
+def test_the_migration_counts_owner_writes_and_drops_on_downgrade(monkeypatch):
+    """Upgrading creates the audience table as the model has it, with no FK, and the
+    triggers raising an owner's generation on each write path; downgrading drops them."""
+    migration = _migration(AUDIENCE_MIGRATION)
+    create, drop, execute = Mock(), Mock(), Mock()
+    monkeypatch.setattr(migration.op, "create_table", create)
+    monkeypatch.setattr(migration.op, "drop_table", drop)
+    monkeypatch.setattr(migration.op, "execute", execute)
+    monkeypatch.setattr(migration.op, "f", lambda name: name)
+
+    migration.upgrade()
+
+    name, *items = create.call_args.args
+    table = sa.Table(name, sa.MetaData(), *items)
+    model = LeaderboardTotalsAudience.__table__
+    assert name == model.name
+    assert {c.name: (str(c.type), c.nullable) for c in table.c} == {
+        c.name: (str(c.type), c.nullable) for c in model.c
+    }
+    assert [c.name for c in table.primary_key] == ["benchmark_id", "audience"]
+    assert not table.foreign_keys
+    sql = " ".join(" ".join(call.args[0].split()) for call in execute.call_args_list)
+    for event, tables in (
+        ("INSERT", "REFERENCING NEW TABLE AS new_rows"),
+        ("DELETE", "REFERENCING OLD TABLE AS old_rows"),
+        ("UPDATE", "REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows"),
+    ):
+        assert (
+            f"CREATE OR REPLACE TRIGGER trg_leaderboard_task_totals_owner_{event.lower()}"
+            f" AFTER {event} ON leaderboard_task_totals {tables} FOR EACH STATEMENT"
+            " EXECUTE FUNCTION raise_benchmark_owner_generation();"
+        ) in sql
+    assert (
+        "CREATE OR REPLACE TRIGGER trg_leaderboard_task_totals_owner_truncate"
+        " AFTER TRUNCATE ON leaderboard_task_totals FOR EACH STATEMENT"
+        " EXECUTE FUNCTION drop_truncated_totals_audiences();"
+    ) in sql
+    assert "WHERE owner_kind = 'benchmark' AND creator = ''" in sql
+    assert "DO UPDATE SET generation = a.generation + 1" in sql
+
+    execute.reset_mock()
+    migration.downgrade()
+
+    dropped = " ".join(call.args[0] for call in execute.call_args_list)
+    for event in ("insert", "delete", "update", "truncate"):
+        assert f"DROP TRIGGER IF EXISTS trg_leaderboard_task_totals_owner_{event}" in (
+            dropped
+        )
+    assert "DROP FUNCTION IF EXISTS raise_benchmark_owner_generation()" in dropped
+    assert "DROP FUNCTION IF EXISTS drop_truncated_totals_audiences()" in dropped
+    drop.assert_called_once_with(model.name)
