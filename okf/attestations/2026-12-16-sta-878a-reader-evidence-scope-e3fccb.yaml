@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-878a-reader-evidence-scope"
+  at: "2026-12-16T12:58:47.885440Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because analyze-board.md changed. Searched campaigns.md for shared_group_scope, shared_group, leaderboard_groups, public_benchmark, benchmark_id=, reader_group_scope, leaderboard_totals, scope_totals and store_owner_totals; matches at lines 63 (carry rule, unapproved_group, code this PR leaves alone) and 156 (comparison counts shared run groups through shared_group(None)) were read against campaign_comparison.py:87 and leaderboard_groups._group_round_scope, where the campaign scope passes granted=False and so still calls shared_group(None, group, benchmark_id=None). The rest of the note was not read."
