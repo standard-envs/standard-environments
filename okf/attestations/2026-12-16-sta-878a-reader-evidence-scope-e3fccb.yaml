@@ -1,0 +1,13 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-878a-reader-evidence-scope"
+  at: "2026-12-16T12:58:47.885440Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because analyze-board.md changed. Searched campaigns.md for shared_group_scope, shared_group, leaderboard_groups, public_benchmark, benchmark_id=, reader_group_scope, leaderboard_totals, scope_totals and store_owner_totals; matches at lines 63 (carry rule, unapproved_group, code this PR leaves alone) and 156 (comparison counts shared run groups through shared_group(None)) were read against campaign_comparison.py:87 and leaderboard_groups._group_round_scope, where the campaign scope passes granted=False and so still calls shared_group(None, group, benchmark_id=None). The rest of the note was not read."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/sta-878a-reader-evidence-scope"
+  at: "2026-12-16T13:22:24.665288Z"
+  kind: reread
+  status: pass
+  method: "Read all 91 lines of okf/adrs/adr-0056-benchmark-reader-totals.md in full against leaderboard_groups.py:167-290 (reader_group_scope, _group_round_scope: shared_group(None, group, benchmark_id=group_context) at the RunGroup and scored_group joins, task_visible_to(None, benchmark_id) in newer_versions, trial_evidence_allowed in lineage), benchmark_access.py:163-223 (private_group, unapproved_group, shared_group), task_access.py:114-124,196-277 (public_task, visible_to, _scoped_benchmark_member), campaign_comparison.py:87, leaderboard_totals.py:245-280 (folded_evidence keeps own rows where the creator holds none), 320-331, 485-498, 517-545 (the only totals writer, scope_totals), identity.py:61-64 (user_id has no format check), benchmark_reader_totals.py and analyze-board.md:720-731; a grep found no caller of benchmark_reader_totals outside its tests. Decision 5's claim that no creator id takes the label was wrong and is corrected in this PR. Not checkable against code: the 2026-12-12 log figures (from the team's research verdict) and decisions 4 and 6, which describe callers later PRs add."
+  details: "Decision 5 now says a creator's user id is stored only under owner_kind 'dataset', since user ids have no format check."

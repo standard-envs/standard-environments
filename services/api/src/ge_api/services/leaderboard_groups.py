@@ -169,14 +169,24 @@ def shared_group_scope(benchmark_id: UUID) -> RoundScope:
     return _group_round_scope(benchmark_id, None)
 
 
-def _group_round_scope(benchmark_id: UUID, principal: Principal | None) -> RoundScope:
-    """Select the benchmark's slots and roots under the chosen audience's access."""
+def reader_group_scope(benchmark_id: UUID) -> RoundScope:
+    """The rounds the benchmark's ordinary readers see, built with no account from its
+    committed groups under its own read context (ADR-0056)."""
+    return _group_round_scope(benchmark_id, None, granted=True)
+
+
+def _group_round_scope(
+    benchmark_id: UUID, principal: Principal | None, *, granted: bool = False
+) -> RoundScope:
+    """Select the benchmark's slots and roots under the chosen audience's access; a
+    *granted* audience also opens groups through the benchmark's grant."""
     shared_benchmark = benchmark_id if principal is None else None
+    group_context = benchmark_id if granted else None
 
     def group_access(group: Any) -> tuple[sa.ColumnElement[bool], ...]:
         """Apply the same audience to each join of a run group."""
         if principal is None:
-            return (shared_group(None, group),)
+            return (shared_group(None, group, benchmark_id=group_context),)
         return (
             benchmark_evaluation_access(principal, group),
             run_group_evidence_allowed(principal, group),
