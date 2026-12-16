@@ -8,7 +8,7 @@ import BenchmarkDetailPage from "@/app/(app)/benchmarks/[id]/page";
 import CustomBenchmarkPage from "@/app/(app)/benchmarks/custom/[id]/page";
 import { installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { useLiveSubjects } from "@/lib/live-events";
-import { ZeroReadProvider } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroRunGroupList, ZeroReadProvider } from "@/lib/zero-reads";
 import * as api from "./run-groups-client";
 import { useRunGroups } from "./run-groups-hooks";
 import { useAnalyzeRunOwnership } from "./analyze-run-ownership";
@@ -347,6 +347,60 @@ it("treats empty after rows -> incomplete -> reconnect as withdrawn, not 0 group
   });
 
   await waitFor(/** Confirm withdrawal triggered a fresh REST recheck instead of accepting 0 groups. */ () => expect(fetchSpy).toHaveBeenCalledTimes(2));
+  view.unmount();
+});
+
+it("treats empty idsForSource with nonempty forSource as incomplete so REST answers until idsForSource catches up", /** Verify separate-poke create where forSource updates before idsForSource falls back to REST. */ async () => {
+  const restSafe = { ...restGroup(SAFE, true), environment: "gke" };
+  const fetchSpy = vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [restSafe], total: 1, limit: 50, offset: 0 });
+  const view = renderHook(/** Mount the run groups hook under test. */ () => useRunGroups("viewer", SOURCE, { limit: 50, offset: 0 }), { wrapper: wrapper() });
+
+  await waitFor(/** Wait for both views to open. */ () => expect(sync.views).toHaveLength(2));
+  act(/** Deliver initial complete empty views from Zero. */ () => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+  await waitFor(/** Confirm Zero answered an empty initial page with no REST. */ () => expect(view.result.current.data).toEqual({ items: [], total: 0, limit: 50, offset: 0 }));
+  expect(fetchSpy).not.toHaveBeenCalled();
+
+  // `forSource` receives the newly visible group on an earlier poke while `idsForSource` still holds `[]`.
+  act(/** Deliver the new summary row ahead of its id list update. */ () => {
+    deliver("runGroups.forSource", [{ groupId: SAFE, summary: storedSummary(SAFE, true) }], "complete");
+  });
+  await waitFor(/** Confirm REST covered the mismatch instead of holding [] as 0 groups. */ () => expect(fetchSpy).toHaveBeenCalledTimes(1));
+  await waitFor(/** Confirm the rendered row comes from REST. */ () => expect(view.result.current.data?.items.find(/** Match SAFE. */ (g) => g.groupId === SAFE)?.environment).toBe("gke"));
+
+  // `idsForSource` catches up in the next poke: switches to Zero with no further REST call.
+  act(/** Deliver the matching id list update. */ () => {
+    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
+  });
+  await waitFor(/** Confirm Zero answered SAFE. */ () => expect(view.result.current.data?.items.find(/** Match SAFE. */ (g) => g.groupId === SAFE)?.environment).toBe("docker"));
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  view.unmount();
+});
+
+it("keeps a withdrawn group on REST instead of withdrawn while forSource still holds a leftover row after idsForSource empties", /** Verify leftover forSource row emits incomplete rather than withdrawn until both views agree. */ async () => {
+  const view = renderHook(/** Mount the Zero run-group list hook directly. */ () => useZeroRunGroupList(SOURCE, true), { wrapper: wrapper() });
+
+  await waitFor(/** Wait for both views to open. */ () => expect(sync.views).toHaveLength(2));
+  act(/** Deliver one complete group from both views. */ () => {
+    deliver("runGroups.forSource", [{ groupId: SAFE, summary: storedSummary(SAFE, true) }], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
+  });
+  await waitFor(/** Confirm Zero returned SAFE. */ () => expect(Array.isArray(view.result.current) && view.result.current.map(/** Extract id. */ (r) => r.groupId)).toEqual([SAFE]));
+
+  // Withdrawal updates `idsForSource` to `[]` while `forSource` still holds the leftover row.
+  act(/** Deliver empty idsForSource ahead of forSource clearing. */ () => {
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+  await waitFor(/** Confirm leftover row clears to REST fallback (undefined) without flagging withdrawn yet. */ () => expect(view.result.current).toBeUndefined());
+  expect(isZeroRevoked(view.result.current)).toBe(false);
+
+  // `forSource` catches up to `[]`: now both views agree and withdrawal fires.
+  act(/** Deliver matching empty forSource. */ () => {
+    deliver("runGroups.forSource", [], "complete");
+  });
+  await waitFor(/** Confirm withdrawn fires once both views agree on empty. */ () => expect(isZeroRevoked(view.result.current)).toBe(true));
   view.unmount();
 });
 

@@ -1582,11 +1582,15 @@ const openRunGroupList = (zero: Zero<Schema>, key: string): FileView => {
     addListener(listener) {
       let rowsSnap: { rows: ZeroRunGroupRow[]; complete: boolean } | undefined;
       let idsSnap: { ids: string[]; complete: boolean } | undefined;
-      /** Emit filtered rows when complete, `[]` when empty, or `"incomplete"` when any listed id lacks a row. */
+      /** Emit filtered rows when complete, `[]` when both empty, or `"incomplete"` when the views disagree. */
       const emit = () => {
         if (destroyed) return;
         if (!rowsSnap?.complete || !idsSnap?.complete) {
           listener([], "unknown");
+          return;
+        }
+        if (idsSnap.ids.length === 0 && rowsSnap.rows.length > 0) {
+          listener([], "incomplete");
           return;
         }
         if (idsSnap.ids.length === 0) {
@@ -1627,8 +1631,8 @@ const pickRunGroupRow = ({ groupId, summary }: ZeroRunGroupRow): ZeroRunGroupRow
  *  and every listed group id has a summary row; an initial empty list is `[]`, and an incomplete one falls back to REST. */
 export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   // Review note (STA-1022): `run_group_keys` are written in the launch commit, so an initial complete
-  // empty `idsForSource` means 0 groups with 0 REST; `ids.length > 0 && !allPresent` still falls back
-  // via `"incomplete"`, and an empty list after rows were shown still triggers `withdrawn`.
+  // empty `idsForSource` with empty `forSource` means 0 groups with 0 REST; an empty `idsForSource` with
+  // nonempty `forSource` or `ids.length > 0 && !allPresent` falls back via `"incomplete"`, and an empty list after rows were shown triggers `withdrawn`.
   return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled, { emptyIsAnswer: "initial", read: "runGroups.forSource" });
 }
 
