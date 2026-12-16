@@ -275,7 +275,7 @@ function CustomBenchmarkDetailView({
   const followsGrant = !!data && !owned && !capabilities.isAdmin;
   // Membership can change without a grant change; reread it independently of access.
   useLiveSubjects([followsGrant && liveSubject.comparisonDefinition(benchmarkId, identity.userId)],
-    customBenchmarkKeys.members(identity.userId, benchmarkId));
+    customBenchmarkKeys.members(identity.userId, benchmarkId), !members.fromZero || members.restFallbackPending);
   // Review finding shown invalid: the benchmark API makes archive permanent,
   // so a masked grant cannot return its mounted draft to active editing.
   // Archived detail masks Edit even when the underlying share did not change.
@@ -307,7 +307,7 @@ function CustomBenchmarkDetailView({
       afterCurrentQueryReads(queryClient, detail, /** Read the exact detail used by every tab's permission checks. */ async () => {
         covered();
         await (benchmark.fromZero ? refetchBenchmark({ cancelRefetch: true }) : queryClient.refetchQueries(activeDetail, { cancelRefetch: false }));
-      })));
+      })), undefined, !benchmark.fromZero);
   }, [benchmark.fromZero, benchmarkId, followsGrant, identity.userId, liveEvents, queryClient, refetchBenchmark]);
   // The detail cannot distinguish an explicit View grant from public or operator access.
   const keepComparisonFocus = !owned && (capabilities.isAdmin || (published && !data?.canEdit));

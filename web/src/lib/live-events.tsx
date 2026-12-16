@@ -206,10 +206,9 @@ export class LiveEvents {
     else this.rerun((s) => due.has(s));
   }
 
-  /** Whether a query under the subscription's key last began its read before the subscription was added,
-   *  as a cached read does after its panel closed, when no stream heard its subject. */
+  /** Whether a query began before subscribe, or a function callback carries an explicit `since` timestamp. */
   private readBefore(subscription: Subscription): boolean {
-    if (typeof subscription.key === "function") return true;
+    if (typeof subscription.key === "function") return subscription.since !== undefined;
     return this.client.getQueryCache().findAll({ queryKey: subscription.key })
       .some((query) => (this.fetchedAt.get(query.queryHash) ?? 0) < subscription.added);
   }
