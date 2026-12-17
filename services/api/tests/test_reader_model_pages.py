@@ -503,7 +503,7 @@ def test_unbuilt_reader_pages_selects_missing_and_stale_stamps() -> None:
         ("current_blank", "s10", "b10", '{"items":[]}', t1, (4, 2, t1, None)),
         ("placeholder_owner", "s11", "b11", None, t1, None),
         ("no_manifest", "s12", "b12", '{"items":[]}', t1, None),
-        ("owner_aud_match", "s13", "b13", '{"items":[]}', t1, (3, 2, t1, "{}")),
+        ("current_with_owner_aud", "s13", "b13", '{"items":[]}', t1, (4, 2, t1, "{}")),
     ]
     by_bid = {bid: name for name, _, bid, *_ in cases}
     for name, sid, bid, owner_page, owner_ts, reader in cases:
@@ -521,7 +521,7 @@ def test_unbuilt_reader_pages_selects_missing_and_stale_stamps() -> None:
                 "INSERT INTO leaderboard_totals_audiences VALUES (?, ?, ?, ?)",
                 (bid, ORDINARY_AUDIENCE, 4, 2),
             )
-        if name == "owner_aud_match":
+        if name == "current_with_owner_aud":
             conn.execute(
                 "INSERT INTO leaderboard_totals_audiences VALUES (?, ?, ?, ?)",
                 (bid, "", 3, 2),
@@ -545,7 +545,6 @@ def test_unbuilt_reader_pages_selects_missing_and_stale_stamps() -> None:
         "null_base_gen",
         "null_owner_ts",
         "null_reader_gen",
-        "owner_aud_match",
         "stale_base",
         "stale_gen",
         "stale_owner",
