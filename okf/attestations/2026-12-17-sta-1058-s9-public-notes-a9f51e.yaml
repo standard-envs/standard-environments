@@ -1,0 +1,21 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1058-s9-public-notes"
+  at: "2026-12-17T11:30:04.382388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep -n -i for GE_GATEWAY_API_URL, x-ge-gateway-token, api_base_url, allow_client_side_credentials, configurable_clientside_auth_params, clientside, base_url and http(s) URLs, and read the hit lines. Only platform-gateway.md:1608 names GE_GATEWAY_API_URL and x-ge-gateway-token; no note states that URL's scheme or the client-side credential opt-ins, so none contradicts the two new comments. Not read: the rest of each note (platform-gateway.md 1955 lines, of which I read 1594-1612; cloud-sql-clone-drill.md 309 lines; platform-gateway-cloud-run.md 568 lines)."
+  details: "Comments only in infra/litellm/callbacks/ge_callbacks.py; no behavior change."
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "claude/sta-1058-s9-public-notes"
+  at: "2026-12-17T11:30:04.382388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep -n -i for GE_GATEWAY_API_URL, x-ge-gateway-token, api_base_url, allow_client_side_credentials, configurable_clientside_auth_params, clientside, base_url and http(s) URLs, and read the hit lines. Only platform-gateway.md:1608 names GE_GATEWAY_API_URL and x-ge-gateway-token; no note states that URL's scheme or the client-side credential opt-ins, so none contradicts the two new comments. Not read: the rest of each note (platform-gateway.md 1955 lines, of which I read 1594-1612; cloud-sql-clone-drill.md 309 lines; platform-gateway-cloud-run.md 568 lines)."
+  details: "Comments only in infra/litellm/callbacks/ge_callbacks.py; no behavior change."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/sta-1058-s9-public-notes"
+  at: "2026-12-17T11:30:04.382388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep -n -i for GE_GATEWAY_API_URL, x-ge-gateway-token, api_base_url, allow_client_side_credentials, configurable_clientside_auth_params, clientside, base_url and http(s) URLs, and read the hit lines. Only platform-gateway.md:1608 names GE_GATEWAY_API_URL and x-ge-gateway-token; no note states that URL's scheme or the client-side credential opt-ins, so none contradicts the two new comments. Not read: the rest of each note (platform-gateway.md 1955 lines, of which I read 1594-1612; cloud-sql-clone-drill.md 309 lines; platform-gateway-cloud-run.md 568 lines)."
+  details: "Comments only in infra/litellm/callbacks/ge_callbacks.py; no behavior change."
