@@ -303,6 +303,16 @@ def provision_activation_host(tmp_path):
         "fi\n"
     )
     control.chmod(0o755)
+    for name in ("ln", "mv"):
+        link_step = bindir / name
+        link_step.write_text(
+            "#!/bin/sh\n"
+            f'if [ "${{FAIL_STEP:-}}" = {name} ] && [ ! -e "$0.failed" ]; then\n'
+            '  : > "$0.failed"; exit 1\n'
+            "fi\n"
+            f'PATH=${{PATH#*:}}; exec {name} "$@"\n'
+        )
+        link_step.chmod(0o755)
     uv = bindir / "uv"
     uv.write_text(
         f'#!/bin/sh\nprintf "%s\\n" "${{UV_CACHE_DIR}}|$*" >> "{cache}/uv-calls"\n'
@@ -365,6 +375,8 @@ def test_failed_provision_restores_previous_release_and_units(
 @pytest.mark.parametrize(
     ("step", "expected"),
     [
+        ("ln", ["daemon-reload", "restart ge-runner-image-builder"]),
+        ("mv", ["daemon-reload", "restart ge-runner-image-builder"]),
         ("install", ["daemon-reload", "restart ge-runner-image-builder"]),
         (
             "daemon-reload",
@@ -397,6 +409,7 @@ def test_failed_unit_activation_restores_previous_release_and_units(
     assert result.returncode == 1
     assert "restored previous configuration" in result.stderr
     assert current.resolve() == old
+    assert not Path(f"{current}.new").is_symlink()
     assert (
         installed / "ge-runner-image-builder.service"
     ).read_text() == "previous ge-runner-image-builder.service"

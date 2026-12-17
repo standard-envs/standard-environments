@@ -1,7 +1,7 @@
 - note: "okf/runbooks/temporal-server.md"
   by: "agent2/sta-1058-s11-public-install-trust-rollback"
-  at: "2026-12-17T09:28:25.664055Z"
+  at: "2026-12-17T09:41:56.384159Z"
   kind: reread
   status: pass
-  method: "Read only the changed sentence (the host-file update rollback) against infra/runner-builder/provision.sh: one if ! { ln, mv, install, daemon-reload, enable, restart } condition now enters the rollback branch on any failing step; test_failed_unit_activation_restores_previous_release_and_units failed 3 of 3 before the script change and passes after. The rest of the note was not re-read; no live host run."
-  details: "Rollback scope sentence: installing the unit, reloading systemd, enabling it or starting it, not only startup"
+  method: "Read only the changed sentence (the host-file update rollback) against infra/runner-builder/provision.sh:126-131: one if ! { ln, mv, install, daemon-reload, enable, restart } condition enters the rollback branch on any failing step. test_failed_unit_activation_restores_previous_release_and_units fails 5 of 5 against origin/main's script and passes 5 of 5 against this one. The rest of the note was not re-read; no live host run."
+  details: "Rollback scope sentence now names switching the release link, installing the unit, reloading systemd, enabling it or starting it, not only startup"
