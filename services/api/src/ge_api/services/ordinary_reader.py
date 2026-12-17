@@ -1,5 +1,5 @@
 """The Model page stored for ordinary readers, served only to a reader who is one:
-granted, outside the organization, holding nothing the audience lacks (ADR-0056, 11)."""
+granted, outside the organization, counted on the audience's evidence (ADR-0056, 11)."""
 
 from collections.abc import Sequence
 from typing import Any
@@ -61,17 +61,19 @@ def stored_page_statement(benchmark_id: UUID, settings_id: UUID) -> sa.Select[An
 
 
 def audience_statement(principal: Principal, benchmark_id: UUID) -> sa.Select[Any]:
-    """One row: granted to *principal* or published, and *principal* in the benchmark's
-    organization; the stamp is left to the page read, which pays `reader_fresh` once."""
+    """One row: `granted` (a grant or published), `member` (in the benchmark's
+    organization), `live` (published and live); the stamp is left to the page read."""
     granted = sa.or_(
         public_benchmark(), benchmark_grant(principal, CustomBenchmark.benchmark_id)
     )
     member = sa.func.coalesce(
         CustomBenchmark.organization_id.in_(own_organizations(principal.user_id)), False
     )
-    return sa.select(granted.label("granted"), member.label("member")).where(
-        CustomBenchmark.benchmark_id == benchmark_id
-    )
+    return sa.select(
+        granted.label("granted"),
+        member.label("member"),
+        public_benchmark().label("live"),
+    ).where(CustomBenchmark.benchmark_id == benchmark_id)
 
 
 def extra_terms(
@@ -150,15 +152,21 @@ async def reader_stored_page(
     admission = (
         await session.execute(audience_statement(principal, benchmark_id))
     ).one_or_none()
-    granted, member = admission or (False, False)
+    granted, member, live = admission or (False, False, False)
     for reason, failed in (("no_grant", not granted), ("organization", member)):
         if failed:
             _miss(reason)
             return None
+    # A live published benchmark scores every account on the shared scope
+    # (`visible_benchmark_runs`), so none of a reader's own rows is in their live read.
+    # Review (lineage differs) shown invalid: on a live benchmark `~live` is false, so
+    # the live read keeps `shared_ok` as readers do (`leaderboard_groups.py:381`); a
+    # benchmark that is not live skips it, and still takes the extra check (scratch
+    # PG18, 2026-12-17).
     # Review (read the stamp first) shown invalid: this check took 0.6 ms for an
     # ordinary reader and 37.8 ms for the heaviest, `reader_fresh` about 124 ms at 5,800
     # reader rows, so a refused reader never pays it (scratch PG18, 2026-12-17).
-    if not await session.scalar(
+    if not live and not await session.scalar(
         no_extra_statement(principal, benchmark_id, settings_id)
     ):
         _miss("extra")

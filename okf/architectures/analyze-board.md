@@ -1422,26 +1422,29 @@ covered reader (STA-880, below); nothing else reads it yet.
   stamp with no page, empty coverage and both score flags false: readers are then scored live,
   never shown an empty board.
 - **Served (STA-880, Model).** `_stored_model_page` (`leaderboard_model_groups.py:622-639`) asks
-  `reader_stored_page` (`ordinary_reader.py:134`) first, for a signed-in reader who is not the
-  benchmark's owner. It serves the page cut by the read's sort, offset and limit, with the read's own
-  score flags, only while all hold, each miss logging `leaderboard_reader_miss reason=<reason>`
-  through `info_line` (production's root is WARNING), with no account or benchmark id, and
-  leaving the owner store, live read or Building as before:
-  `operator`, the reader is not an admin (`:147`); `no_grant`, the benchmark is published and
+  `reader_stored_page` (`ordinary_reader.py:136`) first, for a signed-in reader who is not the
+  benchmark's owner. It serves the page cut by the read's sort, offset and limit, with the
+  read's own score flags, only while all hold, each miss logging
+  `leaderboard_reader_miss reason=<reason>` through `info_line` (production's root is WARNING),
+  with no account or benchmark id, and leaving the owner store, live read or Building as before:
+  `operator`, the reader is not an admin (`:149`); `no_grant`, the benchmark is published and
   live or shared with the reader (`:66-68`); `organization`, the reader is not in the
-  benchmark's organization, whatever its state (`:69-71`); `extra`, the reader holds no private
-  or unapproved run group, owner-only trial, private-configuration job or task version of a page
-  family the audience cannot see, each an `EXISTS` from their own rows (`:77-124`); `stored`, the
-  row has a page built on the current stamp, `reader_page_stamp` returning no row unless
-  `reader_fresh` (`:43-60`), and its evidence parts restore and its page validates (`:170-187`).
-  A page that is absent or no longer fresh returns none and the read goes on as before, so this
-  branch never answers Building or an empty board itself (the table wakes no reader). A
-  definition save makes `reader_fresh` false in its own commit, so the old page is not served
-  between the save and its rebuild; until the owner's page is rebuilt, the older read answers
-  Building, as it did. On a live published benchmark the older read counts the shared scope for
-  every account (`is_live_public`, `task_access.py:76`; `leaderboard_groups.py:143`), so `extra`
-  there refuses a reader whose page would match. A covered read pays `reader_fresh` once, in the
-  page read.
+  benchmark's organization, whatever its state (`:69-71`); `extra`, on a benchmark that is not
+  published and live, the reader holds no private or unapproved run group, owner-only trial,
+  private-configuration job or task version of a page family the audience cannot see, each an
+  `EXISTS` from their own rows (`:79-126`); `stored`, the row has a page built on the current
+  stamp, `reader_page_stamp` returning no row unless `reader_fresh` (`:43-60`), and its evidence
+  parts restore and its page validates (`:178-195`). A page that is absent or no longer fresh
+  returns none and the read goes on as before, so this branch never answers Building or an empty
+  board itself (the table wakes no reader). A definition save makes `reader_fresh` false in its
+  own commit, so the old page is not served between the save and its rebuild; until the owner's
+  page is rebuilt, the older read answers Building, as it did. On a published and live benchmark
+  (`public_benchmark`, `task_access.py:60-67`) the older read counts the shared scope for every
+  account (`leaderboard_groups.py:143-144`, `:233-245`, `:322-331`, `:367-381` for lineage,
+  `:471-475`), the same rows the readers' answer reads there, so no reader's own rows reach the
+  page and `extra` is not run. The admission read selects `public_benchmark()` as `live`
+  (`:72-76`), and the check runs only when it is false (`:160-173`). A covered read pays
+  `reader_fresh` once, in the page read.
 - **Failure and recovery.** A failure logs `reader model page failed benchmark=<id>
   setup=<id> type=<exception> error=<message>` and fails the pass. `ask_owed_rebuilds` also starts
   each benchmark that has a readers' manifest and a stored owner setup page but no readers' row
