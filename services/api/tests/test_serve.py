@@ -83,23 +83,49 @@ async def test_graceful_server_sets_stream_shutdown_before_super_shutdown(
 async def test_graceful_server_freezes_startup_objects_after_super_startup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Startup freezes tracked objects only after uvicorn finishes lifespan startup."""
-    config = serve.uvicorn.Config(lambda *_args: None)
+    """Startup collects then freezes tracked objects after uvicorn startup finishes."""
     events: list[tuple[str, int]] = []
-    tracked_during_startup: list[object] = [[], {}]
+    real_collect = gc.collect
+    real_freeze = gc.freeze
+
+    def spy_collect(*args: object, **kwargs: object) -> int:
+        """Record collection order and delegate to real gc.collect."""
+        del args, kwargs
+        events.append(("collect", gc.get_freeze_count()))
+        return real_collect()
+
+    def spy_freeze() -> None:
+        """Record freeze order and delegate to real gc.freeze."""
+        events.append(("freeze", gc.get_freeze_count()))
+        real_freeze()
 
     async def fake_super_startup(self, sockets=None) -> None:
         """Record freeze count before returning from parent startup."""
         del sockets
         events.append(("super_startup", gc.get_freeze_count()))
-        assert len(tracked_during_startup) == 2
+
+    async def run_startup() -> tuple[int, int]:
+        """Run startup in a nested frame so local server/config drop before restore."""
+        config = serve.uvicorn.Config(lambda *_args: None)
+        server = serve._GracefulServer(config)
+        before_count = gc.get_freeze_count()
+        await server.startup()
+        return before_count, gc.get_freeze_count()
 
     monkeypatch.setattr(serve.uvicorn.Server, "startup", fake_super_startup)
+    monkeypatch.setattr(serve.gc, "collect", spy_collect)
+    monkeypatch.setattr(serve.gc, "freeze", spy_freeze)
 
-    server = serve._GracefulServer(config)
-    before = gc.get_freeze_count()
-    await server.startup()
-    after = gc.get_freeze_count()
+    try:
+        before, after = await run_startup()
+    finally:
+        gc.unfreeze()
+        real_collect()
+        real_freeze()
 
-    assert events == [("super_startup", before)]
+    assert events == [
+        ("super_startup", before),
+        ("collect", before),
+        ("freeze", before),
+    ]
     assert after > before

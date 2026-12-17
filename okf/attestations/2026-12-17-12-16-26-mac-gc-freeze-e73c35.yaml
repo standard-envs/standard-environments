@@ -26,3 +26,10 @@
   status: pass
   method: "Read okf/adrs/adr-0060-api-startup-gc-freeze.md lines 1-64 in full against services/api/src/ge_api/serve.py, services/api/src/ge_api/main.py, services/api/src/ge_api/performance.py, conftest.py:91-95, services/api/tests/test_serve.py (4 passed), uvicorn==0.52.3 Server._serve:83-104 and Server.startup:106-196, local baseline.py (1,961,449 blocks, 687,122 objects, 257.803->0.141 ms), 24h prod gc_full_pass_24h.json (n=357), and real_run.py (freeze 0->688,782)."
   details: "Added ADR-0060 for API startup gc.freeze() in _GracefulServer.startup."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "agy/12-16-26-mac-gc-freeze"
+  at: "2026-12-17T01:12:59.114241Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0060-api-startup-gc-freeze.md lines 1-74 in full against services/api/src/ge_api/serve.py, services/api/src/ge_api/main.py, services/api/src/ge_api/performance.py, conftest.py:91-95, services/api/tests/test_serve.py, uvicorn==0.52.3 Server._serve:83-104 and Server.startup:106-196, local baseline.py (1,961,449 blocks, 687,122 objects, 257.803->0.141 ms), 24h prod gc_full_pass_24h.json (n=357), and real_run.py (freeze 0->688,782)."
+  details: "Updated ADR-0060 Consequences for local vs unverified production speedup, permanent cyclic retention tradeoff, and one-time post-listen startup collect stall."

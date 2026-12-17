@@ -56,9 +56,19 @@ recorded `357` `gc_full_pass` events across API containers:
 
 ## Consequences
 
-- Generation-2 collections after startup skip the frozen startup objects (locally cutting the
-  startup-heap `gc.collect(2)` median from `257.803 ms` to `0.141 ms`).
+- Locally on a stubbed lifespan (Python `3.13.12`), freezing startup objects cuts `gc.collect(2)`
+  median duration from `257.803 ms` to `0.141 ms`. Production post-release speedup is **not yet
+  measured**: post-deploy `gc_full_pass` `wall_ms` (median, p95, max split by `loop`) must be
+  compared against the 24 h production baseline above (`loop: true` median `1,336.03 ms`,
+  `loop: false` median `595.78 ms`).
+- **Permanent-generation cyclic retention:** any cyclic object structure alive at `gc.freeze()`
+  that is later replaced at runtime (for example, a replaced cache, settings object, or pool)
+  stays immune to cyclic GC until process exit. Container RSS should be checked alongside
+  `gc_full_pass` after release.
+- **One-time post-listen startup stall:** `uvicorn.Server.startup` creates the `SO_REUSEPORT`
+  listening socket before returning, so the synchronous `gc.collect()` right after
+  `super().startup()` runs once before `Server.main_loop()` starts serving and can delay early
+  connections or probes queued on that new listener (~`258 ms` locally).
 - No timers, caps, or polling are introduced.
 - Post-startup heap growth (`~1.2M–2.9M`+ `allocated_blocks` above startup in production logs) is
-  tracked separately (`EXP-API-RUNTIME-HEAP`) and checked via post-release `gc_full_pass`
-  `wall_ms` (median, p95, max split by `loop`) against the 24 h baseline above.
+  tracked separately (`EXP-API-RUNTIME-HEAP`).

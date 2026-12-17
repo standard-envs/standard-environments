@@ -519,7 +519,7 @@ the hypervisor took the CPU. The record measures and changes no behaviour.
 
 To remove the startup object graph from those full collections, `_GracefulServer.startup` in
 `services/api/src/ge_api/serve.py` calls `gc.collect()` and `gc.freeze()` after
-`uvicorn.Server.startup` finishes lifespan initialization (`[ADR-0060](../adrs/adr-0060-api-startup-gc-freeze.md)`).
+`uvicorn.Server.startup` finishes lifespan initialization ([ADR-0060](../adrs/adr-0060-api-startup-gc-freeze.md)).
 No `gc.unfreeze()` runs on shutdown because the container process exits, and keeping the freeze
 in `serve.py` avoids undoing `conftest.py`'s test-collection freeze during `lifespan` tests.
 Workers (`ge_worker`, `ge_orchestrator`) and `ge_gateway_runtime` are not changed because they
