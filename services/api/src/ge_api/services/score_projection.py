@@ -2160,6 +2160,8 @@ async def queue_published_nonpublic_benchmarks(
                     await queue_benchmark_families(session, benchmark_id)
             finally:
                 session.info.pop(STARTUP_DEFER_KEY, None)
+        # Review: a pre-mark build may land; digest-checked clear keeps the newer mark
+        # (leaderboard_model_refresh.py:441-463). The REST coverage race is T49.
         await _project_families(sessions, retry_failed=True)
         # Mark in a second commit so inline drain never takes `rows` after `marks`.
         async with sessions() as session, session.begin():
