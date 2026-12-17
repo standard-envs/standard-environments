@@ -26,3 +26,10 @@
   status: pass
   method: "Read the grouping and fallback section of analyze-board, the model group rules in custom-benchmarks and the initial guides in docs-authoring against BenchmarkAnalyze, ModelGroupControls, the Standard bar and Analyze guide. Other sections were not rechecked."
   details: "Documented shared model editing, dataset audiences and selection of Standard results during fallback."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "codex/sta-1078"
+  at: "2026-12-17T19:05:42.942519Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0063 against BenchmarkAnalyze, ModelGroupControls and useLeaderboardComparison. Checked custom and dataset editing, first save and fallback in Chromium with mocked responses, and the single model page assertion in the focused Vitest suite. No live production writes."
+  details: "The selected mode determines the editor independently of which board is available."
