@@ -472,3 +472,57 @@ def test_sigterm_drains_pipelined_responses_before_closing_socket() -> None:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def test_sigterm_logs_socket_classes_and_close() -> None:
+    """SIGTERM logs idle, active and upgraded counts, then the close elapsed."""
+    script = (
+        'const http = require("node:http");\n'
+        "let held = null;\n"
+        "const srv = http.createServer((req, res) => {\n"
+        '  if (req.url === "/hold") { held = res; console.log("HELD"); return; }\n'
+        '  res.end("ok");\n'
+        "});\n"
+        'srv.on("upgrade", () => console.log("UP"));\n'
+        'srv.on("listening", () => {\n'
+        '  process.on("SIGTERM", () => {\n'
+        '    setTimeout(() => { if (held) held.end("late"); }, 30);\n'
+        "    srv.close(() => process.exit(143));\n"
+        "  });\n"
+        '  console.log("READY " + srv.address().port);\n'
+        "});\n"
+        'srv.listen(0, "127.0.0.1");\n'
+    )
+    proc, port, _ = _start_node_server(script)
+    idle = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+    hold = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+    upgraded = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+    try:
+        idle.sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        _read_until(idle, b"ok")
+        hold.sendall(b"GET /hold HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        _wait_for_line(proc, "HELD")
+        upgraded.sendall(
+            b"GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            b"Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+        )
+        _wait_for_line(proc, "UP")
+        proc.send_signal(signal.SIGTERM)
+        lines = _wait_for_line(proc, "ge-web sigterm closed", timeout=2.0)
+        summary = next(
+            line for line in lines if line.startswith("ge-web sigterm idle=")
+        )
+        assert summary.startswith("ge-web sigterm idle=1 active=1 upgraded=1 handles=")
+        assert "Socket:" in summary
+        closed = next(
+            line for line in lines if line.startswith("ge-web sigterm closed ms=")
+        )
+        assert lines.index(summary) < lines.index(closed)
+        assert proc.wait(timeout=2.0) == 143
+    finally:
+        idle.close()
+        hold.close()
+        upgraded.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()

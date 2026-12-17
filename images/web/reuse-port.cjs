@@ -20,6 +20,25 @@ function beginAllShutdowns(signal) {
   Promise.all(pending).then(/** Exit after all listening servers close. */ () => process.exit(code));
 }
 
+/** Count tracked sockets by drain class and active handles by constructor name. */
+function shutdownCounts(activeBySocket) {
+  let idle = 0;
+  let active = 0;
+  let upgraded = 0;
+  for (const [socket, responses] of activeBySocket) {
+    if (responses.size > 0) active += 1;
+    else if (socket.parser == null) upgraded += 1;
+    else idle += 1;
+  }
+  const handles = new Map();
+  for (const handle of process._getActiveHandles()) {
+    const name = handle && handle.constructor ? handle.constructor.name : "unknown";
+    handles.set(name, (handles.get(name) || 0) + 1);
+  }
+  const listed = [...handles.keys()].sort().map((name) => name + ":" + handles.get(name));
+  return { idle, active, upgraded, handles: listed.join(",") };
+}
+
 /** Register SIGTERM and SIGINT drain handlers once before listening callbacks attach. */
 function ensureSignalHandlers() {
   if (signalHandlersInstalled) return;
@@ -37,6 +56,7 @@ function trackHttpServer(server) {
     const state = {
       shuttingDown: false,
       closePromise: null,
+      shutdownStartedAt: 0,
       /** Reset per-listen shutdown state and re-register this server as active. */
       reset() {
         state.shuttingDown = false;
@@ -47,6 +67,18 @@ function trackHttpServer(server) {
       shutdown(closeServer) {
         if (!state.shuttingDown) {
           state.shuttingDown = true;
+          state.shutdownStartedAt = Date.now();
+          const counts = shutdownCounts(activeBySocket);
+          console.log(
+            "ge-web sigterm idle=" +
+              counts.idle +
+              " active=" +
+              counts.active +
+              " upgraded=" +
+              counts.upgraded +
+              " handles=" +
+              counts.handles,
+          );
           for (const [socket, active] of [...activeBySocket.entries()]) {
             if (active.size === 0) socket.destroy();
           }
@@ -80,6 +112,9 @@ function trackHttpServer(server) {
       });
     });
     server.on("close", /** Clear server shutdown state when closed so re-listening starts fresh. */ () => {
+      if (state.shuttingDown && state.shutdownStartedAt) {
+        console.log("ge-web sigterm closed ms=" + (Date.now() - state.shutdownStartedAt));
+      }
       trackedServers.delete(state);
       state.shuttingDown = false;
       state.closePromise = null;
