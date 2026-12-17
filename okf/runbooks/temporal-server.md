@@ -46,7 +46,9 @@ on `127.0.0.1:5432` with `--auto-iam-authn`. History and visibility are the
 `ge-dev-temporal@…iam` identity, which cannot connect to `ge`. The VM sits in its
 own VPC. One ingress rule admits Google's IAP range on 22, 7233 and 8080, a second
 admits the main VM's peered app subnet (`10.123.0.0/24`) on 7233 alone
-(`allowed_client_cidrs`), and `tailnet.nft` lets the tailnet reach 7233 alone. The frontend requires a
+(`allowed_client_cidrs`), and `tailnet.nft` lets the tailnet reach 7233 alone.
+`tailscaled`, `temporal-server` and `temporal-ui` require and start after
+`tailnet-firewall.service`, so a failed firewall stops them. The frontend requires a
 client certificate signed by the CA in `ge-dev-temporal-tls-ca-*`; the UI and
 the server's system worker present the server certificate, which is also a
 client certificate. `numHistoryShards` is 512 and cannot change for the life of the cluster.
@@ -126,8 +128,9 @@ users remain inside the metadata/controller trust boundary.
    annotation set writes nothing, exits 1 and names the holder (host, pid, UTC time);
    one that loses that write also writes nothing and exits 1. Run it again once the
    other run has ended. A run killed with
-   `kill -9`, or on a machine that went away, leaves its value; clear it with
-   `gcloud secrets update ge-dev-temporal-tls-ca-key --project general-envs-poc-20260824 --remove-annotations=tls_init`.
+   `kill -9`, or on a machine that went away, leaves its value; run `init` again and
+   clear it with the exact `--etag` command it prints, so a delayed clear fails after
+   another run has taken the lock.
    `init` already lists, reads and adds versions; the lock also needs
    `secretmanager.secrets.get` and `secretmanager.secrets.update` on that secret.
    Secret Manager Admin holds all five permissions. Secret Version Manager with Secret

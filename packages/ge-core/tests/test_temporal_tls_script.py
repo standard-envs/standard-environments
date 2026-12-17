@@ -48,6 +48,14 @@ case "$2 $3" in
         exit 1
       fi
     done
+    if [[ -n "${FAKE_FAIL_REMOVE:-}" ]]; then
+      for arg in "$@"; do
+        if [[ "$arg" == --remove-annotations=tls_init ]]; then
+          echo "FAILED_PRECONDITION: injected remove failure" >&2
+          exit 1
+        fi
+      done
+    fi
     for arg in "$@"; do
       case "$arg" in
         --update-annotations=tls_init=*) value="${arg#--update-annotations=tls_init=}"
@@ -99,6 +107,7 @@ def run(tmp_path: Path):
     _run.store = store  # type: ignore[attr-defined]
     _run.meta = meta  # type: ignore[attr-defined]
     _run.work_root = tmp_path / "home" / ".cache" / "ge-ops"  # type: ignore[attr-defined]
+    _run.env = env  # type: ignore[attr-defined]
     return _run
 
 
@@ -254,6 +263,55 @@ def test_an_init_that_loses_the_lock_race_writes_nothing(run) -> None:
     assert "took" in done.stderr
     assert list(run.store.iterdir()) == []
     assert (run.meta / f"{PREFIX}-ca-key.holder").read_text() == "other-host pid 7"
+
+
+def test_the_refused_init_prints_a_clear_command_tied_to_the_locks_etag(run) -> None:
+    """A clear command from a refusal names that lock's etag, not a successor's."""
+    secret = f"{PREFIX}-ca-key"
+    (run.meta / f"{secret}.etag").write_text("4")
+    (run.meta / f"{secret}.holder").write_text(
+        "dead-host pid 3 at 2026-12-17T00:00:00Z"
+    )
+
+    refused = run.raw("init")
+
+    assert refused.returncode == 1
+    command = refused.stderr.split("clear a lock left by a run that is gone with: ", 1)[
+        1
+    ].splitlines()[0]
+    assert "--etag=" in command
+    # A successor takes the lock before the delayed clear is run: its etag differs.
+    (run.meta / f"{secret}.etag").write_text("6")
+    (run.meta / f"{secret}.holder").write_text("successor pid 4")
+    late = subprocess.run(
+        ["bash", "-c", command], env=run.env, capture_output=True, text=True
+    )
+    assert late.returncode != 0
+    assert (run.meta / f"{secret}.holder").read_text() == "successor pid 4"
+    # Run while the lock it named still stands, it clears that lock.
+    (run.meta / f"{secret}.etag").write_text("4")
+    (run.meta / f"{secret}.holder").write_text(
+        "dead-host pid 3 at 2026-12-17T00:00:00Z"
+    )
+    cleared = subprocess.run(
+        ["bash", "-c", command], env=run.env, capture_output=True, text=True
+    )
+    assert cleared.returncode == 0, cleared.stderr
+    assert not (run.meta / f"{secret}.holder").exists()
+
+
+def test_a_failed_unlock_prints_a_clear_command_tied_to_the_locks_etag(run) -> None:
+    """A lock this run could not clear prints a clear command with that lock's etag."""
+    done = run.raw("init", FAKE_FAIL_REMOVE="1")
+
+    assert "could not clear this run's lock" in done.stderr
+    command = done.stderr.split("clear it with: ", 1)[1].splitlines()[0]
+    assert "--etag=" in command
+    cleared = subprocess.run(
+        ["bash", "-c", command], env=run.env, capture_output=True, text=True
+    )
+    assert cleared.returncode == 0, cleared.stderr
+    assert not (run.meta / f"{PREFIX}-ca-key.holder").exists()
 
 
 @pytest.mark.parametrize("failing_put", [None, "server-cert"])
