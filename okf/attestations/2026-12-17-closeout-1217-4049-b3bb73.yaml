@@ -1,0 +1,63 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "codex/closeout-4049"
+  at: "2026-12-17T22:30:42.298511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PyJWT and 2.14.0. Compared the manifest and lock diff. Did not reread unrelated Harbor, advisory or setup passages."
+  details: "Only the PyJWT requirement and its locked distribution move to 2.15.0."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "codex/closeout-4049"
+  at: "2026-12-17T22:30:42.298511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PyJWT and 2.14.0. Compared the manifest and lock diff. Did not reread unrelated Harbor, advisory or setup passages."
+  details: "Only the PyJWT requirement and its locked distribution move to 2.15.0."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "codex/closeout-4049"
+  at: "2026-12-17T22:30:42.298511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PyJWT and 2.14.0. Compared the manifest and lock diff. Did not reread unrelated Harbor, advisory or setup passages."
+  details: "Only the PyJWT requirement and its locked distribution move to 2.15.0."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "codex/closeout-4049"
+  at: "2026-12-17T22:30:42.298511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PyJWT and 2.14.0. Compared the manifest and lock diff. Did not reread unrelated Harbor, advisory or setup passages."
+  details: "Only the PyJWT requirement and its locked distribution move to 2.15.0."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/closeout-4049"
+  at: "2026-12-17T22:30:42.298511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PyJWT and 2.14.0. Compared the manifest and lock diff. Did not reread unrelated Harbor, advisory or setup passages."
+  details: "Only the PyJWT requirement and its locked distribution move to 2.15.0."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "codex/closeout-4049"
+  at: "2026-12-17T22:30:42.298511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PyJWT and 2.14.0. Compared the manifest and lock diff. Did not reread unrelated Harbor, advisory or setup passages."
+  details: "Only the PyJWT requirement and its locked distribution move to 2.15.0."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "codex/closeout-4049"
+  at: "2026-12-17T22:30:42.298511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PyJWT and 2.14.0. Compared the manifest and lock diff. Did not reread unrelated Harbor, advisory or setup passages."
+  details: "Only the PyJWT requirement and its locked distribution move to 2.15.0."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/closeout-4049"
+  at: "2026-12-17T22:30:42.298511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PyJWT and 2.14.0. Compared the manifest and lock diff. Did not reread unrelated Harbor, advisory or setup passages."
+  details: "Only the PyJWT requirement and its locked distribution move to 2.15.0."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/closeout-4049"
+  at: "2026-12-17T22:30:42.298511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PyJWT and 2.14.0. Compared the manifest and lock diff. Did not reread unrelated Harbor, advisory or setup passages."
+  details: "Only the PyJWT requirement and its locked distribution move to 2.15.0."
