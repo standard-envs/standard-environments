@@ -2615,9 +2615,10 @@ arrivals on the held-score path once per affected owner and family.
 For the 24-hour recount, aggregate by owner kind, owner ID and UTC hour. A worker may
 coalesce asks or repeat a pass, so the counts support comparison at the hourly grain.
 
-The reader fields count totals queries and their returned rows, whole rewrites and narrowed
-families. `reader_committed` is 1 when the debt transaction and session exited successfully;
-0 also covers a failure after commit. `reader_lock_ms`
+The reader fields count totals queries and their returned rows, whether the debt step chose a
+whole rewrite, and the families it chose for a narrowed rewrite. `reader_committed` is 1 when
+the debt transaction and session exited successfully; 0 also covers a step not run or a
+failure after commit. `reader_lock_ms`
 times the owner lock; `reader_query_ms` sums totals SELECTs and mapping fetches, with
 `reader_query_max_ms` the longest one. `reader_writes_ms` sums reader totals, manifest and
 debt writes. These steps sit inside `readers_ms` when the debt step runs; the remainder is
