@@ -464,7 +464,8 @@ def test_only_the_copier_holds_the_cas_lock(mac: Mac) -> None:
 def test_shutdown_before_copy_pid_capture(
     mac: Mac, stage: str, number: str, stop: str
 ) -> None:
-    """Reset SIGINT before exec because Bash cannot trap it if ignored on entry."""
+    """A signal between launch and PID capture must stop the child before Bash exits.
+    SIGINT is reset first: Bash cannot trap a signal ignored on entry."""
     _bucket(mac, GOOD, GOOD[:4])
     mac.env.update(
         GE_BACKUP_MIRRORS="batch/jobs", FAKE_STOP_AT=stage, NUMBER=number, STOP=stop
