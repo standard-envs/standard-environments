@@ -1714,7 +1714,9 @@ query key, and under Model groups draws the setup's board with its own lineup
 (`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
 The SE Analyze tab of a custom benchmark follows the same grouping and lists the saved
 Model groups as its rows. Both workspaces read the model page under `analyze-rows` and
-refresh it on a matching definition notice or a leaderboard rebuild. In both groupings, custom
+refresh it on a matching definition notice or a leaderboard rebuild. They subscribe to both
+notices with the model summary, and a cold first read of either waits for that stream's ready
+([ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)). In both groupings, custom
 SE Analyze shows a launch control to an operator or to the submitter of every run the row
 pools, including the runs behind graded attempts from incomplete rounds. Mixed or unknown
 submitters withhold the launch control. Authorized report controls use the report's own
