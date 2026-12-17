@@ -32,9 +32,16 @@ case "$2 $3" in
       echo "$code" >"$meta/second.code"
     fi
     echo "${FAKE_RUN:-first} $4" >>"$meta/adds"
+    if [[ "$4" == "${FAKE_FAIL_DESCRIBE_AFTER_ADD:-}" ]]; then
+      touch "$meta/fail-describe"
+    fi
     last="${*: -1}"; cp "${last#--data-file=}" "$store/$4" ;;
   "versions access") cat "$store/$6" ;;
-  "describe "*) etag="$(cat "$meta/$3.etag" 2>/dev/null || echo 0)"
+  "describe "*) if [[ -e "$meta/fail-describe" ]]; then
+      echo "ERROR: describe unavailable" >&2
+      exit 1
+    fi
+    etag="$(cat "$meta/$3.etag" 2>/dev/null || echo 0)"
     printf '"%s"\\t%s\\n' "$etag" "$(cat "$meta/$3.holder" 2>/dev/null || true)"
     # Another run takes the lock right after this run read it free.
     if [[ -n "${FAKE_TAKEN_BY:-}" && ! -f "$meta/$3.holder" ]]; then
@@ -312,6 +319,16 @@ def test_a_failed_unlock_prints_a_clear_command_tied_to_the_locks_etag(run) -> N
     )
     assert cleared.returncode == 0, cleared.stderr
     assert not (run.meta / f"{PREFIX}-ca-key.holder").exists()
+
+
+def test_a_failed_describe_does_not_print_a_clear_command_without_an_etag(run) -> None:
+    """When describe cannot read the lock, unlock must not print an etagless clear."""
+    done = run.raw("init", FAKE_FAIL_DESCRIBE_AFTER_ADD=f"{PREFIX}-server-cert")
+
+    assert "could not clear this run's lock" in done.stderr
+    assert "run init again" in done.stderr
+    assert "gcloud secrets update" not in done.stderr
+    assert (run.meta / f"{PREFIX}-ca-key.holder").exists()
 
 
 @pytest.mark.parametrize("failing_put", [None, "server-cert"])
