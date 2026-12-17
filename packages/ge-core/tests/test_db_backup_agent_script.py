@@ -391,6 +391,18 @@ def test_a_failed_baseline_stops_before_copy(mac: Mac) -> None:
     assert not any("storage rsync" in call for call in mac.calls())
 
 
+def test_a_baseline_left_by_an_interrupted_scan_is_reused(mac: Mac) -> None:
+    """A later run removes an incomplete baseline after publishing its own."""
+    _bucket(mac, GOOD, None)
+    interrupted = mac.root / "ge-cas" / ".ge-cas-before.new"
+    interrupted.write_text("incomplete listing\n")
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    assert not interrupted.exists()
+
+
 def test_a_leftover_repair_file_is_removed_even_when_the_disk_is_low(mac: Mac) -> None:
     """PR 703 review: cleanup runs before the floor check that may skip the copy."""
     del mac.env["GE_BACKUP_MIN_FREE_GB"]
