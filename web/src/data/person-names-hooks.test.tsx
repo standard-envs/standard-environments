@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createQueryClient } from "@/lib/query-client";
 import { ZERO_WAIT_DEADLINE_MS } from "@/lib/zero-connection";
 import { ZeroReadProvider } from "@/lib/zero-reads";
-import { connectTo, resetSync, sync } from "@/lib/zero-reads.test-support";
+import { connectTo, resetSync, sync, syncJwt } from "@/lib/zero-reads.test-support";
 import { fallbacks, visitFresh } from "@/test/beacons";
 
 import { ApiRequestError } from "./client";
@@ -33,7 +33,7 @@ function replicaWrapper({ children }: { children: ReactNode }) {
 /** Give the app a sync URL and a token to connect the fake replica with. */
 function stubReplica() {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Every request answers with a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Every request answers with a sync token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
 }
 
 /** The map `fetchPersonNames` returns for the given names. */

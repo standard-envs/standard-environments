@@ -568,6 +568,33 @@ async def test_a_call_in_the_cache_control_dialect_still_gets_the_end_marker(
     assert sent["messages"][-1]["content"][-1]["cache_control"] == MARK
 
 
+def _marked_message(role: str) -> dict:
+    """A message whose marker block is its own object, not one shared with another."""
+    return {"role": role, "content": [_text("x", marked=True)]}
+
+
+async def test_a_marker_on_a_tool_call_counts_toward_the_four() -> None:
+    """A marker on an assistant tool call reaches the provider as its own breakpoint,
+    so three marked messages plus one leave no slot and the end stays unmarked."""
+    call = {
+        "id": "c1",
+        "type": "function",
+        "function": {"name": "f", "arguments": "{}"},
+        "cache_control": MARK,
+    }
+    kwargs = _chat(
+        _marked_message("system"),
+        _marked_message("user"),
+        _marked_message("user"),
+        {"role": "assistant", "content": None, "tool_calls": [call]},
+        _msg("user"),
+    )
+    expected = copy.deepcopy(kwargs)
+    del expected["cache_control_injection_points"]
+
+    assert await _filled(kwargs) == expected
+
+
 async def test_a_marker_inside_a_tool_result_counts_toward_the_four() -> None:
     """Anthropic counts a marker nested in a tool result's content; so does the fill."""
     nested = {

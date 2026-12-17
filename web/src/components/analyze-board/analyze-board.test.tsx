@@ -25,6 +25,20 @@ const [A, B] = stored.configurations;
 /** The selection id the page's URL carries for a stored configuration row. */
 const row = (c: { id: string }) => `row:${c.id}`;
 
+const zero = vi.hoisted(() => ({ parts: undefined as unknown[] | undefined }));
+
+vi.mock("@/lib/zero-reads", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/zero-reads")>();
+  return {
+    ...actual,
+    /** Override replica parts when a test exercises marked-board notice state. */
+    useZeroBoardParts: (id?: string, enabled?: boolean) => {
+      const real = actual.useZeroBoardParts(id, enabled ?? true);
+      return id && zero.parts ? zero.parts : real;
+    },
+  };
+});
+
 vi.mock("next/navigation", () => ({
   /** Return empty query params for DocsProvider in tests. */
   useSearchParams: () => new URLSearchParams(window.location.search),
@@ -41,8 +55,8 @@ vi.mock("./echart", () => ({
       data-values={built.opt?.series?.[0]?.data?.map((d) => (d as { value?: unknown } | null)?.value).join(",")} />,
 }));
 
-beforeEach(() => { localStorage.clear(); HTMLCanvasElement.prototype.getContext = () => null; });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
+beforeEach(() => { zero.parts = undefined; localStorage.clear(); HTMLCanvasElement.prototype.getContext = () => null; });
+afterEach(() => { zero.parts = undefined; cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 /** The status read's fields, which the board read carries too (regrade counts inside the board). */
 const STATUS = { board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null, computed_at: "2026-10-23T14:00:00+00:00",
@@ -864,34 +878,165 @@ it("names the counts and thresholds of a judge criterion too small for either ag
   expect(await screen.findByText(/1 run group and 2 cases/)).toBeInTheDocument();
 });
 
-it("names what a model board's statistics compare, and leaves Standard's wording", async () => {
-  // A model board names each row by its saved group, as the builder writes it.
+it("keeps truthful legacy model board wording without full_rounds, and uses complete wording with full_rounds", async () => {
+  // Legacy model board without full_rounds still has complete=false, compared=true.
   serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
   mount([row(A)]);
   fireEvent.click(await screen.findByText("Show detailed statistics"));
   expect(await screen.findByText("Needs three or more model groups with attempts sharing two or more tasks.")).toBeTruthy();
   cleanup();
+
+  // New full_rounds model board uses complete model groups wording.
+  serve({ board: { ...stored, full_rounds: true, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true })) } });
+  mount([row(A)]);
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
+  expect(await screen.findByText("Needs three or more complete model groups sharing two or more tasks.")).toBeTruthy();
+  cleanup();
+
   serve();
   mount([row(A)]);
   fireEvent.click(await screen.findByText("Show detailed statistics"));
   expect(await screen.findByText("Needs three or more run groups sharing two or more tasks.")).toBeTruthy();
-  expect(screen.queryByText(/model groups? with attempts/)).toBeNull();
+  expect(screen.queryByText(/complete model groups?|model groups? with attempts/)).toBeNull();
 });
 
-it("picks a model board's presets from the groups it compares, though none ran every task", async () => {
-  // A model board names each row by its saved group, as the builder writes it.
-  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
-  const select = mount([]);
-  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
+it("keeps All compared preset on legacy model boards (with and without d.compared) and All complete on full_rounds boards", async () => {
   const every = stored.configurations.map((c) => `group:${c.key}`);
-  fireEvent.click(screen.getByRole("button", { name: "Top 3 by reward" }));
-  expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
+  const legacyModelConfigs = stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true }));
+
+  // Legacy model board without d.compared keeps All compared (N) selecting both partial groups.
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: legacyModelConfigs } });
+  const selectLegacy = mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
   fireEvent.click(screen.getByRole("button", { name: `All compared (${every.length})` }));
-  expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
+  expect(new Set(selectLegacy.mock.lastCall![0])).toEqual(new Set(every));
+  cleanup();
+
+  // Legacy model board with explicit d.compared also keeps All compared (N).
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: legacyModelConfigs, compared: { configs: stored.configurations.map((c) => c.key), tasks: 3 } } });
+  const selectLegacyCompared = mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
+  fireEvent.click(screen.getByRole("button", { name: "Top 3 by reward" }));
+  expect(new Set(selectLegacyCompared.mock.lastCall![0])).toEqual(new Set(every));
+  fireEvent.click(screen.getByRole("button", { name: `All compared (${every.length})` }));
+  expect(new Set(selectLegacyCompared.mock.lastCall![0])).toEqual(new Set(every));
+  cleanup();
+
+  // New full_rounds model board uses All complete (N).
+  serve({ board: { ...stored, full_rounds: true, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true })) } });
+  const selectNew = mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
+  fireEvent.click(screen.getByRole("button", { name: `All complete (${every.length})` }));
+  expect(new Set(selectNew.mock.lastCall![0])).toEqual(new Set(every));
 });
 
-/** The stored board as a model board, each row a saved model group as #1382's builder writes it. */
+/** The stored board as a legacy model board, each row a saved model group as #1382's builder wrote it. */
 const MODEL_BOARD = { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) };
+
+it("shows 'No complete round yet.' only for known new empty statistics and never on legacy, held, stale, or filtered states", async () => {
+  const emptyStats = {
+    ...stored,
+    full_rounds: true,
+    configurations: [],
+    tasks: [],
+    cells: [],
+    configs: [],
+    pairs: [],
+    outcomes: [],
+    task_field: [],
+    frontier: [],
+    metric_field: [],
+    compared: { configs: [], tasks: 0 },
+    usage: { rounds: [] },
+    tool_names: [],
+    sectors: { gate: { ok: false, tasks: 0, labelled: 0, sectors: 0, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [], cross: [] },
+    stats: { ...stored.stats, config: {}, pairs: [], omnibus: null, ranks: {}, tiers: {}, tasks: [], irt_ability: {}, irt_difficulty: {} },
+  };
+  serve({ board: emptyStats });
+  const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} />
+  </QueryClientProvider>);
+  const emptyNotice = await screen.findByText("No complete round yet.");
+  expect(emptyNotice).toBeInTheDocument();
+  expect(emptyNotice.className).toContain("text-warn");
+  expect(emptyNotice.className).not.toContain("text-muted");
+  expect(view.container.querySelector("section#analyze-sectors[data-docs-target='analyze-sectors']")).toBeTruthy();
+  cleanup();
+
+  // Legacy board without full_rounds marker (empty or partial) must not show the empty-complete notice.
+  const legacyEmpty = { ...emptyStats, full_rounds: undefined };
+  serve({ board: legacyEmpty });
+  mount([]);
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  const legacyPartial = {
+    ...stored,
+    configurations: stored.configurations.map((c) => ({ ...c, complete: false, tasks: 2, task_count: 3 })),
+  };
+  serve({ board: legacyPartial });
+  mount([]);
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // Recalculating (scores_updating alone) hides the empty-complete notice.
+  serve({ board: emptyStats, scores_updating: true });
+  mount([]);
+  await screen.findByText(/Scores are being recalculated/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // In-progress run alone (scores_updating=false) hides the empty-complete notice.
+  serve({ board: emptyStats, scores_updating: false, run_in_progress: true });
+  mount([]);
+  await screen.findByText(/A run is in progress/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // Marked replica board alone (scores_updating=false, scores_stale=false) hides it.
+  zero.parts = [
+    { part: '["board"]', digest: "d1", content: emptyStats },
+    { part: '["stale"]', digest: "d2", content: { why: "definition" } },
+  ];
+  serve({ board: emptyStats, scores_updating: false, scores_stale: false, replicated: true });
+  mount([]);
+  await screen.findByText(/Scores are being recalculated/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  zero.parts = undefined;
+  cleanup();
+
+  // Out-of-date (scores_stale alone) hides the empty-complete notice.
+  serve({ board: emptyStats, scores_stale: true });
+  mount([]);
+  await screen.findByText(/Some scores are out of date/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // Refresh error (isRefetchError) hides the empty-complete notice while keeping the board.
+  let failNext = false;
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(
+    JSON.stringify(failNext ? { detail: "gateway timeout" } : { ...STATUS, board: emptyStats, judge: null }),
+    { status: failNext ? 500 : 200, headers: { "content-type": "application/json" } },
+  )));
+  const refetchClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={refetchClient}>
+    <AnalyzeBoard source={SOURCE} userId="owner" limit={20} selected={[]} select={vi.fn()} />
+  </QueryClientProvider>);
+  expect(await screen.findByText("No complete round yet.")).toBeInTheDocument();
+  failNext = true;
+  await act(async () => { await refetchClient.refetchQueries(); });
+  await screen.findByText(/Could not refresh/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // Non-empty board with empty lineup selection must not show the empty-complete notice.
+  serve({ board: { ...stored, full_rounds: true } });
+  mount([]);
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+});
 
 it("names a model board's rows by their model, and calls them model groups", async () => {
   serve({ board: MODEL_BOARD });

@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from datetime import UTC, datetime
+from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
+from typing import Self
 
 import httpx
 import pytest
@@ -185,12 +186,27 @@ async def test_deepseek_sync_skips_a_listed_model_the_row_does_not_price() -> No
     }
 
 
-async def test_deepseek_sync_stamps_each_registration_with_its_price_verification() -> (
-    None
-):
+async def test_deepseek_sync_stamps_each_registration_with_its_price_verification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Codex, PR 476: the proxy loader reads `pricing_checked_at` and marks a
     row without one CACHE_EXPIRED; a static price carries its verified day."""
-    before = datetime.now(UTC)
+    from ge_core.adapters import provider_sync
+
+    fixed_now = MODEL_PROVIDERS["deepseek"].static_prices[0].verified_at + timedelta(
+        days=1
+    )
+
+    class FixedDateTime(datetime):
+        """Hold the sync clock one day after the row's verified date."""
+
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            """Return the fixed instant in the row's verification window."""
+            assert tz is not None
+            return cls.fromtimestamp(fixed_now.timestamp(), tz)
+
+    monkeypatch.setattr(provider_sync, "datetime", FixedDateTime)
     _result, writes = await _run_deepseek_sync(DEEPSEEK_MODELS)
 
     for write in writes:
@@ -198,7 +214,7 @@ async def test_deepseek_sync_stamps_each_registration_with_its_price_verificatio
         # Round 5 (Codex): the proxy loader applies the 24-hour rule to this
         # stamp, so it is the bounded observation, not the verified midnight.
         checked = datetime.fromisoformat(info["pricing_checked_at"])
-        assert before <= checked <= datetime.now(UTC)
+        assert checked == fixed_now
         # The expected stamp comes from the shipped row, so re-verifying the
         # prices moves this test's input, not its literal (Code rule 3).
         price = MODEL_PROVIDERS["deepseek"].static_prices_by_slug[info["display_name"]]

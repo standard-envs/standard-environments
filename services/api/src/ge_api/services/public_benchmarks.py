@@ -211,7 +211,7 @@ _SHAPE_DIGEST = _digest(
         _bare(model.model_json_schema(mode="serialization"))
         for model in (PublicLeaderboard, PublicAnalysis, PublicMeasures, PublicByTask)
     ]
-    + [[_FINE, _DIGITS, _NOISE], [BYTASK, CHUNK], list(MEASURED)]
+    + [[_FINE, _DIGITS, _NOISE], [BYTASK, CHUNK], list(MEASURED), "full_rounds"]
 )
 
 
@@ -626,7 +626,7 @@ def _leaderboard(
 
 def _analysis(
     sectors: Mapping[str, Any],
-    keys: Sequence[str],
+    keys: Sequence[str | None],
     items: Sequence[BenchmarkLeaderboardRow],
 ) -> PublicAnalysis | None:
     """The part built from a sector section; *keys* name the rows of *items* in order.
@@ -641,7 +641,7 @@ def _analysis(
             )
             for cell in pair["cells"]
         }
-        return [found.get(key) for key in keys]
+        return [None if key is None else found.get(key) for key in keys]
 
     axes = {axis["axis"]: axis for axis in sectors["axes"]}
     domain = axes.get(TaxonomyAxis.DOMAIN)
@@ -742,7 +742,7 @@ def _rounded(value: float | None) -> float | None:
 def _measures(
     configs: Sequence[Mapping[str, Any]],
     rounds: Sequence[Mapping[str, Any]],
-    keys: Sequence[str],
+    keys: Sequence[str | None],
     published: Sequence[str],
     items: Sequence[BenchmarkLeaderboardRow],
 ) -> PublicMeasures:
@@ -750,9 +750,9 @@ def _measures(
     *items* in order, and *published* the key each row is shown under."""
     found = {(c["config"], c["key"]): c for c in configs}
 
-    def measure(key: str, config: str) -> PublicMeasure:
+    def measure(key: str, config: str | None) -> PublicMeasure:
         """Measure *key* of *config*, null on no task when none recorded it, never 0."""
-        c = found.get((config, key))
+        c = None if config is None else found.get((config, key))
         if c is None:
             return PublicMeasure(key=key, value=None, tasks=0, median=None)
         return PublicMeasure(
@@ -779,7 +779,7 @@ def _measures(
                         key=r["key"], total=_figure(r["total"]), tasks=r["tasks"]
                     )
                     for r in rounds
-                    if r["config"] == key
+                    if key is not None and r["config"] == key
                 ],
             )
         )
@@ -788,7 +788,7 @@ def _measures(
 
 def _by_task(
     cells: Sequence[Mapping[str, Any]],
-    keys: Sequence[str],
+    keys: Sequence[str | None],
     published: Sequence[str],
     members: Sequence[MemberRow],
 ) -> dict[str, PublicByTask]:
@@ -800,7 +800,10 @@ def _by_task(
     for key in MEASURED:
         rows = []
         for org, name in tasks:
-            got = [found.get((key, f"{org}/{name}", config)) for config in keys]
+            got = [
+                None if config is None else found.get((key, f"{org}/{name}", config))
+                for config in keys
+            ]
             if not any(got):
                 continue
             rows.append(

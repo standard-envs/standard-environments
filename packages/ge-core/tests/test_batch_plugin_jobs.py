@@ -394,3 +394,39 @@ async def test_plugin_batch_request_isolates_workload_metadata() -> None:
     assert "--network host" in runner.container.options
     assert "--cgroup-parent=gerunner.slice" in runner.container.options
     assert "/var/run/docker.sock:/var/run/docker.sock" in runner.container.volumes
+
+
+async def test_run_uses_another_projects_batch_inputs() -> None:
+    """A plugin Batch request carries the other project's image and VM inputs."""
+    shape = replace(
+        SHAPE,
+        project="other-proj-123",
+        region="us-central1",
+        service_account="plugin@other-proj-123.iam.gserviceaccount.com",
+        network="other-network",
+        subnetwork="other-subnet",
+        events_topic="projects/other-proj-123/topics/plugin-events",
+    )
+    image = "us-central1-docker.pkg.dev/other-proj-123/ge/plugin:stable"
+
+    class Images:
+        """Return the independent deployment's image."""
+
+        async def image(self) -> str:
+            """Return the release image."""
+            return image
+
+    batch = FakeBatch()
+    jobs = BatchPluginJobs(batch=batch, images=Images(), shape=shape)
+    await jobs.run({"GE_PLUGIN_ORDER": "fixture"}, timeout_seconds=60, record=_ignore)
+    (request,) = batch.requests
+    assert request.image == image
+    assert request.plain_env == {"GE_PLUGIN_ORDER": "fixture", SANDBOX_IMAGE_ENV: image}
+    assert request.region == "us-central1"
+    assert request.service_account == "plugin@other-proj-123.iam.gserviceaccount.com"
+    assert request.network == "other-network"
+    assert request.subnetwork == "other-subnet"
+    assert request.notification_topic == "projects/other-proj-123/topics/plugin-events"
+    assert jobs.owns(
+        "projects/other-proj-123/locations/us-central1/jobs/" + request.job_id
+    )

@@ -186,6 +186,18 @@ OpenRouter shares `openai/` and `anthropic/` ids with those routes. The same che
 (`missingOwnKeyProvider`) decides whether `resolveRunTargets` keeps the pick, so a pick the
 prompt lets through is also launched. A card already on an own key is not asked for one.
 
+On a fresh gateway list, `ownKeyModels` matches a saved ID within one credential,
+harness and release. An exact `harbor_model_name` wins even when disabled. When a
+key repeats the same provider ID and Harbor name, the picker follows
+`admit_own_key_price` and takes the first row. That row supplies availability,
+price and reasoning levels. A supplied `provider_model_id` can also select that
+row if no other Harbor name claims it and the roster offers it as a choice or
+embedded selection ID. A route stamped
+`openrouter` also accepts that unique ID beyond the first 200 choices (STA-872).
+The client keeps it as `gatewaySelectionId` when the option offers the Harbor name.
+A partial page alone supplies no such match. Settings (including Harbor checks),
+Workbench and benchmark launches still refuse a model removed from the key on every lane.
+
 Since T14b a key switch keeps the card's model, and only a card with no model takes the key's
 first listed one (`targetForByokRoute`, `targetForCredential` in `credential-switch.ts`). A
 native pick moves onto an own key's gateway route only when that key offers it, since native
@@ -618,7 +630,12 @@ Run setup and the benchmark launcher take no stored lists.
 
 A row already on the page stays until a card or a GET replaces it, and of the two the later
 arrival shows. A card that arrives while its pick's GET is running cancels that GET, whose answer
-may be older. A revoked Zero read removes the row before the GET. The run launcher reads no card.
+may be older. A revoked Zero read removes the row before the GET. If a clean marker loses a
+saved card or its credential coverage, `usePickerRoster` hides the cached Zero row
+(`clientReadSequence` unset) immediately, including on a return within the one-minute TTL.
+The effect removes that exact query synchronously, so its cleanup cannot delete a replacement
+card while `GET /agents` is pending. A dirty marker or outage keeps the previous row.
+A clean marker missing the card leaves a REST row in place. The run launcher reads no card.
 
 ## Credential Choices (2026-09-14)
 

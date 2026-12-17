@@ -350,7 +350,9 @@ code and constants built from it, for the same reason, and a moved file counts a
 
 The hook selects the changed tests, the tests that name each changed path, and the
 tests whose child Python starts the file: its `-m` target, a script it runs, or what a
-`-c` snippet imports. A child importing the file further down only passes through it,
+`-c` snippet imports. A changed shell test, a `test_*.sh` or `*_test.sh` file under a
+`tests/` folder, runs with `bash` on that file. An OKF note or attestation also selects
+the tests whose text names its path. A child importing the file further down only passes through it,
 unless the file was deleted, which crashes every child importing it. The hook prints
 the tests these rules add after the map's own selection. From the map, a file whose
 behaviour changed adds:
@@ -523,7 +525,12 @@ a module gaining such a call is one no test names for it.
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks (the alert-triage eval tasks had a row from 2026-12-02 until they were deleted on 2026-12-06), by the
 test that rebuilds and compares them, migrations by
-`services/api/tests/test_migrations.py`. A plugin Python file nothing imports or names is
+`services/api/tests/test_migrations.py`, and since 2026-12-16 Zero sources under
+`services/zero/src/` by `packages/ge-core/tests/test_build_hosted_image_script.py`, which strips
+every one. The generated `services/zero/src/search-words.generated.ts` and
+`scripts/search-words.generated.json` are `GENERATED_TREES` rows owned by
+`services/api/tests/test_generate_search_words.py`, which rebuilds and compares both. A plugin
+Python file nothing imports or names is
 unmapped and fails the push, as any other source is, never the plugin's suite; the next
 tree is a row. A file in a plugin folder
 that is neither Python nor under its `tests/` — the manifest, a prompt, an asset — runs

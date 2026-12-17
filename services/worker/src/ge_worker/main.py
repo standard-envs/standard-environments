@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from types import FrameType
-from typing import Any
+from typing import Any, Unpack
 from uuid import UUID
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -67,7 +67,7 @@ from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
 from ge_core.adapters.factory import Services, build_services
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.config import TemporalSettings, get_settings
+from ge_core.config import IdentityBackend, TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
 from ge_core.plugin_trigger import TriggerEvent, lazy_worker_token
 from ge_core.ports.gateway_cleanup import VAULT, CleanupVersion
@@ -97,6 +97,13 @@ from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.local_supervisors import start_local_supervisors
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.plugin_triggers import build_trigger_consumer, trigger_renewals
+from ge_worker.registration import (
+    QueueRegistration,
+    WorkerContext,
+    WorkerFactory,
+    WorkerOptions,
+    WorkerRegistration,
+)
 from ge_worker.repo_imports import RepoImportActivities
 from ge_worker.schedules import ensure_reconcile
 from ge_worker.schema_gate import (
@@ -132,9 +139,10 @@ from ge_worker.workflows.task_qa import TaskQaWorkflow
 from ge_worker.workflows.trace_conversion import TraceConversionWorkflow
 
 logger = logging.getLogger("ge_worker")
+_EMPTY_QUEUE = QueueRegistration()
 
 
-async def run() -> None:
+async def run(**options: Unpack[WorkerOptions]) -> None:
     """Serve under a stall watchdog: a loop silent past the heartbeat limit exits."""
     settings = get_worker_settings()
     configure_process_logging(settings.log_level)
@@ -143,7 +151,7 @@ async def run() -> None:
     watchdog.start()
     cpu_line = start_cpu_line()
     try:
-        await serve(settings)
+        await serve(settings, **options)
     finally:
         cpu_line.set()
         watchdog.stop()
@@ -519,7 +527,25 @@ async def _prepare_runner_images_at_start(
         return
 
 
-async def serve(settings: WorkerSettings) -> None:
+async def _register(
+    resources: contextlib.AsyncExitStack,
+    factory: WorkerFactory | None,
+    context: WorkerContext,
+) -> WorkerRegistration:
+    """Acquire the caller's resources once, before constructing any Temporal worker."""
+    if factory is None:
+        return WorkerRegistration()
+    return await resources.enter_async_context(factory(context))
+
+
+async def _consume(
+    consumer: Callable[[asyncio.Event], Awaitable[None]], stop: asyncio.Event
+) -> None:
+    """Invoke the consumer inside its supervised task."""
+    await consumer(stop)
+
+
+async def serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> None:
     """Start the worker: take the queue locks, check the schema and serve its queues; a
     control worker also asks, once per start, each listing pass a part or shape owes."""
     if not settings.kinds:
@@ -528,8 +554,12 @@ async def serve(settings: WorkerSettings) -> None:
     temporal = get_settings().job_temporal
     queues = served_queues(settings, temporal, get_settings().runner_work_dir)
     # The score worker alone runs no job, so it builds no runner services.
+    factory = options.get("factory")
     if set(queues) == {"scores"}:
-        await serve_scores(settings, temporal, queues["scores"])
+        if factory is None:
+            await serve_scores(settings, temporal, queues["scores"])
+        else:
+            await serve_scores(settings, temporal, queues["scores"], factory)
         return
     # Before any database work: a second process on one host queue races the
     # first on its output trees.
@@ -537,6 +567,7 @@ async def serve(settings: WorkerSettings) -> None:
         get_settings().runner_work_dir, locked_queues(queues)
     )
 
+    resources = contextlib.AsyncExitStack()
     lease: ControlLease | None = None
     listener: TaskShareAuthorizationListener | None = None
     try:
@@ -571,14 +602,31 @@ async def serve(settings: WorkerSettings) -> None:
         # cannot run costs a whole trajectory before anything notices (job 3990fc52).
         await assert_verifier_parity(settings.verifier_image)
 
+        provider = None
+        oidc_factory = options.get("oidc_factory")
+        if (
+            oidc_factory is not None
+            and get_settings().identity.backend is IdentityBackend.OIDC
+        ):
+            provider = await resources.enter_async_context(
+                oidc_factory(get_settings(), database, sessionmaker)
+            )
         services = build_services(
-            principal_repository=DatabasePrincipalRepository(sessionmaker),
+            oidc_provider=provider,
+            principal_repository=DatabasePrincipalRepository(sessionmaker)
+            if provider is None
+            else None,
             handle_store=PostgresHandleStore(sessionmaker),
         )
         await warm_runner_code(services.runners)
         service = JobService(sessionmaker, services, settings, control_lease=lease)
+        resources.push_async_callback(service.close)
         await service.publish_runner_policy()
         client = await connect_temporal(temporal)
+        registration = await _register(
+            resources, factory, WorkerContext(settings, sessionmaker, client, services)
+        )
+        control = registration if "control" in queues else WorkerRegistration()
         set_rebuild_starter(
             TemporalDatasetWorkflowClient(temporal, client=client).start_analyze_rebuild
         )
@@ -595,6 +643,7 @@ async def serve(settings: WorkerSettings) -> None:
             service,
             client,
             temporal,
+            recovery=control.recovery,
             host_queue=host_queue_for(
                 settings, temporal, get_settings().runner_work_dir
             ),
@@ -647,7 +696,13 @@ async def serve(settings: WorkerSettings) -> None:
         # check one list; `_worker`'s test pins the control worker's workflows.
         gateway_cleanup = GatewayCleanupActivities(service)
         workers = [
-            _score_worker(client, queue, settings, sessionmaker)
+            _score_worker(
+                client,
+                queue,
+                settings,
+                sessionmaker,
+                registration.queues.get(scope, _EMPTY_QUEUE),
+            )
             if scope == "scores"
             else _worker(
                 client,
@@ -664,6 +719,7 @@ async def serve(settings: WorkerSettings) -> None:
                     *catalog_search.all(),
                     *gateway_cleanup.all(),
                 ],
+                registration.queues.get(scope, _EMPTY_QUEUE),
             )
             for scope, queue in queues.items()
         ]
@@ -683,12 +739,15 @@ async def serve(settings: WorkerSettings) -> None:
         set_score_drain_starter(None)
         set_gateway_cleanup_starter(None)
         set_round_registry_starter(None)
-        if listener is not None:
-            await listener.close()
-        if lease is not None:
-            await lease.release()
-        locks.release()
-        await dispose_engine()
+        try:
+            await resources.aclose()
+        finally:
+            if listener is not None:
+                await listener.close()
+            if lease is not None:
+                await lease.release()
+            locks.release()
+            await dispose_engine()
         raise
 
     from ge_api.services.agent_verdict_rows import agent_verdict_rows
@@ -704,6 +763,7 @@ async def serve(settings: WorkerSettings) -> None:
     )
     from ge_api.services.display_preparation import run_display_preparation
     from ge_api.services.invitation_expiry import invitation_expiries
+    from ge_api.services.reader_changes import reader_change_asks
     from ge_api.services.relay_lapses import relay_lapses
     from ge_api.services.run_group_summaries import run_group_summaries
     from ge_api.services.run_list_rows import run_list_rows
@@ -799,6 +859,11 @@ async def serve(settings: WorkerSettings) -> None:
             )
             page_keys = (
                 asyncio.create_task(page_key_asks(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
+            reader_changes = (
+                asyncio.create_task(reader_change_asks(sessionmaker, stop))
                 if "control" in queues
                 else None
             )
@@ -988,74 +1053,56 @@ async def serve(settings: WorkerSettings) -> None:
             if "control" in queues:
                 wake_expiring_sessions_beside(service, activities.wake_task_qa)
             start_local_supervisors(service, queues, activities.wake)
-            # Drain undecided failed sources once at start, retrying failed batches.
-            retry_decisions = (
-                asyncio.create_task(_supervise_automatic_retry_drain(service))
-                if "control" in queues
-                else None
-            )
-            # One pass per start: repair any campaign cells or comparisons missed during
-            # deploy rollout without blocking control consumers from starting.
-            campaign_reconcile = (
-                asyncio.create_task(_reconcile_campaigns_at_start(service))
-                if "control" in queues
-                else None
-            )
-            # One pass per start: catch up WorkOS deletions, revocations, profiles and
-            # invitations after a deploy or restart without blocking control consumers.
-            workos_sync = (
-                asyncio.create_task(_sync_workos_identities_at_start(service))
-                if "control" in queues
-                else None
-            )
-            # One pass per start: a deploy that moved the runner contract starts its
-            # image build now, before any job asks for it.
-            runner_images = (
-                asyncio.create_task(_prepare_runner_images_at_start(service, stop))
-                if "control" in queues
-                else None
-            )
-            # One pass per start: a deploy that adds a stored provider list fills its
-            # row now; the admin Refresh is the only other writer.
-            catalog_sync = (
-                asyncio.create_task(_sync_platform_catalogs_at_start(service))
-                if "control" in queues
-                else None
-            )
-            # Review finding shown invalid (2026-12-07): periodic registry checks
-            # violate Code rule 10; npm offers no webhook. Withdrawals change the
-            # default, not exact cataloged admission; startup and admin Refresh resync.
-            harness_sync = (
-                asyncio.create_task(_sync_harness_releases_at_start(service))
-                if "control" in queues
-                else None
-            )
-            # One pass per start: a deploy that adds a listing part or field asks each
-            # listing's pass here, where the release has already stopped the old runner.
-            listing_asks = (
-                asyncio.create_task(_ask_unsourced_listings(sessionmaker))
-                if "control" in queues
-                else None
-            )
-            # Review finding shown invalid (2026-11-27): a sweep that takes a dataset's
-            # mark before this pass commits leaves nothing stale. Each moved trial's
-            # family projection marks its datasets again in the commit that projects it.
+            passes: dict[asyncio.Task[None], str] = {}
 
-            # One pass per start in every job worker, since only job workers key trials.
-            # The last one a release starts runs it after every older one stopped.
-            rekey = asyncio.create_task(_rekey_recent_trials_at_start(sessionmaker))
-            # One pass per start: a version bump re-reads what is behind it.
-            refreshes = [
-                (
-                    label,
-                    asyncio.create_task(
-                        refresh(
-                            sessionmaker,
-                            storage=services.storage,
-                            lane_output_storage=service._lane_output_storage,
-                            original_storage=evidence,
-                        )
-                    ),
+            def start_pass[**P](
+                name: str,
+                callback: Callable[P, Awaitable[object]],
+                /,
+                *args: P.args,
+                **kwargs: P.kwargs,
+            ) -> None:
+                """Track each one-shot task independently, even with duplicate names."""
+
+                async def invoke() -> None:
+                    """Invoke the callback inside the supervised task."""
+                    await callback(*args, **kwargs)
+
+                passes[asyncio.create_task(invoke())] = name
+
+            if "control" in queues:
+                start_pass(
+                    "automatic retry decisions",
+                    _supervise_automatic_retry_drain,
+                    service,
+                )
+                start_pass(
+                    "campaign reconcile at start",
+                    _reconcile_campaigns_at_start,
+                    service,
+                )
+                start_pass(
+                    "workos identity sync at start",
+                    _sync_workos_identities_at_start,
+                    service,
+                )
+                start_pass(
+                    "runner image preparation",
+                    _prepare_runner_images_at_start,
+                    service,
+                    stop,
+                )
+                start_pass(
+                    "platform catalog sync", _sync_platform_catalogs_at_start, service
+                )
+                # Review (2026-12-07): Code 10 forbids polling npm for withdrawals.
+                # They change defaults, not exact catalog admission. Startup and
+                # admin Refresh resync the catalog.
+                start_pass(
+                    "harness release sync", _sync_harness_releases_at_start, service
+                )
+                start_pass(
+                    "unsourced listing asks", _ask_unsourced_listings, sessionmaker
                 )
                 for label, refresh in (
                     ("trace metrics refresh", refresh_stale_metrics),
@@ -1063,14 +1110,31 @@ async def serve(settings: WorkerSettings) -> None:
                         "trial records refresh",
                         partial(refresh_stale_records, secrets=services.secrets),
                     ),
-                )
-                if "control" in queues
-            ]
+                ):
+                    start_pass(
+                        label,
+                        refresh,
+                        sessionmaker,
+                        storage=services.storage,
+                        lane_output_storage=service._lane_output_storage,
+                        original_storage=evidence,
+                    )
+                for name, callback in control.startup:
+                    start_pass(name, callback)
+
+            # Review finding shown invalid (2026-11-27): a sweep that takes a dataset's
+            # mark before this pass commits leaves nothing stale. Each moved trial's
+            # family projection marks its datasets again in the commit that projects it.
+
+            # Every job worker keys trials, including those left by old workers.
+            start_pass(
+                "recent trial re-key", _rekey_recent_trials_at_start, sessionmaker
+            )
 
             stopped = asyncio.create_task(stop.wait())
             failed = asyncio.create_task(fail_fast.wait())
-            consumers = {
-                name: task
+            consumers = [
+                (name, task)
                 for name, task in (
                     ("display preparation", preparation),
                     ("dispatcher wake", dispatcher),
@@ -1079,6 +1143,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("campaign follow", follows),
                     ("comparison ask", measures),
                     ("page key ask", page_keys),
+                    ("reader change ask", reader_changes),
                     ("behind fork ask", behind_forks),
                     ("campaign expiry", expiries),
                     ("credential display deadlines", credential_displays),
@@ -1094,14 +1159,27 @@ async def serve(settings: WorkerSettings) -> None:
                     ("plugin trigger renewals", trigger_renewal_task),
                 )
                 if task is not None
-            }
+            ]
+            extra_consumers = [
+                (name, asyncio.create_task(_consume(consume, stop)))
+                for name, consume in control.consumers
+            ]
+            consumers.extend(extra_consumers)
             watched: set[asyncio.Task[Any]] = {stopped, failed}
-            watched.update(consumers.values())
+            watched.update(task for _, task in consumers)
             try:
-                completed, _pending = await asyncio.wait(
-                    watched, return_when=asyncio.FIRST_COMPLETED
-                )
-                for name, consumer in consumers.items():
+                while True:
+                    completed, _pending = await asyncio.wait(
+                        watched | passes.keys(), return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for finished_pass in completed & passes.keys():
+                        label = passes.pop(finished_pass)
+                        if finished_pass.cancelled():
+                            raise WorkerFailFast(f"{label} startup pass was cancelled")
+                        finished_pass.result()
+                    if completed & watched:
+                        break
+                for name, consumer in consumers:
                     if consumer in completed and not stop.is_set():
                         if consumer.cancelled():
                             raise WorkerFailFast(f"{name} consumer was cancelled")
@@ -1111,20 +1189,15 @@ async def serve(settings: WorkerSettings) -> None:
                 stop.set()
                 if credential_displays is not None:
                     credential_displays.cancel()
-                if stripe_usage is not None and fail_fast.is_set():
-                    stripe_usage.cancel()
+                if fail_fast.is_set():
+                    if stripe_usage is not None:
+                        stripe_usage.cancel()
+                    for _, task in extra_consumers:
+                        task.cancel()
                 await listener.close()
                 for label, pass_task in (
                     ("score projection of queued changes", score_leftovers),
-                    ("automatic retry decisions", retry_decisions),
-                    ("campaign reconcile at start", campaign_reconcile),
-                    ("workos identity sync at start", workos_sync),
-                    *refreshes,
-                    ("runner image preparation", runner_images),
-                    ("platform catalog sync", catalog_sync),
-                    ("harness release sync", harness_sync),
-                    ("unsourced listing asks", listing_asks),
-                    ("recent trial re-key", rekey),
+                    *((label, task) for task, label in passes.items()),
                     ("provider events", provider_events),
                     ("plugin triggers", plugin_triggers),
                 ):
@@ -1139,7 +1212,7 @@ async def serve(settings: WorkerSettings) -> None:
                 stopped.cancel()
                 failed.cancel()
                 await asyncio.gather(stopped, failed, return_exceptions=True)
-                outcomes = await wind_down(consumers.values(), workers)
+                outcomes = await wind_down((task for _, task in consumers), workers)
             for outcome in outcomes:
                 if isinstance(outcome, Exception):
                     raise outcome
@@ -1153,13 +1226,15 @@ async def serve(settings: WorkerSettings) -> None:
         if not listener.closed:
             await listener.close()
         await cancel_inflight_harness_syncs()
-        await service.close()
-        # The start pass and every background start end before the engine does.
-        await stop_beside()
-        await dispose_engine()
-        if lease is not None:
-            await lease.release()
-        locks.release()
+        try:
+            await resources.aclose()
+        finally:
+            # The start pass and every background start end before the engine does.
+            await stop_beside()
+            await dispose_engine()
+            if lease is not None:
+                await lease.release()
+            locks.release()
         logger.info("worker stopped")
 
 
@@ -1176,7 +1251,10 @@ async def _launch_event(
 
 
 async def serve_scores(
-    settings: WorkerSettings, temporal: TemporalSettings, queue: str
+    settings: WorkerSettings,
+    temporal: TemporalSettings,
+    queue: str,
+    factory: WorkerFactory | None = None,
 ) -> None:
     """Serve the score queue alone until stopped, after one pass over what is queued."""
     from ge_api.services.score_projection import project_queued
@@ -1198,21 +1276,35 @@ async def serve_scores(
             TemporalDatasetWorkflowClient(temporal, client=client).start_round_registry
         )
         logger.info("score worker starting queue=%s", queue)
-        async with _score_worker(client, queue, settings, sessionmaker):
+        async with contextlib.AsyncExitStack() as resources:
+            registration = await _register(
+                resources, factory, WorkerContext(settings, sessionmaker, client)
+            )
+            await resources.enter_async_context(
+                _score_worker(
+                    client,
+                    queue,
+                    settings,
+                    sessionmaker,
+                    registration.queues.get("scores", _EMPTY_QUEUE),
+                )
+            )
             # No re-key here: this worker keys no trial, and with no drain starter its
             # commit would project every moved family under the re-key's lock.
             leftovers = asyncio.create_task(project_queued(sessionmaker))
             # Once the projection above ends, start each owner whose rebuild
             # start a dead process lost.
             ask_owed_beside(sessionmaker, leftovers)
-            await stop.wait()
-            leftovers.cancel()
-            finished = await asyncio.gather(leftovers, return_exceptions=True)
-            if isinstance(finished[0], Exception):
-                logger.warning(
-                    "score projection of queued changes failed type=%s",
-                    type(finished[0]).__name__,
-                )
+            try:
+                await stop.wait()
+            finally:
+                leftovers.cancel()
+                finished = await asyncio.gather(leftovers, return_exceptions=True)
+                if isinstance(finished[0], Exception):
+                    logger.warning(
+                        "score projection of queued changes failed type=%s",
+                        type(finished[0]).__name__,
+                    )
     finally:
         set_rebuild_starter(None)
         set_round_registry_starter(None)
@@ -1316,6 +1408,7 @@ def _worker(
     settings: WorkerSettings,
     imports: Sequence[Callable[..., Any]] = (),
     plugin_runs: Sequence[Callable[..., Any]] = (),
+    extra: QueueRegistration = _EMPTY_QUEUE,
 ) -> Worker:
     """A worker for *scope*'s queue; *imports* are the repository import activities,
     which the imports worker runs on its own slots; *plugin_runs* run on control."""
@@ -1326,9 +1419,9 @@ def _worker(
         return Worker(
             client,
             task_queue=queue,
-            workflows=[RepoImportWorkflow, RepoSnapshotWorkflow],
+            workflows=[RepoImportWorkflow, RepoSnapshotWorkflow, *extra.workflows],
             workflow_runner=WORKFLOW_RUNNER,
-            activities=list(imports),
+            activities=[*imports, *extra.activities],
             max_concurrent_activities=settings.max_concurrent_imports,
             graceful_shutdown_timeout=grace,
         )
@@ -1340,7 +1433,10 @@ def _worker(
         return Worker(
             client,
             task_queue=queue,
-            activities=[fn for fn in job if activity_name(fn) in FINISH_ACTIVITIES],
+            activities=[
+                *(fn for fn in job if activity_name(fn) in FINISH_ACTIVITIES),
+                *extra.activities,
+            ],
             max_concurrent_activities=settings.max_concurrent_activities,
             graceful_shutdown_timeout=grace,
         )
@@ -1362,32 +1458,37 @@ def _worker(
                 PluginRunWorkflow,
                 TaskQaWorkflow,
                 TraceConversionWorkflow,
+                *extra.workflows,
             ],
             workflow_runner=WORKFLOW_RUNNER,
-            activities=[*control, *imports, *plugin_runs],
+            activities=[*control, *imports, *plugin_runs, *extra.activities],
             graceful_shutdown_timeout=grace,
         )
     return Worker(
         client,
         task_queue=queue,
-        workflows=[JobWorkflow],
+        workflows=[JobWorkflow, *extra.workflows],
         workflow_runner=WORKFLOW_RUNNER,
-        activities=job,
+        activities=[*job, *extra.activities],
         max_concurrent_activities=settings.max_concurrent_activities,
         graceful_shutdown_timeout=grace,
     )
 
 
 def _score_worker(
-    client: Client, queue: str, settings: WorkerSettings, sessions: Any
+    client: Client,
+    queue: str,
+    settings: WorkerSettings,
+    sessions: Any,
+    extra: QueueRegistration = _EMPTY_QUEUE,
 ) -> Worker:
     """The score queue's worker; the one drain workflow runs one pass at a time."""
     return Worker(
         client,
         task_queue=queue,
-        workflows=[ScoreDrainWorkflow],
+        workflows=[ScoreDrainWorkflow, *extra.workflows],
         workflow_runner=WORKFLOW_RUNNER,
-        activities=ScoreDrainActivities(sessions).all(),
+        activities=[*ScoreDrainActivities(sessions).all(), *extra.activities],
         graceful_shutdown_timeout=timedelta(
             seconds=settings.activity_heartbeat_seconds
         ),
@@ -1414,13 +1515,13 @@ async def warm_runner_code(runners: Mapping[str, object]) -> None:
         logger.error("runner contract unread at startup: %s", exc)
 
 
-def main() -> None:
+def main(**options: Unpack[WorkerOptions]) -> None:
     """Reload after schema or control-lease faults; leave other fatal errors to the
     operator."""
     # Before settings load, so a crash reading them still logs in the alert format.
     configure_process_logging()
     try:
-        asyncio.run(run())
+        asyncio.run(run(**options))
     except (
         DatabaseSchemaMismatch,
         DatabaseSchemaUnreadable,

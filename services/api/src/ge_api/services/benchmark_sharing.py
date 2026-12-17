@@ -19,6 +19,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkNotFound,
     load_owned,
 )
+from ge_api.services.human_review_access import lock_benchmark_reviews
 from ge_api.services.identity import can_sign_in
 from ge_api.services.organization_access import own_organizations
 from ge_api.services.prompt_discovery import lock_source
@@ -26,11 +27,16 @@ from ge_core.ports.identity import Principal
 
 
 async def require_share_manager(
-    session: AsyncSession, principal: Principal, benchmark_id: UUID
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    *,
+    lock: bool = True,
 ) -> CustomBenchmark:
-    """Only owners and existing operators manage recipients, never shared editors."""
+    """Only owners and existing operators manage recipients, never shared editors; with
+    *lock* false, the row is read without `FOR SHARE`."""
     benchmark = await load_owned(
-        session, principal, benchmark_id, edit=False, for_share=True
+        session, principal, benchmark_id, edit=False, for_share=lock
     )
     if not principal.is_admin and benchmark.owner_id != principal.user_id:
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
@@ -42,6 +48,10 @@ async def require_grant_change(
 ) -> CustomBenchmark:
     """A share manager about to change a grant, once any Prompts write has committed: a
     write holds this lock through commit and reads the grant under it."""
+    # Unlocked first, so a refused caller takes no key. The key precedes the row, as in
+    # archive, so a review writer commits first or rechecks Edit after this (STA-900).
+    await require_share_manager(session, principal, benchmark_id, lock=False)
+    await lock_benchmark_reviews(session, benchmark_id)
     await lock_source(session, benchmark_id, shared=True)
     return await require_share_manager(session, principal, benchmark_id)
 

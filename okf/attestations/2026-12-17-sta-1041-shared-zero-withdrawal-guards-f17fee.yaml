@@ -1,0 +1,19 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent10/sta-1041-shared-zero-withdrawal-guards"
+  at: "2026-12-17T06:31:41.370546Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uncut rg -n for useZeroRowsAnswer, useZeroDisplayAnswer, useZeroRunGroupList, keepWhilePending, zeroReadRevokedAt, retainZeroHistory, scopeToListener, useZeroRows, useZeroDisplay, reconnect and withdrawal in both notes; campaigns.md matched lines 158 and 211-212 on reconnect/same-timestamp withdrawals (unchanged statements), zero-comparison-2026-10-20.md had 0 matches; neither note was re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent10/sta-1041-shared-zero-withdrawal-guards"
+  at: "2026-12-17T06:31:41.370546Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uncut rg -n for useZeroRowsAnswer, useZeroDisplayAnswer, useZeroRunGroupList, keepWhilePending, zeroReadRevokedAt, retainZeroHistory, scopeToListener, useZeroRows, useZeroDisplay, reconnect and withdrawal in both notes; campaigns.md matched lines 158 and 211-212 on reconnect/same-timestamp withdrawals (unchanged statements), zero-comparison-2026-10-20.md had 0 matches; neither note was re-read in full."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent10/sta-1041-shared-zero-withdrawal-guards"
+  at: "2026-12-17T07:04:48.301699Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed retirement paragraph and custom-members deadline sentence against useZeroDisplayAnswer/useZeroRowsAnswer in web/src/lib/zero-reads.tsx and zero-custom-members-deadline.test.tsx at head; ran ge-okf validate and ge-okf impact --base origin/main. Not run: live deadline timings."
+  details: "Document that resource-key retirement waits for a fresh first page on a returning benchmark, keepWhilePending holds previous rows, and withdrawals persist."

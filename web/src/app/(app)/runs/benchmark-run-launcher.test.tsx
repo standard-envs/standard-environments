@@ -20,6 +20,7 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import * as personNamesApi from "@/data/person-names-client";
 import * as skillOverlaysApi from "@/data/skill-overlays-client";
 import { launchDraftSlot, readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
+import { appears } from "@/test/events";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS, asPickedCards } from "./benchmark-run-launcher";
 import {
@@ -387,6 +388,49 @@ describe("BenchmarkRunLauncher", () => {
 
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
     expect(screen.queryByText(/no longer in the server roster/i)).toBeNull();
+  });
+
+  it.each(["vendor/model", "openrouter/vendor/model"])("restores and submits the saved spelling %s on its benchmark key", async (id) => {
+    const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "tasks");
+    writeLaunchDraft(slot, {
+      targets: [{ harness: "aider", providerModelId: id, gateway: "litellm", credentialId: CREDENTIAL_ID,
+        options: { reasoning_effort: "high" } }],
+      rounds: 1, maxConcurrency: null, useActiveSkill: false,
+      skillOverlay: { overlayId: "", compare: false }, automaticRetries: 1, runLane: "docker",
+      judge: { backend: "", model: "", effort: "", credentialId: "" },
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    const base = rosterEntry();
+    const model = { ...base.modelCatalog.models![0], provider: "openrouter", efforts: ["low", "high"] };
+    stubAgentRoster({ items: [{
+      ...base, credentialProvider: undefined, satisfyingCredentialId: undefined, satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "unknown", choices: [] },
+      modelRoutes: [{ provider: "openrouter", credentialId: CREDENTIAL_ID, gateway: "litellm",
+        catalog: { state: "gateway_proven", choices: ["vendor/a"], freshness: "fresh", truncated: true, providerTotal: 2 } }],
+      launchOptions: [{ name: "reasoning_effort", kind: "enum", source: "cli_flag", choices: [],
+        gatewayProviders: ["openrouter"], required: true }],
+    }] });
+    const reads = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({
+      items: [{ ...model, providerModelId: "vendor/a", harborModelName: "openrouter/vendor/a", displayName: "Other" }, model],
+      total: 2, freshness: "fresh",
+    });
+    vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({ items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh" });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup());
+    try {
+      const { container } = await renderLauncher();
+      await appears(() => container.querySelector('button[role="option"][aria-label^="Vendor model ("]'));
+      expect(reads.mock.calls.map(([key]) => key)).toEqual([CREDENTIAL_ID]);
+      expect(screen.getByRole("option", { selected: true, name: /Vendor model/ })).toHaveAccessibleName(expect.stringContaining(`(${id})`));
+      const launch = screen.getByRole("button", { name: "Launch run group" });
+      expect(launch).toBeEnabled();
+      await act(async () => { fireEvent.click(launch); });
+      expect(submit.mock.calls[0]?.[0].run).toMatchObject({
+        targets: [{ harness: "aider", providerModelId: id }], gateway: "litellm",
+        credentialId: CREDENTIAL_ID, agentOptions: { reasoning_effort: "high" },
+      });
+    } finally {
+      window.sessionStorage.clear();
+    }
   });
 
   it("says the gateway lacks a keyless pick, not that the key the roster fills in has no route (PR 2707 r2)", async () => {

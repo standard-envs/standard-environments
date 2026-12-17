@@ -191,6 +191,7 @@ SHARED_GUARD_INPUTS = {
 
 
 def test_kind(path: str) -> str | None:
+    """The suite *path* belongs to, or nothing when the gate does not run it."""
     if (
         path.endswith(".py")
         and path.startswith(PYTHON_TEST_ROOTS)
@@ -201,6 +202,14 @@ def test_kind(path: str) -> str | None:
         return "web"
     if path.startswith("web/scripts/") and path.endswith(".test.mjs"):
         return "web"
+    # A shell test is a file the gate runs, so it is a test and not production.
+    name = Path(path).name
+    if (
+        "/tests/" in path
+        and path.endswith(".sh")
+        and (name.startswith("test_") or name.endswith("_test.sh"))
+    ):
+        return "shell"
     return None
 
 
@@ -1552,10 +1561,17 @@ GENERATED_TREES = {
     "packages/plugins/run-analysis/evals/tasks/": (
         "packages/plugins/run-analysis/tests/test_eval_generator.py"
     ),
+    "services/zero/src/search-words.generated.ts": (
+        "services/api/tests/test_generate_search_words.py"
+    ),
+    "scripts/search-words.generated.json": (
+        "services/api/tests/test_generate_search_words.py"
+    ),
 }
 OWNED_TREES = {
     **GENERATED_TREES,
     "services/api/migrations/": "services/api/tests/test_migrations.py",
+    "services/zero/src/": ("packages/ge-core/tests/test_build_hosted_image_script.py"),
 }
 
 
@@ -1881,6 +1897,10 @@ def _touched_surfaces(
             python_roots.extend(_shared_guard_readers(path))
             if python_test_role(path) == "runnable":
                 python_roots.extend(runnable_test_readers(path))
+            # Git rule 11: a changed path selects the tests that name it. A shell
+            # test and an OKF note name nothing by import, so the text scan does it.
+            if test_kind(path) == "shell" or _is_okf_note(path):
+                python_roots.extend(_suites_naming(path))
             continue
         if Path(path).name in PYTHON_LINT_CONFIGS:
             continue
@@ -2014,13 +2034,17 @@ def _touched_surfaces(
 
 
 def test_label(paths: list[str]) -> str:
+    """How many changed files each suite runs, for the hook's selection line."""
     python_count = sum(test_kind(path) == "python" for path in paths)
     web_count = sum(test_kind(path) == "web" for path in paths)
+    shell_count = sum(test_kind(path) == "shell" for path in paths)
     labels = []
     if python_count:
         labels.append(f"{python_count} touched Python test files")
     if web_count:
         labels.append(f"{web_count} touched web test files")
+    if shell_count:
+        labels.append(f"{shell_count} touched shell test files")
     return " + ".join(labels)
 
 
@@ -2196,6 +2220,9 @@ def execute(
     if python_paths and lint_python:
         run(["uv", "run", "ruff", "check", "--", *python_paths])
         run(["uv", "run", "ruff", "format", "--check", "--", *python_paths])
+    # A shell test is a script, so it runs with bash rather than through pytest.
+    for path in existing([path for path in paths if test_kind(path) == "shell"]):
+        run(["bash", path])
     support_roots = list(
         dict.fromkeys(
             target

@@ -1,0 +1,35 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-1024-a-campaign-viewers-projection"
+  at: "2026-12-16T18:19:53.603640Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for campaign_viewer|store_campaign_viewer|CampaignViewer (0 matches, rg exit 1); none of the four notes was re-read. Only db/tables/__init__.py re-exports of CampaignViewerMarker and CampaignViewerPending plus run_groups.py retiring store_campaign_viewer in cancel_run_group changed."
+  details: "Dependency-only impact via db/tables/__init__.py re-exports of CampaignViewerMarker and CampaignViewerPending and run_groups.py cancel_run_group removing the retired store_campaign_viewer call; none of these four architectures changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-1024-a-campaign-viewers-projection"
+  at: "2026-12-16T18:19:53.603640Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for campaign_viewer|store_campaign_viewer|CampaignViewer (0 matches, rg exit 1); none of the four notes was re-read. Only db/tables/__init__.py re-exports of CampaignViewerMarker and CampaignViewerPending plus run_groups.py retiring store_campaign_viewer in cancel_run_group changed."
+  details: "Dependency-only impact via db/tables/__init__.py re-exports of CampaignViewerMarker and CampaignViewerPending and run_groups.py cancel_run_group removing the retired store_campaign_viewer call; none of these four architectures changed."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-1024-a-campaign-viewers-projection"
+  at: "2026-12-16T18:19:53.603640Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for campaign_viewer|store_campaign_viewer|CampaignViewer (0 matches, rg exit 1); none of the four notes was re-read. Only db/tables/__init__.py re-exports of CampaignViewerMarker and CampaignViewerPending plus run_groups.py retiring store_campaign_viewer in cancel_run_group changed."
+  details: "Dependency-only impact via db/tables/__init__.py re-exports of CampaignViewerMarker and CampaignViewerPending and run_groups.py cancel_run_group removing the retired store_campaign_viewer call; none of these four architectures changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-1024-a-campaign-viewers-projection"
+  at: "2026-12-16T18:19:53.603640Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for campaign_viewer|store_campaign_viewer|CampaignViewer (0 matches, rg exit 1); none of the four notes was re-read. Only db/tables/__init__.py re-exports of CampaignViewerMarker and CampaignViewerPending plus run_groups.py retiring store_campaign_viewer in cancel_run_group changed."
+  details: "Dependency-only impact via db/tables/__init__.py re-exports of CampaignViewerMarker and CampaignViewerPending and run_groups.py cancel_run_group removing the retired store_campaign_viewer call; none of these four architectures changed."
+- note: "okf/adrs/adr-0059-campaign-viewers-commit-projection.md"
+  by: "agent9/sta-1024-a-campaign-viewers-projection"
+  at: "2026-12-16T18:38:04.079325Z"
+  kind: reread
+  status: pass
+  method: "Read all 196 lines of okf/adrs/adr-0059-campaign-viewers-commit-projection.md against services/api/src/ge_api/services/campaign_viewers.py, services/api/migrations/versions/20261216_campaign_viewers_commit_projection.py, board ran STA-1024-A-20261216T183020002701Z.log on 7ff30f9d1, and quiet run STA-1024-A-bg-20261216T181700452827Z.log."
+  details: "Updated ADR-0059 Real-schema verification to cite board ran STA-1024-A-20261216T183020002701Z.log on 7ff30f9d1 alongside the load-3.09 and quiet load-1.37..1.42 runs."

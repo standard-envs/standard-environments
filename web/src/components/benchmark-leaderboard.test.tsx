@@ -17,12 +17,21 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import * as runsApi from "@/data/runs-client";
 import * as trialStreamApi from "@/data/trial-stream";
 import * as identityStore from "@/lib/identity-store";
+import { IdentityProvider } from "@/lib/identity";
 import { emitChange, FakeSource, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+import { ZeroReadProvider, zeroPackage } from "@/lib/zero-reads";
+import { connectTo, listenerOf, resetSync, sync, syncJwt, zeroModule } from "@/lib/zero-reads.test-support";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 
 import { BenchmarkLeaderboard } from "./benchmark-leaderboard";
+
+vi.mock("../../../services/zero/src/schema", async () => (await import("@/lib/zero-reads.test-support")).schemaModule);
+vi.mock("../../../services/zero/src/queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../services/zero/src/queries")>()),
+  ...(await import("@/lib/zero-reads.test-support")).queriesModule,
+}));
 
 /** The classes the shared small button carries, so a clickable without them reads as text. */
 const BUTTON_CLASSES = buttonVariants({ size: "sm" }).split(" ");
@@ -90,6 +99,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  resetSync();
   localStorage.clear();
 });
 
@@ -1966,4 +1976,222 @@ it.each(markCases("benchmark-leaderboard"))("sends $marks page_load with $state"
   await MARK_STATES[state]!();
   if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
   else expect(loads()).toEqual([]);
+});
+
+describe("BenchmarkLeaderboard Zero reads", () => {
+  const ROUND_KEY_A = { config_digest: `sha256:${"a".repeat(64)}`, round_pool: "community", round_number: 1 };
+  const ROUND_KEY_B = { config_digest: `sha256:${"b".repeat(64)}`, round_pool: "community", round_number: 1 };
+  const JUDGE = { backend: "openai", model: "gpt-5", effort: "high", model_quantization: null, trial_count: 4 };
+
+  /** Build a wire-shaped Zero completed row. */
+  function zeroCompleted(modelName: string, roundNumber = 1) {
+    return {
+      rowId: `c-${modelName}-${roundNumber}`,
+      roundId: null,
+      completedRound: null,
+      publicRow: {
+        configuration: {
+          digest: `sha256:${"a".repeat(64)}`, model_provider: "openai", model_name: modelName,
+          model_quantization: null, model_parameters: null, model_load_settings: null,
+          harness: "codex", harness_version: "0.100.0", reasoning_effort: "high", effective_reasoning_effort: "high",
+          agent_options: {}, judges: [JUDGE],
+        },
+        contributor_shares: [{ user_id: "user-1", attributed: true, task_count: 4 }],
+        round_number: roundNumber, score: 0.8, completed_at: "2026-12-01T01:30:00Z", task_count: 4,
+        retained_metrics: null, cost_usd: 0.4, cost_covered_tasks: 4, runtime_seconds: 12, runtime_covered_tasks: 4,
+        attempt_count: 4, imported_task_count: 0, older_version_task_count: 0,
+      },
+    };
+  }
+
+  /** Build a wire-shaped Zero incomplete row with missing ordinals. */
+  function zeroIncomplete(rowId: string, roundKey: typeof ROUND_KEY_A, covered: number, missingOrdinals: number[]) {
+    return {
+      rowId,
+      missingOrdinals,
+      publicRow: {
+        configuration: {
+          digest: roundKey.config_digest, model_provider: "openai", model_name: "gpt-5",
+          model_quantization: null, model_parameters: null, model_load_settings: null,
+          harness: "codex", harness_version: "0.159.2", reasoning_effort: "high", effective_reasoning_effort: "high",
+          agent_options: {}, credential_source: "byo_api_key",
+          judges: [{ ...JUDGE, trial_count: covered, credential_source: null, credential_provider: null }],
+        },
+        contributor_shares: [{ user_id: null, attributed: false, task_count: covered }],
+        round_number: roundKey.round_number, round_key: roundKey,
+        covered_task_count: covered, older_version_task_count: 0, task_count: 240,
+        latest_completed_at: "2026-12-01T01:30:00Z", score_so_far: 0.75,
+      },
+    };
+  }
+
+  /** Build a Zero canonical member row for `membersByOrdinals`. */
+  function zeroMember(ordinal: number) {
+    return {
+      ordinal,
+      taskId: `22222222-2222-4222-8222-${String(ordinal).padStart(12, "0")}`,
+      org: "bench",
+      name: `task-${ordinal}`,
+      version: 1,
+    };
+  }
+
+  /** Mount `BenchmarkLeaderboard` with real Zero and live providers enabled. */
+  function renderWithZero() {
+    installFakeEventSource();
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+    sync.userId = "dev-contributor";
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("viewer", "dev-contributor"), permissions_generation: 4 })));
+    vi.spyOn(zeroPackage, "load").mockResolvedValue(zeroModule as unknown as Awaited<ReturnType<typeof zeroPackage.load>>);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    return {
+      client,
+      ...render(
+        <LiveQueryProvider client={client}>
+          <IdentityProvider initialIdentity={{ userId: "dev-contributor", role: "contributor", displayName: "Dev", canReview: false, email: "dev@example.test" }}>
+            <ZeroReadProvider>
+              <BenchmarkLeaderboard datasetId={APEX_AGENTS.id} />
+            </ZeroReadProvider>
+          </IdentityProvider>
+        </LiveQueryProvider>,
+      ),
+    };
+  }
+
+  /** Current Zero listener for `datasets.rounds` on `APEX_AGENTS`. */
+  const boardListener = () => listenerOf({ rounds: { datasetId: APEX_AGENTS.id } });
+  /** Current Zero listener for `canonicalBenchmarks.membersByOrdinals` on `APEX_AGENTS`. */
+  const membersListener = (ordinals: number[]) => listenerOf({ membersByOrdinals: { datasetId: APEX_AGENTS.id, ordinals } });
+  /** Current Zero listener for `people.names`. */
+  const namesListener = (userIds: string[]) => listenerOf({ userIds });
+
+  it("renders Zero rows, top-N header count, live ScoresStatus transitions, and missing-task paging with 0 REST calls", async () => {
+    const user = userEvent.setup();
+    const snapshotSpy = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard");
+    const progressSpy = vi.spyOn(datasetApi, "fetchDatasetLeaderboard");
+    renderWithZero();
+
+    await waitFor(() => expect(sync.views.some((v) => JSON.stringify(v.query) === JSON.stringify({ rounds: { datasetId: APEX_AGENTS.id } }))).toBe(true));
+    const ordinals = Array.from({ length: 22 }, (_, i) => i + 1);
+    const baseHeader = {
+      datasetId: APEX_AGENTS.id, published: true, publicRows: true, storedAt: 1_790_000_000_000, taskCount: 240,
+      completeRoundCount: 1002, scoresUpdating: false, scoresStale: true,
+      completedRows: [zeroCompleted("gpt-5", 1), zeroCompleted("gpt-5", 2)],
+      incompleteRows: [zeroIncomplete("inc-1", ROUND_KEY_A, 218, ordinals), zeroIncomplete("inc-2", ROUND_KEY_B, 217, [23])],
+    };
+    act(() => { boardListener()(baseHeader, "complete"); });
+    act(() => {
+      namesListener(["user-1"])([{ userId: "user-1", displayName: "Alice", role: "contributor" }], "complete");
+      membersListener(ordinals.slice(0, 20))(ordinals.slice(0, 20).map(zeroMember), "complete");
+    });
+
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+    expect(screen.getByText("Showing the top 2 of 1,002 completed rounds inline.")).toBeInTheDocument();
+    expect(screen.getByText("Scores may be stale: their last update failed.")).toBeInTheDocument();
+    expect(snapshotSpy).not.toHaveBeenCalled();
+    expect(progressSpy).not.toHaveBeenCalled();
+
+    // Both flags true keeps stale precedence; stale->false with updating->true shows updating; both false clears.
+    act(() => { boardListener()({ ...baseHeader, completeRoundCount: 2, scoresStale: true, scoresUpdating: true }, "complete"); });
+    expect(screen.queryByText(/Showing the top/)).not.toBeInTheDocument();
+    expect(screen.getByText("Scores may be stale: their last update failed.")).toBeInTheDocument();
+    act(() => { boardListener()({ ...baseHeader, completeRoundCount: 2, scoresStale: false, scoresUpdating: true }, "complete"); });
+    expect(screen.getByText("Scores are still updating.")).toBeInTheDocument();
+    act(() => { boardListener()({ ...baseHeader, completeRoundCount: 2, scoresStale: false, scoresUpdating: false }, "complete"); });
+    expect(screen.queryByText(/Scores (may be stale|are still updating)/)).not.toBeInTheDocument();
+
+    // Missing-task paging keeps the incomplete-round panel and totals mounted while the next slice loads (no stale page-1 tasks).
+    await user.click(screen.getByText("22 missing tasks"));
+    await user.click(screen.getByRole("button", { name: "Next missing tasks" }));
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next incomplete round" })).toBeEnabled();
+    expect(screen.getByText("Loading round progress…")).toBeInTheDocument();
+    expect(screen.queryByText("bench/task-1")).not.toBeInTheDocument();
+    act(() => { membersListener([21, 22])([zeroMember(21), zeroMember(22)], "complete"); });
+    expect(screen.getByText("bench/task-21")).toBeInTheDocument();
+    expect(screen.getByText("bench/task-22")).toBeInTheDocument();
+    expect(snapshotSpy).not.toHaveBeenCalled();
+    expect(progressSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps Complete confirm open on ordinary Zero reorder and clears it cleanly on withdrawal (including after heldGone)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 2, regrades: [],
+      requests: [{ idempotency_key: "complete-round:zero", run: { max_concurrency: 2 } }],
+    });
+    const snapshotSpy = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(settledBoard({ building: true }));
+    const progressSpy = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(settledBoard());
+    renderWithZero();
+
+    await waitFor(() => expect(sync.views.some((v) => JSON.stringify(v.query) === JSON.stringify({ rounds: { datasetId: APEX_AGENTS.id } }))).toBe(true));
+    const incA = zeroIncomplete("inc-a", ROUND_KEY_A, 238, [1, 2]);
+    const incB = zeroIncomplete("inc-b", ROUND_KEY_B, 239, [3]);
+    const header = {
+      datasetId: APEX_AGENTS.id, published: true, publicRows: true, storedAt: 1_790_000_000_000, taskCount: 240,
+      completeRoundCount: 1, scoresUpdating: false, scoresStale: false,
+      completedRows: [zeroCompleted("gpt-5")],
+      incompleteRows: [incA],
+    };
+    act(() => { boardListener()(header, "complete"); });
+    act(() => { membersListener([1, 2])([zeroMember(1), zeroMember(2)], "complete"); });
+
+    // Open Complete confirmation -> holds ROUND_KEY_A.
+    await user.click(await screen.findByRole("button", { name: "Complete this round (2 tasks)" }));
+    expect(await screen.findByRole("group", { name: "Confirm round completion" })).toBeInTheDocument();
+
+    // Ordinary Zero reorder puts incB ahead of incA: confirmation stays open and tracks incA at offset 1.
+    act(() => { boardListener()({ ...header, incompleteRows: [incB, incA] }, "complete"); });
+    expect(screen.getByRole("group", { name: "Confirm round completion" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("238/240 tasks complete · 2 remaining");
+
+    // Ordinary update removes incA (`heldGone = true`), then Zero withdraws: confirm unmounts cleanly and Building shows.
+    act(() => { boardListener()({ ...header, incompleteRows: [incB] }, "complete"); });
+    act(() => { membersListener([3])([zeroMember(3)], "complete"); });
+    expect(screen.getByRole("group", { name: "Confirm round completion" })).toBeInTheDocument();
+
+    act(() => { boardListener()(undefined, "complete"); });
+    expect(screen.queryByRole("group", { name: "Confirm round completion" })).not.toBeInTheDocument();
+    expect(await screen.findByText(BUILDING_PAGE)).toBeInTheDocument();
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+    expect(progressSpy).not.toHaveBeenCalled();
+
+    // Republish shows incB fresh without clinging to the old held round.
+    act(() => { boardListener()({ ...header, incompleteRows: [incB] }, "complete"); });
+    act(() => { membersListener([3])([zeroMember(3)], "complete"); });
+    expect(screen.queryByText(BUILDING_PAGE)).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Confirm round completion" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("239/240 tasks complete · 1 remaining");
+  });
+
+  it("renders unavailable on normalized 404, error alert on 403, and falls back to REST on disconnect", async () => {
+    const forbidden = Object.assign(new Error("Forbidden"), { status: 403 });
+    const snapshotSpy = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard")
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(forbidden)
+      .mockResolvedValueOnce(settledBoard());
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(settledBoard());
+    renderWithZero();
+
+    await waitFor(() => expect(sync.views.some((v) => JSON.stringify(v.query) === JSON.stringify({ rounds: { datasetId: APEX_AGENTS.id } }))).toBe(true));
+    const header = {
+      datasetId: APEX_AGENTS.id, published: true, publicRows: true, storedAt: 1_790_000_000_000, taskCount: 240,
+      completeRoundCount: 0, scoresUpdating: false, scoresStale: false, completedRows: [], incompleteRows: [],
+    };
+    act(() => { boardListener()(header, "complete"); });
+    expect(await screen.findByText("No completed benchmark rounds yet.")).toBeInTheDocument();
+
+    // Withdraw -> normalized 404 shows unavailable.
+    act(() => { boardListener()(undefined, "complete"); });
+    expect(await screen.findByText("Leaderboard unavailable.")).toBeInTheDocument();
+
+    // Republish -> disconnect -> 403 renders error alert and Try again recovers.
+    act(() => { boardListener()(header, "complete"); });
+    expect(await screen.findByText("No completed benchmark rounds yet.")).toBeInTheDocument();
+    act(() => { connectTo("offline"); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Forbidden");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No completed benchmark rounds yet.")).toBeInTheDocument();
+    expect(snapshotSpy).toHaveBeenCalledTimes(3);
+  });
 });

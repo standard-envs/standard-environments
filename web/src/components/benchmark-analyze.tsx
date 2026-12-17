@@ -2,15 +2,18 @@
 
 import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
+import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { GEAnalysisResults, type AnalysisFilePanelState } from "@/components/ge-analysis-results";
-import { AnalyzeBoard, boardNotFound, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
+import { AnalyzeBoard, boardNotFound, refusal, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
+import { CardChoices } from "@/components/analyze-board/card-choices";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
-import { GroupingControl, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
+import { GroupingControl, ModelGroupControls, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 import { fetchModelGroupPage, modelGroupKey, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
@@ -24,7 +27,8 @@ import { PickYourOwnLink } from "@/components/pick-your-own-link";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { analysisCursor, analyzedTarget, benchmarkAnalysesKey, fetchAnalyses, fetchAnalysis, fetchBenchmarkAnalyses, launchAnalysis, launchComparison, type Analysis, type AnalysisTarget } from "@/data/analyses-client";
-import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
+import type { DatasetLeaderboardPage } from "@/data/dataset-client";
+import { useDatasetLeaderboardSnapshot } from "@/data/hooks";
 import { fetchRunGroups, type RunGroup, type BenchmarkSource } from "@/data/run-groups-client";
 import { analyzeReportKey } from "@/lib/comparison-query-keys";
 import { ComparisonScope, useLeaderboardComparison } from "@/components/leaderboard-group-bar";
@@ -34,6 +38,7 @@ import { WorthAnalyzing } from "@/components/analyze-board/worth-analyzing";
 import { AnalyzeIssues } from "@/components/analyze-issues";
 import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { useIdentity } from "@/lib/identity";
+import { useZeroListChange, useZeroReadRevokedAt } from "@/lib/zero-reads";
 import { useMarkContent } from "@/lib/page-reads";
 import { AnalysisDeleteMenu } from "./analysis-delete";
 import { displayModelName } from "@/lib/self-hosted";
@@ -89,10 +94,9 @@ function taskLabel(child: RunGroup["children"][number]): string {
   return `${child.taskName ?? "Task name unavailable"} · ${version}${child.draftRevisionSequence == null ? "" : ` · draft r${child.draftRevisionSequence}`}`;
 }
 
-/** Read completed groups and public rounds with their recorded task and configuration labels. */
-async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: string, isAdmin: boolean): Promise<{ rows: Candidate[]; building: boolean }> {
+/** Read completed run groups with their recorded task and configuration labels. */
+async function runGroupCandidates(source: BenchmarkSource, signal: AbortSignal, userId: string, isAdmin: boolean): Promise<Candidate[]> {
   const rows: Candidate[] = [];
-  let building = false;
   let offset = 0;
   for (;;) {
     const page = await fetchRunGroups(source, { limit: 200, offset }, signal);
@@ -114,19 +118,19 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: 
     offset += page.items.length;
     if (!page.items.length || offset >= page.total) break;
   }
-  if (source.kind === "dataset") {
-    const page = await fetchAllDatasetLeaderboard(source.id, signal);
-    building = !!page?.building;
-    rows.push(...(page?.items ?? []).flatMap((r) => {
-      const label = `${configurationName({ model: r.configuration.modelName, harness: r.configuration.harness, harness_version: r.configuration.harnessVersion, reasoning_effort: effortLabel(r.configuration) })} · Round ${r.roundNumber}`;
-      return r.roundId ? [{
-        id: r.roundId, launchable: true, target: { kind: "round" as const, roundId: r.roundId },
-        label, configurationLabel: label, groupingKey: r.roundId, tasks: [], completion: `${r.taskCount} completed tasks`,
-        date: r.completedAt, configuration: r.configuration,
-      }] : [];
-    }));
-  }
-  return { rows: rows.sort((a, b) => b.date.localeCompare(a.date)), building };
+  return rows;
+}
+
+/** Map published dataset rounds with registry ids into selectable Analyze candidates. */
+function roundCandidates(page: DatasetLeaderboardPage | null | undefined): Candidate[] {
+  return (page?.items ?? []).flatMap((r) => {
+    const label = `${configurationName({ model: r.configuration.modelName, harness: r.configuration.harness, harness_version: r.configuration.harnessVersion, reasoning_effort: effortLabel(r.configuration) })} · Round ${r.roundNumber}`;
+    return r.roundId ? [{
+      id: r.roundId, launchable: true, target: { kind: "round" as const, roundId: r.roundId },
+      label, configurationLabel: label, groupingKey: r.roundId, tasks: [], completion: `${r.taskCount} completed tasks`,
+      date: r.completedAt, configuration: r.configuration,
+    }] : [];
+  });
 }
 
 /** Read a Model groups lineup id saved before rows carried their group's id (`group:c` plus a prefix of
@@ -581,18 +585,22 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Kept here so a pick, which reloads the run's report, leaves its list open.
   const [listsOpen, setListsOpen] = useState<ReadonlySet<string>>(new Set());
   const client = useQueryClient();
+  const listChange = useZeroListChange();
+  const revokedAt = useZeroReadRevokedAt();
   const custom = source.kind === "custom";
-  // Metrics draws a leaderboard group's board on both kinds; a public dataset's GE Analyze keeps its runs and rounds.
-  // Any signed-in viewer may save a custom group on a public dataset, so its bar is editable there.
-  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind: custom ? "custom" : "dataset", isAdmin: capabilities.isAdmin, devUserId: identity.userId, canEdit: custom ? canEdit : true, enabled: custom || workspace === "metrics", completeEvidence: custom, keepComparisonFocus });
-  // Metrics follows the Leaderboard's grouping: the URL's choice, else the saved setup's opening view.
+  // Metrics shares the viewer's grouping choice with Leaderboard.
   const ownerKind = custom ? "custom" : "dataset";
   const grouping = useGroupingChoice({ benchmarkId: source.id, devUserId: identity.userId ?? "", ownerKind });
-  // Both tabs of a private benchmark follow the grouping; a public dataset's GE Analyze keeps its runs.
+  // Both custom benchmark tabs follow the grouping. Dataset SE Analyze lists runs.
   const followsGrouping = custom || workspace === "metrics";
   const modelView = followsGrouping && grouping.models === true;
+  // A signed-in dataset reader can edit personal groups. Public groups still require admin access.
+  const canEditGroups = !custom || canEdit;
+  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind, isAdmin: capabilities.isAdmin, devUserId: identity.userId,
+    canEdit: canEditGroups, showEditing: !modelView, enabled: followsGrouping, completeEvidence: custom, keepComparisonFocus });
   const modelMetrics = workspace === "metrics" && modelView;
-  const modelSummary = useModelGroupSummary(ownerKind, source.id, identity.userId ?? "", grouping.audience, modelView && !grouping.waiting, keepComparisonFocus);
+  const modelSubjects = modelView && !grouping.waiting;
+  const modelSummary = useModelGroupSummary(ownerKind, source.id, identity.userId ?? "", grouping.audience, modelSubjects, keepComparisonFocus);
   const shownSetup = modelSummary.data?.groups.length && !modelSummary.data.unavailable ? modelSummary.data : null;
   const settingsId = shownSetup?.settings_id ?? null;
   const modelSource: BoardSource = { kind: ownerKind, id: source.id, settingsId: settingsId ?? "" };
@@ -603,17 +611,21 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelBoardShown = modelMetrics && modelRows;
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
   const modelPageKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"];
+  // A summary cached by the Leaderboard tab enables this read at mount, so it too waits for the stream (ADR-0049).
+  const readModelRows = useLeaderboardRestEnabled({ key: hashKey(modelPageKey), subject: liveSubject.leaderboard(source.id),
+    scope: hashKey(modelPageKey), selection: settingsId, enabled: modelRows, eligible: true, hasRow: false });
   const modelPage = maskRefusedQueryResult(client, modelPageKey, useQuery({
     queryKey: modelPageKey,
     queryFn: ({ signal }) => fetchModelGroupPage(ownerKind, source.id, grouping.audience, 0, [], signal),
-    enabled: modelRows, refetchOnWindowFocus: false,
+    enabled: readModelRows, refetchOnWindowFocus: false,
   }));
+  // Subscribed with the summary, so the ready that releases the summary already covers this page.
   // Completion can arrive before the definition read's Building response.
   // Review finding shown invalid: AnalyzeBoard refetches status when its delivered
   // parts change or its built board first arrives while status still says Building.
   useLiveSubjects([
-    modelRows && modelDefinitionSubject(ownerKind, source.id, identity.userId ?? "", grouping.audience),
-    modelRows && liveSubject.leaderboard(source.id),
+    modelSubjects && modelDefinitionSubject(ownerKind, source.id, identity.userId ?? "", grouping.audience),
+    modelSubjects && liveSubject.leaderboard(source.id),
   ], modelPageKey);
   // Review (PR 1446, groups past the first page): this reads the first 50-row page; production's
   // only setup held 5 groups on 2026-11-03, so every saved group is on it.
@@ -626,14 +638,28 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.group_id ?? (c.name ? groupIds.get(c.name) : undefined); return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);
   const rowsRead = modelRows ? modelPage : group.query;
   const rowsPage = rowsRead.data;
+  const datasetAnalyze = !custom && workspace === "analysis";
   const runListKey = ["analyze-candidates", identity.userId, source, capabilities.isAdmin] as const;
-  const runList = useQuery({ queryKey: runListKey, queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom && workspace === "analysis" });
-  useLiveSubjects([!custom && workspace === "analysis" && source.kind === "dataset" && liveSubject.leaderboard(source.id)], runListKey);
+  const runList = useQuery({ queryKey: runListKey, queryFn: ({ signal }) => runGroupCandidates(source, signal, identity.userId, capabilities.isAdmin), enabled: datasetAnalyze });
+  useLiveSubjects([datasetAnalyze && liveSubject.leaderboard(source.id)], runListKey);
+  const datasetRounds = useDatasetLeaderboardSnapshot(source.id, identity.userId ?? "", datasetAnalyze);
+  const roundsPage = datasetAnalyze ? datasetRounds.data : undefined;
+  const roundsPending = datasetAnalyze && datasetRounds.isPending;
+  const roundsError = datasetAnalyze ? datasetRounds.error : null;
+  const datasetCandidatesPending = datasetAnalyze && (runList.isPending || roundsPending);
+  const datasetCandidatesIncomplete = !custom && (!datasetAnalyze || datasetCandidatesPending || Boolean(runList.error) || Boolean(roundsError));
+  const datasetRows = useMemo(/** Compose current run groups and dataset rounds in descending date order without caching them together. */ () => {
+    const roundRows = roundsPage === undefined ? undefined : roundCandidates(roundsPage);
+    if (runList.data === undefined && roundRows === undefined) return undefined;
+    const combined = [...(runList.data ?? []), ...(roundRows ?? [])].sort((a, b) => b.date.localeCompare(a.date));
+    return combined.length === 0 && datasetCandidatesIncomplete ? undefined : combined;
+  }, [runList.data, roundsPage, datasetCandidatesIncomplete]);
   // A Building page's rows are not stored yet, so the list says Building instead of "No graded attempts".
-  const rowsBuilding = custom ? !!rowsPage?.building : !!runList.data?.building;
+  const rowsBuilding = custom ? !!rowsPage?.building : Boolean(roundsPage?.building);
   const groupRows = useMemo(() => modelRows ? modelPage.data && rowCandidates({ grouping: "models", page: modelPage.data })
     : group.query.data && rowCandidates({ grouping: "standard", page: group.query.data }), [modelRows, modelPage.data, group.query.data]);
-  const list = custom ? { data: groupRows, isPending: rowsRead.isPending, error: rowsRead.error, refetch: rowsRead.refetch } : { ...runList, data: runList.data?.rows };
+  const list = custom ? { data: groupRows, isPending: rowsRead.isPending, error: rowsRead.error, refetch: rowsRead.refetch }
+    : { data: datasetRows, isPending: runList.isPending || roundsPending, error: runList.error ?? roundsError, refetch: /** Refresh run groups and, during REST fallback, the dataset snapshot. */ () => Promise.all([runList.refetch(), datasetRounds.refetch()]) };
   useMarkContent(!modelDeciding && (rowsPage !== undefined || list.data !== undefined));
   const shown = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
@@ -663,6 +689,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Metrics is the stored board on both kinds; a custom board's lineup is its group's rows.
   const boardWorkspace = workspace === "metrics";
   const showsStandardComparison = (custom || boardWorkspace) && !modelRows && !modelDeciding;
+  const missingDatasetPage = !custom && showsStandardComparison && !!group.selectedGroup && !group.summaryRefused && group.query.data === undefined;
+  const pageFailed = missingDatasetPage && group.query.isError && group.query.fetchStatus === "idle";
+  // A retry with no data returns to pending. Keep a second click off the candidate list until that read settles.
+  const retryingPage = missingDatasetPage && group.query.fetchStatus !== "idle" && group.query.errorUpdateCount > 0;
   const customBoard = custom && boardWorkspace;
   // The candidate list shows on custom (its group's rows) and on public GE Analyze (its runs).
   const showsList = custom || !boardWorkspace;
@@ -673,7 +703,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const savedRows = params.getAll(rowField).filter(Boolean);
   const askedRows = modelRows && groupRows ? savedRows.map((id) => savedGroupRowId(id, groupRows)) : savedRows;
   // A saved group not run yet has no attempts to hand over, so the default skips it.
-  const asked = params.has(rowField) ? askedRows : ((modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data) ?? []).slice(0, 1).map((c) => c.id);
+  const asked = params.has(rowField) ? askedRows : datasetCandidatesPending ? [] : ((modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data) ?? []).slice(0, 1).map((c) => c.id);
   // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
   // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
   const selected = customBoard ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : asked;
@@ -710,7 +740,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   }
   useEffect(() => {
     // Remove unavailable saved selections together with their baseline configuration.
-    if (!list.data || savedSelection === null || unresolvedSelection || modelRows || rowsBuilding) return;
+    if (!list.data || savedSelection === null || unresolvedSelection || modelRows || rowsBuilding || datasetCandidatesIncomplete) return;
     const ids = available.map((c) => c.id);
     // Metrics shows a saved run pick as its row; the pick stays for GE Analyze until the lineup changes.
     const held = (id: string) => ids.includes(customBoard ? id.replace(/\/run:.*$/, "") : id);
@@ -727,7 +757,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     else url.searchParams.delete("baseline");
     replaceUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
-  }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, customBoard, modelRows, rowsBuilding]);
+  }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, customBoard, modelRows, rowsBuilding, datasetCandidatesIncomplete]);
   const savedLineup = savedRows.join("\n"), readLineup = askedRows.join("\n");
   useEffect(() => {
     // A lineup saved with board keys is rewritten once with the saved groups' ids, in the URL and the remembered selection.
@@ -917,6 +947,14 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const lineup = params.getAll("lineup").filter(Boolean);
   // The board Metrics draws: the group the bar shows, once its page names the partition; none before a group is saved.
   const boardSource: BoardSource | null = group.effectiveGroupId && group.query.data ? { kind: custom ? "custom" : "dataset", id: source.id, groupId: group.effectiveGroupId, partitionId: group.query.data.partition_id ?? group.partitionId } : null;
+  // The cards' controls outlive a board that unmounts and returns for this viewer, access and comparison only.
+  const choiceScope = JSON.stringify([identity.userId, identity.role, listChange ?? null, revokedAt ?? null, source.kind, source.id, workspace,
+    modelBoardShown ? ["models", grouping.audience, settingsId] : ["groups", group.effectiveGroupId, group.partitionId]]);
+  // Only the drawn board's reads refuse its cards' choices: the model setup's, or the Standard group's.
+  // A model setup's rows settled on 409 refuse them too: its saved tasks are unavailable (ADR-0052).
+  const unavailableRows = modelPage.error instanceof CustomBenchmarkRequestError && modelPage.error.status === 409;
+  const modelRefused = refusal(modelSummary.error) || refusal(modelPage.error) || unavailableRows;
+  const choicesRefused = modelBoardShown ? modelRefused : group.summaryRefused || group.pageRefused || refusal(group.query.error);
   const comparisonId = params.get("comparison");
   const comparisonQueryKey = ["analyses", identity.userId, "comparison", comparisonId];
   const comparison = useQuery({
@@ -928,6 +966,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
     <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", ANALYZE_NAME]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={/** Recheck histories when reopening GE Analyze before selecting its reports. */ () => { if (key === "analysis") void client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"], refetchType: "none" }); setWorkspace(key); setViewed(null); }} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
     {followsGrouping ? <GroupingControl models={grouping.models} chooseGrouping={grouping.chooseGrouping} /> : null}
+    {modelSubjects && <ModelGroupControls benchmarkId={source.id} devUserId={identity.userId ?? ""} ownerKind={ownerKind}
+      audience={grouping.audience} canEdit={canEditGroups} isAdmin={capabilities.isAdmin} keepComparisonFocus={keepComparisonFocus}
+      summary={refusal(modelSummary.error) ? undefined : modelSummary.data} refetchSummary={modelSummary.refetch}
+      scopeUnavailable={!!modelSummary.data?.unavailable || modelRefused}
+      pageScope={hashKey(modelPageKey)} page={modelRows ? modelPage.data : undefined} />}
     <p className="text-sm text-muted">{boardWorkspace ? `Every statistic below was calculated and stored when this ${modelBoardShown ? "setup's" : "group's"} scores last changed. Choose ${modelBoardShown ? "model groups" : "run groups"} in the lineup to compare them.` : `Run ${ANALYZE_NAME} to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations.`}</p>
     {workspace === "analysis" && !custom && launchable.length < chosen.length ? <p className="text-sm text-muted">Analysis can be launched for {launchable.length} of {chosen.length} selected runs; shared reports remain available.</p> : null}
     <div className="flex flex-wrap items-center gap-3">
@@ -935,9 +978,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       {workspace === "analysis" && !custom ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run ${ANALYZE_NAME} (${launchable.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare {ANALYZE_NAME} reports</Button></> : null}
 
-      <Button variant="ghost" onClick={/** Refresh histories and retry the read that owns a visible Standard refusal. */ async () => {
+      <Button variant="ghost" onClick={/** Refresh histories and retry the failed Standard list or dataset page. */ async () => {
         setRefreshes((n) => n + 1);
-        void (showsStandardComparison && group.summaryRefused ? group.retry : list.refetch)();
+        if (showsStandardComparison && group.summaryRefused) void group.retry();
+        else if (pageFailed) {
+          if (group.query.isEnabled) void group.retry({ cancelRefetch: false });
+        } else if (!retryingPage) void list.refetch();
         void ownership.refresh?.();
         void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] });
         if (group.live.row || modelBoardShown) void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) });
@@ -960,6 +1006,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {modelFallback ? <p role="status" className="text-sm text-muted">{modelFallback}</p> : null}
     {modelDeciding ? <p role="status">Loading stored statistics…</p> : null}
     {showsStandardComparison ? group.settings : null}
+    {pageFailed ? <p role="alert" className="text-sm text-err">Could not load this comparison.{group.query.isEnabled ? " Select Refresh to try again." : null}</p> : null}
     {showsStandardComparison && group.query.data ? <ComparisonScope data={group.query.data} partitionId={group.partitionId} effectiveGroupId={group.effectiveGroupId} chooseComparison={group.chooseComparison} /> : null}
     {standardList && list.isPending ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
     {listError || launch.error || synthesize.error ? <p role="alert">{listError?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
@@ -983,7 +1030,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {/* The page names the partition the leaderboard shows; reading before it would read twice. */}
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
-    {modelBoard ? <AnalyzeBoard source={modelSource} userId={identity.userId ?? ""}
+    <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard source={modelSource} userId={identity.userId ?? ""}
       rowIdOf={modelRowId} selected={selected} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
@@ -991,7 +1038,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.changedAt : undefined} scores={custom ? group.query.data : undefined} userId={identity.userId ?? ""}
       selected={custom ? selected : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
-      attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}
+      attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>
     {workspace === "analysis" ? <AnalyzeIssues source={source} canRefine={canRefine} reports={reports.map((found) => ({ analysisId: found.data?.newest?.analysisId, status: found.data?.newest?.status }))} /> : null}
     {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace key={modelRows ? hashKey([viewKey, viewedId]) : undefined} retainModelFiles={modelRows} chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}
   </section>;

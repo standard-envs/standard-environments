@@ -17,12 +17,13 @@ export default async function BenchmarkDetailPage({
   }>;
 }) {
   const [{ id }, search] = await Promise.all([params, searchParams]);
+  const datasetId = id.toLowerCase();
   return (
     <BenchmarkDetail
-      datasetId={id}
+      datasetId={datasetId}
       initialDomain={search.domain ?? search.sector ?? ""}
       initialCategory={search.category ?? ""}
-      initialView={viewFrom(search.view, catalogViews(id))}
+      initialView={viewFrom(search.view, catalogViews(datasetId))}
       initialGroupId={search.group}
     />
   );

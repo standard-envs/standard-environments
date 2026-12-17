@@ -1,0 +1,20 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent6/sta-859-docs"
+  at: "2026-12-16T18:39:29.749175Z"
+  kind: reread
+  status: unknown
+  method: "Read the full note body for context; verified the human-review selector sentence against the worker any-round predicate and the API latest-round unchanged check."
+  details: "Retraction: Read and checked only the human-review preparation paragraph and adjacent context against the cited worker and API code; the remainder of the note is not verified."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent6/sta-859-docs"
+  at: "2026-12-16T18:39:39.709826Z"
+  kind: reread
+  status: unknown
+  method: "Read the full note body for context; verified the human-review selector sentence against the worker any-round predicate and the API latest-round unchanged check."
+  details: "Retraction: Read and checked only the human-review selector passage and adjacent runbook context against the cited worker and API code; the remainder of the note is not verified."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent6/sta-859-docs"
+  at: "2026-12-16T18:42:21.245504Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched capacity-model.md for the temporal note, human-review, artifact, preparation and round terms; only the source link and capacity-model material matched. The rest of the note was not read."

@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -250,6 +250,35 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
       return { items: ids.map((id) => model(id)), total: ids.length, freshness: "fresh" as const, liveAccountCatalog: true };
     });
   }
+
+  it("keeps the saved spelling and effort on reselect without lending tiers to the other key", () => {
+    const item = { ...model("vendor/b"), efforts: ["high", "low"], defaultEffort: "low" };
+    const first = keyRoute(CREDENTIAL_ID, "First", ["vendor/b"]);
+    const row: AgentRosterEntry = {
+      ...twoKeys(),
+      launchOptions: [{ name: "reasoning_effort", kind: "enum", choices: [], source: "cli_flag",
+        gatewayProviders: ["openrouter"], required: true }],
+      modelRoutes: [
+        { ...first, catalog: { ...first.catalog, models: [item] } },
+        keyRoute(OTHER_CREDENTIAL_ID, "Second", [item.harborModelName]),
+      ],
+    };
+    const target = { ...picked, providerModelId: item.harborModelName, credentialSource: undefined,
+      options: { reasoning_effort: "high" } };
+    const onChange = vi.fn();
+    const props = { ...selectorRoster([row]), onTargetsChange: onChange };
+    const view = render(<AgentSelector {...props} targets={[target]} />);
+    const effort = screen.getByRole("combobox", { name: "goose reasoning effort" });
+    expect(effort).toHaveValue("high");
+    expect(within(effort).getByRole("option", { name: "low" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("option", { name: /Display vendor\/b/, selected: true }));
+    expect(onChange.mock.lastCall?.[0]).toMatchObject([{
+      providerModelId: "openrouter/vendor/b", credentialId: CREDENTIAL_ID, gateway: "litellm",
+      credentialSource: "byo_api_key", options: { reasoning_effort: "high" }, modelFreshness: "fresh",
+    }]);
+    view.rerender(<AgentSelector {...props} targets={[{ ...target, credentialId: OTHER_CREDENTIAL_ID, options: undefined }]} />);
+    expect(screen.queryByRole("combobox", { name: "goose reasoning effort" })).toBeNull();
+  });
 
   it("keeps a bare model id the second key lists under its harbor name", async () => {
     const load = listings(BOTH);

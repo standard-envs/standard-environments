@@ -1,10 +1,22 @@
-import { expect, it, vi } from "vitest";
+import { createElement, type ReactNode } from "react";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/zero-reads", /** Unit facts need no replica connection. */ () => ({
   isZeroRevoked: vi.fn(), useZeroCanonicalMemberPage: vi.fn(), useZeroReadRevokedAt: vi.fn(),
 }));
+vi.mock("@/lib/live-events", /** No live subscription in a unit test. */ async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/live-events")>(), useLiveSubjects: /** No-op. */ () => {},
+}));
 
-import { zeroPageFacts } from "./canonical-task-page";
+import { useZeroCanonicalMemberPage } from "@/lib/zero-reads";
+
+import { useCanonicalTaskPage, zeroPageFacts } from "./canonical-task-page";
+import * as datasetApi from "./dataset-client";
+
+afterEach(/** Unmount each rendered hook and restore spies. */ () => { cleanup(); vi.restoreAllMocks(); });
 
 it("resolves stored Zero facts in user, evidence, baseline order", /** Prefer `user:<id>` over `audience:evidence` over signed-in baseline, returning undefined when fields are incomplete. */ () => {
   const base = {
@@ -58,5 +70,24 @@ it("uses the ready viewer fork fact, preserving snake-case origin and explicit n
     { ...fact, viewerOrigins: [] }, { ...fact, viewerOrigins: [{ viewerId: "bob", origin: null }] },
     { ...fact, viewerOrigins: [{ viewerId: "alice" }] }]) {
     expect(zeroPageFacts("alice", [{ ...base, forkFacts }])).toBeUndefined();
+  }
+});
+
+it("hands Zero the words with only pinned separators trimmed and REST the raw search", /** `split_words` keeps U+FEFF and splits on NUL, U+0085 and U+001C, so REST and Zero filter the same tasks. */ async () => {
+  const datasetId = "33333333-3333-4333-8333-333333333333";
+  vi.mocked(useZeroCanonicalMemberPage).mockReturnValue(undefined);
+  const fetchPage = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+  for (const [q, zeroQ] of [["\u0000\uFEFFDog\u0085", "\uFEFFDog"], ["\uFEFF", "\uFEFF"], ["\u0000\u0085\u001c", undefined]] as const) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    /** Wrap the hook in its own client. */
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
+    const query = { datasetId, q, limit: 50, offset: 0 };
+    renderHook(/** One Tasks page read. */ () => useCanonicalTaskPage("alice", query, true, false), { wrapper });
+    expect(vi.mocked(useZeroCanonicalMemberPage).mock.lastCall?.[0]).toEqual({
+      datasetId, after: undefined, limit: 50, ...(zeroQ === undefined ? {} : { q: zeroQ }),
+    });
+    await waitFor(/** The fallback asks REST with the search as typed. */ () =>
+      expect(fetchPage).toHaveBeenLastCalledWith({ ...query, includeMemberCounts: true }, expect.anything()));
+    cleanup();
   }
 });

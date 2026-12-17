@@ -3,7 +3,7 @@ drain's commit (STA-125) and folded back into the evidence they hold (STA-136)."
 
 import logging
 import time
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import replace
 from typing import Any, cast
 from uuid import UUID
@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     LeaderboardGroup,
     LeaderboardModelSettings,
     LeaderboardTaskTotals,
+    LeaderboardTotalsAudience,
     LeaderboardTotalsCreator,
     ScoreRefreshQueue,
     Task,
@@ -281,6 +282,34 @@ async def folded_evidence(session: AsyncSession, owner: Owner) -> sa.CTE | None:
     return stored_evidence(own.subquery("folded_totals"))
 
 
+async def reader_folded_evidence(
+    session: AsyncSession, benchmark_id: UUID
+) -> sa.CTE | None:
+    """A benchmark's ordinary readers' attempts: the owner's rows outside the families
+    their answer replaces, then their own rows; None unless that answer is fresh."""
+    from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
+    from ge_api.services.reader_changes import reader_fresh
+
+    manifest = LeaderboardTotalsAudience
+    # One statement, so the replaced families are those the freshness check saw.
+    replaced = await session.scalar(
+        sa.select(manifest.replaced_keys).where(
+            manifest.benchmark_id == benchmark_id,
+            manifest.audience == ORDINARY_AUDIENCE,
+            reader_fresh(benchmark_id),
+        )
+    )
+    if replaced is None:
+        return None
+    totals = LeaderboardTaskTotals
+    held = (totals.owner_kind == "benchmark", totals.owner_id == benchmark_id)
+    pool = sa.select(totals).where(
+        *held, totals.creator == "", totals.task_key.not_in(replaced)
+    )
+    readers = sa.select(totals).where(*held, totals.creator == ORDINARY_AUDIENCE)
+    return stored_evidence(pool.union_all(readers).subquery("reader_folded_totals"))
+
+
 async def owner_scope(session: AsyncSession, owner: Owner) -> RoundScope | None:
     """The rounds an owner's builder reads: a benchmark's as its owner, a dataset's
     pool or a creator's own pool; None once the benchmark or its owner left."""
@@ -519,13 +548,27 @@ async def store_owner_totals(
     scope = await owner_scope(session, owner)
     if scope is None:
         return
-    slots: list[Family | None] = [None] if families is None else [*sorted(families)]
-    for slot in slots:
-        narrowed = scope if slot is None else family_slots(scope, slot)
-        totals = totals_select(keyed_evidence(group_evidence(narrowed)), owner)
+    for totals in scope_totals(scope, owner, families):
         await session.execute(
             sa.insert(LeaderboardTaskTotals).from_select(TOTALS_COLUMNS, totals)
         )
+
+
+def scope_totals(
+    scope: RoundScope, owner: Owner, families: Collection[Family] | None
+) -> list[sa.Select[Any]]:
+    """*owner*'s totals over *scope*: one select per family of *families*, its rounds
+    numbered in that family's slots, or one over every family when it is None."""
+    slots: list[Family | None] = [None] if families is None else [*sorted(families)]
+    return [
+        totals_select(
+            keyed_evidence(
+                group_evidence(scope if slot is None else family_slots(scope, slot))
+            ),
+            owner,
+        )
+        for slot in slots
+    ]
 
 
 async def store_task_totals(
@@ -574,6 +617,20 @@ async def store_task_totals(
     creators = [owner for owner in owners if owner[2]]
     owners = [owner for owner in owners if not owner[2]]
     stored = await stored_owners(session, owners)
+    # Imported here because the readers' module imports this one (STA-878b).
+    from ge_api.services import benchmark_reader_totals as readers
+
+    # A benchmark's readers' answer is judged before its owner's rows move (ADR-0056).
+    holders = {
+        owner_id: mine
+        for (kind, owner_id), mine in (*unmarked.items(), *filled.items())
+        if kind == "benchmark"
+    }
+    # Review finding (local review, leave out unmarked owners with no rows) does not
+    # hold: their readers can hold rows the owner lacks and no owner write moves its
+    # generation, so a skipped narrowed write leaves a covered manifest on stale rows.
+    before = await readers.states_before(session, holders)
+    rewritten: dict[UUID, bool] = {}
     # Review finding (PR 3077, bound this per-owner loop) stands as decided: the drain
     # already locks, reads and asks a rebuild of each owner here (`mark_family_boards`);
     # this adds one delete and one family-narrowed insert each, `totals_ms` times it,
@@ -584,6 +641,14 @@ async def store_task_totals(
         # a whole store leaves an owner rowless only when its scope has no attempt, so
         # that read returns nothing; telling it from unstored needs a new marker column.
         await store_owner_totals(session, owner, families if owner in stored else None)
+        if owner[0] == "benchmark":
+            rewritten[owner[1]] = owner not in stored
+    # A holder whose state was never read may be covered, so if left it is uncovered.
+    await readers.store_readers(
+        session,
+        readers.reader_writes(before, holders, rewritten),
+        unread=holders.keys() - before.keys(),
+    )
     wanted = {
         owner_id: {*filled.get(("dataset", owner_id), ()), *pools.get(owner_id, ())}
         for _, owner_id, _ in creators
@@ -734,17 +799,20 @@ async def _store_gap(session: AsyncSession, owner: Owner) -> bool:
 
 
 async def _sync_pending(
-    sessions: async_sessionmaker[AsyncSession], pending: Iterable[Owner], caller: str
+    sessions: async_sessionmaker[AsyncSession],
+    pending: Iterable[Owner],
+    caller: str,
+    store: Callable[[AsyncSession, Owner], Awaitable[bool]] | None = None,
 ) -> tuple[int, Exception | None]:
-    """Sync each of *pending* still unstored under its owner lock, each in its own
-    commit; returns the count and the first failure."""
+    """Sync each of *pending* through *store* (`_store_gap` when None) under its owner
+    lock, each in its own commit; returns the count written and the first failure."""
     done = 0
     failed: Exception | None = None
     for owner in pending:
         try:
             async with sessions() as session, session.begin():
                 await lock_owners(session, [owner[1]])
-                done += await _store_gap(session, owner)
+                done += await (store or _store_gap)(session, owner)
         except Exception as exc:
             failed = failed or exc
             logger.warning(

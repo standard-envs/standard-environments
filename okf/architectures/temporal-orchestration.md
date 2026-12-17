@@ -478,6 +478,14 @@ producer and connection lifecycle are described in [Live events](live-events.md)
 | `ge-dataset-publish` | dataset workflows, image publication, MCP catalogue sync and retained signed receipt storage | catalog worker, without a private signing key |
 | `ge-runner-images` | runner-image workflow and signing build activity | dedicated trusted runner-build worker |
 
+An application can append activities to each served scope through
+`WorkerRegistration.queues`. Each `QueueRegistration` can also add workflow classes
+except on `finish`, which ignores workflows. Both score startup paths use the
+`scores` entry. The control worker runs registered recovery steps in order after
+`review_runners` and before `human_reviews` in `reconcile_remote_lanes`. A step
+that raises an exception is logged and the next step still runs. Cancellation
+propagates. This uses the existing reconcile schedule.
+
 A shared lane's `job_terminalize` walks every entry of the run's tree on Python threads, so
 it runs apart from the workflows that tree would stall. In the terminalize phase `job_state`
 names the finish queue (`JobState.finish_queue`, from `ge_core.lanes.finish_queue_for`) and
@@ -753,12 +761,18 @@ expiry fallback if `campaign_expiries` lost `LISTEN`), `reconcile_orphans`, `clo
 while control workers run one full `reconcile_campaigns()` pass asynchronously at startup: `JobService.finish`,
 retry evaluation, and `claim_and_launch` commit primary review preparation and terminal build
 progress sealing on the finish event, leaving only residual recovery for the reconcile step.
-`prepare_human_reviews` takes only tasks with a job finished after their `review_prepared_at`, a
+`prepare_human_reviews` combines outstanding captured work with the full selector.
+The latter takes tasks with a job finished after their `review_prepared_at`, a
 retry decision settled after it, a launch joining a scope that already has a
-round, or a newest round whose outputs are still publishing (`limit=25`), doing one bounded read
-when idle and never changing a job outcome. A running job is taken at
-most once, when its launch joins a round, and otherwise waits for its finish event, so
-there is no per-item timer.
+round, or a task whose scope has any round with outputs still publishing
+(`publishing` in `services/worker/src/ge_worker/human_reviews.py`; the API's unchanged check
+reads only the latest round via `_collection` in
+`services/api/src/ge_api/services/human_review_access.py` and `_unchanged` in
+`services/api/src/ge_api/services/human_review_preparation.py`; `limit=25`),
+doing one bounded read
+when idle and never changing a job outcome. A launch joining a round or a change
+to its comparison can require preparation while a job runs. The worker waits for
+the finish event or the existing reconcile and sets no per-item timer.
 
 The 10 s `batch-status-sweep` schedule was removed on 2026-11-27. Before this change, a
 settings revoke canceled queued plugin rows but requested a dispatcher pass only when it

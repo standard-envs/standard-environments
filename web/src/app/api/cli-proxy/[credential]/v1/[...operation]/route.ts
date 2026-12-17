@@ -1,4 +1,5 @@
 import { authConfiguration } from "@/lib/auth-config";
+import { isEventStreamContentType, withShutdownClose } from "@/lib/api-transport";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +31,9 @@ export async function POST(request: Request): Promise<Response> {
       const value = result.headers.get(name);
       if (value !== null) responseHeaders.set(name, value);
     }
-    return new Response(result.body, { status: result.status, headers: responseHeaders });
+    const sse = isEventStreamContentType(result.headers.get("content-type"));
+    const body = result.body === null ? null : withShutdownClose(result.body, request.signal, sse);
+    return new Response(body, { status: result.status, headers: responseHeaders });
   } catch {
     return new Response(null, { status: 502 });
   }

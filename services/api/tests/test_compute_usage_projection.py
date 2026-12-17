@@ -16,6 +16,7 @@ from ge_api.services.compute_usage import (
     TransferEventFacts,
     _view,
     summarize_transfer_month,
+    transfer_billed_cents,
 )
 from ge_api.services.compute_usage_projection import (
     attempt_document,
@@ -548,3 +549,53 @@ def test_month_document_includes_owner_transfer_reconciliation() -> None:
             },
         },
     }
+
+
+async def test_transfer_billed_cents_counts_cloud_nat_processing_only() -> None:
+    """Owner reconciliation bills 1,852 GiB of Cloud NAT processing as 8,334 cents."""
+
+    class _Result:
+        """Minimal SQLAlchemy result exposing `.tuples()`."""
+
+        def tuples(self) -> list[tuple[str, str, None, int]]:
+            """Grouped export bill lines including four rejected NAT SKUs."""
+            return [
+                (
+                    "Networking",
+                    "Networking Cloud Nat Data Processing",
+                    None,
+                    83_340_000,
+                ),
+                (
+                    "Networking",
+                    "Networking Cloud Nat Gateway Uptime",
+                    None,
+                    140_000,
+                ),
+                ("Networking", "Networking Cloud NAT IP Usage", None, 50_000),
+                (
+                    "Networking",
+                    "Networking Private Nat Data Processing",
+                    None,
+                    4_500_000,
+                ),
+                (
+                    "Networking",
+                    "Networking Private Nat Gateway Uptime",
+                    None,
+                    450_000,
+                ),
+            ]
+
+    class _Session:
+        """Minimal session returning grouped bill-line query rows."""
+
+        async def execute(self, _stmt: object) -> _Result:
+            """Return fixed bill-line rows."""
+            return _Result()
+
+    session = _Session()
+    assert (
+        await transfer_billed_cents(session, "2026-11")  # type: ignore[arg-type]
+        == 8334
+    )

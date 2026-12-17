@@ -33,6 +33,9 @@ resource "google_pubsub_topic_iam_member" "gcs_publishes_relay_events" {
 
 # JSON_API_V1 is the format recorded for the fixture (the parse reads only `objectId`); the
 # jobs/ prefix is the whole run record, of which only agent/live/ objects are parsed.
+# Review, shown invalid: depends_on orders the IAM write ahead of notification creation
+# (matching infra/litellm/gcp/call_records.tf), and CLAUDE.md Code rules 10-11 forbid
+# adding a timed wait or extra provider for first-apply lag.
 resource "google_storage_notification" "relay_objects" {
   bucket             = google_storage_bucket.batch.name
   payload_format     = "JSON_API_V1"

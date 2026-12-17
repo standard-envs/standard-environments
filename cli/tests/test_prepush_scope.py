@@ -1794,18 +1794,53 @@ def test_worker_change_does_not_select_web_or_terraform(
 @pytest.mark.parametrize(
     ("path", "readers"),
     [
-        ("okf/attestations/change.yaml", []),
-        ("okf/runbooks/worker.md", ["cli/tests/test_temp_folder_guard.py"]),
+        (
+            "okf/attestations/change.yaml",
+            ["cli/tests/test_prepush_scope.py"],
+        ),
+        (
+            "okf/runbooks/worker.md",
+            [
+                "cli/tests/test_temp_folder_guard.py",
+                "cli/tests/test_prepush_scope.py",
+            ],
+        ),
     ],
 )
 def test_okf_records_select_validation_without_application_suites(
     path: str, readers: list[str]
 ) -> None:
     """An attestation is knowledge data, not a change to the OKF implementation; a
-    note's code blocks are read by the temp-folder guard, whose `SCANS` names it."""
+    note's code blocks are read by the temp-folder guard, whose `SCANS` names it,
+    and a test that names the note's path runs beside it."""
     targets, _ = gate.production_gate([path])
     assert targets.split() == ["contracts-okf", "contracts-temp"]
     assert gate.touched_surfaces([path]) == (readers, False, [])
+
+
+SHELL_TEST = "infra/control-plane/tests/test_migrate_ge_database.sh"
+
+
+def test_a_changed_shell_test_runs_with_bash(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `test_*.sh` under a tests folder is a changed test, so the gate runs it."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    gate.execute([SHELL_TEST])
+    assert commands == [["bash", SHELL_TEST]]
+
+
+def test_a_shell_file_outside_a_tests_folder_is_not_a_shell_test() -> None:
+    """A script named like a test that lives outside `tests/` stays a script."""
+    assert gate.test_kind("infra/zero/test_sqlite_scratch.sh") is None
+
+
+def test_an_okf_note_selects_the_tests_that_name_it() -> None:
+    """A changed runbook selects the test that names its path, beside its guards."""
+    roots, web, unknown = gate.touched_surfaces(
+        ["okf/runbooks/cloud-sql-database-cutover.md"]
+    )
+    assert "cli/tests/test_developer_grant.py" in roots
+    assert (web, unknown) == (False, [])
 
 
 def test_script_reader_does_not_select_unrelated_package_tests(
@@ -3368,6 +3403,39 @@ def test_zero_sources_are_owned_by_the_npm_package() -> None:
     _, _, unknown = gate.touched_surfaces(paths)
     assert unknown == []
     assert gate.node_packages(paths) == ["services/zero/"]
+
+
+def test_a_zero_source_selects_the_strip_comments_owner_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every Zero source is stripped by the hosted-image test, so an edit selects it."""
+    monkeypatch.chdir(tmp_path)
+    owner = tmp_path / "packages/ge-core/tests/test_build_hosted_image_script.py"
+    owner.parent.mkdir(parents=True)
+    owner.write_text("")
+    _no_pick(monkeypatch)
+    roots, _, _ = gate.touched_surfaces(["services/zero/src/search-words.generated.ts"])
+    assert str(owner.relative_to(tmp_path)) in roots
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "services/zero/src/search-words.generated.ts",
+        "scripts/search-words.generated.json",
+    ],
+)
+def test_each_generated_search_words_output_selects_its_freshness_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """The freshness test rebuilds both generated files, so each edit selects it."""
+    monkeypatch.chdir(tmp_path)
+    owner = tmp_path / "services/api/tests/test_generate_search_words.py"
+    owner.parent.mkdir(parents=True)
+    owner.write_text("")
+    _no_pick(monkeypatch)
+    roots, _, _ = gate.touched_surfaces([path])
+    assert str(owner.relative_to(tmp_path)) in roots
 
 
 def test_motion_sources_are_owned_by_their_node_package() -> None:

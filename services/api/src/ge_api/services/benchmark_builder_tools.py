@@ -440,7 +440,7 @@ class BuilderTools:
             limit=PAGE_SIZE,
             offset=offset,
             filters=PublicationFilters(
-                args.get("q", "").strip(),
+                args.get("q", ""),
                 _strings(args.get("domains")),
                 _strings(args.get("capabilities")),
                 search_tasks=True,

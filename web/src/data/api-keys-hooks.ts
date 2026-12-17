@@ -16,7 +16,7 @@ import {
 } from "./api-keys-client";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { isQueryAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { isKeyAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { addPendingWrite, applyPending, nextWriteSequence, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { zeroQueryStatus } from "@/lib/zero-query";
@@ -202,7 +202,7 @@ export function useGatewayCallDeletion(userId: string) {
     if (row.userId !== userId) return undefined;
     return { requested: true, pending: row.pending, generation: row.generation };
   }, [zero, userId]);
-  const refused = isQueryAccessRefused(client.getQueryCache().find({ queryKey: key, exact: true }));
+  const refused = isKeyAccessRefused(client, key);
   // The provider keeps its revocation boundary after the replica reconnects.
   const fallback = !!userId && (refused || providerRevokedAt !== undefined || (replica === undefined && zero !== ZERO_PENDING));
   useLiveSubjects([fallback && liveSubject.gatewayCallDeletion(userId)], key);
@@ -237,7 +237,7 @@ export function useRequestGatewayCallDeletion(userId: string) {
     onSuccess: /** Merge the response with any newer durable status and wake REST fallback once. */ (response, _variables, context) => {
       if (!context || context.userId !== userId || context.revokedAt !== revokedAt) return;
       const queryKey = apiKeyKeys.deletion(context.userId);
-      if (isQueryAccessRefused(client.getQueryCache().find({ queryKey, exact: true }))) return;
+      if (isKeyAccessRefused(client, queryKey)) return;
       client.setQueryData<GatewayCallDeletionStatus>(queryKey, /** Keep the newest committed generation. */ held => newestGatewayCallDeletion(held, response));
       void client.invalidateQueries({ queryKey });
       void client.invalidateQueries({ queryKey: ["gateway-run-calls", context.userId] });

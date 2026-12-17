@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.base import text_array, uuid_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     Analysis,
     AnalyzeBoardPart,
@@ -36,6 +36,7 @@ from ge_api.services.dataset_leaderboard import (
     ROUND_KEYS,
     DatasetLeaderboard,
     community_scope,
+    complete_round_order,
     dataset_rounds,
     incomplete_round_order,
     numbered_stored_trials,
@@ -89,13 +90,40 @@ class StoredRound:
     missing_ordinals: list[int] | None
 
 
+#: What REST fills in when it reads a row, so no public row holds it: contributor names,
+#: the round registry and its analyses, and the missing-task window and count it pages.
+_READ_TIME = frozenset(
+    (
+        "contributors",
+        "round_id",
+        "latest_analysis_id",
+        "missing_tasks",
+        "missing_task_total",
+        "missing_task_limit",
+        "missing_task_offset",
+    )
+)
+#: The row columns a rebuild rewrites; a row equal in all of them takes no write.
+_ROW_VALUES = (
+    "complete",
+    "score",
+    "completed_at",
+    "covered_tasks",
+    "payload",
+    "missing_ordinals",
+    "public_row",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class StoredDatasetBuild:
-    """A dataset's stored rounds with the member tasks and trials they depend on."""
+    """A dataset's stored rounds with their member, trial, and gap task ids."""
 
     task_ids: list[UUID]
     trial_ids: list[UUID]
     rounds: list[StoredRound]
+    gap_task_ids: list[UUID] = field(default_factory=list)
+    complete_round_count: int = 0
 
 
 def _encode(value: Any) -> Any:
@@ -136,6 +164,17 @@ async def dataset_rounds_for_store(
             sa.func.array_agg(
                 aggregate_order_by(
                     CanonicalDatasetTask.task_id, CanonicalDatasetTask.ordinal
+                )
+            )
+        )
+        .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        .scalar_subquery()
+    )
+    member_ordinals = (
+        sa.select(
+            sa.func.array_agg(
+                aggregate_order_by(
+                    CanonicalDatasetTask.ordinal, CanonicalDatasetTask.ordinal
                 )
             )
         )
@@ -196,6 +235,7 @@ async def dataset_rounds_for_store(
         sa.select(
             relation.total.c.member_count.label("members"),
             member_ids.label("member_ids"),
+            member_ordinals.label("member_ordinals"),
             *stored.c,
             judges.c.judges,
             contributors.c.contributors,
@@ -211,10 +251,28 @@ async def dataset_rounds_for_store(
     )
     fetched = result.mappings().all()
     rows = [row for row in fetched if row["config_digest"] is not None]
+    task_ids = list(fetched[0]["member_ids"] or []) if fetched else []
+    ordinals = list(fetched[0]["member_ordinals"] or []) if fetched else []
+    ordinal_to_task = dict(zip(ordinals, task_ids, strict=True))
     trial_ids = {trial for row in rows for trial in row["dependencies"]}
+    # Review finding (hidden member enters `gap_task_ids`) does not hold: `gaps` CTE
+    # filters `public_task_clause()` before aggregating `missing_ordinals`, so hidden
+    # members never appear in `missing_ordinals` or `gap_task_ids`.
+    gap_task_ids = sorted(
+        {
+            ordinal_to_task[ordinal]
+            for row in rows
+            if not row["complete"]
+            for ordinal in (row["missing_ordinals"] or ())
+            if ordinal in ordinal_to_task
+        }
+    )
+    complete_round_count = sum(1 for row in rows if row["complete"])
     return StoredDatasetBuild(
-        task_ids=list(fetched[0]["member_ids"] or []) if fetched else [],
+        task_ids=task_ids,
         trial_ids=sorted(trial_ids),
+        gap_task_ids=gap_task_ids,
+        complete_round_count=complete_round_count,
         rounds=[
             StoredRound(
                 config_digest=row["config_digest"],
@@ -232,15 +290,18 @@ async def dataset_rounds_for_store(
     )
 
 
-async def _lock_header(session: AsyncSession, dataset_id: UUID) -> None:
-    """Take the dataset's header row, an empty one if it has none, until the commit."""
-    await session.execute(
+async def _lock_header(session: AsyncSession, dataset_id: UUID) -> int:
+    """Take the dataset's header row, an empty one if it has none, until the commit;
+    returns its current `withdrawal_seq`."""
+    seq = await session.scalar(
         insert(StoredDatasetRounds)
         .values(dataset_id=dataset_id, task_ids=[], trial_ids=[])
         .on_conflict_do_update(
             index_elements=["dataset_id"], set_={"computed_at": sa.func.now()}
         )
+        .returning(StoredDatasetRounds.withdrawal_seq)
     )
+    return int(seq or 0)
 
 
 async def build_dataset_rounds(
@@ -267,40 +328,210 @@ async def write_dataset_rounds(
 async def _replace_rows(
     session: AsyncSession, dataset_id: UUID, built: StoredDatasetBuild
 ) -> None:
-    """Write *built* over the dataset's header and rows; its header row is locked."""
+    """Write *built* over the dataset's header and rows; its header row is locked. A
+    kept row keeps its `row_id` and takes a write only when a value moved."""
     now = sa.func.now()
+    public_task_ids = (
+        list(
+            await session.scalars(
+                sa.select(Task.task_id).where(
+                    Task.task_id == sa.any_(uuid_array(built.task_ids)),
+                    public_task_clause(),
+                )
+            )
+        )
+        if built.task_ids
+        else []
+    )
+    updating, stale = (
+        await scores_state(session, public_task_ids)
+        if public_task_ids
+        else (False, False)
+    )
+    board_id = await session.scalar(
+        sa.select(StoredDatasetRounds.board_id).where(
+            StoredDatasetRounds.dataset_id == dataset_id
+        )
+    )
+    marks = await marks_of(session, [board_id]) if board_id is not None else {}
     await session.execute(
         sa.update(StoredDatasetRounds)
         .where(StoredDatasetRounds.dataset_id == dataset_id)
         .values(
             task_ids=built.task_ids,
             trial_ids=built.trial_ids,
+            gap_task_ids=list(built.gap_task_ids),
+            complete_round_count=built.complete_round_count,
             task_count=len(built.task_ids),
+            published=True,
+            public_rows=True,
+            scores_updating=updating or bool(marks),
+            scores_stale=stale if built.task_ids else False,
             computed_at=now,
             stored_at=now,
         )
     )
+    rounds = built.rounds
+    observed = await observed_efforts(session, {s.config_digest for s in rounds})
+    table = StoredDatasetRoundRow
     await session.execute(
-        sa.delete(StoredDatasetRoundRow).where(
-            StoredDatasetRoundRow.dataset_id == dataset_id
+        sa.delete(table)
+        .where(
+            table.dataset_id == dataset_id,
+            ~in_arrays(
+                (table.config_digest, table.round_pool, table.round_number),
+                text_array(stored.config_digest for stored in rounds),
+                text_array(stored.round_pool for stored in rounds),
+                sa.literal([s.round_number for s in rounds], sa.ARRAY(sa.Integer)),
+            ),
         )
+        .execution_options(synchronize_session=False)
     )
-    session.add_all(
-        StoredDatasetRoundRow(
-            dataset_id=dataset_id,
-            config_digest=stored.config_digest,
-            round_pool=stored.round_pool,
-            round_number=stored.round_number,
-            complete=stored.complete,
-            score=stored.score,
-            completed_at=stored.completed_at,
-            covered_tasks=stored.covered_tasks,
-            payload=stored.payload,
-            missing_ordinals=stored.missing_ordinals,
+    if rounds:
+        upsert = insert(table)
+        await session.execute(
+            upsert.on_conflict_do_update(
+                index_elements=list(table.__table__.primary_key),
+                set_={name: upsert.excluded[name] for name in _ROW_VALUES},
+                where=sa.or_(
+                    *(
+                        table.__table__.c[name].is_distinct_from(upsert.excluded[name])
+                        for name in _ROW_VALUES
+                    )
+                ),
+            ),
+            [
+                {
+                    "dataset_id": dataset_id,
+                    "config_digest": stored.config_digest,
+                    "round_pool": stored.round_pool,
+                    "round_number": stored.round_number,
+                    "complete": stored.complete,
+                    "score": stored.score,
+                    "completed_at": stored.completed_at,
+                    "covered_tasks": stored.covered_tasks,
+                    "payload": stored.payload,
+                    "missing_ordinals": stored.missing_ordinals,
+                    "public_row": public_round(
+                        stored, task_count=len(built.task_ids), observed=observed
+                    ),
+                }
+                for stored in rounds
+            ],
         )
-        for stored in built.rounds
-    )
+    await session.execute(_stored_round_ids(dataset_id))
+    await session.execute(_tie_ranks(dataset_id))
     await session.flush()
+
+
+def _stored_round_ids(dataset_id: UUID) -> sa.Update:
+    """Give each complete stored row its registered round's id, as REST joins the
+    registry when it reads; the build and each registration run it."""
+    table = StoredDatasetRoundRow
+    registered = (
+        sa.select(CompletedRound.round_id)
+        .where(
+            CompletedRound.dataset_id == table.dataset_id,
+            CompletedRound.config_digest == table.config_digest,
+            CompletedRound.round_pool == table.round_pool,
+            CompletedRound.round_number == table.round_number,
+        )
+        .scalar_subquery()
+    )
+    value = sa.case((table.complete, registered), else_=sa.null())
+    return (
+        sa.update(table)
+        .where(table.dataset_id == dataset_id, table.round_id.is_distinct_from(value))
+        .values(round_id=value)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def _hold_headers(
+    session: AsyncSession, which: sa.ColumnElement[bool]
+) -> dict[UUID, int]:
+    """Lock the built headers *which* names in id order, as a rebuild's write locks its
+    header before its rows; returns each one's task count."""
+    held = await session.execute(
+        sa.select(StoredDatasetRounds.dataset_id, StoredDatasetRounds.task_count)
+        .where(which, StoredDatasetRounds.task_count.is_not(None))
+        .order_by(StoredDatasetRounds.dataset_id)
+        .with_for_update(key_share=True)
+    )
+    # The query keeps only headers with a task count, so none is null.
+    return cast(dict[UUID, int], dict(held.tuples().all()))
+
+
+async def refresh_round_ids(session: AsyncSession, dataset_id: UUID) -> None:
+    """Bring the dataset's stored complete rows to the registry's round ids in the
+    registering transaction, which Zero publishes and REST joins when it reads."""
+    if await _hold_headers(session, StoredDatasetRounds.dataset_id == dataset_id):
+        await session.execute(_stored_round_ids(dataset_id))
+
+
+async def refresh_public_rows(session: AsyncSession, digest: str) -> None:
+    """Serialize *digest*'s stored rows again once a level is newly logged for it, from
+    the follow ask that logging leaves, as REST labels the effort when it reads."""
+    table = StoredDatasetRoundRow
+    counts = await _hold_headers(
+        session,
+        StoredDatasetRounds.dataset_id.in_(
+            sa.select(table.dataset_id).where(table.config_digest == digest)
+        ),
+    )
+    if not counts:
+        return
+    observed = await observed_efforts(session, {digest})
+    changed = []
+    for row in await session.scalars(
+        sa.select(table).where(
+            table.config_digest == digest, table.dataset_id.in_(list(counts))
+        )
+    ):
+        shown = public_round(row, task_count=counts[row.dataset_id], observed=observed)
+        if shown != row.public_row:
+            changed.append({"row": row.row_id, "shown": shown})
+    if changed:
+        rows = cast(sa.Table, table.__table__)
+        await session.execute(
+            sa.update(rows)
+            .where(rows.c.row_id == sa.bindparam("row"))
+            .values(public_row=sa.bindparam("shown")),
+            changed,
+        )
+
+
+def _tie_ranks(dataset_id: UUID) -> sa.Update:
+    """Rank each row among those REST's visible order keys tie, in REST's own order, so
+    Zero orders by those keys and then `tie_rank` as REST orders by the digest."""
+    table = StoredDatasetRoundRow
+    keys = (table.config_digest, table.round_pool, table.round_number)
+
+    def ranked(complete: bool, tied: tuple[Any, ...], order: Any) -> sa.Select[Any]:
+        """One side's rows, each with its place among rows tied on *tied*."""
+        place = sa.func.row_number().over(partition_by=tied, order_by=order) - 1
+        return sa.select(*keys, place.label("tie_rank")).where(
+            table.dataset_id == dataset_id, table.complete.is_(complete)
+        )
+
+    ranks = sa.union_all(
+        ranked(True, (table.score, table.completed_at), complete_round_order(table)),
+        ranked(
+            False,
+            (table.covered_tasks, table.round_number, table.completed_at),
+            incomplete_round_order(table),
+        ),
+    ).subquery("tie_ranks")
+    return (
+        sa.update(table)
+        .where(
+            table.dataset_id == dataset_id,
+            *(column == ranks.c[column.key] for column in keys),
+            table.tie_rank.is_distinct_from(ranks.c.tie_rank),
+        )
+        .values(tie_rank=ranks.c.tie_rank)
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def create_dataset_headers(
@@ -329,7 +560,7 @@ async def create_dataset_headers(
     return made.rowcount  # type: ignore[attr-defined]
 
 
-def stored_round(row: StoredDatasetRoundRow) -> dict[str, Any]:
+def stored_round(row: StoredDatasetRoundRow | StoredRound) -> dict[str, Any]:
     """A stored row as the leaderboard assemblers read a round: columns and payload."""
     return {
         **row.payload,
@@ -339,6 +570,43 @@ def stored_round(row: StoredDatasetRoundRow) -> dict[str, Any]:
         "score": row.score,
         "completed_at": row.completed_at,
         "covered_tasks": row.covered_tasks,
+    }
+
+
+def public_round(
+    stored: StoredDatasetRoundRow | StoredRound,
+    *,
+    task_count: int,
+    observed: Mapping[str, Iterable[str]],
+) -> dict[str, Any]:
+    """The round as REST serializes it, less `_READ_TIME`, with each share's user id
+    only where REST credits one; Zero publishes this and never the payload."""
+    shares = stored.payload["contributors"]
+    row = {
+        **stored_round(stored),
+        "contributors": [{**share, "display_name": None} for share in shares],
+    }
+    read = (
+        round_row(row, task_count=task_count, observed=observed)
+        if stored.complete
+        else progress_read(
+            {**row, "missing_tasks": []},
+            task_count=task_count,
+            observed=observed,
+            missing_limit=1,
+            missing_offset=0,
+        )
+    )
+    return {
+        **read.model_dump(mode="json", exclude=set(_READ_TIME)),
+        "contributor_shares": [
+            {
+                "user_id": share["user_id"] if share["attributed"] else None,
+                "attributed": share["attributed"],
+                "task_count": share["task_count"],
+            }
+            for share in shares
+        ],
     }
 
 
@@ -456,7 +724,7 @@ def _dependencies_revoked_expr() -> sa.ColumnElement[bool]:
         .where(
             Trial.trial_id == sa.any_(StoredDatasetRounds.trial_ids),
             sa.or_(
-                sa.and_(trial_readable_to(None), unpurged),
+                sa.and_(Trial.job_id.is_not(None), trial_readable_to(None), unpurged),
                 root_of_kept_regrade,
             ),
         )
@@ -604,13 +872,7 @@ def _stored_snapshot_query(
             table.complete,
             sa.true() if section != "progress" else sa.false(),
         )
-        .order_by(
-            table.score.desc(),
-            table.completed_at.desc(),
-            table.config_digest,
-            table.round_pool,
-            table.round_number,
-        )
+        .order_by(*complete_round_order(table))
         .limit(limit)
         .offset(offset)
         .cte("stored_round_page")
@@ -690,6 +952,7 @@ def _stored_snapshot_query(
         sa.select(
             StoredDatasetRounds.stored_at,
             StoredDatasetRounds.task_count,
+            StoredDatasetRounds.published,
             _dependencies_revoked_expr().label("dependencies_revoked"),
             *(
                 [
@@ -739,13 +1002,7 @@ def _stored_snapshot_query(
         )
         .outerjoin(nearest, sa.true())
         .where(StoredDatasetRounds.dataset_id == dataset_id)
-        .order_by(
-            ranked_page.c.score.desc(),
-            ranked_page.c.completed_at.desc(),
-            ranked_page.c.config_digest,
-            ranked_page.c.round_pool,
-            ranked_page.c.round_number,
-        )
+        .order_by(*complete_round_order(ranked_page))
     )
 
 
@@ -800,6 +1057,11 @@ async def stored_dataset_leaderboard(
     if marks and not serves_stored_page(marks[header.board_id][1]):
         logger.info(
             "leaderboard_building kind=dataset owner=%s reason=definition", dataset_id
+        )
+        return DatasetLeaderboard([], 0, 0, None, building=True)
+    if not header.published:
+        logger.info(
+            "leaderboard_building kind=dataset owner=%s reason=revoked", dataset_id
         )
         return DatasetLeaderboard([], 0, 0, None, building=True)
     has_mark = bool(marks)
@@ -859,7 +1121,15 @@ async def stored_dataset_leaderboard(
         )
         return DatasetLeaderboard([], 0, 0, None, building=True)
     first = fetched[0]
+    if not first.get("published", True):
+        logger.info(
+            "leaderboard_building kind=dataset owner=%s reason=revoked", dataset_id
+        )
+        return DatasetLeaderboard([], 0, 0, None, building=True)
     if first["dependencies_revoked"]:
+        logger.warning(
+            "stored_dataset_rounds published_parity_mismatch owner=%s", dataset_id
+        )
         logger.info(
             "leaderboard_building kind=dataset owner=%s reason=revoked", dataset_id
         )

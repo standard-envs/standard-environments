@@ -345,6 +345,29 @@ const ownKeyPick: RunTargetSelection = {
 };
 
 describe("pickedCatalogModel", () => {
+  it("takes a saved Harbor name's tiers from its own key before the public row", () => {
+    const listed = { ...deepseek, providerModelId: "deepseek/deepseek-v4.1-flash-1017" };
+    const route = claudeCode.modelRoutes![0];
+    const row = {
+      ...claudeCode,
+      modelRoutes: [{ ...route, catalog: { ...route.catalog, choices: [listed.providerModelId], models: [listed] } }],
+      gatewayModels: { ...claudeCode.gatewayModels!, models: [{ ...deepseek, efforts: ["medium"] }] },
+    };
+    const pick = { ...ownKeyPick, credentialSource: undefined };
+    const model = pickedCatalogModel(row, pick, true);
+    expect(model?.efforts).toEqual(["high", "low", "none"]);
+    expect(launchOptionRefusal(row, pick, model)).toBe(`${DEEPSEEK} needs a reasoning effort; pick one of its tiers.`);
+    expect(launchOptionRefusal(row, { ...pick, options: { reasoning_effort: "high" } }, model)).toBeNull();
+    expect(launchOptionRefusal(row, { ...pick, options: { reasoning_effort: "medium" } }, model)).toMatch(/does not accept/);
+  });
+
+  it("does not carry the previous key's tiers onto an equal spelling on another key", () => {
+    const previous = { ...ownKeyPick, gatewayCatalogModel: deepseek, options: { reasoning_effort: "high" } };
+    const next = carryLaunchOptions(claudeCode, previous, { ...ownKeyPick, credentialId: "other" });
+    expect(next.gatewayCatalogModel).toBeUndefined();
+    expect(next.options).toBeUndefined();
+  });
+
   it("reads a gateway pick's row from the own-key route its credential names", () => {
     expect(pickedCatalogModel(claudeCode, ownKeyPick, true)).toBe(deepseek);
     expect(pickedCatalogModel(claudeCode, { ...ownKeyPick, credentialId: undefined }, true)).toBeUndefined();

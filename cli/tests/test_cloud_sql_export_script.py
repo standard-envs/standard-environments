@@ -117,6 +117,8 @@ esac
         ["submit", ARGS[0], ARGS[0], *ARGS[2:]],
         ["submit", *ARGS[:2], "bucket/child", *ARGS[3:]],
         ["submit", *ARGS[:4], ARGS[3]],
+        ["submit", *ARGS[:4], "Export@EXAMPLE.com"],
+        ["verify", *ARGS[:4], "Export@EXAMPLE.com", RUN_ID, *OPERATIONS],
         ["submit", "123456789", *ARGS[1:]],
         ["verify", *ARGS, "not-a-run-id", *OPERATIONS],
         ["verify", *ARGS, RUN_ID, OPERATIONS[0], OPERATIONS[0]],

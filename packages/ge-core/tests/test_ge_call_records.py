@@ -98,9 +98,9 @@ class _Bucket:
         return json.loads(gzip.decompress(data))
 
 
-async def _no_credential(name: str) -> None:
-    """LiteLLM's credential table holding no switch for anyone: everyone records."""
-    return None
+async def _switch_on(name: str) -> tuple[dict, dict]:
+    """Each owner's switch as the gateway holds it once asked: recording on."""
+    return {RECORD_SWITCH_FIELD: "on"}, {}
 
 
 @pytest.fixture
@@ -110,7 +110,7 @@ def bucket(monkeypatch: pytest.MonkeyPatch):
     store = _Bucket()
     monkeypatch.setenv(module.BUCKET_ENV, "ge-test-gateway-calls")
     monkeypatch.setattr(module, "_upload", store.upload)
-    monkeypatch.setattr(module, "read_saved_key", _no_credential)
+    monkeypatch.setattr(module, "read_saved_key", _switch_on)
     return module, store
 
 
@@ -474,6 +474,69 @@ def test_the_owners_switch_is_read_on_each_call(
 
     assert len(store.objects) == kept
     assert reads == [record_switch_credential_name("live-check")]
+
+
+def _gateway_without_switch(
+    module, monkeypatch: pytest.MonkeyPatch, *, api: int, writes: str | None
+) -> list[str]:
+    """Point the module at a gateway database holding no switch and an API that
+    answers *api*, writing *writes* first when given; returns the asked owners."""
+    held: dict[str, tuple[dict, dict]] = {}
+    asked: list[str] = []
+
+    async def read(name: str) -> tuple[dict, dict] | None:
+        """The gateway's credential table, empty until the API writes the switch."""
+        return held.get(name)
+
+    async def ask(user_id: str) -> int:
+        """The API settles the owner's switch from their row onto this gateway."""
+        asked.append(user_id)
+        if writes is not None:
+            name = record_switch_credential_name(user_id)
+            held[name] = ({RECORD_SWITCH_FIELD: writes}, {})
+        return api
+
+    monkeypatch.setattr(module, "read_saved_key", read)
+    monkeypatch.setattr(module, "ask_api_for_switch", ask)
+    return asked
+
+
+@pytest.mark.parametrize(("stored", "kept"), [(RECORD_SWITCH_OFF, 0), ("on", 1)])
+def test_a_gateway_without_the_switch_asks_the_api_before_recording(
+    bucket, monkeypatch: pytest.MonkeyPatch, stored: str, kept: int
+) -> None:
+    """A gateway database with no switch, such as a new one after a move, gets it
+    from the owner's row first, so an opt-out stored there still holds."""
+    module, store = bucket
+    asked = _gateway_without_switch(module, monkeypatch, api=204, writes=stored)
+
+    asyncio.run(
+        module.proxy_handler_instance.async_log_success_event(
+            _kwargs("anthropic-messages"), None, None, None
+        )
+    )
+
+    assert asked == ["live-check"]
+    assert len(store.objects) == kept
+
+
+@pytest.mark.parametrize("api", [503, 404, 204])
+def test_no_record_is_kept_while_the_api_cannot_supply_the_switch(
+    bucket, monkeypatch: pytest.MonkeyPatch, api: int
+) -> None:
+    """An unknown switch may be an opt-out, so the call goes unrecorded until the
+    API writes it; a 204 that left no switch is still unknown."""
+    module, store = bucket
+    asked = _gateway_without_switch(module, monkeypatch, api=api, writes=None)
+
+    asyncio.run(
+        module.proxy_handler_instance.async_log_success_event(
+            _kwargs("anthropic-messages"), None, None, None
+        )
+    )
+
+    assert asked == ["live-check"]
+    assert store.objects == {}
 
 
 def test_the_switch_credential_name_matches_the_registry() -> None:

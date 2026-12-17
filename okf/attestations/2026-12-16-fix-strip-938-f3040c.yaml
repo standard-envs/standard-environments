@@ -1,0 +1,18 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent10/fix-strip-938"
+  at: "2026-12-16T09:06:13.659908Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for catalog-search-index, STA-938, search word, midpoint and binary search terms; it does not discuss the lookup midpoint or strip_js_comments. The change only fixes the generated search-words lookup and the Zero source selection row. The note was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent10/fix-strip-938"
+  at: "2026-12-16T09:06:16.036879Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for zero display sync, search-words, STA-938 and midpoint terms; it does not discuss the generated lookup midpoint. The change only fixes the generated search-words lookup and the Zero source selection row. The note was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent10/fix-strip-938"
+  at: "2026-12-16T09:06:18.290601Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for zero display sync, search-words, STA-938 and midpoint terms; it does not discuss the generated lookup midpoint. The change only fixes the generated search-words lookup and the Zero source selection row. The note was not read."

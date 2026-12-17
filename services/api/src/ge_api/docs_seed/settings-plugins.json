@@ -1204,7 +1204,7 @@
         },
         {
           "type": "text",
-          "text": " (offered when the held list is the first page of a longer one, and again if that search fails). A saved model that is not on the held page is confirmed with one lookup, and one the catalog no longer offers is named as no longer offered. A route whose key cannot be used stays in the list, disabled with its reason.",
+          "text": " (offered when the held list is the first page of a longer one, and again if that search fails). For an in-app plugin, a saved model outside the held page is checked when the run starts; if it is no longer listed for the credential, the run is refused. An external plugin card confirms that model with a lookup on the page and names it when no longer offered. A route whose key cannot be used stays in the list, disabled with its reason.",
           "styles": {}
         }
       ],

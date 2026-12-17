@@ -20,7 +20,6 @@ from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
-    CampaignViewer,
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -2011,9 +2010,6 @@ async def start_campaign(
 
         await mark_campaign_comparisons(session, campaigns={campaign_id})
         await store_starter_may_end(session, campaign_id)
-        await store_campaign_viewer(
-            session, campaign_id, principal.user_id, is_starter=True
-        )
         await session.commit()
     except Exception:
         await session.rollback()
@@ -2128,7 +2124,6 @@ async def join_campaign(
         session, join, principal, launch, campaign.setup
     )
     await store_starter_may_end(session, campaign_id)
-    await store_campaign_viewer(session, campaign_id, principal.user_id)
     await session.commit()
     return result
 
@@ -2165,6 +2160,7 @@ async def _end(
     principal: Principal | None = None,
     *,
     closed: UUID | None = None,
+    mark_boards: bool = False,
 ) -> list[Campaign]:
     """Cancel these campaigns' groups, then lock their rows last, FOR UPDATE, and mark
     the live ones ended; a *principal* is rechecked under it, *closed* follows first."""
@@ -2188,7 +2184,7 @@ async def _end(
         # the touched ones in one id-sorted FOR UPDATE; the lock below finds them held.
         from ge_api.services.custom_benchmarks import follow_closed
 
-        await follow_closed(session, closed, ids)
+        await follow_closed(session, closed, ids, mark_boards=mark_boards)
     else:
         await project_before_locks(session)
     await lock_campaigns(session, ids, ending=True)
@@ -2222,7 +2218,9 @@ async def _end(
     return live
 
 
-async def end_benchmark_campaigns(session: AsyncSession, benchmark_id: UUID) -> None:
+async def end_benchmark_campaigns(
+    session: AsyncSession, benchmark_id: UUID, *, mark_boards: bool = False
+) -> None:
     """End every live campaign on a custom benchmark that an unpublish, archive or
     delete closes, and follow the carries its members held; the caller commits."""
     # Local: custom_benchmarks imports this module.
@@ -2237,9 +2235,9 @@ async def end_benchmark_campaigns(session: AsyncSession, benchmark_id: UUID) -> 
         .order_by(Campaign.campaign_id)
     )
     if live := list(campaigns):
-        await _end(session, live, closed=benchmark_id)
+        await _end(session, live, closed=benchmark_id, mark_boards=mark_boards)
     else:
-        await follow_closed(session, benchmark_id)
+        await follow_closed(session, benchmark_id, mark_boards=mark_boards)
 
 
 async def _may_end(
@@ -2288,54 +2286,6 @@ def _read(
                 else None
             ),
         }
-    )
-
-
-async def store_campaign_viewer(
-    session: AsyncSession,
-    campaign_id: UUID,
-    user_id: str,
-    *,
-    is_starter: bool | None = None,
-) -> None:
-    """Upsert one viewer's board row from the campaign and their run groups."""
-    if is_starter is None:
-        started_by = await session.scalar(
-            sa.select(Campaign.started_by).where(Campaign.campaign_id == campaign_id)
-        )
-        is_starter = started_by == user_id
-    groups = await session.scalars(
-        sa.select(RunGroup.group_id)
-        .where(RunGroup.campaign_id == campaign_id, RunGroup.submitted_by == user_id)
-        .order_by(RunGroup.group_id)
-    )
-    values = {
-        "campaign_id": campaign_id,
-        "user_id": user_id,
-        "contributor_ref": contributor_ref(campaign_id, user_id),
-        "group_ids": [str(group_id) for group_id in groups],
-        "is_starter": is_starter,
-    }
-    statement = insert(CampaignViewer).values(**values)
-    # Two joins of one user can each hold only their own new group, so merge the
-    # stored set with this write's set instead of replacing it.
-    merged_groups: sa.ColumnElement[Any] = sa.literal_column(
-        "(SELECT jsonb_agg(DISTINCT value) "
-        "FROM jsonb_array_elements_text("
-        "campaign_viewers.group_ids || excluded.group_ids) AS value "
-        "WHERE value::uuid IN (SELECT group_id FROM run_groups "
-        "WHERE campaign_id = campaign_viewers.campaign_id "
-        "AND submitted_by = campaign_viewers.user_id))"
-    )
-    await session.execute(
-        statement.on_conflict_do_update(
-            index_elements=[CampaignViewer.campaign_id, CampaignViewer.user_id],
-            set_={
-                "contributor_ref": statement.excluded.contributor_ref,
-                "group_ids": merged_groups,
-                "is_starter": statement.excluded.is_starter,
-            },
-        )
     )
 
 

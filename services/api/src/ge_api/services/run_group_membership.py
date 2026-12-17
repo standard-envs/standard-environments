@@ -8,6 +8,12 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import RunGroupAttemptExecution, RunGroupJob, TrialOutcome
 
+#: The two tables linking jobs to run groups: launched children and slot executions.
+MEMBERSHIP_TABLES: tuple[type[RunGroupJob] | type[RunGroupAttemptExecution], ...] = (
+    RunGroupJob,
+    RunGroupAttemptExecution,
+)
+
 
 def group_job_membership(*, group_ids: Any = None, job_ids: Any = None) -> sa.Subquery:
     """`(group_id, task_id, job_id)` per launched child and slot execution, filtered in
@@ -22,7 +28,7 @@ def group_job_membership(*, group_ids: Any = None, job_ids: Any = None) -> sa.Su
             statement = statement.where(table.job_id.in_(job_ids))
         return statement
 
-    return sa.union(arm(RunGroupJob), arm(RunGroupAttemptExecution)).subquery(
+    return sa.union(*(arm(table) for table in MEMBERSHIP_TABLES)).subquery(
         "group_job_membership"
     )
 

@@ -649,11 +649,18 @@ target keys are `settings-organizations`, `-create`, `-invitations` and `-member
 **Reads.** Zero answers first: `useBillingOrganizations` merges `billingOrganizations.usable`
 (the viewer's role is their own member row) with `.received`, and each shared card's
 `useBillingMembers` reads `.detail` for that organization. REST (`GET /organizations`,
-`GET /organizations/{id}/members`) answers only when no replica does, and again once, a
-single `PENDING_WRITE_MS` after a write the replica has not shown. A card's members read
-also goes to REST while the replica is disconnected and through the reconnect's re-sync, as
-the list reads do, and takes the replica's row back once the new connection answers
-completely. Nothing re-reads on a timer. The browser opens `usable` and `received` only when the identity carries an email.
+`GET /organizations/{id}/members`) answers when no replica does, including through a
+disconnect and re-sync. A write that the replica has not shown after `PENDING_WRITE_MS`
+also triggers one REST read.
+
+If Zero withdraws the detail while the card is open or on a return within the one-minute
+TTL, `useZeroRevocationReset` cancels the old read and clears the saved members.
+`useZeroRevocationGate` hides cached members until a fresh REST answer. A 401, 403 or
+404 hides the replica's members too. When the detail returns for the same enabled card,
+`useZeroRestQuery` rechecks that refusal once after reset, sharing any pending request.
+Members stay hidden until REST succeeds.
+
+The browser opens `usable` and `received` only when the identity carries an email.
 Local `dev_header` sign-in has none, so there the list (organizations and invitations) reads
 `GET /organizations`, and each card's members still read Zero.
 

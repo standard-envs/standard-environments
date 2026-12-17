@@ -1,0 +1,21 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-1020-x3-analyze-zero-reads"
+  at: "2026-12-16T20:15:53.660692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Uncut git grep -n -E 'useDatasetLeaderboardSnapshot|BenchmarkAnalyze|analyze-candidates|roundCandidates|runGroupCandidates' across all three notes returned 0 matches (exit 1); rest of notes not read."
+  details: "Dependency-only impact from STA-1020-X3 edits to analyze-board.md, live-events.md, and zero-display-sync.md."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-1020-x3-analyze-zero-reads"
+  at: "2026-12-16T20:15:53.660692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Uncut git grep -n -E 'useDatasetLeaderboardSnapshot|BenchmarkAnalyze|analyze-candidates|roundCandidates|runGroupCandidates' across all three notes returned 0 matches (exit 1); rest of notes not read."
+  details: "Dependency-only impact from STA-1020-X3 edits to analyze-board.md, live-events.md, and zero-display-sync.md."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agy/sta-1020-x3-analyze-zero-reads"
+  at: "2026-12-16T20:15:53.660692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Uncut git grep -n -E 'useDatasetLeaderboardSnapshot|BenchmarkAnalyze|analyze-candidates|roundCandidates|runGroupCandidates' across all three notes returned 0 matches (exit 1); rest of notes not read."
+  details: "Dependency-only impact from STA-1020-X3 edits to analyze-board.md, live-events.md, and zero-display-sync.md."

@@ -141,11 +141,14 @@ or a loopback IP.
 Virtual keys live in the gateway's database, so switching gateways strands the
 routes minted on the old one; drain running jobs first, or list the old
 control plane under `GE_METER__LITELLM_RETIRED_GATEWAYS` until they close.
+Each person's call-record switch is not copied: a new gateway's callback asks the
+API for it on that person's first call and keeps no record until the API has written it.
+A gateway without `api_base_url` has no API to ask, so it keeps no call records.
 
 ## Tear down
 
 The database has Terraform and Cloud SQL API deletion protection. An intentional
 teardown requires a separately reviewed change disabling both protections before
-destroying infrastructure. Backups remain disabled in this POC configuration; deletion
+destroying infrastructure. Backups and point-in-time recovery are enabled; deletion
 protection does not supply recovery. See the [gateway runbook](../../../okf/runbooks/platform-gateway-cloud-run.md#7-authbyok-hardening-and-recovery-gates)
 for the remaining recovery and management-isolation gates.

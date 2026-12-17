@@ -51,6 +51,14 @@ from ge_api.db.tables.analyze_stats import (
     AnalyzeModelStats,
     AnalyzePageKey,
     AnalyzePageKeyAsk,
+    AnalyzeReaderGroupStats,
+    AnalyzeReaderModelStats,
+    PublicAnalyzeAsk,
+    PublicAnalyzeBoard,
+    PublicAnalyzeInput,
+    PublicAnalyzeMarker,
+    PublicAnalyzePending,
+    PublicAnalyzeState,
 )
 from ge_api.db.tables.authoring import (
     DRAFT_REVISION_APPEND_ONLY_TRIGGER,
@@ -79,6 +87,8 @@ from ge_api.db.tables.campaigns import (
     CampaignKeyPending,
     CampaignTask,
     CampaignViewer,
+    CampaignViewerMarker,
+    CampaignViewerPending,
 )
 from ge_api.db.tables.canonical_datasets import (
     CanonicalDatasetComponent,
@@ -231,9 +241,12 @@ from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.harness_upstream_trees import HarnessUpstreamTree
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
+    HumanReviewCaptureState,
     HumanReviewCollection,
     HumanReviewDecision,
     HumanReviewPresentation,
+    HumanReviewRecipient,
+    HumanReviewRequest,
     HumanReviewSample,
 )
 from ge_api.db.tables.identity import (
@@ -277,7 +290,10 @@ from ge_api.db.tables.jobs import (
 from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
 from ge_api.db.tables.leaderboard_totals import (
     LeaderboardTaskTotals,
+    LeaderboardTotalsAudience,
     LeaderboardTotalsCreator,
+    ReaderChangeAsk,
+    ReaderChangeDebt,
 )
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
@@ -409,6 +425,8 @@ __all__ = [
     "CampaignComparison",
     "CampaignTask",
     "CampaignViewer",
+    "CampaignViewerMarker",
+    "CampaignViewerPending",
     "CampaignKey",
     "CampaignKeyPending",
     "CampaignFollowAsk",
@@ -426,8 +444,16 @@ __all__ = [
     "AnalyzeGroupStats",
     "AnalyzeJudgeStats",
     "AnalyzeModelStats",
+    "AnalyzeReaderGroupStats",
+    "AnalyzeReaderModelStats",
     "AnalyzePageKey",
     "AnalyzePageKeyAsk",
+    "PublicAnalyzeAsk",
+    "PublicAnalyzeBoard",
+    "PublicAnalyzeInput",
+    "PublicAnalyzeMarker",
+    "PublicAnalyzePending",
+    "PublicAnalyzeState",
     "JobOutcome",
     "ScoreRefreshQueue",
     "TaskDisplayProjection",
@@ -572,9 +598,12 @@ __all__ = [
     "HarnessReleaseRow",
     "HarnessUpstreamTree",
     "HumanReviewCandidate",
+    "HumanReviewCaptureState",
     "HumanReviewCollection",
     "HumanReviewDecision",
     "HumanReviewPresentation",
+    "HumanReviewRecipient",
+    "HumanReviewRequest",
     "HumanReviewSample",
     "Identity",
     "IdentityDeletion",
@@ -619,7 +648,10 @@ __all__ = [
     "JobSubmission",
     "LeaderboardGroup",
     "LeaderboardTaskTotals",
+    "LeaderboardTotalsAudience",
     "LeaderboardTotalsCreator",
+    "ReaderChangeAsk",
+    "ReaderChangeDebt",
     "LeaderboardModelGroup",
     "LeaderboardModelSettings",
     "LedgerEntry",
@@ -652,6 +684,9 @@ __all__ = [
     "RunGroupOperatorRetryReason",
     "RunGroupPlacementDecision",
     "RunGroupReviewEvent",
+    "RunGroupRevision",
+    "RunGroupRevisionMarker",
+    "RunGroupRevisionPending",
     "RunGroupKey",
     "RunGroupSummary",
     "RunGroupSummaryAsk",
@@ -827,6 +862,9 @@ from ge_api.db.tables.skill2env import (
 from ge_api.db.tables.skill_overlays import SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.stored_rounds import (
+    RunGroupRevision,
+    RunGroupRevisionMarker,
+    RunGroupRevisionPending,
     StoredBenchmarkRoundRow,
     StoredBenchmarkRounds,
     StoredDatasetRoundRow,

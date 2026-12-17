@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent4/sta-1058-s11-public-hard-2"
+  at: "2026-12-17T12:20:33.104270Z"
+  kind: reread
+  status: pass
+  method: "Compared the deferred release and force instructions with infra/beast/release.sh lines 109-177 and 196-213 and the recursive child and late failure cases in test_beast_release_decisions.py. No other sections or live units checked."
+  details: "Document superseding a different pending commit before checkout and testing failed recursive restarts."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent4/sta-1058-s11-public-hard-2"
+  at: "2026-12-17T12:57:58.226347Z"
+  kind: reread
+  status: pass
+  method: "Compared the deferred release and force passage with infra/beast/release.sh lines 109-213 and the early and late failure cases in test_beast_release_decisions.py. No other sections or live units checked."
+  details: "Keep the older pending commit until the replacement passes the restart and settle check, before linking the healer."

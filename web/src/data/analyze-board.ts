@@ -105,6 +105,8 @@ export const boardSchema = z.object({
   }).optional().transform((u) => (u?.rounds.every((r) => r.retried !== undefined) ? u : undefined)),
   // The run groups the field statistics compare and how many tasks they all share; a board stored before it has none.
   compared: z.object({ configs: z.array(z.string()), tasks: z.number() }).optional(),
+  // Present on boards built under complete-rounds-only Analyze eligibility (STA-867).
+  full_rounds: z.boolean().optional(),
   configs: z.array(z.object({ config: z.string(), key: z.string(), value: num, mean: num, sd: num, ci_low: num, ci_high: num, attempts: num, ...spread })),
   pairs: z.array(z.object({ key: z.string(), a: z.string(), b: z.string(), delta: num, a_wins: z.number(), b_wins: z.number(), ties: z.number() })),
   outcomes: z.array(z.object({ config: z.string(), outcome_class: z.string(), no_answer: z.boolean(), refusal: z.boolean().optional().default(false), fclass: z.string().nullable(), trials: z.number() })),
@@ -235,7 +237,14 @@ export function assembleBoard(parts: readonly Omit<BoardPart, "digest">[]): Reco
   for (const { part, content } of documentParts(parts)) {
     const [section, ...keys] = JSON.parse(part) as string[];
     if (section === "board") Object.assign(document, content);
-    else if (keys.length) runs.set(section, [...(runs.get(section) ?? []), [part, content as unknown[]]]);
+    else if (keys.length) {
+      let bucket = runs.get(section);
+      if (!bucket) {
+        bucket = [];
+        runs.set(section, bucket);
+      }
+      bucket.push([part, content as unknown[]]);
+    }
     else document[section] = content;
   }
   // Rows join by key, so a split section's order is only made the same as the API's.

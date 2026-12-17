@@ -1,14 +1,19 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import type { Identity } from "@/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { installFakeEventSource } from "@/lib/live-events.test-support";
-import { ZeroReadProvider } from "@/lib/zero-reads";
+import BenchmarkDetailPage from "@/app/(app)/benchmarks/[id]/page";
+import CustomBenchmarkPage from "@/app/(app)/benchmarks/custom/[id]/page";
+import { installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { useLiveSubjects } from "@/lib/live-events";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import { isZeroRevoked, useZeroRunGroupList, ZeroReadProvider } from "@/lib/zero-reads";
 import * as api from "./run-groups-client";
 import { useRunGroups } from "./run-groups-hooks";
 import { useAnalyzeRunOwnership } from "./analyze-run-ownership";
+import { syncJwt } from "@/lib/zero-reads.test-support";
 
 const BENCHMARK = "5d0c1e2f-0000-4000-8000-00000000c0de";
 const SAFE = "5d0c1e2f-0000-4000-8000-000000000001";
@@ -19,10 +24,11 @@ const EXTRA = "5d0c1e2f-0000-4000-8000-000000000005";
 const SOURCE = { kind: "custom", id: BENCHMARK } as const;
 
 type Listener = (rows: unknown, resultType: string) => void;
-type Materialized = { name: string; listener?: Listener; destroy: ReturnType<typeof vi.fn> };
+type Materialized = { name: string; args: unknown; listener?: Listener; destroy: ReturnType<typeof vi.fn> };
 
 const sync = vi.hoisted(() => ({
   views: [] as Materialized[],
+  connection: "connected",
   connectionListeners: new Set<(state: { name: string }) => void>(),
 }));
 
@@ -39,7 +45,7 @@ vi.mock("@rocicorp/zero", async (importOriginal) => ({
     connection = {
       connect: vi.fn(),
       state: {
-        current: { name: "connected" },
+        get current() { return { name: sync.connection }; },
         /** Report each connection-state change until unsubscribed. */
         subscribe: (listener: (state: { name: string }) => void) => {
           sync.connectionListeners.add(listener);
@@ -50,7 +56,8 @@ vi.mock("@rocicorp/zero", async (importOriginal) => ({
     /** Record every materialized view so the test can drive each subscription independently. */
     materialize(query: unknown) {
       const destroy = vi.fn();
-      const entry: Materialized = { name: queryName(query), destroy };
+      const q = query as { query?: { ast?: unknown }; ast?: unknown; customQueryID?: { args?: unknown } } | null;
+      const entry: Materialized = { name: queryName(query), args: q?.customQueryID?.args ?? query, destroy };
       sync.views.push(entry);
       return {
         addListener: (listener: Listener) => {
@@ -107,9 +114,9 @@ function wrapper() {
   /** Provide query cache and live replica context. */
   return function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <QueryClientProvider client={client}>
+      <LiveQueryProvider client={client}>
         <ZeroReadProvider>{children}</ZeroReadProvider>
-      </QueryClientProvider>
+      </LiveQueryProvider>
     );
   };
 }
@@ -125,7 +132,7 @@ beforeEach(() => {
   installFakeEventSource();
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => (
-    url === "/api/ge/sync/token" ? Response.json({ token: "sync-jwt" }) : new Response(null, { status: 204 })
+    url === "/api/ge/sync/token" ? Response.json({ token: syncJwt("sync-jwt", "viewer") }) : new Response(null, { status: 204 })
   )));
 });
 
@@ -135,6 +142,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   sync.views.length = 0;
+  sync.connection = "connected";
   sync.connectionListeners.clear();
 });
 
@@ -288,6 +296,141 @@ it("switches from REST fallback to Zero once a missing summary row arrives", /**
   view.unmount();
 });
 
+it("treats an initial complete empty idsForSource as 0 groups with 0 REST calls, even after SSE ready", /** Verify empty Zero run-group list avoids REST and ready catch-up. */ async () => {
+  const fetchSpy = vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+  const view = renderHook(/** Mount the run groups hook beside an active live stream. */ () => {
+    useLiveSubjects(["other:1"], ["other"]);
+    return useRunGroups("viewer", SOURCE, { limit: 50, offset: 0 });
+  }, { wrapper: wrapper() });
+
+  await waitFor(/** Wait for both views to open. */ () => expect(sync.views).toHaveLength(2));
+  act(/** Deliver complete empty views from Zero. */ () => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+  await waitFor(/** Let LiveEvents open its stream. */ () => expect(streamSubjects()).toContain("other:1"));
+  act(/** Deliver SSE ready on the open stream. */ () => { markReady(); });
+
+  await waitFor(/** Confirm Zero answered an empty page. */ () => expect(view.result.current.data).toEqual({ items: [], total: 0, limit: 50, offset: 0 }));
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(streamSubjects()).toEqual(["other:1"]);
+  view.unmount();
+});
+
+it("treats empty after rows -> incomplete -> reconnect as withdrawn, not 0 groups", /** Verify nonempty history survives incomplete and reconnect before an empty withdrawal. */ async () => {
+  const fetchSpy = vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [restGroup(SAFE, true)], total: 1, limit: 50, offset: 0 });
+  const view = renderHook(/** Mount the run groups hook under test. */ () => useRunGroups("viewer", SOURCE, { limit: 50, offset: 0 }), { wrapper: wrapper() });
+
+  await waitFor(/** Wait for both views to open. */ () => expect(sync.views).toHaveLength(2));
+  act(/** Deliver one group from Zero. */ () => {
+    deliver("runGroups.forSource", [{ groupId: SAFE, summary: storedSummary(SAFE, true) }], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
+  });
+  await waitFor(/** Confirm Zero answered SAFE. */ () => expect(view.result.current.data?.items.map((g) => g.groupId)).toEqual([SAFE]));
+  expect(fetchSpy).not.toHaveBeenCalled();
+
+  act(/** Emit an incomplete snapshot that clears rows before reconnect. */ () => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: MISSING }, { groupId: SAFE }], "complete");
+  });
+  await waitFor(/** Confirm REST fallback served the incomplete snapshot. */ () => expect(fetchSpy).toHaveBeenCalledTimes(1));
+
+  act(/** Simulate Zero disconnect and reconnect so useZeroRowsAnswer recreates its effect. */ () => {
+    sync.connection = "disconnected";
+    for (const listener of [...sync.connectionListeners]) listener({ name: "disconnected" });
+    sync.connection = "connected";
+    for (const listener of [...sync.connectionListeners]) listener({ name: "connected" });
+  });
+  await waitFor(/** Wait for the reconnected Zero views to open. */ () => expect(sync.views).toHaveLength(4));
+
+  act(/** Deliver an empty complete answer after reconnect, as on withdrawal. */ () => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+
+  await waitFor(/** Confirm withdrawal triggered a fresh REST recheck instead of accepting 0 groups. */ () => expect(fetchSpy).toHaveBeenCalledTimes(2));
+  view.unmount();
+});
+
+it("treats empty idsForSource with nonempty forSource as incomplete so REST answers until idsForSource catches up", /** Verify separate-poke create where forSource updates before idsForSource falls back to REST. */ async () => {
+  const restSafe = { ...restGroup(SAFE, true), environment: "gke" };
+  const fetchSpy = vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [restSafe], total: 1, limit: 50, offset: 0 });
+  const view = renderHook(/** Mount the run groups hook under test. */ () => useRunGroups("viewer", SOURCE, { limit: 50, offset: 0 }), { wrapper: wrapper() });
+
+  await waitFor(/** Wait for both views to open. */ () => expect(sync.views).toHaveLength(2));
+  act(/** Deliver initial complete empty views from Zero. */ () => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+  await waitFor(/** Confirm Zero answered an empty initial page with no REST. */ () => expect(view.result.current.data).toEqual({ items: [], total: 0, limit: 50, offset: 0 }));
+  expect(fetchSpy).not.toHaveBeenCalled();
+
+  // `forSource` receives the newly visible group on an earlier poke while `idsForSource` still holds `[]`.
+  act(/** Deliver the new summary row ahead of its id list update. */ () => {
+    deliver("runGroups.forSource", [{ groupId: SAFE, summary: storedSummary(SAFE, true) }], "complete");
+  });
+  await waitFor(/** Confirm REST covered the mismatch instead of holding [] as 0 groups. */ () => expect(fetchSpy).toHaveBeenCalledTimes(1));
+  await waitFor(/** Confirm the rendered row comes from REST. */ () => expect(view.result.current.data?.items.find(/** Match SAFE. */ (g) => g.groupId === SAFE)?.environment).toBe("gke"));
+
+  // `idsForSource` catches up in the next poke: switches to Zero with no further REST call.
+  act(/** Deliver the matching id list update. */ () => {
+    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
+  });
+  await waitFor(/** Confirm Zero answered SAFE. */ () => expect(view.result.current.data?.items.find(/** Match SAFE. */ (g) => g.groupId === SAFE)?.environment).toBe("docker"));
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  view.unmount();
+});
+
+it("keeps a withdrawn group on REST instead of withdrawn while forSource still holds a leftover row after idsForSource empties", /** Verify leftover forSource row emits incomplete rather than withdrawn until both views agree. */ async () => {
+  const view = renderHook(/** Mount the Zero run-group list hook directly. */ () => useZeroRunGroupList(SOURCE, true), { wrapper: wrapper() });
+
+  await waitFor(/** Wait for both views to open. */ () => expect(sync.views).toHaveLength(2));
+  act(/** Deliver one complete group from both views. */ () => {
+    deliver("runGroups.forSource", [{ groupId: SAFE, summary: storedSummary(SAFE, true) }], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
+  });
+  await waitFor(/** Confirm Zero returned SAFE. */ () => expect(Array.isArray(view.result.current) && view.result.current.map(/** Extract id. */ (r) => r.groupId)).toEqual([SAFE]));
+
+  // Withdrawal updates `idsForSource` to `[]` while `forSource` still holds the leftover row.
+  act(/** Deliver empty idsForSource ahead of forSource clearing. */ () => {
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+  await waitFor(/** Confirm leftover row clears to REST fallback (undefined) without flagging withdrawn yet. */ () => expect(view.result.current).toBeUndefined());
+  expect(isZeroRevoked(view.result.current)).toBe(false);
+
+  // `forSource` catches up to `[]`: now both views agree and withdrawal fires.
+  act(/** Deliver matching empty forSource. */ () => {
+    deliver("runGroups.forSource", [], "complete");
+  });
+  await waitFor(/** Confirm withdrawn fires once both views agree on empty. */ () => expect(isZeroRevoked(view.result.current)).toBe(true));
+  view.unmount();
+});
+
+it("gives the same Zero run groups for an uppercase benchmark URL id as a lowercase one", /** Verify both route pages lowercase UUIDs so case-sensitive Zero run-group views match. */ async () => {
+  const fetchSpy = vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+  const upperBench = BENCHMARK.toUpperCase();
+  const customEl = (await CustomBenchmarkPage({ params: Promise.resolve({ id: upperBench }), searchParams: Promise.resolve({}) })) as ReactElement<{ benchmarkId: string }>;
+  const catalogEl = (await BenchmarkDetailPage({ params: Promise.resolve({ id: upperBench }), searchParams: Promise.resolve({}) })) as ReactElement<{ datasetId: string }>;
+
+  const pairs: ReadonlyArray<readonly [api.BenchmarkSource, string]> = [
+    [{ kind: "custom", id: customEl.props.benchmarkId }, BENCHMARK],
+    [{ kind: "dataset", id: catalogEl.props.datasetId }, BENCHMARK],
+  ];
+  for (const [source, canonical] of pairs) {
+    sync.views.length = 0;
+    const view = renderHook(/** Mount useRunGroups with the route page's normalized id. */ () => useRunGroups("viewer", source, { limit: 50, offset: 0 }), { wrapper: wrapper() });
+    await waitFor(/** Wait for both Zero views to materialize. */ () => expect(sync.views).toHaveLength(2));
+    act(/** Deliver rows only when the Zero query received the lowercase canonical id. */ () => {
+      const matched = sync.views.every((v) => JSON.stringify(v.args).includes(canonical) && !JSON.stringify(v.args).includes(upperBench));
+      deliver("runGroups.forSource", matched ? [{ groupId: SAFE, summary: storedSummary(SAFE, true) }] : [], "complete");
+      deliver("runGroups.idsForSource", matched ? [{ groupId: SAFE }] : [], "complete");
+    });
+    await waitFor(/** Confirm Zero returned SAFE without REST. */ () => expect(view.result.current.data?.items.map((g) => g.groupId)).toEqual([SAFE]));
+    view.unmount();
+  }
+  expect(fetchSpy).not.toHaveBeenCalled();
+});
+
 const VIEWER = { userId: "viewer", role: "contributor", displayName: "Viewer", canReview: false } as const;
 const OWNED_PATH = "/api/ge/custom-benchmarks/5d0c1e2f-0000-4000-8000-00000000c0de/analyze/owned-run-groups";
 
@@ -300,7 +443,7 @@ function ownershipSummary(groupId: string, submittedBy: string = VIEWER.userId) 
 function stubOwnership(answer: () => Promise<Response> | Response) {
   const ownership = vi.fn(answer);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    if (url === "/api/ge/sync/token") return Response.json({ token: "sync-jwt" });
+    if (url === "/api/ge/sync/token") return Response.json({ token: syncJwt("sync-jwt", "viewer") });
     if (url === OWNED_PATH) return ownership();
     throw new Error("Unexpected fixture request");
   }));
@@ -396,4 +539,58 @@ it("scopes fallback ownership to the viewer, role and benchmark", async () => {
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     OWNED_PATH, OWNED_PATH, OWNED_PATH, "/api/ge/custom-benchmarks/5d0c1e2f-0000-4000-8000-00000000beef/analyze/owned-run-groups",
   ]);
+});
+
+it("gives two run-group withdrawals in one millisecond distinct markers", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+  const view = renderHook(() => useZeroRunGroupList(SOURCE, true), { wrapper: wrapper() });
+  await waitFor(() => expect(sync.views).toHaveLength(2));
+  const rows = [{ groupId: SAFE, summary: storedSummary(SAFE, true) }];
+  const ids = [{ groupId: SAFE }];
+  act(() => {
+    deliver("runGroups.forSource", rows, "complete");
+    deliver("runGroups.idsForSource", ids, "complete");
+  });
+  await waitFor(() => expect(Array.isArray(view.result.current)).toBe(true));
+  act(() => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+  await waitFor(() => expect(isZeroRevoked(view.result.current)).toBe(true));
+  const first = (view.result.current as { zeroReadRevokedAt: number }).zeroReadRevokedAt;
+  act(() => {
+    deliver("runGroups.forSource", rows, "complete");
+    deliver("runGroups.idsForSource", ids, "complete");
+  });
+  await waitFor(() => expect(Array.isArray(view.result.current)).toBe(true));
+  act(() => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+  await waitFor(() => expect(isZeroRevoked(view.result.current)).toBe(true));
+  const second = (view.result.current as { zeroReadRevokedAt: number }).zeroReadRevokedAt;
+  expect(second).toBe(first + 1);
+  view.unmount();
+});
+
+it("does not show a source's old rows after a silent second source and return", async () => {
+  const other: api.BenchmarkSource = { kind: "custom", id: "5d0c1e2f-0000-4000-8000-0000000000aa" };
+  const initialProps: { source: api.BenchmarkSource } = { source: SOURCE };
+  const view = renderHook(
+    /** Mount the direct Zero run group list for the current source. */
+    ({ source }) => useZeroRunGroupList(source, true),
+    { wrapper: wrapper(), initialProps },
+  );
+  await waitFor(() => expect(sync.views).toHaveLength(2));
+  act(() => {
+    deliver("runGroups.forSource", [{ groupId: SAFE, summary: storedSummary(SAFE, true) }], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
+  });
+  await waitFor(() => expect(Array.isArray(view.result.current) && view.result.current.map((row) => row.groupId)).toEqual([SAFE]));
+  view.rerender({ source: other });
+  await waitFor(() => expect(sync.views).toHaveLength(4));
+  expect(view.result.current).toBe(ZERO_PENDING);
+  view.rerender({ source: SOURCE });
+  await waitFor(() => expect(sync.views).toHaveLength(6));
+  expect(view.result.current).toBe(ZERO_PENDING);
 });

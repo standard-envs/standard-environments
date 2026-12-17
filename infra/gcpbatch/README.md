@@ -9,9 +9,13 @@ machine type, spot, and disk size are runtime settings (below).
 
 ```
 cd infra/gcpbatch/bootstrap && terraform init && terraform apply -var project_id=<project>
-cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform apply  # needs TF_VAR_batch_worker_token_creators (.env.local.example)
+cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform apply -var project_id=<project>  # overrides poc.auto.tfvars; needs TF_VAR_batch_worker_token_creators (.env.local.example)
 terraform output            # names -> GE_GCPBATCH__* (see below)
 ```
+
+Before a fresh project's first root apply (`bootstrap` creates only `<project>-tfstate`), ensure:
+- `<project>-cas` exists (`main.tf` reads it as a data source) and `<project>-gateway-calls` exists (created by `infra/litellm/gcp`).
+- The dataset and kernel boot image families in `poc.auto.tfvars` exist in the project, or override `datasets` and `kernel_boot_images` (for example `-var datasets='{}' -var kernel_boot_images='{}'` or a project-specific tfvars file).
 
 That is a new project's first bring-up. After it, every release's Deploy applies this root
 (`infra/terraform-roots.toml`, okf/runbooks/main-vm.md "After a merge that changes the VM's
@@ -93,6 +97,45 @@ restart the control worker to record the new lane readiness verdict. Launch and
 preparation still verify the chosen image.
 
 See also `okf/runbooks/benchmark-onboarding.md` for the per-dataset checklist.
+
+#### Identity probe (STA-325)
+
+`python -m ge_core.gcp_batch.identity_probe` checks the managed-folder boundary (ADR-0036)
+from the canary account's side. It exits 0 only when every check passes; `--format json`
+prints the report instead of one line per check.
+
+    python -m ge_core.gcp_batch.identity_probe --project <project> --bucket <batch-bucket> \
+      --job-id <canary-uuid> --other-job-id <sibling-uuid> --format json
+
+The probe reads Application Default Credentials, so it must run as the canary account: inside
+a GCP Batch task whose VM runs as that job's service account (`canary_runner_service_accounts`).
+A run from a laptop tests the operator's identity instead. This repo has no runbook for starting
+the probe inside such a task, and no Terraform grants an operator impersonation of a canary account.
+
+- `--seed-manifest`: needed only when no `manifest.json` exists for the phase, which is the case
+  for a probe job that GE did not submit (ADR-0036 step 2). It writes a synthetic one; if one
+  already exists, that check fails rather than overwriting it. A GE-submitted canary already has
+  its manifest, because submission writes it before the VM is placed, so omit the flag there.
+- `--own-secret` and `--other-secret` each need a Secret Manager secret with an enabled version.
+  A full resource path (`projects/<project>/...`) must name the same project as `--project`: the
+  probe refuses another project before it calls GCP.
+  A submitted job creates its own secret, `ge-job-<job_id>`, with the job's account as accessor.
+  A hand-made secret needs `roles/secretmanager.secretAccessor` granted to the canary account, on
+  the own secret only. Create the other secret first: the deny check passes on any 403, so an
+  absent secret could look refused.
+- `--cas-bucket` (must differ from `--bucket`) with `--cas-read-digest sha256:<64 lowercase hex>`:
+  the digest must already exist in the CAS bucket. `--cas-bucket` alone also adds a deny check.
+  The probe attempts one write to `probe-deny/<job>/outside-sha256-<nonce>.json`, which must be refused. If it is
+  ever allowed, the probe tries to delete that object, which the canary account cannot do on CAS,
+  so the object stays and the check fails.
+- `--cas-write-probe` (needs `--cas-bucket`) writes one synthetic JSON object under CAS `sha256/`.
+  The probe never deletes it, and the canary account has no delete role on CAS, so omit the flag
+  if you do not want that object.
+
+A run writes objects and deletes none of them on success: two live batches under
+`jobs/<canary>/<phase>/live/<trial>-<nonce>/batches/`, a marker `done.json.sta-325-<nonce>.json`
+beside `done.json`, and the seeded manifest if used. Each run uses a fresh trial name and nonce,
+so it never overwrites a real `done.json` or live batch.
 
 ## Boot image with pre-pulled platform images
 

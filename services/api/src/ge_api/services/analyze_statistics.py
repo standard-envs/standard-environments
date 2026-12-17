@@ -328,26 +328,10 @@ def pair(
 def compared_set(
     coverage: Mapping[str, Collection[str]], complete: Sequence[str]
 ) -> tuple[list[str], list[str]]:
-    """The compared configurations and shared tasks: three or more complete ones, else
-    the leading ones by tasks covered whose count x shared tasks is largest."""
-
-    def shared(keys: Sequence[str]) -> list[str]:
-        """The tasks every configuration in *keys* has a reward on."""
-        sets = [set(coverage.get(k, ())) for k in keys]
-        return sorted(set.intersection(*sets)) if sets else []
-
-    if len(complete) >= 3:
-        return list(complete), shared(complete)
-    order = sorted(coverage, key=lambda c: (-len(coverage[c]), c))
-    best: list[str] = []
-    common: set[str] = set()
-    score = 0
-    for size, key in enumerate(order, 1):
-        common = set(coverage[key]) if size == 1 else common & set(coverage[key])
-        # A tie keeps the smaller set, on more shared tasks.
-        if size >= 3 and len(common) >= 2 and size * len(common) > score:
-            best, score = order[:size], size * len(common)
-    return (best, shared(best)) if best else (list(complete), shared(complete))
+    """The complete configurations and the tasks every one of them has a reward on;
+    incomplete configurations never substitute for missing complete ones (STA-867)."""
+    sets = [set(coverage.get(k, ())) for k in complete]
+    return list(complete), (sorted(set.intersection(*sets)) if sets else [])
 
 
 def _field(

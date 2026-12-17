@@ -10,7 +10,7 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
 import { IdentityProvider } from "@/lib/identity";
 import { LiveEventsProvider } from "@/lib/live-events";
-import { FakeSource, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
+import { FakeSource, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
@@ -174,6 +174,12 @@ async function settleChange(subjects: string[]): Promise<void> {
   });
 }
 
+/** Mark the stream ready once it asks for the definition subject, which the first comparison read waits on. */
+async function readyDefinitions(subject = PRIVATE_SUBJECT): Promise<void> {
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+  await act(async () => { markReady(); });
+}
+
 /** Open the actual model-group editor for the first saved group. */
 async function openEditor(): Promise<void> {
   fireEvent.click(await screen.findByRole("button", { name: /Manage model groups/ }));
@@ -214,6 +220,7 @@ it("re-reads only the matching Standard summary on a cache-ready definition wake
     return jsonResponse(standardPage);
   });
   const { client } = mountCacheReaders(<StandardCacheReaders />);
+  await readyDefinitions();
   const summaryKey = [...customBenchmarkKeys.leaderboard(VIEWER, ID), "groups-summary"];
   await waitFor(() => {
     expect(reads).toContain(path);
@@ -236,6 +243,47 @@ it("re-reads only the matching Standard summary on a cache-ready definition wake
   expect(reads.filter((read) => read === path), "STANDARD_SUMMARY_GETS").toHaveLength(1);
 });
 
+it("reads the Standard summary once when the stored row arrives after it", /** A cold replica delivers the row only after the summary has answered. */ async () => {
+  const path = `${API_BASE_URL}/custom-benchmarks/${ID}/leaderboard/groups/summary`;
+  const reads: string[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const target = new URL(String(input), "http://localhost").pathname;
+    reads.push(target);
+    return jsonResponse(target === path ? standardGroups : standardPage);
+  });
+  const replica = pageReplica(/** Hold the row back until the test publishes it. */ () => null);
+  ports.replica = replica;
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  const { client } = mountCacheReaders(<StandardCacheReaders />);
+  await readyDefinitions();
+  await waitFor(() => expect(reads.filter((read) => read === path)).toHaveLength(1));
+
+  await act(async () => { replica.publish(pageRow); });
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(reads.filter((read) => read === path), "ARRIVAL_ADDS_NO_READ").toHaveLength(1);
+
+  await act(async () => { replica.publish((args) => pageRow(args, { calculation: 2 })); });
+  await waitFor(() => expect(reads.filter((read) => read === path), "LATER_CHANGE_READS_ONCE").toHaveLength(2));
+});
+
+it("reads the Standard summary once when the stored row is already there", /** A warm replica holds the row before the summary reads. */ async () => {
+  const path = `${API_BASE_URL}/custom-benchmarks/${ID}/leaderboard/groups/summary`;
+  const reads: string[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const target = new URL(String(input), "http://localhost").pathname;
+    reads.push(target);
+    return jsonResponse(target === path ? standardGroups : standardPage);
+  });
+  ports.replica = pageReplica(pageRow);
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  const { client } = mountCacheReaders(<StandardCacheReaders />);
+  await readyDefinitions();
+  await waitFor(() => {
+    expect(reads.filter((read) => read === path), "WARM_READS_ONCE").toHaveLength(1);
+    expect(client.isFetching()).toBe(0);
+  });
+});
+
 it("hides a retained Standard page after the recipient's summary is refused", /** A denied summary hides the page before Zero removes its row. */ async () => {
   const path = `${API_BASE_URL}/custom-benchmarks/${ID}/leaderboard/groups/summary`;
   const summaryKey = [...customBenchmarkKeys.leaderboard(VIEWER, ID), "groups-summary"];
@@ -251,6 +299,7 @@ it("hides a retained Standard page after the recipient's summary is refused", /*
   localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
   window.history.replaceState(null, "", `/?leaderboard_group=${standardGroups.groups[0].group_id}`);
   const { client } = mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
+  await readyDefinitions();
   expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.7300");
   await waitFor(() => {
     expect(client.getQueryState(summaryKey)?.status).toBe("success");
@@ -263,6 +312,56 @@ it("hides a retained Standard page after the recipient's summary is refused", /*
 
   await waitFor(() => expect(client.getQueryState(summaryKey)?.error).toMatchObject({ status: 404 }));
   expect(screen.queryByRole("table", { name: "Ranked configurations" }), "STANDARD_REVOKED_STORED_TABLE").toBeNull();
+});
+
+// This viewer is sent no definition notice and no resync, so the stored row's delivery is its only signal here (STA-970).
+it.each([
+  { stamp: 1, label: "IMPLICIT_FIRST_GROUP_TIE", follows: true },
+  { stamp: 0, label: "IMPLICIT_FIRST_GROUP_ZERO", follows: false },
+])("re-reads the Standard list when the implicit first group changes at stamp $stamp", /** A new first group at an equal stamp reaches the selector through one summary read. */ async ({ stamp, label, follows }) => {
+  const [alpha, beta] = standardGroups.groups;
+  const path = `${API_BASE_URL}/custom-benchmarks/${ID}/leaderboard/groups/summary`;
+  let groups = [alpha, beta];
+  let summaries = 0;
+  /** Store one group's page as production does: the page names its benchmark and group, and its evidence is split into parts. */
+  const stored = (args: Parameters<typeof pageRow>[0], groupId: string, board: string, items = standardPage.items) => {
+    const row = pageRow({ ...args, groupId }, { calculation: stamp, items });
+    /** Replace each row's inline evidence with its stored part reference. */
+    const split = <T extends { evidence: unknown[] }>(rows: T[]) => rows.map(({ evidence, ...item }) => ({ ...item, evidence_count: evidence.length, evidence_part: "part" }));
+    return { ...row, page: { ...row.page, benchmark_id: args.benchmarkId, group_id: groupId, evidence_board_id: board, items: split(row.page.items), incomplete: split(row.page.incomplete) } };
+  };
+  const replica = pageReplica(/** Alpha's stored page is first. */ (args) => stored(args, alpha.group_id, "00000000-0000-4000-8000-0000000000b1"));
+  ports.replica = replica;
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  vi.stubGlobal("fetch", /** Answer the summary in the server's current order. */ async (input: RequestInfo | URL) => {
+    if (new URL(String(input), "http://localhost").pathname !== path) return jsonResponse(standardPage);
+    summaries += 1;
+    return jsonResponse({ ...standardGroups, groups });
+  });
+  localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
+  const { client } = mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
+  await readyDefinitions();
+  const selector = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Leaderboard group" });
+  await waitFor(() => {
+    expect(selector).toHaveValue(alpha.group_id);
+    expect(client.isFetching()).toBe(0);
+  });
+  const before = summaries;
+
+  groups = [beta, alpha];
+  act(() => replica.publish(/** Beta's stored page becomes first at the same stamp. */ (args) => ({
+    ...stored(args, beta.group_id, "00000000-0000-4000-8000-0000000000b2",
+      standardPage.items.map(/** Distinguish Beta's stored scores. */ (item) => ({ ...item, mean_score: 0.73 }))),
+    pageId: "00000000-0000-4000-8000-0000000000be",
+  })));
+  await waitFor(() => {
+    expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.7300");
+    expect(client.isFetching()).toBe(0);
+  });
+
+  if (follows) await waitFor(() => expect(selector, label).toHaveValue(beta.group_id));
+  else expect(selector, label).toHaveValue(alpha.group_id);
+  expect(summaries - before, `${label}_SUMMARY_GETS`).toBe(follows ? 1 : 0);
 });
 
 /** Mount Standard Analyze and count the comparison's metadata and score reads. */
@@ -294,6 +393,7 @@ function mountStandardAnalyze(kind: OwnerKind, readSummary: (attempt: number) =>
 
 it.each(["custom", "dataset"] as const)("retries the refused Standard summary from Analyze Refresh for %s", /** Refresh repeats the refused read instead of requesting disabled scores. */ async (kind) => {
   const { requests } = mountStandardAnalyze(kind, /** Continue to refuse access. */ () => jsonResponse({ detail: "Comparison access refused" }, 403));
+  await readyDefinitions();
   expect(await screen.findByRole("button", { name: "Retry groups" })).toBeInTheDocument();
   expect(requests).toEqual({ summary: 1, page: 0 });
 
@@ -313,6 +413,7 @@ it.each(["custom", "dataset"] as const)("restores the Standard comparison after 
   const { requests, pageUrls } = mountStandardAnalyze(kind, /** Hold the successful response until scores are proven idle. */ (attempt) =>
     attempt === 1 ? jsonResponse({ detail: "Comparison access refused" }, 403) : retry.promise,
   { ...standardPage, group_id: group.group_id });
+  await readyDefinitions();
   expect(await screen.findByRole("button", { name: "Retry groups" })).toBeInTheDocument();
   expect(requests).toEqual({ summary: 1, page: 0 });
 
@@ -354,6 +455,7 @@ it("keeps aged model-group reads idle on focus and still honors Refresh now", /*
 
 it("shares one first-save summary read between Leaderboard and Analyze before a page exists", /** Both actual readers share the private definition query and follow its first save. */ async () => {
   const harness = mountReaders({ initialSettings: EMPTY_SETTINGS, includeAnalyze: true, pageBuilding: true });
+  await readyDefinitions();
   expect(await screen.findByText(/No model groups yet/)).toBeInTheDocument();
   expect(modelReads(harness, "summary")).toBe(1);
   expect(modelReads(harness, "page")).toBe(0);
@@ -373,6 +475,7 @@ it("shares one first-save summary read between Leaderboard and Analyze before a 
 
 it("enables group creation after the first member wakes an open empty setup", /** A membership wake can refresh the Create gate without a saved page. */ async () => {
   const harness = mountReaders({ initialSettings: EMPTY_SETTINGS });
+  await readyDefinitions();
   const create = await screen.findByRole("button", { name: "Create model group" });
   expect(create).toBeDisabled();
   const summaries = modelReads(harness, "summary");
@@ -388,6 +491,7 @@ it("enables group creation after the first member wakes an open empty setup", /*
 
 it.each(["rename", "remove"] as const)("re-reads editor settings once when another tab saves a %s", /** An open editor follows the same private definition event as its summary. */ async (change) => {
   const harness = mountReaders();
+  await readyDefinitions();
   await screen.findByRole("table", { name: "Ranked configurations" });
   await openEditor();
   const settingsBefore = modelReads(harness, "settings");
@@ -412,6 +516,7 @@ it("does not read editor settings when the editor is closed", /** Closed editors
 it("refreshes the summary and open editor after consecutive page-only rebuilds", /** Each completed page can carry a change with no definition notice. */ async () => {
   const initialPage = Promise.withResolvers<void>();
   const harness = mountReaders({ initialPageReady: initialPage.promise });
+  await readyDefinitions();
   await openEditor();
   initialPage.resolve();
   await screen.findByRole("table", { name: "Ranked configurations" });
@@ -460,6 +565,7 @@ it("shows fresh Standard metadata after a page wake crosses an older read", /** 
   });
   localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
   const { client } = mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
+  await readyDefinitions();
   const summaryKey = [...customBenchmarkKeys.leaderboard(VIEWER, ID), "groups-summary"];
   await screen.findByRole("option", { name });
   await screen.findByRole("table", { name: "Ranked configurations" });
@@ -498,6 +604,7 @@ it("shows fresh Model metadata after a page wake crosses older reads", /** A com
     held.add(kind);
     return release.promise;
   } });
+  await readyDefinitions();
   await screen.findByRole("table", { name: "Ranked configurations" });
   await openEditor();
   const editor = within(screen.getByRole("region", { name: "Model group editor" }));
@@ -553,6 +660,7 @@ it.each([
 
 it("uses an owner-only definition subject for public dataset groups", /** Public setup events address the dataset without a recipient account suffix. */ async () => {
   const harness = mountReaders({ ownerKind: "dataset", audience: "public" });
+  await readyDefinitions(PUBLIC_SUBJECT);
   await screen.findByRole("table", { name: "Ranked configurations" });
   const summaries = modelReads(harness, "summary");
 
@@ -562,6 +670,7 @@ it("uses an owner-only definition subject for public dataset groups", /** Public
 
 it("evicts a revoked recipient's rendered and cached model-group page", /** A private read refused after revocation removes the last rendered page. */ async () => {
   const harness = mountReaders({ viewer: VIEWER });
+  await readyDefinitions();
   await screen.findByRole("table", { name: "Ranked configurations" });
   /** Find the Model group page queries in this reader's cache. */
   const pageQueries = () => harness.client.getQueryCache().findAll({ predicate: (query) => query.queryKey.includes("model-groups") && query.queryKey.includes("page") });

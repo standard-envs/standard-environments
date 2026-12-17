@@ -292,6 +292,8 @@ def provision_activation_host(tmp_path):
     control.write_text(
         "#!/bin/sh\n"
         f'echo "$*" >> "{calls}"\n'
+        'if [ "$1" = "${FAIL_STEP:-}" ] && '
+        f'[ "$(grep -c "^$1" "{calls}")" = 1 ]; then exit 1; fi\n'
         'if [ "$1" = restart ]; then\n'
         '  if [ "${FAIL_CANDIDATE:-1}" = 1 ] && '
         f'[ "$(readlink "{current}")" = "$RELEASE" ]; then\n'
@@ -301,6 +303,16 @@ def provision_activation_host(tmp_path):
         "fi\n"
     )
     control.chmod(0o755)
+    for name in ("ln", "mv"):
+        link_step = bindir / name
+        link_step.write_text(
+            "#!/bin/sh\n"
+            f'if [ "${{FAIL_STEP:-}}" = {name} ] && [ ! -e "$0.failed" ]; then\n'
+            '  : > "$0.failed"; exit 1\n'
+            "fi\n"
+            f'PATH=${{PATH#*:}}; exec {name} "$@"\n'
+        )
+        link_step.chmod(0o755)
     uv = bindir / "uv"
     uv.write_text(
         f'#!/bin/sh\nprintf "%s\\n" "${{UV_CACHE_DIR}}|$*" >> "{cache}/uv-calls"\n'
@@ -326,6 +338,41 @@ def provision_activation_host(tmp_path):
         "UV_CACHE_DIR": str(cache / "uv"),
     }
     return executable, env, current, old, installed, active, calls, cache
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize("fail", [False, True])
+def test_provision_owns_setup_through_cleanup_or_rollback(
+    provision_activation_host, fail
+):
+    """Another installer cannot take the lock during setup, cleanup or rollback."""
+    executable, env, current, old, _, _, calls, cache = provision_activation_host
+    script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
+    prefix = script.read_text().split("releases=/srv/ge-runner-releases\n", 1)[1]
+    setup = prefix.split("id ge-runner-builder", 1)[0]
+    probe = """
+if flock -n "$cache/provision.lock" true; then
+  echo "unlocked" >&2
+  exit 90
+fi
+"""
+    for name in ("systemctl", "uv"):
+        tool = executable.parent / "bin" / name
+        tool.write_text(tool.read_text().replace("#!/bin/sh\n", "#!/bin/sh\n" + probe))
+    result = subprocess.run(
+        ["bash", "-ec", setup + probe + executable.read_text()],
+        env={**env, "FAIL_CANDIDATE": str(int(fail))},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == int(fail), result.stderr
+    assert "unlocked" not in result.stderr
+    assert current.resolve() == (old if fail else Path(env["RELEASE"]))
+    if fail:
+        assert calls.read_text().count("restart ge-runner-image-builder") == 2
+    else:
+        assert "uv cache prune" in calls.read_text()
+    subprocess.run(["flock", "-n", cache / "provision.lock", "true"], check=True)
 
 
 @pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
@@ -359,6 +406,54 @@ def test_failed_provision_restores_previous_release_and_units(
     assert not (cache / "uv-calls").exists()
 
 
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        ("ln", ["daemon-reload", "restart ge-runner-image-builder"]),
+        ("mv", ["daemon-reload", "restart ge-runner-image-builder"]),
+        ("install", ["daemon-reload", "restart ge-runner-image-builder"]),
+        (
+            "daemon-reload",
+            ["daemon-reload", "daemon-reload", "restart ge-runner-image-builder"],
+        ),
+        (
+            "enable",
+            [
+                "daemon-reload",
+                "enable ge-runner-image-builder",
+                "daemon-reload",
+                "restart ge-runner-image-builder",
+            ],
+        ),
+    ],
+)
+def test_failed_unit_activation_restores_previous_release_and_units(
+    provision_activation_host, step, expected
+):
+    """A failure before the restart rolls back like a rejected ready check."""
+    executable, env, current, old, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    if step == "install":
+        (Path(env["here"]) / "ge-runner-image-builder.service").unlink()
+    env["FAIL_STEP"] = step
+    result = subprocess.run(
+        ["bash", str(executable)], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 1
+    assert "restored previous configuration" in result.stderr
+    assert current.resolve() == old
+    assert not Path(f"{current}.new").is_symlink()
+    assert (
+        installed / "ge-runner-image-builder.service"
+    ).read_text() == "previous ge-runner-image-builder.service"
+    assert active.read_text() == "previous ge-runner-image-builder.service"
+    assert calls.read_text().splitlines() == expected
+    assert not list(cache.glob("signer-unit.*"))
+    assert not (cache / "uv-calls").exists()
+
+
 @pytest.mark.parametrize("failed", [False, True])
 @pytest.mark.parametrize("prune_failed", [False, True])
 def test_provision_prunes_uv_cache_only_after_success(
@@ -372,8 +467,8 @@ def test_provision_prunes_uv_cache_only_after_success(
     current.symlink_to(Path(env["RELEASE"]))
     env["FAIL_CANDIDATE"] = "1" if failed else "0"
     env["FAIL_PRUNE"] = "1" if prune_failed else "0"
-    boundary = "if ! systemctl restart ge-runner-image-builder; then"
-    tail = boundary + executable.read_text().split(boundary, 1)[1]
+    boundary = "systemctl restart ge-runner-image-builder; }; then"
+    tail = "if ! { " + boundary + executable.read_text().split(boundary, 1)[1]
     result = subprocess.run(
         [
             "bash",
@@ -528,8 +623,8 @@ def test_provision_retains_only_current_and_previous_managed_worktrees(
         env["source"] = str(tmp_path / "missing-source")
     backup = tmp_path / "previous-unit"
     backup.write_text((installed / "ge-runner-image-builder.service").read_text())
-    boundary = "if ! systemctl restart ge-runner-image-builder; then"
-    tail = boundary + executable.read_text().split(boundary, 1)[1]
+    boundary = "systemctl restart ge-runner-image-builder; }; then"
+    tail = "if ! { " + boundary + executable.read_text().split(boundary, 1)[1]
     result = subprocess.run(
         [
             "bash",

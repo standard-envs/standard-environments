@@ -28,6 +28,14 @@ from ge_core.metering.pricing import (
 from ge_core.metering.usage import PriceSource
 
 DEC = date(2026, 12, 13)
+NAT_PROCESSING = "Networking Cloud Nat Data Processing"
+NAT_OLD = "NAT Gateway: Data processing charge"
+OTHER_NAT_SKUS = (
+    "Networking Cloud Nat Gateway Uptime",
+    "Networking Cloud NAT IP Usage",
+    "Networking Private Nat Data Processing",
+    "Networking Private Nat Gateway Uptime",
+)
 
 
 @pytest.mark.parametrize(
@@ -70,6 +78,104 @@ DEC = date(2026, 12, 13)
 def test_provider_transfer_descriptions_select_their_route(sku: str, kind: str) -> None:
     """Each documented provider description resolves to its own route."""
     assert transfer_kind_of(sku) == kind
+
+
+def test_cloud_nat_processing_labels_use_global_scope_and_reject_other_nat_skus() -> (
+    None
+):
+    """Observed label and legacy alias use global scope; four NAT negatives drop."""
+    assert TRANSFER_SKU[TransferKind.CLOUD_NAT_PROCESSING].sku_prefixes == (
+        NAT_PROCESSING,
+        NAT_OLD,
+    )
+    for sku in (NAT_PROCESSING, NAT_OLD):
+        assert transfer_kind_of(sku) == TransferKind.CLOUD_NAT_PROCESSING
+        assert price_region_for(sku, "us-east1") == GLOBAL_REGION
+        assert prices_sku(sku)
+        assert part_of(sku) == OTHER_PART
+    for sku in OTHER_NAT_SKUS:
+        assert transfer_kind_of(sku) is None
+        assert not prices_sku(sku)
+        assert not is_transfer_bill_line("Networking", sku, None)
+
+
+def test_cloud_nat_processing_global_precedence_and_missing_rate() -> None:
+    """Global Catalog rate beats newer regional/export rows; 1,852 GiB = $83.34."""
+    catalog = _row(
+        NAT_PROCESSING,
+        "gibibyte",
+        "0.045",
+        region=GLOBAL_REGION,
+        on=date(2026, 12, 14),
+        source=PriceSource.CATALOG,
+    )
+    learned_export = _row(
+        NAT_PROCESSING,
+        "gibibyte",
+        "0.09",
+        region=GLOBAL_REGION,
+        on=date(2026, 12, 15),
+        source=PriceSource.BILL_EXPORT,
+    )
+    regional_export = _row(
+        NAT_PROCESSING,
+        "gibibyte",
+        "0.07",
+        region="us-east1",
+        on=date(2026, 12, 15),
+        source=PriceSource.BILL_EXPORT,
+    )
+    legacy_export = _row(
+        NAT_OLD,
+        "gibibyte",
+        "0.09",
+        region=GLOBAL_REGION,
+        on=date(2026, 12, 15),
+        source=PriceSource.BILL_EXPORT,
+    )
+    old_catalog = _row(
+        NAT_OLD,
+        "gibibyte",
+        "0.045",
+        region=GLOBAL_REGION,
+        on=date(2026, 12, 14),
+        source=PriceSource.CATALOG,
+    )
+    on = date(2026, 12, 15)
+    assert transfer_rate_micros(
+        TransferKind.CLOUD_NAT_PROCESSING,
+        "us-east1",
+        [regional_export, learned_export, legacy_export, catalog],
+        on,
+    ) == Decimal("45000")
+    assert transfer_rate_micros(
+        TransferKind.CLOUD_NAT_PROCESSING,
+        "us-east1",
+        [regional_export, learned_export, legacy_export],
+        on,
+    ) == Decimal("90000")
+    assert transfer_rate_micros(
+        TransferKind.CLOUD_NAT_PROCESSING,
+        "us-east1",
+        [old_catalog],
+        on,
+    ) == Decimal("45000")
+    assert (
+        transfer_rate_micros(
+            TransferKind.CLOUD_NAT_PROCESSING,
+            "us-east1",
+            [catalog],
+            date(2026, 12, 13),
+        )
+        is None
+    )
+    assert (
+        transfer_rate_micros(TransferKind.CLOUD_NAT_PROCESSING, "us-east1", [], on)
+        is None
+    )
+    micros = transfer_micros(1852 * BYTES_PER_GIB, Decimal("45000"))
+    assert micros == Decimal("83340000")
+    assert transfer_charge_cents(micros) == 8334
 
 
 def _row(
@@ -205,6 +311,7 @@ def test_global_transfer_region_fallback_and_price_region_normalization() -> Non
             True,
         ),
         ("Networking", "NAT Gateway: Data processing charge", None, True),
+        ("Networking", "Networking Cloud Nat Data Processing", None, True),
         (
             "Compute Engine",
             "N2 Instance Core running in Americas",

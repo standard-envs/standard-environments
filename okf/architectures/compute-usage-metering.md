@@ -50,9 +50,11 @@ covers:
   - "services/api/migrations/versions/20261213_compute_usage_attempt_sort_indexes.py"
   - "services/api/migrations/versions/20261213_compute_usage_active.py"
   - "services/api/migrations/versions/20261214_transfer_metering.py"
+  - "services/api/migrations/versions/20261215_stripe_transfer_deliveries.py"
   - "services/api/src/ge_api/db/tables/jobs.py"
   - "services/api/src/ge_api/db/tables/__init__.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
+  - "services/api/src/ge_api/db/tables/stripe_billing.py"
   - "services/api/src/ge_api/routers/charges.py"
   - "services/api/src/ge_api/routers/compute_usage.py"
   - "services/api/src/ge_api/services/compute_charges.py"
@@ -68,6 +70,7 @@ covers:
   - "services/api/tests/test_compute_usage_view_rebuild.py"
   - "services/api/tests/test_transfer_metering.py"
   - "services/api/tests/test_transfer_metering_migration.py"
+  - "services/api/tests/test_stripe_transfer_delivery_migration.py"
   - "services/worker/src/ge_worker/billing_job.py"
   - "services/worker/src/ge_worker/billing_sync.py"
   - "services/worker/src/ge_worker/lost_launches.py"
@@ -155,7 +158,7 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
 - `compute_bill_lines`: the export summed per import key, in micro-dollars, so a
   month's lines sum to the invoice exactly.
 - `compute_prices` (tagged by `source`: `bill_export` or `catalog`), `compute_markups` (2.0 from 2026-08-01, 1.25 from 2026-12-08) and `compute_month_closes`.
-- `transfer_usage_events` (since 2026-12-14, STA-957, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), recording per-user/org transfer events (`task_pull`, `harness_pull`, `mcp_pull`, `artifact_download`, `vm_transfer`, `task_push`, `trace_push`) with exact `bytes` and `Numeric` micro-dollar cost/charge (`cost_micros_per_gib`, `charge_micros_per_gib`, `cost_micros`, `charge_micros`) plus optional unique `event_key` for idempotency. An `AFTER INSERT` statement trigger appends affected Pacific `YYYY-MM` months into `compute_usage_view_asks`. Its mutable companion `transfer_ledger_watermarks(organization_id, unposted_micros, updated_at)` accumulates sub-cent micro-dollars per enrolled organization and settles whole-cent `transfer_charge` ledger debits (`organization:<id>` -> `platform:transfer`) atomically in `record_transfer_event` (`services/api/src/ge_api/services/transfer_metering.py`). `MeteredStreamingResponse` and `MeteredResponse` wrap ASGI `send` to count exact transmitted body bytes on non-`HEAD` 2xx responses and record once in a shielded `finally:` session.
+- `transfer_usage_events` (since 2026-12-14, STA-957, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), recording per-user/org transfer events (`task_pull`, `harness_pull`, `mcp_pull`, `artifact_download`, `vm_transfer`, `task_push`, `trace_push`) with exact `bytes` and `Numeric` micro-dollar cost/charge (`cost_micros_per_gib`, `charge_micros_per_gib`, `cost_micros`, `charge_micros`) plus optional unique `event_key` for idempotency. An `AFTER INSERT` statement trigger appends affected Pacific `YYYY-MM` months into `compute_usage_view_asks`. Its mutable companion `transfer_ledger_watermarks(organization_id, unposted_micros, updated_at)` accumulates sub-cent micro-dollars per enrolled organization and settles whole-cent `transfer_charge` ledger debits (`organization:<id>` -> `platform:transfer`) atomically in `record_transfer_event` (`services/api/src/ge_api/services/transfer_metering.py`), also enqueuing `stripe_usage_deliveries` (`attempt_id = NULL`, `transfer_event_id = event_id`, `identifier = ge:transfer:{event_id}`) and sending `queue:stripe-usage` when `stripe_usage_from` covers `occurred_at` (STA-983). `MeteredStreamingResponse` and `MeteredResponse` wrap ASGI `send` to count exact transmitted body bytes on non-`HEAD` 2xx responses and record once in a shielded `finally:` session.
 
 STA-958 records local upload and download traffic in that book. The owner transfer
 reconciliation includes zero-cost ingress for accepted task, harness, skill overlay and
@@ -163,7 +166,10 @@ trace uploads. `LocalTransfer` assigns the stored feature and subject pair befor
 recorder writes each event. User-visible Charges includes the paid download features.
 
 `TRANSFER_SKU` classifies the documented Cloud Storage within-zone and cross-zone
-transfer SKUs and Artifact Registry inter-region SKUs by route. Transfer rate lookup
+transfer SKUs, Artifact Registry inter-region SKUs and Cloud NAT processing SKUs by
+route. Cloud NAT processing matches the verified global `Networking Cloud Nat Data
+Processing` prefix first and keeps the legacy `NAT Gateway: Data processing charge`
+alias; gateway uptime, NAT IP and Private NAT SKUs stay unpriced. Transfer rate lookup
 uses only rows classified to the requested kind, leaving missing prices unpriced;
 for each matched prefix and region, Catalog prices take precedence over bill-export
 prices. This registry does not assign
@@ -339,7 +345,7 @@ model's rates (GE Analyze's export and Compare runs), anything else is `agent`;
 The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs daily at
 00:30 UTC from Cloud Scheduler with its own CPU and connections: it syncs public list prices
 from the Cloud Billing Catalog API (`ge_core.adapters.price_catalog`, `ge_worker.price_catalog`,
-Compute Engine `6F81-5844-456A`, Cloud Run `152E-C115-5142`, Cloud Storage `95FF-2EF5-5EA1`, and Artifact Registry `149C-F9EC-3994`, using ADC with no API key and
+Compute Engine `6F81-5844-456A`, Cloud Run `152E-C115-5142`, Cloud Storage `95FF-2EF5-5EA1`, Artifact Registry `149C-F9EC-3994`, and Networking `E505-1604-58F8`, using ADC with no API key and
 expanding multi-region SKUs per region — normalizing global addresses and global transfer SKUs via `price_region_for`), imports the bill, then
 prices the books. A failed Catalog API read is logged and does not stop the bill import or
 allocation. The worker's folded `usage_close` step still runs on the worker because
@@ -503,7 +509,7 @@ only month the run asks for. The month close still reads the books live under th
 
 The same consumer also prepares `compute_usage_month_views`, one owner-keyed document per
 month with its lines, raw totals, user-paid totals, users, per-user ranked `user_features`
-(since version 2), `organizations` (since version 3), each sum's `charged_cents` (since version 4), an owner-only `transfer` reconciliation summary comparing estimated transfer cost, user-charged transfer cents, and billed egress/NAT lines outside `RUN_COMPUTE` (since `VIEWS_VERSION = 5`, STA-957, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), accuracy, days and close, plus `compute_usage_attempt_views`
+(since version 2), `organizations` (since version 3), each sum's `charged_cents` (since version 4), an owner-only `transfer` reconciliation summary comparing estimated transfer cost, user-charged transfer cents, and billed egress/NAT lines outside `RUN_COMPUTE` (introduced at `VIEWS_VERSION = 5`, STA-957, and recomputed at `VIEWS_VERSION = 6`, STA-993, so stored owner views include Cloud NAT processing; the shared attempt projection version follows the same constant, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), accuracy, days and close, plus `compute_usage_attempt_views`
 (migration `e8c4b1f92a61`, 2026-12-03, STA-225), one owner-keyed row per attempt (`attempt_id`
 PK) carrying `organization_id` (migration `c41f7d90b2e6`: the attempt's, or `platform`; null on a
 row not yet rewritten) and its REST sort columns (`month`, `user_id`, `feature`, `started_at_key`,
@@ -600,7 +606,11 @@ subtracts that organization's running work (`in_flight_charges` with `launched_f
 less ([organizations](organizations.md#prepaid-launch-gate-sta-950)).
 
 With [Stripe usage enrollment](../adrs/adr-0047-stripe-usage-meter-delivery.md),
-the close also writes a meter delivery in the ledger transaction. The launch
+the close also writes a meter delivery in the ledger transaction (and since STA-983,
+whole-cent `transfer_charge` ledger debits write `stripe_usage_deliveries` rows with
+`attempt_id = NULL`, `transfer_event_id = event_id`, and `identifier = ge:transfer:{event_id}`
+when `stripe_usage_from` covers `occurred_at`; any pre-boundary sub-cent watermark remainder
+rides into the first post-`stripe_usage_from` whole-cent debit). The launch
 must meet both `charges_from` and `stripe_usage_from`, including on a recovery
 close or backfill. `stripe_usage_from` defaults to NULL, accepts a future time
 for billable organizations, and excludes attempts launched before that time.
@@ -609,7 +619,7 @@ meter. It records delivery and failures in the private outbox. Settings →
 Charges continues to read the local usage books and wallet.
 
 The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
-unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them (`VIEWS_VERSION = 5` in STA-957 adds transfer charges and the owner-only `transfer` reconciliation summary). Both leave out launches before
+unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them (`VIEWS_VERSION = 5` in STA-957 adds transfer charges and the owner-only `transfer` reconciliation summary; `VIEWS_VERSION = 6` in STA-993 recomputes stored owner month views after Cloud NAT processing classification, and the shared attempt projection version moves with it). Both leave out launches before
 `CHARGES_FROM` and attempts with no user. `sync_charges` also unions user-paid non-ingress `transfer_usage_events` grouped per `(month, organization_id, user_id, feature)` into `compute_charge_totals` and one `subject_kind='transfer_month'`, `subject_id=month` row in `compute_charges` (rounded half-up from exact summed `charge_micros`, exposing zero cost/markup/rate columns), and `months()` / `ask_for_stale_rows()` union `transfer_usage_events` bill months. `computeFeatureLabel` maps `task_pull`, `harness_pull`, `mcp_pull`, `artifact_download`, and `vm_transfer` to their display names.
 
 | Table | One row per | Holds |

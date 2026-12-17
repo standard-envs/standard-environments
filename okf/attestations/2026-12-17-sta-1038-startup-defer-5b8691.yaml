@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1038-startup-defer"
+  at: "2026-12-17T09:38:47.304330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for queue_published_nonpublic_benchmarks, mark_publication_scope_boards, _nonpublic_published_benchmarks and score_defer_startup; no matches. The rest of the note was not reread."
+  details: "Dependency named because analyze-board.md changed; startup recovery now drains per family before the publication mark."

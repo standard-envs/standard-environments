@@ -490,10 +490,14 @@ async def viewer_run_grants(
     )
 
 
-def counted_trials(builder: Principal | None) -> sa.ColumnElement[bool]:
-    """The trials a board built as *builder* counts: those it may read, or the community
-    pool's (`public_task_trial_clause`) for a public board (None)."""
+def counted_trials(
+    builder: Principal | None, *, benchmark_id: UUID | None = None
+) -> sa.ColumnElement[bool]:
+    """The trials a board built as *builder* counts; None uses the public pool or
+    *benchmark_id*'s live published shared-reader scope."""
     if builder is None:
+        if benchmark_id is not None:
+            return trial_visible_to(None, benchmark_id=benchmark_id)
         return public_task_trial_clause()
     return trial_visible_to(builder)
 

@@ -519,8 +519,10 @@ function Step({
           {step.message ? (
             <p
               className={cn(
-                "whitespace-pre-wrap text-[12.5px] leading-relaxed",
+                "whitespace-pre-wrap text-[12.5px]",
                 scene && "font-mono text-[11.5px] text-muted",
+                // After the size: tailwind-merge 3.7.2 lets a later font size drop an earlier leading.
+                "leading-relaxed",
                 scene && !open && "line-clamp-2",
               )}
             >

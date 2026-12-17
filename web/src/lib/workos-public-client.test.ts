@@ -55,7 +55,7 @@ it("refreshes an expiring live request through the pinned AuthKit proxy and rout
     const token = (expires: number) => {
       const unsigned = [
         Buffer.from(JSON.stringify({ alg: "RS256", kid: "synthetic-key" })).toString("base64url"),
-        Buffer.from(JSON.stringify({ sub: "user_synthetic", sid: "session_synthetic", iat: now - 280, exp: expires })).toString("base64url"),
+        Buffer.from(JSON.stringify({ sub: "user_synthetic", sid: "session_synthetic", iat: now - 280, auth_time: now - 280, exp: expires })).toString("base64url"),
       ].join(".");
       return `${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(privateKey).toString("base64url")}`;
     };
@@ -173,7 +173,7 @@ it("uses real AuthKit PKCE callback and refresh without an administrative key", 
     vi.stubEnv("WORKOS_CLAIM_TOKEN", "");
     const unsigned = [
       Buffer.from(JSON.stringify({ alg: "RS256", kid: "synthetic-key" })).toString("base64url"),
-      Buffer.from(JSON.stringify({ sub: "user_synthetic", sid: "session_synthetic", exp: 2000000000 })).toString("base64url"),
+      Buffer.from(JSON.stringify({ sub: "user_synthetic", sid: "session_synthetic", auth_time: 1790812800, exp: 2000000000 })).toString("base64url"),
     ].join(".");
     const token = `${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(privateKey).toString("base64url")}`;
     const fetchMock = vi.fn<typeof fetch>(async () => Response.json({

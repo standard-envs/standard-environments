@@ -198,11 +198,13 @@ def _ends(monkeypatch, *, closed=(), going=False, finished=(), ended=()) -> Any:
     return ends
 
 
-async def _decided(rows, *, alive=(), holds=False, planned=()) -> Any:
-    """Decide *rows* as one family with *alive* the jobs still stored and unpurged and
-    *holds* whether any holds a trial; returns the session and the plan."""
+async def _decided(rows, *, alive=(), holds=False, hidden=False, planned=()) -> Any:
+    """Decide *rows* as one family with scripted *alive*, *holds*, and *hidden*
+    verdicts; returns the session and the plan."""
     session = _session(scalars={"job_submissions.job_id": alive})
-    session.scalar = AsyncMock(return_value=holds)
+    session.scalar = AsyncMock(
+        side_effect=lambda stmt: hidden if "harbor_job_config" in str(stmt) else holds
+    )
     plan = sp._Plan(rows, {row.job_id for row in rows if row.job_id})
     await sp._decide(session, plan, {}, planned)
     return session, plan

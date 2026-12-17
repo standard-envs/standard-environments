@@ -328,6 +328,24 @@ describe("configuredRunRequest for a gateway pick past the roster's embedded pag
     modelFreshness: "fresh",
   };
 
+  it.each(["vendor/m", "openrouter/vendor/m"])("sends the saved spelling %s and its key's effort through the task gateway", (id) => {
+    const listed = { ...row("vendor/m", "openrouter/vendor/m"), provider: "openrouter", efforts: ["high", "low"] };
+    const agent: AgentRosterEntry = {
+      ...claudeCode,
+      modelRoutes: [{ provider: "openrouter", credentialId: "cred-or", gateway: "litellm",
+        catalog: { state: "gateway_proven", choices: ["vendor/m"], models: [listed], freshness: "fresh" } }],
+      launchOptions: [{ name: "reasoning_effort", kind: "enum", choices: ["high", "low"], source: "cli_flag",
+        required: true, gatewayProviders: ["openrouter"] }],
+    };
+    const sent = configuredRunRequest({
+      roster: [agent], selectedTargets: [{ ...picked, providerModelId: id, credentialId: "cred-or", options: { reasoning_effort: "high" } }],
+      judgeSources: [], judgeBackend: "", judgeModel: "", judgeEffort: "", judgeCredentialId: "", sandboxProvider: "docker",
+    });
+    expect(sent).toMatchObject({ gateway: "litellm", credentialId: "cred-or", agentOptions: { reasoning_effort: "high" },
+      selection: [{ harness: "claude-code", providerModelId: id, credentialId: "cred-or" }] });
+    expect(sent).not.toHaveProperty("model");
+  });
+
   it("launches it through the gateway, never as a native run", () => {
     const sent = configuredRunRequest({
       roster: [claudeCode],

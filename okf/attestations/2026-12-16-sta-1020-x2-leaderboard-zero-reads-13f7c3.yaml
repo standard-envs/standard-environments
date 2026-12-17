@@ -1,0 +1,18 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-1020-x2-leaderboard-zero-reads"
+  at: "2026-12-16T19:41:11.757744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/in-app-docs.md, okf/architectures/campaigns.md, and okf/research/zero-comparison-2026-10-20.md with git grep -n -E 'useDatasetLeaderboard|zeroDatasetRounds|stored_dataset_rounds' (0 matches); notes not re-read in full because this PR only wires useDatasetLeaderboard in web/src/data/hooks.ts and web/src/lib/zero-dataset-rounds.ts."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-1020-x2-leaderboard-zero-reads"
+  at: "2026-12-16T19:41:11.757744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/in-app-docs.md, okf/architectures/campaigns.md, and okf/research/zero-comparison-2026-10-20.md with git grep -n -E 'useDatasetLeaderboard|zeroDatasetRounds|stored_dataset_rounds' (0 matches); notes not re-read in full because this PR only wires useDatasetLeaderboard in web/src/data/hooks.ts and web/src/lib/zero-dataset-rounds.ts."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-1020-x2-leaderboard-zero-reads"
+  at: "2026-12-16T19:41:11.757744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/in-app-docs.md, okf/architectures/campaigns.md, and okf/research/zero-comparison-2026-10-20.md with git grep -n -E 'useDatasetLeaderboard|zeroDatasetRounds|stored_dataset_rounds' (0 matches); notes not re-read in full because this PR only wires useDatasetLeaderboard in web/src/data/hooks.ts and web/src/lib/zero-dataset-rounds.ts."

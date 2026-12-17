@@ -8,6 +8,8 @@ sources:
   - resource: "services/api/src/ge_api/services/human_review_bindings.py"
   - resource: "services/api/src/ge_api/services/human_reviews.py"
   - resource: "services/api/src/ge_api/services/human_review_access.py"
+  - resource: "services/api/src/ge_api/services/human_review_capture.py"
+  - resource: "services/api/src/ge_api/services/human_review_requests.py"
   - resource: "services/api/src/ge_api/services/human_review_reads.py"
   - resource: "services/api/src/ge_api/routers/human_reviews.py"
   - resource: "services/api/src/ge_api/db/tables/human_reviews.py"
@@ -20,6 +22,7 @@ covers:
   - "services/api/src/ge_api/routers/human_reviews.py"
   - "services/api/migrations/versions/20261101_human_reviews.py"
   - "services/api/migrations/versions/20261101_review_across_groups.py"
+  - "services/api/migrations/versions/20261216_human_review_capture.py"
   - "services/worker/src/ge_worker/human_reviews.py"
   - "web/src/components/human-review*"
   - "web/src/components/run-delete.tsx"
@@ -122,8 +125,9 @@ scope or changes its review settings moves it, while a running slot's own progre
 does not. A
 pass whose inventory has not moved writes nothing and bumps no event. Besides a finish,
 the inventory moves when a retry decision settles a slot or a launch joins the scope.
-The exception is a newest round with `artifacts_pending` set: its files can land without
-any row changing, so it is prepared again (see Readiness for what the sweep selects).
+Files can arrive without a row changing. The sweep selects a comparison when any
+round has `artifacts_pending`. The recorder checks the newest round for an unchanged
+inventory and skips rendering when that round has no pending files.
 
 Before a task's first ready round there is one working row whose state, coverage and
 digests move in place. Once a round is ready, a different set of eligible runs becomes
@@ -161,7 +165,12 @@ Each ready round is immutable, enforced by guard triggers on the review tables. 
 later renderer change affects new rounds only. Preparation runs its artifact work
 outside any lock, then takes a transaction-scoped advisory lock on the scope and task
 and records only if the inventory has not moved. Two concurrent preparers both finish
-and settle on the first committed row.
+and settle on the first committed row. Before that scope lock, a preparation, an open
+and a save each hold the task family's review key (`review_family_key`, the task's org
+and name) shared. In a benchmark's scope, private or shared, they then hold the
+benchmark's review key (`review_benchmark_key`) shared. Writers never wait on each other
+for these keys. An archive or a deletion holds one of them exclusively, so it waits for
+the writers or makes them wait (see below).
 
 The database-free preparation tests (`test_human_review_preparation.py`) hold how a slot is matched to its
 output: a first attempt runs the slot's target entry and a retry the first, a regrade with no stored agents
@@ -236,6 +245,142 @@ renders under, other versions' candidates and saved decisions included; the dele
 other declared launches due, and the sweep prepares a new round from what remains.
 Deleting a run group with its version or benchmark takes its rounds the same way.
 Unlinking a source leaves copied history intact.
+
+Each deletion, and an archive, holds its review keys exclusively before it locks any row
+its cascade reaches or sets a read-only flag (STA-900).
+
+- Version removal, for a task or a draft, takes the family key of each version it
+  removes, sorted, in `task_deletion.lock_versions` right after the task identities.
+  A task removal takes one family key. Every published version of a draft has the
+  draft's org and name, so a draft removal takes one family key, or none when the draft
+  has no published version.
+- A benchmark's archive (`custom_benchmarks.archive_custom_benchmark`) takes the
+  benchmark's one review key (`lock_benchmark_reviews`) after an unlocked Edit check
+  (`load_owned` without a row lock) and before it locks the benchmark row, and holds it
+  until `archived_at` commits.
+- A benchmark deletion's start takes that key after its preview's task identities and an
+  unlocked delete check (`_deletable(..., lock=False)`, the same D1/D8 rule from a fresh
+  read), and before it locks the benchmark row (`benchmark_deletion.delete_benchmark`).
+  It holds the key until purge admission commits `deletion_started_at`
+  (`owned_run_deletion.delete_owned_runs`). That commit releases the key, so the final
+  deletion transaction takes it again, after the same unlocked check, before it re-locks
+  the benchmark.
+- One key covers the benchmark however many tasks it has. The review rows its deletion
+  reaches belong to the benchmark's groups and rounds, and only writers in the
+  benchmark's own scopes touch those.
+
+A writer that asks for a key while an archive or a deletion holds it waits for the rest
+of that transaction instead of deadlocking with its cascade. For version removal that
+is any writer of a removed family, in any scope. For a benchmark's archive or deletion
+it is a writer in that benchmark's private or shared scopes; writers in other scopes do
+not wait for it, even writers of the same tasks. An archive or a deletion that asks
+second waits for the writer to commit or roll back, so the writer's rows commit before
+the read-only flag does; a later cascade then removes whatever of them it reaches.
+
+A writer checks write access before it waits: `_authorize(..., write=True)` refuses
+with 403 "this benchmark is read-only" when the benchmark is archived or its deletion has
+started, and with 403 "benchmark Edit access is required to record your review" when the
+caller has no Edit access to the benchmark. After all its keys, a writer in a
+benchmark's scope runs a benchmark state recheck (`_recheck_benchmark_state`, at the end
+of `_lock_scope`). In one statement it reads the benchmark's `archived_at` and
+`deletion_started_at` and the caller's Edit access (`benchmark_access(principal,
+edit=True)`) again as columns. It refuses with the read-only 403 if either flag is set,
+and otherwise with the Edit 403 if Edit access is gone, the order `_authorize` checks
+them in. A benchmark row that is already deleted passes the recheck and is left to the
+writer's later checks. An owner-scope writer reads nothing: its write access is that it
+launched the group, which does not change. After the wait the writer also runs its other
+checks against what the deletion left, including the final read below, which authorizes
+again for reading only. It commits only if every one passes. The outcomes below are
+examples, not a complete list of what a waiting writer can get.
+
+Both flags are set only under that key, so a writer whose recheck passed commits before
+either flag commits, and a writer that waited reads the committed flag. A caller the
+unlocked check refuses (no Edit access for an archive, D1/D8 for a deletion, or a gone
+benchmark) takes no key, so it holds off no writer; the locked read after the key checks
+again. A writer and an archive or deletion on different versions keep the behavior each
+version had.
+
+A benchmark's owner is fixed when it is created, so a caller's Edit access changes only
+through a grant's upsert (`grant_benchmark`, where View lowers an Edit share) or a
+share's removal (`remove_benchmark_share`). Both go through
+`benchmark_sharing.require_grant_change`, which checks the share manager from an
+unlocked read, then takes the benchmark's review key exclusively, then the
+`prompt-source` lock shared and the benchmark row `FOR SHARE`, and checks again. The key
+comes before the row because an archive holds the key while it asks for the row. A
+writer that holds the key first commits before the grant change does; one that asks
+after the change took the key waits, and its recheck refuses it with the Edit 403. A
+caller the unlocked check refuses takes no key. Two grant changes on one benchmark wait
+for each other on the key.
+
+Seen in the STA-900 replays (synthetic data on a local database):
+
+- An open on a group the deletion kept committed.
+- Before the benchmark state recheck was added, an open that waited behind a benchmark
+  deletion committed after that deletion archived the benchmark because runs remained.
+  This was an open; no save was replayed there.
+- With the recheck, the same open waited on the benchmark key, then was refused with 403
+  "this benchmark is read-only" and left no review rows.
+- A preparation refused with 409 "execution membership changed during preparation;
+  prepare again" because the deletion changed its inventory.
+- A preparation whose group lost the task refused with 409 "this launch has no captured
+  human-review contract".
+- An open that found no ready round returned 409 "this comparison is still being
+  prepared".
+- An open whose event bump met another family's deletion holding the same group waited
+  for that deletion, then committed.
+- Before archive and deletion start took the benchmark key, an open that passed its
+  recheck committed after `archived_at`, or `deletion_started_at` with its purge audit,
+  had committed.
+- With the key, an open, a save or a preparation that held it first made the archive or
+  deletion start wait on it before any row lock, and its rows committed before the flag.
+  One that started after the transition held the key waited on it, then raised
+  `HumanReviewReadOnly` "this benchmark is read-only" and left no rows. Opens did the
+  same in private scopes.
+- An archive that rolled back, or a deletion start refused because its preview no
+  longer consumed, let the waiting open commit, with no flag or purge audit left. An
+  open that rolled back let the waiting archive commit, with no review rows.
+- An open on another benchmark with the same task committed while an archive held the
+  first benchmark's key.
+- An open that passed its write check before a deletion started, then reached its keys
+  while the final transaction held the key, waited and was refused read-only.
+- Before the Edit recheck and the share key, an editor's open waited on the benchmark key
+  behind an archive while the owner lowered the editor's share to View without waiting.
+  The archive rolled back, and the open committed on the Edit access it had before the
+  wait.
+- With them, an editor's open or save that held the key first made the View downgrade
+  wait on the key before any row lock, and its rows committed before the downgrade. One
+  that started while the downgrade held the key waited on it, then raised
+  `HumanReviewReadOnly` "benchmark Edit access is required to record your review" and
+  left no rows.
+
+Read from the code and not replayed:
+
+- A save or a preparation that waits behind a benchmark deletion's final archive meets
+  the same benchmark state recheck in `_lock_scope`.
+- A preparation that waits behind a grant change, and a writer that waits behind a
+  share's removal rather than a downgrade, meet the same Edit recheck.
+- A preparation compares its whole inventory across the scope, so it refuses with that
+  "prepare again" 409 even when its own group, task and round remain.
+- A save with no round left refuses with 409 "no prepared comparison". With only an
+  older round left, a save that targets the removed round's presentation can refuse
+  with 409, for example "display presentation changed; reload before saving".
+- A save replay, with the same presentation, idempotency key and request digest, on a
+  round that is left returns through the final read below.
+- Open, save and that repeat all end in `read_human_review`, which runs `_authorize`
+  again without the write check. If the deletion removed the writer's group, or the
+  task from that group, it refuses with 404 "no human review group", even when a ready
+  round of the family is left.
+- That read, and the open and save paths before it, run `_samples_allowed`, which
+  refuses with 404 "review evidence is unavailable" when any sample's run is purged or
+  hidden from the caller.
+- An open that creates a presentation, and a save that records a new decision (not a
+  replay), bump review events (`_touch_review_events`) after the wait; that bump's
+  foreign-key check can wait as [Events](#events) says.
+
+Without the deletion the same preparation commits, and a request that starts after the
+deletion committed gets 404 for a group it removed. This holds for groups on every
+lane. No new kind of refusal was added: the benchmark state recheck raises the existing
+read-only or Edit 403 again, after the keys.
 
 ## Opening a review
 
@@ -391,8 +536,10 @@ then the new one highlighted; a shared-word count bounds that first, so a rewrit
 is never diffed word by word. If marking throws, Redline shows the frozen text redline and
 says the page could not be marked. The result keeps the document's CSP meta (its
 `style-src 'unsafe-inline'` allows the marks' style attributes) and shows in the same
-`sandbox=""` iframe. Each mark carries its colours, `display`, `visibility` and `opacity`
-as `!important` declarations on its own `style` attribute, which no page rule can
+`sandbox=""` iframe. New v2 documents omit the unsupported `navigate-to` directive;
+older frozen documents retain their original CSP. Each mark carries its colours,
+`display`, `visibility` and `opacity` as `!important` declarations on its own `style`
+attribute, which no page rule can
 override; a mark inside a part the page hides with `visibility` stays hidden with it. One
 added `<style>` spaces a struck word from its replacement. Marks cover text only: a
 changed image, chart or diagram label (SVG text), link target, style or spacing
@@ -418,11 +565,17 @@ non-ready one counts eligible coverage entries.
 Only the worker prepares, so the API process never reads a run's retained outputs for a
 review. Job finish triggers preparation after its execution transaction, and the
 `human_reviews` step of the deployment's one reconcile (every 300 s) repairs pending work
-in bounded batches ordered by each pair's last attempt. It reads the tasks that keep a
-review through `ix_run_group_tasks_reviewed` (`task_id` where `review_snapshot IS NOT
-NULL`), not the whole `run_group_tasks` table. The sweep takes only tasks with a job that finished after their
+in bounded batches ordered by each pair's last attempt. It first sends one probe
+statement, so one snapshot, asking whether any raw request is queued, seeding is
+unfinished or a recipient waits on this deployment; when none does, the pass rolls
+back and the selector below does not run, so an idle pass reads no run or round
+history. Due work with no capture row, such as a write made under
+`session_replication_role = replica`, is not found by an idle pass. If the probe fails, the
+pass takes the plain due pick, as a failed shadow read does.
+The predicate `review_snapshot IS NOT NULL` matches the partial index `ix_run_group_tasks_reviewed`
+on `task_id`. The full selector takes tasks with a job that finished after their
 `review_prepared_at`, a slot whose automatic retry decision was settled
-after it (`automatic_retry_evaluated_at`, with no new finish), or a newest round with
+after it (`automatic_retry_evaluated_at`, with no new finish), or any matching round with
 `artifacts_pending`. The start-time retry drain prepares each source it settles once its
 decisions commit, as a finish does, so the sweep's check only covers a crash in
 between. The sweep also takes a group whose task was never prepared when its scope
@@ -436,12 +589,44 @@ that submitter's own role; when every selected submitter is refused, the scope's
 submitters are tried, then the benchmark's owner for a shared scope, before the task
 settles. An operator's
 launch of someone else's benchmark therefore prepares. Selection locks task rows with
-`SKIP LOCKED` and commits `review_last_attempted_at` first, so a revoked grant or a
-failing task cannot monopolize the window. `review_prepared_at` moves only after a
-preparation commits, or after a refusal only a new finish can change. A crash or error
-leaves the task for the next sweep, and a preparation that raises clears the mark on its
-selected groups: another preparation may have stamped past a finish whose transaction had
-not committed when it looked. A preparation failure never changes a run's outcome.
+`SKIP LOCKED`, re-reads those locked rows in a fresh statement to drop any whose scope,
+family, submitter or deployment membership changed after the pick snapshot (keeping
+pick order and leaving changed rows pending). The worker commits `review_last_attempted_at`
+and a fresh `review_claim_token` on the kept rows before preparation, so a revoked grant
+or a failing task cannot monopolize the window.
+The worker calls `prepare_human_review_with_receipt`, which returns an internal
+`HumanReviewPreparationReceipt` carrying the verified `scope_key`, `family`,
+`covered_owners`, `inventory_digest`, per-owner `owner_deployments` and source routes
+on every successful exit (empty, unchanged, no-op update and written round). Public
+`prepare_human_review` keeps returning `HumanReviewRead`. Under `_lock_scope`,
+`_record_preparation` verifies that scope, family, covered owners and per-owner deployments match
+alongside `inventory_digest` before writing, rejecting an equal digest in a moved scope
+with `HumanReviewConflict`. Every initial and widened attempt checks its receipt against
+the claimed scope, family, attempted `(group_id, task_id)` owner (rejecting empty reads)
+and that owner's deployments; a mismatched, empty or missing receipt invalidates the whole mark
+including earlier refusals, skips marking and leaves the scope retryable. `review_prepared_at`
+moves only for `covered_owners` belonging to that deployment and still in the fresh scope after
+a matching preparation commits, or on all-refused only for attempted refused `(group_id, task_id)`
+owners still in that fresh scope (never replacing the scope filter with a list). A crash or error
+leaves the task for the next sweep. A failed preparation can clear a stamp only
+while its claim still matches. Failures never change a run's outcome.
+
+The reconcile includes delivered work and unresolved changes alongside the full
+selector. A finish that commits late still counts even if its timestamp precedes
+the stamp. The worker transfers requests in short transactions through the highest
+ID visible at the start of the pass. Each pass starts over, so a lower ID that
+commits late still counts. For outstanding work, the worker streams requests and
+routes and stages eligible owners in temporary tables before locking the oldest
+available owners. Direct job events still select by job.
+
+Before inventory, the worker records exact recipient IDs, owner state and job
+routes. Preparation verifies the current slots and retained predecessors, even
+when a round appears unchanged. Both the recorder and the later mark check source
+generations and pin membership under row locks before commit. The mark consumes
+only observed IDs for qualifying owners on this deployment. A lower ID committed
+later remains due. A pending round keeps its file retry until transfer observes
+that it cleared, moved or disappeared. See
+[ADR-0055](../adrs/adr-0055-pending-human-review-selection.md) for lock order and rollout.
 
 ## Events
 
@@ -449,9 +634,24 @@ not committed when it looked. A preparation failure never changes a run's outcom
 ID and revision. Recording a change to a round, creating a presentation and saving a
 decision bump it, in one statement, for every in-scope group that has the task, including
 one whose own launch captured no review, since its runs open the same round; the
-first bump creates each row. There are no
-triggers on core tables, so writes to tasks, trials and jobs do not depend on this
-feature. The `runGroups.reviewEvents` query opens a row by the group's stored keys
+first bump creates each row. The bump's foreign-key check may wait on a deletion that
+locks the group. A deletion of the writer's own task holds that family's review key
+before any row, and both transactions of a deletion of the writer's benchmark hold that
+benchmark's review key before any row, so neither waits on the writer while holding the
+group. Zero display events (`run_group_review_events`) install no triggers on core tables.
+Separately, migration `859b4c2e1f0a` (`STA-859B`, rendered from
+`services/api/src/ge_api/services/human_review_capture.py`) installs private, FK-free
+append-only capture triggers into `human_review_requests` across the nine review source
+tables (`job_submissions`, `run_group_attempt_executions`, `run_group_jobs`,
+`run_group_attempt_current_executions`, `run_group_tasks`, `run_groups`,
+`run_group_task_revisions`, `human_review_collections`, and `tasks`), plus
+`job_submissions.review_route_token` (rotated `BEFORE UPDATE` on deployment changes),
+`run_group_tasks.review_claim_token`, and private `human_review_recipients` and
+`human_review_capture_state` tables. These capture triggers take no foreign keys, no
+advisory locks, and no deferred settlement pass in ADR-0054's commit order, and
+none of the capture tables or token columns is published to Zero; `prepare_reviews()` keeps
+the full selector for every pass that is not idle and ends an idle pass in the probe
+above (Slice E, `ADR-0055`). The `runGroups.reviewEvents` query opens a row by the group's stored keys
 (`run_group_keys`, [zero display sync](zero-display-sync.md)), and the web
 invalidates that group's review reads (an open reader, a run menu's shown line) when the
 revision changes, with no per-item timer. A group with no row simply has no events.

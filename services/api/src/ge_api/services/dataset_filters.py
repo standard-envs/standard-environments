@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -43,9 +44,19 @@ class PublicationFilters:
     #: What the index found for *q*, per task, for a query that joins members.
     text_task_ids: list[UUID] | None = field(default=None, compare=False)
 
+    @cached_property
+    def words(self) -> tuple[str, ...]:
+        """The pieces of *q* a match must hold; none means no keyword filter."""
+        return split_words(self.q)
+
+    @property
+    def searches_tasks(self) -> bool:
+        """Whether *q* holds a word and the index searches task text for it."""
+        return bool(self.words) and self.search_tasks
+
     @property
     def filters_tasks(self) -> bool:
-        return bool(self.domains or self.capabilities or (self.q and self.search_tasks))
+        return bool(self.domains or self.capabilities or self.searches_tasks)
 
 
 #: The facet kind that names a benchmark in the search index.
@@ -149,7 +160,7 @@ def _text_query(filters: PublicationFilters, *, with_taxonomy: bool) -> CatalogQ
         (TaxonomyAxis.CAPABILITY, filters.capabilities),
     )
     return CatalogQuery(
-        split_words(filters.q),
+        filters.words,
         SearchScope.BUILDER_BENCHMARKS
         if filters.search_metadata
         else SearchScope.BENCHMARKS_PAGE,
@@ -168,7 +179,7 @@ async def with_text_counts(filters: PublicationFilters) -> PublicationFilters:
     """*filters* with the index's per-benchmark counts, when it searches tasks."""
     # Review: no private member counts under a dataset, though Community may index it.
     # Production has none: 0 of 170,969 benchmark members are non-public (2026-11-09).
-    if not (filters.q and filters.search_tasks):
+    if not filters.searches_tasks:
         return filters
     counts = await dataset_counts(_text_query(filters, with_taxonomy=True))
     return replace(filters, text_counts=counts)
@@ -176,26 +187,21 @@ async def with_text_counts(filters: PublicationFilters) -> PublicationFilters:
 
 async def with_text_task_ids(filters: PublicationFilters) -> PublicationFilters:
     """*filters* with the tasks the index found; taxonomy stays in the member query."""
-    if not (filters.q and filters.search_tasks):
+    if not filters.searches_tasks:
         return filters
     found = await matching_task_ids(_text_query(filters, with_taxonomy=False))
     return replace(filters, text_task_ids=found)
 
 
 def _metadata_holds(word: str) -> sa.ColumnElement[bool]:
-    """The benchmark's name, organization or description holds *word*."""
-    return sa.or_(
-        Publication.name.icontains(word, autoescape=True),
-        Dataset.org.icontains(word, autoescape=True),
-        Dataset.description.icontains(word, autoescape=True),
-    )
+    """The benchmark's name, organization or description holds *word*, read from
+    their stored lowercase, which uses the same rule that lowered *word*."""
+    return Dataset.search_text.contains(word, autoescape=True)
 
 
 def metadata_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
     """A benchmark whose name, organization or description holds every word."""
-    return sa.and_(
-        sa.true(), *[_metadata_holds(word) for word in split_words(filters.q)]
-    )
+    return sa.and_(sa.true(), *[_metadata_holds(word) for word in filters.words])
 
 
 def document_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
@@ -215,7 +221,7 @@ def document_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
                     BenchmarkSearchChunk.words.contains(word, autoescape=True),
                 ),
             )
-            for word in split_words(filters.q)
+            for word in filters.words
         ],
     )
 
@@ -238,7 +244,7 @@ def matching_members(
         conditions.append(taxonomy_match(TaxonomyAxis.DOMAIN, filters.domains))
     if filters.capabilities:
         conditions.append(taxonomy_match(TaxonomyAxis.CAPABILITY, filters.capabilities))
-    if filters.q and filters.search_tasks:
+    if filters.searches_tasks:
         assert filters.text_task_ids is not None, "resolve the text first"
         found = sa.bindparam(
             "text_task_ids",
@@ -263,10 +269,10 @@ def publication_conditions(
     conditions: list[sa.ColumnElement[bool]] = [
         Publication.dataset_id.in_(current_publication_ids())
     ]
-    if filters.q and not filters.search_tasks:
+    if filters.words and not filters.search_tasks:
         conditions.append(document_match(filters))
     if filters.filters_tasks and not membership_joined:
-        if filters.q and filters.search_tasks:
+        if filters.searches_tasks:
             assert filters.text_counts is not None, "resolve the text first"
             found: sa.ColumnElement[bool] = Publication.dataset_id.in_(
                 list(filters.text_counts)

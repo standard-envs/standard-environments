@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentCatalogModel, AgentRosterEntry } from "@/contracts";
+import { agentOffersByokModel, credentialListingRefusal, rosterWithListings } from "@/lib/harness-routing";
+import { pickedCatalogModel } from "@/lib/launch-options";
 import {
   directModelOptions,
   byokModelOptions,
@@ -8,6 +10,7 @@ import {
   catalogModelToOption,
   liveModelFromOption,
   mergeModelOptions,
+  modelOptionIds,
   ownerKeysModelOptions,
   rankAndFilterModelOptions,
   type OpenRouterModelOption,
@@ -273,6 +276,119 @@ describe("byokModelOptionsWithListings (ticket 424, Codex r1)", () => {
       displayName: "Claude Fable 5.1",
       credentialId,
     })]);
+  });
+
+  it("keeps one searchable option per key and Harbor name on raw and overlaid cards", () => {
+    const bare = "vendor/m";
+    const qualified = "openrouter/vendor/m";
+    const item = { ...listed, provider: "openrouter", providerModelId: bare, harborModelName: qualified };
+    const listings = new Map([[credentialId, { items: [item], total: 1, freshness: "fresh" as const }]]);
+    const [route] = routed.modelRoutes;
+    for (const choices of [[bare], [qualified], [bare, qualified], [qualified, bare], []]) {
+      const own = { ...route, provider: "openrouter", catalog: { ...route.catalog, choices } };
+      const row = { ...routed, modelRoutes: [own, own] };
+      const preferred = choices.includes(bare) ? bare : qualified;
+      for (const card of [row, ...rosterWithListings([row], listings)]) {
+        const options = byokModelOptionsWithListings(card, listings);
+        expect(options.map((entry) => entry.providerModelId)).toEqual([preferred]);
+        expect(liveModelFromOption(options[0]).harborModelName).toBe(qualified);
+        for (const query of [bare, qualified]) {
+          const ranked = rankAndFilterModelOptions([option(`${query}-suffix`), ...options], { query });
+          expect(ranked[0].credentialId).toBe(credentialId);
+        }
+      }
+    }
+  });
+
+  it("keeps embedded selection IDs and projects the same list separately on sibling releases", () => {
+    const item = { ...listed, provider: "openrouter", providerModelId: "vendor/m", harborModelName: "openrouter/vendor/m" };
+    const listings = new Map([[credentialId, { items: [item], total: 1, freshness: "fresh" as const }]]);
+    const route = { ...routed.modelRoutes[0], provider: "openrouter" };
+    const cards = [
+      { ...routed, listedVersion: "1", modelRoutes: [{ ...route, catalog: { ...route.catalog, choices: [], models: [item] } }] },
+      { ...routed, listedVersion: "2", modelRoutes: [{ ...route, catalog: { ...route.catalog, choices: ["vendor/a"] } }] },
+    ];
+    for (const rows of [cards, rosterWithListings(cards, listings)]) {
+      expect(rows.map((row) => byokModelOptionsWithListings(row, listings)[0].providerModelId))
+        .toEqual(["vendor/m", "openrouter/vendor/m"]);
+    }
+  });
+
+  it("keeps the offered spelling across repeated routes and disabled overlays", () => {
+    const item = { ...listed, available: false };
+    const listings = new Map([[credentialId, { items: [item], total: 1, freshness: "fresh" as const }]]);
+    const [route] = routed.modelRoutes;
+    const bare = { ...route, catalog: { ...route.catalog, choices: [listed.providerModelId] } };
+    for (const modelRoutes of [[route, bare], [bare, route]]) {
+      const [row] = rosterWithListings([{ ...routed, modelRoutes }], listings);
+      const [again] = rosterWithListings([row], listings);
+      expect(again.modelRoutes?.map((entry) => entry.catalog.choices)).toEqual([[], []]);
+      expect(byokModelOptionsWithListings(again, listings)).toEqual([
+        expect.objectContaining({ providerModelId: "claude-fable-5.1", available: false }),
+      ]);
+    }
+  });
+
+  it("prices the exact owner even if another item's provider ID is its Harbor name", () => {
+    const other = {
+      ...listed, providerModelId: listed.harborModelName, harborModelName: "cheaperinference/cheaperinference/claude-fable-5.1",
+      displayName: "Other", efforts: ["high"], price: null,
+    };
+    const disabled = { ...listed, available: false, availabilityReason: "provider_unavailable" as const };
+    for (const items of [[other, disabled], [disabled, other]]) {
+      const options = byokModelOptionsWithListings(routed, new Map([[credentialId, { items, total: 2, freshness: "fresh" }]]));
+      expect(options).toMatchObject([
+        { providerModelId: "cheaperinference/claude-fable-5.1", available: false, availabilityReason: "provider_unavailable",
+          price: { inputUsdPerToken: "0.000007" }, efforts: [] },
+        { providerModelId: "cheaperinference/cheaperinference/claude-fable-5.1", available: true, price: null, efforts: ["high"] },
+      ]);
+    }
+  });
+
+  it.each([true, false])("uses the first repeated provider and Harbor ID even when availability differs (first available %s)", (available) => {
+    const id = "deepseek/deepseek-flash";
+    const first = { ...listed, provider: "deepseek", providerModelId: "deepseek-flash", harborModelName: id,
+      displayName: "Flash", available: true, efforts: ["high"] };
+    const disabled = { ...first, available: false, availabilityReason: "provider_unavailable" as const,
+      price: null, efforts: ["low"] };
+    const items = available ? [first, disabled] : [disabled, first];
+    const route = { ...routed.modelRoutes[0], provider: "deepseek",
+      catalog: { ...routed.modelRoutes[0].catalog, choices: [id, id] } };
+    const row = { ...routed, modelRoutes: [route] };
+    const listings = new Map([[credentialId, { items, total: 2, freshness: "fresh" as const }]]);
+    const target = { harness: row.name, credentialId, gateway: "litellm" as const,
+      credentialSource: "byo_api_key" as const, providerModelId: id };
+    const [overlaid] = rosterWithListings([row], listings);
+    const expected = { providerModelId: id, available, efforts: available ? ["high"] : ["low"],
+      price: available ? listed.price : null };
+    expect(byokModelOptionsWithListings(row, listings)).toMatchObject([expected]);
+    expect(byokModelOptions(overlaid)).toMatchObject([expected]);
+    expect(pickedCatalogModel(overlaid, target, true)).toMatchObject(expected);
+    expect(agentOffersByokModel(overlaid, id, credentialId)).toBe(available);
+    expect(credentialListingRefusal([overlaid], [target], listings)).toEqual(
+      available ? null : "credential 9a9e3327: deepseek/deepseek-flash is provider_unavailable on this account",
+    );
+  });
+
+  it("does not gain a second spelling or a model from a stale credential response", () => {
+    const item = { ...listed, provider: "openrouter", providerModelId: "vendor/m", harborModelName: "openrouter/vendor/m" };
+    const stale = new Map([[credentialId, { items: [item], total: 1, freshness: "stale" as const }]]);
+    const route = { ...routed.modelRoutes[0], provider: "openrouter" };
+    const catalog = { ...route.catalog, choices: ["vendor/m"] };
+    const row = { ...routed, modelRoutes: [{ ...route, catalog }] };
+    const options = byokModelOptionsWithListings(row, stale);
+    expect(options.map(modelOptionIds)).toEqual([["vendor/m"]]);
+    const empty = { ...catalog, choices: [], freshness: "stale" as const };
+    expect(byokModelOptionsWithListings({ ...row, modelRoutes: [{ ...route, catalog: empty }] }, stale)).toEqual([]);
+  });
+
+  it("keeps a newer roster observation ahead of an older stored response", () => {
+    const [route] = routed.modelRoutes;
+    const row = { ...routed, modelRoutes: [{ ...route, catalog: { ...route.catalog, observedAt: "2026-12-15T12:00:00Z" } }] };
+    const listing = { items: [], total: 0, freshness: "fresh" as const, observedAt: "2026-12-15T11:00:00Z" };
+    expect(byokModelOptionsWithListings(row, new Map([[credentialId, listing]]))).toMatchObject([
+      { providerModelId: "cheaperinference/claude-fable-5.1" },
+    ]);
   });
 
   it("drops a credential's rows when its listing says unavailable", () => {

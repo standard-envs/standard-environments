@@ -1,5 +1,5 @@
-"""The route LiteLLM's hook calls when an SE key names a saved key the gateway does
-not hold yet; a shared token guards it, and an unset token refuses it."""
+"""The routes LiteLLM's callbacks call when the gateway lacks a saved key or a
+call-record switch; a shared token guards them, and an unset token refuses them."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from fastapi import APIRouter, Header, HTTPException, Response, status
 from pydantic import BaseModel, Field
 
 from ge_api.deps import CoreServices, DbSession
-from ge_api.services.se_key_access import hold_on_first_use
+from ge_api.services.se_key_access import hold_on_first_use, settle_record_switch
 from ge_core.models.saved_key_routes import SAVED_KEY_NAME_PATTERN
 
 router = APIRouter(
@@ -42,6 +42,28 @@ async def hold_saved_key(
     )
     if not held:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such saved key")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+class RecordSwitchAsk(BaseModel):
+    """One recorded call's owner, whose switch the gateway does not hold."""
+
+    user_id: str = Field(min_length=1)
+
+
+@router.post("/record-switch", status_code=status.HTTP_204_NO_CONTENT)
+async def write_record_switch(
+    body: RecordSwitchAsk,
+    session: DbSession,
+    services: CoreServices,
+    token: Annotated[str, Header(alias="x-ge-gateway-token")] = "",
+) -> Response:
+    """Write the owner's call-record switch into LiteLLM as their row holds it."""
+    _authorize(services, token)
+    lifecycle = services.gateway_route_lifecycle
+    if lifecycle is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "no gateway")
+    await settle_record_switch(session, lifecycle, body.user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

@@ -72,7 +72,14 @@ The Settings detail guides sit in tab order by `position`: `settings-credentials
 `settings-billing-organizations` 3 (the Organizations tab, STA-65), `settings-organizations` 4 (Task orgs), `settings-plugins` 5 and `settings-admin` 6.
 The Organizations guide's What members share section (STA-598) lists what a shared organization's members can open and run, what stays hidden and what leaving changes; the Evaluations and Custom benchmarks guides link to it. The Runs guide's Runs in a shared organization says which of a teammate's runs you see.
 The `mcp-catalog` starter guide (titled `MCP`, `position` 3 right after `harnesses` in `services/api/src/ge_api/docs_seed.json`, STA-475) covers catalogue columns, single-source file browsing and downloads, the `[[environment.mcp_servers]]` task TOML snippet, and the admin `se mcp push`/`pull` commands (STA-474), binding targets `mcp`, `mcp-library`, and `mcp-source`.
+Since STA-892, the MCP guide describes opening files or downloading an archive while
+another source read is in progress. The Harnesses guide describes browsing in another
+tab while a repository import runs, and that disconnecting the repository before the
+import finishes saves nothing but still counts toward the storage limits.
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
+The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
+The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
+dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
 The Task format guide covers API downloads by version UUID and distinguishes errors before streaming
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
@@ -175,6 +182,9 @@ while a public run is still in progress), and shows the Building notice until it
 publish build finishes (2026-12-01, STA-135).
 The Benchmarks and Custom benchmarks guides explain the leaderboard's Columns control and
 its unsaved visibility choices; the Benchmarks guide also describes compact judge and contributor cells.
+The Custom benchmarks guide's `custom-benchmarks-leaderboard-revisions` paragraph says which runs
+add an entry to a private benchmark's Benchmark revision menu for their launcher, the owner and
+admins, and which saved task sets every reader sees (2026-12-17).
 The opening paragraphs for Custom benchmarks Standard and Model groups, and Library Model
 groups, describe the brief loading wait for live updates when no stored first page is available.
 It says what a failed round progress refresh shows and retries (2026-11-27; `live-events.md` is
@@ -183,6 +193,11 @@ through those refreshes until Cancel or Done, whatever the launch's result, and 
 another incomplete round or switching the model group audience or comparison group releases it.
 It also says a refused plan shows its reason, offers another judge when that alone is
 missing, and links to a campaign holding the round.
+The Custom benchmarks guide's `custom-benchmarks-model-groups-stored` paragraph says which
+readers are served the stored Model groups page, lists each check and says which one a
+published, live benchmark skips (STA-880, 2026-12-17).
+The guide's Run scores paragraph explains when stored rounds can include a readable
+trial on a task version the reader cannot open and when the tab calculates scores live.
 The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide
 describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
 Both guides explain how to retry a failed Prompts listing after an Edit-to-View downgrade.
@@ -281,7 +296,7 @@ follow the books with no reload, a month keeps its last figures while new ones a
 are stored, the month list shows Loading… until then, a month ends and a markup starts at midnight Pacific,
 a close's buttons stay off for that month while it is sent and once it succeeds, with Close month itself off after a month switch, a failed close turns them back on, and features and attempts are read on selection once the month's figures are stored, and again when the figures or the markup in effect change. The Plugins guide's Skill refinement section says Refine skills
 launches only inside a Task QA chat, so Task QA's switch (Admins only until saved) comes before Skill refinement's
-own (Everyone until saved). Run setup and Plugins say harness availability updates while open as credentials change; Run setup also names server changes. Since STA-866 (2026-12-12) the Plugins guide's Pick your own section has a paragraph (`settings-plugins-pick-your-own-lists`) saying the picker lists the saved key's models on open and another key's when its route is chosen, searches the OpenRouter catalog only on typing, Free only or Show more, keeps an unusable route disabled with its reason, confirms a saved model past the held page with one lookup and names it when delisted, offers Show more again after a failed search, and says a switched-to key's model list has not loaded. Since STA-872 (2026-12-13) it says the card holds the whole list of each key the saved picks name, so those models show with no further read and a model the key lists but cannot serve now is refused from the start, and that a key whose card holds only the first page of a longer list, or none, is listed on open. The Plugins guide's outside-the-app list names the Open Code Review traces artifact, its 14 days and the credential words `keep_traces.py` matches (2026-11-19), and says a file is left out when a credential still shows once marks are removed, JSON escapes read first, and `test_docs_seed_content.py` holds the name, days and words equal to the workflow's upload and the script's. The Plugins guide's Alert triage paragraph says a ready report is kept only when the pull request is open, not a draft, its merge state is CLEAN, no review thread is unresolved, and no check is pending or failed. Since 2026-12-05 (STA-446) a second Alert triage paragraph (`settings-plugins-alert-triage-refused`) says the plugin posts once to its Slack channel when it cannot start runs, naming the credential, its roles and why it cannot be used (revoked, including a key its provider rejected, expired, or owned by an inactive account) but never the key, or the role whose credential was deleted; that held alerts start with the next alert mail after the fix; and that it posts again for a different reason, or for the same one after a new alert has started a run. The Credentials guide's lead links Who pays instead of saying compute is metered,
+own (Everyone until saved). Run setup and Plugins say harness availability updates while open as credentials change; Run setup also names server changes. Since STA-866 (2026-12-12) the Plugins guide's Pick your own section has a paragraph (`settings-plugins-pick-your-own-lists`) saying the picker lists the saved key's models on open and another key's when its route is chosen, searches the OpenRouter catalog only on typing, Free only or Show more, keeps an unusable route disabled with its reason, checks a saved model past the held page at in-app plugin run time and refuses the run if the credential no longer lists it, while external plugin cards confirm it on the page, offers Show more again after a failed search, and says a switched-to key's model list has not loaded. Since STA-872 (2026-12-13) it says the card holds the whole list of each key the saved picks name, so those models show with no further read and a model the key lists but cannot serve now is refused from the start, and that a key whose card holds only the first page of a longer list, or none, is listed on open. The Plugins guide's outside-the-app list names the Open Code Review traces artifact, its 14 days and the credential words `keep_traces.py` matches (2026-11-19), and says a file is left out when a credential still shows once marks are removed, JSON escapes read first, and `test_docs_seed_content.py` holds the name, days and words equal to the workflow's upload and the script's. The Plugins guide's Alert triage paragraph says a ready report is kept only when the pull request is open, not a draft, its merge state is CLEAN, no review thread is unresolved, and no check is pending or failed. Since 2026-12-05 (STA-446) a second Alert triage paragraph (`settings-plugins-alert-triage-refused`) says the plugin posts once to its Slack channel when it cannot start runs, naming the credential, its roles and why it cannot be used (revoked, including a key its provider rejected, expired, or owned by an inactive account) but never the key, or the role whose credential was deleted; that held alerts start with the next alert mail after the fix; and that it posts again for a different reason, or for the same one after a new alert has started a run. The Credentials guide's lead links Who pays instead of saying compute is metered,
 and its model-list section explains that a key awaiting its first check stays pending
 if a different key was refused. It distinguishes shared CLI-kind lists from each
 Anthropic, CheaperInference, DeepSeek, Google, OpenAI and OpenRouter API key's stored
@@ -314,8 +329,9 @@ Its sign-in table names that file for Codex and a separate grok login for Grok, 
 `test_docs_seed_content.py` holds each row to the home the guide's code signs that CLI in under
 (`CODEX_HOME="$HOME/<dir>" codex`, spaces or tabs between, on one line): the row must name `~/<dir>/auth.json`, and a home whose line runs no `codex` command fails. `codex` counts when whitespace, a shell metacharacter (`|&;()<>`) or the line's end follows it, so `codex<&0` passes and `codex-login` fails. A home set any other way, such as unquoted `CODEX_HOME=~/.codex-other`, fails too, so no home skips these checks. Its Studio section explains that an interrupted
 load is shown after its reservation expires and that the owner or a queued run can start a new load.
-The CLI guide's Set up uses a checkout with the Python `cli/pyproject.toml`
-declares until the first PyPI release (STA-790).
+The CLI guide gives separate `uv tool install` and `pip install` commands for the verified
+`standardenvs` release. Set up also covers the Python floor in `cli/pyproject.toml` and
+the checkout option for the pinned Harbor fork (STA-790).
 It links to the public CLI reference at `https://standardenvs.com/docs/cli` (STA-855).
 The CLI guide's and Task format guide's opening paragraphs say a task also runs under stock `harbor run` unless it
 relies on a change the platform has made to Harbor (2026-12-11; `test_docs_seed_content.py` checks both).

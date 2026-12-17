@@ -32,6 +32,8 @@ query_has_password = any(
     key.casefold() == "password"
     for key, _ in parse_qsl(parsed.query, keep_blank_values=True)
 )
+# The offline cutover uses a local source. This check keeps passwords out of pg_dump arguments.
+# libpq ignores sslmode for Unix sockets. Code rule 14 precludes adding a source TLS gate here.
 if parsed.scheme not in {"postgres", "postgresql"} or parsed.password is not None or query_has_password:
     raise SystemExit(1)
 PY

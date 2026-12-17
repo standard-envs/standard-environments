@@ -1,0 +1,7 @@
+- note: "okf/runbooks/relay-operations.md"
+  by: "codex/sta-1058-s2-public"
+  at: "2026-12-17T09:46:48.458813Z"
+  kind: reread
+  status: pass
+  method: "Read runbook lines 39-76 against relay README install steps, frps TLS paths and service user; other runbook passages were not re-read."
+  details: "The install procedure gates extraction on checksum and provisions service-readable TLS files."

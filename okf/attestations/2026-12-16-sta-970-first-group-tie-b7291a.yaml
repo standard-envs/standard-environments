@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-970-first-group-tie"
+  at: "2026-12-16T01:44:55.551315Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-970. Named because zero-display-sync.md, a listed source, changed. Searched campaigns.md for useRefreshComparisonMetadata, groupChangedAt, leaderboard-group-bar, zero-leaderboard-page, groups summary, group list, summary read, first group, computedAt, comparison_definition and definition notice: no hits. Did not reread the full note or verify campaign code."
+  details: "zero-display-sync.md now says an implicit Standard page's summary refresh includes the stored row's group; campaigns.md states nothing about that refresh."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-970-first-group-tie"
+  at: "2026-12-16T01:44:56.685270Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-970. Named because zero-display-sync.md, a listed source, changed. Searched for the same terms as campaigns.md (no hits) and for leaderboard, stored page and summary. Lines 32 and 83 record dated 2026-10-20 measurements of the summary read and default-route visits, which this change does not alter. Did not reread the full note."
+  details: "zero-display-sync.md now says an implicit Standard page's summary refresh includes the stored row's group; this research note's measurements are historical."

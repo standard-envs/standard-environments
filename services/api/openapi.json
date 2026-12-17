@@ -1449,6 +1449,54 @@
         "title": "AnalysisFilesPage",
         "type": "object"
       },
+      "AnalysisJobsRead": {
+        "additionalProperties": false,
+        "description": "The jobs whose analyses a row lists, the target `GET /analyses?job_id=` names.",
+        "properties": {
+          "comparisons": {
+            "default": false,
+            "title": "Comparisons",
+            "type": "boolean"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          }
+        },
+        "required": [
+          "job_ids"
+        ],
+        "title": "AnalysisJobsRead",
+        "type": "object"
+      },
       "AnalysisRead": {
         "description": "A published analysis of a round, a run group or chosen jobs; a round analysis\nis `stale` once the round has moved past the revision it read.",
         "properties": {
@@ -38022,6 +38070,52 @@
         ]
       }
     },
+    "/analyses/by-jobs": {
+      "post": {
+        "description": "The jobs analyses the caller may read, the same list `GET /analyses?job_id=`\ngives, with the jobs named in the body so a long target still arrives.",
+        "operationId": "listJobAnalyses",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisJobsRead"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AnalysisRead"
+                  },
+                  "title": "Response Listjobanalyses",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A jobs target's analyses, read from the request body",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/analyses/launch": {
       "post": {
         "description": "Queue the analysis for a plugin run on the launcher's own pick, or the card's on\nan Admins-only plugin; the same target still queued returns that launch.",
@@ -59279,7 +59373,7 @@
     },
     "/sync/token": {
       "post": {
-        "description": "Exchange a signed-in session for a five-minute replica token, the permission list\ngeneration it was minted under, and the key prefix the owner's page shows.",
+        "description": "Exchange a session for a five-minute replica token, the scope it was minted for,\nthe permission list generation it was minted under, and the owner's key prefix.",
         "operationId": "token",
         "responses": {
           "200": {
@@ -59293,6 +59387,9 @@
                       },
                       {
                         "type": "integer"
+                      },
+                      {
+                        "type": "boolean"
                       }
                     ]
                   },

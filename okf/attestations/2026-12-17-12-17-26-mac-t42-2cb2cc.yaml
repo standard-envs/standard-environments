@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "agent7/12-17-26-mac-t42"
+  at: "2026-12-17T09:30:30.057577Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0056-benchmark-reader-totals.md lines 1-303 in full against reader_changes.py, db/tables/leaderboard_totals.py, and 20261217_totals_writer_version_index.py."
+  details: "T42 rewrites reader_fresh replaced_keys/replaced_rows check to one grouped FULL OUTER JOIN and adds ix_leaderboard_task_totals_writer_version concurrently."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent7/12-17-26-mac-t42"
+  at: "2026-12-17T09:30:32.497848Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-60 and 1120-1450 (leaderboard_task_totals, writer_version, STA-878a/b/c, STA-879 Model, and reader_fresh) against reader_changes.py, db/tables/leaderboard_totals.py, and 20261217_totals_writer_version_index.py, plus uncut git grep for reader_fresh, leaderboard_task_totals, writer_version, replaced_keys, replaced_rows; lines 61-1119 and 1451-3290 were not read."
+  details: "T42 updates Freshness description for grouped FULL OUTER JOIN and ix_leaderboard_task_totals_writer_version."
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/12-17-26-mac-t42"
+  at: "2026-12-17T09:30:35.029521Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named through depends_on analyze-board.md. Uncut grep -nE for reader_fresh, writer_version, ix_leaderboard_task_totals, leaderboard_task_totals, analyze-board.md, replaced_keys, replaced_rows, reader_change found 2 hits: line 12 (depends_on) and line 63 (Round completion on a Standard saved group); both read in full, neither touches reader_fresh or writer_version; rest of body not read."
+  details: "T42 updates reader_fresh and adds ix_leaderboard_task_totals_writer_version."

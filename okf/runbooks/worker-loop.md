@@ -14,6 +14,7 @@ status: stable
 sources:
   - resource: "services/api/migrations/versions/20261127_score_cost_authority.py"
   - "okf/architectures/run-submission.md"
+  - resource: "packages/ge-core/src/ge_core/harbor/baked_cli.py"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
   - resource: "packages/ge-core/src/ge_core/runner_build_events.py"
   - resource: "services/worker/src/ge_worker/runner_build_events.py"
@@ -466,6 +467,25 @@ gRPC C core's info lines, such as fork_posix on each subprocess, stay out of the
 lease's own connection goes through `ge_api.db.cloud_sql.connect_one`, so with
 `GE_API_CLOUD_SQL_INSTANCE` set it opens Cloud SQL in-process like the engine.
 
+To add handlers, pass `factory=` to `ge_worker.main.main`, `run` or `serve`.
+The factory takes a `WorkerContext` and returns an async context manager that
+yields a `WorkerRegistration` (both in `ge_worker.registration`). It opens once
+per startup before the Temporal workers start. Borrow the worker settings,
+session factory, Temporal client and services from that context. A scores-only
+process supplies `None` for services. Close resources the factory creates when its
+context exits, after the Temporal workers drain and before the job service closes.
+
+Key `queues` by scope name. A process serving `control` also starts each named
+`startup` callback once and passes the stop event to each named `consumers`
+callback. Consumers must wait for that event before returning. An early exit
+stops the worker. A registered startup pass may finish normally. An uncaught
+exception or cancellation before shutdown stops the worker, as it does for
+the built-in passes started by `start_pass`. Score projection keeps its own
+retry through `retry_beside`. Shutdown cancels unfinished startup passes and waits for
+consumers alongside the Temporal drain. A fail-fast signal also cancels the
+registered consumers. Put ordered recovery callbacks in `recovery` to share the
+[deployment reconcile](../architectures/temporal-orchestration.md#task-queues).
+
 With the [Stripe meter key and name](main-vm.md#2-fill-the-secrets) configured,
 the control worker starts one Stripe usage drain under that lease. It reads
 pending deliveries at startup and after a queue wake, reports permanent failures
@@ -517,7 +537,7 @@ ten-second test deadline stays below the retired
 
 The control worker also runs the run group summary consumer (`run_group_summaries`,
 `okf/architectures/run-submission.md`), started beside display preparation and CLI
-listing and watched by the same fail-fast `consumers` map. It subscribes to
+listing and watched by the same fail-fast `consumers` list. It subscribes to
 `queue:run-group-summaries` on the live channel, and at its first pass asks once for every
 group with no stored row or a row of an older shape and, in the same commit, makes every
 group's stored keys the calculated ones (`run_group_keys`, 2026-11-29; one statement that
@@ -528,7 +548,7 @@ for either rest.
 
 Beside it the control worker runs the compute usage consumer (`compute_usage_stored`,
 `okf/architectures/compute-usage-metering.md`, added 2026-11-14) in the same `consumers`
-map. It subscribes to `queue:compute-usage`, asks at its first pass for every attempt and
+list. It subscribes to `queue:compute-usage`, asks at its first pass for every attempt and
 month with no stored row or one of an older version, including the owner-only month views,
 and drains at startup, on reconnect
 and on each notice. It has no rest after work: an empty queue holds no session or timer,
@@ -540,7 +560,7 @@ and the next ask on the books ends the wait at once.
 
 The control worker also runs the stored run row consumer (`run_list_rows`,
 `okf/architectures/run-submission.md` "Stored run rows") beside it, in the same `consumers`
-map. It subscribes to `queue:run-list` and at its first pass asks once for every listed run
+list. It subscribes to `queue:run-list` and at its first pass asks once for every listed run
 with no stored row or a row of another shape. In that ask's commit and under the pass's
 rewrite lock it makes every trial's stored keys the rule's (`trial_keys`, 2026-11-29;
 `store_trial_keys`, one statement that writes only rows that differ), so a start whose key
@@ -558,7 +578,7 @@ seconds, doubling. It and the run group summary consumer run the same loop, `ser
 `services/ask_consumer.py`, each passing its own subject, start ask, pass and gap.
 
 The control worker also runs the campaign follow consumer (`campaign_follows`,
-`okf/architectures/campaigns.md`, added 2026-11-24) in the same `consumers` map, on the same
+`okf/architectures/campaigns.md`, added 2026-11-24) in the same `consumers` list, on the same
 `serve_asks` loop. It subscribes to `queue:campaign-follows`, which each insert into
 `campaign_follow_asks` sends, and it asks for nothing at its first pass, since every ask is
 already a stored row. Before reading eligibility and locking campaign tiles, the consumer
@@ -589,7 +609,16 @@ keeps them for the next. Its start writes no ask,
 because the start commit above keys every stored page. A shared worker does not start it, and a
 consumer that exits stops the worker.
 
-The control worker also serves `queue:campaign-expiry` in the same `consumers` map.
+It runs the reader change ask consumer (`reader_change_asks` in `services/reader_changes.py`,
+added 2026-12-16, STA-878c) the same way, subscribed to `queue:reader-changes`, which each
+capture trigger's ask sends. A pass reads every ask, inserts a debt row for each benchmark the
+ask can move, deletes exactly the asks it read and asks those benchmarks' rebuilds, in one
+commit, and a pass that fails keeps them for the next. Its start writes no ask: each waiting ask
+and debt is already a row, and the rebuild start pass (`ask_owed_rebuilds`) starts every
+benchmark that owes debt. A shared worker does not start it, and a consumer that exits stops the
+worker.
+
+The control worker also serves `queue:campaign-expiry` in the same `consumers` list.
 Its first pass, reconnect and committed notices read due campaign reservations and
 claim generations. It waits until the earliest remaining deadline or the next notice.
 Each changed campaign commits separately. For live campaigns, the commit includes any
@@ -597,7 +626,7 @@ eligible outside scores for the reopened tiles. The compatibility sweep calls th
 expiry operations and defers firing and completion to its recount after carry repairs.
 A shared worker leaves this consumer to the control worker.
 
-The control worker serves `queue:credential-display` in the same `consumers` map.
+The control worker serves `queue:credential-display` in the same `consumers` list.
 On startup, reconnect or a committed notice, it repairs due credential display rows
 and queries the earliest stored deadline. On startup it also repairs health that
 disagrees with the current support and refresh registries. With no deadline, it
@@ -1046,15 +1075,26 @@ builder inventory confirms its absence; failed inventory retains pending cleanup
 Cleanup failure is reported alongside the original error while retaining uploaded
 evidence and any existing failure/cancellation status.
 
-Agents on every task (on-demand builds 2026-10-08, prebuilt images 2026-10-28): the phase
-runner and the Docker lane share `LocalHarborRunner._render_config`, which adds each
-harness's derived setup hosts to the environment and only the run's route host (gateway,
-BYO base URL, or the accepted provider's endpoint) plus reviewed sign-in hosts to the agent
-phase. Harbor applies them only to allowlist and no-network tasks, so a prebuilt-image task
-that allowlists only model hosts now installs its agent. Until 2026-10-28 every agent install
-on such a task was refused (the DeepSWE 1.1 forks). An on-demand build refuses a
-harness with no knowable model host before build state exists; a prebuilt task runs it with
-nothing added.
+Agents on every task (on-demand builds 2026-10-08, prebuilt images 2026-10-28, baked-CLI
+withholding 2026-12-16): the phase runner and the Docker lane share
+`LocalHarborRunner._render_config`, which adds each harness's derived setup hosts to the
+environment and only the run's route host (gateway, BYO base URL, or the accepted provider's
+endpoint) plus reviewed sign-in hosts to the agent phase. Harbor applies them only to allowlist
+and no-network tasks, so a prebuilt-image task that allowlists only model hosts now installs
+its agent. Until 2026-10-28 every agent install on such a task was refused (the DeepSWE 1.1
+forks). Since 2026-12-16, after staging frozen images on the execution host (the lane VM on GCP
+Batch via `gcp_batch/runner.py`, never the control plane), `LocalHarborRunner._submit_sync`
+runs an offline probe (`baked_cli.probe_job_baked_clis`, `docker run --pull=never --network=none`,
+named container force-removed on timeout or interrupt, 30 s one-shot deadline, no retry) over
+every restricted task's allowlisted prebuilt, plain bare-`FROM` (verified `ONBUILD`-free via
+`docker image inspect`), or allowlisted `docker-compose.yaml` image when every active agent's
+pinned Harbor `install()` skips via `is_requested_version_installed()`. When every restricted task
+image carries `stdbuf` and the requested CLI version for every active agent,
+`_render_config(..., omit_setup_hosts=True)` leaves `environment.extra_allowed_hosts` empty while
+keeping `agent.extra_allowed_hosts`. On-demand source builds, `team-agent`, `user_agent`,
+unsupported harnesses, public-only jobs, and mixed baked/unbaked jobs conservatively retain setup
+hosts. An on-demand build refuses a harness with no knowable model host before build state exists;
+a prebuilt task runs it with nothing added.
 
 Network initialization, builder creation, and explicit bootstrap failures or
 timeouts produce retryable `task_image_build_setup_failed` outcomes. Scoped client
@@ -1694,12 +1734,20 @@ Focused display-consumer lifecycle tests cover control-only startup, unexpected 
 
 The worker's `remote-lane-reconcile` housekeeping sweep runs
 `prepare_human_reviews` as an isolated step at the reconcile cadence (default 5 minutes) to recover
-pending preparation left after a finish or retry event. Each pass executes one bounded `limit=25`
-query when idle and selects at most 25 review tasks:
-one that a job finished on after the task's `review_prepared_at`; one with a slot whose
-automatic retry decision settled after it (`automatic_retry_evaluated_at`);
-one whose group was never prepared while its scope already has a round, which is a
-launch joining that round; or one whose newest round still has `artifacts_pending`.
+pending preparation left after a finish or retry event. An idle pass sends one probe statement
+and rolls back, with no commit: no raw request is queued, seeding is finished and no recipient
+waits on this deployment. It logs `human review idle deployment=<name>` and reads no run or round
+history; a probe error takes the plain due pick, as a failed shadow read does, and logs
+`human review shadow read failed`. Any other pass ranks outstanding
+recipients and unresolved requests alongside the full selector before claiming up to 25
+owners. The full selector
+includes a job finish or automatic retry decision (`automatic_retry_evaluated_at`)
+after the task's `review_prepared_at`, a never-prepared launch joining a round,
+or any round in that scope and family with `artifacts_pending`
+(`publishing` in `services/worker/src/ge_worker/human_reviews.py`; the API's unchanged check
+reads only the latest round via `_collection` in
+`services/api/src/ge_api/services/human_review_access.py` and `_unchanged` in
+`services/api/src/ge_api/services/human_review_preparation.py`).
 Running jobs are never polled. Their own finish event prepares them, the start-time retry
 drain prepares each source it settles once its decisions commit, and a joining launch is
 taken once because preparing stamps its scope. The stamp skips a never-prepared group
@@ -1710,12 +1758,21 @@ before preparing anything.
 Groups that share a task's comparison (one benchmark's shared groups, or one owner's
 private groups) are prepared once per pass, as the first selected submitter who still
 has Edit access; when every selected submitter is refused, the scope's other submitters
-are tried before the task settles. A worker selects only its own deployment's runs. `review_prepared_at` moves only after a preparation commits, or after
-a refusal that only a new finish can change. A crash or an unexpected error therefore
-leaves the task for the next sweep, behind tasks attempted earlier, and an error clears
-the mark on the selected groups, since another preparation may have stamped past a
-finish that had not committed yet. Failures never change an agent outcome or a frozen
-round.
+are tried, then the benchmark owner for a shared scope. A worker credits only its
+own deployment's observed work. The claim token prevents an old failure from
+clearing a newer success. A mismatch leaves the work pending. Failures never
+change an agent outcome or a frozen round.
+
+An idle pass logs `human review idle` and compares nothing, so `human review shadow` appears
+only on passes that were not idle. In it, `backlog=True` means raw work or an unfinished seed.
+During that pass the first statement defers claims, so `picked=0` can precede
+a nonempty batch after transfer. The worker tries successive pages through the
+initial maximum request ID. Each page commits separately. A second shadow line
+can show the combined pick after that pass. Check for `review request` deferrals and
+`human review shadow expansion failed` if a backlog persists. A
+`human review mark deferred` warning means the mark rolled back. The next finish
+or reconcile can try again. Pending file retries remain until the round clears,
+moves or disappears. See [ADR-0055](../adrs/adr-0055-pending-human-review-selection.md).
 
 ## Stored score projection (2026-10-20; in the writing transaction since 2026-10-22)
 

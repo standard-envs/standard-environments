@@ -27,6 +27,7 @@ covers:
   - "infra/control-plane/**"
   - "services/api/src/ge_api/performance.py"
   - "services/api/src/ge_api/main.py"
+  - "services/api/src/ge_api/serve.py"
   - "services/api/src/ge_api/deps.py"
   - "services/api/src/ge_api/db/tables/tasks.py"
   - "services/api/migrations/versions/20261011_task_listing_indexes.py"
@@ -209,6 +210,10 @@ advances exactly once; and table counts, content fingerprints, sequence
 positions, constraints, and index validity are verified. Runtime access remains
 fenced until copy verification completes, and only then are its grants applied.
 
+Cutover and rollback start a transaction before replacing the public schema.
+`pg_restore --single-transaction` keeps large objects and later index creation
+in that transaction and emits the final commit.
+
 The pre-cutover target snapshot is the rollback artifact. A failed transactional
 restore leaves the old target intact; a later verification failure can restore
 the snapshot before any writers are admitted. Verification compares table
@@ -223,7 +228,7 @@ published release's `Release` run (ADR-0028), not on a merge, migrating when its
 job finds something to apply (the
 [migrations runbook](../runbooks/approved-database-migrations.md#release-sequence) lists
 the triggers), or on an owner-only dispatch that makes the same decision. The protected
-environment has a branch policy and no required reviewers; the owner actor and
+environment has a branch policy and one required reviewer (davidbzyk); the owner actor and
 workflow restrictions provide the authorization boundary. GitHub OIDC is restricted to the
 repository, migration workflow on `main`, the dispatch, `workflow_run` or `schedule`
 event, and migration environment, and to the immutable owner actor for every event, a
@@ -436,6 +441,16 @@ and the vault-read count `scrubber_secrets`.
   GETs after the manifest are not timed. Neither is the live relay's first GET
   (`phase_named_store`), so a live read's mint and connection are not in `bucket_ms`.
 
+Since 2026-12-16 the four completion preview GETs also log `completion_outcome` and four
+stage times, only when the handler reached `completion_preview`: `completion_outcome` is
+`ready`, `cancelled`, `error`, or `refused_` plus a fixed refusal class (`launch`,
+`configuration`, `hold`, `regrade`, `judge`, `round`, `task`, `source`, `credential`,
+`revision`, `unavailable`, `deadline` or `http_<status>`), never a message, id, query
+value or secret; `completion_stored_page_ms` is the stored page read and acceptance
+check, `completion_gap_ms` the fold/live fallback read, `completion_source_job_ms`
+`_source_job` and `completion_agent_credential_ms` each `_agent_credential` call. Other
+requests omit those five keys.
+
 Stages run by concurrent tasks of one request add up, so a stage can exceed
 `duration_ms`.
 
@@ -505,6 +520,15 @@ When wall time is close to user plus system time, the heap's size is the cost. V
 switches or block reads point to blocking, major faults to paging, and involuntary switches
 to CPU contention inside the VM. Wall time far above CPU time with few switches suggests
 the hypervisor took the CPU. The record measures and changes no behaviour.
+
+To remove the startup object graph from those full collections, `_GracefulServer.startup` in
+`services/api/src/ge_api/serve.py` calls `gc.collect()` and `gc.freeze()` after
+`uvicorn.Server.startup` finishes lifespan initialization ([ADR-0060](../adrs/adr-0060-api-startup-gc-freeze.md)).
+No `gc.unfreeze()` runs on shutdown because the container process exits, and keeping the freeze
+in `serve.py` avoids undoing `conftest.py`'s test-collection freeze during `lifespan` tests.
+Workers (`ge_worker`, `ge_orchestrator`) and `ge_gateway_runtime` are not changed because they
+do not run `time_loop_steps` or serve the API's HTTP and SSE loop, and have no measured
+worker GC baseline.
 
 Revision `8c12e7d4a690` adds partial indexes for current task pages, ordered by
 `created_at DESC, task_id DESC`, with a second index led by `contributor_id` for

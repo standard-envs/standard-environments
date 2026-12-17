@@ -1,6 +1,7 @@
 import { humanPreferenceFromWire, type HumanPreference } from "@/lib/human-preference";
 import type { UnrecordedReason } from "@/lib/leaderboard-unrecorded";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
+import { trimSearchSeparators } from "../../../services/zero/src/search-words";
 /**
  * The corpus-browsing seam: datasets, their tasks, and one task's contents.
  *
@@ -92,15 +93,19 @@ function errorDetail(payload: unknown, status: number): string {
   return `Dataset request failed with HTTP ${status}`;
 }
 
-/** Read JSON, optionally treating a 204 as an empty answer. */
+/** Read JSON, optionally treating a 204 as an empty answer. *method* and *body* carry a
+ * read whose target is too long for a URL; a refusal is the same `DatasetRequestError`. */
 export async function datasetJson(
   path: string,
   signal?: AbortSignal,
   emptyOn204 = false,
+  method: "GET" | "POST" = "GET",
+  body?: object,
 ): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    method: "GET",
+    method,
     signal,
+    ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
   if (emptyOn204 && response.status === 204) return undefined;
   const payload: unknown = await response.json().catch(() => null);
@@ -517,7 +522,8 @@ function appendFilterValues(params: URLSearchParams, key: string, value?: string
 
 export function datasetFilterParams(filters: DatasetFilters): URLSearchParams {
   const params = new URLSearchParams();
-  if (filters.q?.trim()) params.set("q", filters.q.trim());
+  const q = trimSearchSeparators(filters.q ?? "");
+  if (q) params.set("q", q);
   appendFilterValues(params, "domain", filters.domain);
   appendFilterValues(params, "capability", filters.capability);
   if (filters.category) params.set("category", filters.category);
@@ -764,6 +770,11 @@ export async function fetchDatasetLeaderboard(
 async function readDatasetLeaderboard(path: string, signal?: AbortSignal): Promise<DatasetLeaderboardPage | undefined> {
   const payload = await proposedJson(path, signal);
   if (payload === undefined) return undefined;
+  return datasetLeaderboardFromWire(payload);
+}
+
+/** Parse a leaderboard wire page for both REST and replicated rows. */
+export function datasetLeaderboardFromWire(payload: unknown): DatasetLeaderboardPage {
   const page = datasetLeaderboardWireSchema.parse(payload);
   return {
     total: page.total,

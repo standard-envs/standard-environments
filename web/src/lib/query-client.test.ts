@@ -4,9 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/data/client";
 import { groupVerdictsQuery } from "@/data/comparison-verdicts";
 import { DatasetRequestError } from "@/data/dataset-client";
+import { fetchRunGroupLineage } from "@/data/run-groups-client";
 
 import { queryView } from "./page-reads";
-import { createQueryClient } from "./query-client";
+import { createQueryClient, RUN_ROOTS } from "./query-client";
 
 /** Cache rows under *queryKey*, then re-read it with a read that fails with *error*. */
 async function rereadFailing(client: QueryClient, queryKey: QueryKey, error: Error) {
@@ -20,6 +21,37 @@ async function rereadFailing(client: QueryClient, queryKey: QueryKey, error: Err
 // argument read in place, as in `zero-connection.test.tsx` and `analyze-board.test.ts`, and its title or
 // call says what it does; the named helper `rereadFailing` has one (Code rule 1).
 describe("createQueryClient", () => {
+  it("sends a withdrawn lineage read once and removes its cached rows", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = createQueryClient();
+      const queryKey = ["run-group-lineage", "viewer", "group", 50, null];
+      const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 404 }));
+      client.setQueryData(queryKey, ["row"]);
+      const rejected = expect(client.fetchQuery({ queryKey, queryFn: () => fetchRunGroupLineage("group"), staleTime: 0 }))
+        .rejects.toMatchObject({ status: 404 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      await rejected;
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(queryView(client.getQueryState(queryKey)!, { keepsData: true })).toBe("failed");
+      expect(client.getQueryData(queryKey)).toBeUndefined();
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(RUN_ROOTS)("does not retry a 404 for the %s query family", async (root) => {
+    const client = createQueryClient();
+    const queryKey = [root, "viewer", "item"];
+    const error = new ApiRequestError("not found", 404);
+    const queryFn = vi.fn(() => Promise.reject(error));
+    client.setQueryData(queryKey, ["row"]);
+    await expect(client.fetchQuery({ queryKey, queryFn, retryDelay: 0, staleTime: 0 })).rejects.toBe(error);
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    expect(queryView(client.getQueryState(queryKey)!, { keepsData: true })).toBe("failed");
+  });
+
   it.each([
     ["ApiRequestError", new ApiRequestError("forbidden", 403)],
     ["DatasetRequestError", new DatasetRequestError("forbidden", 403)],
@@ -53,7 +85,8 @@ describe("createQueryClient", () => {
   it.each([
     ["a 403", 1, "runs", new ApiRequestError("forbidden", 403)],
     ["a 502", 2, "runs", new ApiRequestError("down", 502)],
-    ["a run's 404", 2, "trial", new ApiRequestError("no trial", 404)],
+    ["a network failure", 2, "runs", new TypeError("Failed to fetch")],
+    ["a run's 404", 1, "trial", new ApiRequestError("no trial", 404)],
     ["another 404", 2, "task", new ApiRequestError("no task", 404)],
   ])("sends a read that fails with %s %i time(s) under the client's retry rule", async (_, sent, root, error) => {
     const queryFn = vi.fn(() => Promise.reject(error));
@@ -61,17 +94,17 @@ describe("createQueryClient", () => {
     expect(queryFn, "RED-WITNESS a refused read is not sent again").toHaveBeenCalledTimes(sent);
   });
 
-  it("sends a run's first read again after a 404 while another run is being re-read", async () => {
+  it("does not retry a run's first 404 while another run is being re-read", async () => {
     const client = createQueryClient();
     const error = new ApiRequestError("no trial", 404);
     client.setQueryData(["trial", "b"], ["row"]);
     void client.fetchQuery({ queryKey: ["trial", "b"], queryFn: () => new Promise(() => {}), staleTime: 0 });
     const first = vi.fn(() => Promise.reject(error));
     await expect(client.fetchQuery({ queryKey: ["trial", "a"], queryFn: first, retryDelay: 0 })).rejects.toBe(error);
-    expect(first).toHaveBeenCalledTimes(2);
+    expect(first).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves no rows of a run whose re-read still answers 404 when sent again, also when it waits on another read", async () => {
+  it("leaves no rows when a run's re-read waits on another refused read", async () => {
     const client = createQueryClient();
     const error = new ApiRequestError("no trial", 404);
     const detail = vi.fn(() => Promise.reject(error));
@@ -79,7 +112,8 @@ describe("createQueryClient", () => {
     for (const read of ["detail", "task"]) client.setQueryData(["trial", "a", read], ["row"]);
     await expect(client.fetchQuery({ queryKey: ["trial", "a", "task"], queryFn: links, retryDelay: 0, staleTime: 0 }))
       .rejects.toBe(error);
-    expect(links).toHaveBeenCalledTimes(2);
+    expect(links).toHaveBeenCalledTimes(1);
+    expect(detail).toHaveBeenCalledTimes(1);
     for (const read of ["detail", "task"]) {
       expect(queryView(client.getQueryState(["trial", "a", read])!, { keepsData: true })).toBe("failed");
     }

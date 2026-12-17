@@ -159,9 +159,23 @@ file alone does not reproduce the production worker.
 | `startup.sh` | every boot: Docker (its release key checked against the pinned SHA-256 before apt trusts it), jq, OpenSSL and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, environment files, runner trust and Temporal pairs from Secret Manager, then `ge-release.service` |
 | `ge-release.sh` | `/usr/local/bin/ge-release`, a systemd service that polls `gs://<project>-main-vm-release/release.json` every 30 s and applies each new generation |
 | `compose.yaml`, `release.conf` | written at boot to `/opt/ge/compose.yaml` and `/etc/ge/release.conf` (registry, Cloud SQL instance, Temporal endpoint, release bucket); a release reads only its bucket object |
-| `ge-web-egress.service` | an nftables table loaded before `docker.service`: `web` (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port at both metadata addresses (`169.254.169.254` and `fd20:ce::254`), so it can never fetch the runtime account's token. The interface is IPv4-only today, so the IPv6 rule is preventive until the subnet gains IPv6 |
+| `ge-web-egress.service` | an nftables table ordered before `docker.service`. The `web` container (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port at both metadata addresses (`169.254.169.254` and `fd20:ce::254`), blocking access to the runtime account's token. The interface is IPv4-only today, so the IPv6 rule is preventive until the subnet gains IPv6 |
 | Temporal pairs | `/etc/ge/temporal/{main-api,main-worker}/`, uid 65532, mode 0400, mounted read-only into the API and worker |
 | Logs | Cloud Logging through Docker's `gcplogs` driver, labelled `com.docker.compose.service` |
+
+On reboot, Docker can restore the API and workers while `startup.sh` runs. Web stays down
+because its read-only Compose config needs `/run/ge-startup-ready`, which disappears on
+reboot. Startup creates the file after loading the nftables rules and finishing provisioning.
+The release watcher then starts web when it applies the current release. Docker can restart
+web after a crash under `unless-stopped` while the file exists. If the nftables load fails,
+repair it and rerun the boot script.
+
+For each Temporal client, startup parses the staged certificate and private key with OpenSSL
+and compares their public keys before replacing that client's files. A missing, malformed or
+mismatched half leaves the installed pair in place. A failed or empty read of the registry
+host, project ID, Cloud SQL instance, Temporal endpoint or release bucket preserves
+`release.conf`. Either failure leaves the watcher stopped. The plugin account, job and
+region remain optional.
 
 If the Docker key check fails after a rotation, run `curl -fsSL https://download.docker.com/linux/debian/gpg | sha256sum` and `gpg --show-keys` on the downloaded key, put the digest in `DOCKER_GPG_SHA256` and the fingerprint in the comment beside it, then rerun the boot script.
 
@@ -176,9 +190,28 @@ content. `ge-release.sh` still attempts the explicit `api` and `web` swaps on ea
 apply. Workers use ordinary Compose reconciliation: a repeated digest and unchanged
 resolved config need no worker recreation. Since 2026-11-02, `api` and `web` are
 replaced without a gap. Both listen with `SO_REUSEPORT`: the API through `ge_api.serve`, which binds only after the app has loaded,
-and the web through the image's `reuse-port.cjs` preload. `ge-release.sh` starts the new
+and the web through the image's `reuse-port.cjs` preload, which also attaches `SIGTERM`/`SIGINT`
+handlers once per HTTP server at `listen` time so idle, 0-byte, partial-header, and upgraded
+sockets are destroyed at once and each socket's active (including pipelined) responses drain
+before closing via `destroySoon()`. `ge-release.sh` starts the new
 container beside the old one (`compose up --no-deps --no-recreate --scale <svc>=2`), waits until
-`ss` shows a second listener on the port, then stops and removes the old one. Each release raises
+`ss` shows a second listener on the port, then stops and removes the old one. The compose
+file gives `api` (`uvicorn`) the workers' `stop_grace_period: 150s` for open requests (2026-12-16
+23:52:39 UTC, `ge-api-1714`). Web keeps Docker's 10 s default: `reuse-port.cjs` closes idle,
+0-byte, partial-header, upgraded, and post-response keep-alive sockets on `SIGTERM` (after `ge-web-1722`
+was force-killed at 2026-12-17 01:53:22 UTC and `ge-web-1724` at 05:36:49 UTC, while interim
+`ge-web-1723` stopped in 0.11 s at 05:34:22 UTC; the production cause remains unconfirmed because
+no per-socket trace was captured, and why `ge-web-1723` exited in 0.11 s while the other two hung
+remains open outside local reproduction). `reuse-port.cjs` now logs `ge-web sigterm idle=<n>
+active=<n> upgraded=<n> handles=<Type:n>` (appending `active_oldest_ms=<n> active_path=<path>` with
+query strings stripped and non-static identifier/token path segments normalized to `:id` when an
+active response is tracked) at shutdown (`SIGTERM`/`SIGINT`) and `ge-web sigterm closed ms=<n>`
+when the server closes, so the next release's journal shows which class and route held the old
+web. Destroying
+partial-header sockets drops mid-send
+requests whose headers have not finished and requests taking over 10 s still hit Docker's stop timeout.
+Docker sets that grace when it creates the container, so it takes effect from the release
+after the one that ships it. Each release raises
 the container number (`ge-api-2`, then `ge-api-3`). If the new container does not listen within
 `GE_HEALTH_TIMEOUT_SECONDS`, the release removes it and the plain `compose up` recreates the
 service as before. That fallback also runs once, the first time the old container predates port
@@ -710,14 +743,18 @@ so a Mac release and a merge's never overwrite each other (the loser exits with
 `ge/release-generation` names the generation it wrote, then prints `ge/release`:
 
 - `<commit> healthy`: within 120 s the API's `/health/ready` (Postgres and object storage) and the
-  web's `/health` answered `"status":"ok"`, every compose service is running, and none restarted
-  during the next 30 s (the worker answers no HTTP, so a startup crash shows only as restarts).
-  Unused images are then pruned from the 20 GB boot disk; a rollback pulls by digest.
-- `<commit> failed:<service>`: `pull`, `up`, `config`, `compose`, or the service whose health
-  check failed or the service that is not running. `/opt/ge/deploy.env.previous` holds the
-  release before it; only a re-apply of the identical release (same commit and digests,
-  even with new `release.conf` values after a boot rerun) leaves it alone, so a rebuilt
-  commit still records the build it replaced.
+  web's `/health` answered `"status":"ok"`. Every Compose service was running on both
+  sides of the 30 s settle window. The container names, restart counts and states matched
+  the snapshot taken after `compose up`. The watcher then prunes unused images from the
+  20 GB boot disk. A rollback pulls by digest.
+- `<commit> failed:<service>` names `pull`, `up`, `config`, `compose` or the affected service.
+  A failed Docker query for either snapshot reports `failed:compose`. Check for a stopped
+  worker even when the HTTP checks succeeded.
+  For manual rollback, use `/opt/ge/deploy.env.previous`. Before changing the commit,
+  control-plane digest or web digest, the watcher saves `deploy.env` there if those three
+  values match `/opt/ge/release.applied`. A successful `compose up` records that release
+  before health checks. A failed pull or up cannot supply the next rollback target.
+  Retrying the same build or changing boot settings alone preserves the backup.
 - `<commit> refused:<reason>`: the payload named a tag, a repository other than `control-plane`
   or `web` in this project's registry, or no commit sha; nothing ran.
 - `<commit> failed:config`: the boot-time `release.conf` or compose file is missing; rerun the boot script.
@@ -738,7 +775,7 @@ tick that finds nothing new opens no Deployment.
 |---|---|---|
 | Build images | CI's successful `merged` marker for the current commit on `main` | admits the commit on a hosted runner, supersedes older waiting Build runs, then on `beast`, builds or reuses each image by its own inputs and labels the digest with `sha-<commit>` when the release has deployable changes. It also builds and pushes the immutable `harbor-egress-sidecar:sha-<commit>` from the pinned Harbor. A Zero build failure emits a warning |
 | Release | a published GitHub release | names the tag's commit in its run title (`Release <tag> <sha>`) and nothing else |
-| Migrate database | every hour on a schedule (`23 * * * *` UTC), after Release succeeds, or `gh workflow run migrate-database.yml` | ships `main`'s tip (a tick) or the release's commit after refusing one off `main` or without a successful Build images `build` job; a tick or a release's run is skipped while `DEPLOY_PAUSED` is `true`, and a dispatch runs through it so Deploy stays paused; applies the commit's migrations if any landed since the last applied run, or if the newest run failed |
+| Migrate database | every hour on a schedule (`23 * * * *` UTC), after Release succeeds, or `gh workflow run migrate-database.yml` | ships `main`'s tip (a tick) or the release's commit after refusing one off `main` or without a successful Build images `build` job; a tick or a release's run is skipped while `DEPLOY_PAUSED` is `true`, and a dispatch runs through it so Deploy stays paused; applies the commit's migrations if any landed since the last applied run, or if the newest run failed; the job waits for the `database-migration-dev` required reviewer's approval before it applies anything |
 | Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, installs the main VM's `ge-release` watcher from the applied metadata before releasing, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment. Its separate `gateway` job, which does not run on a rollback, applies the LiteLLM gateway's and runtime facade's Cloud Run services, their mounted secret versions, and the direct database URL secret with its gateway access grant when `infra/litellm/` changed since the last successful `gateway-release` Deployment (2026-11-30; the facade since 2026-12-01), then turns red on what a fresh plan of that root still shows. Its `terraform` job, which also skips rollbacks and pauses with `DEPLOY_PAUSED`, applies every root `infra/terraform-roots.toml` gives it, `infra/control-plane/dev` and then `infra/gcpbatch`, after `terraform_roots.py check-plan` finds no secret version its saved plan loses, turns red on what a fresh plan still shows ("After a merge that changes the VM's config"), and then runs `scripts/sync_vm_startup.sh` to rerun `ge-dev-zero`'s startup script over IAP SSH whenever `ge-startup-hash` metadata differs from guest attribute `ge/startup-hash`, checking `ge/startup-hash` once afterwards (2026-12-02, STA-197; the main VM keeps its manual rerun step); the release job starts only after it ends, whatever its result, since the release reads main VM metadata such as `ge-zero-instance` that the apply writes. As the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, the release job runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A reused image carries each release's `sha-` tag. The cleanup also holds the current and previous successful release payloads' exact digests and their child manifests, and every `<registry>/<package>@sha256:` digest an eval bundle names, for any package. The step passes one `--keep-bundle` for each `packages/plugins/*/evals/generator/bundle.toml` it globs, so a new plugin's bundle needs no workflow edit (STA-327). On 2026-12-02 and 2026-12-03 the prune deleted the `plugin-run` build alert-triage's bundle pinned, which was older than the two newest builds, and no trial could pull its `FROM`. The hold lasts only while a bundle names the digest; alert-triage has had no bundle since its eval was deleted on 2026-12-06. Deploy records the release commit's `harbor-egress-sidecar` digest in `release.json`; `ge-release.sh` writes `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` into `deploy.env`, and the API/worker read that digest. Payloads without the key keep the configured `:main` tag. Each Deploy reads the bundles in the checkout its workflow starts from, so a re-pin lets the next prune delete the old digest. A bundle the prune cannot read, or one that names a registry reference without a full `sha256` digest, stops the pass before any registry call, as a bad payload does. If the previous successful payload is unreadable, the release skips cleanup. The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back. After the prune, Deploy resolves the Error Reporting group a merged fix names: it reads the pull request's `Error-Group:` marker, impersonates `alert-triage-resolver`, changes only `resolutionStatus`, and turns every failure into a warning. When the deployer cannot mint the resolver token, it marks the pending checkpoint retry and copies it to the fresh object too, so the next deploy retries those groups instead of resolving them unresolved |
 
 The surviving release moves production's code and schema together. Migrate runs before Deploy,
@@ -774,7 +811,10 @@ GCP trust policy that lets a tick authenticate applies only from a Deploy, so ru
 now once after the merge that adds the tick: a tick that finds a migration pending before
 that fails at authentication, changes nothing, and the next tick (or that dispatch) ships
 it. Release now, for the principal and the orchestrators during an outage, is the
-dispatch below.
+dispatch below. Every Migrate run that reaches its job waits on its Actions page for the
+`database-migration-dev` reviewer's approval (davidbzyk), a dispatch included, and later Migrate
+runs queue behind it, since the `production-migrate` group has cancel-in-progress off
+(`migrate-database.yml`, lines 155-157).
 
 A published release still ships one chosen `main` commit at once. Not every merge has a
 built image: Build skips older commits a newer merge superseded,
@@ -819,7 +859,8 @@ When `main`'s tip has no successful Build images run once its chain stops, beast
 healer repairs it, so a tick or a release can name the tip. It never dispatches Migrate: the
 hourly schedule, a release or a dispatch does that (ADR-0028), and until 2026-12-10 the
 healer dispatched Migrate whenever the tip was not live, which would deploy every merge 20
-minutes after it landed.
+minutes after it landed. It dispatches only CI, Build images and the landing deploy, never
+Migrate, so a Migrate run waiting for the `database-migration-dev` reviewer is not repaired by it.
 `ge-release-healer.timer` runs `scripts/release_healer.py` every 5 minutes from
 `~/ge-release`; a tick takes about 8 seconds, and the service stops one at 4 minutes. After
 the orchestrator restarts, `infra/beast/release.sh` links both units from that worktree and
@@ -1088,11 +1129,22 @@ undo what was done, newest first:
 - Logs: Cloud Logging, `resource.type="gce_instance"`, filtered on the container's
   `com.docker.compose.service` label, which the `gcplogs` driver copies into each entry.
   `mise run main-vm:logs` streams them into `logs/prod-<service>-<date>.log` beside the dev
-  logs, resuming where the last run stopped (`GE_LOGS_SINCE` sets how far back a first run starts,
-  default `10m`, for example `2h`;
-  delete `logs/.prod-logs-*.json` to start fresh), and `mise run main-vm:logs:prune` deletes
-  those older than 14 days, then the oldest until the rest fit 2 GB. Cloud Logging keeps
-  what a deploy's container replacement drops from `docker logs`.
+  logs, resuming where the last run stopped in a cursor per `(project, instance, zone)` named
+  `logs/.prod-logs-<project>.<instance>[@<zone>].json`; a first run after this key change ignores
+  old hyphen-joined cursor files and starts from `GE_LOGS_SINCE`, so lines inside that window can
+  repeat and older lines not covered are skipped unless `GE_LOGS_SINCE` reaches back to the last
+  cursor (`GE_LOGS_SINCE` sets how far back a first run starts, default `10m`, for example `2h`;
+  delete `logs/.prod-logs-*.json` to start fresh; old hyphen-joined `.prod-logs-*.json` and `.lock`
+  files are no longer used and can be deleted). The stream writes log and cursor files with
+  mode `0600`. Each stream keeps its own cursor lock. Streams and `mise run main-vm:logs:prune`
+  share `logs/.prod-logs.lock` because different projects and VMs write to the same dated files.
+  Before appending or pruning, the command rolls back unfinished batches from current cursors.
+  It holds the lock until it saves the new cursor or finishes pruning. An unreadable current
+  cursor can therefore stop another stream or prune. Stop older collectors before upgrading.
+  If one was interrupted, back up the logs first because its saved offsets cannot distinguish
+  later writes by another collector. Pruning deletes dated production logs older than 14 days,
+  then the oldest until the rest fit 2 GB. Cloud Logging keeps what a
+  deploy's container replacement drops from `docker logs`.
 - Shell: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap`.
 - Release state: `gcloud compute instances get-guest-attributes ge-dev-main --zone us-east1-b --query-path=ge/`.
 
@@ -1204,12 +1256,32 @@ runner has no login session, so `release.sh` points `systemctl --user` at
 A restart would fail an open `DatasetPublishWorkflow` or `DatasetImagesWorkflow` activity, so
 `release.sh` lists those two types in Temporal first. While any is open it changes nothing
 (the checkout and sync would swap the live process's code), records the commit in
-`~/.local/state/ge/release-pending`, starts the transient user unit `ge-release-apply` and
-exits 0 with a `Worker restart deferred` notice. The unit waits on each open workflow (when the wait fails, the unit asks Temporal for the run's status: completed, failed, canceled, terminated, timed out and continued-as-new count as waited on, while a failed lookup, RUNNING or any other status exits the unit for the 60 s restart), then
+`~/.local/state/ge/release-pending` and updates the copy of the script the unit runs.
+The deploy first tries to restart `ge-release-apply`, since even a stopping unit can
+still own that name. If restart fails, the deploy uses `systemd-run` to create the unit.
+If both commands fail, the deploy reports both errors and the pending commit, leaves the
+marker in place and exits 1. The deploy holds `release.lock` through dispatch. The unit
+takes the same lock before changing the checkout.
+A successful dispatch exits 0 with a `Worker restart deferred` notice. The unit waits on each open workflow (when the wait fails, the unit asks Temporal for the run's status: completed, failed, canceled, terminated, timed out and continued-as-new count as waited on, while a failed lookup, RUNNING or any other status exits the unit for the 60 s restart), then
 runs `release.sh` for the newest pending commit; a listing failure restarts the unit after
 60 s, a failed release ends the unit (systemd unloads it; the error is in `journalctl --user -u ge-release-apply`) with the commit still pending, and the next deploy
-warns about a pending commit with no unit (the case a deferral lands as the unit exits). The unit and the deploy use the default paths, with no `GE_*` overrides forwarded. `GE_RELEASE_FORCE=1 release.sh <sha>` releases over
-an open run, after `systemctl --user stop ge-release-apply` if a unit is waiting. `test_beast_release_decisions.py` checks the release branches, protected workflow query, wait outcomes, pending-commit handoff, retries and CLI arguments with mocked shell boundaries and real jq and temporary file operations. It does not exercise real env parsing, systemd chains, the cross-process release race, or a failed recursive apply: sourcing the script in a subshell under `||` suppresses Bash's error exit. While a release waits here, the API already runs the new commit, so
+warns about a pending commit with no active, activating or reloading unit.
+The unit and the deploy use the default paths, with no `GE_*` overrides forwarded.
+
+For an immediate release over an open run, stop a waiting unit with
+`systemctl --user stop ge-release-apply` first, then run `GE_RELEASE_FORCE=1 release.sh <sha>`.
+An older commit stays pending if checkout, setup, restart or the worker's
+settle check fails. Once the worker stays active with an unchanged restart
+count, the release clears a different pending SHA under `release.lock`. A waiter
+cannot restore the older revision if linking the healer then fails. A matching
+pending SHA stays until the release succeeds.
+
+`test_beast_release_decisions.py` checks the release branches, protected workflow query,
+wait outcomes, pending commits, retries and CLI arguments with mocked shell boundaries,
+real jq and temporary files. A separate Bash child exercises a failed recursive restart.
+The tests omit real env parsing, systemd chains and the cross-process release race.
+
+While a release waits here, the API already runs the new commit, so
 an execution a dataset-run cancel starts may begin `prepare` on the old worker before the cancel lands;
 the cancel still reaches it through Temporal and the run ends cancelled ([dataset loading pipeline](../architectures/dataset-loading-pipeline.md)).
 

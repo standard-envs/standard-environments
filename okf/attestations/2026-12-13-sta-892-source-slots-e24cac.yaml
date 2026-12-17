@@ -1,0 +1,119 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:43:32.977866Z"
+  kind: reread
+  status: pass
+  method: "Read the changed browsing and archive paragraphs against the harness router, worker cancellation helpers and web source query conditions."
+  details: "Remove process and caller source admission and describe client-side read sequencing."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:43:35.460166Z"
+  kind: reread
+  status: pass
+  method: "Read the source route paragraph against tree, file and both archive methods in the MCP router."
+  details: "MCP catalogue reads no longer take shared admission slots."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:43:37.005085Z"
+  kind: reread
+  status: pass
+  method: "Read the harness import paragraph against the import_repository decorator and source authorization."
+  details: "Repository imports can overlap with source reads and other imports."
+- note: "okf/adrs/adr-0027-harness-catalog-through-zero.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:43:38.469299Z"
+  kind: reread
+  status: pass
+  method: "Read default-view decision 4 and the tab-click consequence against source.tsx query enablement and source.test.tsx."
+  details: "Attribute the wait on an early tree read to the page."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:43:39.979485Z"
+  kind: reread
+  status: pass
+  method: "Read the guide descriptions against the modified MCP and Harnesses guide blocks and their source route registrations."
+  details: "Describe the two guides\u2019 updated browsing and import instructions."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:57:03.268911Z"
+  kind: reread
+  status: pass
+  method: "Read the changed source transaction passage against owned, import_repository and the non-expiring session factory."
+  details: "Release uploaded source and import lookup transactions before external I/O."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:57:04.693742Z"
+  kind: reread
+  status: pass
+  method: "Read the source metadata passage against tree, file revision and archive lookups and their commits."
+  details: "End the read transaction before CAS opens the selected archive."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-892-source-slots"
+  at: "2026-12-13T01:57:06.202353Z"
+  kind: reread
+  status: pass
+  method: "Read the harness repository import passage against load_repo_source, authorize_source_access and the archive validation and save sequence."
+  details: "Release the source lookup before GitHub and stage authorized metadata only after archive validation."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T09:20:15.680472Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after its last edit; checked the harness import paragraph against import_repository (load_repo_source, commit, authorize_source_access), ingest's reserve early return and its save (RepoSource FOR NO KEY UPDATE get, reservation delete and RepoSourceNotFound, lock_owner, insert) and RepoSourceNotFound's LookupError base; other paragraphs not checked against code."
+  details: "The version save locks the source row before the user row, writes the authorized name and branch to it, and answers 404 and frees the reservation when the source was disconnected."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T09:20:16.909733Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after its last edit; checked the early-read sentence against source.tsx query enablement, the content-read sentences against owned, private_tree, private_file and download (commit or close before CAS), and the import sentences against import_repository and ingest's save; other paragraphs not checked against code."
+  details: "The page, not source admission, sequences early reads; the import save locks source then owner, writes the authorized name and refuses a disconnected source."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T09:20:18.110159Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after the rebase; checked the source-route paragraph against mcp_tree and mcp_file (commit before version_files) and mcp_archive and its HEAD (paid_download, then close before archive_bytes); other paragraphs not checked against code."
+  details: "Catalogue reads take no admission slot and end the transaction before opening CAS."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T09:20:19.305721Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after its last edit; checked the STA-892 sentences against harnesses.json harnesses-my-harnesses-li-2 and mcp-catalog.json mcp-catalog-browse-source-p; other paragraphs not checked against the guides."
+  details: "Names the MCP guide's overlapping-reads sentence and the Harnesses guide's import and disconnect sentences."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T09:29:08.432122Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after its last edit; checked the added approval clause against approve_proposal (lock_source_import at task_qa_proposals.py:473, approved_by set at :559) and TaskQaProposal.approved_by's users FK (task_qa.py:151, fk_task_qa_proposals_approved_by); other paragraphs not checked against code."
+  details: "Says how Task QA approval takes the two rows: the source lock, then the approved_by write's key share on the user row."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T09:37:31.363149Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after its last edit; checked the duplicate-import sentence against ingest's reserve early return calling _authorized_source and commit, and the declined-finding comment against SQLAlchemy 2.0.52 rendering key_share as FOR NO KEY UPDATE; other paragraphs not checked against code."
+  details: "A duplicate import now writes the authorized name under the source lock in its own commit; a comment records why the FOR KEY SHARE review finding was declined."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T10:41:21.925940Z"
+  kind: reread
+  status: pass
+  method: "Read in full after round-2 edit; line 144 checked against _authorized_source and ingest's 404 path in harness_versions.py"
+  details: "Round 2 (PR 4069 r4944194397, r4944377851): the save keeps a name another read stored since the import read it, and a source disconnected mid-import keeps its reservation charged; checked by test_harness_version_ingest.py and the scratch-PostgreSQL smoke."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T10:41:23.124108Z"
+  kind: reread
+  status: pass
+  method: "Read in full after round-2 edit; line 50's save sentence checked against harness_versions.py ingest and _authorized_source"
+  details: "Round 2: the save writes the authorized name unless another read stored a newer one, and a disconnected import gets 404, saves nothing and keeps its storage charge; line 70's quota paragraph already says interrupted writes keep their charge."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-892-source-slots"
+  at: "2026-12-16T10:41:24.316670Z"
+  kind: reread
+  status: pass
+  method: "Read in full after round-2 edit; lines 75-78 checked against docs_seed/harnesses.json's li-2 text"
+  details: "Round 2: the Harnesses guide now says disconnecting the repository before the import finishes saves nothing but still counts toward the storage limits."

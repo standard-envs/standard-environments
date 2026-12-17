@@ -110,9 +110,13 @@ GitHub reads (like the `pending` job's deployment scan and the `migrate` job's d
 2, 4 and 8 seconds ([main VM runbook](main-vm.md)), instead of refusing the migration.
 A newer migration on `main` refuses the run and
 is applied by a release that carries it. A release's Deploy waits on
-its migrate run. The `database-migration-dev` environment has a `main` branch policy and no
-required reviewers (GitHub API, 2026-11-02), so nothing waits on a person: the owner actor
-and workflow restrictions are the authorization boundary.
+its migrate run. The `database-migration-dev` environment has a `main` branch policy and one
+required reviewer, davidbzyk (GitHub API, 2026-12-16). The migrate job waits for that review
+whenever `pending` sets `migrate=true`: a migration changed since the last applied run, no applied
+run on record, or a newest migration run that did not succeed. A release with `migrate=false` does
+not reach the job. Self-review is not prevented and admins can bypass the gate, so it adds a
+pause, not a second approver; the owner actor and workflow restrictions remain the authorization
+boundary.
 
 Deploy reports an unfinished migration's state. An unpaused automatic Deploy
 skips its apply when the unfinished migration's commit is a strict descendant
@@ -272,7 +276,7 @@ migration authority.
 ## Running and verifying
 
 When a release carries a migration, the run appears under **Actions → Migrate
-database** after its **Release** run and starts with no approval step; `Deploy` releases once
+database** after its **Release** run and, when `pending` sets `migrate=true`, waits for the required reviewer's approval; `Deploy` releases once
 it succeeds. To run it by hand, open **Run workflow**, select `main`, inspect that
 commit's migrations, and dispatch it. The job summary records the ordered migration
 chain and must end with the repository head and `0 pending`; that last line is the whole
@@ -288,6 +292,25 @@ Do not rerun the stale job.
 If Alembic fails, leave application deployment stopped, inspect the migration
 and proxy diagnostics, and use the migration's tested recovery procedure before
 retrying.
+
+### Campaign viewer repair (STA-1024-B)
+
+After the pass-4 viewer projection has shipped, run `uv run ge-ingest
+campaign-viewer-repair --dry-run` to list each campaign UUID and candidate-pair count.
+Dry run uses read-only transactions; it does not write. For a repair, obtain the
+principal's approval for the production write, then run `uv run ge-ingest
+campaign-viewer-repair`. Each campaign commits separately and prints its UUID and
+queued-pair count after commit. Restart with `--after <last-committed-campaign-uuid>`;
+if the last cursor was lost, repeating a campaign is safe. With no `--after`, the
+command starts at the beginning. The candidates include stored rows and the three
+participant sources, including orphan stored campaign IDs. The existing pass-4
+settlement computes the viewer values and removes extra rows under its pair locks.
+
+Run `uv run ge-ingest campaign-viewer-repair --audit` to compare complete expected
+and stored viewer rows in both directions in one read-only repeatable-read transaction.
+The two counts are missing-or-different and extra-or-different; a row with wrong
+fields contributes to both counts. Exit status is zero only when both counts are
+zero. The web reader switchover waits for the production repair and a zero audit.
 
 Keep migrations bounded to schema and small data changes. Run large backfills
 as resumable application jobs before or after the schema migration rather than

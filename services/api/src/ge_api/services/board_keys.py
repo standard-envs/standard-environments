@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Collection
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -17,14 +18,22 @@ from ge_api.db.tables import (
     AnalyzeBoardPart,
     AnalyzeDatasetModelStats,
     AnalyzeDatasetStats,
+    AnalyzeGroupStats,
+    AnalyzeJudgeStats,
+    AnalyzeModelStats,
     AnalyzePageKey,
     AnalyzePageKeyAsk,
     CustomBenchmark,
     LeaderboardGroup,
     LeaderboardModelSettings,
+    PublicAnalyzeAsk,
+    PublicAnalyzeBoard,
+    PublicAnalyzeInput,
+    PublicAnalyzeState,
     Trial,
     User,
 )
+from ge_api.services import analyze_stats
 from ge_api.services.analyze_stats import BOARD_OWNERS, zero_readable_boards
 from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.lock_order import lock_keys
@@ -35,7 +44,9 @@ from ge_api.services.page_keys import (
     run_benchmarks,
     store_page_keys,
 )
+from ge_api.services.public_analyze_inputs import public_inputs
 from ge_api.services.run_visibility import EVIDENCE_KEY
+from ge_api.services.task_access import public_benchmark
 from ge_api.services.task_keys import SIGNED_IN_KEY
 from ge_core.ports.identity import Principal, Role
 
@@ -133,6 +144,293 @@ async def board_keys(
     }
 
 
+async def _is_default_group(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    group: AnalyzeGroupStats,
+    defaults: dict[tuple[UUID, UUID], UUID | None],
+) -> bool:
+    """Whether *group* is the benchmark group's default partition."""
+    pair = (group.benchmark_id, group.group_id)
+    if pair not in defaults:
+        try:
+            chosen, _ = await analyze_stats.benchmark_partition(
+                session, benchmark, group.group_id, None
+            )
+            defaults[pair] = chosen.board_id
+        except analyze_stats.AnalyzeStatsUnavailable:
+            defaults[pair] = None
+    chosen_id = defaults[pair]
+    return (
+        chosen_id == group.board_id if chosen_id is not None else bool(group.is_default)
+    )
+
+
+def _state_row(
+    row: AnalyzeGroupStats | AnalyzeModelStats,
+    benchmark_id: UUID,
+    *,
+    is_default: bool,
+    waiting: bool,
+) -> PublicAnalyzeState:
+    """Build one non-grant outcome row for a live public main board."""
+    group = row if isinstance(row, AnalyzeGroupStats) else None
+    setup = row.settings_id if isinstance(row, AnalyzeModelStats) else None
+    return PublicAnalyzeState(
+        board_id=row.board_id,
+        key=SIGNED_IN_KEY,
+        benchmark_id=benchmark_id,
+        settings_id=setup,
+        group_id=group.group_id if group else None,
+        partition_id=group.partition_id if group else None,
+        is_default=is_default,
+        waiting=waiting,
+    )
+
+
+async def public_answers(
+    session: AsyncSession, board_ids: Collection[UUID]
+) -> tuple[list[PublicAnalyzeBoard], list[PublicAnalyzeState]]:
+    """Compute each shared answer or non-grant outcome with no personal rights."""
+    viewer = next(p for p, key in _stand_ins() if key == SIGNED_IN_KEY)
+    answers: list[PublicAnalyzeBoard] = []
+    outcomes: list[PublicAnalyzeState] = []
+    defaults: dict[tuple[UUID, UUID], UUID | None] = {}
+    for table in (AnalyzeGroupStats, AnalyzeModelStats):
+        query = (
+            sa.select(table, CustomBenchmark)
+            .join(CustomBenchmark, CustomBenchmark.benchmark_id == table.benchmark_id)
+            .where(table.board_id == sa.any_(uuid_array(board_ids)), public_benchmark())
+        )
+        for row, benchmark in await session.execute(query):
+            group = row if isinstance(row, AnalyzeGroupStats) else None
+            setup = row.settings_id if isinstance(row, AnalyzeModelStats) else None
+            default = (
+                await _is_default_group(session, benchmark, group, defaults)
+                if group
+                else False
+            )
+            try:
+                checked = await analyze_stats._checked_benchmark_board(
+                    session,
+                    viewer,
+                    benchmark,
+                    group.group_id if group else None,
+                    group.partition_id if group else None,
+                    setup,
+                )
+            except analyze_stats.AnalyzeStatsUnavailable:
+                outcomes.append(
+                    _state_row(
+                        row,
+                        benchmark.benchmark_id,
+                        is_default=default,
+                        waiting=False,
+                    )
+                )
+                continue
+            # Review finding (r4961984141, no-trial task_ids unchecked) shown invalid:
+            # `*checked` below passes `compared` to `_status`, `_document`/`q.TASKS`
+            # carry covered-trial tasks only (no-trial tasks only affect `task_count`),
+            # and REST `_served` / custom `zero_readable_boards` check covered trials.
+            main, judge, _, pending = checked
+            # A pending request may select a different marked partition. Never
+            # grant its parts to the requested partition.
+            if main.board_id != row.board_id:
+                outcomes.append(
+                    _state_row(
+                        row,
+                        benchmark.benchmark_id,
+                        is_default=default,
+                        waiting=pending,
+                    )
+                )
+                continue
+            trials = {*main.trial_ids, *(judge.trial_ids if judge else ())}
+            if (await analyze_stats._hidden_tasks(session, viewer, trials))[0]:
+                outcomes.append(
+                    _state_row(
+                        row,
+                        benchmark.benchmark_id,
+                        is_default=default,
+                        waiting=False,
+                    )
+                )
+                continue
+            answers.append(
+                PublicAnalyzeBoard(
+                    board_id=main.board_id,
+                    key=SIGNED_IN_KEY,
+                    benchmark_id=benchmark.benchmark_id,
+                    settings_id=setup,
+                    group_id=group.group_id if group else None,
+                    partition_id=group.partition_id if group else None,
+                    is_default=default,
+                    computed_at=main.computed_at,
+                    judge_board_id=judge.board_id if judge else None,
+                    judge_computed_at=judge.computed_at if judge else None,
+                    status=await analyze_stats._status(session, viewer, *checked),
+                )
+            )
+    return answers, outcomes
+
+
+def _versions(board_ids: Collection[UUID]) -> sa.CompoundSelect[Any]:
+    """The two document versions that would be served for each current main board."""
+    group, judge, model = AnalyzeGroupStats, AnalyzeJudgeStats, AnalyzeModelStats
+    named = sa.any_(uuid_array(board_ids))
+    return sa.union_all(
+        sa.select(group.board_id, group.computed_at, judge.board_id, judge.computed_at)
+        .outerjoin(judge, judge.benchmark_id == group.benchmark_id)
+        .where(group.board_id == named),
+        sa.select(model.board_id, model.computed_at, sa.null(), sa.null()).where(
+            model.board_id == named
+        ),
+    )
+
+
+async def _replace_public(
+    session: AsyncSession, table: Any, rows: list[dict[str, Any]]
+) -> None:
+    """Write only changed answers or private input lists, keyed by main board."""
+    if not rows:
+        return
+    put = insert(table.__table__)
+    changed = {name: put.excluded[name] for name in rows[0] if name != "board_id"}
+    await session.execute(
+        put.on_conflict_do_update(
+            index_elements=[table.board_id],
+            set_=changed,
+            where=sa.or_(
+                *(getattr(table, k).is_distinct_from(v) for k, v in changed.items())
+            ),
+        ),
+        rows,
+    )
+
+
+async def drain_public_asks(
+    factory: async_sessionmaker[AsyncSession],
+) -> tuple[bool, bool]:
+    """Prepare answers outside the pass-five lock, then publish still-current pairs."""
+    ask, watch, state = PublicAnalyzeAsk, PublicAnalyzeInput, PublicAnalyzeState
+    async with factory.begin() as session:
+        await session.execute(
+            sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        )
+        snapshot = await session.execute(
+            sa.select(
+                ask.board_id,
+                ask.generation,
+                sa.func.array_agg(watch.source_id).filter(watch.source_id.is_not(None)),
+            )
+            .outerjoin(watch, watch.board_id == ask.board_id)
+            .group_by(ask.board_id, ask.generation)
+        )
+        seen = {b: (generation, set(ids or ())) for b, generation, ids in snapshot}
+        if not seen:
+            return False, False
+        inputs = await public_inputs(session, seen.keys())
+        # A newly linked input could have changed before we knew to watch it.
+        # Register it first and let the resulting ask read a fresh snapshot.
+        expand = {b for b, ids in inputs.items() if ids - seen[b][1]}
+        eligible = inputs.keys() - expand
+        answers, outcomes = (
+            await public_answers(session, eligible) if eligible else ([], [])
+        )
+
+    async with factory.begin() as writer:
+        await writer.execute(sa.select(sa.func.pg_advisory_xact_lock(1034, 1)))
+        current = await writer.execute(
+            sa.select(ask.board_id, ask.generation).where(
+                ask.board_id == sa.any_(uuid_array(seen))
+            )
+        )
+        valid = {b for b, g in current if seen[b][0] == g}
+        if not valid:
+            return False, False
+        versions = set(await writer.execute(_versions(valid)))
+        wanted = {}
+        for answer in answers:
+            b = answer.board_id
+            if (
+                b,
+                answer.computed_at,
+                answer.judge_board_id,
+                answer.judge_computed_at,
+            ) not in versions:
+                valid.discard(b)
+            elif b in valid:
+                wanted[b] = {
+                    c.name: getattr(answer, c.name)
+                    for c in PublicAnalyzeBoard.__table__.columns
+                }
+        expand &= valid
+        done = valid - expand
+        wanted_states = {
+            item.board_id: {
+                c.name: getattr(item, c.name)
+                for c in PublicAnalyzeState.__table__.columns
+            }
+            for item in outcomes
+            if item.board_id in done and item.board_id not in wanted
+        }
+        if removed := done - inputs.keys():
+            await writer.execute(
+                sa.delete(watch).where(watch.board_id == sa.any_(uuid_array(removed)))
+            )
+        added: list[tuple[UUID, UUID]] = []
+        dropped: list[tuple[UUID, UUID]] = []
+        for b in valid & inputs.keys():
+            previous = seen[b][1]
+            ids = inputs[b] | previous if b in expand else inputs[b]
+            added.extend((source_id, b) for source_id in sorted(ids - previous))
+            dropped.extend((source_id, b) for source_id in sorted(previous - ids))
+        if dropped:
+            pair = (watch.source_id, watch.board_id)
+            gone_inputs = in_arrays(
+                pair,
+                uuid_array(source_id for source_id, _ in dropped),
+                uuid_array(board_id for _, board_id in dropped),
+            )
+            await writer.execute(sa.delete(watch).where(gone_inputs))
+        if added:
+            pairs = sa.select(
+                sa.func.unnest(uuid_array(source_id for source_id, _ in added)),
+                sa.func.unnest(uuid_array(board_id for _, board_id in added)),
+            )
+            await writer.execute(
+                insert(watch)
+                .from_select(["source_id", "board_id"], pairs)
+                .on_conflict_do_nothing()
+            )
+        if expand:
+            await writer.execute(
+                sa.update(ask)
+                .where(ask.board_id == sa.any_(uuid_array(expand)))
+                .values(generation=sa.text("DEFAULT"))
+            )
+        if gone := done - wanted.keys():
+            await writer.execute(
+                sa.delete(PublicAnalyzeBoard).where(
+                    PublicAnalyzeBoard.board_id == sa.any_(uuid_array(gone))
+                )
+            )
+        await _replace_public(writer, PublicAnalyzeBoard, list(wanted.values()))
+        if stale_states := done - wanted_states.keys():
+            await writer.execute(
+                sa.delete(state).where(
+                    state.board_id == sa.any_(uuid_array(stale_states))
+                )
+            )
+        await _replace_public(writer, state, list(wanted_states.values()))
+        if done:
+            await writer.execute(
+                sa.delete(ask).where(ask.board_id == sa.any_(uuid_array(done)))
+            )
+    return bool(valid), False
+
+
 async def _store(session: AsyncSession, board_ids: Collection[UUID]) -> None:
     """Make the stored keys of *board_ids* the rule's, writing only the rows that
     differ, so Zero sees no write for a key that stays; the caller holds the lock."""
@@ -206,7 +504,7 @@ async def _nothing_stale() -> None:
     """Write no asks at worker start: each outstanding ask is already a row."""
 
 
-async def page_key_asks(
+async def _page_key_asks(
     factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
     """Serve each page key ask as it commits (`serve_asks`), with no gap after it."""
@@ -219,6 +517,29 @@ async def page_key_asks(
 
     queue = AskQueue("page key ask", PAGE_KEY_SUBJECT, _nothing_stale, drain)
     await serve_asks(queue, stop)
+
+
+async def _public_asks(
+    factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
+) -> None:
+    """Drain public board changes on the existing page wake with independent retries."""
+
+    async def drain() -> tuple[bool, bool]:
+        """Process the public requests visible at the wake."""
+        return await drain_public_asks(factory)
+
+    await serve_asks(
+        AskQueue("public Analyze", PAGE_KEY_SUBJECT, _nothing_stale, drain), stop
+    )
+
+
+async def page_key_asks(
+    factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
+) -> None:
+    """Run both consumers without blocking page keys on public status calculation."""
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(_page_key_asks(factory, stop))
+        tasks.create_task(_public_asks(factory, stop))
 
 
 async def store_run_page_keys(

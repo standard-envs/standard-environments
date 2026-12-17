@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { ZeroReadProvider, useZeroAgentVerdicts } from "./zero-reads";
-import { resetSync, sync } from "./zero-reads.test-support";
+import { resetSync, sync, syncJwt } from "./zero-reads.test-support";
 import { beacons } from "@/test/beacons";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -17,7 +17,7 @@ afterEach(resetSync);
 // Review finding (PR #3475): each test title documents its callback, as in the Zero handler tests.
 it("waits for the first committed build and accepts a built empty roster", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Display the reader's pending or complete answer. */
   function Probe() {
     const rows = useZeroAgentVerdicts("alice", true);
@@ -41,7 +41,7 @@ it.each([
   { label: "dirty", marker: [{ userId: "alice", dirtyVersion: "building", verdicts: [] }] },
 ])("falls back to REST when the first verdict marker stays $label past the deadline", async ({ marker }) => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Display whether Zero is still pending or asks the caller to use REST. */
   function Probe() {
     const rows = useZeroAgentVerdicts("alice", false);

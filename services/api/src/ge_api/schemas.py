@@ -5057,6 +5057,18 @@ class BenchmarkLeaderboardRow(BaseModel):
     evidence: list[BenchmarkLeaderboardEvidence]
     original_configurations: list[dict[str, Any]] = Field(default_factory=list)
     usage: BenchmarkLeaderboardUsage = Field(default_factory=BenchmarkLeaderboardUsage)
+    #: Build-only display effort across included digests; never serialized or stored.
+    _included_effort_label: str | None = PrivateAttr(default=None)
+
+    def with_included_effort(self, label: str | None) -> Self:
+        """Record the build-only display effort across included digests."""
+        self._included_effort_label = label
+        return self
+
+    @property
+    def included_effort_label(self) -> str | None:
+        """Build-only display effort across included digests, or None if unset."""
+        return self._included_effort_label
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -6383,6 +6395,20 @@ class ObservabilityTrialSetWrite(BaseModel):
     """An explicit set of trials to observe, such as one leaderboard row's evidence."""
 
     trial_ids: list[UUID] = Field(min_length=1)
+
+
+class AnalysisJobsRead(BaseModel):
+    """The jobs whose analyses a row lists, the target `GET /analyses?job_id=` names."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Review (PR 4058), shown invalid: a cap on how many jobs one read names.
+    # No measured incident needs one (CLAUDE.md Code rule 12, 2026-12-16). The jobs
+    # lookups compile to a fixed parameter count for 1 job and for 362.
+    job_ids: list[UUID] = Field(min_length=1)
+    limit: int | None = Field(default=None, ge=1)
+    cursor: str | None = None
+    comparisons: bool = False
 
 
 class ObservabilitySnapshotRead(BaseModel):

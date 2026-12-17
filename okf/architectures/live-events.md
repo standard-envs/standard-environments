@@ -204,8 +204,8 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   refusal status on its error and is not asked again on a heartbeat. On every page, a 403 on any read also drops the rows that query had
   cached, and the read is not retried (`createQueryClient` in `web/src/lib/query-client.ts`).
   A 404 on a read of a run, its trials or its group drops its rows too (`RUN_ROOTS`, 2026-12-08),
-  because that is how the API refuses one. It is first retried once, like any other 404, so those
-  rows stay a little longer: about 3.5 seconds on a trial page, where one read waits on another.
+  because that is how the API refuses one. Those reads are not retried after a 404; a 404 on
+  another query still gets the usual single retry.
   A viewer who lost access (a run or benchmark made private, removal from an org, a revoked
   key) then sees the page's failure view instead of those rows. Copies a page keeps outside the
   cache are dropped on the same 403 (`refusedAccess`): `usePersonNames` drops the names it kept
@@ -252,13 +252,25 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   Docker daemon on a Local Docker readiness read and at task launch. Choose Recheck readiness
   after a Docker daemon change. If an explicitly chosen grading lane becomes unavailable,
   both grading actions wait for a ready or preparable lane selection.
-- The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections)
-  re-reads on `leaderboard:<dataset id>` and, while either read said scores were updating,
+- The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections; and
+  `useDatasetLeaderboardSnapshot` for `BenchmarkAnalyze` SE Analyze, while `analyze-candidates` keeps its run-group wake)
+  reads signed-in Zero first (`datasets.rounds` and `canonicalBenchmarks.membersByOrdinals`) and,
+  during REST fallback (signed-out, derived corpus, non-UUID or disconnected client, withdrawal,
+  unpublished header, or missing or incomplete members),
+  re-reads on `leaderboard:<dataset id>` and, while either unmasked REST section says scores are updating,
   on `scores`, which re-reads both because a drain can add a completed round. The two
   sections share one subscription on the `leaderboard` key prefix, so one event re-reads
   both once; a subscription per section would purge and message the account's other tabs
   twice. Each read records a start order, so a progress response that started before the
-  completed response cannot make a stale Building state win. They no
+  completed response cannot make a stale Building state win. Status comes from the header's
+  `scores_updating` and `scores_stale` flags; a withdrawal or a disconnect after Zero answered
+  clears every cached snapshot and offset under `["datasets", viewer, datasetId, "leaderboard"]`,
+  aborts in-flight REST reads and masks until a fresh REST answer, and shows Building while the
+  board is unpublished, then live rows resume on republish. `useDatasetLeaderboardSnapshot` filters
+  the live `datasets.rounds` header to its completed rows (the subscription still carries the
+  board's incomplete rows) and opens no member, name or progress read; the live Standard and Analyze
+  boards omit the client limit and offset, listing every completed round while REST's snapshot
+  still returns at most 1,000 and reports the real total. They no
   longer re-read on window focus (2026-11-27). Only the progress section's first load keeps
   the client default of two tries (`firstLoadRetries` in `web/src/data/hooks.ts`). Every read
   after its first success or final failure tries once, so a failing refresh does not delay the
@@ -506,6 +518,25 @@ account's own boards and pages again and deletes the asks it read, in one commit
 asks and is retried on `serve_asks`' backoff; no cap bounds it. Nothing on the page
 subscribes to it: the page receives the key rows through Zero.
 
+The same wake also serves `public_analyze_asks` through a separate `serve_asks`
+consumer in `page_key_asks` (STA-1034, revision `1034ad5e001a`). Pass five of
+[ADR-0054](../adrs/adr-0054-deferred-settlement-lock-order.md) records changes to
+coverage, access, marks, score queues, grades and reports. An insert or generation
+update wakes the worker. Registering a new input requests a fresh snapshot.
+A failed transaction leaves work for failure backoff, restart or reconnect.
+[ADR-0061](../adrs/adr-0061-public-analyze-boards.md) describes the publication race.
+
+A custom benchmark's ordinary readers' stored answer is asked for the same way (revision
+`0f5f56b23476`, 2026-12-16, STA-878c, `services/reader_changes.py`). Each table the readers'
+scope reads has its own trigger function (`capture_reader_change_<table>`): an update that
+changes a compared column appends one `reader_change_asks` row per row, an insert or delete one
+per statement with rows, in the writer's commit, and each sends `queue:reader-changes` on
+`ge_worker_queues`; a TRUNCATE appends an `everything` ask. The worker's control consumer `reader_change_asks` reads every ask, routes each to a
+`reader_change_debts` row per benchmark it can move, deletes exactly the asks it read and
+asks those benchmarks' rebuilds, in one commit; the rebuild's reader step deletes the debt
+it rewrote (`okf/architectures/analyze-board.md`). A pass that fails keeps its asks and is
+retried on `serve_asks`' backoff. Nothing on the page subscribes to it.
+
 A custom benchmark's stored behind-forks flag (`custom_benchmark_behind_forks`, revision
 `f3b9c4d8e201`, 2026-12-01, STA-139) works the same way (`services/behind_fork_state.py`).
 Statement triggers on `custom_benchmarks`, `custom_benchmark_tasks`, `tasks`, `task_shares`,
@@ -565,7 +596,7 @@ writes send neither subject.
 | `credentials`, `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages; `useRepoImports` subscribes to `repo_imports` only on REST fallback while Zero streams live progress (`okf/architectures/zero-display-sync.md`); since 2026-11-21 no web page subscribes to `skill2env`, which the API still sends |
 | `gateway_calls` | user id | that user alone (`self` kind, no admin bypass; STA-774 / ADR-0029): statement-level `AFTER INSERT`, `AFTER UPDATE` and `AFTER DELETE` triggers on `gateway_call_records` (`20261211_gateway_call_records_live`) send `gateway_calls:<user_id>` once per affected owner per statement so live tailing clients and the Settings > API keys run-calls panel (`liveSubject.gatewayCalls`, STA-510) re-read `GET /settings/gateway-calls/records` without polling |
 | `trace_folders` | user id | that user: a trace folder of theirs created, renamed, deleted, shared to them or unshared from them (2026-12-04, STA-284), queued with `trace_folder` by `notify_trace_folder` for the owner and every sharee |
-| `scores` | none | any signed-in viewer: the score drain finishing. Statement triggers (`a512af7012c9`, STA-121) queue job-scoped score refreshes for matching gateway calls on insert or relevant backfill update. Late samples and session anchors reach Analyze through the existing drain. The new projector also marks retained samples with missing TTFT on startup. |
+| `scores` | none | any signed-in viewer: the score drain finishing, or a custom benchmark stored-rounds header replacement (`_write_stored_rounds`, which since STA-868A / [ADR-0058](../adrs/adr-0058-custom-benchmark-rounds-freshness.md) also writes deferred `coverage_*` freshness fields fed by pass-3 `run_group_revisions` triggers without changing the `scores` notification). Statement triggers (`a512af7012c9`, STA-121) queue job-scoped score refreshes for matching gateway calls on insert or relevant backfill update. Late samples and session anchors reach Analyze through the existing drain. The new projector also marks retained samples with missing TTFT on startup. |
 | `lane_readiness` | none | any signed-in viewer: this deployment's runner policy selection or stored readiness result changed |
 | `docs` | none | any signed-in viewer: publication and public contributions |
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
@@ -597,7 +628,11 @@ unavailable tasks or runs or no active owner, deletes it, and its mark with it).
 Migration `20261127_live_rounds_header_built` adds `stored_dataset_rounds` to that lookup
 and the delete trigger, so a dataset's rounds lap sends `leaderboard:<dataset id>` even
 when no saved group compares it (the header's mark clears in the commit that writes its
-rows; an update of the header is not a delete, so a lap sends once). A save's
+rows; an update of the header is not a delete, so a lap sends once). Migration
+`20261216_stored_dataset_round_withdrawal` (STA-1018, ADR-0053) adds
+`live_leaderboard_published_change` on `stored_dataset_rounds` (`AFTER UPDATE OF published`,
+`WHEN (OLD.published IS DISTINCT FROM NEW.published)`), sending `leaderboard:<dataset id>`
+immediately when a write transaction withdraws a header or a rebuild republishes it. A save's
 marked placeholder sends nothing. A leaderboard answered Building waits on it and reads its page once more
 (`okf/architectures/analyze-board.md`). Its kind is `open_id`, which `readable_subjects`
 admits for any viewer when the key parses as a row id; the subject carries no content, so it
@@ -1021,12 +1056,15 @@ When the API server begins shutting down (`_GracefulServer.shutdown` in `service
 it sets `app.state.stream_shutdown` before uvicorn waits for active tasks to finish, so open SSE streams
 (`/live/stream`, `/trials/{id}/stream`, `/task-qa/sessions/{id}/stream`, and `/task-qa/runtime/{id}/{gen}/events`)
 return cleanly and finish their HTTP/1.1 chunked responses instead of blocking until Docker sends `SIGKILL`.
-On the web bridge (`web/src/lib/api-transport.ts`), a single `SIGTERM` listener installed while any SSE stream
-is open (`closeEventStreamsForShutdown`) cancels active upstream SSE readers and closes their downstream
-`ReadableStream`s so Next.js's `server.close()` drains without `SIGKILL`, and both `withLiveDeadline` and
-`withEventStreamShutdown` close the downstream stream cleanly (`controller.close()`) rather than erroring it
+On the web bridge (`web/src/lib/api-transport.ts`), a single `SIGTERM` listener installed while any proxied
+response body is open (`closeEventStreamsForShutdown`) cancels active upstream readers and ends their
+downstream `ReadableStream`s for every proxied body across the `/api/ge` bridges (JSON, artifact downloads and
+streamed responses) and the CLI proxy (`web/src/app/api/cli-proxy`), so Next.js's `server.close()` drains
+without `SIGKILL`. `withLiveDeadline` and `withShutdownClose` end SSE bodies cleanly (`controller.close()`)
 when an AuthKit expiry deadline fires or the upstream socket terminates while the client is still connected
-(client-aborted disconnects still propagate the abort error). Clean EOF lets Next.js finish chunked framing
+(client-aborted disconnects still propagate the abort error); `withShutdownClose` errors non-SSE bodies
+(`controller.error(...)`) on shutdown, for a body that starts after shutdown began, or on upstream failure,
+so a truncated transfer cannot look complete. Clean EOF lets Next.js finish chunked framing
 (`res.end()`) instead of destroying the response socket (`res.destroy()`), so Cloudflare closes HTTP/2 streams
 with `END_STREAM` rather than `RST_STREAM` (`net::ERR_HTTP2_PROTOCOL_ERROR`) and `EventSource` or
 `trial-stream.ts` reconnects cleanly.
@@ -1052,9 +1090,11 @@ hears re-reads once; "hears" means the subjects the `ready` frame lists as kept,
 server refused on an earlier stream and accepts now re-reads too. When a subscription joins a stream that already hears its subject, it
 re-reads only if a frame for that subject arrived after its query's read began.
 A subscription can ask for no catch-up (`catchUp` false on `useLiveSubjects` or
-`LiveEvents.add`). A newly ready stream then re-reads it only for a subject an earlier `ready`
-left out, or when its query's read began before it subscribed, as a cached read does when a panel
-reopens. Frames, a drop, `resync` and failed-read retries treat it like any other subscription.
+`LiveEvents.add`, including function-callback subscriptions with no `since` such as a
+Zero-backed custom benchmark detail's grant listener). A newly ready stream re-reads it only
+for a subject an earlier `ready` left out, or when a query read began before subscription,
+as a cached read does when a panel reopens. Frames, a drop and `resync` still rerun it;
+heartbeat failed-read retries cover query-key subscriptions only.
 `RunGroupsTable` asks for this on an expanded row whose Zero row says nothing is running, so the
 panel reads its detail, cohort, lineage and retry state once on expand. A change committed
 between those reads and the stream's `ready` (the stream took 0.26 to 0.77 s to open on dev,
@@ -1068,7 +1108,13 @@ current stream must have requested the exact leaderboard subject. Its ready
 frame settles coverage or omission, and failure, hiding or the one-second
 deadline also releases the page. During a covering handover the wait ends after
 the old end and the buffered invalidations. Ordinary ready, change and recovery
-invalidations still run, so a page already reading catches up. See
+invalidations still run, so a page already reading catches up. The cold Standard
+and Model group summaries wait the same way on the viewer's definition subject,
+and Analyze's model rows on the leaderboard subject. The stored row's first
+delivery asks for no second Standard summary; a rebuild committed before that
+delivery waits for the next change. Analyze subscribes both with
+the summary, so one ready releases both. A Standard tab with no group named
+subscribes its page after the summary answers and waits for a second ready. See
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 
 A direct task-share change can leave a group or trial control visible until its next
@@ -1458,7 +1504,13 @@ authorization and durable evidence rules.
   `human-review-repair` via `prepare_human_reviews` as isolated steps so tenant-amplifiable
   local recovery or review storage I/O cannot delay revocation wakes; at
   `reconcile_interval_seconds=0` it still runs those local recovery and
-  repair steps every 300 s while skipping remote provider scans. Control workers also run one
+  repair steps every 300 s while skipping remote provider scans. Human review uses the
+  same sweep to seed reviewed owners, transfer captured requests and rank outstanding
+  work alongside the full selector. Direct job events bypass transfer. Both paths
+  commit an attempt token before preparation and credit only observed recipients
+  after checking current job routes. A conflict leaves work for the next finish or
+  reconcile. Private recovery writes add no Zero event or timer.
+  Control workers also run one
   full `reconcile_campaigns`, `sync_workos_identities` and harness release sync passes asynchronously
   at startup (with failure-only backoff), and supervise `invitation_expiries` to delete expired
   `people_invitations` at their stored `expires_at` via `pg_notify('ge_worker_queues', 'queue:invitation-expiry')`.

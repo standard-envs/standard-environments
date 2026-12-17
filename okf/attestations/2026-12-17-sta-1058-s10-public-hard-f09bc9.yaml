@@ -1,0 +1,28 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1058-s10-public-hard"
+  at: "2026-12-17T14:03:49.901843Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because infra/main-vm/env.example changed; the change rewords only the GE_METER__GATEWAY_HOOK_TOKEN comment (it now also guards /internal/gateway/record-switch). Searched each note for gateway_hook_token, GATEWAY_HOOK, hook token, saved-keys, record-switch, record switch and env.example: none states the hook token's routes; live-events.md:984-994 (gateway-sync asks, record_switch) was read and still holds, since the API's first-use write adds no ask. The rest of each note was not read."
+  details: "No note text changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1058-s10-public-hard"
+  at: "2026-12-17T14:03:49.901843Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because infra/main-vm/env.example changed; the change rewords only the GE_METER__GATEWAY_HOOK_TOKEN comment (it now also guards /internal/gateway/record-switch). Searched each note for gateway_hook_token, GATEWAY_HOOK, hook token, saved-keys, record-switch, record switch and env.example: none states the hook token's routes; live-events.md:984-994 (gateway-sync asks, record_switch) was read and still holds, since the API's first-use write adds no ask. The rest of each note was not read."
+  details: "No note text changes."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1058-s10-public-hard"
+  at: "2026-12-17T14:03:49.901843Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because infra/main-vm/env.example changed; the change rewords only the GE_METER__GATEWAY_HOOK_TOKEN comment (it now also guards /internal/gateway/record-switch). Searched each note for gateway_hook_token, GATEWAY_HOOK, hook token, saved-keys, record-switch, record switch and env.example: none states the hook token's routes; live-events.md:984-994 (gateway-sync asks, record_switch) was read and still holds, since the API's first-use write adds no ask. The rest of each note was not read."
+  details: "No note text changes."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1058-s10-public-hard"
+  at: "2026-12-17T14:03:52.272191Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/proxy.test.ts changed; the change adds two cases (record-switch exempt, record-switchx not) to the gateway-relay matcher test. Searched the note for proxy.test, proxy.ts, matcher and internal/gateway: it names proxy.test.ts only as a source (line 32) and states nothing about the gateway relays. The rest of the note was not read."
+  details: "No note text changes."

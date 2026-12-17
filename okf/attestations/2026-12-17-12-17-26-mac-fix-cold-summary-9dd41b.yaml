@@ -1,0 +1,20 @@
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "agent8/12-17-26-mac-fix-cold-summary"
+  at: "2026-12-17T05:58:19.712702Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against the first-row latch in leaderboard-group-bar.tsx and groupChangedAt and useRefreshComparisonMetadata in zero-leaderboard-page.ts."
+  details: "The stored row's first delivery asks for no second Standard summary; a rebuild committed before that delivery waits for the next change, because the summary carries no stamp."
+- note: "okf/architectures/live-events.md"
+  by: "agent8/12-17-26-mac-fix-cold-summary"
+  at: "2026-12-17T05:58:22.088229Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the cold first-read paragraph (ADR-0049) against the latch in leaderboard-group-bar.tsx; the rest of the note was not read."
+  details: "The stored row's first delivery asks for no second Standard summary."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent8/12-17-26-mac-fix-cold-summary"
+  at: "2026-12-17T06:07:34.777412Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because it lists live-events.md as a source. Searched it for leaderboard, summary and ADR-0049 with no match, and read its front matter and Live subjects section (docs_drafts and docs subjects); the rest was not read."

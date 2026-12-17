@@ -10,6 +10,7 @@ import { resetVisibility, showDocument } from "@/test/visibility";
 import type { Schema } from "../../../services/zero/src/schema";
 import type { DeadlineReason, LeaderboardReason } from "./zero-fallback.test-support";
 import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroJobs, useZeroReadClient, useZeroRunGroupList, useZeroTrialDisplay } from "./zero-reads";
+import { syncJwt } from "./zero-reads.test-support";
 
 const sync = vi.hoisted(() => ({ constructFails: false, options: [] as Record<string, unknown>[], listeners: [] as ((...args: unknown[]) => void)[], connection: "connected", connectionListeners: new Set<(state: { name: string }) => void>() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "alice" } }) }));
@@ -56,7 +57,7 @@ beforeEach(() => {
   window.history.pushState({}, "", `/case-${cases}`);
   startNavigation();
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  stubFetch(Response.json({ token: "sync-jwt" }));
+  stubFetch(Response.json({ token: syncJwt("sync-jwt", "alice") }));
 });
 
 afterEach(() => {
@@ -128,12 +129,12 @@ it("has a case for every reason in the registry that this file or the leaderboar
   expect([...Object.keys(CASES), ...elsewhere].sort()).toEqual(Object.keys(registry.reasons).sort());
 });
 
-it("reports a list read's complete empty answer as no-row", async () => {
+it("reports an incomplete list read as no-row", async () => {
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(2));
   act(() => {
     sync.listeners[0]([], "complete");
-    sync.listeners[1]([], "complete");
+    sync.listeners[1]([{ groupId: "g1" }], "complete");
   });
   await waitFor(() => expect(fallbacks()).toEqual(["runGroups.forSource: no-row"]));
 });

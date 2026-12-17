@@ -1386,11 +1386,12 @@ export function AgentSelector({
             .some((model) => model.providerModelId === gatewayModel) ||
             agent.modelCatalog.choices.includes(gatewayModel ?? "") ||
             Boolean(agent.gatewayModels?.choices.includes(gatewayModel ?? ""));
+          const liveModel = target.gateway && target.credentialId ? undefined : liveModels[target.providerModelId ?? ""];
           const selectedModel = pickedCatalogModel(
             agent,
             target,
             agentUsesGatewayRoute(agent, target.providerModelId, target.gateway, target.credentialId),
-          ) ?? liveModels[target.providerModelId ?? ""];
+          ) ?? liveModel;
           const selfHostedTarget = agentOffersSelfHostedModel(
             agent,
             target.providerModelId,
@@ -1452,7 +1453,7 @@ export function AgentSelector({
           // An unstamped embedded row is the owner's key's.
           const targetProvider =
             (embeddedRow ? (embeddedRow.provider ?? OWNER_KEYS_PROVIDER) : undefined) ??
-            liveModels[target.providerModelId ?? ""]?.provider ??
+            liveModel?.provider ??
             (target.providerModelId &&
             target.gateway === "litellm" &&
             ownerKeysProviders.includes(OWNER_KEYS_PROVIDER)
@@ -1893,10 +1894,12 @@ export function AgentSelector({
                       onSelect={(option: OpenRouterModelOption) => {
                         // A pick beyond the embedded page keeps its tiers here
                         // so catalog-bound controls still render (Devin, PR 388).
-                        setLiveModels((current) => ({
-                          ...current,
-                          [option.providerModelId]: liveModelFromOption(option),
-                        }));
+                        if (!option.credentialId) {
+                          setLiveModels((current) => ({
+                            ...current,
+                            [option.providerModelId]: liveModelFromOption(option),
+                          }));
+                        }
                         onTargetsChange(
                           targets.map((item, itemIndex) =>
                             itemIndex === index

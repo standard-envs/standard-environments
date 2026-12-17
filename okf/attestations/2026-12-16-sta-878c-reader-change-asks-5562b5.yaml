@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-878c-reader-change-asks"
+  at: "2026-12-16T20:00:28.633214Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through its dependency on analyze-board.md. git grep -nE (uncut) for reader_change, reader change, audience, leaderboard_totals_audiences, ReaderChange, reader_fresh, queue:reader, db/tables/__init__, analyze-board.md and live-events.md; every hit read in context. 4 hits: line 12 is the front-matter dependency; line 63 links analyze-board.md's 'Round completion on a Standard saved group'; line 156 is campaign_keys' audience:signed_in key; line 242 links live-events.md for run summary asks and names Zero display sync's least-privileged audience check. None names reader totals, reader change asks or debt. The rest of the body was not read."
+  details: "STA-878c adds ReaderChangeAsk and ReaderChangeDebt to the db/tables exports, a reader-debt section to analyze-board.md and a reader change ask paragraph to live-events.md."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-878c-reader-change-asks"
+  at: "2026-12-16T20:00:31.008727Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through its dependencies on live-events.md and db/tables/__init__.py. git grep -nE (uncut) for reader_change, reader change, audience, leaderboard_totals_audiences, ReaderChange, reader_fresh, queue:reader, db/tables/__init__, analyze-board.md and live-events.md; every hit read in context. 16 hits: lines 9 and 12 are front-matter dependencies; lines 54-238 (14 hits) are the audience of docs comments, threads and proposals. None names reader totals, reader change asks or debt. The rest of the body was not read."
+  details: "STA-878c adds ReaderChangeAsk and ReaderChangeDebt to the db/tables exports, a reader-debt section to analyze-board.md and a reader change ask paragraph to live-events.md."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-878c-reader-change-asks"
+  at: "2026-12-16T20:00:33.577089Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through its dependency on db/tables/__init__.py. git grep -nE (uncut) for reader_change, reader change, audience, leaderboard_totals_audiences, ReaderChange, reader_fresh, queue:reader, db/tables/__init__, analyze-board.md and live-events.md; every hit read in context. 1 hit: line 54, the front-matter covers entry. The body was not read."
+  details: "STA-878c adds ReaderChangeAsk and ReaderChangeDebt to the db/tables exports, a reader-debt section to analyze-board.md and a reader change ask paragraph to live-events.md."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-878c-reader-change-asks"
+  at: "2026-12-16T20:00:35.927805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through its dependency on db/tables/__init__.py. git grep -nE (uncut) for reader_change, reader change, audience, leaderboard_totals_audiences, ReaderChange, reader_fresh, queue:reader, db/tables/__init__, analyze-board.md and live-events.md; every hit read in context. 22 hits: lines 339 and 348 are earlier attestation details and 385 the covers entry; 1799 and 4166 link analyze-board.md for held boards and for Delivery through Zero; 480, 4263 and 4286 link live-events.md for listings, the live stream's ready and replacement events; 2910, 2948, 4190-4204, 4324, 4361, 4364, 4560, 4614, 4634 and 4654 are other audiences (graded counts, Zero run and benchmark keys, group list audience). None names reader totals, reader change asks or debt. The rest of the body was not read."
+  details: "STA-878c adds ReaderChangeAsk and ReaderChangeDebt to the db/tables exports, a reader-debt section to analyze-board.md and a reader change ask paragraph to live-events.md."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-878c-reader-change-asks"
+  at: "2026-12-16T20:00:38.256612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through its dependency on db/tables/__init__.py. git grep -nE (uncut) for reader_change, reader change, audience, leaderboard_totals_audiences, ReaderChange, reader_fresh, queue:reader, db/tables/__init__, analyze-board.md and live-events.md; every hit read in context. 2 hits: line 100, the front-matter covers entry; line 427 links live-events.md for the LISTEN-loss rule. None names reader totals, reader change asks or debt. The rest of the body was not read."
+  details: "STA-878c adds ReaderChangeAsk and ReaderChangeDebt to the db/tables exports, a reader-debt section to analyze-board.md and a reader change ask paragraph to live-events.md."

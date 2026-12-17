@@ -91,6 +91,7 @@ function gatewayPickDelisted(
   return (
     target.providerModelId !== undefined &&
     target.providerModelId !== gatewayModelId(agent) &&
+    !agentOffersByokModel(agent, target.providerModelId, target.credentialId) &&
     gatewayPickPastPage(agent, target.providerModelId, target.gateway) &&
     confirmedDelisted.has(delistedTargetKey(target.harness, target.providerModelId))
   );
@@ -603,6 +604,7 @@ export function useTargetPick(
   credentialListings: ReadonlyMap<string, CredentialModelListing>,
   vaultCredentials: readonly Credential[] | undefined,
   pluginPicks = false,
+  skipDelistedConfirmation = false,
 ) {
   const agents = usePickerRoster(devUserId, chosenTargets ?? NO_CHOSEN_TARGETS, pluginPicks);
   const catalog = useAgentCatalog(devUserId, !pluginPicks);
@@ -649,7 +651,7 @@ export function useTargetPick(
   const confirmedDelisted = useDelistedTargetConfirmation(
     devUserId,
     roster,
-    chosenTargets ?? NO_CHOSEN_TARGETS,
+    skipDelistedConfirmation ? NO_CHOSEN_TARGETS : chosenTargets ?? NO_CHOSEN_TARGETS,
   );
   const selectedTargets = useMemo(
     () => resolveRunTargets(roster, chosenTargets, confirmedDelisted, vaultCredentials),

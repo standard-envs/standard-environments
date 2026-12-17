@@ -157,6 +157,10 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
   PRs wait, built, at most one interval (a tick ships the tip, so a PR merged just after
   one waits until the next), and a migration waits with its code for the ship that
   carries it.
+- The `migrate` job pauses for the `database-migration-dev` required reviewer's approval (GitHub
+  API, 2026-12-16) whenever `pending` sets `migrate=true`: a migration changed since the last
+  applied run, no applied run on record, or a newest migration run that did not succeed. Deploy
+  waits behind that run. A tick that sets `migrate=false` never reaches the gate.
 - A release needs the owner's `gh` login, as the chain admits only actor `130847618`
   and a `workflow_run` carries the triggering actor; a release published by another
   account is skipped at Migrate's `pending` job.

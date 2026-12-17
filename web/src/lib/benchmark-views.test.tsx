@@ -31,3 +31,11 @@ describe.each([
 it("opens the derived corpus on Tasks for ?view=leaderboard, a view its page does not offer", async () => {
   expect(await served(BenchmarkDetailPage as Page, "leaderboard", DERIVED_CORPUS_ID)).toBe("tasks");
 });
+
+it("lowercases uppercase benchmark route ids before passing them to detail views", async () => {
+  const upper = "5D0C1E2F-0000-4000-8000-00000000C0DE";
+  const custom = (await CustomBenchmarkPage({ params: Promise.resolve({ id: upper }), searchParams: Promise.resolve({}) })) as ReactElement<{ benchmarkId: string }>;
+  const catalog = (await BenchmarkDetailPage({ params: Promise.resolve({ id: upper }), searchParams: Promise.resolve({}) })) as ReactElement<{ datasetId: string }>;
+  expect(custom.props.benchmarkId).toBe(upper.toLowerCase());
+  expect(catalog.props.datasetId).toBe(upper.toLowerCase());
+});

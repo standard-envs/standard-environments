@@ -641,7 +641,7 @@ populated by the combobox search in `openrouter-model-combobox.tsx`)
 overrides a stale embedded snapshot: the pick's own proof outranks the
 snapshot it was found outside of.
 
-Page-absence is not permanent leniency, though: `useDelistedTargetConfirmation`
+In run setup, the benchmark launcher and external plugin cards, `useDelistedTargetConfirmation`
 confirms an absent-but-selected pick with one exact live lookup per id per
 roster refresh, deduped, and never blocking on a failed lookup or on one whose
 catalog came back `stale` or `unavailable` (2026-10-07: only a fresh catalog can
@@ -651,13 +651,18 @@ also has an OpenRouter route (2026-11-15). Once that
 lookup comes back with no match, the pick is refused with `"no longer
 offered"` instead of staying silently current until the provider itself
 rejects it at execution time.
+In-app plugin settings skip this lookup; plugin run admission validates the saved model against
+its credential and refuses an unavailable gateway model.
 
 The same absence rule covers the platform gateway's list (2026-10-07). A row's
 `gateway_models` is also one page (`truncated`), and `agentOffersGatewayModel`
 (`web/src/lib/harness-routing.ts`) reads a pick the picker marked `gateway` as a
 gateway model when the page is cut short and holds no row for it; the server then
 admits or refuses it. A model an own-key route lists is the exception: it is that
-route's to offer, so the form still asks for that credential. Before this the gate
+route's to offer, so the form still asks for that credential. When the target names
+the key, a public delisting cannot override an available model on that key's
+fresh list under either supported ID. On every lane the launcher checks reasoning
+effort against the selected row and submits the saved spelling (STA-872). Before this the gate
 looked only in the page, so a searched model past it, on an agent that also holds a
 native credential (claude-code with an Anthropic subscription), was given that
 credential and sent as a native run, which the server refused with `models not
@@ -689,7 +694,7 @@ or populated route keeps "does not offer", and Save and Run stay off, on every l
 On the plugin page a stored card's whole fresh list of a key (STA-872) is that key's listing in the
 form (`storedListings`) and sends no listing read; run setup and the benchmark launcher take no
 stored lists, and their launch reads' own-key routes carry choices only, so both still read each key.
-`useDelistedTargetConfirmation` gives such a pick the same exact lookup a page-absent
+In the launchers and external plugin cards, `useDelistedTargetConfirmation` gives such a pick the same exact lookup a page-absent
 native pick gets (the route's retained smoke model excepted), and one the lookup finds
 gone is refused with `"no longer offered"`. The rule is in the form, before a lane is
 chosen, so it applies to every lane.
@@ -2143,7 +2148,8 @@ deletion purges whole jobs. Each owned run group pinning the version drops it fr
 `selected_task_count` and `planned_trial_count`; a group whose only member it was is
 deleted. Human-review rounds holding one of its runs go with its slots, and the task's
 other declared launches are marked due so the review sweep prepares them a new round
-(`repository-human-review.md`). The confirm takes the task-identity lock, then the version's custom benchmarks `FOR UPDATE` in
+(`repository-human-review.md`). The confirm takes the task-identity lock, then the removed versions' review family keys
+(`human_review_access.lock_review_families`, STA-900), then the version's custom benchmarks `FOR UPDATE` in
 id order, then the `tasks` row and its run groups `FOR UPDATE` before its last check (a version
 save locks the identity before its benchmarks, and a launch holds its benchmark `FOR SHARE`
 before it needs the task, so this order meets both without a cycle), so a launch's foreign-key check waits for it, and a
@@ -2203,7 +2209,7 @@ With no run left, one transaction removes, children first:
   except inside a transaction that ran `set_config('ge.draft_delete', 'on', true)`,
   which only `draft_deletion._remove` does.
 
-On My tasks, each card under Drafts has a ⋯ menu with Delete draft… for a writer (`web/src/components/draft-delete.tsx`). It previews what goes (revisions, runs, private published versions with their `published_task_ids`), and a deleted draft's published versions leave the page's run selection. A confirm that keeps the draft says how many runs are left and when to delete again, or, when more remain than the preview counted, that runs started after it. The removal takes `task_deletion.lock_versions` first: identities, then benchmarks by id, then the task rows and their run groups, the order a version save and a launch also use. Only then does it lock the draft row, re-check the refusals (reading each published version fresh) and count the runs, gates and quality checks still live, so one launched just before the locks keeps the draft. A conflict during the removal answers 409 "preview again". Tests: `services/api/tests/test_draft_delete_api.py` (deleted in STA-107).
+On My tasks, each card under Drafts has a ⋯ menu with Delete draft… for a writer (`web/src/components/draft-delete.tsx`). It previews what goes (revisions, runs, private published versions with their `published_task_ids`), and a deleted draft's published versions leave the page's run selection. A confirm that keeps the draft says how many runs are left and when to delete again, or, when more remain than the preview counted, that runs started after it. The removal takes `task_deletion.lock_versions` first: identities, then review family keys, then benchmarks by id, then the task rows and their run groups; a version save and a launch take that order without the family keys. Only then does it lock the draft row, re-check the refusals (reading each published version fresh) and count the runs, gates and quality checks still live, so one launched just before the locks keeps the draft. A conflict during the removal answers 409 "preview again". Tests: `services/api/tests/test_draft_delete_api.py` (deleted in STA-107).
 
 ## Admission reads the small files, never the bundle (2026-09-29)
 
@@ -2650,6 +2656,10 @@ their old path, and bare tags still need a central binding. terminal-bench-4
 `bun-sourcemap-leak` (`docker.io/oven/bun@sha256:fdc3d9dd...`) was refused at
 submit before this. Tests: `packages/ge-core/tests/test_local_image_staging.py`,
 `services/api/tests/test_sandbox_preflight.py`.
+
+The local runner's `GE_RUNNER__CENTRAL_REPOSITORY` setting chooses the central
+repository for staging; its default remains `CENTRAL_REPOSITORY`. The Batch VM
+constructs its runner from phase arguments and keeps the default.
 
 A tag beside the digest (2026-10-28): `<host>/<repo>:<tag>@sha256:<64 hex>` counts as
 digest-pinned in source approval, Docker-lane submit and staging
@@ -5474,10 +5484,24 @@ documents live where "Where run files live" says. The review contract and its sc
 (every shared run group on the benchmark, in rounds) are in
 [repository human review](repository-human-review.md). The `run_group_tasks` rows that
 keep a review (`review_snapshot IS NOT NULL`) have their own partial index on `task_id`,
-`ix_run_group_tasks_reviewed`. Four statements filter on that predicate: the reconcile's repair
+`ix_run_group_tasks_reviewed`. The predicate applies to the reconcile's repair
 sweep, a round's other-submitter read (`_other_submitters` in `ge_worker/human_reviews.py`),
 the review inventory (`_inventory_rows` in `services/human_review_access.py`), and a task
-deletion that re-arms the versions left (`services/task_deletion.py`).
+deletion that re-arms the versions left (`services/task_deletion.py`). Migration
+`859b4c2e1f0a` (`STA-859B`, [ADR-0055](../adrs/adr-0055-pending-human-review-selection.md))
+adds nullable private `job_submissions.review_route_token` (rotated `BEFORE UPDATE` on
+deployment retag) and `run_group_tasks.review_claim_token`, private FK-free
+`human_review_requests`, `human_review_recipients`, and `human_review_capture_state` tables
+(all excluded from Zero), and single-table capture triggers with no deferred settle pass;
+the reconcile sweep keeps its full selector until Slice E. In Slice C the sweep seeds
+reviewed owners once and expands requests into recipients on the current job deployment.
+The launch deployment still defines the comparison. Losing the last draft pin can move
+every reviewed family on a benchmark group to shared scope, even when the removed task
+had no review. The resolver includes the private peers left behind. Slice D moves
+their outstanding work with the current scope and family. Removing a task version
+clears both the surviving versions' preparation stamps and their claim tokens.
+A worker checks the original claim and source job generations before crediting
+observed work, including a retry on a retained execution.
 
 
 ## AGY mailbox notification blocker (2026-11-05)

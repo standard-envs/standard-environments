@@ -7,6 +7,9 @@ config=/etc/ge/runner-builder
 cache=/var/cache/ge-runner-release
 releases=/srv/ge-runner-releases
 install -d -m 0700 "${cache}"
+# Serialize shared setup, activation, rollback and pruning across attended installs.
+exec 9>"${cache}/provision.lock"
+flock 9
 id ge-runner-builder >/dev/null 2>&1 || \
   useradd --system --home /var/lib/ge-runner-builder --shell /usr/sbin/nologin ge-runner-builder
 install -d -m 0750 -o root -g ge-runner-builder "${config}"
@@ -123,12 +126,11 @@ if [[ -f "${unit}" ]]; then
   cp -p "${unit}" "${backup}"
   had_unit=1
 fi
-ln -sfn "${RELEASE}" /srv/ge-runner-release.new
-mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
-install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}"
-systemctl daemon-reload
-systemctl enable ge-runner-image-builder
-if ! systemctl restart ge-runner-image-builder; then
+if ! { ln -sfn "${RELEASE}" /srv/ge-runner-release.new &&
+  mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release &&
+  install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}" &&
+  systemctl daemon-reload && systemctl enable ge-runner-image-builder &&
+  systemctl restart ge-runner-image-builder; }; then
   if [[ -n "${previous_release}" ]]; then
     ln -sfn "${previous_release}" /srv/ge-runner-release.new
     mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release

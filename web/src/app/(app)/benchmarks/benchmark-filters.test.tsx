@@ -159,6 +159,23 @@ it("restores URL filters and back navigation while cancelling pending keyword ed
   expect(window.location.search).toBe("?q=finance");
 });
 
+it("keeps U+FEFF in the keyword and trims only Python's separators from the URL and history", async () => {
+  window.history.replaceState(null, "", "/benchmarks?q=%EF%BB%BFdog%C2%85");
+  mount();
+  const input = screen.getByRole("searchbox", { name: "Search benchmarks" });
+  expect(input).toHaveValue("\ufeffdog");
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), {
+    q: "\ufeffdog", domain: [], capability: [],
+  }), { timeout: 200 });
+  act(() => {
+    window.history.replaceState(null, "", "/benchmarks?q=%00%EF%BB%BFcat");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(input).toHaveValue("\ufeffcat");
+  fireEvent.change(input, { target: { value: "\ufeffBird\u001f" } });
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get("q")).toBe("\ufeffBird"));
+});
+
 it("does not show stale results after the filter changes", async () => {
   let resolveOld!: (value: api.DatasetCollection) => void;
   vi.mocked(api.fetchDatasets).mockImplementation((_signal, filters) => filters?.q === "old"

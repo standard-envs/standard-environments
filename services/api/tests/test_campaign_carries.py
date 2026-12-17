@@ -160,7 +160,11 @@ def seams(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         session.log.append("project")
 
     async def follow_closed(
-        session: Reads, benchmark_id: UUID, extra: Collection[UUID] = ()
+        session: Reads,
+        benchmark_id: UUID,
+        extra: Collection[UUID] = (),
+        *,
+        mark_boards: bool = False,
     ) -> None:
         """Record the closed benchmark followed and the campaigns locked with it."""
         session.log.append(("follow", benchmark_id, list(extra)))

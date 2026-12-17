@@ -1,0 +1,6 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-938-gen-search-words"
+  at: "2026-12-16T05:15:40.961921Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog-search-index, STA-938, the word helpers and Tantivy. Read the q paragraph. The generator changes no builder query. Did not review the rest of the guide against its implementation."
