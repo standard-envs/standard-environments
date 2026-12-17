@@ -6,7 +6,7 @@ import logging
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -124,7 +124,7 @@ async def test_rounds_snapshot_precedes_authorization_even_for_a_refused_viewer(
     monkeypatch.setattr(router_mod, "owned_detail", denied)
     with pytest.raises(HTTPException) as error:
         await router_mod.list_benchmark_rounds(
-            BENCHMARK_ID, PRINCIPAL, session, SimpleNamespace(max_page_size=100)
+            BENCHMARK_ID, PRINCIPAL, session, Mock(max_page_size=100)
         )
     assert (error.value.status_code, error.value.detail) == (404, message)
     session.get.assert_not_awaited()
@@ -155,8 +155,9 @@ async def test_rounds_freeze_the_authorized_generation_before_coverage(
     monkeypatch.setattr(router_mod, "viewer_may_read_stored_page", authorize)
     monkeypatch.setattr(router_mod, "stored_rounds_page", stored)
     await router_mod.list_benchmark_rounds(
-        BENCHMARK_ID, PRINCIPAL, session, SimpleNamespace(max_page_size=100)
+        BENCHMARK_ID, PRINCIPAL, session, Mock(max_page_size=100)
     )
+    assert stored.await_args is not None
     held = stored.await_args.args[1]
     assert held.generation == 17 and held.computed_at == header.computed_at
     assert list(held.page_trial_ids) == [saved]
@@ -231,11 +232,12 @@ async def test_public_rounds_separate_trial_tasks_from_slot_access(
         BENCHMARK_ID,
         PRINCIPAL,
         session,
-        SimpleNamespace(max_page_size=500),
+        Mock(max_page_size=500),
         group_id=group if case == "filtered" else None,
     )
     assert stored.await_count == int(hit)
     assert live.await_count == int(not hit)
+    assert reads.await_args is not None
     assert list(reads.await_args.args[3]) == header.page_trial_ids
     assert reads.await_args.args[4] == [group, *header.named_run_group_ids]
     if hit:
@@ -243,6 +245,7 @@ async def test_public_rounds_separate_trial_tasks_from_slot_access(
         session.scalars.assert_awaited_once()
         lookup = session.scalars.await_args.args[0]
         assert list(lookup.compile().params.values()) == [[trial]]
+        assert stored.await_args is not None
         held = stored.await_args.args[1]
         assert set(held.task_ids) == {current, hidden}
         assert held.page_trial_ids == (trial,)
