@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -144,7 +145,7 @@ def _fake(directory: Path, name: str, body: str = RECORDER) -> None:
 
 
 @pytest.fixture
-def mac(tmp_path: Path) -> Mac:
+def mac(tmp_path: Path, script_env: Callable[[dict[str, str]], dict[str, str]]) -> Mac:
     """Every tool faked, nightly.sh beside a fake dump.sh; BASH_ENV swaps the external
     sleep for a virtual second, so watched_copy's loop spins while a fake copy lives."""
     bin_dir = tmp_path / "bin"
@@ -153,6 +154,7 @@ def mac(tmp_path: Path) -> Mac:
         _fake(bin_dir, tool)
     for tool in ("pg_dump", "pg_restore", "psql"):
         _fake(bin_dir, tool)
+    _fake(bin_dir, "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
     _fake(bin_dir, "terraform", TERRAFORM)
     # nightly.sh runs the dump.sh beside it, so its copy sits next to a fake.
     scripts = tmp_path / "scripts"
@@ -164,17 +166,18 @@ def mac(tmp_path: Path) -> Mac:
     # Review (2026-12-09): the spin is nightly.sh's own sampling loop, ending with each
     # fake copy; a timed sleep would be a poll in the test (Code rule 10, STA-656).
     (tmp_path / "bash_env").write_text("sleep() { :; }\n")
-    env = {
-        **os.environ,
-        "BASH_ENV": str(tmp_path / "bash_env"),
-        "HOME": str(tmp_path / "home"),
-        "PATH": f"{bin_dir}:/usr/bin:/bin",
-        "FAKE_ROOT": str(tmp_path),
-        "GE_BACKUP_CAS_BUCKET": CAS,
-        "GE_BACKUP_CAS_DEST": str(tmp_path / "ge-cas"),
-        "GE_BACKUP_MIRROR_DEST": str(tmp_path / "ge-mirror"),
-        "GE_BACKUP_MIN_FREE_GB": "0",
-    }
+    env = script_env(
+        {
+            "BASH_ENV": str(tmp_path / "bash_env"),
+            "HOME": str(tmp_path / "home"),
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "FAKE_ROOT": str(tmp_path),
+            "GE_BACKUP_CAS_BUCKET": CAS,
+            "GE_BACKUP_CAS_DEST": str(tmp_path / "ge-cas"),
+            "GE_BACKUP_MIRROR_DEST": str(tmp_path / "ge-mirror"),
+            "GE_BACKUP_MIN_FREE_GB": "0",
+        }
+    )
     return Mac(tmp_path, env)
 
 
@@ -194,6 +197,60 @@ def test_a_night_dumps_then_copies_only_new_cas_objects(mac: Mac) -> None:
         f"gcloud storage objects list gs://{CAS}/sha256/** "
         "--format=value(name,size,creation_time)",
     ]
+    assert "backup complete" in done.stdout
+
+
+@pytest.fixture
+def operator_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Set operator values before the script fixture is constructed."""
+    monkeypatch.setenv("GE_BACKUP_MIRRORS", "example-batch/jobs")
+    monkeypatch.setenv("PGHOSTADDR", "192.0.2.1")
+
+
+def test_operator_settings_do_not_reach_the_backup_script(
+    operator_settings: None, mac: Mac
+) -> None:
+    """Parent settings outside the test environment do not reach the dump."""
+    _fake(
+        mac.root / "scripts",
+        "dump.sh",
+        '#!/bin/sh\n[ -z "${GE_BACKUP_MIRRORS:-}${PGHOSTADDR:-}" ]\n',
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    assert "backup complete" in done.stdout
+
+
+def test_nightly_uses_the_pytest_python_without_a_system_python(mac: Mac) -> None:
+    """A managed Python remains available when system directories lack python3."""
+    tools = mac.root / "system-tools"
+    tools.mkdir()
+    for name in (
+        "bash",
+        "dirname",
+        "date",
+        "df",
+        "awk",
+        "sort",
+        "find",
+        "mkdir",
+        "mktemp",
+        "mv",
+        "rm",
+        "basename",
+        "head",
+        "comm",
+    ):
+        executable = shutil.which(name)
+        assert executable is not None
+        (tools / name).symlink_to(executable)
+    mac.env["PATH"] = f"{mac.root / 'bin'}:{tools}"
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
     assert "backup complete" in done.stdout
 
 
@@ -320,6 +377,30 @@ def test_a_failed_inventory_fails_the_night_and_keeps_the_before_list(mac: Mac) 
 
     assert done.returncode == 1
     assert before.exists()
+
+
+def test_a_failed_baseline_stops_before_copy(mac: Mac) -> None:
+    """A baseline that cannot be published must not leave unchecked copies."""
+    copy = _bucket(mac, b"wrong bytes", None)
+    (mac.root / "ge-cas" / ".ge-cas-before").mkdir()
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not copy.exists()
+    assert not any("storage rsync" in call for call in mac.calls())
+
+
+def test_a_baseline_left_by_an_interrupted_scan_is_reused(mac: Mac) -> None:
+    """A later run removes an incomplete baseline after publishing its own."""
+    _bucket(mac, GOOD, None)
+    interrupted = mac.root / "ge-cas" / ".ge-cas-before.new"
+    interrupted.write_text("incomplete listing\n")
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    assert not interrupted.exists()
 
 
 def test_a_leftover_repair_file_is_removed_even_when_the_disk_is_low(mac: Mac) -> None:
@@ -949,6 +1030,50 @@ def test_a_reinstall_keeps_the_settings_it_was_installed_with(mac: Mac) -> None:
     mac.env["GE_BACKUP_HOUR"] = "7"
     assert mac.run(INSTALL).returncode == 0
     assert _agent(mac)["StartCalendarInterval"]["Hour"] == 7
+
+
+def test_a_reinstall_keeps_database_and_cas_identity(mac: Mac) -> None:
+    """Reinstall retains the original source unless the operator overrides it."""
+    first = {
+        "GE_DB_DUMP_INSTANCE": "custom-project:region:instance",
+        "GE_DB_DUMP_USER": "custom-user",
+        "GE_DB_DUMP_IMPERSONATE": "custom-account",
+        "GE_BACKUP_CAS_BUCKET": "custom-bucket",
+    }
+    mac.env.update(first)
+    assert mac.run(INSTALL).returncode == 0
+    for key in first:
+        del mac.env[key]
+    (mac.root / "calls").unlink()
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    for key, value in first.items():
+        assert _agent(mac)["EnvironmentVariables"][key] == value
+    assert not any(call.startswith("terraform ") for call in mac.calls())
+
+
+def test_a_failed_bootstrap_restores_the_previous_agent(mac: Mac) -> None:
+    """A rejected replacement restores and reloads the previous plist."""
+    assert mac.run(INSTALL).returncode == 0
+    previous = _agent(mac)
+    mac.env["GE_BACKUP_HOUR"] = "7"
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER
+        + 'if [ "$1" = bootstrap ] && [ ! -e "$FAKE_ROOT/rejected" ]; then\n'
+        + '  touch "$FAKE_ROOT/rejected"; exit 1\nfi\n',
+    )
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode != 0
+    assert _agent(mac) == previous
+    bootstrap = [line for line in mac.calls() if line.startswith("launchctl bootstrap")]
+    assert len(bootstrap) == 3
+    assert "restor" in done.stderr.lower()
 
 
 def test_an_unreadable_installed_agent_stops_the_reinstall(mac: Mac) -> None:

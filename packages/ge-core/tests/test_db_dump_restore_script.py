@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -20,18 +21,21 @@ case "$*" in *alembic_version*) echo 183b1c2d3e4f ;; esac
 
 
 @pytest.fixture
-def tools(tmp_path: Path) -> dict[str, str]:
+def tools(
+    tmp_path: Path, script_env: Callable[[dict[str, str]], dict[str, str]]
+) -> dict[str, str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for tool in ("psql", "pg_restore"):
         (bin_dir / tool).write_text(FAKE)
         (bin_dir / tool).chmod(0o755)
     (tmp_path / "night.dump").write_bytes(b"PGDMP")
-    return {
-        **os.environ,
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "FAKE_LOG": str(tmp_path / "calls"),
-    }
+    return script_env(
+        {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "FAKE_LOG": str(tmp_path / "calls"),
+        }
+    )
 
 
 def _restore(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
@@ -73,7 +77,9 @@ def test_a_dump_restores_into_a_new_ge_test_database(
     assert "NOT v.trusted" in untrusted_sql
 
 
-def test_restore_pins_archive_across_symlink_rotation(tmp_path: Path) -> None:
+def test_restore_pins_archive_across_symlink_rotation(
+    tmp_path: Path, script_env: Callable[[dict[str, str]], dict[str, str]]
+) -> None:
     """Rotating the current symlink between --list and restore keeps the same dump."""
     gen1 = tmp_path / "gen1"
     gen2 = tmp_path / "gen2"
@@ -116,11 +122,12 @@ esac
     (bin_dir / "pg_restore").write_text(fake_restore)
     (bin_dir / "pg_restore").chmod(0o755)
 
-    env = {
-        **os.environ,
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "ARCHIVE_LOG": str(tmp_path / "archives"),
-    }
+    env = script_env(
+        {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "ARCHIVE_LOG": str(tmp_path / "archives"),
+        }
+    )
     done = _restore(env, str(current / "ge.dump"), "ge_test_rotate")
     assert done.returncode == 0, done.stderr
     assert (tmp_path / "archives").read_text().splitlines() == [
@@ -131,6 +138,7 @@ esac
 
 def test_restore_pins_archive_without_copying_across_filesystems(
     tmp_path: Path,
+    script_env: Callable[[dict[str, str]], dict[str, str]],
 ) -> None:
     """Pinning across filesystems never copies the archive into ~/.cache."""
     gen1 = tmp_path / "gen1"
@@ -180,12 +188,13 @@ esac
     (bin_dir / "pg_restore").write_text(fake_restore)
     (bin_dir / "pg_restore").chmod(0o755)
 
-    env = {
-        **os.environ,
-        "HOME": str(fake_home),
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "ARCHIVE_LOG": str(tmp_path / "archives"),
-    }
+    env = script_env(
+        {
+            "HOME": str(fake_home),
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "ARCHIVE_LOG": str(tmp_path / "archives"),
+        }
+    )
     done = _restore(env, str(current / "ge.dump"), "ge_test_external")
     assert done.returncode == 0, done.stderr
     assert (tmp_path / "archives").read_text().splitlines() == [

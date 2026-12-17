@@ -120,7 +120,16 @@ cas_copy() {
   local copylog="${cas_dest}/.ge-cas-copy.log" differ="${cas_dest}/.ge-cas-differ"
   # What was here before the copy; anything else afterwards is a first copy to hash, whatever the
   # drive's clock. A killed run leaves this list, so its copies are checked next night.
-  [[ -f "${before}" ]] || find "${dst}" -type f | LC_ALL=C sort >"${before}"
+  if [[ ! -f "${before}" ]]; then
+    local before_tmp="${before}.new"
+    rm -f "${before_tmp}" || return 1
+    if [[ -e "${before}" ]] || ! find "${dst}" -type f | LC_ALL=C sort >"${before_tmp}" ||
+      ! mv -f "${before_tmp}" "${before}"; then
+      log "could not save the CAS baseline; no objects copied"
+      rm -f "${before_tmp}"
+      return 1
+    fi
+  fi
   # Pass 1 copies only what is missing. It keeps fd 8: while it writes here, no run may start.
   watched_copy "${dst}" "${copylog}" \
     gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" || status=1

@@ -4,7 +4,7 @@ the root conftest's isolation is imported here."""
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -14,6 +14,22 @@ from ge_core.pytest_isolation import (  # noqa: F401
     isolated_data_dir,
     isolated_docker,
 )
+
+
+@pytest.fixture
+def script_env() -> Callable[[dict[str, str]], dict[str, str]]:
+    """Build a script environment from basic system settings and explicit overrides."""
+
+    def build(overrides: dict[str, str]) -> dict[str, str]:
+        """Keep only the base settings the script tests need."""
+        base = {
+            key: os.environ[key]
+            for key in ("PATH", "HOME", "TMPDIR", "LANG")
+            if key in os.environ
+        }
+        return {**base, **overrides}
+
+    return build
 
 
 @pytest.fixture

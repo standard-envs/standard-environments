@@ -80,7 +80,8 @@ Every night at 04:00 local time a launchd agent on the operator's Mac runs
    (`.ge-cas-before`) and again after, and every file new to the list is hashed, so the check
    depends on neither gcloud's output wording nor the drive's timestamp resolution. A fresh copy
    that does not hash to its name is removed and fails the night (a killed run leaves its list, so
-   its copies are checked the next night). `gcloud storage objects list --format=value(name,size,creation_time)`
+   its copies are checked the next night). The baseline is published after its listing succeeds;
+   a failed listing or publication stops the CAS copy. `gcloud storage objects list --format=value(name,size,creation_time)`
    (machine-readable, not progress prose) then gives every object's size and time, and local files
    whose size or time differ are the only ones hashed. A local file that still hashes to its name is kept
    (its time is restamped if only that drifted), and a changed cloud object fails the night
@@ -180,7 +181,9 @@ GE_DB_DUMP_DEST=/Volumes/<drive>/ge-db GE_BACKUP_CAS_DEST=/Volumes/<drive>/ge-ca
 
 `GE_BACKUP_HOUR` (0 to 23) moves the schedule and `GE_BACKUP_MIN_FREE_GB` the free-space floor;
 both are written into the agent at install. A reinstall keeps the installed agent's folders,
-hour and floor unless you set them again, and a bad value is refused before the agent changes. Remove the
+hour, floor, database identity and CAS bucket unless you set them again. If loading a replacement
+fails, the installer restores and attempts to reload the previous plist. A kill or power loss during
+installation can still leave the agent unloaded. A bad value is refused before the agent changes. Remove the
 agent, so it does not load again at the next login, with:
 
 ```sh
