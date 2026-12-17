@@ -324,7 +324,7 @@ async def _claim_reviews(
         if not backlog and job_id is None:
             try:
                 # Idle ends the pass before any history is read; a probe error
-                # falls through to the full selector below.
+                # takes the same plain due pick as a failed shadow read.
                 if await _is_idle(session, deployment):
                     await session.rollback()
                     logger.info("human review idle deployment=%s", deployment)

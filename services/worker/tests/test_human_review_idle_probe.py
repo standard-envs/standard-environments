@@ -75,8 +75,8 @@ async def test_busy_probe_runs_the_full_selector_next() -> None:
     assert {"run_groups", "human_review_collections"} <= _tables(selector)
 
 
-async def test_probe_failure_falls_back_to_the_full_selector() -> None:
-    """A probe that cannot answer rolls back and runs the full pick, skipping none."""
+async def test_probe_failure_falls_back_to_the_due_pick() -> None:
+    """A probe error rolls back and takes the plain due pick, as a shadow error does."""
     sessions, session = _session(sa.exc.SQLAlchemyError("probe unavailable"), [])
     prepared = await prepare_reviews(
         sessions, MagicMock(), MagicMock(), deployment="prod"
@@ -85,6 +85,7 @@ async def test_probe_failure_falls_back_to_the_full_selector() -> None:
     probe, pick = (call.args[0] for call in session.execute.await_args_list)
     assert _tables(probe) == _CAPTURE
     assert "run_groups" in _tables(pick)
+    assert not _tables(pick) & _CAPTURE
     session.rollback.assert_awaited_once()
 
 

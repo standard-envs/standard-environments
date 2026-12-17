@@ -1718,7 +1718,8 @@ The worker's `remote-lane-reconcile` housekeeping sweep runs
 pending preparation left after a finish or retry event. An idle pass sends one probe statement
 and rolls back, with no commit: no raw request is queued, seeding is finished and no recipient
 waits on this deployment. It logs `human review idle deployment=<name>` and reads no run or round
-history; a probe error runs the full selector instead. Any other pass ranks outstanding
+history; a probe error takes the plain due pick, as a failed shadow read does, and logs
+`human review shadow read failed`. Any other pass ranks outstanding
 recipients and unresolved requests alongside the full selector before claiming up to 25
 owners. The full selector
 includes a job finish or automatic retry decision (`automatic_retry_evaluated_at`)
