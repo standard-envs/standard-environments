@@ -440,17 +440,22 @@ async def test_saved_alias_uses_benchmark_scope_only_for_run_pools(
 
 
 def test_reader_snapshot_scope_follows_publication_without_owner_exceptions() -> None:
-    """Live public snapshots check run revisions and unpinned member provenance."""
+    """Live public snapshots check run revisions and unpinned member provenance; a
+    private benchmark's snapshots need a committed group under its own read context."""
     public = _sql(_snapshot_visible(None, public=True))
     private = _sql(_snapshot_visible(None, public=False))
     for sql in (public, private):
         assert "custom_benchmarks.owner_id =" not in sql
         assert "submitted_by =" not in sql
-    assert "run_group_task_revisions" in public
+        assert "run_groups.owner_only IS true" in sql
+        assert "run_group_task_revisions" in sql
+        assert "generated_origin = 'unapproved'" in sql
     assert "jsonb_array_elements(benchmark_membership_snapshots.members)" in public
-    assert "generated_origin = 'unapproved'" in public
     assert "jsonb_array_elements" not in private
-    assert "run_groups.owner_only IS false" in private
+    assert (
+        "custom_benchmarks.benchmark_id = benchmark_membership_snapshots.benchmark_id"
+        in private
+    )
 
 
 async def test_legacy_source_uses_shared_runs_and_no_submitter_exception() -> None:

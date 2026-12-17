@@ -367,6 +367,43 @@ def test_snapshot_visible_requires_public_members_for_unpinned_public_snapshots(
     assert "comparison_source_group_ids IS NULL" in unpinned_arms[0]
 
 
+def _group_arms(principal: Principal | None) -> list[str]:
+    """The private snapshot rule's arms that test a run group: a run's reference and a
+    comparison's source."""
+    clause = custom_benchmark_leaderboard._snapshot_visible(principal, public=False)
+    arms = [_compile(arm) for arm in clause.clauses]
+    return [arm for arm in arms if "run_groups.owner_only" in arm]
+
+
+@pytest.mark.parametrize("reader", [STRANGER, OWNER])
+def test_private_snapshot_lists_only_through_a_counted_group(
+    reader: Principal,
+) -> None:
+    """A private benchmark's run reference or comparison source lists a snapshot only
+    through a group the reader's leaderboard counts: no draft or unapproved one."""
+    arms = _group_arms(reader)
+    assert len(arms) == 2
+    for arm in arms:
+        assert "FROM run_group_task_revisions" in arm
+        assert "generated_origin = 'unapproved'" in arm
+        assert f"custom_benchmark_shares.user_id = '{reader.user_id}'" in arm
+        assert f"organization_members.user_id = '{reader.user_id}'" in arm
+
+
+def test_private_snapshot_rule_for_an_admin_stays_run_evidence() -> None:
+    """An admin's evaluation access is everything, so only owner-only groups of other
+    accounts stay out of the admin's revision list."""
+    arms = _group_arms(ADMIN)
+    assert len(arms) == 2
+    for arm in arms:
+        assert "run_group_task_revisions" not in arm
+        assert "generated_origin" not in arm
+        assert (
+            "run_groups.owner_only IS false OR run_groups.submitted_by = 'admin-1'"
+            in arm
+        )
+
+
 def test_page_keys_benchmark_keys_allows_third_party_private_runs_when_public() -> None:
     """`bench:open` key bypasses `~_owner_sees()` when `public_benchmark()` holds."""
     arms = page_keys._benchmark_keys(AnalyzeGroupStats)
