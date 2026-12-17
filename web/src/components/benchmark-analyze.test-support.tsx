@@ -181,9 +181,9 @@ export async function clickWhenEnabled(name: string) {
 }
 
 /** Mount the comparison with isolated query state and, when requested, the live stream. */
-export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), identity?: Identity, live = false) {
+export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), identity?: Identity, live = false, canEdit = false) {
   const Provider = live ? LiveQueryProvider : QueryClientProvider;
-  return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />, {
+  return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} canEdit={canEdit} hasPrompts />, {
     wrapper: /** Supply the viewer and an isolated query client. */ ({ children }) => <IdentityProvider initialIdentity={identity}><Provider client={client}>{children}</Provider></IdentityProvider>,
   });
 }

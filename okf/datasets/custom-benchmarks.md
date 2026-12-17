@@ -1977,6 +1977,9 @@ places it by its value. Its pass@1 shows where the
 row carries one: Model groups and a saved comparison; Standard's overall and revision pages ask
 no pass@1 (below), so their unfinished rows show none. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
+Leaderboard and Analyze share `ModelGroupControls`. Each tab supplies its own summary and
+score rows. Opening an editor loads the current model choices and save token. Saving
+refreshes the setup, its existing Analyze board and the custom benchmark's Task QA choices.
 In the Model groups view, setup sits behind one `Manage model groups` button that shows the
 group count. Its panel holds the explanation, the shared-task count, `Create model group`,
 `Edit shared tasks` and each group's rules with Edit and Duplicate. It starts closed when the

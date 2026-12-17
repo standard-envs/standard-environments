@@ -1866,6 +1866,12 @@ remembered choice for that benchmark or dataset, else the saved setup's opening 
 `leaderboard_models_audience`), reads the setup's `/summary` under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
 (`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
+When the viewer selects Model groups, Metrics and custom SE Analyze show the same
+`Manage model groups` panel as Leaderboard. The panel uses the summary even before
+the first group or stored board exists. Dataset Metrics offers Yours and Public.
+During a Standard fallback the viewer can select a Standard group and partition.
+Only switching to Standard exposes the Standard editor. See [ADR-0063](../adrs/adr-0063-analyze-model-groups.md).
+
 The SE Analyze tab of a custom benchmark follows the same grouping and lists the saved
 Model groups as its rows. Both workspaces read the model page under `analyze-rows` and
 refresh it on a matching definition notice or a leaderboard rebuild. They subscribe to both
