@@ -1474,12 +1474,14 @@ step leaves the stored rows alone.
 - **Inputs.** Runs, slots and legacy task sources use `shared_group` with the benchmark and no
   account. This excludes owner-only runs, draft overrides and runs with an unapproved generated
   task. Saved aliases use the same task access as the readers' family choices. Snapshot metadata
-  uses the same `shared_group` scope (2026-12-17): on a private benchmark a revision is
-  listed only through a committed group launched on it or a committed comparison source, so
-  a draft or unapproved run lists none, as on a grant reader's live page. On live published
-  benchmarks a snapshot needs a shared run or an unpinned snapshot with a nonempty list of
-  public members. A hidden selected source leaves the legacy page's `source_unavailable` flag
-  set.
+  uses the same `shared_group` scope (2026-12-17): on a private benchmark a revision that a
+  run group references or that names comparison sources is listed only through a committed
+  group launched on it or a committed comparison source, so another account's draft or
+  unapproved run lists none, as on a grant reader's live page. A save from current
+  membership and a launch snapshot whose run groups were all deleted stay listed. On live
+  published benchmarks a snapshot needs a shared run or an unpinned snapshot with a nonempty
+  list of public members. A hidden selected source leaves the legacy page's
+  `source_unavailable` flag set.
 - **Storage.** The key is `(benchmark_id, group_id, partition_id)`, with an empty string for
   no partition. Each surviving key keeps its board id. The row holds the saved position, default
   flag, task keys, score flags, sort orders and coverage of complete and incomplete rows.

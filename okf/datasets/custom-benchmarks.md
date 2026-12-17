@@ -2352,9 +2352,12 @@ even when a legacy group has no full benchmark snapshot. It does not infer a ful
 historical membership from that group. Historical selections remain available.
 Historical lists load only digests and task counts; full member documents are read
 only for run evidence or the requested revision. On a private benchmark, history and
-direct historical reads list a snapshot only through a group the viewer's leaderboard
-counts (`counted_private_group`, the run scope's rule, since 2026-12-17): a run
-group launched on it, or one of its comparison sources. On the legacy Leaderboard, live
+direct historical reads list a snapshot that a run group references or that names
+comparison sources only through a group the viewer's leaderboard counts, apart from the
+owner exception below (`counted_private_group`, the run scope's rule, since 2026-12-17):
+a run group launched on it, or one of its comparison sources. A save from current
+membership (`independent_comparison`), and a launch snapshot whose run groups were all
+deleted, stay listed for every reader (`unpinned`). On the legacy Leaderboard, live
 and stored, a sharee or organization member gets no revision from another account's draft,
 unapproved or owner-only group, an organization member none from a closed group, and the
 owner none from another account's draft. An admin still loses only other accounts'
