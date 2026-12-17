@@ -748,3 +748,27 @@ def test_only_the_team_rubric_sets_its_aggregate():
     assert display_reward(
         partial, DEFAULT_ROW, worked=True, agent_name="team-agent"
     ) == ("new_dimension", 1.0)
+
+
+async def test_team_criteria_keep_every_weighted_occurrence():
+    """Keep all same-named checks while preserving explicit IDs in other leaves."""
+    from unittest.mock import AsyncMock
+
+    checks = [{"name": "shared", "weight": 0.5, "value": v} for v in (1, 0, 1)]
+    details = {
+        "verification": [
+            {"criteria": checks, "kind": "programmatic"},
+            {"criteria": [{"id": "shared#2", "name": "other", "value": 0.25}]},
+        ]
+    }
+    session = AsyncMock()
+    session.scalars.return_value = ["verification"]
+    rows = await results.storable_criterion_rows(
+        session, TRIAL_ID, details, scrub=Scrubber(), agent_name="team-harness"
+    )
+    assert [(r.criterion_id, r.criterion_name, r.score, r.weight) for r in rows] == [
+        ("shared", "shared", 1, 0.5),
+        ("shared#3", "shared", 0, 0.5),
+        ("shared#4", "shared", 1, 0.5),
+        ("shared#2", "other", 0.25, None),
+    ]

@@ -224,6 +224,7 @@ from ge_cli_core.harbor.safe_read import (
 from ge_cli_core.models.model_shapes import SELF_HOSTED_MODEL_PREFIX
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_cli_core.scrubber import scrub_structure
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import DIGEST_FILES, open_bundle, task_reference_digest
 from ge_core.gcp_batch.manifest import BatchPhase
@@ -3146,6 +3147,7 @@ async def ingest_trial_result(
             session,
             trial_id,
             trial_result,
+            agent_name=harness,
             reward_details=reward_details if details_allowed else None,
             has_sidecar=evidence.reward_details_present and details_allowed,
             exception_type=effective_exception_type,
@@ -3252,11 +3254,16 @@ async def storable_criterion_rows(
     reward_details: Mapping[str, Any] | None,
     *,
     scrub: Callable[[str], str],
+    agent_name: str = "",
 ) -> list[CriterionResult]:
     """The criterion rows these details would store: parsed, and bound to the
     trial's terminal dimensions. Empty when either check fails."""
     try:
-        rows = parse_reward_details(reward_details, scrub=scrub)
+        rows = (
+            parse_reward_details(reward_details, scrub=scrub, keep_repeated_names=True)
+            if agent_name == TEAM_HARNESS
+            else parse_reward_details(reward_details, scrub=scrub)
+        )
     except InvalidRewardDetails:
         # A present but invalid terminal document is authoritative absence,
         # never permission to retain an older grader's criterion rows.
@@ -3290,6 +3297,7 @@ async def _ingest_criterion_results(
     reward_details: Mapping[str, Any] | None,
     has_sidecar: bool,
     exception_type: object,
+    agent_name: str = "",
     attempt_failed: bool = False,
     scrub: Callable[[str], str],
 ) -> None:
@@ -3302,7 +3310,9 @@ async def _ingest_criterion_results(
         return
 
     rows = (
-        await storable_criterion_rows(session, trial_id, reward_details, scrub=scrub)
+        await storable_criterion_rows(
+            session, trial_id, reward_details, scrub=scrub, agent_name=agent_name
+        )
         if has_sidecar
         else []
     )

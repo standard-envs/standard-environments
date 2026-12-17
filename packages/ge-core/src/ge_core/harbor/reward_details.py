@@ -112,6 +112,7 @@ def parse_reward_details(
     document: object,
     *,
     scrub: Callable[[str], str] = shape_scrub,
+    keep_repeated_names: bool = False,
 ) -> list[CriterionResult]:
     """Return one normalized row per criterion in a RewardKit document."""
     if not isinstance(document, Mapping):
@@ -131,7 +132,24 @@ def parse_reward_details(
                 "refusing identity rewrite"
             )
 
-        for detail in detail_leaves(raw_detail):
+        leaves = detail_leaves(raw_detail)
+        labelled = (
+            [
+                check
+                for leaf in leaves
+                if isinstance(leaf.get("criteria"), list)
+                for check in leaf["criteria"]
+                if isinstance(check, Mapping)
+            ]
+            if keep_repeated_names
+            else []
+        )
+        declared = {c["id"] for c in labelled if isinstance(c.get("id"), str)}
+        reserved = declared | {
+            c["name"] for c in labelled if isinstance(c.get("name"), str)
+        }
+        occurrences: dict[str, int] = {}
+        for detail in leaves:
             criteria = detail.get("criteria")
             if criteria is None:
                 continue
@@ -171,7 +189,11 @@ def parse_reward_details(
                 criterion_id = criterion.get("id")
                 if criterion_id is None:
                     criterion_id = criterion.get("name")
-                    if isinstance(criterion_id, str) and criterion_id in explicit_ids:
+                    if (
+                        not keep_repeated_names
+                        and isinstance(criterion_id, str)
+                        and criterion_id in explicit_ids
+                    ):
                         continue
                 if criterion_id is None:
                     continue
@@ -186,10 +208,20 @@ def parse_reward_details(
                         "criterion id contains credential material; "
                         "refusing identity rewrite"
                     )
+                if criterion.get("id") is None and keep_repeated_names:
+                    name = criterion_id
+                    index = occurrences.get(name, 0) + 1
+                    if index > 1 or name in declared:
+                        index = max(index, 2)
+                        while f"{name}#{index}" in reserved:
+                            index += 1
+                        criterion_id = f"{name}#{index}"
+                        if scrub(criterion_id) != criterion_id:
+                            raise InvalidRewardDetails("unsafe criterion occurrence id")
+                    occurrences[name] = index
                 identity = (dimension, criterion_id)
                 if identity in identities:
-                    if criterion.get("id") is None:
-                        # RewardKit never de-duplicates programmatic check names.
+                    if criterion.get("id") is None and not keep_repeated_names:
                         continue
                     raise InvalidRewardDetails(
                         "duplicate criterion id within one reward dimension"
