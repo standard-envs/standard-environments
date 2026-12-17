@@ -112,3 +112,39 @@
   kind: reread
   status: pass
   method: "Reviewed changed storage paragraphs against is_archive_member, tree_entries, LocalFileStorage._pack_dir_into, prepare_bundle, derive_bundle and the layered receipt. Ran the archive link and duplicate declaration cases and the local and GCS storage tests. Did not retest live cloud storage or unrelated storage claims."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:03:03.870521Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the STA-1070 passages against version_plugins, upload_sessions._finalize and _indexed, display_reward, _team_entry, read_display and backfill_display_jobs. Read the team ADR and the affected sections, not the unrelated lane histories. Ran 290 affected tests including red then green cases for all five reports."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:03:03.870521Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the STA-1070 passages against version_plugins, upload_sessions._finalize and _indexed, display_reward, _team_entry, read_display and backfill_display_jobs. Read the team ADR and the affected sections, not the unrelated lane histories. Ran 290 affected tests including red then green cases for all five reports."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:03:03.870521Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the STA-1070 passages against version_plugins, upload_sessions._finalize and _indexed, display_reward, _team_entry, read_display and backfill_display_jobs. Read the team ADR and the affected sections, not the unrelated lane histories. Ran 290 affected tests including red then green cases for all five reports."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:03:03.870521Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the STA-1070 passages against version_plugins, upload_sessions._finalize and _indexed, display_reward, _team_entry, read_display and backfill_display_jobs. Read the team ADR and the affected sections, not the unrelated lane histories. Ran 290 affected tests including red then green cases for all five reports."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:03:03.870521Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the STA-1070 passages against version_plugins, upload_sessions._finalize and _indexed, display_reward, _team_entry, read_display and backfill_display_jobs. Read the team ADR and the affected sections, not the unrelated lane histories. Ran 290 affected tests including red then green cases for all five reports."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:03:18.467809Z"
+  kind: reread
+  status: pass
+  method: "Read upload kind routing and retry behavior in upload_sessions.finalize against the trace finalize section and checked trace_upload_finalize.record_upload. Trace groups still return before task-only _finalize or _indexed. Did not reread the conversion sections."

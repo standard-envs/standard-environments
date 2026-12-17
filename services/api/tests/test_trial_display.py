@@ -833,3 +833,28 @@ def test_team_playback_uses_only_the_selected_seat(tmp_path: Path) -> None:
     assert (
         display.extract_playback(trial, "agent/absent/trajectory.json", _scrub) is None
     )
+
+
+async def test_old_team_root_queues_member_playback_and_backfill():
+    """A pre-member root remains readable but cannot rule out retained member files."""
+    from ge_api.services import display_preparation
+
+    trial, job = _loaded()
+    trial.agent_name = "team-harness"
+    old = _row((trial, job), projector_version=2)
+    view = _session((trial, job), scalar=(None, None), get=(old,))
+    shown = await display.read_display(
+        view, VIEWER, trial.trial_id, "agent/lead/trajectory.json"
+    )
+    assert shown == PENDING
+    page = _session((trial, job), scalar=(uuid4(),), get=(job, old))
+    page.scalars = AsyncMock(return_value=[trial])
+    await display_preparation.backfill_display_jobs(page, kind="trial")
+    page.scalar.assert_awaited_once()
+
+    current = _row((trial, job), source_revision=display.source_revision(trial, job))
+    missing = _session((trial, job), scalar=(None, None), get=(current,))
+    result = await display.read_display(
+        missing, VIEWER, trial.trial_id, "agent/absent/trajectory.json"
+    )
+    assert result and result["reason"] == "artifact_absent"

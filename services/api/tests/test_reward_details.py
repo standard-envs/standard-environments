@@ -772,3 +772,20 @@ async def test_team_criteria_keep_every_weighted_occurrence():
         ("shared#4", "shared", 1, 0.5),
         ("shared#2", "other", 0.25, None),
     ]
+
+
+def test_team_reward_sentinel_follows_the_work_rule():
+    """A configured score on a different dimension cannot hide the team sentinel."""
+    from ge_api.services.reward_rules import display_reward
+    from ge_core.reward_map import RewardMapRow
+
+    rule = RewardMapRow(score="quality", sentinel=-1.0)
+    entries = [("quality", 1.0), ("reward", -1.0)]
+    assert display_reward(entries, rule, worked=True, agent_name="team-harness") == (
+        "reward",
+        0.0,
+    )
+    assert display_reward(entries, rule, worked=False, agent_name="team-harness") == (
+        None,
+        None,
+    )

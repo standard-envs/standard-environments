@@ -27,7 +27,7 @@ from ge_api.services.task_display import (
     task_source_revision,
 )
 from ge_api.services.task_workspace import _produce_projection
-from ge_api.services.trace_metrics import finished_trial, source_revision
+from ge_api.services.trace_metrics import finished_trial
 from ge_api.services.trial_display import (
     DEFAULT_ARTIFACT,
     MAX_PREPARATION_ATTEMPTS,
@@ -36,6 +36,7 @@ from ge_api.services.trial_display import (
     display_revision,
     enqueue_display,
     save_trial_display,
+    source_revision,
 )
 from ge_api.services.trial_display import (
     PROJECTOR_VERSION as TRIAL_PROJECTOR_VERSION,

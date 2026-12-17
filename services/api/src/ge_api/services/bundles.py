@@ -710,6 +710,8 @@ def version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:
         for entry in entries
         if not entry.directory and entry.path.startswith(prefixes)
     ]
+    if not files:
+        return task
     fingerprint = hashlib.sha256(encode_layer_manifest(files)).hexdigest()
     original = re.sub(rb"\n# se-team-plugins-sha256=[a-f0-9]{64}\n\Z", b"", task)
     return original + f"\n# se-team-plugins-sha256={fingerprint}\n".encode()

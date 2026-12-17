@@ -2310,3 +2310,27 @@ async def test_curated_team_version_includes_declared_plugin(
         receipt.bundle_digest,
         receipt.bundle_manifest_digest,
     )
+
+
+async def test_team_missing_plugin_has_one_identity(tmp_path, bundle_storage):
+    """An unrelated team file cannot make an absent plugin a different task."""
+    from ge_api.services.bundles import prepare_bundle
+
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"world",
+        extra_files={"team/notes": (b"note", 0o644)},
+    )
+    root = source / "tasks/alpha"
+    task = root / "task.toml"
+    task.write_text(
+        task.read_text() + '[[metadata.team.plugins]]\nsource="team/plugins/sample"\n'
+    )
+    direct = await prepare_bundle(bundle_storage, root)
+    receipt = curate_dataset(source, tmp_path / "out").manifest.tasks[0]
+    assert (direct.digest, direct.archive_digest) == (
+        receipt.bundle_digest,
+        receipt.bundle_manifest_digest,
+    )

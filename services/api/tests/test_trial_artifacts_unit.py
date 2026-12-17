@@ -860,3 +860,30 @@ def test_stored_member_playback_keeps_only_visible_team_paths():
         )
         is None
     )
+
+
+def test_member_lookup_reads_one_key_without_discovering_other_files():
+    """Member playback and download use the requested key even on a large phase tree."""
+    from dataclasses import replace
+
+    class DirectOnly(dict):
+        """A manifest that can serve files but cannot enumerate its whole catalog."""
+
+        def __iter__(self):
+            """Fail on a full manifest scan."""
+            raise AssertionError("enumerated unrelated paths")
+
+    name = "agent/lead/trajectory.json"
+    resolved, _ = _stored_resolved("job/t", {"job/t/" + name: b'{"steps":[]}'})
+    assert resolved.tree
+    tree = replace(resolved.tree, entries=DirectOnly(resolved.tree.entries))
+    team = replace(resolved, agent_name="team-harness", tree=tree)
+    source = ta.read_trajectory_metrics_source(team, member_path=name)
+    assert source is not None and source.document == {"steps": []}
+    assert ta._servable_entry(team, name).name == name
+    assert (
+        ta.read_trajectory_metrics_source(
+            team, member_path="agent/lost/trajectory.json"
+        )
+        is None
+    )

@@ -70,7 +70,12 @@ steps. A normal step fits one chunk; larger steps use ordered fragments, each no
 than 128 KiB of UTF-8. The browser requests eight chunks at a time and renders complete
 steps as they arrive. The root trajectory, retained step trajectories and each
 `team-harness` member's `agent/<member>/trajectory.json` use the same contract.
-Members play independently, preserving the seat's ATIF metadata. Live runs keep their streaming path.
+The catalog discovers member files once per listing. Reading one seat looks up its
+path directly with the same masking and file checks. A team-only source revision
+lets backfill discover members of older trials. A preserved root stays readable
+while a request for a missing member queues preparation. Once the root is current,
+a missing member returns `artifact_absent` when no preparation is active.
+Live runs keep their streaming path.
 Preparation caps each source and serialized artifact at 64 MiB and each artifact at
 4096 chunks, and retains at most 128 MiB of prepared metadata and chunk content per trial.
 It checks native source size before folding, checks complete input before scrubbing,

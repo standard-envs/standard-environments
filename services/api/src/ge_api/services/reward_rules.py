@@ -132,7 +132,7 @@ def display_reward(
     if agent_name == TEAM_HARNESS:
         if PREFERRED_REWARD_DIMENSION not in scored:
             return None, None
-        return PREFERRED_REWARD_DIMENSION, scored[PREFERRED_REWARD_DIMENSION]
+        row = RewardMapRow(sentinel=row.sentinel)
     projected = project_reward(scored, row, worked=worked)
     if projected.unscored:
         return None, None

@@ -858,40 +858,54 @@ def _agent_trajectory_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     ]
 
 
+def _team_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
+    """Look up one visible member without enumerating the trial tree."""
+    if (
+        resolved.agent_name != TEAM_HARNESS
+        or not (match := SEAT_PATH.fullmatch(path))
+        or not _unmasked(resolved, path)
+    ):
+        return None
+    entry = _Entry(
+        name=path,
+        kind="agent-trajectory",
+        root=resolved.trial_dir,
+        segments=("agent", match[1]),
+        filename="trajectory.json",
+        tree=resolved.tree,
+    )
+    if resolved.tree is not None and resolved.tree.file(entry.stored_path) is None:
+        return None
+    return entry
+
+
 def _team_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     """Keep member trajectories separate from sequential steps."""
     if resolved.agent_name != TEAM_HARNESS:
         return []
-    paths: set[str] = set()
+    entries: list[_Entry] = []
     if resolved.tree is not None:
         prefix = f"{resolved.trial_dir.as_posix()}/"
-        paths.update(
-            path[len(prefix) :]
-            for path in resolved.tree.entries
-            if path.startswith(prefix + "agent/")
-        )
+        for path in resolved.tree.entries:
+            if (
+                path.startswith(prefix + "agent/")
+                and path.endswith("/trajectory.json")
+                and (entry := _team_entry(resolved, path[len(prefix) :]))
+            ):
+                entries.append(entry)
     else:
         with (
             suppress(OSError),
             os.scandir(Path(resolved.trial_dir) / "agent") as members,
         ):
-            paths.update(
-                f"agent/{entry.name}/trajectory.json"
-                for entry in members
-                if entry.is_dir(follow_symlinks=False)
-            )
-    return [
-        _Entry(
-            name=path,
-            kind="agent-trajectory",
-            root=resolved.trial_dir,
-            segments=("agent", match[1]),
-            filename="trajectory.json",
-            tree=resolved.tree,
-        )
-        for path in sorted(paths)
-        if (match := SEAT_PATH.fullmatch(path)) and _unmasked(resolved, path)
-    ]
+            for member in members:
+                if member.is_dir(follow_symlinks=False) and (
+                    entry := _team_entry(
+                        resolved, f"agent/{member.name}/trajectory.json"
+                    )
+                ):
+                    entries.append(entry)
+    return sorted(entries, key=lambda entry: entry.name)
 
 
 def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
@@ -1223,6 +1237,8 @@ def _servable_entry(resolved: ResolvedTrialArtifacts, name: str) -> _Entry | Non
     output manifest. None for a name the run's scrubber masks."""
     if not _unmasked(resolved, name):
         return None
+    if SEAT_PATH.fullmatch(name):
+        return _team_entry(resolved, name)
     trace = next((entry for entry in _catalog(resolved) if entry.name == name), None)
     if trace is not None or not name.startswith("artifacts/"):
         return trace
@@ -1792,11 +1808,10 @@ def read_trajectory_metrics_source(
     """Read an unscrubbed root/live trace, or combine validated step trajectories.
     Explicit step names select steps/<name>/agent/trajectory.json; blocking."""
     if member_path is not None:
-        entries = [
-            entry for entry in _team_entries(resolved) if entry.name == member_path
-        ]
-        if not entries:
+        member = _team_entry(resolved, member_path)
+        if member is None:
             return None
+        entries = [member]
     else:
         entries = _agent_trajectory_entries(resolved)
     if step_names:
