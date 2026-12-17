@@ -47,3 +47,10 @@
   status: pass
   method: "Read lines 1340-1420 (reader totals and the new readers' Model groups page section) and 2528-2552 (rebuild timing fields) against analyze_stats.store_reader_model_pages, reader_page_stamp, unbuilt_reader_pages and _keep_page, leaderboard_totals.reader_folded_evidence, leaderboard_groups.visible_run_scope and visible_benchmark_group_tasks, leaderboard_model_groups.build_reader_model_page and _families, analyze_rebuild.ask_owed_rebuilds and pass_timing.Phase at this branch's head. The rest of the note was not re-read."
   details: "PERF-MODEL-GROUPS (STA-879 Model): added the readers' Model groups page section (evidence fold, no-principal access, private row with in-row evidence parts and audience page id, stamp and lock re-check, failure log, start-pass ask, what is not built yet), replaced 'Nothing reads the reader rows' and added reader_pages_ms to the rebuild line's fields."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/12-17-26-mac-perf-model-groups"
+  at: "2026-12-17T07:01:21.823004Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1407-1418 (the Stamp bullet of the readers' Model groups page section) against store_reader_model_pages' no-page branch at this branch's working tree (analyze_stats.py, the lines grep printed). The rest of the note was not re-read in this record."
+  details: "Local review fix: a readers' row with no page now also has empty coverage and both score flags false; the Stamp bullet says so."

@@ -1409,7 +1409,7 @@ ordinary readers see it. Nothing serves it yet (STA-880).
   whose stamp matches skips. Under the setup lock the stamp is read again, and a build whose
   stamp moved is dropped for the pass that moved it. When the readers get no page (no saved
   group, or a setup their live read refuses with `BenchmarkRevisionNotFound`), the row keeps its
-  stamp with no page.
+  stamp with no page, empty coverage and both score flags false.
 - **Failure and recovery.** A failure logs `reader model page failed benchmark=<id>
   setup=<id> type=<exception> error=<message>` and fails the pass. `ask_owed_rebuilds` also starts
   each benchmark that has a readers' manifest and a stored owner setup page but no readers' row

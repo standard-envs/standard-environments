@@ -1,9 +1,7 @@
 """Store each benchmark model setup's page as its ordinary readers see it (ADR-0056).
 
-`analyze_reader_model_stats` mirrors `analyze_model_stats` plus the page's evidence
-parts and the readers' answer it was built on. Zero publishes neither it nor its parts,
-so it needs no parts-drop trigger, and a read takes its score flags fresh.
-"""
+It mirrors `analyze_model_stats` plus its evidence parts and the answer it was built
+on; Zero publishes neither, so it needs no parts-drop trigger."""
 
 from collections.abc import Sequence
 

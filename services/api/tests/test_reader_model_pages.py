@@ -360,8 +360,17 @@ async def test_readers_with_no_page_keep_a_stamped_empty_row(
     """Readers who see no group keep a stamped row with no page, so a start pass does
     not ask for it again."""
     _build, keep = _built(monkeypatch, ReaderModelPage(None, []))
+    # The readers' previous page, with its coverage and flags.
     kept = AnalyzeReaderModelStats(
-        settings_id=SETTINGS_ID, benchmark_id=BENCHMARK_ID, page={"items": []}
+        settings_id=SETTINGS_ID,
+        benchmark_id=BENCHMARK_ID,
+        page={"items": []},
+        task_ids=[T1],
+        page_trial_ids=[T2],
+        named_run_group_ids=[POOL_R1],
+        page_orders={"rank": [0]},
+        scores_updating=True,
+        scores_stale=True,
     )
     read = _Session([STAMP, (2, 1, BUILT)], {CustomBenchmark: BENCHMARK})
     write = _Session([STAMP], {AnalyzeReaderModelStats: kept})
@@ -370,6 +379,14 @@ async def test_readers_with_no_page_keep_a_stamped_empty_row(
 
     keep.assert_not_awaited()
     assert kept.page is None and kept.page_id is None
+    # Nothing of the previous page's coverage, order or flags is left to grant.
+    assert (kept.task_ids, kept.page_trial_ids, kept.named_run_group_ids) == (
+        [],
+        [],
+        [],
+    )
+    assert kept.page_orders is None
+    assert (kept.scores_updating, kept.scores_stale) == (False, False)
     assert (kept.reader_generation, kept.base_generation) == STAMP[:2]
 
 

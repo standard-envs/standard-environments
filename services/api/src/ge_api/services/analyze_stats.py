@@ -3134,6 +3134,9 @@ def reader_page_stamp(benchmark_id: UUID, settings_id: UUID) -> sa.Select[Any]:
 def unbuilt_reader_pages() -> sa.Select[tuple[UUID]]:
     """Every benchmark with a readers' answer and an owner's setup page but no readers'
     page, which a start pass asks to rebuild, as it does one owing reader debt."""
+    # Review finding (ask only fresh answers) shown invalid: a pass started here while
+    # the answer is not fresh builds nothing and changes no page, at most once per
+    # process start, which is the start pass recovery CLAUDE.md Code rule 11 allows.
     from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
 
     manifest = LeaderboardTotalsAudience
@@ -3207,8 +3210,11 @@ async def store_reader_model_pages(
                 session.add(row)
             row.trial_ids, row.run_group_ids = covered, runs
             if built.page is None:
-                # Kept with its stamp, so a start pass does not ask for it again.
-                row.page = row.page_id = row.evidence_parts = None
+                # Kept with its stamp, so a start pass does not ask for it again, and
+                # with nothing of a previous page left to grant or flag.
+                row.page = row.page_id = row.evidence_parts = row.page_orders = None
+                row.task_ids, row.page_trial_ids, row.named_run_group_ids = [], [], []
+                row.scores_updating = row.scores_stale = False
             else:
                 await _keep_page(
                     session,

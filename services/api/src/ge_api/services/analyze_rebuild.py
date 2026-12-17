@@ -307,8 +307,8 @@ def _retry_start_pass() -> None:
 
 
 async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Start each owner still owing a pass, by a board mark, a dirty model setup or a
-    listing behind its board, and count them; a failed read or start raises."""
+    """Start each owner owing a pass (a board mark, a dirty setup, a listing behind its
+    board, reader debt or an unbuilt readers' page) and count them; a failure raises."""
     from ge_api.services.analyze_stats import marked_owners, unbuilt_reader_pages
     from ge_api.services.public_benchmarks import behind_listings
     from ge_api.services.reader_changes import owed_benchmarks
