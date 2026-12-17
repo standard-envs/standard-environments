@@ -26,3 +26,31 @@
   status: pass
   method: "Read lines 181-196 and grepped the note for model-groups, Model groups, ordinary reader, stored page, reader_stored and custom-benchmarks.json (one earlier match, line 183, about the first-page wait); checked that the paragraph id the new sentence names exists in docs_seed/custom-benchmarks.json. Did not read the other 410 lines."
   details: "One sentence added: the Custom benchmarks guide says which readers get the stored Model groups page and lists each check."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "agent2/sta-880-m-serve-reader-model-page"
+  at: "2026-12-17T09:41:14.841706Z"
+  kind: reread
+  status: pass
+  method: "Rebased head 0d03c2025 plus the uncommitted miss-wording edits. Read decision 11 (lines 209-236) in this session, printed in full before and after the edit, and checked each cited line with grep -n: ordinary_reader.py 41, 62, 65, 73, 130, 143, 163, 179; task_access.py:76 (is_live_public); leaderboard_groups.py:143 (shared scope when live published). The live-published effect rests on the scratch PostgreSQL 18 matrix (public and what-if modes), not on a code read. Did not re-read decisions 1-10 (PR 4103 edited decision 1) or the Consequences."
+  details: "Decision 11: a miss returns none and the read goes on as before, so this branch never answers Building itself; PR 4103's live-published scope makes extra refuse a reader whose page would match."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent2/sta-880-m-serve-reader-model-page"
+  at: "2026-12-17T09:41:42.483666Z"
+  kind: reread
+  status: pass
+  method: "Rebased head 0d03c2025 plus uncommitted edits. Read the section opening (1391-1397) and the Served bullet (1420-1441), printed in this command, against ordinary_reader.py (grep -n: 41, 62, 65, 73, 130, 143, 163, 173, 179), leaderboard_model_groups.py:622 and :639 (call site and return covered), task_access.py:76 and leaderboard_groups.py:143. Did not re-read the rest of the 1,400-line note, including the lines PR 4103 and PR 4120 added."
+  details: "Served bullet: a miss returns none and the read goes on as before, so this branch never answers Building itself; PR 4103's live-published scope makes extra refuse a reader whose page would match; call site now at leaderboard_model_groups.py:622-639."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent2/sta-880-m-serve-reader-model-page"
+  at: "2026-12-17T09:41:50.747700Z"
+  kind: reread
+  status: pass
+  method: "Rebased head 0d03c2025 plus uncommitted edits. Read the paragraph Model groups for ordinary readers (STA-880), 10 lines starting at the line printed in this command, against ordinary_reader.py:59-120 (audience_statement through extra_terms, printed bounds) and leaderboard_model_groups.py:622-639 (call site and return). Did not re-read the rest of the 2,000-line note, including PR 4103's added publication paragraph."
+  details: "Paragraph: a reader whose stored page is absent or not current reads as before (this read never answers Building itself); call site cited at leaderboard_model_groups.py:622-639."
+- note: "okf/architectures/campaigns.md"
+  by: "agent2/sta-880-m-serve-reader-model-page"
+  at: "2026-12-17T09:42:05.444167Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md links it. Searched the note (252 lines) with grep -i for model-groups, model group, reader_stored, ordinary reader, analyze_reader_model_stats, reader page, ordinary_reader and leaderboard_model_groups: 3 matching lines (63, 132, 236), all about Convert to Campaign on a published benchmark's model group round, which this change does not touch. Read those 3 lines (first 400 characters each); did not read the other lines."
+  details: "No change: campaigns do not read the Model groups page or the readers' stored page."

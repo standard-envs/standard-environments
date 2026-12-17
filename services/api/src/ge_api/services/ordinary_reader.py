@@ -156,8 +156,8 @@ async def reader_stored_page(
     ):
         _miss("extra")
         return None
-    # The stamp is checked in this read: a stale or moved page leaves no row, so a
-    # live read, not Building (nothing wakes this table's readers). Review (read the
+    # The stamp is checked in this read: a stale or moved page leaves no row, so the
+    # caller reads as before, never Building from here. Review (read the
     # owner's marks) shown invalid: a change marking the owner's board also makes
     # `reader_fresh` false in its own commit (scratch PG18, 2026-12-17).
     row = (

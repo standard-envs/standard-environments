@@ -219,8 +219,13 @@ record holds the parts later PRs build on.
     audience cannot (`:73-120`), each term an `EXISTS` from the reader's own rows; `stored`, the
     row holds a page built on the current stamp (`reader_page_stamp`, so `reader_fresh`,
     `:41-56`) whose evidence parts restore and which validates (`:163-180`). A page that is
-    absent, moved or damaged is a live read, never Building, because `analyze_reader_model_stats`
-    has no notify, and never an empty board. The page is cut by the read's sort, offset and limit
+    absent, moved or damaged returns none and the read goes on as before, so this branch never
+    answers Building or an empty board itself (`analyze_reader_model_stats` has no notify); until
+    the owner's own page is rebuilt after a definition save, that older read is Building, as it
+    was. On a live published benchmark the older read counts the shared scope for every account
+    (`is_live_public`, `task_access.py:76`; `leaderboard_groups.py:143`), so `extra` there refuses
+    a reader whose page would match; it stays as the narrowest rule, and still decides on any
+    benchmark that is not live published. The page is cut by the read's sort, offset and limit
     and carries the read's own score flags. No new table, index, timer or cap: the checks reuse
     `public_benchmark`, `benchmark_grant`, `own_organizations`, `visible_to` and
     `reader_fresh`. A definition save needs no separate mark read: capture on

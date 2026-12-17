@@ -195,7 +195,7 @@ async def test_a_reader_the_audience_does_not_cover_reads_as_before(
     assert str(BENCHMARK_ID) not in caplog.text and principal.user_id not in caplog.text
 
 
-async def test_a_page_replaced_between_the_checks_and_the_read_is_live_not_building(
+async def test_a_page_replaced_after_the_checks_returns_none_not_building(
     caplog,
 ) -> None:
     """A rebuild that moves the stamp after the checks leaves no row to serve; this
@@ -207,9 +207,9 @@ async def test_a_page_replaced_between_the_checks_and_the_read_is_live_not_build
     ]
 
 
-async def test_a_damaged_or_old_page_is_live(stored: SimpleNamespace) -> None:
-    """Evidence parts that do not restore, or a page the schema no longer reads, are
-    scored live."""
+async def test_a_damaged_or_old_page_returns_none(stored: SimpleNamespace) -> None:
+    """Evidence parts that do not restore, or a page the schema no longer reads, leave
+    the read to go on as before."""
     no_parts = SimpleNamespace(**{**vars(stored), "evidence_parts": None})
     assert await _read(_Reads(COVERED, row=no_parts)) is None
     old = SimpleNamespace(**{**vars(stored), "page": {**stored.page, "total": "x"}})

@@ -2004,10 +2004,11 @@ outside the benchmark's organization, has the benchmark published and live or sh
 and holds on it no private or unapproved run group, owner-only trial, private-configuration
 job or task version the ordinary audience lacks, is served the page stored for ordinary readers
 while it is current (`ordinary_reader.py:59-120`, `leaderboard_model_groups.py:622-639`). Every
-other reader keeps the owner's stored page, the live read or Building, and a stored page that is
-absent or not current is a live read, never an empty board; each miss logs `leaderboard_reader_miss
-reason=<operator|no_grant|organization|extra|stored>` with no account or benchmark id. Standard
-pages, comparison summaries, settings and `POST /preview` and dataset setups are unchanged.
+other reader keeps the owner's stored page, the live read or Building, and so does a reader
+whose stored page is absent or not current (this read never answers Building itself); each miss
+logs `leaderboard_reader_miss reason=<operator|no_grant|organization|extra|stored>` with no
+account or benchmark id. Standard pages, comparison summaries, settings and `POST /preview` and
+dataset setups are unchanged.
 **Complete this round (2026-11-03).** A private leaderboard offers the public card's
 "Closest incomplete round" panel (`web/src/components/round-completion.tsx`), for the rounds
 of the view it shows. Standard puts it under `In progress · unranked`, on the current revision
