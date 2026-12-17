@@ -1,0 +1,12 @@
+base = "ge-minimal:0.1.0"
+[[mcp]]
+name = "clock"
+repo = "https://example.test/mcp.git"
+commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+subdir = "clock"
+
+[[mcp]]
+name = "definitely-not-published"
+repo = "https://example.test/mcp.git"
+commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+subdir = "definitely-not-published"

@@ -1,0 +1,10 @@
+# Test-only component that builds cleanly but fails certification.
+name = "deadlocking"
+version = "0.1.0"
+description = "Starts, answers nothing. Exists to fail certification on purpose."
+
+run = "sleep 3600"
+
+roots = ["/.ge_state/deadlocking"]
+system_packages = []
+install = []

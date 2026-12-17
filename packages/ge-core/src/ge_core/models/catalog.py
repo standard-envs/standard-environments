@@ -249,21 +249,9 @@ class ImageBuildStatus(StrEnum):
 
 
 class McpSourceKind(StrEnum):
-    """Where one MCP component's content comes from (R4, R28).
+    """Git sources and the catalog value retained for existing rows."""
 
-    R4 says MCPs are chosen from a selector *or* added by GitHub address, and
-    R28 spells the second out: a user gives a git repo plus any credentials it
-    needs, we clone it and build it into their image. Two kinds, therefore, and
-    they pin differently -- which is the only reason this is an enum rather
-    than a URL.
-    """
-
-    #: A component vendored in this repo's `catalog/mcp/<name>/`, pinned by a
-    #: content digest over its tree. The selector's source.
     CATALOG = "catalog"
-    #: A git repository pinned by commit SHA. The GitHub-address source. The
-    #: commit *is* the content pin, so no separate digest is taken -- and that
-    #: is what lets a cache lookup answer without cloning anything.
     GIT = "git"
 
 

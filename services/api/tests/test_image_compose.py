@@ -32,7 +32,9 @@ from contextlib import suppress
 from pathlib import Path
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
+from ge_api.db.tables import ImageBuildSpecMcp
 from ge_api.services import image_compose as image_compose_module
 from ge_api.services.image_compose import (
     ComposeCancelled,
@@ -62,9 +64,9 @@ from ge_api.services.image_spec import (
     SpecError,
     canonical_json,
     directory_digest,
+    load_component,
     load_spec_document,
     parse_git_entry,
-    resolve_catalog_component,
     resolve_spec,
 )
 from ge_api.services.images import ResolvedImage
@@ -74,11 +76,9 @@ from ge_core.models.catalog import (
     McpSourceKind,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-CATALOG_ROOT = REPO_ROOT / "catalog" / "mcp"
 DATA = Path(__file__).resolve().parent / "data"
-SPECS = DATA / "image_specs"
-TEST_CATALOG = DATA / "mcp_catalog"
+SPECS = DATA / "git_image_specs"
+COMPONENTS = DATA / "git_image_components"
 
 BASE_IMAGE = "ge-minimal:0.1.0"
 #: A stand-in for a resolved base digest in the pure tests. Real resolution
@@ -86,6 +86,14 @@ BASE_IMAGE = "ge-minimal:0.1.0"
 #: the digest is an input rather than something to go and measure.
 BASE_DIGEST = "sha256:" + "ab" * 32
 OTHER_BASE_DIGEST = "sha256:" + "cd" * 32
+
+
+@pytest.mark.parametrize(
+    "path", ["catalog/mcp/clock/server.py", "catalog/mcp/notes/server.py"]
+)
+def test_retired_catalog_servers_are_absent(path: str) -> None:
+    """The source-checkout MCP catalog stays retired."""
+    assert not (Path(__file__).resolve().parents[3] / path).exists()
 
 
 def _image_present(reference: str) -> bool:
@@ -101,11 +109,17 @@ def _image_present(reference: str) -> bool:
     )
 
 
-def _resolve(name: str, *, base_digest: str = BASE_DIGEST, catalog=CATALOG_ROOT):
+def _git_checkout(source: McpSource) -> Path:
+    """Resolve a pinned test repository to its local checkout."""
+    return COMPONENTS / str(source.subdir)
+
+
+def _resolve(name: str, *, base_digest: str = BASE_DIGEST):
+    """Resolve a test spec using local Git component fixtures."""
     return resolve_spec(
         load_spec_document(SPECS / name),
-        catalog_root=catalog,
         base_digest=base_digest,
+        git_resolver=_git_checkout,
         where=str(SPECS / name),
     )
 
@@ -483,21 +497,13 @@ def test_the_same_selection_written_two_ways_has_one_digest() -> None:
     assert straight.mcp_names == ("clock", "notes") == shuffled.mcp_names
 
 
-def test_changing_one_mcp_version_changes_the_digest(tmp_path: Path) -> None:
-    """Also the acceptance criterion, from the other side."""
+def test_changing_a_git_commit_changes_the_digest() -> None:
+    """A different pinned commit names a different composed image."""
     spec = _resolve("two-mcp.toml")
-    # A different *content* under the same name and version is a different pin,
-    # which is the case a version string alone cannot express -- and the reason
-    # the preimage carries a content digest rather than a version.
-    shutil.copytree(CATALOG_ROOT, tmp_path / "catalog")
-    edited = tmp_path / "catalog" / "clock" / "server.py"
-    edited.write_text(edited.read_text() + "\n# changed\n")
-
+    document = load_spec_document(SPECS / "two-mcp.toml")
+    document["mcp"][0]["commit"] = "b" * 40
     changed = resolve_spec(
-        load_spec_document(SPECS / "two-mcp.toml"),
-        catalog_root=tmp_path / "catalog",
-        base_digest=BASE_DIGEST,
-        where="<changed>",
+        document, base_digest=BASE_DIGEST, git_resolver=_git_checkout
     )
     assert changed.digest != spec.digest
 
@@ -541,8 +547,8 @@ def test_the_preimage_carries_the_pin_and_not_the_descriptor() -> None:
     entry = _resolve("two-mcp.toml").preimage()["mcps"][0]
 
     assert set(entry) == {"name", "source", "version"}
-    assert entry["source"]["kind"] == McpSourceKind.CATALOG.value
-    assert entry["source"]["content_digest"].startswith("sha256:")
+    assert entry["source"]["kind"] == McpSourceKind.GIT.value
+    assert entry["source"]["commit"] == "a" * 40
 
 
 # --------------------------------------------------------------------------
@@ -599,15 +605,26 @@ def test_directory_digest_ignores_working_artifacts(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------
 
 
-def test_an_unknown_mcp_fails_and_names_what_is_available() -> None:
+def test_missing_component_descriptor_reports_required_fields(tmp_path: Path) -> None:
+    """A missing descriptor gives a complete instruction for fixing it."""
     with pytest.raises(SpecError) as excinfo:
-        _resolve("unknown-mcp.toml")
+        load_component(tmp_path)
+    assert "A component declares `name`, `version`, and `run`." in str(excinfo.value)
 
-    message = str(excinfo.value)
-    assert "definitely-not-published" in message
-    # Both real components listed, so a contributor who guessed wrong learns
-    # what to guess instead rather than opening a directory listing.
-    assert "clock" in message and "notes" in message
+
+def test_a_catalog_selection_without_a_git_pin_is_refused() -> None:
+    """Legacy catalog names do not resolve after the catalog is retired."""
+    document = {"base": BASE_IMAGE, "mcp": [{"name": "clock"}]}
+    with pytest.raises(SpecError, match="`repo` is required"):
+        resolve_spec(document, base_digest=BASE_DIGEST)
+
+
+def test_legacy_catalog_source_kind_is_readable() -> None:
+    """Persisted catalog source rows remain readable after retirement."""
+    column_type = ImageBuildSpecMcp.__table__.c.source_kind.type
+    processor = column_type.result_processor(postgresql.dialect(), None)
+    assert processor is not None
+    assert processor("catalog").value == "catalog"
 
 
 def test_every_unresolved_name_is_reported_in_one_message(tmp_path: Path) -> None:
@@ -616,18 +633,46 @@ def test_every_unresolved_name_is_reported_in_one_message(tmp_path: Path) -> Non
     spec = tmp_path / "spec.toml"
     spec.write_text(
         'base = "ge-minimal:0.1.0"\n'
-        '[[mcp]]\nname = "nope-one"\n'
-        '[[mcp]]\nname = "nope-two"\n'
+        '[[mcp]]\nname = "nope-one"\nrepo = "https://example.test/mcp.git"\n'
+        'commit = "' + "a" * 40 + '"\nsubdir = "nope-one"\n'
+        '[[mcp]]\nname = "nope-two"\nrepo = "https://example.test/mcp.git"\n'
+        'commit = "' + "a" * 40 + '"\nsubdir = "nope-two"\n'
     )
     with pytest.raises(SpecError) as excinfo:
         resolve_spec(
             load_spec_document(spec),
-            catalog_root=CATALOG_ROOT,
+            git_resolver=_git_checkout,
             base_digest=BASE_DIGEST,
         )
     message = str(excinfo.value)
     assert "nope-one" in message and "nope-two" in message
+    assert "2 of 2" in message and message.count("has no component.toml") == 2
+
+
+def test_invalid_repositories_report_each_diagnostic() -> None:
+    """Git option-like repository names are identified for each server."""
+    document = {
+        "base": BASE_IMAGE,
+        "mcp": [
+            {"name": "nope-one", "repo": "-one", "commit": "a" * 40},
+            {"name": "nope-two", "repo": "-two", "commit": "a" * 40},
+        ],
+    }
+    with pytest.raises(SpecError) as excinfo:
+        resolve_spec(document, base_digest=BASE_DIGEST, git_resolver=_git_checkout)
+    message = str(excinfo.value)
+    assert "nope-one" in message and "nope-two" in message
+    assert "`repo` '-one' starts with '-'" in message
+    assert "`repo` '-two' starts with '-'" in message
     assert "2 of 2" in message
+
+
+def test_missing_component_in_pinned_spec_is_reported() -> None:
+    """A missing descriptor is reported even when another component exists."""
+    with pytest.raises(
+        SpecError, match="definitely-not-published.*has no component.toml"
+    ):
+        _resolve("unknown-mcp.toml")
 
 
 def test_a_version_pin_that_does_not_match_is_an_error() -> None:
@@ -641,12 +686,15 @@ def test_selecting_the_same_server_twice_is_an_error(tmp_path: Path) -> None:
     overwrite the first rather than add anything."""
     spec = tmp_path / "spec.toml"
     spec.write_text(
-        'base = "ge-minimal:0.1.0"\n[[mcp]]\nname = "clock"\n[[mcp]]\nname = "clock"\n'
+        'base = "ge-minimal:0.1.0"\n[[mcp]]\nname = "clock"\n'
+        'repo = "https://example.test/mcp.git"\ncommit = "'
+        + "a" * 40
+        + '"\nsubdir = "clock"\n[[mcp]]\nname = "clock"\n'
     )
     with pytest.raises(SpecError, match="selected twice"):
         resolve_spec(
             load_spec_document(spec),
-            catalog_root=CATALOG_ROOT,
+            git_resolver=_git_checkout,
             base_digest=BASE_DIGEST,
         )
 
@@ -665,7 +713,7 @@ def test_a_git_source_must_pin_a_full_commit(tmp_path: Path) -> None:
     with pytest.raises(SpecError, match="40-character SHA"):
         resolve_spec(
             load_spec_document(spec),
-            catalog_root=CATALOG_ROOT,
+            git_resolver=_git_checkout,
             base_digest=BASE_DIGEST,
         )
 
@@ -767,12 +815,14 @@ def test_a_system_package_that_is_not_a_package_name_is_refused(
     spec.write_text(
         'base = "ge-minimal:0.1.0"\n'
         'system_packages = ["jq; rm -rf /"]\n'
-        '[[mcp]]\nname = "clock"\n'
+        '[[mcp]]\nname = "clock"\nrepo = "https://example.test/mcp.git"\ncommit = "'
+        + "a" * 40
+        + '"\nsubdir = "clock"\n'
     )
     with pytest.raises(SpecError, match="not a package name"):
         resolve_spec(
             load_spec_document(spec),
-            catalog_root=CATALOG_ROOT,
+            git_resolver=_git_checkout,
             base_digest=BASE_DIGEST,
         )
 
@@ -787,7 +837,7 @@ def test_a_declared_base_digest_that_has_moved_is_refused(tmp_path: Path) -> Non
     with pytest.raises(SpecError, match="tag moved under the spec"):
         resolve_spec(
             load_spec_document(spec),
-            catalog_root=CATALOG_ROOT,
+            git_resolver=_git_checkout,
             base_digest=BASE_DIGEST,
         )
 
@@ -803,7 +853,20 @@ def test_a_component_declaring_a_relative_state_root_is_refused(
         'name = "wonky"\nversion = "0.1.0"\nrun = "true"\nroots = ["state"]\n'
     )
     with pytest.raises(SpecError, match="not absolute"):
-        resolve_catalog_component("wonky", catalog_root=tmp_path)
+        resolve_spec(
+            {
+                "base": BASE_IMAGE,
+                "mcp": [
+                    {
+                        "name": "wonky",
+                        "repo": "https://example.test/mcp.git",
+                        "commit": "a" * 40,
+                    }
+                ],
+            },
+            base_digest=BASE_DIGEST,
+            git_resolver=lambda _: component,
+        )
 
 
 # --------------------------------------------------------------------------
@@ -821,7 +884,7 @@ def test_the_dockerfile_orders_layers_for_cache_reuse(tmp_path: Path) -> None:
     document = load_spec_document(SPECS / "two-mcp.toml")
     document["system_packages"] = ["jq"]
     spec = resolve_spec(
-        document, catalog_root=CATALOG_ROOT, base_digest=BASE_DIGEST, where="<t>"
+        document, git_resolver=_git_checkout, base_digest=BASE_DIGEST, where="<t>"
     )
     lines = render_dockerfile(spec).splitlines()
     index = {
@@ -899,7 +962,20 @@ def test_an_env_key_that_is_not_an_identifier_is_refused(
         f'{json.dumps(key)} = "value"\n'
     )
     with pytest.raises(SpecError, match="env key"):
-        resolve_catalog_component("wonky", catalog_root=tmp_path)
+        resolve_spec(
+            {
+                "base": BASE_IMAGE,
+                "mcp": [
+                    {
+                        "name": "wonky",
+                        "repo": "https://example.test/mcp.git",
+                        "commit": "a" * 40,
+                    }
+                ],
+            },
+            base_digest=BASE_DIGEST,
+            git_resolver=lambda _: component,
+        )
 
 
 def test_the_roots_file_declares_the_components_state(tmp_path: Path) -> None:
@@ -957,6 +1033,18 @@ def test_the_staged_context_generates_the_dispatcher_files(tmp_path: Path) -> No
 # --------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _local_git_fetch_for_docker_tests(request, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep Docker tests local while exercising real image builds."""
+    if request.node.get_closest_marker("docker"):
+
+        async def fetch(source: McpSource, _into: Path) -> Path:
+            """Return the checked-out fixture for this pinned source."""
+            return _git_checkout(source)
+
+        monkeypatch.setattr(image_compose_module, "fetch_git_component", fetch)
+
+
 @pytest.mark.docker
 async def test_composing_twice_builds_once() -> None:
     """The cache, end to end and against the daemon.
@@ -965,13 +1053,11 @@ async def test_composing_twice_builds_once() -> None:
     return the same image digest. Without this, image count grows with task
     count.
     """
-    first = await compose_image(
-        SPECS / "two-mcp.toml", catalog_root=CATALOG_ROOT, rebuild=True
-    )
+    first = await compose_image(SPECS / "two-mcp.toml", rebuild=True)
     assert first.status is ImageBuildStatus.BUILT, first.render()
     assert first.cache_hit is False
 
-    second = await compose_image(SPECS / "two-mcp.toml", catalog_root=CATALOG_ROOT)
+    second = await compose_image(SPECS / "two-mcp.toml")
     assert second.cache_hit is True
     assert second.spec.digest == first.spec.digest
     assert second.image_digest == first.image_digest
@@ -981,7 +1067,7 @@ async def test_composing_twice_builds_once() -> None:
 async def test_a_composed_image_certifies_against_the_five_verbs() -> None:
     """012's checker, run on our own output. A composed image that fails is a
     build failure, so this is the criterion the builder is judged by."""
-    result = await compose_image(SPECS / "two-mcp.toml", catalog_root=CATALOG_ROOT)
+    result = await compose_image(SPECS / "two-mcp.toml")
 
     assert result.report is not None
     assert result.report.contract_ok is True, result.render()
@@ -1000,7 +1086,7 @@ async def test_a_composed_image_stays_close_to_its_base() -> None:
     apex's 5.42 GB. Two components that add a few kilobytes of Python should
     add a few kilobytes of image.
     """
-    result = await compose_image(SPECS / "two-mcp.toml", catalog_root=CATALOG_ROOT)
+    result = await compose_image(SPECS / "two-mcp.toml")
     base = subprocess.run(
         ["docker", "image", "inspect", BASE_IMAGE, "--format", "{{.Size}}"],
         capture_output=True,
@@ -1022,7 +1108,6 @@ async def test_an_image_that_fails_certification_is_a_build_failure() -> None:
     """
     result = await compose_image(
         SPECS / "deadlocking.toml",
-        catalog_root=TEST_CATALOG,
         rebuild=True,
         mcp_timeout=5.0,
     )
@@ -1042,10 +1127,8 @@ async def test_adding_a_server_reuses_the_layers_below_it() -> None:
     one layer" means, and it is only true because the prefix is a pure function
     of the sorted selection.
     """
-    two = await compose_image(SPECS / "two-mcp.toml", catalog_root=CATALOG_ROOT)
-    one = await compose_image(
-        SPECS / "one-mcp.toml", catalog_root=CATALOG_ROOT, rebuild=True
-    )
+    two = await compose_image(SPECS / "two-mcp.toml")
+    one = await compose_image(SPECS / "one-mcp.toml", rebuild=True)
 
     def layers(reference: str) -> list[str]:
         out = subprocess.run(
@@ -1068,27 +1151,14 @@ async def test_adding_a_server_reuses_the_layers_below_it() -> None:
     assert full[: len(shared) - 1] == shared[:-1], "the base prefix must be shared"
 
 
-def test_the_digest_does_not_depend_on_where_the_catalog_lives(
-    tmp_path: Path,
-) -> None:
-    """The cache must survive a different checkout location.
-
-    The component's *path* is where it was read from on one machine; its
-    content digest is what was read. Hashing the path would mean the same
-    selection resolved from `/Users/a/repo` and from `/srv/build/repo` builds
-    the same bytes twice, which is the failure content addressing exists to
-    prevent.
-    """
-    shutil.copytree(CATALOG_ROOT, tmp_path / "elsewhere")
+def test_the_digest_does_not_depend_on_checkout_location(tmp_path: Path) -> None:
+    """The Git pin identifies the image independently of the checkout path."""
+    shutil.copytree(COMPONENTS, tmp_path / "elsewhere")
     here = _resolve("two-mcp.toml")
     there = resolve_spec(
         load_spec_document(SPECS / "two-mcp.toml"),
-        catalog_root=tmp_path / "elsewhere",
+        git_resolver=lambda source: tmp_path / "elsewhere" / str(source.subdir),
         base_digest=BASE_DIGEST,
-        where="<elsewhere>",
     )
-
     assert here.digest == there.digest
-    # Provenance still differs, and that is correct: the row records where this
-    # build read the component from.
-    assert here.mcps[0].source.path != there.mcps[0].source.path
+    assert here.mcps[0].local_dir != there.mcps[0].local_dir

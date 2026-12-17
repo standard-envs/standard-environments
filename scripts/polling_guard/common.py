@@ -55,7 +55,6 @@ def runtime_source(
             "web/",
             "landing/",
             "ramp-up/",
-            "catalog/mcp/",
         )
     ) or path in {"mise.toml", "Makefile"}
     if not admitted:

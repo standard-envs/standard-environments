@@ -23,7 +23,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from ge_core.config import StorageSettings, default_mcp_catalog_root
+from ge_core.config import StorageSettings
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.model_gateway import MODEL_LIST_REFRESH_SECONDS
 from ge_core.task_taxonomy import (
@@ -188,8 +188,6 @@ class ApiSettings(BaseSettings):
     #: Cap on the host's materialised task bundles (`Settings.bundle_root`).
     bundle_cache_max_bytes: int = Field(default=16 * 1024**3, gt=0)
     bundle_cache_max_files: int = Field(default=500_000, gt=0)
-    #: Reviewed MCP components available to image composition on this host.
-    mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
     #: The WorkOS key People invites with; the deletion reconcile reads it too.
     workos_api_key: SecretStr | None = Field(
         default=None, validation_alias="WORKOS_API_KEY", exclude=True

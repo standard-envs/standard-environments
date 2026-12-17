@@ -1,0 +1,15 @@
+system_packages = []
+base = "ge-minimal:0.1.0"
+[[mcp]]
+version = "0.1.0"
+name = "notes"
+repo = "https://example.test/mcp.git"
+commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+subdir = "notes"
+
+[[mcp]]
+version = "0.1.0"
+name = "clock"
+repo = "https://example.test/mcp.git"
+commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+subdir = "clock"

@@ -47,7 +47,7 @@ def test_site_identity_count_and_order() -> None:
         (".githooks/pre-push", True),
         ("landing/src/page.astro", True),
         ("ramp-up/setup.sh", True),
-        ("catalog/mcp/server.py", True),
+        ("catalog/mcp/server.py", False),
         ("web/src/app.tsx", True),
         ("infra/temporal/config.yaml", True),
         ("infra/zero/test_sqlite_scratch.sh", True),

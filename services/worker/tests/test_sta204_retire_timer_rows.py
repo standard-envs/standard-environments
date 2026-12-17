@@ -75,7 +75,11 @@ async def test_claim_and_launch_commits_image_build_terminalized_at_on_finish(
     monkeypatch.setattr(service, "_owner_suspended", AsyncMock(return_value=False))
     monkeypatch.setattr(service, "_prepare_pledge_quote", AsyncMock(return_value=None))
     monkeypatch.setattr(worker_service.worker_wakes, "require_available", lambda: None)
-    monkeypatch.setattr(worker_service, "store", SimpleNamespace(StaleRun=RuntimeError))
+    monkeypatch.setattr(
+        worker_service,
+        "store",
+        SimpleNamespace(StaleRun=RuntimeError, require_run=lambda job, run_id: None),
+    )
     monkeypatch.setattr(
         worker_service,
         "process_image_build",
@@ -90,6 +94,154 @@ async def test_claim_and_launch_commits_image_build_terminalized_at_on_finish(
     assert result.image_build_progress_terminalized_at is not None
     assert len(committed_markers) == 2
     assert committed_markers[-1] == result.image_build_progress_terminalized_at
+
+
+async def test_legacy_empty_image_build_is_failed_without_acknowledging(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A formerly buildable empty selection must fail after retirement."""
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        workflow_run_id="run-1",
+        kind=IMAGE_BUILD_KIND,
+        status=RunStatus.RUNNING,
+        output_dir=None,
+        image_build_progress_terminalized_at=None,
+        submitted_by="owner-1",
+        is_exhausted=True,
+        attempts=1,
+        started_at=None,
+    )
+    session = AsyncMock()
+    session.scalar = AsyncMock(return_value=job)
+    service = JobService.__new__(JobService)
+    service._settings = _settings(retry_backoff_seconds=10)
+    service._services = SimpleNamespace(
+        settings=SimpleNamespace(runner_work_dir=Path("/tmp"))
+    )
+    service._sessionmaker = AsyncMock()
+    service._trial_watcher = SimpleNamespace()
+    service._stopped_before_launch = AsyncMock(return_value=False)
+    service._owner_suspended = AsyncMock(return_value=False)
+    service._prepare_pledge_quote = AsyncMock(return_value=None)
+    monkeypatch.setattr(worker_service.worker_wakes, "require_available", lambda: None)
+    monkeypatch.setattr(
+        worker_image_build,
+        "_load_spec_row",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                status=worker_image_build.ImageBuildStatus.BUILT
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        worker_image_build,
+        "_resolve_spec",
+        AsyncMock(return_value=SimpleNamespace(mcps=())),
+        raising=False,
+    )
+    ack = AsyncMock()
+
+    monkeypatch.setattr(worker_service.store, "ack", ack)
+    monkeypatch.setattr(
+        worker_service, "finish_image_build_progress", lambda *a, **k: False
+    )
+
+    result = await service.claim_and_launch(session, claimed_job=job, run_id="run-1")
+
+    assert result.status is RunStatus.FAILED
+    assert "ImageBuildJobError" in result.last_error
+    ack.assert_not_awaited()
+
+
+async def test_retired_image_build_fails_without_retrying(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A retired build does not consume its remaining retry attempts."""
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        workflow_run_id="run-1",
+        kind=IMAGE_BUILD_KIND,
+        status=RunStatus.RUNNING,
+        output_dir=None,
+        image_build_progress_terminalized_at=None,
+        submitted_by="owner-1",
+        is_exhausted=False,
+        attempts=1,
+        harbor_job_config={},
+        started_at=None,
+    )
+    row = SimpleNamespace(status=worker_image_build.ImageBuildStatus.PENDING)
+    session = AsyncMock()
+    session.scalar = AsyncMock(return_value=job)
+    service = JobService.__new__(JobService)
+    service._settings = _settings(retry_backoff_seconds=10)
+    service._services = SimpleNamespace(
+        settings=SimpleNamespace(runner_work_dir=Path("/tmp"))
+    )
+    service._sessionmaker = AsyncMock()
+    service._trial_watcher = SimpleNamespace()
+    service._stopped_before_launch = AsyncMock(return_value=False)
+    service._owner_suspended = AsyncMock(return_value=False)
+    service._prepare_pledge_quote = AsyncMock(return_value=None)
+    monkeypatch.setattr(worker_service.worker_wakes, "require_available", lambda: None)
+    monkeypatch.setattr(
+        worker_image_build, "_load_spec_row", AsyncMock(return_value=row)
+    )
+    monkeypatch.setattr(
+        worker_service, "finish_image_build_progress", lambda *a, **k: False
+    )
+
+    result = await service.claim_and_launch(session, claimed_job=job, run_id="run-1")
+
+    assert result.status is RunStatus.FAILED
+    assert row.status is worker_image_build.ImageBuildStatus.FAILED
+    assert result.failure_retryable is False
+
+
+async def test_retired_image_build_honors_late_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancellation arriving during pledge preparation wins over retirement."""
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        workflow_run_id="run-1",
+        kind=IMAGE_BUILD_KIND,
+        status=RunStatus.RUNNING,
+        output_dir=None,
+        image_build_progress_terminalized_at=None,
+        submitted_by="owner-1",
+        is_exhausted=False,
+        harbor_job_config={},
+    )
+    session = AsyncMock()
+    session.scalar = AsyncMock(return_value=job)
+    service = JobService.__new__(JobService)
+    service._settings = _settings(retry_backoff_seconds=10)
+    service._services = SimpleNamespace(
+        settings=SimpleNamespace(runner_work_dir=Path("/tmp"))
+    )
+    service._sessionmaker = AsyncMock()
+    service._trial_watcher = SimpleNamespace()
+
+    async def stop_on_second_read(_session, current):
+        """Simulate cancellation committed during pledge preparation."""
+        if service._stopped_before_launch.await_count == 2:
+            current.status = RunStatus.CANCELLED
+            return True
+        return False
+
+    service._stopped_before_launch = AsyncMock(side_effect=stop_on_second_read)
+    service._owner_suspended = AsyncMock(return_value=False)
+    service._prepare_pledge_quote = AsyncMock(return_value=None)
+    monkeypatch.setattr(worker_service.worker_wakes, "require_available", lambda: None)
+    monkeypatch.setattr(
+        worker_service, "finish_image_build_progress", lambda *a, **k: False
+    )
+
+    result = await service.claim_and_launch(session, claimed_job=job, run_id="run-1")
+
+    assert result.status is RunStatus.CANCELLED
 
 
 @pytest.mark.usefixtures("busy_reconcile")

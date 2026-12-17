@@ -7,22 +7,10 @@ task takes: a pre-built image named by `docker_image`, a world uploaded from
 `environment/`, a `stage` healthcheck barrier, a `collect` hook, and a separate
 verifier grading the copied artifact.
 
-## Running it
+## Historical setup
 
-```
-docker build -t ge-minimal:0.1.0 -f images/minimal/Dockerfile images/minimal
-uv run python scripts/build_verifier_image.py
-uv run python -m ge_api.cli image compose \
-    --spec services/api/tests/data/image_specs/two-mcp.toml --no-record
-uv run se run --task cli/example/composed-two-mcp --agent oracle
-```
-
-`compose` prints the tag it built. **`[environment].docker_image` below is that
-tag, and it is a content address**: rebuild `ge-minimal` or edit either
-component and the build-spec digest moves, so the line has to be updated from
-whatever `compose` last printed. That is the pin working, not a defect — a task
-that named a floating tag would be a task whose environment could change under
-it.
+The catalog components and example composition spec used to build this image
+have been retired, so the original composition command is no longer available.
 
 ## What a passing grade proves
 
