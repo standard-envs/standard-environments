@@ -153,7 +153,7 @@ export -f terraform
 mkdir -p "${HOME}/.cache"
 proxy_socket_root="$(mktemp -d "${HOME}/.cache/ge-pt.XXXXXX")"
 proxy_socket_dir="${proxy_socket_root}/general-envs-poc-20260824:us-east1:ge-dev-pg"
-space_socket_root="$(mktemp -d "${HOME}/.cache/g' \\.XXXX")"
+space_socket_root="$(mktemp -d "${HOME}/.cache/g' \\.XXXXXX")"
 space_socket_dir="${space_socket_root}/general-envs-poc-20260824:us-east1:ge-dev-pg"
 mkdir -m 700 -p "${proxy_socket_dir}" "${space_socket_dir}"
 python3 - "${proxy_socket_dir}/.s.PGSQL.5432" "${space_socket_dir}/.s.PGSQL.5432" <<'PY' &
