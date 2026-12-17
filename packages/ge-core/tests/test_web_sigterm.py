@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import selectors
 import signal
 import socket
 import subprocess
@@ -19,6 +20,39 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def _wait_for_line(
+    proc: subprocess.Popen[str], prefix: str, timeout: float = 5.0
+) -> list[str]:
+    """Read lines from *proc* stdout until *prefix* arrives within *timeout*."""
+    assert proc.stdout is not None
+    lines: list[str] = []
+    selector = selectors.DefaultSelector()
+    selector.register(proc.stdout, selectors.EVENT_READ)
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not selector.select(remaining):
+                break
+            line = proc.stdout.readline()
+            if not line:
+                if proc.poll() is not None:
+                    out, err = proc.communicate()
+                    raise AssertionError(
+                        f"node exited early rc={proc.returncode}: {lines} {out} {err}"
+                    )
+                continue
+            text = line.rstrip("\n")
+            lines.append(text)
+            if text.startswith(prefix):
+                return lines
+    finally:
+        selector.close()
+    proc.kill()
+    out, err = proc.communicate()
+    raise AssertionError(f"node never printed {prefix!r}: {lines} {out} {err}")
+
+
 def _start_node_server(
     script: str, *args: str
 ) -> tuple[subprocess.Popen[str], int, list[str]]:
@@ -30,23 +64,9 @@ def _start_node_server(
         stderr=subprocess.PIPE,
         text=True,
     )
-    assert proc.stdout is not None
-    lines: list[str] = []
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline:
-        line = proc.stdout.readline()
-        if line:
-            lines.append(line.rstrip("\n"))
-        if line.startswith("READY "):
-            return proc, int(line.split()[1]), lines
-        if proc.poll() is not None:
-            out, err = proc.communicate()
-            raise AssertionError(
-                f"node exited early rc={proc.returncode}: {lines} {out} {err}"
-            )
-    proc.kill()
-    out, err = proc.communicate()
-    raise AssertionError(f"node server never printed READY: {lines} {out} {err}")
+    lines = _wait_for_line(proc, "READY ")
+    ready = next(line for line in lines if line.startswith("READY "))
+    return proc, int(ready.split()[1]), lines
 
 
 def _read_until(sock: socket.socket, marker: bytes, timeout: float = 2.0) -> bytes:
@@ -97,8 +117,8 @@ def test_reuse_port_shares_a_port_between_two_servers() -> None:
             proc.wait(timeout=2.0)
 
 
-def test_sigterm_listener_runs_before_listening_cleanup_and_drains_fast() -> None:
-    """Preload runs before listening cleanup, drops idle sockets, and drains SSE."""
+def test_sigterm_listener_runs_before_listening_cleanup_and_closes_socket() -> None:
+    """Preload runs before Next cleanup, drops idle sockets, and closes post-SSE."""
     script = (
         'const http = require("node:http");\n'
         "let sseRes = null;\n"
@@ -122,6 +142,7 @@ def test_sigterm_listener_runs_before_listening_cleanup_and_drains_fast() -> Non
         '  process.on("SIGTERM", nextCleanup);\n'
         '  const idx = process.listeners("SIGTERM").indexOf(nextCleanup);\n'
         '  console.log("ORDER " + idx);\n'
+        "  // Models api-transport.ts closing proxied SSE streams on SIGTERM.\n"
         '  process.on("SIGTERM", () => {\n'
         "    if (sseRes) setTimeout(() => sseRes.end(), 10);\n"
         "  });\n"
@@ -170,6 +191,7 @@ def test_sigterm_drains_inflight_response_then_closes_keepalive_socket() -> None
         'const http = require("node:http");\n'
         "const srv = http.createServer((_req, res) => {\n"
         '  process.once("SIGTERM", () => setTimeout(() => res.end("done"), 30));\n'
+        '  console.log("REQ");\n'
         "});\n"
         'srv.on("listening", () => {\n'
         '  process.on("SIGTERM", () => srv.close(() => process.exit(143)));\n'
@@ -183,7 +205,7 @@ def test_sigterm_drains_inflight_response_then_closes_keepalive_socket() -> None
         sock.sendall(
             b"GET /work HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"
         )
-        time.sleep(0.05)
+        _wait_for_line(proc, "REQ")
         proc.send_signal(signal.SIGTERM)
         try:
             rc = proc.wait(timeout=1.5)
@@ -206,6 +228,7 @@ def test_sigint_closes_preconnected_socket_and_exits_130() -> None:
     script = (
         'const http = require("node:http");\n'
         'const srv = http.createServer((_req, res) => res.end("ok"));\n'
+        'srv.on("connection", () => console.log("CONN"));\n'
         'srv.on("listening", () => {\n'
         "  function nextCleanup() { srv.close(() => process.exit(130)); }\n"
         '  process.on("SIGINT", nextCleanup);\n'
@@ -217,7 +240,7 @@ def test_sigint_closes_preconnected_socket_and_exits_130() -> None:
     proc, port, pre_lines = _start_node_server(script)
     sock = socket.create_connection(("127.0.0.1", port), timeout=2.0)
     try:
-        time.sleep(0.05)
+        _wait_for_line(proc, "CONN")
         proc.send_signal(signal.SIGINT)
         try:
             rc = proc.wait(timeout=1.5)
@@ -232,3 +255,45 @@ def test_sigint_closes_preconnected_socket_and_exits_130() -> None:
         assert int(order_line.split()[1]) > 0
     finally:
         sock.close()
+
+
+def test_sigterm_exits_when_alone_before_listening_or_after_relisten() -> None:
+    """Alone handler exits 143 before listening and after server close/re-listen."""
+    pre_listen = (
+        'const http = require("node:http");\n'
+        'const srv = http.createServer((_req, res) => res.end("ok"));\n'
+        'srv.listen(0, "127.0.0.1");\n'
+        'process.emit("SIGTERM");\n'
+    )
+    res_pre = subprocess.run(
+        ["node", "--require", str(REUSE_PORT), "-e", pre_listen],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=1.5,
+        check=False,
+    )
+    assert res_pre.returncode == 143
+
+    relisten = (
+        'const http = require("node:http");\n'
+        'const srv = http.createServer((_req, res) => res.end("ok"));\n'
+        'srv.listen(0, "127.0.0.1", () => {\n'
+        "  srv.close(() => {\n"
+        '    srv.listen(0, "127.0.0.1", () => {\n'
+        '      console.log("READY " + srv.address().port);\n'
+        "    });\n"
+        "  });\n"
+        "});\n"
+    )
+    proc, port, _ = _start_node_server(relisten)
+    sock = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+    try:
+        proc.send_signal(signal.SIGTERM)
+        rc = proc.wait(timeout=1.5)
+        assert rc == 143
+    finally:
+        sock.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
