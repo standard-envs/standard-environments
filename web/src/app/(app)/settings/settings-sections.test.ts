@@ -88,8 +88,13 @@ it("keeps unique core section ids and composes extra sections without changing p
 
   const composed = composeSettingsSections([
     { id: "private-probe", label: "Private probe", audience: "owner" },
+    { id: "billing&plan#1", label: "Billing & Plan", audience: "owner" },
   ] as const);
   expect(settingsSectionFrom("private-probe", composed)).toBe("private-probe");
   expect(settingsSectionHref("private-probe")).toBe("/settings?section=private-probe");
+  const encodedHref = settingsSectionHref("billing&plan#1");
+  expect(encodedHref).toBe("/settings?section=billing%26plan%231");
+  const encodedQuery = new URL(encodedHref, "http://x").searchParams;
+  expect(settingsSectionFrom(encodedQuery.get("section") ?? undefined, composed)).toBe("billing&plan#1");
   expect(new Set(composed.map(/** Extract composed id. */ (section) => section.id)).size).toBe(composed.length);
 });

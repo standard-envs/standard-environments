@@ -2,7 +2,15 @@ import {mustGetQuery, type AnyCustomQuery, type AnyQueryRegistry, type Schema as
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
-import {KEYED_QUERIES, queries, runDrivers, type RunCountReader} from './queries.ts';
+import {
+  KEYED_QUERIES,
+  composeQueries,
+  queries,
+  runDrivers,
+  type ExtraQueryNamespaces,
+  type RunCountReader,
+  type ValidatedQueryNamespaces,
+} from './queries.ts';
 import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {tokenSubject} from './token.ts';
@@ -13,9 +21,23 @@ export type PermissionsReader = (userId: string) => Promise<ViewerAccess>;
 /** How the handler knows a viewer: the secret its token is signed with, the reader of its stored list and role, and that read's deadline;
  *  `counts` reads what chooses where a run list starts, and a handler without it leaves Zero's planner to choose. */
 export type Access = {secret: string; held: PermissionsReader; counts?: RunCountReader; deadlineMs?: number};
-/** Schema, query registry, and argument validators served by `handleRequest`. */
-export type QueryRegistry = {schema: ZeroSchema; queries: AnyQueryRegistry; keyedQueries: Record<string, z.ZodType>};
-const DEFAULT_REGISTRY: QueryRegistry = {schema, queries, keyedQueries: KEYED_QUERIES};
+const QUERY_REGISTRY_BRAND: unique symbol = Symbol('QueryRegistry');
+/** Schema, Zero query registry, and derived argument validators built together by `createQueryRegistry`. */
+export type QueryRegistry = {
+  readonly [QUERY_REGISTRY_BRAND]: true;
+  readonly schema: ZeroSchema;
+  readonly queries: AnyQueryRegistry;
+  readonly keyedQueries: Readonly<Record<string, z.ZodType>>;
+};
+/** Build a QueryRegistry whose query tree and argument validators derive from one paired definition set. */
+export function createQueryRegistry<const Extra extends ValidatedQueryNamespaces>(
+  targetSchema: ZeroSchema,
+  extra: Extra & ExtraQueryNamespaces<Extra>,
+): QueryRegistry {
+  const composed = composeQueries<Extra>(extra);
+  return {[QUERY_REGISTRY_BRAND]: true, schema: targetSchema, queries: composed.queries, keyedQueries: composed.keyedQueries};
+}
+const DEFAULT_REGISTRY: QueryRegistry = {[QUERY_REGISTRY_BRAND]: true, schema, queries, keyedQueries: KEYED_QUERIES};
 /** How long the list read may take before the request answers 503. */
 export const HELD_DEADLINE_MS = 10000;
 /** The viewer's stored list and role, or null when the read fails or outlasts its deadline; the log names the error and its database code, no token and no row. */

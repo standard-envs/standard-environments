@@ -64,7 +64,7 @@ export function settingsSectionFrom<
 export function settingsSectionHref(section: string): string {
   return section === DEFAULT_SETTINGS_SECTION
     ? "/settings"
-    : `/settings?section=${section}`;
+    : `/settings?section=${encodeURIComponent(section)}`;
 }
 
 /** The Plugins section, or one plugin's own settings page when *plugin* names it. */

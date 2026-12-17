@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createBuilder, defineQueries, defineQueryWithType, relationships, string, table} from '@rocicorp/zero';
+import {createBuilder, defineQueryWithType, relationships, string, table} from '@rocicorp/zero';
 import {z} from 'zod';
 import {zeroEnvironment} from '../src/config.ts';
-import {handleRequest} from '../src/handler.ts';
+import {createQueryRegistry, handleRequest, type QueryRegistry} from '../src/handler.ts';
 import {PUBLICATION_NAME, SERVER_READS, ZERO_SERVER_DB_LOGIN, publicationDocument} from '../src/publication.ts';
-import {CORE_KEYED_QUERIES, KEYED_QUERIES, composeKeyedQueries, coreQueries, queries} from '../src/queries.ts';
+import {CORE_KEYED_QUERIES, KEYED_QUERIES, composeQueries, defineValidatedQuery, queries} from '../src/queries.ts';
 import {composeSchema, coreRelationships, coreSchemaTables, coreTables, schema, type SyncContext} from '../src/schema.ts';
 import {KEYS, SECRET, TOKEN, access, signedToken} from './access.ts';
 
@@ -59,20 +59,32 @@ test('composes a private table, relationship, query, handler registry and public
   assert.equal('privateProbe' in composedSchema.tables, true);
   assert.equal('organization' in composedSchema.relationships.privateProbe, true);
 
-  type ComposedSchema = typeof composedSchema;
   const composedZql = createBuilder(composedSchema);
-  const defineComposedQuery = defineQueryWithType<ComposedSchema, SyncContext>();
   const extraQueries = {
     privateFeature: {
-      probe: defineComposedQuery(probeArgs, /** Return probe rows only when the viewer holds the owner key. */ ({args, ctx}) => {
+      probe: defineValidatedQuery(probeArgs, /** Return probe rows only when the viewer holds the owner key. */ ({args, ctx}) => {
         const rows = composedZql.privateProbe.where('organizationId', args.organizationId).related('organization');
         return ctx.keys ? rows.where('ownerKey', 'IN', ctx.keys) : rows;
       }),
     },
   };
-  const composedQueries = defineQueries(coreQueries, extraQueries);
-  const composedKeyed = composeKeyedQueries(CORE_KEYED_QUERIES, {'privateFeature.probe': probeArgs});
-  const registry = {schema: composedSchema, queries: composedQueries, keyedQueries: composedKeyed};
+  const composed = composeQueries(extraQueries);
+  assert.equal(composed.keyedQueries['privateFeature.probe'], probeArgs);
+  const registry = createQueryRegistry(composedSchema, extraQueries);
+
+  // Compile-time checks: unvalidated queries, core-name collisions, and unbranded registries are rejected by tsc.
+  const _typeChecks = /** Keep negative type assertions out of runtime execution while checked by tsc. */ () => {
+    const defineComposed = defineQueryWithType<typeof composedSchema, SyncContext>();
+    const unvalidated = defineComposed(/** Query with no Zod validator. */ () => composedZql.privateProbe);
+    // @ts-expect-error extension query without a Zod validator cannot compose
+    composeQueries({privateFeature: {unvalidated}});
+    // @ts-expect-error extension cannot reuse an existing core query name
+    composeQueries({charges: {balance: extraQueries.privateFeature.probe}});
+    // @ts-expect-error QueryRegistry cannot be assembled from independent maps
+    const badRegistry: QueryRegistry = {schema: composedSchema, queries: composed.queries, keyedQueries: {}};
+    return badRegistry;
+  };
+  void _typeChecks;
 
   // Public default handler refuses the private query.
   const publicRefusal = await handleRequest(transformRequest('privateFeature.probe', {organizationId: orgId}), access(KEYS));

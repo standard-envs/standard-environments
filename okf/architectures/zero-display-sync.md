@@ -968,11 +968,13 @@ build time without editing public table or query declarations for each new featu
   `createExtraRelationships` from `services/zero/src/schema-extensions.ts` so every build
   produces one `createSchema`, `Schema`, `zql` builder, and `@rocicorp/zero` `DefaultTypes`.
 - **Queries and handler:** `services/zero/src/queries.ts` exports `CORE_KEYED_QUERIES`,
-  `coreQueries`, `composeKeyedQueries`, and shared predicates (`viewerArgs`, `lowerUuid`,
-  `ownedBy`, `billingOwnedBy`), merging `services/zero/src/queries-extensions.ts` via
-  `defineQueries(coreQueries, extraQueries)`. `services/zero/src/handler.ts` keeps the
+  `coreQueries`, `defineValidatedQuery`, `composeQueries`, and shared predicates
+  (`viewerArgs`, `lowerUuid`, `ownedBy`, `billingOwnedBy`), deriving both `queries` and
+  `KEYED_QUERIES` together from `services/zero/src/queries-extensions.ts`
+  (`createExtraQueries`) so each extension query stays paired with its Zod validator and
+  cannot reuse a core query name at compile time. `services/zero/src/handler.ts` keeps the
   module's composed registry as its default and accepts an optional `QueryRegistry`
-  override on `handleRequest`.
+  constructed via `createQueryRegistry` on `handleRequest`.
 - **Publication and web hooks:** `services/zero/src/publication.ts` reads
   `services/zero/src/publication-extensions.ts` (`EXTRA_SERVER_READS`,
   `PUBLICATION_OVERRIDES`) and accepts `PublicationDocumentOptions` on

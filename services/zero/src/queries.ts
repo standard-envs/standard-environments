@@ -1,9 +1,18 @@
-import {defineQueries, defineQuery, type Query, type Row} from '@rocicorp/zero';
+import {
+  defineQueries,
+  defineQuery,
+  type AnyQueryDefinition,
+  type Query,
+  type QueryDefinition,
+  type ReadonlyJSONValue,
+  type Row,
+  type Schema as ZeroSchema,
+} from '@rocicorp/zero';
 import {z} from 'zod';
 import {isAdminRole, MEMBER_KEY} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
 import {zql, type Schema, type SyncContext} from './schema.ts';
-import {EXTRA_KEYED_QUERIES, createExtraQueries} from './queries-extensions.ts';
+import {createExtraQueries} from './queries-extensions.ts';
 import {isSearchWord, pinnedLower, splitSearchWords} from './search-words.ts';
 
 const taskId = z.object({taskId: z.uuid()});
@@ -286,7 +295,7 @@ export const ownedBy = (userId: string) => /** Never a personal or the internal 
 export const billingOwnedBy = (userId: string) => /** Allow only billable organization kinds with a current owner row. */ (organization: Query<'billingOrganizations', Schema>) => organization
   .where('kind', 'IN', ['personal', 'shared']).whereExists('members', /** Their own owner row. */ member => member.where('userId', userId).where('role', 'owner'));
 
-/** Public core query argument validators; private builds append via `composeKeyedQueries`. */
+/** Public core query argument validators; composed with private validators by `composeQueries`. */
 export const CORE_KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
   'datasetPipelines.runs': pipelineRunsArgs, 'datasetPipelines.runCount': viewerArgs,
@@ -1080,10 +1089,47 @@ export const coreQueries = defineQueries({
   },
 });
 
+/** A Zero query definition whose argument validator is a required Zod schema. */
+export type ValidatedQueryDefinition<
+  TDef extends AnyQueryDefinition = AnyQueryDefinition,
+> = TDef & {readonly validator: z.ZodType};
+
+/** Two-level namespace map of validated extension query definitions (`namespace.query`). */
+export type ValidatedQueryNamespaces = {
+  readonly [namespace: string]: {
+    readonly [query: string]: ValidatedQueryDefinition;
+  };
+};
+
+type CoreQueryTree = typeof coreQueries;
+
+/** Extension namespaces whose `namespace.query` keys cannot collide with `coreQueries`. */
+export type ExtraQueryNamespaces<T extends ValidatedQueryNamespaces> = {
+  readonly [NS in keyof T]: NS extends keyof CoreQueryTree
+    ? {readonly [K in keyof T[NS]]: K extends keyof CoreQueryTree[NS] ? never : ValidatedQueryDefinition}
+    : {readonly [K in keyof T[NS]]: ValidatedQueryDefinition};
+};
+
+/** Define one Zero query with its Zod argument validator bound on the returned definition. */
+export function defineValidatedQuery<
+  TInput extends ReadonlyJSONValue | undefined,
+  TOutput extends ReadonlyJSONValue | undefined,
+  TTable extends string,
+  TSchema extends ZeroSchema,
+  TReturn,
+>(
+  args: z.ZodType<TOutput, TInput>,
+  fn: (options: {args: TOutput; ctx: SyncContext}) => Query<TTable, TSchema, TReturn>,
+): QueryDefinition<TTable, TInput, TOutput, TReturn, SyncContext> & {readonly validator: z.ZodType<TOutput, TInput>} {
+  const definition = defineQuery(args, fn as never) as QueryDefinition<TTable, TInput, TOutput, TReturn, SyncContext>;
+  return {...definition, validator: args};
+}
+
 /** Shared core query builders and predicates supplied to private query extensions. */
 const coreQueryHelpers = {
   /** Read the active query builder lazily so test mocks of `schema.ts` without `zql` stay loadable. */
   get zql() { return zql; },
+  defineValidatedQuery,
   viewerArgs,
   lowerUuid,
   ownedBy,
@@ -1091,18 +1137,25 @@ const coreQueryHelpers = {
 };
 export type CoreQueryHelpers = typeof coreQueryHelpers;
 
-// Review finding (throw on duplicate/unkeyed names in composeKeyedQueries), shown invalid: CLAUDE.md Code rule 14
-// forbids new refusal gates; uniqueness and 1:1 parity are asserted by tests (`tests/composition.test.ts`).
-/** Combine core and private query argument validators into one lookup map. */
-export function composeKeyedQueries(
-  core: Record<string, z.ZodType>,
-  extra: Record<string, z.ZodType>,
-): Record<string, z.ZodType> {
-  return {...core, ...extra};
+/** Derive both the Zero query tree and argument validator map from core queries and paired extensions. */
+export function composeQueries<const Extra extends ValidatedQueryNamespaces>(
+  extra: Extra & ExtraQueryNamespaces<Extra>,
+) {
+  const extraKeyed: Record<string, z.ZodType> = {};
+  for (const [namespace, entries] of Object.entries(extra)) {
+    for (const [name, definition] of Object.entries(entries)) {
+      extraKeyed[`${namespace}.${name}`] = definition.validator;
+    }
+  }
+  return {
+    queries: defineQueries(coreQueries, extra),
+    keyedQueries: {...CORE_KEYED_QUERIES, ...extraKeyed} as Readonly<Record<string, z.ZodType>>,
+  };
 }
 
 const extraQueries = createExtraQueries(coreQueryHelpers);
+const composedQueries = composeQueries(extraQueries);
 /** Active query argument validators for every authenticated query in this build. */
-export const KEYED_QUERIES: Record<string, z.ZodType> = composeKeyedQueries(CORE_KEYED_QUERIES, EXTRA_KEYED_QUERIES);
+export const KEYED_QUERIES: Readonly<Record<string, z.ZodType>> = composedQueries.keyedQueries;
 /** Active Zero query registry, composed from core queries and build-time private extensions. */
-export const queries = defineQueries(coreQueries, extraQueries);
+export const queries = composedQueries.queries;

@@ -94,8 +94,8 @@ running product or its data.
    `settings-surface-extensions.tsx`, `nav-extensions.ts`, `schema-extensions.ts`,
    `queries-extensions.ts`, `publication-extensions.ts`) and pure compose helpers
    (`composeSettingsSections`, `composeSectionBodies`, `composeNav`, `buildProxyMatcher`,
-   `composeSchema`, `composeKeyedQueries`, `publicationDocument` options, and an optional
-   `QueryRegistry` on `handleRequest`). `web/src/proxy.ts` keeps its Next.js static
+   `composeSchema`, `defineValidatedQuery`, `composeQueries`, `publicationDocument` options,
+   and an optional `QueryRegistry` built via `createQueryRegistry` on `handleRequest`). `web/src/proxy.ts` keeps its Next.js static
    `config.matcher` literal pinned to `buildProxyMatcher()`, `web/src/lib/zero-reads.tsx`
    exports `useZeroDisplay`, `DisplayView`, `ZeroRowsOptions`, and `UUID_PATTERN`, and
    `services/zero/src/schema.ts` and `queries.ts` build one typed Zero schema, `zql`
