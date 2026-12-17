@@ -1510,9 +1510,14 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
   }), [cardDropTick, cardsPending, devUserId, keys, picks, pluginPicks, queryClient, storedCards]);
   useEffect(/** Cache covered cards and drop withdrawn Zero cards before REST re-reads them. */ () => {
     if (!storedCards || revoked) return undefined;
-    const withdrawn: (readonly unknown[])[] = [];
+    let dropped = false;
     for (const { queryKey, card, cardWithdrawn } of reads) {
-      if (cardWithdrawn) { withdrawn.push(queryKey); continue; }
+      if (cardWithdrawn) {
+        // Removal cancels the query synchronously. Waiting for cancellation first can delete a replacement card.
+        queryClient.removeQueries({ queryKey, exact: true });
+        dropped = true;
+        continue;
+      }
       // Review (an older card lands over a newer GET), shown invalid: it doesn't stay. Whatever made the GET newer
       // also marks the account, so a rebuilt card follows, unless the rebuild matches this card and it wasn't old.
       // Only `synced_at` and the OpenRouter list's times change with no mark, and a plugin pick shows neither.
@@ -1522,13 +1527,12 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
       const row = withListingWait(card, queryClient.getQueryData(queryKey), Date.now());
       queryClient.setQueryData(queryKey, row, { updatedAt: storedCards.arrivedAt });
     }
-    if (withdrawn.length === 0) return undefined;
+    if (!dropped) return;
     let active = true;
-    void Promise.all(withdrawn.map(/** Cancel and remove each withdrawn Zero card entry. */ async (queryKey) => {
-      await queryClient.cancelQueries({ queryKey, exact: true });
-      queryClient.removeQueries({ queryKey, exact: true });
-    })).then(/** Re-enable REST once the withdrawn cache entries have been cleared. */ () => { if (active) setCardDropTick((tick) => tick + 1); });
-    return /** Ignore completion after unmount or a newer card state. */ () => { active = false; };
+    queueMicrotask(/** Recompute REST eligibility once the cache changes have settled. */ () => {
+      if (active) setCardDropTick((tick) => tick + 1);
+    });
+    return /** Ignore this notification if the picks changed or the picker closed. */ () => { active = false; };
   }, [queryClient, reads, revoked, storedCards]);
   const read = useQueries({
     queries: reads.map(({ pick, credentials, queryKey, held, cardWithdrawn }) => {

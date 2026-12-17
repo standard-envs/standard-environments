@@ -7,7 +7,42 @@ import { markConnected, useReportFallback, type FallbackReason } from "./page-re
 export const ZERO_PENDING = "pending";
 
 /** Server retention TTL after a view unmounts: 1 minute (`60` as a number is 60 ms in Zero 1.12, STA-861). */
-export const ZERO_QUERY_TTL = "1m" as const;
+const RETENTION_MINUTES = 1;
+export const ZERO_QUERY_TTL = `${RETENTION_MINUTES}m` as const;
+
+interface ReadHistory {
+  active: Map<string, { readers: number; seen: boolean }>;
+  idle: Map<string, number>;
+}
+const historyByClient = new WeakMap<object, ReadHistory>();
+
+/** Share prior deliveries across readers of one key until its last listener has been gone for Zero's TTL. */
+export function retainZeroHistory(zero: object, key: string) {
+  let history = historyByClient.get(zero);
+  if (!history) {
+    history = { active: new Map(), idle: new Map() };
+    historyByClient.set(zero, history);
+  }
+  const { active, idle } = history;
+  const now = Date.now();
+  // Reopening removes the idle entry, so subsequent releases append in expiry order.
+  for (const [id, expires] of idle) {
+    if (expires > now) break;
+    idle.delete(id);
+  }
+  const entry = active.get(key) ?? { readers: 0, seen: idle.delete(key) };
+  entry.readers++;
+  active.set(key, entry);
+  return {
+    entry,
+    /** Start the retention window when the final subscriber leaves a previously answered read. */
+    release() {
+      if (--entry.readers) return;
+      active.delete(key);
+      if (entry.seen) idle.set(key, Date.now() + RETENTION_MINUTES * 60_000);
+    },
+  };
+}
 
 // 2026-11-16: a connected replica held the Runs page on "loading…" for 14 s; a normal load takes about 1 s.
 export const ZERO_WAIT_DEADLINE_MS = 3_000;

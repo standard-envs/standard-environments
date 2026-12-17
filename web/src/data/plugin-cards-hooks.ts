@@ -2,14 +2,13 @@
 
 /** The plugin cards and Harbor checks pick: from the replica, with REST while it gives no answer. */
 import { useEffect, useMemo } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useIdentity } from "@/lib/identity";
 import { addPendingWrite, applyPending, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import { isZeroRevoked, useZeroPluginCards, useZeroPluginPicks, useZeroPluginRoleSettings, useZeroPluginSettings } from "@/lib/zero-reads";
-import { isKeyAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { useZeroRestQuery } from "@/lib/zero-revocation-gate";
 
 import { harborPickFromRows, pluginCardsFromRows, type PluginRows } from "./plugin-cards-zero";
 import {
@@ -101,15 +100,11 @@ function useReplicaOrRest<Data>(
   enabled: boolean,
   query: { queryKey: readonly unknown[]; queryFn: (context: { signal: AbortSignal }) => Promise<Data> },
 ) {
-  const queryClient = useQueryClient();
   // A save that outlives its one shot asks REST until the replica shows its commit.
   const expired = useWriteExpired(writeKey, replica);
-  const activeRevokedAt = enabled ? revokedAt : undefined;
-  const refused = enabled && isKeyAccessRefused(queryClient, query.queryKey);
-  const resetting = useZeroRevocationReset(query.queryKey, activeRevokedAt);
-  const restEnabled = enabled && (refused || ((replica === undefined || expired) && !waiting));
-  const rest = useQuery({ ...query, enabled: restEnabled && !resetting, ...(refused || activeRevokedAt !== undefined ? { staleTime: 0 } : {}) });
-  const gate = useZeroRevocationGate({ queryKey: query.queryKey, revokedAt: activeRevokedAt, resetting, enabled: restEnabled, rest });
+  const { rest, gate, resetting } = useZeroRestQuery(query, {
+    enabled, fromZero: replica !== undefined, fallback: (replica === undefined || expired) && !waiting, revokedAt,
+  });
   const { refetch } = rest;
   useEffect(/** Ask REST once when a save outlives its one shot, even over a cached answer. */ () => {
     if (expired && enabled && !resetting) void refetch();

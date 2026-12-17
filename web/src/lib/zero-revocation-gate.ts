@@ -1,7 +1,7 @@
 "use client";
 
-import { hashKey, partialMatchKey, type Query, type QueryCacheNotifyEvent, type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { hashKey, partialMatchKey, type Query, type QueryCacheNotifyEvent, type QueryClient, type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 
 import { accessFailure } from "./benchmark-query";
 import { useZeroReadRevokedAt } from "./zero-reads";
@@ -496,6 +496,38 @@ export function useZeroRevocationGate({
     awaitingFreshRest,
     refusalError,
   };
+}
+
+/** Keep a refused read hidden until REST succeeds, rechecking once when its replica answers again. */
+export function useZeroRestQuery<Data>(
+  query: { queryKey: QueryKey; queryFn: (context: { signal: AbortSignal }) => Promise<Data> },
+  { enabled, fromZero, fallback, revokedAt }: {
+    enabled: boolean;
+    fromZero: boolean;
+    fallback: boolean;
+    revokedAt?: number;
+  },
+) {
+  const client = useQueryClient();
+  const refused = enabled && isKeyAccessRefused(client, query.queryKey);
+  const boundary = enabled ? revokedAt : undefined;
+  const resetting = useZeroRevocationReset(query.queryKey, boundary);
+  const viaRest = enabled && (refused || fallback);
+  const rest = useQuery({
+    ...query,
+    enabled: viaRest && !resetting,
+    ...(refused || boundary !== undefined ? { staleTime: 0 } : {}),
+  });
+  const gate = useZeroRevocationGate({ queryKey: query.queryKey, revokedAt: boundary, resetting, enabled: viaRest, rest });
+  const key = hashKey(query.queryKey);
+  const waitingForZero = useRef<string | undefined>(undefined);
+  const { refetch } = rest;
+  useEffect(/** A mounted, already enabled query gets no automatic fetch when its Zero row returns. */ () => {
+    const restored = waitingForZero.current === key && fromZero;
+    waitingForZero.current = enabled && !fromZero ? key : undefined;
+    if (restored && refused && !resetting) void refetch({ cancelRefetch: false });
+  }, [key, fromZero, enabled, refused, resetting, refetch]);
+  return { rest, gate, viaRest, resetting };
 }
 
 /** Return a reset timestamp when a feed previously answered by Zero falls back offline with older cached REST data. */

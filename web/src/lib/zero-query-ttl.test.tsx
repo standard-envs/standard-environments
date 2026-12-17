@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 
 import * as api from "@/data/client";
-import { useAgentRoster, usePickerRoster, useVault } from "@/data/hooks";
+import { queryKeys, useAgentRoster, usePickerRoster, useVault } from "@/data/hooks";
 import * as organizationsApi from "@/data/organizations-client";
 import { billingOrganizationKeys, useBillingMembers } from "@/data/organizations-hooks";
 import { pluginCardsKey, usePluginCards } from "@/data/plugin-cards-hooks";
@@ -306,7 +306,7 @@ it("reads REST for a pick moved to an uncovered credential while unmounted withi
   const { Wrapper, client } = liveWrapper();
   const missingCredential = "22222222-2222-4222-8222-222222222222";
   const empty = [{ userId: "alice", dirtyVersion: null, cards: [] }];
-  const page = (picks?: typeof SAVED_PICK) => <zeroReads.ZeroReadProvider><PickerList />{picks && <PickerDetail picks={picks} />}</zeroReads.ZeroReadProvider>;
+  const page = /** Show the saved picker with the credentials selected on this visit. */ (picks?: typeof SAVED_PICK) => <zeroReads.ZeroReadProvider><PickerList />{picks && <PickerDetail picks={picks} />}</zeroReads.ZeroReadProvider>;
   const view = render(page(SAVED_PICK), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
@@ -890,7 +890,7 @@ it("masks cached REST run groups in useRunGroups when runGroups.forSource is wit
   }
 });
 
-it("keeps REST enabled to lift a recorded 403 refusal once Zero returns in useBillingMembers, usePluginCards, and useRunGroups", async () => {
+it.each(["mounted", "remounted", "still denied"])("rechecks a recorded 403 once when Zero restores members, plugins and groups (%s)", async (mode) => {
   stubZeroToken();
   installFakeEventSource();
   const source = { kind: "custom", id: UUID } as const;
@@ -910,7 +910,12 @@ it("keeps REST enabled to lift a recorded 403 refusal once Zero returns in useBi
     .mockRejectedValueOnce(denied)
     .mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
   const { Wrapper, client } = liveWrapper();
-  /** Mount all three consumer hooks together to test refusal recovery across remount. */
+  if (mode === "still denied") {
+    getMembers.mockRejectedValue(denied);
+    getPlugins.mockRejectedValue(denied);
+    getGroups.mockRejectedValue(denied);
+  }
+  /** Show each consumer's visible answer throughout withdrawal and recovery. */
   function RecoveryProbe() {
     const members = useBillingMembers(UUID, true);
     const plugins = usePluginCards(true);
@@ -927,8 +932,8 @@ it("keeps REST enabled to lift a recorded 403 refusal once Zero returns in useBi
   const view = render(page(true), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "runGroups.forSource")).toBe(true));
-    // First deliver rows, then withdraw while mounted so each hook falls back to REST and records a 403 refusal.
-    act(() => {
+    /** Restore the same answers without changing any REST key. */
+    const restoreRows = () => {
       deliverComplete("billingOrganizations.detail", {
         organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1,
         members: [{ organizationId: UUID, userId: "alice", role: "owner", createdAt: 1, user: { displayName: "Live Alice" } }],
@@ -947,7 +952,8 @@ it("keeps REST enabled to lift a recorded 403 refusal once Zero returns in useBi
       deliverComplete("plugins.roleSettings", [], []);
       deliverComplete("runGroups.forSource", [{ groupId, summary: storedRunGroupSummary(groupId) }], []);
       deliverComplete("runGroups.idsForSource", [{ groupId }], []);
-    });
+    };
+    act(restoreRows);
     expect(screen.getByTestId("recovery-state")).toHaveTextContent(`Live Alice|Live Plugin|${groupId}`);
     act(() => {
       deliverComplete("billingOrganizations.detail", undefined, undefined);
@@ -964,27 +970,103 @@ it("keeps REST enabled to lift a recorded 403 refusal once Zero returns in useBi
       expect(isKeyAccessRefused(client, runGroupsQuery("alice", source, pageSpec).queryKey)).toBe(true);
     });
     expect(screen.getByTestId("recovery-state")).toHaveTextContent("empty|empty|empty");
-    // Access returns on Zero while unmounted; on remount REST must stay enabled to lift the 403 refusal.
-    view.rerender(page(false));
+    if (mode === "remounted") view.rerender(page(false));
+    act(restoreRows);
+    if (mode === "remounted") view.rerender(page(true));
+    expect(screen.getByTestId("recovery-state")).toHaveTextContent("empty|empty|empty");
+    /** One withdrawal read and one restoration read for each key. */
+    const requestCounts = () => [getMembers.mock.calls.length, getPlugins.mock.calls.length, getGroups.mock.calls.length];
+    expect(requestCounts()).toEqual([2, 2, 2]);
+    if (mode === "still denied") {
+      await act(async () => restoreRows());
+      expect(screen.getByTestId("recovery-state")).toHaveTextContent("empty|empty|empty");
+      expect(requestCounts()).toEqual([2, 2, 2]);
+    } else {
+      await waitFor(() => expect(screen.getByTestId("recovery-state")).toHaveTextContent(`Live Alice|Live Plugin|${groupId}`), { timeout: 300 });
+    }
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("keeps a replacement picker card delivered before withdrawal cleanup settles", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  stubZeroToken();
+  installFakeEventSource();
+  vi.spyOn(api, "fetchAgentModels").mockImplementation(() => new Promise(() => {}));
+  const { Wrapper, client } = liveWrapper();
+  const key = queryKeys.agentModels("alice", "codex", "", true, UUID);
+  /** Deliver a clean marker with or without the saved card. */
+  const deliver = (model?: string) => deliverComplete("agentPickCards.own", [{
+    userId: "alice", dirtyVersion: null,
+    cards: model ? [{ userId: "alice", harness: "codex", card: savedCard(model) }] : [],
+  }], []);
+  const view = render(<zeroReads.ZeroReadProvider><PickerDetail /></zeroReads.ZeroReadProvider>, { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
     act(() => {
-      deliverComplete("billingOrganizations.detail", {
-        organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1,
-        members: [{ organizationId: UUID, userId: "alice", role: "owner", createdAt: 1, user: { displayName: "Live Alice" } }],
-        invitations: [],
-      }, undefined);
-      deliverComplete("plugins.cards", [{
-        plugin: "run-analysis", launch: "everyone",
-        card: {
-          plugin: "run-analysis", title: "Live Plugin", version: "1.0.0", description: "Live.",
-          targets: ["trial"], conversational: false, external: false, launch_levels: ["everyone", "admins", "off"],
-          clis: ["codex"], sources: null, sign_ins: [], roles: [],
-        },
-      }], []);
-      deliverComplete("runGroups.forSource", [{ groupId, summary: storedRunGroupSummary(groupId) }], []);
-      deliverComplete("runGroups.idsForSource", [{ groupId }], []);
+      deliverComplete("agentVerdicts.list", [{ userId: "alice", dirtyVersion: null, verdicts: [] }], []);
+      deliver("old-model");
     });
-    view.rerender(page(true));
-    await waitFor(() => expect(screen.getByTestId("recovery-state")).toHaveTextContent(`Live Alice|Live Plugin|${groupId}`), { timeout: 300 });
+    await waitFor(() => expect(screen.getByTestId("picker-model")).toHaveTextContent("old-model"));
+    act(() => deliver());
+    expect(screen.getByTestId("picker-model")).not.toHaveTextContent("old-model");
+    vi.setSystemTime(Date.now() + 1);
+    act(() => deliver("new-model"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(client.getQueryData(key)).toMatchObject({ modelCatalog: { models: [{ providerModelId: "new-model" }] } });
+    expect(screen.getByTestId("picker-model")).toHaveTextContent("new-model");
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("expires display, list and leaderboard history one minute after their last reader leaves", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  stubZeroToken();
+  installFakeEventSource();
+  const { Wrapper, client } = liveWrapper();
+  /** Distinguish revocation from a cold empty answer in each reader. */
+  function Probe() {
+    const org = zeroReads.useZeroOrganizationDetail(UUID, true);
+    const groups = zeroReads.useZeroRunGroupList({ kind: "custom", id: UUID }, true);
+    const board = useZeroLeaderboardPage({ benchmarkId: UUID }, true);
+    return <span data-testid="history">{[
+      zeroReads.isZeroRevoked(org) ? "withdrawn" : org === undefined ? "cold" : "present",
+      zeroReads.isZeroRevoked(groups) ? "withdrawn" : Array.isArray(groups) && !groups.length ? "cold" : "present",
+      board.freshAfter > 0 ? "withdrawn" : board.coldNoRow ? "cold" : "present",
+    ].join("|")}</span>;
+  }
+  /** Keep one client alive while two readers leave at different times. */
+  const page = (count: number) => <zeroReads.ZeroReadProvider>{count > 0 && <Probe />}{count > 1 && <Probe />}</zeroReads.ZeroReadProvider>;
+  const view = render(page(2), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.filter((v) => v.active && v.name === "leaderboards.page")).toHaveLength(2));
+    act(() => {
+      deliverComplete("billingOrganizations.detail", { organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1, members: [], invitations: [] }, undefined);
+      deliverComplete("runGroups.forSource", [{ groupId: UUID, summary: storedRunGroupSummary(UUID) }], []);
+      deliverComplete("runGroups.idsForSource", [{ groupId: UUID }], []);
+      deliverComplete("leaderboards.page", pageRow({ benchmarkId: UUID, groupId: null, partitionId: null }), undefined);
+    });
+    view.rerender(page(1));
+    expect(screen.getByTestId("history")).toHaveTextContent("present|present|present");
+    vi.setSystemTime(Date.now() + 60_001);
+    view.rerender(page(0));
+    vi.setSystemTime(Date.now() + 59_999);
+    deliverComplete("billingOrganizations.detail", undefined, undefined);
+    deliverComplete("runGroups.forSource", [], []);
+    deliverComplete("runGroups.idsForSource", [], []);
+    deliverComplete("leaderboards.page", undefined, undefined);
+    view.rerender(page(1));
+    expect(screen.getByTestId("history")).toHaveTextContent("withdrawn|withdrawn|withdrawn");
+    view.rerender(page(0));
+    vi.setSystemTime(Date.now() + 60_001);
+    view.rerender(page(1));
+    expect(screen.getByTestId("history")).toHaveTextContent("cold|cold|cold");
   } finally {
     view.unmount();
     client.clear();

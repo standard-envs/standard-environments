@@ -5,7 +5,7 @@ import type { QueryResultType, Row, Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
-import { ZERO_PENDING, ZERO_QUERY_TTL, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold, watchConnection } from "./zero-connection";
+import { retainZeroHistory, ZERO_PENDING, ZERO_QUERY_TTL, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold, watchConnection } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
 import { queries, REPO_IMPORTS_WINDOW, type UsageAttemptsArgs, type ChargeRunsArgs } from "../../../services/zero/src/queries";
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
@@ -330,16 +330,6 @@ function useRestUntilZero<Answer>(key: string, { answer, reason }: { answer: Ans
   return held ? { answer: undefined, reason: held } : { answer, reason };
 }
 
-const seenDisplayByClient = new WeakMap<Zero<Schema>, Set<string>>();
-const seenRowsByClient = new WeakMap<Zero<Schema>, Set<string>>();
-/** Record that *zero* delivered a non-empty answer for *seenKey* so remounts inside the TTL still detect withdrawal. */
-const markClientSeen = (store: WeakMap<Zero<Schema>, Set<string>>, zero: Zero<Schema>, seenKey: string) => {
-  (store.get(zero) ?? store.set(zero, new Set()).get(zero)!).add(seenKey);
-};
-/** Whether *zero* has delivered a non-empty answer for *seenKey* during this client's lifetime. */
-const hasClientSeen = (store: WeakMap<Zero<Schema>, Set<string>>, zero: Zero<Schema>, seenKey: string) =>
-  store.get(zero)?.has(seenKey) ?? false;
-
 /** A display read that REST answers once its replica has been silent past the deadline. */
 function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, scopeToListener = false, seenScope?: string) {
   const key = useDeadlineKey(resourceKey);
@@ -355,7 +345,7 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
   // An event-backed fallback subscribes per connection, as a list's does, so no earlier connection's row reads as current.
   const resync = fallbackOnDisconnect ? epoch : 0;
   const open = !fallbackOnDisconnect || connected;
-  const seenKey = JSON.stringify([seenScope ?? read ?? "", key]);
+  const seenKey = JSON.stringify(["display", seenScope ?? read ?? "", key]);
   const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; epoch: number; scopeToListener: boolean; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
   const current = snapshot !== undefined && snapshot.zero === zero && snapshot.key === key && snapshot.scopeToListener === scopeToListener;
   // A silent intervening view may never replace the old answer. Drop it when the listener changes, keeping withdrawals.
@@ -365,7 +355,8 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
     if (!zero || !enabled || !resourceKey || !open) return;
     const view = materialize(zero);
     let active = true;
-    let hadRow = hasClientSeen(seenDisplayByClient, zero, seenKey);
+    const history = retainZeroHistory(zero, seenKey);
+    let hadRow = history.entry.seen;
     let revokedAt: number | undefined;
     const unsubscribe = view.addListener((row, resultType) => {
       if (!active) return;
@@ -373,8 +364,11 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
       // Review findings (a cached row sets `hadRow`; the rule reaches reads that are not disconnect-aware), shown invalid: a cached row a complete
       // empty answer then removes masks REST, as a list's `seen` does, and on every display read only a complete row ends a withdrawal (STA-890).
       // Only a complete row ends a withdrawal: a cached one may be the row the withdrawal took away.
-      if (row) { hadRow = true; if (complete) revokedAt = undefined; if (complete || !fallbackOnDisconnect) { markClientSeen(seenDisplayByClient, zero, seenKey); markFirstRows(); } }
-      else if (hadRow && complete && revokedAt === undefined) revokedAt = nextListenerRevocation();
+      if (row) {
+        hadRow = true;
+        if (complete) revokedAt = undefined;
+        if (complete || !fallbackOnDisconnect) { history.entry.seen = true; markFirstRows(); }
+      } else if (hadRow && complete && revokedAt === undefined) revokedAt = nextListenerRevocation();
       setSnapshot((previous) => {
         // A re-sync's partial answer keeps the row already shown, as list reads keep theirs.
         if (!row && !complete && previous?.zero === zero && previous.key === key && previous.row) return previous;
@@ -385,7 +379,9 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
         return { zero, key, row, epoch: resync, scopeToListener, complete, providerRevokedAt, revokedAt: row && complete ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };
       });
     });
-    return () => { active = false; unsubscribe(); view.destroy(); };
+    return /** Detach this display and release its share of the history. */ () => {
+      active = false; unsubscribe(); view.destroy(); history.release();
+    };
   }, [zero, enabled, resourceKey, materialize, key, seenKey, providerRevokedAt, open, resync, scopeToListener, fallbackOnDisconnect]);
   /** The answer, and why REST is to give it when it is. */
   const settle = (): { answer: unknown; reason?: FallbackReason } => {
@@ -1518,15 +1514,16 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch, hidden } = useZeroConnectionWait(zero);
   const noClient = useZeroNoClientReason();
-  const seenKey = JSON.stringify([seenScope ?? readName ?? "", deadlineKey]);
+  const seenKey = JSON.stringify(["rows", seenScope ?? readName ?? "", deadlineKey]);
   const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; held?: Row[]; complete?: boolean; revokedAt?: number; seenNonEmpty?: boolean }>();
   // A silent intervening view must retire the previous listener's answer even if the same id returns.
   if (scopeToListener && read && (!enabled || read.zero !== zero || read.id !== id)) setRead(undefined);
   useEffect(() => {
     if (!zero || !enabled || !id || !connected) return;
     let active = true;
-    let seen = emptyIsAnswer !== true && hasClientSeen(seenRowsByClient, zero, seenKey);
     const view = open(zero, id);
+    const history = emptyIsAnswer === true ? undefined : retainZeroHistory(zero, seenKey);
+    let seen = history?.entry.seen ?? false;
     view.addListener((rows, resultType) => {
       if (!active) return;
       const picked = [...(rows as Iterable<Row>)].map(pick);
@@ -1535,9 +1532,7 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
       if (picked.length) markFirstRows();
       const incomplete = resultType === "incomplete";
       const complete = resultType === "complete" || incomplete;
-      if (emptyIsAnswer !== true && complete && !incomplete && picked.length) {
-        markClientSeen(seenRowsByClient, zero, seenKey);
-      }
+      if (history && resultType === "complete" && picked.length) history.entry.seen = true;
       const revokedAt = scopeToListener && !picked.length ? nextListenerRevocation() : undefined;
       const hadRows = seen;
       setRead((previous) => {
@@ -1563,7 +1558,9 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
         return { zero, id, epoch, complete, held, seenNonEmpty, rows: complete && (Boolean(emptyIsAnswer) || picked.length) ? picked : undefined };
       });
     });
-    return () => { active = false; view.destroy(); };
+    return /** Release the list after its view stops delivering. */ () => {
+      active = false; view.destroy(); history?.release();
+    };
   }, [zero, enabled, id, open, pick, connected, epoch, keepWhilePending, emptyIsAnswer, scopeToListener, seenKey]);
   /** The answer, and why REST is to give it when it is. */
   const settle = (): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; reason?: FallbackReason; held?: boolean } => {

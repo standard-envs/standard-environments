@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroOwnRunGroupList, useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
-import { isKeyAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { useZeroRestQuery } from "@/lib/zero-revocation-gate";
 
 import {
   fromStoredSummary,
@@ -30,21 +30,13 @@ export function useRunGroups(
   page: { readonly limit: number; readonly offset: number },
   enabled = true,
 ): { readonly data: RunGroupPage; readonly error: Error | null } | { readonly data: undefined; readonly error: Error | null } {
-  const queryClient = useQueryClient();
   const query = runGroupsQuery(devUserId, source, page);
   const rows = useZeroRunGroupList(source, enabled);
   const revokedAt = enabled && isZeroRevoked(rows) ? rows.zeroReadRevokedAt : undefined;
-  const refused = enabled && isKeyAccessRefused(queryClient, query.queryKey);
-  const resetting = useZeroRevocationReset(query.queryKey, revokedAt);
   const stored = useStoredRunGroupPage(rows, page);
-  // REST answers only when the replica will not: a connected one still answering is waited for.
-  const viaRest = enabled && (refused || (stored === undefined && rows !== ZERO_PENDING));
-  const groups = useQuery({
-    ...query,
-    enabled: viaRest && !resetting,
-    ...(refused || revokedAt !== undefined ? { staleTime: 0 } : {}),
+  const { rest: groups, gate, viaRest } = useZeroRestQuery(query, {
+    enabled, fromZero: stored !== undefined, fallback: stored === undefined && rows !== ZERO_PENDING, revokedAt,
   });
-  const gate = useZeroRevocationGate({ queryKey: query.queryKey, revokedAt, resetting, enabled: viaRest, rest: groups });
   const rest = viaRest && !gate.maskCachedData ? groups.data?.items ?? [] : [];
   // The viewer's own groups start and change under `user_runs`; a listed group that is
   // still working changes under its own subject, whoever launched it.
