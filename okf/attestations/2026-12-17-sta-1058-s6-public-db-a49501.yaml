@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Searched for gcp-control-plane, Cloud SQL, pg_restore, large object, database_target, migrate_ge_database, verify_database_copy, cutover, rollback and restore. Matches concern the architecture reference, database load and cost, usage processing and refunds. Other passages were not read."
   details: "Cutover and rollback now keep large objects in the transaction that replaces the schema."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "codex/sta-1058-s6-public-db"
+  at: "2026-12-17T10:06:12.072385Z"
+  kind: reread
+  status: pass
+  method: "Re-read the source URI, version and transaction passages in sections 2 and 4 and the rollback command in section 6 against mise.toml, migrate_ge_database.sh, database_target.sh, verify_database_copy.sh and restore_database_snapshot.sh. Checked the shared restore with a custom archive on disposable PostgreSQL 18.7. No Cloud SQL operation or historical recheck."
+  details: "The cutover checks the source URI for passwords and compares locale providers. Standalone verification skips the provider check. Cutover and rollback share a single-transaction pg_restore after the schema reset begins."
