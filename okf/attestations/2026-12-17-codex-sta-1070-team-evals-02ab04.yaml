@@ -94,3 +94,15 @@
   kind: reread
   status: pass
   method: "Read the decision against STA-1070, the roster planner, stored plugin digest, trial catalog and display_reward. Compared the offline Rex archives, ten effective lineups and retained criterion rows. The Batch lane, credentials and comparisons remain planned."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T19:12:40.913533Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0002 and the storage architecture against ObjectStorage.put_dir, both archive writers, _key_for and prepare_bundle's captured task.toml. Checked the GCS adapter test for the stored bytes and local archive digest parity. No live bucket or unrelated storage guarantees reverified."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T19:12:40.913533Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0002 and the storage architecture against ObjectStorage.put_dir, both archive writers, _key_for and prepare_bundle's captured task.toml. Checked the GCS adapter test for the stored bytes and local archive digest parity. No live bucket or unrelated storage guarantees reverified."
