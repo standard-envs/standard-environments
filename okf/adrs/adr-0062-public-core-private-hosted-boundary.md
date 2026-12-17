@@ -59,18 +59,23 @@ running product or its data.
    | Generic launch and usage interfaces | Pricing, bill reconciliation, ledger, admission policy, Stripe, commercial dashboards and future paid features |
 
 2. **Split areas.** Where a public contract stays and its implementation moves, the
-   interface and every public caller stay here, and the policy or provider moves. The
-   public interfaces that already exist:
+   interface and every public caller stay here, and the policy or provider moves.
+   Two such interfaces exist today:
    - The identity port, `IdentityProvider` in `packages/ge-core/src/ge_core/ports/identity.py`,
      stays public. The WorkOS implementation, its sessions, webhooks and account lifecycle
      move.
-   - Launch paths keep an admission hook at each entry point. The prepaid balance policy
-     behind it moves.
    - Usage recording stays public: the `RunnerLaunchMetering` port
      (`packages/ge-core/src/ge_core/ports/runner.py`), `LaneSpec.meters_compute`
      (`packages/ge-core/src/ge_core/lanes.py`), and the attempt, start, close and
      measurement records. Prices, markups, charges and ledger postings move.
-   - Transfer byte measurement stays public. Transfer pricing and charges move.
+
+   Two more are still to be made, because the public code calls the commercial policy
+   directly:
+   - Each launch entry point calls the prepaid balance check by name today. STA-1051
+     gives those entry points a public admission hook and moves the policy behind it.
+   - `record_transfer_event` in `services/api/src/ge_api/services/transfer_metering.py`
+     records a transfer and posts its ledger debit in one call. STA-1050 keeps the byte
+     measurement public and moves transfer pricing and charges.
 
 3. **Composition.** A private hosted repository pins a reviewed public commit in
    `core.lock`. Its build fetches that revision with the private source and the pinned
@@ -79,7 +84,9 @@ running product or its data.
    and startup through explicit registrations for routes, activities, settings, queries
    and UI. Each private feature owns its behavior, tests, migrations and internal docs.
    A public interface is added only where a reusable contract is missing. There is no
-   permanent source fork, no code downloaded at runtime and no new service.
+   permanent source fork, no code downloaded at runtime and no new service. None of this
+   exists yet: STA-1044 makes the private repository and `core.lock`, and STA-1045 and
+   STA-1046 add the registrations.
 
 4. **One database.** Production keeps one database and one assembled Alembic head. The
    existing migration lineage is carried forward in the private build. Production is never
@@ -115,7 +122,7 @@ running product or its data.
    | Production migration chain | private lineage, one assembled head | STA-1048 |
    | Compute pricing and bill reconciliation | private; usage recording stays public | STA-1049 |
    | Transfer pricing | private; byte measurement stays public | STA-1050 |
-   | Ledger, grants and prepaid admission policy | private; launch admission hook stays public | STA-1051 |
+   | Ledger, grants and prepaid admission policy | private; a public launch admission hook is added | STA-1051 |
    | Stripe Checkout, webhooks and reversals | private | STA-1052 |
    | Stripe meter delivery for compute and transfer | private | STA-1053 |
    | Compute usage, Charges and live billing views | private | STA-1054 |
