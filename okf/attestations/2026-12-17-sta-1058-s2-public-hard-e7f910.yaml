@@ -1,0 +1,12 @@
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "codex/sta-1058-s2-public-hard"
+  at: "2026-12-17T09:41:03.323566Z"
+  kind: reread
+  status: pass
+  method: "Checked the repair, local restore and reader separation passages against nightly.sh, restore.sh, cloud-sql-export.sh and the Terraform validation and precondition. Other sections were outside this check."
+- note: "okf/runbooks/relay-operations.md"
+  by: "codex/sta-1058-s2-public-hard"
+  at: "2026-12-17T09:41:05.930451Z"
+  kind: reread
+  status: pass
+  method: "Checked the credential installation passage against the README install command, ge-relay.service group and frps.toml plugin path. Other sections were outside this check."
