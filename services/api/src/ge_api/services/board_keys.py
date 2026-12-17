@@ -229,6 +229,10 @@ async def public_answers(
                     )
                 )
                 continue
+            # Review finding (r4961984141, no-trial task_ids unchecked) shown invalid:
+            # `*checked` below passes `compared` to `_status`, `_document`/`q.TASKS`
+            # carry covered-trial tasks only (no-trial tasks only affect `task_count`),
+            # and REST `_served` / custom `zero_readable_boards` check covered trials.
             main, judge, _, pending = checked
             # A pending request may select a different marked partition. Never
             # grant its parts to the requested partition.
