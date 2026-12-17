@@ -23,6 +23,13 @@
   by: "agent2/sta-1058-s5-public-provision-tls"
   at: "2026-12-17T10:26:28.755323Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read only the changed passages at f04c170e2: runbook step 4 (lines 117-139) and the client-name paragraph (150-153), against infra/temporal/provision.sh start_files, unapplied and applied (48-62), the proxy guard (146-151), the server and UI restart or start step with applied temporal (173-181), the tailnet step's unapplied tailscaled restart (206-213), and tls.sh 11-17 (refusal before any secret read: exit 2, last path component matched against [Cc][Aa]). With test files byte-identical to HEAD: 26 of the 28 new cases fail on scripts identical to 2d07f976e (the other two are controls that mint cab and ca2), 6 of 10 tls cases fail on tls.sh as committed before the case-insensitive guard, and the three temporal test files give 42 passed, 1 skipped on this head. The rest of the note was not re-read. No live VM run and no real systemd: that systemctl start on a running unit does nothing is systemd's documented behavior, not run here."
+  details: "Step 4 says what hash the provisioner stores, when it restarts the proxy, server, UI and tailscaled, that a stopped unit is started alone, and that the first run after this change restarts once; the client paragraph says tls.sh refuses the name ca in any case or path spelling\nRetraction: Retracted: it named commit f04c170e2, which the rebase onto origin/main replaced. Re-recorded below with the rebased head's results."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent2/sta-1058-s5-public-provision-tls"
+  at: "2026-12-17T10:27:52.507838Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages at a111a6b58, rebased onto origin/main e9389eee9: runbook step 4 (lines 117-137) and the client-name paragraph (150-153), against infra/temporal/provision.sh start_files, unapplied and applied (48-62), the proxy guard (146-151), the server and UI restart or start step with applied temporal (173-181), the tailnet step's unapplied tailscaled restart (206-213), and tls.sh 11-17 (refusal before any secret read: exit 2, last path component matched against [Cc][Aa]). With test files byte-identical to HEAD: 26 of the 28 new cases fail on origin/main's scripts (the other two are controls that mint cab and ca2), 6 of 10 tls cases fail on tls.sh as committed before the case-insensitive guard (3fedf0462), and the three temporal test files give 42 passed, 1 skipped on this head. The rest of the note was not re-read. No live VM run and no real systemd: that systemctl start on a running unit does nothing is systemd's documented behavior, not run here."
   details: "Step 4 says what hash the provisioner stores, when it restarts the proxy, server, UI and tailscaled, that a stopped unit is started alone, and that the first run after this change restarts once; the client paragraph says tls.sh refuses the name ca in any case or path spelling"
