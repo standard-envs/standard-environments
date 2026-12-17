@@ -19,6 +19,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LOGS = REPO_ROOT / "logs"
+LOG_PATTERN = "prod-*-????-??-??.log"
 LOG_NAME = "gcplogs-docker-driver"
 #: Compose's service label, which infra/main-vm/compose.yaml asks gcplogs to carry.
 SERVICE_LABEL = "com.docker.compose.service"
@@ -136,8 +137,13 @@ class Cursor:
 
     @classmethod
     def load(cls, path: Path, floor: int) -> Cursor:
-        """The saved cursor however old it is; `floor` applies only without one, and
-        an unreadable one stops the stream rather than restart and duplicate."""
+        """Resume under the output lock, using the floor for a new stream."""
+        with output_lock(path.parent):
+            return cls.recover(path, floor)
+
+    @classmethod
+    def recover(cls, path: Path, floor: int) -> Cursor:
+        """Roll back any unfinished batch while the caller holds the output lock."""
         if not path.exists():
             return cls(floor)
         try:
@@ -145,6 +151,15 @@ class Cursor:
             seen = {k: int(v) for k, v in state["seen"].items()}
             cursor = cls(int(state["at"]), seen, int(state.get("start", state["at"])))
             pending = {k: int(v) for k, v in state.get("pending", {}).items()}
+            for name, size in pending.items():
+                log = path.parent / name
+                if (
+                    log.name != name
+                    or not log.match(LOG_PATTERN)
+                    or log.is_symlink()
+                    or size < 0
+                ):
+                    raise ValueError(f"invalid pending log {name!r}")
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise SystemExit(
                 f"prod_logs: {path} is unreadable ({exc}); delete it to start again"
@@ -172,6 +187,23 @@ class Cursor:
             os.fchmod(handle.fileno(), 0o600)
             handle.write(json.dumps(state))
         os.replace(temporary, path)
+
+
+@contextmanager
+def output_lock(logs: Path) -> Iterator[None]:
+    """Serialize changes to the dated files shared by different streams."""
+    logs.mkdir(parents=True, exist_ok=True)
+    with (logs / ".prod-logs.lock").open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def recover_pending(logs: Path) -> None:
+    """Under the output lock, undo interrupted appends before files change again."""
+    for state in logs.iterdir():
+        # Retired keys have a dash between project and instance instead of a dot.
+        if state.match(".prod-logs-*.*.json"):
+            Cursor.recover(state, floor=0)
 
 
 @contextmanager
@@ -222,7 +254,9 @@ def poll(
     after = max(cursor.at - _nanos(OVERLAP), cursor.start or cursor.at)
     entries = read_window(run, project, instance, after, end, zone)
     fresh = [e for e in entries if str(e.get("insertId")) not in cursor.seen]
-    with deferred_stop():
+    with output_lock(logs), deferred_stop():
+        if fresh:
+            recover_pending(logs)
         if state is not None and fresh:
             targets = {log_path(entry, logs) for entry in fresh}
             cursor.pending = {
@@ -279,7 +313,14 @@ def stream(
 
 def prune(logs: Path, days: int, max_mb: int, today: date) -> list[Path]:
     """Drops prod logs older than `days`, then the oldest until the rest fit."""
-    files = sorted(logs.glob("prod-*-????-??-??.log"), key=lambda p: (p.stem[-10:], p))
+    with output_lock(logs):
+        recover_pending(logs)
+        return _prune_locked(logs, days, max_mb, today)
+
+
+def _prune_locked(logs: Path, days: int, max_mb: int, today: date) -> list[Path]:
+    """Keep the file set and sizes stable from selection through deletion."""
+    files = sorted(logs.glob(LOG_PATTERN), key=lambda p: (p.stem[-10:], p))
     removed = [p for p in files if p.stem[-10:] < (today - timedelta(days)).isoformat()]
     kept = [p for p in files if p not in removed]
     total = sum(p.stat().st_size for p in kept)

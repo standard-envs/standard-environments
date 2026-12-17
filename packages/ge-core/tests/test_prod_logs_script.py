@@ -21,7 +21,9 @@ SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
 
 
 def _load():
+    """Import a fresh copy of the collector for each test."""
     spec = importlib.util.spec_from_file_location("prod_logs", SCRIPTS / "prod_logs.py")
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     sys.modules[spec.name] = module
@@ -52,7 +54,9 @@ class FakeLogging:
     ordered by event timestamp, at most `--limit` of them."""
 
     def __init__(self, mod, entries, fail: int = 0):
-        self.mod, self.entries, self.fail, self.queries = mod, entries, fail, []
+        """Record queries against the supplied entries after any simulated failures."""
+        self.mod, self.entries, self.fail = mod, entries, fail
+        self.queries: list[str] = []
 
     def __call__(self, args: list[str]) -> str:
         if self.fail:
@@ -607,7 +611,114 @@ def test_prune_drops_old_days_then_the_oldest_until_under_the_cap(
         "prod-api-2026-09-20.log",
     ]
     assert sorted(p.name for p in tmp_path.iterdir()) == [
+        ".prod-logs.lock",
         "api-2026-09-01.log",
         "prod-api-2026-09-29.log",
         "prod-worker-2026-09-28.log",
     ]
+
+
+def test_restart_preserves_another_streams_committed_lines(tmp_path: Path) -> None:
+    """B was already streaming when A crashed partway through its append."""
+    mod = _load()
+    a = tmp_path / ".prod-logs-p.a.json"
+    b = tmp_path / ".prod-logs-p.b.json"
+    log = tmp_path / "prod-api-2026-09-29.log"
+    stamp = "2026-09-29T19:59:00Z"
+    floor = mod.ns("2026-09-29T19:55:00Z")
+    cursor_b = mod.Cursor.load(b, floor)
+    log.write_text("earlier\n")
+    mod.Cursor(floor, pending={log.name: log.stat().st_size}).save(a)
+    with log.open("a") as handle:
+        handle.write("partial")
+    source_b = FakeLogging(mod, [_entry("b", "api", stamp, stamp, "B")])
+    mod.poll(source_b, "p", "b", cursor_b, mod.ns(NOON), tmp_path, b)
+
+    source_a = FakeLogging(mod, [_entry("a", "api", stamp, stamp, "A")])
+    mod.poll(source_a, "p", "a", mod.Cursor.load(a, floor), mod.ns(NOON), tmp_path, a)
+
+    assert _lines(log) == ["earlier", f"{stamp} B", f"{stamp} A"]
+    assert mod.Cursor.load(b, floor).seen == {"b": mod.ns(stamp)}
+
+
+def test_prune_cannot_unlink_during_append(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A size prune must wait for a writer to finish its cursor commit."""
+    mod = _load()
+    log = tmp_path / "prod-api-2026-09-29.log"
+    log.write_text("earlier\n")
+    state = tmp_path / ".prod-logs-p.vm.json"
+    stamp = "2026-09-29T19:59:00Z"
+    fake = FakeLogging(mod, [_entry("a", "api", stamp, stamp, "new")])
+    today = date(2026, 9, 29)
+    chmod = os.fchmod
+    flock = fcntl.flock
+
+    def prune_with_log_open(fd: int, mode: int) -> None:
+        """Force the competing flock to report contention without waiting."""
+        chmod(fd, mode)
+        if os.path.samestat(os.fstat(fd), log.stat()):
+            with monkeypatch.context() as contender:
+                contender.setattr(
+                    fcntl, "flock", lambda f, op: flock(f, op | fcntl.LOCK_NB)
+                )
+                with pytest.raises(BlockingIOError):
+                    mod.prune(tmp_path, days=14, max_mb=0, today=today)
+
+    monkeypatch.setattr(os, "fchmod", prune_with_log_open)
+    cursor = mod.Cursor(mod.ns("2026-09-29T19:55:00Z"))
+    mod.poll(fake, "p", "vm", cursor, mod.ns(NOON), tmp_path, state)
+
+    assert _lines(log) == ["earlier", f"{stamp} new"]
+    assert mod.prune(tmp_path, days=14, max_mb=0, today=today) == [log]
+
+
+def test_prune_recovers_pending_bytes_before_sizing(tmp_path: Path) -> None:
+    """Uncommitted bytes must not push an earlier log over the retention limit."""
+    mod = _load()
+    earlier = tmp_path / "prod-api-2026-09-28.log"
+    earlier.write_bytes(b"x" * 600_000)
+    log = tmp_path / "prod-api-2026-09-29.log"
+    log.write_bytes(b"y" * 600_000)
+    state = tmp_path / ".prod-logs-p.vm@us-east1-b.json"
+    mod.Cursor(mod.ns(NOON), pending={log.name: 100}).save(state)
+
+    removed = mod.prune(tmp_path, days=14, max_mb=1, today=date(2026, 9, 29))
+
+    assert removed == []
+    assert earlier.stat().st_size == 600_000
+    assert log.stat().st_size == 100
+    assert "pending" not in json.loads(state.read_text())
+
+
+def test_recovery_ignores_obsolete_hyphenated_journals(tmp_path: Path) -> None:
+    """A retired cursor's offsets no longer describe the current files."""
+    mod = _load()
+    log = tmp_path / "prod-api-2026-09-29.log"
+    log.write_text("committed\n")
+    legacy = tmp_path / ".prod-logs-p-us-east1-b-vm.json"
+    mod.Cursor(mod.ns(NOON), pending={log.name: 0}).save(legacy)
+    saved = legacy.read_bytes()
+
+    mod.prune(tmp_path, days=14, max_mb=1, today=date(2026, 9, 29))
+
+    assert log.read_text() == "committed\n"
+    assert legacy.read_bytes() == saved
+
+
+@pytest.mark.parametrize("name", ["api-2026-09-29.log", "prod-api-2026-09-29.log"])
+def test_recovery_cannot_truncate_unrelated_files(tmp_path: Path, name: str) -> None:
+    """A bad cursor entry or a symlink cannot redirect rollback to a dev log."""
+    mod = _load()
+    target = tmp_path / "api-2026-09-29.log"
+    target.write_text("dev log\n")
+    if name != target.name:
+        (tmp_path / name).symlink_to(target)
+    state = tmp_path / ".prod-logs-p.vm.json"
+    mod.Cursor(mod.ns(NOON), pending={name: 0}).save(state)
+
+    with pytest.raises(SystemExit, match="unreadable"):
+        mod.Cursor.load(state, floor=mod.ns(NOON))
+
+    assert target.read_text() == "dev log\n"
