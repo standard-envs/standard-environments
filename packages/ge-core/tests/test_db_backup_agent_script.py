@@ -57,6 +57,7 @@ root = os.environ["FAKE_ROOT"]
 with open(os.path.join(root, "calls"), "a") as log:
     log.write("gcloud " + " ".join(args) + "\\n")
 bucket = os.path.join(root, "bucket")
+rewrite = os.environ.get("FAKE_REWRITE")
 prefix = f"gs://{{os.environ['FAKE_BUCKET']}}/sha256/"
 # Keys nest as production writes them: sha256/ab/cd/<digest>.
 keys = sorted(
@@ -70,7 +71,14 @@ if args[:3] == ["storage", "objects", "list"]:
     for key in keys:
         size = os.path.getsize(os.path.join(bucket, key))
         size = os.environ.get("FAKE_LISTED_BYTES", size)
-        print(f"sha256/{{key}}\\t{{size}}\\t2026-08-29T04:59:12+0000")
+        version = "\\t17" if "generation" in args[-1] else ""
+        print(f"sha256/{{key}}\\t{{size}}\\t2026-08-29T04:59:12+0000{{version}}")
+        if rewrite:
+            path = os.path.join(bucket, key)
+            if rewrite == "retained":
+                shutil.copy(path, path + "#17")
+            with open(path, "ab") as current:
+                current.write(b"larger generation")
     sys.exit(0)
 stage = "repair" if args[1] == "cp" else "cas" if "--no-clobber" in args else "mirror"
 if os.environ.get("FAKE_STOP_AT") == stage:
@@ -80,7 +88,13 @@ if os.environ.get("FAKE_STOP_AT") == stage:
         print(os.getpid(), file=ready)
     signal.pause()
 if args[:2] == ["storage", "cp"]:
-    shutil.copy(os.path.join(bucket, args[2].removeprefix(prefix)), args[3])
+    key = args[2].removeprefix(prefix)
+    if not rewrite:
+        key = key.removesuffix("#17")
+    source = os.path.join(bucket, key)
+    if not os.path.isfile(source):
+        sys.exit(1)
+    shutil.copy(source, args[3])
     if os.environ.get("FAKE_STALL"):
         import signal
         signal.alarm(5)
@@ -212,7 +226,7 @@ def test_a_night_dumps_then_copies_only_new_cas_objects(mac: Mac) -> None:
         f"gcloud storage rsync --recursive --no-clobber {cas}",
         "gcloud holds the lock fd",
         f"gcloud storage objects list gs://{CAS}/sha256/** "
-        "--format=value(name,size,creation_time)",
+        "--format=value(name,size,creation_time,generation)",
     ]
     assert "backup complete" in done.stdout
 
@@ -649,6 +663,31 @@ def test_repair_must_fit_above_the_floor(mac: Mac, listed_bytes: int) -> None:
     assert done.returncode == (0 if fits else 1), done.stdout + done.stderr
     assert any("storage cp" in line for line in mac.calls()) == fits
     assert copy.read_bytes() == (GOOD if fits else GOOD[:4])
+
+
+@pytest.mark.parametrize("local", [GOOD, GOOD[:4]])
+@pytest.mark.parametrize("rewrite", ["retained", "removed"])
+def test_repair_downloads_the_generation_that_fit(
+    mac: Mac, local: bytes, rewrite: str
+) -> None:
+    """A larger rewrite after listing cannot change the bytes fetched for repair."""
+    copy = _bucket(mac, GOOD, local)
+    os.utime(copy, (CREATED - 10, CREATED - 10))
+    mac.env["FAKE_REWRITE"] = rewrite
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    if rewrite == "retained":
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert copy.read_bytes() == GOOD
+        assert copy.stat().st_mtime == CREATED
+    else:
+        assert done.returncode == 1, done.stdout + done.stderr
+        assert copy.read_bytes() == local
+        assert copy.stat().st_mtime == CREATED - 10
+    assert list(copy.parent.iterdir()) == [copy]
+    downloads = [line.split()[3] for line in mac.calls() if "storage cp" in line]
+    assert downloads == [f"gs://{CAS}/sha256/{NAME[:2]}/{NAME[2:4]}/{NAME}#17"]
 
 
 def test_final_repair_checks_free_space_before_replacing(mac: Mac) -> None:

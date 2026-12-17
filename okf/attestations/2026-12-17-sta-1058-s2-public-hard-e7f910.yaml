@@ -17,3 +17,10 @@
   status: pass
   method: "Compared the shutdown paragraph against stop_copier, run_copy, both rsync call sites and the repair signal handler in infra/db-dumps/nightly.sh. No other passages rechecked in this step."
   details: "Document shutdown during PID capture for CAS, repair and mirror copies."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "codex/sta-1058-s2-public-hard"
+  at: "2026-12-17T12:26:34.400049Z"
+  kind: reread
+  status: pass
+  method: "Compared the CAS listing and repair passage with infra/db-dumps/nightly.sh lines 158-169, 188-204 and 214-264 for generation, size, timestamp drift and replacement. No other sections or live bucket checked."
+  details: "Explain which object generation a repair fetches and how a disappeared generation affects the local copy."

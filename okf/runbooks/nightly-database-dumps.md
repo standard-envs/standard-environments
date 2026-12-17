@@ -81,9 +81,10 @@ Every night at 04:00 local time a launchd agent on the operator's Mac runs
    depends on neither gcloud's output wording nor the drive's timestamp resolution. A fresh copy
    that does not hash to its name is removed and fails the night (a killed run leaves its list, so
    its copies are checked the next night). The baseline is published after its listing succeeds;
-   a failed listing or publication stops the CAS copy. `gcloud storage objects list --format=value(name,size,creation_time)`
-   (machine-readable, not progress prose) then gives every object's size and time, and local files
-   whose size or time differ are the only ones hashed. A local file that still hashes to its name is kept
+   a failed listing or publication stops the CAS copy. `gcloud storage objects list --format=value(name,size,creation_time,generation)`
+   then gives each object's size, creation time and generation. The repair pass checks
+   local files whose size differs or whose timestamp differs by more than two seconds.
+   A local file that still hashes to its name is kept
    (its time is restamped if only that drifted), and a changed cloud object fails the night
    with "differs from the verified local copy". A damaged local file is re-fetched, and replaced
    only when the new bytes hash to the name, through a temporary file of its own (one a killed
@@ -95,7 +96,10 @@ The run takes the CAS lock and clears leftover repair downloads first. Before an
 50 GiB (`GE_BACKUP_MIN_FREE_GB`), or when the check itself fails, it skips or stops the copy and
 notifies you, since CAS uploads are not size-capped per user and could otherwise fill the Mac.
 Repairs require enough space above the floor for the full listed object while the old copy
-stays in place. The agent samples free space during the repair pass at the copy interval
+stays in place. Both repairs and checks for timestamp drift fetch the listed generation
+with `gcloud storage cp` using the object's `#<generation>` suffix. If that generation disappears
+after listing, the agent keeps the local file unchanged and reports a failed CAS copy.
+The agent samples free space during the repair pass at the copy interval
 (`GE_BACKUP_SPACE_CHECK_SECONDS`, default 10 seconds) and checks it again when each download
 ends. A failed check stops repairs and leaves the previous copy in place.
 If TERM, INT or HUP arrives while a CAS copy, repair or mirror starts, the agent remembers

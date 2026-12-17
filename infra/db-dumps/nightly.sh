@@ -155,9 +155,9 @@ cas_copy() {
     rm -f "${fresh}"
     return 1
   fi
-  # Pass 2: every object's size and creation time, in gcloud's machine-readable form, written to
-  # a file (a long list in the environment would exceed macOS's exec limit).
-  if ! gcloud storage objects list "${src}/**" --format="value(name,size,creation_time)" \
+  # Pass 2: pin each repair to the generation whose size we checked. Keep the listing
+  # in a file because a long list in the environment would exceed macOS's exec limit.
+  if ! gcloud storage objects list "${src}/**" --format="value(name,size,creation_time,generation)" \
     >"${differ}" 2>"${copylog}" 8>&-; then
     tail -n 20 "${copylog}" >&2
     rm -f "${differ}"
@@ -192,13 +192,14 @@ src, dst = os.environ["GE_CAS_SRC"], os.environ["GE_CAS_DST"]
 differ = []
 with open(os.environ["GE_CAS_DIFFER_FILE"]) as handle:
     for line in handle:
-        name, size, created = line.rstrip("\n").split("\t")
-        local = os.path.join(dst, name.removeprefix("sha256/"))
+        name, size, created, generation = line.rstrip("\n").split("\t")
+        key = name.removeprefix("sha256/")
+        local = os.path.join(dst, key)
         when = datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%S%z").timestamp()
         if os.path.exists(local):
             stat = os.stat(local)
             if stat.st_size != int(size) or abs(stat.st_mtime - when) > 2:
-                differ.append((f"{src}/{name.removeprefix('sha256/')}", local, (when, int(size))))
+                differ.append((f"{src}/{key}#{generation}", local, (when, int(size))))
 os.remove(os.environ["GE_CAS_DIFFER_FILE"])
 with open(os.environ["GE_CAS_FRESH"]) as handle:
     fresh = handle.read().splitlines()
