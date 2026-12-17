@@ -1,0 +1,7 @@
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent10/sta-1058-s5-public-2"
+  at: "2026-12-17T13:49:59.939604Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages at 71632e5ab: What runs where firewall sentence (runbook lines 49-52) and the step 3 stale-lock paragraph (lines 122-133), against infra/temporal/tailscaled.service:1-5, temporal-server.service:3-4, temporal-ui.service:3-4 and tls.sh:44-86; provision.sh was not touched. The 3 new tests failed on origin/main f8a687509 and these 50 tests passed on this head (test_temporal_provision.py and test_temporal_tls_script.py). The rest of the note was not re-read. No systemd on this lane, so the tailscaled unit dependency was read statically, not run under systemd."
+  details: "What runs where says tailscaled, temporal-server and temporal-ui require and start after tailnet-firewall.service; step 3 says to run init again and clear a stale lock with the exact --etag command it prints, so a delayed clear fails after another run takes the lock"
