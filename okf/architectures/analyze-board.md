@@ -1337,7 +1337,10 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
   no rows. Each call appends one `reader_change_asks` row naming its rows' benchmarks, run
   groups, task families and configuration digests, and sends `queue:reader-changes`. A TRUNCATE
   appends an `everything` ask. A score queue row's insert, dequeue or failure asks for its
-  family, so the drain's own writes arrive through the queue.
+  family, so the drain's own writes arrive through the queue. A task's `generated_origin` change
+  also asks by every `run_group_tasks` group the task is in, because one unapproved member hides
+  its whole group (`unapproved_group`). That lookup scans `run_group_tasks`, which has no
+  `task_id` index.
 - **Routing.** The control worker's `reader_change_asks` consumer reads every ask and inserts a
   `reader_change_debts` row for each benchmark the ask can move. In the same commit it deletes
   exactly the asks it read and asks those benchmarks' rebuilds. A group reaches its benchmark now

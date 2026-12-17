@@ -176,7 +176,7 @@ record holds the parts later PRs build on.
    | newer task versions (`pinned_version_of`) | `tasks.org`, `name`, `version`, `digest` | capture on `tasks` (`digest`); queue on `tasks` | family |
    | `shared_group(None, g, B)`: the group's benchmark and its publication | `run_groups.custom_benchmark_id`; `custom_benchmarks` publication columns | capture on `run_groups` and `custom_benchmarks` | benchmark and group (old and new side) |
    | `shared_group`: `~private_group` | `run_groups.owner_only`; `run_group_task_revisions` | capture on both | group |
-   | `shared_group`: `~unapproved_group` | `run_group_tasks`; `tasks.generated_origin` | capture on `run_group_tasks`; queue on `tasks` | group; family |
+   | `shared_group`: `~unapproved_group` | `run_group_tasks`; `tasks.generated_origin` | capture on `run_group_tasks`; capture on `tasks` (`generated_origin`, keyed by each `run_group_tasks` group of the task); queue on `tasks` | group, so one member's mark rebuilds every family of each of its groups; family |
    | slots and membership (`MEMBERSHIP_TABLES`) | `run_group_tasks`, `run_group_jobs`, `run_group_attempt_executions`, `run_group_attempt_slots`, `run_group_attempt_current_executions` | capture on each | group |
    | `trial_evidence_allowed(None)` | `trials.owner_only` | queue on `trials` | family |
    | `trial_evidence_allowed(None)`: `job_evidence_allowed(None)` | `job_submissions.harbor_job_config` privacy | queue on `job_submissions` | family |
@@ -199,22 +199,26 @@ record holds the parts later PRs build on.
   ROW EXCLUSIVE lock on each until it commits, so it ships in a release of its own, after the
   releases of 878b's `2af575335cb5`, STA-1024-A's `1024a7c3e9b1`, STA-983's `c4e8a91b2d70` and
   STA-938-D's `3df9c1a670b2`, the revision it follows.
-  On scratch PostgreSQL 18 (2026-12-16, 172 trials over four benchmarks), creating one table's
-  function and triggers took 0.8 ms (`score_refresh_queue`) and 2.6 ms (`trial_outcomes`), and
-  the whole upgrade from `3df9c1a670b2` 2.16 s, alembic start-up included.
+  On scratch PostgreSQL 18 (2026-12-17, 172 trials over four benchmarks), creating one table's
+  function and triggers took 1.0 ms (`score_refresh_queue`) and 2.4 ms (`trial_outcomes`), and
+  the whole upgrade from `3df9c1a670b2` 2.24 s, alembic start-up included.
 - The start pass rewrites every 878b manifest once. On that scratch database it stored all four
-  version-1 manifests in 208.6 ms after the upgrade, and all six (two more seeded since) in
-  230.0, 228.6 and 237.0 ms on three later rewrites. Production's benchmark count and time were not measured (no production access).
+  version-1 manifests in 206.3 ms after the upgrade, and all seven (three more seeded since) in
+  274.6, 266.8 and 726.2 ms on three later rewrites. Production's benchmark count and time were not measured (no production access).
 - The same scratch run executed `reader_fresh` on PostgreSQL: each of its 14 clauses, made false
   alone in a rolled-back transaction, turned it false, and three controls (an ask, a queue row and
   a debt for another benchmark) left it true. The run found that the replaced-key count, two
   subqueries deep, joined every manifest; `.correlate(manifest, expected)` fixed it.
-- On the same database, a routing pass over one family ask took a median of 5.4 ms, and the
-  reader step on a 20-task, four-configuration benchmark took 36.3 ms narrowed to one family and
-  49.0 ms whole (10 warm runs each).
+- On the same database, a routing pass over one family ask took a median of 6.0 ms, and the
+  reader step on a 20-task, four-configuration benchmark took 39.9 ms narrowed to one family and
+  51.7 ms whole (10 warm runs each).
 - The run also covers a benchmark holding only a returned fork: its stored dependencies name the
   fork's parent, so it reads not fresh while a change to the parent waits, and routing owes it
   both families.
+- It also covers an approval mark. One member of a group over two families was marked
+  unapproved: the mark's ask named the group and routing owed the benchmark whole. After the
+  step, the other family's reader rows were replaced with no rows, because the whole group is
+  hidden.
 - Write cost on that scratch database (2026-12-16): 31 timed pairs per case after 5 warm, each
   pair run with the capture triggers on and off back to back in a shuffled order. Loads are
   `/proc/loadavg`'s 1-minute figure, which refreshes every 5 s, so one short run reads one value.
@@ -234,6 +238,16 @@ record holds the parts later PRs build on.
   and +47.4 %. `score_refresh_queue` every row (40) +2.3 %, one row +9.3 %. Deleting and
   re-inserting `run_group_jobs` rows in one transaction +1.4 % (every row) and +11.1 % (one row),
   two asks each.
+- The `tasks` capture finds a marked task's groups by scanning `run_group_tasks`, which has no
+  `task_id` index; no index was added (2026-12-17). Synthetic groups were loaded on scratch,
+  and the same 31 shuffled pairs were run, timing one task's `generated_origin` change (the
+  guard's mark write) and a no-op update.
+  - At 1M rows (load 3.38 to 3.83) the mark write took 207.5 against 132.7 ms (+74.8 ms).
+  - At 5M rows (load 3.09 to 4.04) it took 881.6 against 450.6 ms (+431.0 ms).
+  - Each wrote one ask naming the task's 5 groups. The write without the capture also grows
+    with the table.
+  - A no-op update read +1.3 % at 1M rows and −0.1 % at 5M. Production's row count is not
+    measured.
 - A reader whose access differs from the ordinary class, such as an organization member, an
   operator or the submitter of owner-only runs, is not covered by the shared answer. They keep
   today's live read until personal answers exist (STA-882).

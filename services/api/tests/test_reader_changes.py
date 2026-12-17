@@ -1,6 +1,7 @@
 """A committed change reaches each benchmark whose ordinary readers' answer it can move,
 by current state and stored dependencies, as debt settled by exact id (STA-878c)."""
 
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import pytest
 import sqlalchemy as sa
 from run_group_summary_support import _migration
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import visitors
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
@@ -29,6 +31,7 @@ from ge_api.services.analyze_rebuild import (
     ask_owed_rebuilds,
     set_rebuild_starter,
 )
+from ge_api.services.benchmark_access import unapproved_group
 from ge_api.services.benchmark_reader_totals import READER_WRITER_VERSION, ReaderState
 from ge_api.services.reader_changes import drain_reader_asks, store_reader_debt
 from ge_api.services.run_group_membership import MEMBERSHIP_TABLES
@@ -536,3 +539,26 @@ def test_capture_is_static_and_an_update_that_changes_nothing_calls_nothing() ->
                 trigger = made[f"reader_change_{table}_{event}"]
                 assert f"REFERENCING {side} TABLE AS reader_rows" in trigger
                 assert "FOR EACH STATEMENT" in trigger
+
+
+def test_an_approval_change_reaches_every_family_of_its_groups() -> None:
+    """One member's mark hides its whole group (`unapproved_group`), so the `tasks`
+    capture compares each task column that rule reads and asks by the task's groups."""
+    read: dict[str, set[str]] = {}
+    for column in visitors.iterate(unapproved_group()):
+        if isinstance(column, sa.Column):
+            table = getattr(column.table, "element", column.table)
+            read.setdefault(table.name, set()).add(column.name)
+    [(columns, keys)] = [
+        (columns, keys)
+        for table, _, columns, keys in reader_changes.CAPTURE_SOURCES
+        if table == "tasks"
+    ]
+
+    assert read["tasks"] <= {name.strip() for name in columns.split(",")}
+    [membership] = set(read) - {"tasks", "run_groups"}
+    grouped = (
+        rf"SELECT NULL::uuid, (\w+)\.group_id(?:, NULL::\w+)* FROM changed c"
+        rf" JOIN {membership} \1 ON \1\.task_id = c\.task_id"
+    )
+    assert re.search(grouped, keys), keys

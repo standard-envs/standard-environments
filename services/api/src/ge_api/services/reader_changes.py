@@ -113,14 +113,15 @@ CAPTURE_SOURCES: tuple[tuple[str, str, str, str], ...] = (
         "SELECT c.benchmark_id, NULL::uuid, t.org, t.name, NULL::text FROM changed c"
         " LEFT JOIN tasks t ON t.task_id = c.task_id",
     ),
-    # The score queue watches every other column the readers' scope reads of a task.
-    # Review (PR 4096) shown invalid: `generated_origin` is one (20261205 rewatch); a
-    # flip on scratch queued its family and the queue's capture asked for it.
+    # One member's approval mark hides its group (`unapproved_group`), so this row also
+    # asks by the task's groups. The score queue watches readers' other task columns.
     (
         "tasks",
         "U",
-        "task_id, digest",
-        "SELECT NULL::uuid, NULL::uuid, c.org, c.name, NULL::text FROM changed c",
+        "task_id, digest, generated_origin",
+        "SELECT NULL::uuid, NULL::uuid, c.org, c.name, NULL::text FROM changed c"
+        " UNION ALL SELECT NULL::uuid, m.group_id, NULL::text, NULL::text, NULL::text"
+        " FROM changed c JOIN run_group_tasks m ON m.task_id = c.task_id",
     ),
     (
         "task_run_returns",
