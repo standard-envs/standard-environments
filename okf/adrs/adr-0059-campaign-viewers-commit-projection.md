@@ -109,6 +109,15 @@ Slice C reader switchover—lets a complete empty `viewers: []` mean spectator w
    `store_campaign_viewer` calls are retired from `campaigns.py` (`start_campaign`,
    `join_campaign`) and `run_groups.py` (`cancel_run_group`); `store_starter_may_end` stays intact.
 
+## Slice B repair and audit
+
+The application repair walks campaign IDs in order and queues source and stored
+viewer pairs for the existing pass-4 settlement, one campaign per transaction. It
+prints the cursor only after commit and can resume with `--after`; `--dry-run` reads
+without writing. Its audit compares complete desired and stored rows in both
+directions within one read-only repeatable-read transaction. The repair procedure
+and the separate production approval are in the [migration runbook](../runbooks/approved-database-migrations.md#campaign-viewer-repair-sta-1024-b).
+
 ## Real-schema verification
 
 Verified on an isolated migrated PostgreSQL 18.7 cluster (`2af575335cb5 -> 1024a7c3e9b1`,

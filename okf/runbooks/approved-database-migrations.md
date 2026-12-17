@@ -293,6 +293,25 @@ If Alembic fails, leave application deployment stopped, inspect the migration
 and proxy diagnostics, and use the migration's tested recovery procedure before
 retrying.
 
+### Campaign viewer repair (STA-1024-B)
+
+After the pass-4 viewer projection has shipped, run `uv run ge-ingest
+campaign-viewer-repair --dry-run` to list each campaign UUID and candidate-pair count.
+Dry run uses read-only transactions; it does not write. For a repair, obtain the
+principal's approval for the production write, then run `uv run ge-ingest
+campaign-viewer-repair`. Each campaign commits separately and prints its UUID and
+queued-pair count after commit. Restart with `--after <last-committed-campaign-uuid>`;
+if the last cursor was lost, repeating a campaign is safe. With no `--after`, the
+command starts at the beginning. The candidates include stored rows and the three
+participant sources, including orphan stored campaign IDs. The existing pass-4
+settlement computes the viewer values and removes extra rows under its pair locks.
+
+Run `uv run ge-ingest campaign-viewer-repair --audit` to compare complete expected
+and stored viewer rows in both directions in one read-only repeatable-read transaction.
+The two counts are missing-or-different and extra-or-different; a row with wrong
+fields contributes to both counts. Exit status is zero only when both counts are
+zero. The web reader switchover waits for the production repair and a zero audit.
+
 Keep migrations bounded to schema and small data changes. Run large backfills
 as resumable application jobs before or after the schema migration rather than
 holding the migration runner indefinitely (on `2026-12-04`, revision `e3b7a9d41c20`
