@@ -167,7 +167,7 @@ _SETTLE = """CREATE FUNCTION settle_public_analyze() RETURNS trigger
 LANGUAGE plpgsql SET jit = off AS $$
 DECLARE
     changed uuid[];
-    withdrawals boolean[];
+    withdraw_ids uuid[];
 BEGIN
     DELETE FROM public_analyze_markers WHERE txid = NEW.txid AND stage = NEW.stage;
     IF NEW.stage < 5 THEN
@@ -179,14 +179,15 @@ BEGIN
         DELETE FROM public_analyze_pending WHERE txid = NEW.txid
         RETURNING source_id, withdraw
     )
-    SELECT array_agg(source_id), array_agg(withdraw)
-    INTO changed, withdrawals FROM events;
+    SELECT array_agg(source_id),
+           COALESCE(array_agg(source_id) FILTER (WHERE withdraw), '{}'::uuid[])
+    INTO changed, withdraw_ids FROM events;
     IF changed IS NULL THEN RETURN NULL; END IF;
     PERFORM pg_advisory_xact_lock(1034, 1);
     WITH affected AS (
-        SELECT i.board_id, e.withdraw
+        SELECT i.board_id, i.source_id = ANY(withdraw_ids) AS withdraw
         FROM public_analyze_inputs i
-        JOIN unnest(changed, withdrawals) e(source_id, withdraw) USING (source_id)
+        WHERE i.source_id = ANY(changed)
         UNION ALL
         SELECT board_id, false FROM analyze_group_stats
         WHERE board_id = ANY(changed) OR benchmark_id = ANY(changed)

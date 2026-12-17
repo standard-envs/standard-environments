@@ -619,6 +619,9 @@ def test_public_capture_follows_board_access_and_status_inputs() -> None:
     )
     assert "public_analyze_states" not in ddl
     assert "unnest(i.ids)" not in ddl
+    assert "unnest(changed, withdrawals)" not in ddl
+    assert "FILTER (WHERE withdraw)" in ddl
+    assert "WHERE i.source_id = ANY(changed)" in ddl
     assert (
         "SELECT DISTINCT txid_current(), board_id, true FROM public_analyze_inputs"
         in ddl
