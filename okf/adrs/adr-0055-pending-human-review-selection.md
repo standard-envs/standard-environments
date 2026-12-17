@@ -5,7 +5,7 @@ description: "Fix cross-scope human review credit with an internal preparation r
 resource: "services/worker/src/ge_worker/human_reviews.py"
 tags: [adr, database, postgres, human-review, worker, locking]
 status: stable
-timestamp: "2026-12-16"
+timestamp: "2026-12-17"
 sources:
   - "services/worker/src/ge_worker/human_reviews.py"
   - "services/api/src/ge_api/services/human_review_preparation.py"
@@ -64,8 +64,8 @@ private, identity-keyed request rows in the source statement's transaction with:
   locking them and writing private work only.
 - Existing `#4016` review keys (`review_family_key`, `review_benchmark_key`, and scope locks in
   `human_review_access.py`) remain unchanged on writers, archives, share changes, and deletions.
-- The full selector remains active until recovery, shadow expansion, and route fencing are verified
-  and both idle plans are measured (`STA-859E`).
+- The full selector stays for every pass that is not idle. Slice E ends an idle pass in one
+  probe ahead of it (§7), after recovery, shadow expansion, and route fencing were verified.
 
 ### 2. Slice A (`STA-859A`): internal receipt, recorder scope recheck, post-lock re-read, and refusal semantics
 
@@ -311,8 +311,8 @@ owners for credit. Credit runs in a separate transaction after the recorder comm
   `human_review_capture_state`. The full selector alone chose claims.
 - **Slice D (`STA-859D`)** adds outstanding work, verifies route generations and
   credits observed recipients. It uses the existing token columns without migration.
-- **Slice E (`STA-859E`, planned):** Bounded idle probe cutover after old workers drain and shadow
-  parity and idle plans are verified; no migration.
+- **Slice E (`STA-859E`)** ends an idle pass in one probe ahead of the full selector, which keeps
+  serving every other pass. It needs no migration (§7).
 
 Before D merges, check the latest Slice C shadow line for `backlog=False` and
 `divergent=False` and check for expansion failures since `r20261216-1937`.
@@ -473,5 +473,7 @@ These are scratch measurements. Production throughput is unknown.
   instead of writing into the stale scope.
 - Refusal-only marks stay inside the original scope and cannot stamp a refused group that moved to
   a shared scope.
-- Idle reconcile keeps its single bounded query and zero commits; no timer, cap, or migration is
-  added.
+- An idle reconcile sends one probe statement that reads no run or round history, rolls back and
+  commits nothing; no timer, cap, or migration is added.
+- A pass that is not idle, or whose probe fails, runs the unchanged full selector, so claim order,
+  locks, credit and recovery are as in Slice D.

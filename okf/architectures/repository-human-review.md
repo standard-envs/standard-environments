@@ -565,7 +565,11 @@ non-ready one counts eligible coverage entries.
 Only the worker prepares, so the API process never reads a run's retained outputs for a
 review. Job finish triggers preparation after its execution transaction, and the
 `human_reviews` step of the deployment's one reconcile (every 300 s) repairs pending work
-in bounded batches ordered by each pair's last attempt. The predicate
+in bounded batches ordered by each pair's last attempt. It first sends one probe
+statement, so one snapshot, asking whether any raw request is queued, seeding is
+unfinished or a recipient waits on this deployment; when none does, the pass rolls
+back and the selector below does not run, so an idle pass reads no run or round
+history. If the probe fails, the full selector runs. The predicate
 `review_snapshot IS NOT NULL` matches the partial index `ix_run_group_tasks_reviewed`
 on `task_id`. The full selector takes tasks with a job that finished after their
 `review_prepared_at`, a slot whose automatic retry decision was settled
@@ -644,7 +648,8 @@ tables (`job_submissions`, `run_group_attempt_executions`, `run_group_jobs`,
 `human_review_capture_state` tables. These capture triggers take no foreign keys, no
 advisory locks, and no deferred settlement pass in ADR-0054's four-pass commit order, and
 none of the capture tables or token columns is published to Zero; `prepare_reviews()` keeps
-the full selector until Slice E (`ADR-0055`). The `runGroups.reviewEvents` query opens a row by the group's stored keys
+the full selector for every pass that is not idle and ends an idle pass in the probe
+above (Slice E, `ADR-0055`). The `runGroups.reviewEvents` query opens a row by the group's stored keys
 (`run_group_keys`, [zero display sync](zero-display-sync.md)), and the web
 invalidates that group's review reads (an open reader, a run menu's shown line) when the
 revision changes, with no per-item timer. A group with no row simply has no events.
