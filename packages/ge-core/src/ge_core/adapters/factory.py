@@ -123,6 +123,7 @@ def build_job_runner(settings: Settings) -> JobRunner:
         harbor_bin=settings.runner.harbor_bin,
         environment=settings.runner.environment.value,
         n_concurrent_trials=settings.runner.n_concurrent_trials,
+        central_repository=settings.runner.central_repository,
         source_build_registry_hosts=sorted(
             {
                 prefix.split("/", 1)[0]

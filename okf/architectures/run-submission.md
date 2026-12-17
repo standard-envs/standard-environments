@@ -2657,6 +2657,10 @@ their old path, and bare tags still need a central binding. terminal-bench-4
 submit before this. Tests: `packages/ge-core/tests/test_local_image_staging.py`,
 `services/api/tests/test_sandbox_preflight.py`.
 
+The local runner's `GE_RUNNER__CENTRAL_REPOSITORY` setting chooses the central
+repository for staging; its default remains `CENTRAL_REPOSITORY`. The Batch VM
+constructs its runner from phase arguments and keeps the default.
+
 A tag beside the digest (2026-10-28): `<host>/<repo>:<tag>@sha256:<64 hex>` counts as
 digest-pinned in source approval, Docker-lane submit and staging
 (`source_approval.image_digest`), because `docker pull` ignores the tag. Identity checks

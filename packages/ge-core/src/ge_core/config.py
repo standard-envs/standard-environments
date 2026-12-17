@@ -31,6 +31,7 @@ from ge_core.gcp_batch.shape import (
     parse_kernel_version,
 )
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
+from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 from ge_core.storage_stream import (
     DEFAULT_UPLOAD_CONCURRENCY,
@@ -222,6 +223,7 @@ class RunnerSettings(BaseModel):
     #: Upstream registry host -> owned mirror repository prefix; digests stay fixed.
     #: Local Docker uses the host's registry credentials for these repositories.
     source_image_mirrors: dict[str, str] = Field(default_factory=dict)
+    central_repository: str = CENTRAL_REPOSITORY
     environment: RunnerEnvironment = RunnerEnvironment.DOCKER
     harbor_bin: str = "harbor"
     #: Where job configs, handle files, and Harbor's `jobs/` output live. The
