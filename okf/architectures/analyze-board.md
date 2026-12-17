@@ -1430,11 +1430,13 @@ to a covered reader (STA-880, below). The Standard read path is unchanged.
   stay in the row's `evidence_parts`, not in `analyze_board_parts`.
 - **Stamp.** The row keeps the manifest generation, base generation and the owner page's
   `computed_at` it was built on (`reader_page_stamp`, no row unless `reader_fresh` holds). A pass
-  whose stamp matches skips. Under the setup lock the stamp is read again, and a build whose
-  stamp moved is dropped for the pass that moved it. When the readers get no page (no saved
-  group, or a setup their live read refuses with `BenchmarkRevisionNotFound`), the row keeps its
-  stamp with no page, empty coverage and both score flags false: readers are then scored live,
-  never shown an empty board.
+  whose stamp matches skips. Under the setup lock the stamp is read again: if `reader_page_stamp`
+  returns no row (benchmark gone or `reader_fresh` false) the build is dropped with
+  `RebuildPass()`, and if a newer fresh stamp committed the build is dropped with
+  `RebuildPass(again=True)` so the workflow retries even when that writer asked no pass. When the
+  readers get no page (no saved group, or a setup their live read refuses with
+  `BenchmarkRevisionNotFound`), the row keeps its stamp with no page, empty coverage and both score
+  flags false: readers are then scored live, never shown an empty board.
 - **Served (STA-880, Model).** `_stored_model_page` (`leaderboard_model_groups.py:622-639`) asks
   `reader_stored_page` (`ordinary_reader.py:136`) first, for a signed-in reader who is not the
   benchmark's owner. It serves the page cut by the read's sort, offset and limit, with the
@@ -1461,7 +1463,9 @@ to a covered reader (STA-880, below). The Standard read path is unchanged.
   `reader_fresh` once, in the page read.
 - **Failure and recovery.** A failure logs `reader model page failed benchmark=<id>
   setup=<id> type=<exception> error=<message>` and fails the pass. `ask_owed_rebuilds` also starts
-  each benchmark that has a readers' manifest and a stored owner setup page but no readers' row
+  each benchmark that has a readers' manifest (`audience:ordinary`) and a stored owner setup page
+  (`AnalyzeModelStats.page IS NOT NULL`) with no `AnalyzeReaderModelStats` row matching
+  `(settings_id, manifest.generation, manifest.base_generation, AnalyzeModelStats.computed_at)`
   (`unbuilt_reader_pages`).
 
 ### The readers' Standard group pages (STA-879a)
