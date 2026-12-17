@@ -239,8 +239,8 @@ async def _replace(
                 part.tasks,
                 audience=ORDINARY_AUDIENCE,
             )
-    for old in kept.values():
-        await session.delete(old)
+    for obsolete_partition in kept.values():
+        await session.delete(obsolete_partition)
 
 
 async def store_reader_group_pages(
