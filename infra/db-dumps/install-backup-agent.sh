@@ -66,6 +66,12 @@ mirror_dest="${GE_BACKUP_MIRROR_DEST:-${backups}/ge-mirror}"
 # Review (2026-10-05): case-variant spellings (ge-cas vs GE-CAS) are not compared; the installer
 # writes both folder names itself, and a hand-typed variant only makes the mirror report the lock.
 real_path() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
+# A relative custom folder is anchored to this directory, since launchd runs the agent elsewhere;
+# an absolute one stays as typed, so a symlink to a removable drive keeps following its target.
+anchor() { [[ "$1" == /* ]] && printf '%s' "$1" || printf '%s/%s' "${PWD}" "$1"; }
+[[ -z "${GE_DB_DUMP_DEST:-}" ]] || db_dest="$(anchor "${db_dest}")"
+[[ -z "${GE_BACKUP_CAS_DEST:-}" ]] || cas_dest="$(anchor "${cas_dest}")"
+[[ -z "${GE_BACKUP_MIRROR_DEST:-}" ]] || mirror_dest="$(anchor "${mirror_dest}")"
 if [[ "$(real_path "${mirror_dest}")" == "$(real_path "${cas_dest}")" ]]; then
   echo "GE_BACKUP_MIRROR_DEST must be its own folder, not the CAS folder ${cas_dest}" >&2
   exit 2

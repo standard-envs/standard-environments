@@ -60,8 +60,11 @@ Edit the installed `frps.toml`:
 
 - `path = "/relay/plugin/<GE_RELAY__PLUGIN_TOKEN>"` — frps sends no
   authentication header to plugins, so the operator secret is the last path
-  segment. Keep frps and the API on one host over loopback or put TLS
-  between them. The shipped `infra/relay/frps.toml` has `addr =
+  segment. Keep frps and the API on one host over loopback as shipped. For TLS
+  between them, give `addr` an `https://` URL and add `tlsVerify = true` to the
+  `[[httpPlugins]]` block, with a certificate the relay host's system CAs trust:
+  frps 0.71.0 does not verify an `https://` plugin otherwise. The shipped
+  `infra/relay/frps.toml` has `addr =
   "http://127.0.0.1:8001"`, the port the API listens on in
   `infra/main-vm/compose.yaml` and under `mise run dev`;
   `packages/ge-core/tests/test_relay_config.py` fails if the two drift.

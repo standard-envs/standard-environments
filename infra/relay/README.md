@@ -15,7 +15,14 @@ Pieces, all pinned to frp `0.71.0` (`frp-release.toml`):
   set `GE_RELAY__PLUGIN_TOKEN` and put the same value as the last path segment
   in the installed `/etc/ge-relay/frps.toml`'s `[[httpPlugins]]` block.
   Leave the placeholder in the checkout. Keep frps and the API on one host
-  over loopback as shipped, or put TLS between them.
+  over loopback as shipped. To put TLS between them, give `addr` an `https://`
+  URL and add `tlsVerify = true` to the block, with a certificate the relay
+  host's system CAs trust: frps 0.71.0 does not verify an `https://` plugin
+  otherwise.
+
+<!-- Review finding (connector CA) shown invalid: `connector_config.py:65-76` renders
+`transport.tls.trustedCaFile` and `serverName` into every frpc.toml, and the API serves the CA
+from `GE_RELAY__TLS_CA_FILE` (`endpoints.py`), refusing registration while it is unset. -->
 
 Install:
 
