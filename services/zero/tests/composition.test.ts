@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createBuilder, defineQueries, defineQueryWithType, relationships, string, table} from '@rocicorp/zero';
 import {z} from 'zod';
+import {zeroEnvironment} from '../src/config.ts';
 import {handleRequest} from '../src/handler.ts';
 import {PUBLICATION_NAME, SERVER_READS, ZERO_SERVER_DB_LOGIN, publicationDocument} from '../src/publication.ts';
 import {CORE_KEYED_QUERIES, KEYED_QUERIES, composeKeyedQueries, coreQueries, queries} from '../src/queries.ts';
 import {composeSchema, coreRelationships, coreSchemaTables, coreTables, schema, type SyncContext} from '../src/schema.ts';
-import {ACCOUNT, KEYS, SECRET, TOKEN, access, signedToken} from './access.ts';
+import {KEYS, SECRET, TOKEN, access, signedToken} from './access.ts';
 
 const orgId = '00000000-0000-4000-8000-000000000010';
 const probeArgs = z.strictObject({organizationId: z.uuid()});
@@ -110,6 +111,7 @@ test('composes a private table, relationship, query, handler registry and public
   // Publication generated last reflects the composed table, custom login, and extra server reads while defaults stay unchanged.
   const publicDoc = publicationDocument();
   assert.equal(publicDoc.publication, PUBLICATION_NAME);
+  assert.equal(zeroEnvironment({}, '/tmp/op', 4870).ZERO_APP_PUBLICATIONS, publicDoc.publication);
   assert.equal(publicDoc.zero_server_db_login, ZERO_SERVER_DB_LOGIN);
   assert.deepEqual(publicDoc.server_reads, SERVER_READS);
   assert.equal(publicDoc.tables.some(/** Match private probe table. */ entry => entry.table === 'private_probe_rows'), false);
@@ -124,5 +126,4 @@ test('composes a private table, relationship, query, handler registry and public
     hostedDoc.tables.find(/** Locate private probe table. */ entry => entry.table === 'private_probe_rows')?.columns,
     ['label', 'organization_id', 'owner_key', 'probe_id'],
   );
-  assert.equal(ACCOUNT.length > 0, true);
 });

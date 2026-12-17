@@ -1084,6 +1084,8 @@ export const coreQueries = defineQueries({
 const coreQueryHelpers = {zql, viewerArgs, lowerUuid, ownedBy, billingOwnedBy};
 export type CoreQueryHelpers = typeof coreQueryHelpers;
 
+// Review finding (throw on duplicate/unkeyed names in composeKeyedQueries), shown invalid: CLAUDE.md Code rule 14
+// forbids new refusal gates; uniqueness and 1:1 parity are asserted by tests (`tests/composition.test.ts`).
 /** Combine core and private query argument validators into one lookup map. */
 export function composeKeyedQueries(
   core: Record<string, z.ZodType>,

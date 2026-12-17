@@ -1,10 +1,13 @@
 import {schema as clientSchema} from './schema.ts';
 import {EXTRA_SERVER_READS, PUBLICATION_OVERRIDES} from './publication-extensions.ts';
 
-/** The Postgres publication zero-cache replicates from (`ZERO_APP_PUBLICATIONS`). */
-export const PUBLICATION_NAME = 'ge_zero_display';
-/** The Zero server's existing Cloud SQL IAM database login; it is granted the published columns. */
-export const ZERO_SERVER_DB_LOGIN = 'ge-dev-zero@general-envs-poc-20260824.iam';
+const CORE_PUBLICATION_NAME = 'ge_zero_display';
+const CORE_ZERO_SERVER_DB_LOGIN = 'ge-dev-zero@general-envs-poc-20260824.iam';
+
+/** The active Postgres publication zero-cache replicates and watches (`ZERO_APP_PUBLICATIONS`). */
+export const PUBLICATION_NAME = PUBLICATION_OVERRIDES.publication ?? CORE_PUBLICATION_NAME;
+/** The active Zero server Cloud SQL IAM database login granted the published columns. */
+export const ZERO_SERVER_DB_LOGIN = PUBLICATION_OVERRIDES.zeroServerDbLogin ?? CORE_ZERO_SERVER_DB_LOGIN;
 
 export type PublishedTable = {table: string; columns: string[]};
 /** What the query server reads with its own login: a viewer's stored permission list and email, which no browser is sent from `users`, and role, also published for names (`permissions.ts`).
@@ -32,8 +35,8 @@ export function publicationDocument(
   tables?: ClientTables,
   options?: PublicationDocumentOptions,
 ): {publication: string; zero_server_db_login: string; server_reads: PublishedTable[]; tables: PublishedTable[]} {
-  const publication = options?.publication ?? PUBLICATION_OVERRIDES.publication ?? PUBLICATION_NAME;
-  const zero_server_db_login = options?.zeroServerDbLogin ?? PUBLICATION_OVERRIDES.zeroServerDbLogin ?? ZERO_SERVER_DB_LOGIN;
+  const publication = options?.publication ?? PUBLICATION_NAME;
+  const zero_server_db_login = options?.zeroServerDbLogin ?? ZERO_SERVER_DB_LOGIN;
   const server_reads = options?.serverReads ? [...options.serverReads] : [...SERVER_READS, ...EXTRA_SERVER_READS];
   return {publication, zero_server_db_login, server_reads, tables: publicationTables(tables)};
 }
