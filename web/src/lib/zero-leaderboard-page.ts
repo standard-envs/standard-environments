@@ -235,7 +235,8 @@ const LEADERBOARD_READY_DEADLINE_MS = 1_000;
 
 type FirstPageRead = { scope: string; key: string; selection: string | null; waiting: boolean };
 
-/** Keep a cold page query disabled until its normal live subscription can cover the first read. */
+/** Keep a cold query (a leaderboard page, or a summary or model-rows read with no stored row) disabled
+ *  until its normal live subscription can cover the first read. */
 export function useLeaderboardRestEnabled({ key, subject, scope, selection = null, enabled, eligible, hasRow }: {
   key: string; subject: string | null; scope: string; selection?: string | null;
   enabled: boolean; eligible: boolean; hasRow: boolean;

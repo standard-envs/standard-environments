@@ -84,6 +84,11 @@ async function flushQueries() {
   await act(async () => { await vi.advanceTimersByTimeAsync(5); });
 }
 
+/** The newest stream the page still holds open. */
+function newestStream() {
+  return FakeSource.instances.filter((source) => !source.closed).at(-1)!;
+}
+
 /** The newest page stream must have asked for the exact leaderboard subject. */
 function leaderboardStream() {
   const stream = FakeSource.instances.at(-1)!;
@@ -114,23 +119,31 @@ afterEach(() => {
 });
 
 describe.each(FLAVORS)("%s", (flavor) => {
-  it("subscribes before the first cold REST read and reads the covered page once", async () => {
+  it("subscribes before the first cold REST reads and reads the summary and the covered page once each", async () => {
     const board = openBoard(flavor);
     await flushQueries();
-    const stream = leaderboardStream();
     expect(board.pages).toHaveLength(0);
-    expect(board.summaries()).toBe(1);
-    const definition = FakeSource.instances.find((source) => source !== stream);
-    if (definition) {
-      await ready(definition);
-      expect(board.pages).toHaveLength(0);
+    expect(board.summaries()).toBe(0);
+    const first = newestStream();
+    expect(new URL(first.url, "http://localhost").searchParams.getAll("s")).toContain(DEFINITION);
+    // A replaced stream's ready covers nothing, so the summary still waits for the current one.
+    const replaced = FakeSource.instances.find((source) => source !== first);
+    if (replaced) {
+      await ready(replaced);
+      expect(board.summaries()).toBe(0);
     }
-    await ready(stream);
+    await ready(first);
+    expect(board.summaries()).toBe(1);
+    const stream = leaderboardStream();
+    if (stream !== first) {
+      expect(board.pages).toHaveLength(0);
+      await ready(stream);
+    }
     expect(board.pages).toHaveLength(1);
     await board.answer(0, 0.321);
     expect(screen.getAllByText("0.3210").length).toBeGreaterThan(0);
     expect(board.pages).toHaveLength(1);
-    expect(board.summaries()).toBe(2);
+    expect(board.summaries()).toBe(1);
   });
 
   it("catches up on late coverage after an omitted subject let the first read start", async () => {

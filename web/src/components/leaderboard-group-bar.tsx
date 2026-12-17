@@ -86,6 +86,11 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // Read beside the Zero page, not before it: the selector fills a moment after the table appears.
   const summaryScope = groupScopes.summary(ownerKey);
   const summaryKey = [...summaryScope, ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])];
+  // First and last groups cannot rely on a stored page to refresh the list.
+  const summaryWake = enabled && revision === null;
+  // The first read waits for a stream that hears the definition, so its ready asks for no second read (ADR-0049).
+  const readSummary = useLeaderboardRestEnabled({ key: hashKey(summaryKey), subject: liveSubject.comparisonDefinition(benchmarkId, devUserId),
+    scope: hashKey(summaryScope), enabled, eligible: summaryWake && live.freshAfter === 0, hasRow: false });
   const summaryRead = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
     queryKey: summaryKey,
     placeholderData: /** Retain the prior summary only for this owner when not access-refused. */ (previous, previousQuery) =>
@@ -96,10 +101,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
         : undefined,
     queryFn: /** Load visible comparison metadata. */ ({ signal }) => owner.summary(benchmarkId, signal),
     refetchOnWindowFocus: false,
-    enabled,
+    enabled: readSummary,
   });
-  // First and last groups cannot rely on a stored page to refresh the list.
-  const summaryWake = enabled && revision === null;
   // Review finding (dataset guard hides the custom wake) shown invalid: the guard scopes
   // the public subject only; both current custom readers subscribe to the recipient subject.
   // Review finding (public viewer cannot subscribe to its key) shown invalid: admission
