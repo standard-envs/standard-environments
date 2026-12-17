@@ -467,6 +467,22 @@ gRPC C core's info lines, such as fork_posix on each subprocess, stay out of the
 lease's own connection goes through `ge_api.db.cloud_sql.connect_one`, so with
 `GE_API_CLOUD_SQL_INSTANCE` set it opens Cloud SQL in-process like the engine.
 
+To add handlers, pass `factory=` to `ge_worker.main.main`, `run` or `serve`.
+The factory takes a `WorkerContext` and returns an async context manager that
+yields a `WorkerRegistration` (both in `ge_worker.registration`). It opens once
+per startup before the Temporal workers start. Borrow the worker settings,
+session factory, Temporal client and services from that context. A scores-only
+process supplies `None` for services. Close resources the factory creates when its
+context exits, after the Temporal workers drain and before the job service closes.
+
+Key `queues` by scope name. A process serving `control` also starts each named
+`startup` callback once and passes the stop event to each named `consumers`
+callback. Consumers must wait for that event before returning. An early exit
+stops the worker. Shutdown cancels unfinished startup passes and waits for
+consumers alongside the Temporal drain. A fail-fast signal also cancels the
+registered consumers. Put ordered recovery callbacks in `recovery` to share the
+[deployment reconcile](../architectures/temporal-orchestration.md#task-queues).
+
 With the [Stripe meter key and name](main-vm.md#2-fill-the-secrets) configured,
 the control worker starts one Stripe usage drain under that lease. It reads
 pending deliveries at startup and after a queue wake, reports permanent failures
