@@ -202,3 +202,9 @@
   kind: reread
   status: pass
   method: "Read the affected STA-1070 sections against CLI discovery and plugin sources, legacy tar writer, curation digest cache, both CAS adapters, shared write cancellation, compute_family and the trial and runs projection callers. Reproduced archive, scoring, path and cancellation reports. The changed surfaces passed 510 tests. Did not test real cloud credentials or rebuild existing production scores."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T23:32:38.836294Z"
+  kind: reread
+  status: pass
+  method: "Compared the collection paragraph with _collection_root, _collection_path and task_dirs for both manifest names. The linked manifest case failed before the fix and passed with 112 other CLI push cases. Did not reread the remote workflow sections."

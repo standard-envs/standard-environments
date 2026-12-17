@@ -185,11 +185,19 @@ def whoami(login: Login, client: httpx.Client) -> str:
     return user
 
 
+def _collection_path(path: Path, relative: str, field: str) -> Path:
+    """Keep both parts of collection discovery on unlinked repository paths."""
+    candidate = path / relative
+    if linked_path(path, relative) or not candidate.resolve().is_relative_to(path):
+        raise PushRefused(f"{field} must stay inside the repository without links")
+    return candidate
+
+
 def _collection_root(path: Path) -> Path:
     """Select a committed collection when the author declares one."""
     for name in MANIFEST_NAMES:
-        manifest = path / name
-        if not manifest.is_file() or manifest.is_symlink():
+        manifest = _collection_path(path, name, name)
+        if not manifest.is_file():
             continue
         with manifest.open("rb") as stream:
             raw = stream.read(MAX_MANIFEST_BYTES + 1)
@@ -201,14 +209,7 @@ def _collection_root(path: Path) -> Path:
             raise PushRefused(f"{name}: {exc}") from exc
         if collection is None:
             return path
-        root = path / collection.root
-        if linked_path(path, collection.root) or not root.resolve().is_relative_to(
-            path
-        ):
-            raise PushRefused(
-                "tasks.root must stay inside the repository without links"
-            )
-        return root
+        return _collection_path(path, collection.root, "tasks.root")
     return path
 
 

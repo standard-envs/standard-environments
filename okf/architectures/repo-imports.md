@@ -87,7 +87,8 @@ The commit tarball was probed and not used: it was 151 MB for `code_review_priva
 A schema 1 `[tasks]` table with `kind = "team"` and a repository-relative
 `root` selects committed tasks in place of `[generate]` and `[pipeline]`.
 Both the CLI and GitHub use the stored bundle preparation path. Harbor's file
-list omits `team/`. CLI discovery skips linked directory components. Plugin
+list omits `team/`. CLI discovery applies the same no-link rule to the manifest and the declared root.
+A linked `se.toml` or `ge.toml` cannot trigger a repository-wide fallback. Plugin
 sources name directories under `team/` with POSIX separators and no parent
 or drive components. For those declared in `metadata.team.plugins`, the API
 hashes their sorted file manifest including

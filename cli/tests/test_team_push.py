@@ -108,3 +108,20 @@ def test_plugin_extension_under_team_is_packed_when_declared(tmp_path: Path):
             "task.toml",
             "team/extensions/sample/run.sh",
         ]
+
+
+def test_linked_manifest_never_broadens_the_collection(tmp_path: Path) -> None:
+    """A link in either manifest position must not expose an unrelated task."""
+    import pytest
+
+    for name in ("se.toml", "ge.toml"):
+        root = tmp_path / name.removesuffix(".toml")
+        for folder in (root / "cases", root / "private"):
+            folder.mkdir(parents=True)
+            (folder / "task.toml").write_text("[task]")
+        (root / "collection.toml").write_text(
+            'schema=1\n[tasks]\nroot="cases"\nkind="team"'
+        )
+        (root / name).symlink_to("collection.toml")
+        with pytest.raises(_push.PushRefused, match=name):
+            _push.task_dirs([root])

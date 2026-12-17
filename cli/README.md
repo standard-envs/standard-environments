@@ -91,7 +91,7 @@ the first table. Identical targets appear once. The workflow keeps all members.
 
 A root `se.toml` can declare `schema = 1` and a `[tasks]` table with
 `root = "evals"` and `kind = "team"`. Run `se push .` from that root.
-Use an unlinked collection root. Declare each extra plugin directory under
+Use an unlinked manifest and collection root. Declare each extra plugin directory under
 `team/` in `[[metadata.team.plugins]]`, for example `source = "team/plugins/<name>"`.
 Use forward slashes. Keep service code and secrets outside those directories.
 
