@@ -32,6 +32,7 @@ from test_analyze_full_round import (
 from ge_api.db.tables import AnalyzeReaderModelStats, CustomBenchmark
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage, LeaderboardModelRow
 from ge_api.services import (
+    analyze_rebuild,
     analyze_stats,
     leaderboard_groups,
     leaderboard_model_groups,
@@ -293,7 +294,7 @@ class _Factory:
 
     kw: dict[str, Any] = {}
 
-    def __init__(self, *opened: _Session) -> None:
+    def __init__(self, *opened: Any) -> None:
         """Hand out *opened* in order."""
         self.opened = list(opened)
 
@@ -308,7 +309,7 @@ class _Factory:
         return open_one()
 
 
-def _factory(*opened: _Session) -> async_sessionmaker[AsyncSession]:
+def _factory(*opened: Any) -> async_sessionmaker[AsyncSession]:
     """A `_Factory` typed as the sessionmaker the store step takes."""
     return cast(async_sessionmaker[AsyncSession], _Factory(*opened))
 
@@ -413,7 +414,7 @@ async def test_readers_with_no_page_keep_a_stamped_empty_row(
 async def test_a_stamp_that_moved_under_the_lock_discards_the_build(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A newer answer or owner build committed during the build: its pass rebuilds."""
+    """A newer fresh stamp committed during the build: discard and retry the pass."""
     _build, keep = _built(monkeypatch, ReaderModelPage(_model_page(), [T1]))
     read = _Session([STAMP, None], {CustomBenchmark: BENCHMARK})
     write = _Session([(4, 1, BUILT)], {})
@@ -422,9 +423,130 @@ async def test_a_stamp_that_moved_under_the_lock_discards_the_build(
         _factory(read, write), BENCHMARK_ID
     )
 
+    assert passed == RebuildPass(again=True)
+    assert write.added == []
+    keep.assert_not_awaited()
+
+
+async def test_an_unfresh_stamp_under_the_lock_discards_without_retrying(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A gone benchmark or unfresh answer under the lock discards without retrying."""
+    _build, keep = _built(monkeypatch, ReaderModelPage(_model_page(), [T1]))
+    read = _Session([STAMP, None], {CustomBenchmark: BENCHMARK})
+    write = _Session([None], {})
+
+    passed = await analyze_stats.store_reader_model_pages(
+        _factory(read, write), BENCHMARK_ID
+    )
+
     assert passed == RebuildPass()
     assert write.added == []
     keep.assert_not_awaited()
+
+
+def test_unbuilt_reader_pages_pg_sql_correlates_inner_exists() -> None:
+    """PostgreSQL SQL correlates the inner NOT EXISTS to both outer tables and checks
+    every manifest and stamp predicate."""
+    sql = _sql(analyze_stats.unbuilt_reader_pages())
+    assert "SELECT DISTINCT analyze_model_stats.benchmark_id" in sql
+    assert "analyze_model_stats.page IS NOT NULL" in sql
+    assert (
+        "leaderboard_totals_audiences.benchmark_id = analyze_model_stats.benchmark_id"
+        in sql
+    )
+    assert f"leaderboard_totals_audiences.audience = '{ORDINARY_AUDIENCE}'" in sql
+    assert "NOT (EXISTS (" in sql
+    inner = sql.split("NOT (EXISTS (", 1)[1]
+    from_clause = inner.split("WHERE", 1)[0]
+    assert "FROM analyze_reader_model_stats" in from_clause
+    assert "analyze_model_stats" not in from_clause
+    assert "leaderboard_totals_audiences" not in from_clause
+    assert (
+        "analyze_reader_model_stats.settings_id = analyze_model_stats.settings_id"
+        in inner
+    )
+    assert (
+        "analyze_reader_model_stats.reader_generation = "
+        "leaderboard_totals_audiences.generation"
+    ) in inner
+    assert (
+        "analyze_reader_model_stats.base_generation = "
+        "leaderboard_totals_audiences.base_generation"
+    ) in inner
+    assert (
+        "analyze_reader_model_stats.owner_computed_at = analyze_model_stats.computed_at"
+    ) in inner
+
+
+async def test_ask_owed_rebuilds_starts_benchmarks_from_unbuilt_reader_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Start-pass recovery starts each benchmark returned by unbuilt_reader_pages
+    once, deduplicated against marked owners and owed reader debt."""
+    other_benchmark = uuid4()
+    seen_sql: list[str] = []
+
+    class RecoverySession:
+        """Mock session returning owed debt and unbuilt reader benchmark IDs."""
+
+        def __init__(self, unbuilt: list[UUID], owed: list[UUID]) -> None:
+            """Store the lists returned for each `scalars` query."""
+            self._unbuilt = unbuilt
+            self._owed = owed
+
+        async def scalars(self, statement: Any) -> list[UUID]:
+            """Record the SQL and answer debt vs unbuilt reader queries."""
+            sql = _sql(statement)
+            seen_sql.append(sql)
+            if "analyze_reader_model_stats" in sql:
+                return list(self._unbuilt)
+            if "analyze_reader_group_stats" in sql:
+                return []
+            return list(self._owed)
+
+    started: list[tuple[str, UUID, bool]] = []
+
+    async def fake_start(
+        _starter: Any, kind: str, owner_id: UUID, run_finished: bool
+    ) -> bool:
+        """Capture every recovery workflow start."""
+        started.append((kind, owner_id, run_finished))
+        return True
+
+    monkeypatch.setattr(
+        analyze_stats,
+        "marked_owners",
+        AsyncMock(return_value={("benchmark", BENCHMARK_ID)}),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.public_benchmarks.behind_listings",
+        AsyncMock(return_value=set()),
+    )
+    monkeypatch.setattr(analyze_rebuild, "_starter", object())
+    monkeypatch.setattr(analyze_rebuild, "_start", fake_start)
+
+    session = RecoverySession(
+        unbuilt=[BENCHMARK_ID, other_benchmark], owed=[BENCHMARK_ID]
+    )
+    count = await analyze_rebuild.ask_owed_rebuilds(_factory(session))
+
+    assert count == 2
+    assert set(started) == {
+        ("benchmark", BENCHMARK_ID, False),
+        ("benchmark", other_benchmark, False),
+    }
+    assert any(
+        "analyze_reader_model_stats.owner_computed_at = analyze_model_stats.computed_at"
+        in sql
+        for sql in seen_sql
+    )
+
+    started.clear()
+    monkeypatch.setattr(analyze_stats, "marked_owners", AsyncMock(return_value=set()))
+    empty = RecoverySession(unbuilt=[], owed=[])
+    assert await analyze_rebuild.ask_owed_rebuilds(_factory(empty)) == 0
+    assert started == []
 
 
 async def test_a_failed_readers_build_fails_the_pass(

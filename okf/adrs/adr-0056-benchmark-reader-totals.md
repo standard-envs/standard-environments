@@ -212,7 +212,9 @@ record holds the parts later PRs build on.
     goes to `analyze_reader_model_stats`, which Zero does not publish, so its evidence parts stay
     in the row. Its page id is derived with audience `audience:ordinary`; owner page ids are
     unchanged. The row is stamped with the manifest generation, base generation and owner page
-    build it used, and a build whose stamp moved before its write is dropped. A row with no page
+    build it used; under the setup lock a build whose stamp disappeared or turned unfresh is
+    dropped (`RebuildPass()`), and one whose fresh stamp moved is dropped with
+    `RebuildPass(again=True)`. A row with no page
     (no saved group, or a setup the readers' read refuses with `BenchmarkRevisionNotFound`) means
     readers have no stored page and are scored live; it never means an empty leaderboard.
 
