@@ -21,6 +21,9 @@ resource "google_pubsub_subscription" "batch_events" {
 }
 
 # Google's Batch notification docs: the Batch service agent publishes the job's messages.
+# Review, shown invalid: in production only the Batch service agent holds publisher on
+# ge-batch-events and publishes succeed; TB14 (okf/architectures/security-threat-model.md)
+# forbids granting VM runner or canary SAs publisher.
 resource "google_pubsub_topic_iam_member" "batch_agent_publishes" {
   topic  = google_pubsub_topic.batch_events.name
   role   = "roles/pubsub.publisher"

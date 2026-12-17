@@ -38,6 +38,9 @@ resource "google_pubsub_subscription" "runner_build_events" {
   expiration_policy { ttl = "" }
 }
 
+# Review, shown invalid: keys name signer hosts, not arbitrary suffixes, and
+# ge_orchestrator/runner_build_events.py:291 appends "-recovery" to the event
+# subscription path directly, so inserting a family segment would break consumers.
 resource "google_pubsub_subscription" "runner_build_recovery" {
   for_each                   = var.runner_build_event_instances
   name                       = "${var.runner_build_events_subscription_prefix}-${each.key}-recovery"
