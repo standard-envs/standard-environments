@@ -71,7 +71,7 @@ function registerEventStream(close: () => void, signal: AbortSignal): () => void
   return unregister;
 }
 
-/** True when a Content-Type names a Server-Sent Events body. */
+/** True when a Content-Type names an SSE body regardless of HTTP status; bridge and CLI proxy share this test. */
 export function isEventStreamContentType(value: string | null): boolean {
   return Boolean(value?.toLowerCase().startsWith("text/event-stream"));
 }
@@ -121,6 +121,7 @@ export function withShutdownClose(body: ReadableStream<Uint8Array>, signal: Abor
         if (closed) return;
         closed = true;
         unregister();
+        // Review finding shown invalid: Next logs failed-to-pipe on controller.error; no duplicate log here.
         if (!sse || signal.aborted) controller.error(error);
         else controller.close();
       }
@@ -224,6 +225,9 @@ async function forwardIdentifiedRequest(
     }
     outgoing.append("Server-Timing", `upstream;dur=${upstreamMs.toFixed(2)}`);
     const response = new Response(upstream.body, { status: upstream.status, headers: outgoing });
+    // Review findings shown invalid: all proxied bodies use the shutdown closer because untimed
+    // cli-proxy and API streams can hold server.close() past Docker's 10 s kill; erroring non-SSE
+    // keeps truncation visible (Next logs failed-to-pipe), and per-body copy is accepted.
     if (response.body && (wrapEventStream || !isEventStreamResponse(response))) {
       const sse = isEventStreamContentType(response.headers.get("content-type"));
       return new Response(withShutdownClose(response.body, request.signal, sse), { status: response.status, headers: outgoing });

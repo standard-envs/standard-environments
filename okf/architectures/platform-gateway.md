@@ -170,9 +170,10 @@ dedicated key for trusted runners and tasks because the runner receives it.
 For a linked network the CLI posts to
 `/api/cli-proxy/<credential_id>/v1/<operation>` on the public HTTPS origin
 (`GE_WORKER_TASK_QA_API_URL` or `GE_API_WEB_ORIGIN`). The web route forwards the
-request to the API without cookies. On `SIGTERM` the bridge's shutdown closer
-(`withShutdownClose`) closes SSE response bodies cleanly and errors non-SSE bodies, so
-`server.close()` drains without making a truncated transfer look complete.
+request to the API without cookies. The bridge shutdown closer (`withShutdownClose`)
+covers this proxy and every other proxied response: on `SIGTERM` or a body starting
+after shutdown began, SSE closes cleanly and non-SSE errors, so `server.close()` drains
+without making a truncated transfer look complete.
 The API verifies a signed grant against
 the current proxy secret, vault reference, URL, credential ID and network ID.
 The worker signs a separate grant for each selected agent model. The private

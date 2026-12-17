@@ -177,6 +177,21 @@ describe("authenticated API bridge", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("errors a new non-SSE stream immediately once process shutdown has started", /** Keep late truncated non-SSE bodies from looking complete during drain. */ async () => {
+    const beforeListeners = process.listenerCount("SIGTERM");
+    const cancel = vi.fn();
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(new ReadableStream<Uint8Array>({ cancel }), { headers: { "content-type": "text/plain" } }),
+    );
+    closeEventStreamsForShutdown();
+    const response = await forwardAuthenticatedRequest(
+      new Request("https://ge.test/api/ge/artifacts/1"), ["artifacts", "1"], configuration, "token", fetcher,
+    );
+    await expect(response.body!.getReader().read()).rejects.toThrow("Proxied response interrupted by server shutdown");
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(process.listenerCount("SIGTERM")).toBe(beforeListeners);
+  });
+
   it("errors a non-SSE proxied response body on shutdown and cancels upstream", /** Avoid turning a cut-off non-SSE body into clean-looking EOF. */ async () => {
     const beforeListeners = process.listenerCount("SIGTERM");
     const cancel = vi.fn();
@@ -208,6 +223,24 @@ describe("authenticated API bridge", () => {
     const failed = reader.read();
     stream.error(new TypeError("terminated"));
     await expect(failed).rejects.toThrow("terminated");
+  });
+
+  it("errors a non-SSE proxied response body on client abort", /** Keep client-aborted non-SSE transfers failed rather than clean EOF. */ async () => {
+    const beforeListeners = process.listenerCount("SIGTERM");
+    const client = new AbortController();
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Propagate client abort to the non-SSE upstream body. */ async (_url, init) => {
+      const body = new ReadableStream<Uint8Array>({ /** Error the upstream body when the request aborts. */ start(controller) {
+        init!.signal!.addEventListener("abort", /** End the upstream with the abort reason. */ () => controller.error(init!.signal!.reason), { once: true });
+      } });
+      return new Response(body, { headers: { "content-type": "application/json" } });
+    });
+    const response = await forwardAuthenticatedRequest(
+      new Request("https://ge.test/api/ge/artifacts/1", { signal: client.signal }), ["artifacts", "1"], configuration, "token", fetcher,
+    );
+    const failed = response.body!.getReader().read();
+    client.abort(new DOMException("client gone", "AbortError"));
+    await expect(failed).rejects.toMatchObject({ name: "AbortError" });
+    expect(process.listenerCount("SIGTERM")).toBe(beforeListeners);
   });
 
   it("sends each credential's own expiry in its handover notice", /** Each token needs a distinct handover identity. */ async () => {
