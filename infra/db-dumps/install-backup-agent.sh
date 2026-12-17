@@ -7,6 +7,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 label="com.general-environments.ge-backup"
 agents="${HOME}/Library/LaunchAgents"
 plist="${agents}/${label}.plist"
+# Recovery needs Python for the install lock before checking the other tools.
+python_path="$(command -v python3)" || { echo "python3 is not on PATH" >&2; exit 2; }
 support="${HOME}/Library/Application Support/ge-backup"
 mkdir -p "${support}"
 # Serialize recovery, reading the accepted settings and committing the replacement.
@@ -45,13 +47,14 @@ if [[ -f "${previous}" || -f "${initial}" ]]; then
 fi
 
 search=""
-for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do
+for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql; do
   found="$(command -v "${tool}")" || {
     echo "${tool} is not on PATH (cloud-sql-proxy comes from mise)" >&2
     exit 2
   }
   search="${search}$(dirname "${found}"):"
 done
+search="${search}$(dirname "${python_path}"):"
 
 # A reinstall keeps what the installed agent uses unless the caller sets it again.
 if [[ -f "${plist}" ]]; then
