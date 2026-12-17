@@ -508,7 +508,9 @@ async def test_startup_queue_failure_clears_deferral_and_does_not_mark(
     monkeypatch.setattr(analyze_stats, "mark_publication_scope_boards", mark)
 
     with pytest.raises(RuntimeError, match="queue failed"):
-        await score_projection.queue_published_nonpublic_benchmarks(lambda: session)
+        await score_projection.queue_published_nonpublic_benchmarks(
+            cast(Any, lambda: session)
+        )
 
     assert "score_defer_startup" not in session.info
     drain.assert_not_awaited()
