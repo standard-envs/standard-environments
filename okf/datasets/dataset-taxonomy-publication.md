@@ -1220,7 +1220,7 @@ A registration that numbers a new round sets its stored row's `round_id` in its 
 and the follow ask a newly logged level leaves serializes its configuration's stored rows again.
 The pure `zero-dataset-rounds.ts` mapper converts the published rows, current names and requested
 missing-task window through the REST decoder; `useDatasetLeaderboard` reads it for signed-in
-BenchmarkLeaderboard views and `useDatasetLeaderboardSnapshot` reads completed rows only for
+BenchmarkLeaderboard views and `useDatasetLeaderboardSnapshot` renders completed rows only for
 `BenchmarkAnalyze` SE Analyze, sharing the scoped REST cache reset on withdrawal or disconnect
 while Analyze keeps run groups under `analyze-candidates`. Signed-in UUID datasets other than the
 derived corpus use Zero; signed-out readers, the derived corpus, a disconnect, a withdrawn or
@@ -1230,8 +1230,9 @@ the page (stale before updating), absence or an unpublished header gives Buildin
 a republish, and a complete absence or disconnect after Zero answered clears cached snapshots and
 offsets and masks them until a fresh REST answer. With `allCompleted`, Zero lists every completed
 round while the REST snapshot keeps its 1,000-row cap and reports the total; the Standard board
-never reuses a prior missing-task window across rows, and Analyze's snapshot opens no member, name
-or progress read.
+never reuses a prior missing-task window across rows, and Analyze's snapshot filters the shared
+`datasets.rounds` header to its completed rows (the subscription still carries the header's
+incomplete rows) and opens no member, name or progress read.
 Wakes and browser resets are detailed in
 [Zero Display Sync](../architectures/zero-display-sync.md#stored-dataset-rounds) and
 [Browser Live Events](../architectures/live-events.md).

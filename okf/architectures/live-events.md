@@ -266,8 +266,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   `scores_updating` and `scores_stale` flags; a withdrawal or a disconnect after Zero answered
   clears every cached snapshot and offset under `["datasets", viewer, datasetId, "leaderboard"]`,
   aborts in-flight REST reads and masks until a fresh REST answer, and shows Building while the
-  board is unpublished, then live rows resume on republish. `useDatasetLeaderboardSnapshot` reads
-  completed rounds only, with no member, name or progress read; the live Standard and Analyze
+  board is unpublished, then live rows resume on republish. `useDatasetLeaderboardSnapshot` filters
+  the live `datasets.rounds` header to its completed rows (the subscription still carries the
+  board's incomplete rows) and opens no member, name or progress read; the live Standard and Analyze
   boards omit the client limit and offset, listing every completed round while REST's snapshot
   still returns at most 1,000 and reports the real total. They no
   longer re-read on window focus (2026-11-27). Only the progress section's first load keeps

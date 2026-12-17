@@ -662,9 +662,11 @@ purged answers `building: true` (logged `leaderboard_building`, `reason=missing|
 with empty items on every lane serving the public dataset Standard leaderboard (both REST
 routes, the Benchmarks Library page, which renders `BUILDING_PAGE`, skips the secondary
 progress read and does not persist the Building response in the browser cache, and the SE
-Analyze tab's public dataset candidate list, which reads signed-in Zero completed rounds via
+Analyze tab's public dataset candidate list, which renders signed-in Zero completed rows via
 `useDatasetLeaderboardSnapshot` with the same scoped REST reset while keeping run groups under
-`analyze-candidates`. That snapshot opens no missing-member, contributor-name or progress read,
+`analyze-candidates`. That snapshot filters the published header to its completed rows (the live
+`datasets.rounds` subscription still carries its incomplete rows) and opens no missing-member,
+contributor-name or progress read,
 falls back to REST's 1,000-row completed snapshot on sign-out, derived corpus, non-UUID dataset,
 disconnect, withdrawal or an unpublished/pre-STA-1019 header, and composes rounds with run groups during
 render; a withdrawn round leaves the list, saved selection and launch target even while a

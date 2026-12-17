@@ -445,7 +445,11 @@ def test_benchmarks_guide_says_what_releases_a_held_round():
     )
     assert "Signed-in readers see the stored rounds live" in analyze
     assert "the API snapshot returns at most 1,000 completed rounds" in analyze
-    assert "A signed-in live read asks only for completed rounds" in analyze
+    assert (
+        "A signed-in live read filters the published board's header to its "
+        "completed rounds"
+    ) in analyze
+    assert "that live header still carries the board's incomplete rounds" in analyze
     assert (
         "If a round is withdrawn, it leaves the list, any saved "
         "selection of it and any launch target"
