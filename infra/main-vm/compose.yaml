@@ -167,5 +167,13 @@ services:
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
     logging: *logging
+    # The file disappears on reboot. Docker can restore web once startup has loaded nft.
+    configs:
+      - source: startup-ready
+        target: /run/ge-startup-ready
     env_file: /etc/ge/web.env
     depends_on: [api]
+
+configs:
+  startup-ready:
+    file: /run/ge-startup-ready
