@@ -177,6 +177,39 @@ describe("authenticated API bridge", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("errors a non-SSE proxied response body on shutdown and cancels upstream", /** Avoid turning a cut-off non-SSE body into clean-looking EOF. */ async () => {
+    const beforeListeners = process.listenerCount("SIGTERM");
+    const cancel = vi.fn();
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(new ReadableStream<Uint8Array>({ cancel }), { headers: { "content-type": "text/plain" } }),
+    );
+    const response = await forwardAuthenticatedRequest(
+      new Request("https://ge.test/api/ge/artifacts/1"), ["artifacts", "1"], configuration, "token", fetcher,
+    );
+    expect(process.listenerCount("SIGTERM")).toBe(beforeListeners + 1);
+    closeEventStreamsForShutdown();
+    expect(cancel).toHaveBeenCalledOnce();
+    await expect(response.body!.getReader().read()).rejects.toThrow();
+    expect(process.listenerCount("SIGTERM")).toBe(beforeListeners);
+  });
+
+  it("errors a non-SSE proxied response body on upstream termination", /** Keep upstream failures visible to non-SSE clients. */ async () => {
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Supply a non-SSE body whose upstream drops. */ async () => {
+      const body = new ReadableStream<Uint8Array>({ /** Capture the upstream controller. */ start(controller) { stream = controller; } });
+      return new Response(body, { headers: { "content-type": "application/json" } });
+    });
+    const response = await forwardAuthenticatedRequest(
+      new Request("https://ge.test/api/ge/artifacts/1"), ["artifacts", "1"], configuration, "token", fetcher,
+    );
+    const reader = response.body!.getReader();
+    stream.enqueue(new TextEncoder().encode("part"));
+    expect((await reader.read()).done).toBe(false);
+    const failed = reader.read();
+    stream.error(new TypeError("terminated"));
+    await expect(failed).rejects.toThrow("terminated");
+  });
+
   it("sends each credential's own expiry in its handover notice", /** Each token needs a distinct handover identity. */ async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-05T12:00:00Z"));
     const now = Math.floor(Date.now() / 1000);
