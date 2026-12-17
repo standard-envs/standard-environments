@@ -4,7 +4,7 @@ import { useQueries } from "@tanstack/react-query";
 
 import { groupVerdictsQuery, type ComparisonVerdict, type MeasuredVerdict } from "@/data/comparison-verdicts";
 import { useIdentity } from "@/lib/identity";
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { liveSubject, useLiveReads } from "@/lib/live-events";
 
 const HEADLINE: Record<MeasuredVerdict, string> = {
   improved: "Improved",
@@ -49,8 +49,12 @@ function RunVerdict({ rows }: { rows: readonly ComparisonVerdict[] }) {
 /** The verdicts of the comparisons *groupIds* sit in, each once; *only* narrows them to one run's line. */
 export function ComparisonVerdicts({ groupIds, comparisonId, only }: { groupIds: readonly string[]; comparisonId?: string | null; only?: string }) {
   const { identity } = useIdentity();
-  useLiveSubjects(groupIds.map(liveSubject.runGroupVerdicts), ["comparison-verdicts", identity.userId]);
-  const results = useQueries({ queries: groupIds.map((groupId) => groupVerdictsQuery(identity.userId, groupId, comparisonId)) });
+  const queries = groupIds.map((groupId) => groupVerdictsQuery(identity.userId, groupId, comparisonId));
+  useLiveReads(queries.map(({ queryKey }, index) => ({
+    subjects: [liveSubject.runGroupVerdicts(groupIds[index])],
+    queryKey,
+  })));
+  const results = useQueries({ queries });
   const rows = new Map(results.flatMap((result) => result.data ?? [])
     .filter((row) => !only || row.groupId === only)
     .map((row) => [`${row.comparisonId}:${row.groupId}:${row.measure}`, row] as const));
