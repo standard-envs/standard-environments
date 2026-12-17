@@ -1,5 +1,5 @@
 """Read public GCP SKU list prices from the Cloud Billing Catalog REST API using ADC;
-covers Compute Engine (`6F81-5844-456A`) and Cloud Run (`152E-C115-5142`)."""
+covers Compute Engine, Cloud Run, Cloud Storage, Artifact Registry, and Networking."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from ge_core.adapters.google_rest import AuthorizedHttpSession, AuthorizedJsonClient
-from ge_core.metering.pricing import prices_sku
+from ge_core.metering.pricing import price_region_for, prices_sku
 from ge_core.metering.usage import BILL_DAY
 
 API = "https://cloudbilling.googleapis.com/v1"
@@ -23,6 +23,9 @@ PAGE_SIZE = 5000
 CATALOG_SERVICES: dict[str, str] = {
     "Compute Engine": "6F81-5844-456A",
     "Cloud Run": "152E-C115-5142",
+    "Cloud Storage": "95FF-2EF5-5EA1",
+    "Artifact Registry": "149C-F9EC-3994",
+    "Networking": "E505-1604-58F8",
 }
 _NANOS_PER_DOLLAR = Decimal(1_000_000_000)
 
@@ -44,7 +47,7 @@ class PriceCatalogError(RuntimeError):
 
 
 class PriceCatalog(AuthorizedJsonClient):
-    """Reads Compute Engine and Cloud Run list prices from the Catalog REST API."""
+    """Reads list prices for configured services from Catalog REST."""
 
     def __init__(
         self,
@@ -171,8 +174,11 @@ def _parse_sku(raw: Any) -> list[CatalogPrice]:
     regions = raw.get("serviceRegions") or []
     seen: set[str] = set()
     rows: list[CatalogPrice] = []
-    for region in regions:
-        if isinstance(region, str) and region and region not in seen:
+    for raw_region in regions:
+        if not isinstance(raw_region, str) or not raw_region:
+            continue
+        region = price_region_for(sku, raw_region) or raw_region
+        if region not in seen:
             seen.add(region)
             rows.append(
                 CatalogPrice(

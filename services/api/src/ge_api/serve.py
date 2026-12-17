@@ -3,11 +3,44 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import gc
 import socket
 
 import uvicorn
 
 APP = "ge_api.main:app"
+
+
+def _stream_shutdown(loaded_app: object) -> asyncio.Event | None:
+    """Unwrap ASGI middleware layers to find `app.state.stream_shutdown`."""
+    current: object | None = loaded_app
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        state = getattr(current, "state", None)
+        event = getattr(state, "stream_shutdown", None)
+        if isinstance(event, asyncio.Event):
+            return event
+        current = getattr(current, "app", getattr(current, "application", None))
+    return None
+
+
+class _GracefulServer(uvicorn.Server):
+    """Uvicorn server that freezes startup objects and drains SSE streams on stop."""
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        """Freeze the startup heap once uvicorn's lifespan startup has finished."""
+        await super().startup(sockets=sockets)
+        gc.collect()
+        gc.freeze()
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        """Signal open SSE streams to end cleanly before waiting on active tasks."""
+        shutdown_event = _stream_shutdown(self.config.loaded_app)
+        if shutdown_event is not None:
+            shutdown_event.set()
+        await super().shutdown(sockets=sockets)
 
 
 def bind_shared(host: str, port: int) -> socket.socket:
@@ -22,16 +55,16 @@ def bind_shared(host: str, port: int) -> socket.socket:
     return sock
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, app: str = APP) -> None:
     """Load the app before binding, so this copy joins the port only once it answers."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8001)
     args = parser.parse_args(argv)
-    config = uvicorn.Config(APP, host=args.host, port=args.port)
+    config = uvicorn.Config(app, host=args.host, port=args.port)
     config.load()
     # uvicorn listens on the socket only after the app's lifespan startup has finished.
-    uvicorn.Server(config).run(sockets=[bind_shared(args.host, args.port)])
+    _GracefulServer(config).run(sockets=[bind_shared(args.host, args.port)])
 
 
 if __name__ == "__main__":

@@ -412,7 +412,7 @@ def test_runs_guide_names_every_get_runs_parameter():
 
 def test_benchmarks_guide_says_what_releases_a_held_round():
     """Complete this round keeps its round until Cancel or Done, whatever the launch's
-    outcome, and a switch of audience or group releases it, as the panels do."""
+    outcome, and a withdrawal, Building recovery and SE Analyze round removal follow."""
     held = _inline(_block("benchmarks", "benchmarks-open-a-benchmark-p")["content"])
     assert "Its launch and missing-task pages stay on that round" in held
     assert (
@@ -420,6 +420,46 @@ def test_benchmarks_guide_says_what_releases_a_held_round():
         "launched, was refused or failed"
     ) in held
     assert "switching the model group audience or the comparison group" in held
+    assert "Signed-in readers see the stored Standard rounds live" in held
+    assert (
+        "a fresh API read after a live disconnect clears the rows it had shown" in held
+    )
+    assert (
+        "While a dataset's first build, a publish rebuild or the rebuild after a "
+        'withdrawal is running, the leaderboard shows "Building this leaderboard; it '
+        'appears here when the build finishes." and refreshes itself with the rebuilt '
+        "rounds when the build finishes, so you don't need to reload the page."
+    ) in held
+    assert "A withdrawal clears any rows the page had shown at once" in held
+    assert "the API snapshot returns at most 1,000 completed rounds" in held
+    assert (
+        "If that held round is withdrawn, its confirm closes, its rows disappear"
+        in held
+    )
+    assert "the page shows the Building message until the rebuilt board answers" in held
+    assert "the withdrawn round does not come back" in held
+    analyze = _inline(_block("analyze", "analyze-se-analyze-p")["content"])
+    assert (
+        "finished run groups and completed stored rounds together, newest first"
+        in analyze
+    )
+    assert "Signed-in readers see the stored rounds live" in analyze
+    assert "the API snapshot returns at most 1,000 completed rounds" in analyze
+    assert (
+        "A signed-in live read filters the published board's header to its "
+        "completed rounds"
+    ) in analyze
+    assert "that live header still carries the board's incomplete rounds" in analyze
+    assert (
+        "If a round is withdrawn, it leaves the list, any saved "
+        "selection of it and any launch target"
+    ) in analyze
+    assert "even while run-group reads are still pending" in analyze
+    assert "eligible run groups stay selectable" in analyze
+    assert (
+        "Refresh rereads run groups and, when the list is reading the dataset "
+        "board from the API, the dataset snapshot too."
+    ) in analyze
 
 
 def test_analyze_guide_says_where_a_finished_report_opens():
@@ -655,14 +695,25 @@ def test_compute_usage_guide_says_which_months_the_list_holds():
         assert source in text, source
 
 
-def test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares():
-    """Install says se is unpublished, runs from a clone and names the Python floor.
-    The se and ge scripts run the app that has doctor."""
+def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
+    """Check both PyPI install commands and the checkout setup."""
     declared = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text())
     floor = declared["project"]["requires-python"].removeprefix(">=")
     install = _inline(_block("cli", "cli-set-up-p")["content"])
-    assert "not published" in install
-    assert "checkout" in install and "clone" in install
+    assert "not published" not in install
+    assert (
+        _inline(_block("cli", "cli-install-uv")["content"])
+        == "uv tool install standardenvs==0.1.0"
+    )
+    assert (
+        _inline(_block("cli", "cli-install-pip")["content"])
+        == "pip install standardenvs==0.1.0"
+    )
+    check = _inline(_block("cli", "cli-install-check")["content"])
+    assert "se --help" in check
+    assert "se task init" in check and "pip" in check and "Harbor 0.28.0" in check
+    checkout = _inline(_block("cli", "cli-checkout")["content"])
+    assert "checkout" in checkout and "clone" in checkout
     assert f"Python {floor}" in install
     scripts = declared["project"]["scripts"]
     for name in ("se", "ge"):
@@ -1060,3 +1111,66 @@ def test_the_cli_and_task_format_guides_qualify_stock_harbor_run():
             "runs under stock harbor run, unless it relies on a change the platform"
             " has made to Harbor."
         ) in _text(_block(slug, block_id)), slug
+
+
+def test_trial_guide_names_the_empty_preview_option_and_what_it_leaves_alone():
+    """The trial guide documents `empty_if_unavailable`, its 204 and what stays 404."""
+    text = _inline(_block("read-a-trial", "read-a-trial-no-trajectory")["content"])
+    assert "empty_if_unavailable=true" in text
+    assert "steps/<name>/agent/trajectory.json" in text
+    assert "empty 204 instead of a 404" in text
+    assert "a purged run, a trial it may not read or a server error" in text
+
+
+def test_cli_proxy_guides_separate_agent_judge_and_backend_keys():
+    """A benchmark launch and a backend call use the same saved proxy endpoint."""
+    agent = _text(_block("benchmarks", "benchmarks-cli-proxy-agent"))
+    judge = _text(_block("run-setup", "run-setup-cli-proxy-judge"))
+    backend = _text(
+        _block("settings-credentials", "settings-credentials-cli-proxy-curl")
+    )
+    assert "Credential / route" in agent and "reasoning effort" in agent
+    assert "judge credential" in judge and "claude-code" in judge
+    assert "$CLI_PROXY_URL/v1/models" in backend and "Bearer $CLI_PROXY_KEY" in backend
+    assert "SE_API_KEY" not in backend
+
+
+def test_proxy_setup_explains_the_network_before_the_picker():
+    """A new user needs to save a private network before choosing it."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "settings-credentials")
+    blocks = [
+        _text(b)
+        for b in guide["blocks"]
+        if b["id"].startswith("settings-credentials-cli-proxy")
+    ]
+    saved = next(i for i, text in enumerate(blocks) if "Save Tailscale key" in text)
+    picked = next(i for i, text in enumerate(blocks) if "Under Proxy network" in text)
+    assert saved < picked
+
+
+def test_run_setup_explains_gateway_effort_once():
+    """Inline formatting must not duplicate the effort instructions."""
+    text = _text(_block("run-setup", "run-setup-harness-options-gateway"))
+    assert text.count("only when the picked model lists levels") == 1
+
+
+def test_api_keys_guide_names_live_session_runs_and_unavailable_usage():
+    """Owners can find live runs and distinguish unknown from zero usage."""
+    runs = _text(_block("settings-api-keys", "settings-api-keys-your-keys-runs"))
+    assert "Runs" in runs and "active key" in runs
+    assert "session" in runs and "one call per row" in runs
+    assert (
+        "calls, input and output tokens, cache read and write tokens, and cost" in runs
+    )
+    assert "live" in runs and "owner" in runs
+    assert "Without a live connection" in runs and "unavailable" in runs
+    assert "unknown" in runs and "zero" in runs
+    records = _text(_block("settings-api-keys", "settings-api-keys-call-records-p"))
+    assert "indexed call metadata" in records
+    assert "without request or response bodies" in records
+    assert "No page shows records yet" not in records
+    assert "Load more calls" in runs
+    reading = _text(
+        _block("settings-api-keys", "settings-api-keys-call-records-reading")
+    )
+    assert "run_summary_id" in reading

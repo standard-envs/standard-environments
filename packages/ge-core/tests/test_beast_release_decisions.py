@@ -14,7 +14,7 @@ COMMIT = "a" * 40
 
 MOCKS = r"""
 mkdir() { :; }
-flock() { :; }
+flock() { printf 'flock <%s>\n' "$*" >>"$TEST_LOG"; }
 sed() {
   case "$*" in
     *GE_TEMPORAL__ENDPOINT*) printf '%s\n' 'temporal.example:7233' ;;
@@ -63,20 +63,41 @@ systemctl() {
   printf 'systemctl <%s>\n' "$*" >>"$TEST_LOG"
   case "$*" in
     *'is-active ge-release-apply'*)
-      [[ "${TEST_UNIT_ALIVE:-}" == 1 ]] || return 1
-      printf 'active\n' ;;
+      printf '%s\n' "${TEST_UNIT_STATE:-inactive}" ;;
+    *'restart ge-release-apply'*)
+      if [[ -z "${TEST_UNIT_STATE:-}" || "${TEST_UNIT_UNLOADED:-}" == 1 ]]; then
+        echo 'unit not found' >&2
+        return 1
+      fi
+      cat "$GE_RELEASE_STATE/release-pending" >>"$TEST_LOG" ;;
     *'show -p NRestarts'*) printf '0\n' ;;
     *'restart ge-dataset-orchestrator'*)
       [[ "${TEST_RESTART_FAIL:-}" != 1 ]] || return 1 ;;
+    *'is-active --quiet ge-dataset-orchestrator'*)
+      [[ "${TEST_SETTLE_FAIL:-}" != 1 ]] || return 1 ;;
+    *'--user link '*)
+      [[ "${TEST_LINK_FAIL:-}" != 1 ]] || return 1 ;;
   esac
 }
-systemd-run() { printf 'systemd-run <%s>\n' "$*" >>"$TEST_LOG"; }
+systemd-run() {
+  printf 'systemd-run <%s>\n' "$*" >>"$TEST_LOG"
+  if [[ "${TEST_UNIT_STATE:-}" == deactivating || "${TEST_CREATE_FAIL:-}" == 1 ]]; then
+    echo 'unit already exists' >&2
+    return 1
+  fi
+}
 cp() { /bin/cp "$@"; }
 mv() { /bin/mv "$@"; }
 cut() { while IFS=$'\t' read -r first rest; do printf '%s\n' "$first"; done; }
 tr() { while IFS= read -r line; do printf '%s' "$line"; done; }
-git() { printf 'git <%s>\n' "$*" >>"$TEST_LOG"; }
-uv() { printf 'uv <%s>\n' "$*" >>"$TEST_LOG"; }
+git() {
+  printf 'git <%s>\n' "$*" >>"$TEST_LOG"
+  [[ "${TEST_CHECKOUT_FAIL:-}" != 1 || "$*" != *" checkout "* ]]
+}
+uv() {
+  printf 'uv <%s>\n' "$*" >>"$TEST_LOG"
+  [[ "${TEST_SYNC_FAIL:-}" != 1 || "$1" != sync ]]
+}
 ln() { :; }
 sleep() { printf 'sleep <%s>\n' "$*" >>"$TEST_LOG"; }
 cat() {
@@ -86,7 +107,7 @@ cat() {
 tailscale() { printf 'tailscale <%s>\n' "$*" >>"$TEST_LOG"; }
 rm() { /bin/rm "$@"; }
 printf -v script_name '%q' "$TEST_SCRIPT"
-eval "function ${script_name}() { ( source \"\$TEST_SCRIPT\" \"\$@\" ); }"
+eval "function ${script_name}() { /bin/bash \"\$TEST_SCRIPT\" \"\$@\"; }"
 """
 
 
@@ -140,7 +161,10 @@ def test_open_images_workflow_defers_before_checkout(release_box) -> None:
     assert '"DatasetImagesWorkflow"' in calls
     assert "systemd-run" in calls
     assert "git <" not in calls
-    assert "systemctl <--user restart" not in calls
+    restart = "systemctl <--user restart ge-release-apply>"
+    assert calls.index(restart) < calls.index("systemd-run")
+    assert "systemctl <--user restart" not in calls.replace(restart, "", 1)
+    assert "unit not found" not in result.stderr
 
 
 def test_open_publish_workflow_defers_before_checkout(release_box) -> None:
@@ -179,10 +203,60 @@ def test_newest_commit_replaces_pending_without_a_second_unit(release_box) -> No
     """A second deploy updates the handoff for the existing apply unit."""
     state, log, run = release_box
     (state / "release-pending").write_text("b" * 40 + "\n")
-    result = run("DatasetPublishWorkflow", TEST_UNIT_ALIVE="1")
+    result = run("DatasetPublishWorkflow", TEST_UNIT_STATE="active")
     assert result.returncode == 0, result.stderr
     assert (state / "release-pending").read_text().strip() == COMMIT
     assert "systemd-run" not in log.read_text()
+
+
+@pytest.mark.parametrize("unloaded", ["0", "1"])
+def test_deferral_dispatches_after_an_active_unit_read_an_empty_marker(
+    release_box, unloaded: str
+) -> None:
+    """An exiting waiter must restart or be recreated with the new marker."""
+    state, log, run = release_box
+    result = run(
+        "DatasetImagesWorkflow", TEST_UNIT_STATE="active", TEST_UNIT_UNLOADED=unloaded
+    )
+    assert result.returncode == 0, result.stderr
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    calls = log.read_text()
+    restart = "systemctl <--user restart ge-release-apply>"
+    assert restart in calls
+    assert calls.index("flock <9>") < calls.index(restart)
+    if unloaded == "1":
+        assert calls.index(restart) < calls.index("systemd-run")
+        assert "--unit=ge-release-apply" in calls
+    else:
+        assert f"{restart}\n{COMMIT}\n" in calls
+        assert "systemd-run" not in calls
+
+
+def test_stopping_waiter_restarts_while_it_still_owns_the_name(release_box) -> None:
+    """A stopping transient cannot be recreated until systemd unloads it."""
+    state, log, run = release_box
+    result = run("DatasetImagesWorkflow", TEST_UNIT_STATE="deactivating")
+    assert result.returncode == 0, result.stderr
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    calls = log.read_text()
+    assert f"systemctl <--user restart ge-release-apply>\n{COMMIT}\n" in calls
+    assert "systemd-run" not in calls
+
+
+def test_failed_dispatch_reports_both_errors_and_keeps_pending(release_box) -> None:
+    """A failed handoff must identify the commit and both dispatch failures."""
+    state, log, run = release_box
+    result = run("DatasetPublishWorkflow", TEST_CREATE_FAIL="1")
+    assert result.returncode != 0
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    assert "Worker restart deferred" not in result.stdout
+    assert COMMIT in result.stderr
+    assert (
+        "restart ge-release-apply" in result.stderr
+        and "unit not found" in result.stderr
+    )
+    assert "systemd-run" in result.stderr and "unit already exists" in result.stderr
+    assert "git <" not in log.read_text()
 
 
 def test_apply_waits_then_restarts_the_pending_commit(release_box) -> None:
@@ -196,8 +270,72 @@ def test_apply_waits_then_restarts_the_pending_commit(release_box) -> None:
         f"checkout --quiet --detach {COMMIT}"
     )
     assert f"checkout --quiet --detach {COMMIT}" in calls
+    assert calls.index("flock <9>") < calls.index("git <")
     assert "systemctl <--user restart ge-dataset-orchestrator>" in calls
     assert not (state / "release-pending").exists()
+
+
+def test_apply_child_restart_failure_preserves_pending(release_box) -> None:
+    """A failed recursive release exits the waiter without clearing its marker."""
+    state, log, run = release_box
+    pending = state / "release-pending"
+    pending.write_text(COMMIT + "\n")
+    result = run("", apply=True, TEST_RESTART_FAIL="1")
+    assert "systemctl <--user restart ge-dataset-orchestrator>" in log.read_text()
+    assert result.returncode == 2, result.stderr
+    assert pending.read_text().strip() == COMMIT
+
+
+@pytest.mark.parametrize("force", ["", "1"])
+@pytest.mark.parametrize(
+    "failure",
+    ["TEST_CHECKOUT_FAIL", "TEST_SYNC_FAIL", "TEST_RESTART_FAIL", "TEST_SETTLE_FAIL"],
+)
+def test_early_failure_leaves_older_release_for_waiter(
+    release_box, force: str, failure: str
+) -> None:
+    """The waiter can still apply its pending release until a replacement settles."""
+    state, log, run = release_box
+    old = "b" * 40
+    pending = state / "release-pending"
+    pending.write_text(old + "\n")
+    result = run("", GE_RELEASE_FORCE=force, TEST_UNIT_STATE="active", **{failure: "1"})
+    assert result.returncode == 1, result.stderr
+    assert f"ge-dataset-orchestrator runs {COMMIT}" not in result.stdout
+    assert pending.read_text().strip() == old
+    waiter = run("", apply=True)
+    assert waiter.returncode == 0, waiter.stderr
+    assert f"checkout --quiet --detach {old}" in log.read_text()
+    assert f"ge-dataset-orchestrator runs {old}" in waiter.stdout
+    assert not pending.exists()
+
+
+@pytest.mark.parametrize("force", ["", "1"])
+def test_late_failure_cannot_revive_an_older_release(
+    release_box, tmp_path: Path, force: str
+) -> None:
+    """An older waiter waking after a healer failure must leave the new worker up."""
+    state, log, run = release_box
+    old = "b" * 40
+    pending = state / "release-pending"
+    pending.write_text(old + "\n")
+    healer = tmp_path / "home/infra/beast/ge-release-healer"
+    healer.parent.mkdir(parents=True)
+    healer.with_suffix(".service").touch()
+    healer.with_suffix(".timer").touch()
+    result = run(
+        "",
+        GE_RELEASE_FORCE=force,
+        TEST_UNIT_STATE="active",
+        TEST_LINK_FAIL="1",
+    )
+    assert result.returncode == 1, result.stderr
+    assert f"ge-dataset-orchestrator runs {COMMIT}" in result.stdout
+    assert "systemctl <--user link " in log.read_text()
+    waiter = run("", apply=True)
+    assert waiter.returncode == 0, waiter.stderr
+    assert f"checkout --quiet --detach {old}" not in log.read_text()
+    assert not pending.exists()
 
 
 def test_apply_listing_failure_preserves_pending_for_systemd_retry(release_box) -> None:

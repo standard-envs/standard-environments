@@ -51,6 +51,14 @@ from ge_api.db.tables.analyze_stats import (
     AnalyzeModelStats,
     AnalyzePageKey,
     AnalyzePageKeyAsk,
+    AnalyzeReaderGroupStats,
+    AnalyzeReaderModelStats,
+    PublicAnalyzeAsk,
+    PublicAnalyzeBoard,
+    PublicAnalyzeInput,
+    PublicAnalyzeMarker,
+    PublicAnalyzePending,
+    PublicAnalyzeState,
 )
 from ge_api.db.tables.authoring import (
     DRAFT_REVISION_APPEND_ONLY_TRIGGER,
@@ -79,6 +87,8 @@ from ge_api.db.tables.campaigns import (
     CampaignKeyPending,
     CampaignTask,
     CampaignViewer,
+    CampaignViewerMarker,
+    CampaignViewerPending,
 )
 from ge_api.db.tables.canonical_datasets import (
     CanonicalDatasetComponent,
@@ -120,6 +130,8 @@ from ge_api.db.tables.compute_usage import (
     ComputeMarkup,
     ComputeMonthClose,
     ComputePrice,
+    ComputeSpendAlert,
+    ComputeUsageActive,
     ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageAttemptNumbers,
@@ -132,8 +144,11 @@ from ge_api.db.tables.compute_usage import (
     ComputeUsageMonthLines,
     ComputeUsageMonthView,
     ComputeUsageNumberAsk,
+    ComputeUsageStart,
     ComputeUsageViewAsk,
     ComputeUsageViewState,
+    TransferLedgerWatermark,
+    TransferUsageEvent,
 )
 from ge_api.db.tables.configuration_efforts import ConfigurationObservedEfforts
 from ge_api.db.tables.content_scans import ContentScan
@@ -193,6 +208,7 @@ from ge_api.db.tables.fork_catchups import ForkCatchup
 from ge_api.db.tables.gateway_routes import (
     GatewayCallRecord,
     GatewayKeyCredential,
+    GatewayKeyRun,
     GatewayLoginModel,
     GatewaySyncAsk,
     JobGatewayRoute,
@@ -225,9 +241,12 @@ from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.harness_upstream_trees import HarnessUpstreamTree
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
+    HumanReviewCaptureState,
     HumanReviewCollection,
     HumanReviewDecision,
     HumanReviewPresentation,
+    HumanReviewRecipient,
+    HumanReviewRequest,
     HumanReviewSample,
 )
 from ge_api.db.tables.identity import (
@@ -238,11 +257,13 @@ from ge_api.db.tables.identity import (
     IdentityDeletion,
     IdentityEventCursor,
     Organization,
+    OrganizationBilling,
     OrganizationInvitation,
     OrganizationMember,
     PeopleDirectoryRow,
     PeopleDirectoryState,
     PeopleInvitation,
+    StarterGrant,
     User,
     UserCapability,
 )
@@ -269,7 +290,10 @@ from ge_api.db.tables.jobs import (
 from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
 from ge_api.db.tables.leaderboard_totals import (
     LeaderboardTaskTotals,
+    LeaderboardTotalsAudience,
     LeaderboardTotalsCreator,
+    ReaderChangeAsk,
+    ReaderChangeDebt,
 )
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
@@ -343,6 +367,11 @@ from ge_api.db.tables.runner_preparation import (
     RunnerContractCheck,
     RunnerPreparationPolicy,
 )
+from ge_api.db.tables.stripe_billing import (
+    StripeCheckoutSession,
+    StripeLedgerEvent,
+    StripeUsageDelivery,
+)
 from ge_api.db.tables.studio_load_jobs import StudioLoadJob
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
@@ -396,6 +425,8 @@ __all__ = [
     "CampaignComparison",
     "CampaignTask",
     "CampaignViewer",
+    "CampaignViewerMarker",
+    "CampaignViewerPending",
     "CampaignKey",
     "CampaignKeyPending",
     "CampaignFollowAsk",
@@ -413,8 +444,16 @@ __all__ = [
     "AnalyzeGroupStats",
     "AnalyzeJudgeStats",
     "AnalyzeModelStats",
+    "AnalyzeReaderGroupStats",
+    "AnalyzeReaderModelStats",
     "AnalyzePageKey",
     "AnalyzePageKeyAsk",
+    "PublicAnalyzeAsk",
+    "PublicAnalyzeBoard",
+    "PublicAnalyzeInput",
+    "PublicAnalyzeMarker",
+    "PublicAnalyzePending",
+    "PublicAnalyzeState",
     "JobOutcome",
     "ScoreRefreshQueue",
     "TaskDisplayProjection",
@@ -508,6 +547,8 @@ __all__ = [
     "ComputeMarkup",
     "ComputeMonthClose",
     "ComputePrice",
+    "ComputeSpendAlert",
+    "ComputeUsageActive",
     "ComputeUsageAmount",
     "ComputeUsageAttempt",
     "ComputeUsageAttemptNumbers",
@@ -520,8 +561,11 @@ __all__ = [
     "ComputeUsageMonthLines",
     "ComputeUsageMonthView",
     "ComputeUsageNumberAsk",
+    "ComputeUsageStart",
     "ComputeUsageViewAsk",
     "ComputeUsageViewState",
+    "TransferLedgerWatermark",
+    "TransferUsageEvent",
     "CostAttribution",
     "JobServingProvider",
     "Dataset",
@@ -554,14 +598,18 @@ __all__ = [
     "HarnessReleaseRow",
     "HarnessUpstreamTree",
     "HumanReviewCandidate",
+    "HumanReviewCaptureState",
     "HumanReviewCollection",
     "HumanReviewDecision",
     "HumanReviewPresentation",
+    "HumanReviewRecipient",
+    "HumanReviewRequest",
     "HumanReviewSample",
     "Identity",
     "IdentityDeletion",
     "IdentityEventCursor",
     "Organization",
+    "OrganizationBilling",
     "OrganizationInvitation",
     "OrganizationMember",
     "HintCurvePoint",
@@ -580,6 +628,7 @@ __all__ = [
     "JobLogRedactionCredential",
     "GatewayCallRecord",
     "GatewayKeyCredential",
+    "GatewayKeyRun",
     "GatewayLoginModel",
     "GatewaySyncAsk",
     "JobGatewayRoute",
@@ -599,10 +648,16 @@ __all__ = [
     "JobSubmission",
     "LeaderboardGroup",
     "LeaderboardTaskTotals",
+    "LeaderboardTotalsAudience",
     "LeaderboardTotalsCreator",
+    "ReaderChangeAsk",
+    "ReaderChangeDebt",
     "LeaderboardModelGroup",
     "LeaderboardModelSettings",
     "LedgerEntry",
+    "StripeCheckoutSession",
+    "StripeLedgerEvent",
+    "StripeUsageDelivery",
     "Listing",
     "ListingDomainTag",
     "ListingSampleTask",
@@ -629,6 +684,9 @@ __all__ = [
     "RunGroupOperatorRetryReason",
     "RunGroupPlacementDecision",
     "RunGroupReviewEvent",
+    "RunGroupRevision",
+    "RunGroupRevisionMarker",
+    "RunGroupRevisionPending",
     "RunGroupKey",
     "RunGroupSummary",
     "RunGroupSummaryAsk",
@@ -728,6 +786,7 @@ __all__ = [
     "PeopleDirectoryRow",
     "PeopleDirectoryState",
     "PeopleInvitation",
+    "StarterGrant",
     "UserCredential",
     "StoredBenchmarkRoundRow",
     "StoredBenchmarkRounds",
@@ -803,6 +862,9 @@ from ge_api.db.tables.skill2env import (
 from ge_api.db.tables.skill_overlays import SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.stored_rounds import (
+    RunGroupRevision,
+    RunGroupRevisionMarker,
+    RunGroupRevisionPending,
     StoredBenchmarkRoundRow,
     StoredBenchmarkRounds,
     StoredDatasetRoundRow,

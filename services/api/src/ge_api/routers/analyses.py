@@ -11,7 +11,7 @@ from typing import Annotated
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, AnalysisStatus
@@ -36,6 +36,7 @@ from ge_api.schemas import (
     AnalysisDetailRead,
     AnalysisFileRead,
     AnalysisFilesPage,
+    AnalysisJobsRead,
     AnalysisRead,
     DeletionConfirm,
     PluginLaunchOptionsRead,
@@ -66,6 +67,7 @@ from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owne
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.dataset_reads import publication_exists
 from ge_api.services.plugin_runs import (
+    BALANCE_EXHAUSTED,
     PluginRunRefused,
     cancel_plugin_run,
     launch_options,
@@ -467,6 +469,26 @@ async def list_target_analyses(
     )
 
 
+@router.post(
+    "/by-jobs",
+    response_model=list[AnalysisRead],
+    summary="A jobs target's analyses, read from the request body",
+)
+async def list_job_analyses(
+    principal: CurrentUser, session: DbSession, body: AnalysisJobsRead
+) -> list[AnalysisRead]:
+    """The jobs analyses the caller may read, the same list `GET /analyses?job_id=`
+    gives, with the jobs named in the body so a long target still arrives."""
+    return await readable_analyses(
+        session,
+        _spec(None, None, body.job_ids, max_jobs=None),
+        principal,
+        body.limit,
+        comparisons=body.comparisons,
+        before=_parse_cursor(body.cursor),
+    )
+
+
 #: The status a launch refusal answers with, by its code.
 _REFUSAL_STATUS = {
     "unknown_plugin": status.HTTP_404_NOT_FOUND,
@@ -474,6 +496,7 @@ _REFUSAL_STATUS = {
     "forbidden": status.HTTP_403_FORBIDDEN,
     "off": status.HTTP_403_FORBIDDEN,
     "admins_only": status.HTTP_403_FORBIDDEN,
+    BALANCE_EXHAUSTED: status.HTTP_402_PAYMENT_REQUIRED,
 }
 
 
@@ -488,6 +511,7 @@ def _refused(exc: PluginRunRefused) -> HTTPException:
 @router.get(
     "/launch-options",
     response_model=PluginLaunchOptionsRead,
+    responses={204: {"description": "No such plugin, when empty_if_absent is set"}},
     summary="Whether the caller may run a plugin, and on which targets",
 )
 async def read_launch_options(
@@ -495,11 +519,14 @@ async def read_launch_options(
     session: DbSession,
     services: CoreServices,
     plugin: Annotated[str, Query(min_length=1, max_length=63)] = ANALYZE_PLUGIN,
-) -> PluginLaunchOptionsRead:
+    empty_if_absent: bool = False,
+) -> PluginLaunchOptionsRead | Response:
     """The plugin's targets and, when the caller may not launch it, why."""
     try:
         options = await launch_options(session, principal, plugin)
     except PluginRunRefused as exc:
+        if empty_if_absent and exc.code == "unknown_plugin":
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
         raise _refused(exc) from exc
     return PluginLaunchOptionsRead(
         plugin=options.plugin,

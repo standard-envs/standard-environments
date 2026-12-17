@@ -42,7 +42,13 @@ from ge_api.plugin_inputs import (
 from ge_api.plugin_result_files import read_plugin_result
 from ge_api.services.analysis_findings import keep_findings
 from ge_api.services.analysis_usage import retain_final_usage
-from ge_api.services.api_proxy import gateway_base, gateway_provider
+from ge_api.services.api_proxy import (
+    ProxyUse,
+    gateway_base,
+    gateway_provider,
+    proxy_address,
+    proxy_key,
+)
 from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
@@ -121,6 +127,7 @@ from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
     plugin_run_attempt_key,
+    record_cloud_run_start,
 )
 from ge_worker.workflows.retry import STEP_RETRY, attempts_to_ceiling
 
@@ -615,7 +622,7 @@ class PluginRunActivities:
         launches = [
             replace(item, secret_ref=refs[item.credential_id]) for item in launches
         ]
-        handed = [await _role_secret(deps, item) for item in launches]
+        handed = [await _role_secret(deps, item, analysis_id) for item in launches]
         # A refreshed sign-in is handed back to the ref each role's secret came from.
         launches = [item for item, _ in handed]
         versions = [
@@ -766,6 +773,16 @@ class PluginRunActivities:
             # No event reaches a row past `queued`: `finish` waits out the stop.
             await deps.jobs.cancel(execution)
             return Seen(state=ExecutionState.CANCELLED)
+        # Review note (PR 3956): terminal/stop views immediately run finish ->
+        # close_cloud_run -> record_close(running_at=view.start_time), settling the
+        # charge and deleting compute_usage_active; writing compute_usage_starts then
+        # adds a dead write with no effect on live in-flight charges.
+        if view.state is ExecutionState.RUNNING and view.start_time is not None:
+            await record_cloud_run_start(
+                deps.sessions,
+                plugin_run_attempt_key(analysis_id, execution),
+                view.start_time,
+            )
         return Seen(state=view.state, message=view.message)
 
     @activity.defn(name="plugin_run_finish")
@@ -955,7 +972,7 @@ async def activate_gateway(
         session,
         lifecycle,
         route=route,
-        api_base=await gateway_base(credential, route.catalog_endpoint, api_key),
+        api_base=gateway_base(credential),
         api_key=api_key,
     )
     activated = await lifecycle.prepare(
@@ -1266,6 +1283,7 @@ class _RoleLaunch:
     credential_id: UUID
     secret_ref: str
     runtime: GatewayRuntime | None
+    proxy: UserCredential | None = None
 
     @property
     def model(self) -> str:
@@ -1280,6 +1298,8 @@ class _RoleLaunch:
     @property
     def base_url(self) -> str | None:
         """The gateway address the role's key is for; None for a sign-in."""
+        if self.proxy is not None:
+            return proxy_address(self.proxy)
         return self.runtime.base_url if self.runtime is not None else None
 
 
@@ -1414,7 +1434,7 @@ async def _activate_role(
     # jobs' `_gateway_runtime` does, stops a twin.
     runtime = (
         await activate_gateway(deps, session, route, payer=credential.user_id)
-        if route is not None
+        if route is not None and credential.kind is not CredentialKind.API_PROXY
         else None
     )
     return _RoleLaunch(
@@ -1426,11 +1446,12 @@ async def _activate_role(
         credential.credential_id,
         credential.secret_ref,
         runtime,
+        credential if credential.kind is CredentialKind.API_PROXY else None,
     )
 
 
 async def _role_secret(
-    deps: PluginRunDeps, item: _RoleLaunch
+    deps: PluginRunDeps, item: _RoleLaunch, analysis_id: str
 ) -> tuple[_RoleLaunch, str]:
     """A role at the ref read, and what its CLI is handed: its run's gateway key, or the
     stored sign-in without the refresh token a trial would not get either."""
@@ -1440,6 +1461,12 @@ async def _role_secret(
     ref, stored = await claimed_secret(
         deps.sessions, deps.store, item.credential_id, item.secret_ref
     )
+    if item.proxy is not None:
+        if ref != item.proxy.secret_ref:
+            raise PluginRunUnavailable("The proxy was replaced during launch")
+        return item, proxy_key(
+            item.proxy, stored, ProxyUse("analysis", analysis_id, (item.model,))
+        )
     secret = agent_secret(item.run, item.provider, item.kind, stored)
     return replace(item, secret_ref=ref), secret
 

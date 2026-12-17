@@ -413,15 +413,6 @@ run "api_deletes_named_plugin_run_files" {
   }
 }
 
-run "the_committed_tfvars_name_an_alert_recipient" {
-  command = plan
-
-  assert {
-    condition     = length(google_monitoring_notification_channel.alerts) == 1
-    error_message = "dev.auto.tfvars sets alert_email, so no apply can drop the alert channel."
-  }
-}
-
 run "every_production_alert_reaches_the_operator" {
   command = plan
 

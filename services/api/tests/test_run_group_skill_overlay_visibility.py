@@ -11,10 +11,12 @@ from uuid import uuid4
 import pytest
 
 from ge_api.db.tables import RunGroupSummary
-from ge_api.schemas import RunGroupRead, RunSkillOverlayRead
+from ge_api.routers import run_groups as group_routes
+from ge_api.schemas import RunGroupChildRead, RunGroupRead, RunSkillOverlayRead
 from ge_api.services import run_group_summaries as summaries
 from ge_api.services import run_groups
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 OWNER_ID = "owner-user"
@@ -505,3 +507,86 @@ async def _sample_read(group: SimpleNamespace) -> RunGroupRead:
             "harbor_aggregates": [],
         }
     )
+
+
+@pytest.mark.parametrize("evidence_visible", [True, False])
+async def test_group_detail_only_adds_navigation_for_readable_evidence(
+    monkeypatch: pytest.MonkeyPatch, evidence_visible: bool
+) -> None:
+    """Keep the retained slot separate from the job's authorized task version."""
+    group = _group()
+    slot, job, current_task = uuid4(), uuid4(), uuid4()
+    read = await _sample_read(group)
+    read.children = [
+        RunGroupChildRead(
+            task_id=slot, job_id=job, current_job_id=job, status=RunStatus.SUCCEEDED
+        )
+    ]
+    read.trial_data_visible = evidence_visible
+    monkeypatch.setattr(
+        group_routes, "read_stored_run_group", AsyncMock(return_value=read)
+    )
+    session = AsyncMock()
+    session.execute.return_value = _Result([(None, slot), (job, current_task)])
+    viewer = Principal(user_id=SHARE_USER_ID, role=Role.CONTRIBUTOR)
+
+    response = await group_routes.get_run_group(viewer, session, group.group_id)
+    assert response.children[0].task_id == slot
+    assert response.children[0].current_job_task_id is None
+    wire = response.model_dump(mode="json")
+    if evidence_visible:
+        session.execute.assert_awaited_once()
+        statement = session.execute.await_args.args[0]
+        assert "tasks.task_id = job_submissions.task_id" in str(statement)
+        assert wire["workbench_targets"] == {
+            "tasks": [str(slot)],
+            "jobs": {str(job): str(current_task)},
+        }
+    else:
+        session.execute.assert_not_awaited()
+        assert wire["workbench_targets"] == {"tasks": [], "jobs": {}}
+        assert str(current_task) not in response.model_dump_json()
+
+
+async def test_lineage_keeps_a_readable_slot_when_its_job_target_is_denied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A readable slot never supplies a fallback version for its denied job."""
+    slot, job = uuid4(), uuid4()
+    execution = SimpleNamespace(
+        slot_id=uuid4(),
+        task_id=slot,
+        task_ordinal=0,
+        target_ordinal=0,
+        sample_ordinal=0,
+        attempt_number=1,
+        job_id=job,
+        job_task_id=None,
+        predecessor_job_id=None,
+        status=RunStatus.SUCCEEDED,
+        reason_code=None,
+        failure_reason=None,
+        operator_retry_reason=None,
+        next_attempt_at=None,
+        automatic_retry_decision=None,
+        automatic_retry_error=None,
+        automatic_retry_evaluated_at=None,
+        automatic_retry_state="not_applicable",
+        is_current=True,
+    )
+    monkeypatch.setattr(
+        group_routes,
+        "list_run_group_attempt_execution_history",
+        AsyncMock(return_value=([execution], 1, None)),
+    )
+    session = AsyncMock()
+    session.execute.return_value = _Result([(None, slot)])
+    viewer = Principal(user_id=SHARE_USER_ID, role=Role.CONTRIBUTOR)
+    response = await group_routes.list_run_group_lineage(
+        viewer, session, SimpleNamespace(max_page_size=50), uuid4()
+    )
+    session.execute.assert_awaited_once()
+    assert response.items[0].job_id == job
+    assert response.items[0].job_task_id is None
+    assert response.workbench_targets.tasks == [slot]
+    assert response.workbench_targets.jobs == {}

@@ -268,7 +268,8 @@ export async function fetchAnalysis(
   };
 }
 
-/** Every analysis of *target* the caller may read, newest first. */
+/** Every analysis of *target* the caller may read, newest first. A jobs target
+ * goes in the body: a row names more jobs than a URL can carry. */
 export async function fetchAnalyses(
   target: AnalysisTarget,
   signal?: AbortSignal,
@@ -276,10 +277,13 @@ export async function fetchAnalyses(
 ): Promise<Analysis[]> {
   const query = targetQuery(target);
   if (comparisons) query.set("comparisons", "true");
-  const wire = z.array(analysisWireSchema).parse(
-    await datasetJson(`/analyses?${query}`, signal),
-  );
-  return wire.map(analysisFromWire);
+  const payload = target.kind === "jobs"
+    ? await datasetJson("/analyses/by-jobs", signal, false, "POST", {
+        job_ids: target.jobIds,
+        ...(comparisons ? { comparisons: true } : {}),
+      })
+    : await datasetJson(`/analyses?${query}`, signal);
+  return z.array(analysisWireSchema).parse(payload).map(analysisFromWire);
 }
 
 /** One page of round, run-group and jobs analyses belonging to *source*, newest first. */
@@ -321,12 +325,21 @@ export function pluginLaunchOptionsKey(userId: string | undefined, role: string,
 }
 
 /** Whether the caller may run the analysis plugin, and on which targets. */
+export function fetchAnalysisLaunchOptions(signal?: AbortSignal, plugin?: string): Promise<AnalysisLaunchOptions>;
+/** Chat callers may opt in to a null answer for a missing plugin. */
+export function fetchAnalysisLaunchOptions(signal: AbortSignal | undefined, plugin: string, emptyIfAbsent: true): Promise<AnalysisLaunchOptions | null>;
 export async function fetchAnalysisLaunchOptions(
   signal?: AbortSignal,
   plugin?: string,
-): Promise<AnalysisLaunchOptions> {
-  const query = plugin ? `?${new URLSearchParams({ plugin })}` : "";
-  const wire = launchOptionsWireSchema.parse(await datasetJson(`/analyses/launch-options${query}`, signal));
+  emptyIfAbsent = false,
+): Promise<AnalysisLaunchOptions | null> {
+  const params = new URLSearchParams();
+  if (plugin) params.set("plugin", plugin);
+  if (emptyIfAbsent) params.set("empty_if_absent", "true");
+  const query = params.size ? `?${params}` : "";
+  const payload = await datasetJson(`/analyses/launch-options${query}`, signal, emptyIfAbsent);
+  if (emptyIfAbsent && payload === undefined) return null;
+  const wire = launchOptionsWireSchema.parse(payload);
   return { plugin: wire.plugin, version: wire.version, targets: wire.targets, refusal: wire.refusal };
 }
 

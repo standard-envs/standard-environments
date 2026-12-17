@@ -77,6 +77,8 @@ def _kind(statement: Any, how: str) -> str:
     keys = _keys(statement)
     if how == "scalars" and keys == ["trial_id"]:
         return "visible"
+    if how == "scalar" and keys == ["job_id"]:
+        return "readable_job"
     if keys[:3] == ["trial_id", "run_trial_id", "job_id"]:
         return "regrade_trial"
     if keys[:3] == ["job_id", "run_trial_id", "job_id"]:
@@ -223,6 +225,8 @@ def _rows(kind: str, statement: Any, answers: dict[str, list[Any]]) -> list[Any]
         return list(answers[kind]) if RUN_TRIAL in ids else []
     if kind == "candidates":
         return [row for row in answers[kind] if row[0] in ids]
+    if kind == "readable_job":
+        return [RUN_JOB] if _reader(statement) == "owner" and RUN_JOB in ids else []
     if kind == "imports":
         return list(answers[kind]) if BENCH in ids else []
     return []
@@ -250,6 +254,14 @@ class _Session:
         self.calls.append(kind)
         self.statements.append(statement)
         return list(_rows(kind, statement, self.answers))
+
+    async def scalar(self, statement: Any) -> Any:
+        """The same filter for a single scalar job-readability lookup."""
+        kind = _kind(statement, "scalar")
+        self.calls.append(kind)
+        self.statements.append(statement)
+        rows = _rows(kind, statement, self.answers)
+        return rows[0] if rows else None
 
 
 def _as_session(session: object) -> AsyncSession:
@@ -433,6 +445,7 @@ async def test_trial_review_names_a_leader_the_owner_clause_opens() -> None:
     assert "submitted_by = 'owner'" in _literal(readable)
     assert page.trial_id == TRIAL
     assert page.job_id == RUN_JOB
+    assert page.readable_job_id == RUN_JOB
     assert page.human_preference is not None
     assert page.human_preference.leading is False
     assert page.human_preference.preferred_count == 1

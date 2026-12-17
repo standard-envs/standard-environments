@@ -376,6 +376,24 @@ def test_an_admin_key_has_no_run_path_and_reports_unsupported() -> None:
     assert health is CredentialHealth.UNSUPPORTED
 
 
+def test_an_api_proxy_key_has_no_run_env_and_stays_runnable() -> None:
+    """A proxy key reaches a run only through its gateway route (ADR-0040), so `env_for`
+    refuses it while the vault still offers, accepts and runs it."""
+    from ge_cli_core.models.model_providers import PROXY_PROVIDERS
+    from ge_core.models.credential import (
+        RUNNABLE_HEALTH,
+        health_of,
+        reject_kind_without_a_path,
+    )
+
+    for provider in PROXY_PROVIDERS:
+        with pytest.raises(CredentialNotMaterialisable):
+            env_for(provider, CredentialKind.API_PROXY, "proxy-key-example")
+        reject_kind_without_a_path(provider, CredentialKind.API_PROXY)
+        health = health_of(provider, CredentialKind.API_PROXY, expires_at=None)
+        assert health in RUNNABLE_HEALTH
+
+
 @pytest.mark.parametrize(
     ("stored", "tail"),
     [("sk-proj…yW8A", "yW8A"), ("auth.json", None), ("…", None), ("sk-…ab", None)],

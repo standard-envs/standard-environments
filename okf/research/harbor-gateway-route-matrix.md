@@ -8,7 +8,7 @@ tags:
   - harbor
   - gateway
   - harness-registry
-timestamp: "2026-12-12T16:44:03Z"
+timestamp: "2026-12-14T02:19:48Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
@@ -31,6 +31,11 @@ supersedes: []
 ---
 
 # Harbor gateway route matrix (Ticket 152)
+
+[CLI API proxy credentials](../adrs/adr-0040-cli-api-proxy.md) reuse the
+pinned client settings for the URL, key and model protocol. Their model
+requests bypass the platform gateway. The historical gateway results below
+do not establish live proxy support.
 
 ## Historical baseline (before harness enablement)
 

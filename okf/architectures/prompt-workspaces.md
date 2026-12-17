@@ -110,10 +110,11 @@ repository, so they stay with the owner and admins (`load_base(whole_repository=
 and the page hides **Pick prompts** from a share.
 
 A write through `_locked_base` holds the `prompt-source` advisory lock through its final
-check and commit, and a grant change takes that lock shared first
-(`require_grant_change`), so a revocation or downgrade either waits for the write or lands
-before the check. The lock is not the benchmark row, as authoring's is, because deletion
-and import completion take that row and the repository link in opposite orders.
+check and commit. A grant change (`require_grant_change`) takes the benchmark's review
+key, then that lock shared, then checks owner or operator again under a row lock, so a
+revocation or downgrade either waits for the write or lands before the check. The lock
+is not the benchmark row, as authoring's is, because deletion and import completion take
+that row and the repository link in opposite orders.
 
 Task QA's Apply to Prompts action saves reviewed benchmark skill candidates into
 these same drafts, preserving support files and requiring the frozen full bundle,

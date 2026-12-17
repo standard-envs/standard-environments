@@ -58,6 +58,7 @@ from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentCon
 from ge_cli_core.credential_channel import (
     SERVICE_CHANNEL_PATH_ENV,
     RoleCredentialChannel,
+    agent_model_key,
 )
 from ge_cli_core.harbor.supervisor import hold_forwarded_signals
 from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_NAMES, api_judge_model_fill
@@ -79,6 +80,7 @@ from ge_core.adapters.local_runner_waiters import (
 from ge_core.benchmark_agents.port_keys import PROMPT_CACHE_MODELS_ENV
 from ge_core.filesystem_events import _NativeTreeChanges
 from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.harbor.baked_cli import probe_job_baked_clis
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
     admit_continuation_kwargs,
@@ -103,7 +105,11 @@ from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.harbor.launch_options import LaunchOptionRefused, admit_launch_options
 from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
-from ge_core.harbor.provider_support import gateway_channel_for
+from ge_core.harbor.provider_support import (
+    credentialless_harnesses,
+    gateway_channel_for,
+    proxy_launch,
+)
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
 from ge_core.harbor.source_identity import package_roots
 from ge_core.harbor.task_env import (
@@ -133,6 +139,7 @@ from ge_core.harbor_runtime import (
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES
+from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
 from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.ports.gateway_route import (
     GatewayChannel,
@@ -375,8 +382,10 @@ def _judge_on_agent_gateway(spec: JobSpec) -> bool:
     )
 
 
-def _judge_gateway_host(spec: JobSpec) -> str | None:
-    """The gateway host this job's judge calls; None when it calls no gateway."""
+def _judge_route_host(spec: JobSpec) -> str | None:
+    """The selected judge endpoint for tasks with a verifier allowlist."""
+    if spec.judge_credential and spec.judge_credential.proxy_url:
+        return urlparse(spec.judge_credential.proxy_url).hostname
     runtime = spec.judge_gateway_runtime or (
         spec.gateway_runtime if _judge_on_agent_gateway(spec) else None
     )
@@ -429,6 +438,7 @@ class LocalHarborRunner:
         source_build_registry_hosts: list[str] | None = None,
         source_build_gcp_registry_host: str | None = None,
         source_build_registry_token_path: str | None = None,
+        central_repository: str = CENTRAL_REPOSITORY,
         container_cpus: int | None = None,
         container_memory_mib: int | None = None,
     ) -> None:
@@ -460,6 +470,7 @@ class LocalHarborRunner:
         self._source_build_registry_hosts = list(source_build_registry_hosts or [])
         self._source_build_gcp_registry_host = source_build_gcp_registry_host
         self._source_build_registry_token_path = source_build_registry_token_path
+        self._central_repository = central_repository
         self._bootstrap_env: dict[str, str] | None = None
         self._runtime_lock = threading.Lock()
         # ``asyncio.to_thread`` cannot stop ``_submit_sync`` when its awaiting
@@ -647,7 +658,9 @@ class LocalHarborRunner:
 
     # -- submit ----------------------------------------------------------
 
-    def _render_config(self, spec: JobSpec) -> dict[str, Any]:
+    def _render_config(
+        self, spec: JobSpec, *, omit_setup_hosts: bool = False
+    ) -> dict[str, Any]:
         """Render the Harbor job config with agent, environment, and gateway fields."""
         from ge_core.harbor.custom_agent_loader import (
             custom_agent_binding,
@@ -759,7 +772,9 @@ class LocalHarborRunner:
         model_hosts: set[str] = set()
         # Harbor applies these hosts only to allowlist and no-network tasks, whether
         # the image is prebuilt or built from source.
+        proxy_url = spec.credential.proxy_url if spec.credential else None
         endpoints = (
+            *([proxy_url] if proxy_url else []),
             *([spec.gateway_runtime.base_url] if spec.gateway_runtime else []),
             *([spec.model_route.runtime.base_url] if spec.model_route else []),
         )
@@ -773,6 +788,11 @@ class LocalHarborRunner:
             )
             if not host_agent or host_agent in {"oracle", "nop"}:
                 continue
+            if proxy_url and agent.get("model_name"):
+                # Transport settings come from the pinned CLI after user option checks.
+                agent["model_name"], agent["kwargs"] = proxy_launch(
+                    host_agent, agent["model_name"], agent.get("kwargs") or {}
+                )
             hosts = run_hosts(host_agent, agent.get("model_name"), endpoints)
             if hosts is None:
                 if not source_image_builds:
@@ -780,7 +800,8 @@ class LocalHarborRunner:
                 raise UnsafeModelRoute(
                     f"Source builds have no host coverage for {host_agent}"
                 )
-            setup_hosts.extend(hosts.setup)
+            if not omit_setup_hosts:
+                setup_hosts.extend(hosts.setup)
             model_hosts.update(hosts.inference)
             if not team_job:
                 # A team job's agents reach only the hub; only it reaches the gateway.
@@ -792,11 +813,8 @@ class LocalHarborRunner:
         # One environment serves every agent: no agent's model host is a setup host.
         setup_hosts = [host for host in setup_hosts if host not in model_hosts]
         environment["extra_allowed_hosts"] = list(dict.fromkeys(setup_hosts))
-        if (judge_host := _judge_gateway_host(spec)) is not None:
-            # A task cannot name this deployment's gateway. Harbor merges the host into
-            # an allowlist only, so public and offline verifiers keep their policy. Set,
-            # not merged: nothing else writes this list (task hosts live in task.toml),
-            # and an ingested run's config must not carry its old gateway host over.
+        if (judge_host := _judge_route_host(spec)) is not None:
+            # Replace the previous run's host. Harbor applies it to allowlists only.
             config["verifier"] = {
                 **(config.get("verifier") or {}),
                 "extra_allowed_hosts": [judge_host],
@@ -1120,6 +1138,37 @@ class LocalHarborRunner:
             agent_env = spec.credential.apply({} if spec.gateway_runtime else agent_env)
             agent_unset = spec.credential.unset
             agent_env = self._materialise_agent_credential_files(agent_env, job_dir)
+        entries = spec.harbor_job_config.get("agents") or []
+        material = spec.credential
+        if (
+            material
+            and material.proxy_url
+            and material.proxy_key_env
+            and not spec.harbor_job_config.get(CHECKS_CONFIG_KEY)
+            and (
+                material.proxy_model_keys
+                or len(entries) != 1
+                or entries[0]["name"] in credentialless_harnesses()
+            )
+        ):
+            agent_unset = agent_unset.union(agent_env)
+            agent_env = {}
+            for entry in entries:
+                name = entry["name"]
+                if name in credentialless_harnesses():
+                    continue
+                if material.proxy_model_keys:
+                    model = entry["model_name"]
+                    key = material.proxy_model_keys[model.rsplit("/", 1)[-1]]
+                    target = agent_model_key(name, model)
+                else:
+                    key = material.env[material.proxy_key_env]
+                    target = name
+                env = gateway_channel_for(name).runtime_env(
+                    key=key, base_url=material.proxy_url
+                )
+                per_agent[target] = {"env": env}
+                agent_unset = agent_unset.union(env)
         if spec.model_route is not None:
             runtime = spec.model_route.runtime
             if runtime.api_key_env not in agent_env:
@@ -1583,6 +1632,7 @@ class LocalHarborRunner:
             images[sidecar_local_name(asyncio.run(default_docker_platform()))] = helper
         staged = stage_local_images(
             images,
+            repository=self._central_repository,
             registry_host=self._source_build_gcp_registry_host,
             registry_token_path=self._source_build_registry_token_path,
         )
@@ -1616,9 +1666,33 @@ class LocalHarborRunner:
         plugin_root, plugin_state = self._prepare_harbor_plugin(
             job_dir, spec.job_id, run_id
         )
-        (job_dir / _CONFIG_FILE).write_text(
-            yaml.safe_dump(self._render_config(spec), sort_keys=True)
-        )
+        rendered = self._render_config(spec)
+        if rendered["environment"].get("extra_allowed_hosts"):
+            source_image_builds = (
+                self._source_image_builds
+                or "source_build_images" in spec.environment_kwargs
+            )
+            frozen_aliases = {
+                alias: ref
+                for alias, ref in frozen_images(spec.environment_kwargs).items()
+                if alias != ref
+            }
+            baked = probe_job_baked_clis(
+                rendered,
+                frozen_aliases=frozen_aliases,
+                source_image_builds=source_image_builds,
+                logs_dir=job_dir,
+            )
+            if baked.omit_setup_hosts:
+                logger.info(
+                    "job %s: withholding setup hosts (%s)", spec.job_id, baked.reason
+                )
+                rendered = self._render_config(spec, omit_setup_hosts=True)
+            else:
+                logger.debug(
+                    "job %s: retaining setup hosts (%s)", spec.job_id, baked.reason
+                )
+        (job_dir / _CONFIG_FILE).write_text(yaml.safe_dump(rendered, sort_keys=True))
         (job_dir / _EXIT_CODE_FILE).unlink(missing_ok=True)
         (job_dir / _CANCEL_REQUESTED_FILE).unlink(missing_ok=True)
         try:

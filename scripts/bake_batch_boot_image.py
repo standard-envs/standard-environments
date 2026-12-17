@@ -80,7 +80,11 @@ update-grub
 PREAMBLE = """#!/bin/bash
 set -euo pipefail
 MD=http://metadata.google.internal/computeMetadata/v1
-trap 'curl -sf -X PUT -H "Metadata-Flavor: Google" -d failed \
+cleanup_docker() {
+  if [ -n "${HOST:-}" ]; then docker logout "https://$HOST" >/dev/null 2>&1 || true; fi
+  rm -rf /root/.docker
+}
+trap 'cleanup_docker; curl -sf -X PUT -H "Metadata-Flavor: Google" -d failed \
   "$MD/instance/guest-attributes/ge-bake/status" || true; shutdown -h now' ERR
 %(sysbox)s"""
 
@@ -265,6 +269,10 @@ def _resolve_recipe(p: argparse.ArgumentParser, a: argparse.Namespace) -> BakeRe
         ]
         if conflicts:
             sys.exit(f"--rebake cannot be combined with {', '.join(conflicts)}")
+        # Review, shown invalid: --rebake is manual-only and GCE has no atomic
+        # family compare-and-swap. Refusing a bake after image creation because
+        # another operator published in parallel would add a build gate barred by
+        # Code rule 14.
         prior = _describe_family(a.project, a.family)
         try:
             return parse_recipe(str(prior.get("description") or ""))
@@ -350,6 +358,10 @@ def main() -> int:
         kernel_6_12=kernel_6_12,
         refs=refs,
     )
+    # Review, shown invalid: 2048 is GCE's compute#image.description vendor
+    # limit; refusing valid bakes whose refs exceed it would add a build refusal
+    # barred by Code rule 14. Warning and baking without --description preserves
+    # regular explicit-ref bakes while keeping --rebake fail-closed.
     if description is None:
         print(
             f"warning: bake recipe exceeds {MAX_DESCRIPTION_CHARS} chars; "
@@ -451,9 +463,13 @@ def main() -> int:
     if description is not None:
         create_cmd.append(f"--description={description}")
     run(create_cmd)
+    print(f"boot image: projects/{a.project}/global/images/{image}", flush=True)
     if not a.keep_vm:
-        run(g + ["compute", "instances", "delete", vm, f"--zone={a.zone}"])
-    print(f"boot image: projects/{a.project}/global/images/{image}")
+        try:
+            run(g + ["compute", "instances", "delete", vm, f"--zone={a.zone}"])
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or str(exc)).strip()
+            sys.exit(f"published {image}, but failed to delete bake VM {vm}: {detail}")
     return 0
 
 

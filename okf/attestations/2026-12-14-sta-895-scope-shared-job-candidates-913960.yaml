@@ -1,0 +1,56 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/sta-895"
+  at: "2026-12-14T01:28:30.675242Z"
+  kind: reread
+  status: pass
+  method: "Read the updated passages in custom-benchmarks.md, analyze-board.md, and run-submission.md against the diffs in benchmark_access.py, visibility.py, run_visibility.py, observability.py, and analyze_judging.py, plus focused unit tests (136 passed). Unrelated sections were not reread."
+  details: "Documented STA-895 PR 1 candidate_job_ids subquery anchoring for _any_inaccessible (via trial_visible_to_candidates/shared_job_exists) and non-admin visible_grades (via grade_roots CTE and existing IN)."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-895"
+  at: "2026-12-14T01:28:30.675242Z"
+  kind: reread
+  status: pass
+  method: "Read the updated passages in custom-benchmarks.md, analyze-board.md, and run-submission.md against the diffs in benchmark_access.py, visibility.py, run_visibility.py, observability.py, and analyze_judging.py, plus focused unit tests (136 passed). Unrelated sections were not reread."
+  details: "Documented STA-895 PR 1 candidate_job_ids subquery anchoring for _any_inaccessible (via trial_visible_to_candidates/shared_job_exists) and non-admin visible_grades (via grade_roots CTE and existing IN)."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-895"
+  at: "2026-12-14T01:28:30.675242Z"
+  kind: reread
+  status: pass
+  method: "Read the updated passages in custom-benchmarks.md, analyze-board.md, and run-submission.md against the diffs in benchmark_access.py, visibility.py, run_visibility.py, observability.py, and analyze_judging.py, plus focused unit tests (136 passed). Unrelated sections were not reread."
+  details: "Documented STA-895 PR 1 candidate_job_ids subquery anchoring for _any_inaccessible (via trial_visible_to_candidates/shared_job_exists) and non-admin visible_grades (via grade_roots CTE and existing IN)."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-895"
+  at: "2026-12-14T01:28:32.920313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five downstream notes for candidate_job_ids, shared_job_exists, trial_visible_to_candidates, _any_inaccessible, visible_grades, job_visible_to, and shared_job (0 matches). No full reread."
+  details: "Optional candidate_job_ids scoping in W1-W4 does not alter campaign, human-review, Task QA, Temporal, or worker-loop contracts."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent9/sta-895"
+  at: "2026-12-14T01:28:32.920313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five downstream notes for candidate_job_ids, shared_job_exists, trial_visible_to_candidates, _any_inaccessible, visible_grades, job_visible_to, and shared_job (0 matches). No full reread."
+  details: "Optional candidate_job_ids scoping in W1-W4 does not alter campaign, human-review, Task QA, Temporal, or worker-loop contracts."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-895"
+  at: "2026-12-14T01:28:32.920313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five downstream notes for candidate_job_ids, shared_job_exists, trial_visible_to_candidates, _any_inaccessible, visible_grades, job_visible_to, and shared_job (0 matches). No full reread."
+  details: "Optional candidate_job_ids scoping in W1-W4 does not alter campaign, human-review, Task QA, Temporal, or worker-loop contracts."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9/sta-895"
+  at: "2026-12-14T01:28:32.920313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five downstream notes for candidate_job_ids, shared_job_exists, trial_visible_to_candidates, _any_inaccessible, visible_grades, job_visible_to, and shared_job (0 matches). No full reread."
+  details: "Optional candidate_job_ids scoping in W1-W4 does not alter campaign, human-review, Task QA, Temporal, or worker-loop contracts."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-895"
+  at: "2026-12-14T01:28:32.920313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five downstream notes for candidate_job_ids, shared_job_exists, trial_visible_to_candidates, _any_inaccessible, visible_grades, job_visible_to, and shared_job (0 matches). No full reread."
+  details: "Optional candidate_job_ids scoping in W1-W4 does not alter campaign, human-review, Task QA, Temporal, or worker-loop contracts."

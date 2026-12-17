@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-12-12T16:44:03Z"
+timestamp: "2026-12-14T00:59:32Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -90,7 +90,9 @@ judge re-selection, is never refused or rebound because of the owner's other
 stored credentials.
 
 A retry on a [CLI API proxy](adr-0040-cli-api-proxy.md) keeps the same saved
-credential ID. A default direct key cannot take its place.
+credential ID. A default direct key cannot take its place. The saved model
+list and reasoning levels belong to that ID. A refresh replaces them together
+without changing the credential binding.
 
 ## Enforcement and recovery
 

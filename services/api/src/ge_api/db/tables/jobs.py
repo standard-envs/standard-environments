@@ -507,6 +507,8 @@ class JobSubmission(Base):
     deployment: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=current_deployment, server_default="local"
     )
+    #: Private route generation rotated on each deployment change (STA-859B).
+    review_route_token: Mapped[UUID | None] = mapped_column(sa.Uuid)
     #: Launched keeping no per-run key copy: logs are scrubbed on read by pattern
     #: and vault material, never withheld for a missing copy (2026-09-29).
     log_redaction_by_pattern: Mapped[bool] = mapped_column(

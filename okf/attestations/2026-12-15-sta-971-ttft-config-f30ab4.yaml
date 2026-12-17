@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-971-ttft-config"
+  at: "2026-12-15T02:32:29.199799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns for analyze-board, first token, TTFT, Time and speed, By task, Metrics tab and analyze.json. Checked the source link and round conversion reference. Did not reread unrelated campaign behavior."

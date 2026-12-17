@@ -2,13 +2,13 @@
 
 /** The plugin cards and Harbor checks pick: from the replica, with REST while it gives no answer. */
 import { useEffect, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
 
 import { useIdentity } from "@/lib/identity";
 import { addPendingWrite, applyPending, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { zeroQueryStatus } from "@/lib/zero-query";
-import { useZeroPluginCards, useZeroPluginPicks, useZeroPluginRoleSettings, useZeroPluginSettings } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroPluginCards, useZeroPluginPicks, useZeroPluginRoleSettings, useZeroPluginSettings } from "@/lib/zero-reads";
+import { useZeroRestQuery } from "@/lib/zero-revocation-gate";
 
 import { harborPickFromRows, pluginCardsFromRows, type PluginRows } from "./plugin-cards-zero";
 import {
@@ -96,29 +96,34 @@ function useReplicaOrRest<Data>(
   writeKey: string,
   replica: Data | undefined,
   waiting: boolean,
+  revokedAt: number | undefined,
   enabled: boolean,
   query: { queryKey: readonly unknown[]; queryFn: (context: { signal: AbortSignal }) => Promise<Data> },
 ) {
   // A save that outlives its one shot asks REST until the replica shows its commit.
   const expired = useWriteExpired(writeKey, replica);
-  const rest = useQuery({ ...query, enabled: enabled && (replica === undefined || expired) && !waiting });
+  const { rest, gate, resetting } = useZeroRestQuery(query, {
+    enabled, fromZero: replica !== undefined, fallback: (replica === undefined || expired) && !waiting, revokedAt,
+  });
   const { refetch } = rest;
   useEffect(/** Ask REST once when a save outlives its one shot, even over a cached answer. */ () => {
-    if (expired && enabled) void refetch();
-  }, [expired, enabled, refetch]);
+    if (expired && enabled && !resetting) void refetch();
+  }, [expired, enabled, resetting, refetch]);
   // A save's answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<Data | undefined>(writeKey, replica);
   // Review finding (a failed expiry read keeps the saved answer over a newer replica row), kept: preferring
   // the replica would show the pre-save card when the commit never arrived; every `pending-writes` consumer
   // reads this way, and the page says the read failed.
   // An unanswered replica read shows no cached REST answer: a form copies what it is first given.
-  const answered = expired ? (rest.data ?? replica) : (replica ?? rest.data);
-  const shown = waiting ? undefined : answered;
-  return { ...zeroQueryStatus(replica !== undefined && !expired, rest, waiting), data: applyPending<Data | undefined>(shown, writes) };
+  const visibleRest = gate.maskCachedData ? undefined : rest.data;
+  const answered = expired ? (visibleRest ?? replica) : (replica ?? visibleRest);
+  const shown = waiting || (gate.maskCachedData && replica === undefined) ? undefined : answered;
+  const pending = waiting || (gate.awaitingFreshRest && replica === undefined);
+  return { ...zeroQueryStatus(replica !== undefined && !expired && !gate.refusalError, rest, pending), data: gate.refusalError ? undefined : applyPending<Data | undefined>(shown, writes) };
 }
 
 /** Every plugin row the viewer's replica holds, once each read it needs has answered. */
-function usePluginRows(admin: boolean, enabled: boolean): PluginRows | typeof ZERO_PENDING | undefined {
+function usePluginRows(admin: boolean, enabled: boolean): PluginRows | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const cards = useZeroPluginCards(enabled);
   const picks = useZeroPluginPicks(enabled);
   const settings = useZeroPluginSettings(enabled && admin);
@@ -126,7 +131,9 @@ function usePluginRows(admin: boolean, enabled: boolean): PluginRows | typeof ZE
   return useMemo(/** One read REST must answer sends the whole join there. */ () => {
     const shared = admin ? [settings, roles] : [];
     const reads = [cards, picks, ...shared];
-    if (reads.some(/** Withdrawn, failed or off. */ (read) => !Array.isArray(read) && read !== ZERO_PENDING)) return undefined;
+    const revoked = reads.filter(isZeroRevoked);
+    if (revoked.length > 0) return { zeroReadRevokedAt: Math.max(...revoked.map(/** Extract each withdrawal timestamp. */ (item) => item.zeroReadRevokedAt)) };
+    if (reads.some(/** Failed or off. */ (read) => !Array.isArray(read) && read !== ZERO_PENDING)) return undefined;
     if (!Array.isArray(cards) || !Array.isArray(picks)) return ZERO_PENDING;
     if (!admin) return { cards, picks, settings: NONE, roles: NONE };
     return Array.isArray(settings) && Array.isArray(roles) ? { cards, picks, settings, roles } : ZERO_PENDING;
@@ -138,9 +145,10 @@ export function usePluginCards(enabled = true) {
   const { identity, capabilities } = useIdentity();
   const admin = capabilities.isAdmin;
   const rows = usePluginRows(admin, enabled);
-  const replica = useMemo(/** The cards as REST would answer them. */ () => rows && rows !== ZERO_PENDING
+  const revokedAt = isZeroRevoked(rows) ? rows.zeroReadRevokedAt : undefined;
+  const replica = useMemo(/** The cards as REST would answer them. */ () => rows && rows !== ZERO_PENDING && !isZeroRevoked(rows)
     ? pluginCardsFromRows(rows, { userId: identity.userId, admin }) : undefined, [rows, identity.userId, admin]);
-  return useReplicaOrRest<readonly PluginSettings[]>(cardsWriteKey(identity.userId), replica, rows === ZERO_PENDING, enabled, {
+  return useReplicaOrRest<readonly PluginSettings[]>(cardsWriteKey(identity.userId), replica, rows === ZERO_PENDING, revokedAt, enabled, {
     queryKey: pluginCardsKey(identity.userId, admin),
     queryFn: /** REST's list for this viewer. */ ({ signal }) => (admin ? fetchPluginSettings(signal) : fetchOwnPluginPicks(signal)),
   });
@@ -151,9 +159,10 @@ export function useHarborChecksPick() {
   const { identity, capabilities } = useIdentity();
   const admin = capabilities.isAdmin;
   const rows = usePluginRows(admin, true);
-  const replica = useMemo(/** The pick as REST would answer it. */ () => rows && rows !== ZERO_PENDING
+  const revokedAt = isZeroRevoked(rows) ? rows.zeroReadRevokedAt : undefined;
+  const replica = useMemo(/** The pick as REST would answer it. */ () => rows && rows !== ZERO_PENDING && !isZeroRevoked(rows)
     ? harborPickFromRows(rows, { userId: identity.userId, admin }) : undefined, [rows, identity.userId, admin]);
-  return useReplicaOrRest<HarborChecksPick>(harborWriteKey(identity.userId), replica, rows === ZERO_PENDING, true, {
+  return useReplicaOrRest<HarborChecksPick>(harborWriteKey(identity.userId), replica, rows === ZERO_PENDING, revokedAt, true, {
     queryKey: harborChecksPickKey(identity.userId),
     queryFn: /** REST's pick for this viewer. */ ({ signal }) => fetchHarborChecksPick(signal),
   });

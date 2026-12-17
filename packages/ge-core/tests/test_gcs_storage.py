@@ -14,13 +14,14 @@ from email import policy
 from email.parser import BytesParser
 from http import HTTPStatus
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 import requests
 import urllib3
 from gcs_test_support import (
+    FakeBlob,
     FakeStorageClient,
     digest_of,
     finite_timeouts,
@@ -29,7 +30,7 @@ from gcs_test_support import (
     key_for,
     native_gcs_module,
 )
-from google.api_core.exceptions import Forbidden, ServiceUnavailable
+from google.api_core.exceptions import Forbidden, NotFound, ServiceUnavailable
 from google.auth.credentials import AnonymousCredentials
 from google.auth.exceptions import RefreshError
 from google.cloud.storage import Client
@@ -38,7 +39,7 @@ from pydantic import ValidationError
 import ge_core.adapters.factory as storage_factory
 from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.config import Settings, StorageBackend
+from ge_core.config import Settings, StorageBackend, StorageSettings
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
 from ge_core.layer_manifest import LayerEntry
 from ge_core.storage_stream import CorruptObject, drain
@@ -806,6 +807,265 @@ async def test_signed_url_fails_typed_when_adc_refresh_produces_no_token() -> No
         await storage.url_for(digest_of(b"tokenless ADC"))
 
     assert bucket.signed_calls == []
+
+
+@pytest.fixture
+def bucket_requests(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Run native startup with an anonymous SDK client and offline responses."""
+    # The SDK can issue a background GET for tracing during list_blobs.
+    monkeypatch.setenv("DISABLE_GCS_PYTHON_CLIENT_OTEL_BUCKET_METADATA", "true")
+    module = native_gcs_module()
+    credentials = AnonymousCredentials()
+    client = Client(project=PROJECT, credentials=credentials)
+    monkeypatch.setattr(
+        module.google.auth, "default", Mock(return_value=(credentials, PROJECT))
+    )
+    monkeypatch.setattr(module, "gcs_client", Mock(return_value=client))
+    request = Mock()
+    monkeypatch.setattr(client._connection, "api_request", request)
+    return request
+
+
+def test_native_bucket_loads_placement(bucket_requests: Mock) -> None:
+    """A configurable dual-region exposes its member regions after list validation."""
+    bucket_requests.side_effect = [
+        {"kind": "storage#objects"},
+        {
+            "name": BUCKET,
+            "location": "US",
+            "locationType": "dual-region",
+            "customPlacementConfig": {"dataLocations": ["US-CENTRAL1", "US-EAST4"]},
+        },
+    ]
+    store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+
+    assert [call.kwargs["path"] for call in bucket_requests.call_args_list] == [
+        f"/b/{BUCKET}/o",
+        f"/b/{BUCKET}",
+    ]
+    assert store.location == "us"
+    assert store.data_locations == frozenset({"us-central1", "us-east4"})
+    assert store.placement_known is True
+
+
+@pytest.mark.parametrize(
+    ("metadata", "location", "members", "known"),
+    [
+        ({"location": " US-EAST1 ", "locationType": "region"}, "us-east1", set(), True),
+        ({"location": "EU", "locationType": "multi-region"}, "eu", set(), True),
+        ({"location": "NAM4", "locationType": "dual-region"}, "nam4", set(), True),
+        ({}, None, set(), False),
+        ({"location": " "}, None, set(), False),
+        ({"location": 7}, None, set(), False),
+        ({"location": "US"}, "us", set(), False),
+        ({"location": "US", "locationType": "dual-region"}, "us", set(), False),
+        ({"location": "US", "locationType": "DUAL-REGION"}, "us", set(), False),
+        *[
+            (
+                {
+                    "location": "US",
+                    "locationType": "dual-region",
+                    "customPlacementConfig": config,
+                },
+                "us",
+                set(),
+                False,
+            )
+            for config in [None, {}, {"dataLocations": "US-EAST4"}]
+        ],
+        (
+            {
+                "location": "US",
+                "locationType": "dual-region",
+                "customPlacementConfig": {"dataLocations": [" US-EAST4 ", None, "", 1]},
+            },
+            "us",
+            {"us-east4"},
+            False,
+        ),
+    ],
+)
+def test_bucket_placement_metadata(
+    bucket_requests: Mock, metadata, location, members, known
+) -> None:
+    """Distinguish complete placements from incomplete dual-region metadata."""
+    bucket_requests.side_effect = [{}, {"name": BUCKET, **metadata}]
+    store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    assert store.location == location
+    assert store.data_locations == frozenset(members)
+    assert store.placement_known is known
+
+
+@pytest.mark.parametrize(
+    ("location", "kind", "members"),
+    [
+        ("US", "dual-region", ["US-CENTRAL1", "US-EAST1"]),
+        ("EU", "dual-region", ["EUROPE-WEST4", "EUROPE-NORTH1"]),
+        ("US", "dual-region", ["US-EAST5", "US-WEST1"]),
+        ("EU", "dual-region", ["EUROPE-WEST8", "EUROPE-WEST12"]),
+        ("EU", "dual-region", ["EUROPE-WEST10", "EUROPE-WEST3"]),
+        ("ASIA", "dual-region", ["ASIA-EAST1", "ASIA-EAST2"]),
+        ("US-EAST1-B", "zone", None),
+        ("bogus1", None, None),
+        ("bogus1", "region", None),
+        ("us-east999", "region", None),
+        ("IN", "dual-region", ["asia-southeast1", "asia-southeast2"]),
+        ("DE", "dual-region", ["europe-west8", "europe-west12"]),
+        ("bogus1", "dual-region", None),
+        ("bogus", "multi-region", None),
+        ("EUROPE", "multi-region", None),
+        ("US-EAST1", "dual-region", None),
+        ("US-EAST1", "multi-region", None),
+        ("US-EAST1", "unknown", None),
+        ("NAM4", "region", None),
+        ("US", "dual-region", ["some", "strings"]),
+        ("US", "dual-region", ["US-EAST4", "us-east4 "]),
+        ("US", "dual-region", ["US-EAST4", "EUROPE-WEST1"]),
+        ("US", "dual-region", ["US-EAST4", "US-CENTRAL1", None]),
+        ("US", "dual-region", ["US-EAST4", "US-CENTRAL1", "US-EAST4"]),
+        ("US", "multi-region", ["US-EAST4", "US-CENTRAL1"]),
+        ("US-EAST1", "region", ["US-EAST4", "US-CENTRAL1"]),
+        ("NAM4", "dual-region", ["US-EAST4", "US-CENTRAL1"]),
+    ],
+)
+def test_conflicting_bucket_placement_is_unknown(
+    bucket_requests: Mock, location, kind, members
+) -> None:
+    """Malformed codes, inconsistent types and invalid pairs cannot verify placement."""
+    metadata = {"name": BUCKET, "location": location}
+    if kind is not None:
+        metadata["locationType"] = kind
+    if members is not None:
+        metadata["customPlacementConfig"] = {"dataLocations": members}
+    bucket_requests.side_effect = [{}, metadata]
+    store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    assert store.location == location.lower()
+    assert store.placement_known is False
+
+
+@pytest.mark.parametrize(
+    ("area", "left", "right"),
+    [
+        ("ASIA", "ASIA-EAST1", "ASIA-SOUTHEAST1"),
+        ("AU", "AUSTRALIA-SOUTHEAST1", "AUSTRALIA-SOUTHEAST2"),
+        ("CA", "NORTHAMERICA-NORTHEAST1", "NORTHAMERICA-NORTHEAST2"),
+        ("DE", "EUROPE-WEST3", "EUROPE-WEST10"),
+        ("EU", "EUROPE-WEST3", "EUROPE-WEST8"),
+        ("IN", "ASIA-SOUTH1", "ASIA-SOUTH2"),
+        ("IT", "EUROPE-WEST12", "EUROPE-WEST8"),
+        ("US", "US-EAST5", "US-CENTRAL1"),
+        ("US", "US-EAST1", "US-EAST5"),
+    ],
+)
+def test_configurable_bucket_pair(bucket_requests: Mock, area, left, right) -> None:
+    """A pair must use its documented area code, in either member order."""
+    bucket_requests.side_effect = [
+        {},
+        {
+            "name": BUCKET,
+            "location": area,
+            "locationType": "dual-region",
+            "customPlacementConfig": {"dataLocations": [left, right]},
+        },
+    ]
+    store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    assert store.placement_known is True
+
+
+def test_injected_bucket_placement_stays_offline() -> None:
+    """Opening an injected client only reads metadata it already has."""
+    client = Client(project=PROJECT, credentials=AnonymousCredentials())
+    bucket = client.bucket(BUCKET)
+    with (
+        patch.object(client, "bucket", return_value=bucket),
+        patch.object(client._connection, "api_request") as request,
+    ):
+        store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT, client=client)
+        assert store.placement_known is False
+        bucket._set_properties({"location": "US-WEST1", "locationType": "region"})
+        assert store.location == "us-west1"
+        assert store.placement_known is True
+        request.assert_not_called()
+
+
+def test_transient_bucket_reload_does_not_repeat_a_successful_list(
+    bucket_requests: Mock,
+) -> None:
+    """Retry a failing list and reload independently."""
+    bucket_requests.side_effect = [
+        ServiceUnavailable("list"),
+        {},
+        ServiceUnavailable("reload"),
+        {"location": "ASIA", "locationType": "multi-region"},
+    ]
+    with patch("time.sleep") as sleep:
+        store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    assert store.location == "asia"
+    assert store.placement_known is True
+    assert [call.kwargs["path"] for call in bucket_requests.call_args_list] == [
+        f"/b/{BUCKET}/o",
+        f"/b/{BUCKET}/o",
+        f"/b/{BUCKET}",
+        f"/b/{BUCKET}",
+    ]
+    assert all(
+        call.kwargs["retry"] is None and call.kwargs["timeout"] == 30
+        for call in bucket_requests.call_args_list
+    )
+    assert [call.args[0] for call in sleep.call_args_list] == [0.05, 0.05]
+
+
+@pytest.mark.parametrize(
+    ("error", "attempts"),
+    [(Forbidden("denied"), 1), (NotFound("gone"), 1), (ServiceUnavailable("busy"), 4)],
+)
+def test_optional_bucket_reload_failure_leaves_placement_unknown(
+    bucket_requests: Mock, error, attempts
+) -> None:
+    """A metadata failure after listing leaves the store usable."""
+    bucket_requests.side_effect = [{}, *([error] * attempts)]
+    with patch("time.sleep") as sleep:
+        store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    assert store.location is None
+    assert store.data_locations == frozenset()
+    assert store.placement_known is False
+    assert [call.kwargs["path"] for call in bucket_requests.call_args_list] == [
+        f"/b/{BUCKET}/o",
+        *([f"/b/{BUCKET}"] * attempts),
+    ]
+    assert [call.args[0] for call in sleep.call_args_list] == [0.05, 0.1, 0.2][
+        : attempts - 1
+    ]
+
+
+@pytest.mark.parametrize(
+    ("error", "expected", "attempts"),
+    [
+        (NotFound("gone"), FileNotFoundError, 1),
+        (Forbidden("denied"), Forbidden, 1),
+        (ServiceUnavailable("busy"), ServiceUnavailable, 4),
+    ],
+)
+def test_bucket_list_failure_still_stops_startup(
+    bucket_requests: Mock, error, expected, attempts
+) -> None:
+    """List validation must succeed before the optional metadata call."""
+    bucket_requests.side_effect = error
+    with patch("time.sleep"), pytest.raises(expected):
+        native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    assert [call.kwargs["path"] for call in bucket_requests.call_args_list] == [
+        f"/b/{BUCKET}/o"
+    ] * attempts
+
+
+def test_storage_placement_settings_are_optional() -> None:
+    """Location hints can be provided separately from SDK evidence."""
+    defaults = StorageSettings()
+    assert defaults.region is None
+    assert defaults.data_locations == []
+    settings = StorageSettings(region="us", data_locations=["us-central1", "us-east4"])
+    assert settings.region == "us"
+    assert settings.data_locations == ["us-central1", "us-east4"]
 
 
 def test_native_client_uses_configured_project_for_adc_quota_and_client(
@@ -2043,3 +2303,184 @@ async def test_all_exist_refuses_a_confirmed_absence_despite_another_error() -> 
 
     assert not await _presence_store(transport).all_exist(digests)
     assert transport.batches == [keys]
+
+
+async def test_bytes_read_counts_each_cas_payload_once_at_its_leaf_read(
+    tmp_path: Path,
+) -> None:
+    """Every read path counts the payload it received, and a composed read (layered
+    materialise, tarball extract, range and stream reads) counts its leaves once."""
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    payload = b"leading and trailing bytes"
+    tree = tmp_path / "tree"
+    (tree / "sub").mkdir(parents=True)
+    (tree / "a.txt").write_bytes(b"alpha")
+    (tree / "sub" / "b.txt").write_bytes(b"bravo!")
+    stored = await storage.put_bytes(payload)
+    layered = await storage.put_dir_layered(tree)
+    archive = await storage.put_bytes(LocalFileStorage.archive_dir(tree))
+    manifest_size = await storage.stat(layered.digest)
+    generation = client.bucket(BUCKET).objects[key_for(stored.digest)].generation
+    reads = [
+        (storage.get_bytes(stored.digest), len(payload)),
+        (storage.get_bytes(stored.digest), len(payload)),
+        (storage.get_prefix(stored.digest, 7), 7),
+        (asyncio.to_thread(storage.read_range, stored.digest, 3, 9), 7),
+        (
+            asyncio.to_thread(
+                drain,
+                storage.open_reader(
+                    stored.digest, expected_size=len(payload), chunk_bytes=5
+                ),
+            ),
+            len(payload),
+        ),
+        (
+            asyncio.to_thread(
+                drain,
+                storage.open_generation_reader(
+                    stored.digest,
+                    expected_size=len(payload),
+                    generation=generation,
+                    chunk_bytes=4,
+                ),
+            ),
+            len(payload),
+        ),
+        (storage.materialise_dir(layered.digest, tmp_path / "m"), manifest_size + 11),
+        (storage.extract_dir(archive.digest, tmp_path / "x"), archive.size_bytes),
+    ]
+
+    assert storage.bytes_read == 0
+    for read, size in reads:
+        before = storage.bytes_read
+        await read
+        assert storage.bytes_read - before == size
+
+
+async def test_bytes_read_counts_a_payload_that_then_fails_its_digest() -> None:
+    """The store delivered the bytes, so they count; never the request framing."""
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    stored = await storage.put_bytes(b"native google storage bytes")
+    client.bucket(BUCKET).objects[key_for(stored.digest)].data = b"corrupt"
+
+    with pytest.raises(ValueError):
+        await storage.get_bytes(stored.digest)
+
+    assert storage.bytes_read == len(b"corrupt")
+
+
+async def test_bytes_read_leaves_staged_upload_reads_out() -> None:
+    """Reading back a staged upload is not a CAS read, so the counter stays zero."""
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    data = b"staged bytes\n"
+    await storage.put_staged("s1-0", io.BytesIO(data), size=len(data))
+
+    with storage.open_staged("s1-0").stream as stream:
+        assert stream.read() == data
+
+    assert storage.bytes_read == 0
+
+
+async def test_bytes_read_sums_concurrent_reads_exactly() -> None:
+    """Reads finish on worker threads and the loop at once; none is lost."""
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    payload = bytes(range(256)) * 4
+    stored = await storage.put_bytes(payload)
+
+    def ranges() -> None:
+        """Read the object one byte at a time from a worker thread."""
+        for offset in range(len(payload)):
+            storage.read_range(stored.digest, offset, offset)
+
+    await asyncio.gather(
+        *(asyncio.to_thread(ranges) for _ in range(4)),
+        *(storage.get_bytes(stored.digest) for _ in range(8)),
+    )
+
+    assert storage.bytes_read == 12 * len(payload)
+
+
+@pytest.mark.parametrize(("read", "size"), [("get_bytes", 23), ("get_prefix", 9)])
+async def test_bytes_read_counts_a_download_whose_caller_was_cancelled(
+    read: str, size: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel while the download thread runs propagates, and the bytes that thread
+    then receives still count."""
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    stored = await storage.put_bytes(b"cancelled but delivered")
+    started, release, counted = threading.Event(), threading.Event(), threading.Event()
+    download, count = FakeBlob.download_as_bytes, storage._count_read
+
+    def blocked(blob: FakeBlob, **kwargs: object) -> bytes:
+        """Hold the download until its caller has been cancelled."""
+        started.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("download was never released")
+        return download(blob, **kwargs)
+
+    def counting(received: int) -> None:
+        """Count as the adapter does, then say so."""
+        count(received)
+        counted.set()
+
+    monkeypatch.setattr(FakeBlob, "download_as_bytes", blocked)
+    monkeypatch.setattr(storage, "_count_read", counting)
+    args = (stored.digest,) if read == "get_bytes" else (stored.digest, size)
+    pending = asyncio.create_task(getattr(storage, read)(*args))
+    assert await asyncio.to_thread(started.wait, 5)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    release.set()
+
+    assert await asyncio.to_thread(counted.wait, 5)
+    assert storage.bytes_read == size
+
+
+@pytest.mark.parametrize("opened", [True, False])
+async def test_a_cancelled_file_download_counts_its_bytes_and_leaves_no_file(
+    opened: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel during a blocked write, before or after the file opens, waits for the
+    write: the bytes count, the cancel propagates and no file is left."""
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    payload = b"a blob downloaded to disk"
+    stored = await storage.put_bytes(payload)
+    started, release, complete = threading.Event(), threading.Event(), threading.Event()
+
+    def hold() -> None:
+        """Say the write has begun, then wait for the caller's cancel."""
+        started.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("download was never released")
+
+    def blocked(blob: FakeBlob, filename: str, **kwargs: object) -> None:
+        """Write *filename* in two parts, held before the open or between parts."""
+        data = blob._download("download_to_filename", dict(kwargs))
+        try:
+            if not opened:
+                hold()
+            with open(filename, "wb") as handle:
+                handle.write(data[:5])
+                if opened:
+                    hold()
+                handle.write(data[5:])
+        finally:
+            complete.set()
+
+    monkeypatch.setattr(FakeBlob, "download_to_filename", blocked)
+    target = tmp_path / "blob"
+    pending = asyncio.create_task(storage._download_file(stored.digest, target))
+    assert await asyncio.to_thread(started.wait, 5)
+    pending.cancel()
+    await asyncio.sleep(0)  # the cancel reaches the call before the write resumes
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    assert await asyncio.to_thread(complete.wait, 5)
+
+    assert storage.bytes_read == len(payload)
+    assert not target.exists()

@@ -211,19 +211,45 @@ def _hidden_jobs(
     )
 
 
+def _hidden_trials_probe(
+    contributing: sa.Subquery, trial_readable: sa.ColumnElement[bool]
+) -> sa.Select[tuple[UUID]]:
+    """Correlated per-trial readability probe fenced with `OFFSET 0`."""
+    unreadable = (
+        sa.select(1)
+        .select_from(Trial)
+        .where(
+            Trial.trial_id == contributing.c.trial_id,
+            trial_readable.is_not(True),
+        )
+        .correlate(contributing)
+        .offset(0)
+    )
+    return (
+        sa.select(contributing.c.group_id)
+        .select_from(contributing)
+        .where(unreadable.exists())
+    )
+
+
 def _hidden_group_arms(
     contributing: sa.Subquery,
     jobs: sa.Subquery,
     trial_readable: sa.ColumnElement[bool],
     job_readable: sa.ColumnElement[bool],
+    *,
+    probe_each_trial: bool = False,
 ) -> tuple[sa.Select[tuple[UUID]], sa.Select[tuple[UUID]]]:
     """Trial and trial-less job arms selecting groups that fail the access rule."""
-    hidden_trials = (
-        sa.select(contributing.c.group_id)
-        .select_from(contributing)
-        .join(Trial, Trial.trial_id == contributing.c.trial_id)
-        .where(trial_readable.is_not(True))
-    )
+    if probe_each_trial:
+        hidden_trials = _hidden_trials_probe(contributing, trial_readable)
+    else:
+        hidden_trials = (
+            sa.select(contributing.c.group_id)
+            .select_from(contributing)
+            .join(Trial, Trial.trial_id == contributing.c.trial_id)
+            .where(trial_readable.is_not(True))
+        )
     return hidden_trials, _hidden_jobs(jobs, job_readable)
 
 
@@ -304,6 +330,8 @@ def _group_inputs_readable(
     group: Any,
     trial_readable: sa.ColumnElement[bool],
     job_readable: sa.ColumnElement[bool],
+    *,
+    probe_each_trial: bool = False,
 ) -> sa.ColumnElement[bool]:
     """The group's submitter, or a reader both predicates admit for every trial and
     trial-less job behind the group's stored values."""
@@ -312,6 +340,7 @@ def _group_inputs_readable(
         _trialless_jobs(group=group),
         trial_readable,
         job_readable,
+        probe_each_trial=probe_each_trial,
     )
     return sa.or_(
         group.submitted_by == principal.user_id,
@@ -337,7 +366,11 @@ def group_trial_evidence_readable_to(
     """`group_trial_data_readable_to` without its purge filter, for a report published
     over the group: a private input hides it, a later purge does not."""
     return _group_inputs_readable(
-        principal, group, trial_readable_to(principal), job_visible_to(principal)
+        principal,
+        group,
+        trial_readable_to(principal),
+        job_visible_to(principal),
+        probe_each_trial=True,
     )
 
 

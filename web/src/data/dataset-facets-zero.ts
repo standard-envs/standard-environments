@@ -1,10 +1,10 @@
 import type { ZeroBenchmarkFacetPair, ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
-import { splitSearchWords } from "../../../services/zero/src/search-words";
+import { pinnedLower, splitSearchWords, trimSearchSeparators } from "../../../services/zero/src/search-words";
 
 import type { DatasetFacets, DatasetFilters } from "./dataset-client";
 import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 
-export { splitSearchWords };
+export { splitSearchWords, trimSearchSeparators };
 
 type FacetAxis = "domain" | "capability";
 
@@ -54,15 +54,14 @@ export type DatasetFilterMode =
 
 /** Classify Library filters into unfiltered, metadata-only, single-select taxonomy, or REST-only (`searchTasks` or multi-select). */
 export function classifyDatasetFilters(filters: DatasetFilters = {}): DatasetFilterMode {
-  const q = filters.q?.trim() ?? "";
-  if (q && filters.searchTasks) return { kind: "rest_only" };
+  const words = splitSearchWords(filters.q ?? "");
+  if (words.length > 0 && filters.searchTasks) return { kind: "rest_only" };
   const domains = controlledFilterKeys("domain", normalizeFilterValues(filters.domain));
   const capabilities = controlledFilterKeys("capability", [
     ...normalizeFilterValues(filters.capability),
     ...normalizeFilterValues(filters.category),
   ]);
   if (domains.length > 1 || capabilities.length > 1) return { kind: "rest_only" };
-  const words = splitSearchWords(q);
   if (domains.length === 1 || capabilities.length === 1) {
     return {
       kind: "single_taxonomy",
@@ -95,15 +94,14 @@ export function controlledFilterKeys(axis: FacetAxis, values: readonly string[])
 /** The publications each search word's stored word-set read found, keyed by the word. */
 export type SearchWordMatches = ReadonlyMap<string, ReadonlySet<string>>;
 
-/** Check whether a replicated publication holds every keyword in name, org, description or its stored word set. */
+/** Check whether a replicated publication holds every keyword in name, org, description or its stored word set.
+ * It lowers the metadata as REST stores it in `datasets.search_text`, with the rule that lowered the words. */
 export function metadataMatchesDataset(row: ZeroDatasetPublication, words: readonly string[], found?: SearchWordMatches): boolean {
   if (words.length === 0) return true;
   if (!row.dataset) return false;
-  const name = row.name.toLowerCase();
-  const org = row.dataset.org.toLowerCase();
-  const description = (row.dataset.description ?? "").toLowerCase();
+  const metadata = pinnedLower(`${row.name} ${row.dataset.org} ${row.dataset.description ?? ""}`);
   return words.every(/** Match every keyword in the live metadata or the word set Zero matched. */ (word) =>
-    name.includes(word) || org.includes(word) || description.includes(word) || Boolean(found?.get(word)?.has(row.datasetId)),
+    metadata.includes(word) || Boolean(found?.get(word)?.has(row.datasetId)),
   );
 }
 

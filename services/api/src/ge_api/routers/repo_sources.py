@@ -288,15 +288,14 @@ async def read_source_manifest(
     ref: Annotated[str | None, Query(min_length=1, max_length=255)] = None,
 ) -> RepoManifestRead:
     """Found, missing, invalid with the reason, or disconnected when the App is gone."""
-    try:
-        source = await load_repo_source(session, principal, source_id)
-    except RepoSourceNotFound as exc:
-        raise _not_found(exc) from exc
     # Review note (PR 797): the session is held through a few short GitHub calls, as
     # routes with short external calls do (endpoints, judges); only long streams release
     # it early (PR 103). Starving the pool needs an invited user flooding the API.
     try:
+        source = await load_repo_source(session, principal, source_id)
         reports = await read_sets(session, source, github, ref=ref)
+    except RepoSourceNotFound as exc:
+        raise _not_found(exc) from exc
     except httpx.HTTPError as exc:
         raise _github_failed(exc) from exc
     # Imports and links from before eval sets are named from the default branch's sets

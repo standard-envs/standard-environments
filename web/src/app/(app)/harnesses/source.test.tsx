@@ -545,11 +545,24 @@ function openSource(props: Partial<Parameters<typeof HarnessSource>[0]> = {}, st
   return { ...view, client, answerCatalog };
 }
 
+/** Check both controls and the description before and after a view is selected. */
+function expectSourceView(view?: "original" | "adapter") {
+  for (const [id, name] of [["original", "Original source"], ["adapter", "Harbor adapter"]] as const) {
+    const button = screen.getByRole("button", { name });
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute("aria-pressed", String(id === view));
+    expect(button).toHaveClass(id === view ? "text-accent" : "text-muted");
+  }
+  if (!view) expect(screen.queryByText(/^(Original implementation from upstream|Installed Harbor implementation|Harbor integration source)\.$/)).toBeNull();
+  else expect(screen.getByText(view === "original" ? "Original implementation from upstream." : "Harbor integration source.")).toBeVisible();
+}
+
 it("reads a bare address's default view at mount while the replica starts, and shows it only once the catalog names it", /** The early read overlaps the catalog and stays hidden until confirmed. */ async () => {
   catalog.isPending = true;
   const server = holdRequests();
   visitFresh("/harnesses/test");
   const page = openSource();
+  expectSourceView();
   await server.sent(1); // The default read leaves at mount.
   expect(server.urls).toHaveLength(1);
   expect(server.urls[0]).toMatch(/\/harnesses\/test\/tree\?view=default$/);
@@ -558,15 +571,78 @@ it("reads a bare address's default view at mount while the replica starts, and s
   expect(page.container.querySelector("code.harness-code")).toBeNull();
   expect(screen.queryByText("Installed Harbor source", { exact: false })).not.toBeInTheDocument();
   expect(screen.getByText("Reading source tree…")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Original source" })).toHaveAttribute("aria-pressed", "true");
+  expectSourceView();
   expect(loads()).toEqual([]);
   page.answerCatalog({ originalUnavailable: NO_ORIGINAL });
   await appears(/** The confirmed adapter source renders. */ () => page.container.querySelector("code.harness-code")?.textContent?.includes('print("adapter")'));
   expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")');
-  expect(screen.getByRole("button", { name: "Harbor adapter" })).toHaveAttribute("aria-pressed", "true");
+  expectSourceView("adapter");
+  expect(window.location.search).toBe("");
   expect(server.urls).toHaveLength(2);
   await loadsSent(1); // One page_load once the confirmed file shows.
   expect(loads()).toHaveLength(1);
+});
+
+it.each(["original", "adapter"] as const)("selects %s as soon as the catalog answers, before the tree", /** A slow tree must not delay the catalog's selection. */ (view) => {
+  catalog.isPending = true;
+  const server = holdRequests();
+  const page = openSource();
+  page.answerCatalog({ originalUnavailable: view === "adapter" ? NO_ORIGINAL : null });
+  expectSourceView(view);
+  expect(server.urls).toEqual(["/api/ge/harnesses/test/tree?view=default"]);
+});
+
+it.each([
+  ["original", "Original source", NO_ORIGINAL],
+  ["adapter", "Harbor adapter", null],
+] as const)("keeps an explicit %s link or pending choice over a different default", /** Both the address and a deliberate click beat the catalog. */ async (view, name, originalUnavailable) => {
+  catalog.isPending = true;
+  const server = holdRequests();
+  visitFresh(`/harnesses/test?view=${view}`);
+  const linked = openSource({ initialView: view });
+  expectSourceView(view);
+  expect(server.urls).toEqual([]);
+  linked.answerCatalog({ originalUnavailable });
+  expectSourceView(view);
+  linked.unmount();
+
+  catalog.isPending = true;
+  visitFresh("/harnesses/test");
+  const page = openSource();
+  await userEvent.click(screen.getByRole("button", { name }));
+  expectSourceView(view);
+  expect(window.location.search).toBe(`?view=${view}`);
+  page.answerCatalog({ originalUnavailable });
+  expectSourceView(view);
+  if (view === "original") expect(screen.getByText(NO_ORIGINAL)).toHaveClass("text-muted");
+});
+
+it.each(["original", "adapter"] as const)("withholds cached source until the catalog picks %s", /** A disabled tree may still have a file, links and a stale file read. */ async (view) => {
+  catalog.isPending = true;
+  const server = holdRequests();
+  visitFresh("/harnesses/test");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  const tree = githubTree("original");
+  client.setQueryData(["harness-source", "owner", "test", "original", false, "", true], tree);
+  const stale = view === "adapter";
+  client.setQueryData(["harness-file", "owner", "test", "original", tree.revision, "src/main.py"], "print(41)\n", { updatedAt: stale ? 1 : Date.now() });
+  const page = openSource({}, false, client);
+  if (stale) await server.answer("/file?view=original", new Response("print(42)\n"));
+  expect(server.urls).toEqual(stale ? [`/api/ge/harnesses/test/file?view=original&revision=${tree.revision}&path=src%2Fmain.py&raw=false`] : []);
+  expect(loads()).toEqual([]);
+  const pending = page.container.textContent;
+  const links = screen.queryAllByRole("link").map((link) => link.textContent);
+  page.answerCatalog({ originalUnavailable: view === "adapter" ? NO_ORIGINAL : null });
+  if (view === "adapter") {
+    await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));
+    await server.answer("/file?view=adapter", new Response("print(43)\n"));
+  }
+  await loadsSent(1);
+  expectSourceView(view);
+  expect(page.container.querySelector("code.harness-code")).toHaveTextContent(view === "adapter" ? "print(43)" : "print(41)");
+  expect([server.trees().length, server.files().length, loads().length]).toEqual(stale ? [1, 2, 1] : [0, 0, 1]);
+  expect(pending).not.toMatch(/print\(|github.com|Copy clone command/);
+  expect(links).toEqual(["← Harnesses"]);
 });
 
 it("makes no second request when the catalog agrees while the default read is in flight", /** In-flight agreement adopts the early answer. */ async () => {
@@ -810,7 +886,7 @@ it("reads the file again when the default's file read failed, and shows that ans
   expect([server.trees().length, server.files().length]).toEqual([1, 2]);
 });
 
-it("holds the picked view's tree until the default tree settles, then reads it", /** One tree read per reader at a time, as source admission allows. */ async () => {
+it("holds the picked view's tree until the default tree settles, then reads it", /** Select the adapter while the initial tree read is pending. */ async () => {
   catalog.isPending = true;
   const server = holdRequests();
   const page = openSource();
@@ -827,7 +903,7 @@ it("holds the picked view's tree until the default tree settles, then reads it",
   expect([server.trees().length, server.files().length]).toEqual([2, 1]);
 });
 
-it("starts the picked view's tree without waiting for the default's file, and its file after it", /** Only the file read shares the file slot. */ async () => {
+it("starts the picked view's tree without waiting for the default's file, and its file after it", /** The tree can load while the initial file read is pending. */ async () => {
   catalog.isPending = true;
   const server = holdRequests();
   const page = openSource();

@@ -38,7 +38,11 @@ from ge_api.services.human_review_contract import (
     WAITING_ARTIFACT_CODES,
 )
 from ge_api.services.run_group_membership import group_job_membership
-from ge_api.services.visibility import public_task_trial_clause, trial_visible_to
+from ge_api.services.visibility import (
+    job_readable_to,
+    public_task_trial_clause,
+    trial_visible_to,
+)
 from ge_cli_core.human_review import MachineResultRole
 from ge_core.ports.identity import Principal
 
@@ -423,11 +427,23 @@ async def trial_review(
     preferences, leaders = await _run_trial_preferences(
         session, {trial_id: (run_trial, run_job)}
     )
+    preference = preferences.get(trial_id)
+    readable_job = (
+        await session.scalar(
+            sa.select(JobSubmission.job_id).where(
+                JobSubmission.job_id == run_job,
+                job_readable_to(principal, (run_job,), board=True),
+            )
+        )
+        if run_job is not None and preference is not None and preference.review_enabled
+        else None
+    )
     runs = await _readable_runs(session, principal, leaders)
     return TrialHumanReviewRead(
         trial_id=trial_id,
         job_id=run_job,
-        human_preference=preferences.get(trial_id),
+        readable_job_id=readable_job,
+        human_preference=preference,
         decisions=await _decisions(session, principal, run_trial),
         leaders=[
             HumanReviewLeaderRead(

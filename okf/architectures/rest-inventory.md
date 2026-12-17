@@ -46,6 +46,8 @@ A literal ending in a glued `${...}` (`/settings${path}`) reaches every operatio
 
 `GET /settings/endpoints/{endpoint_id}` includes `web/src/data/client.ts` because saving a Studio model can look up its owner endpoint after the load returns. A page with a ready Zero feed makes no endpoint GET on open.
 
+`POST /analyses/by-jobs` is a read (`routes` mark, STA-759): the web lists a jobs target's analyses with the job ids in the body, because a model row names more than a URL can carry. `web/src/data/analyses-client.ts` calls it.
+
 `POST /agents/reprobe` includes `web/src/data/client.ts` for the roster's stale-endpoint refresh.
 
 `POST /agents/harness-releases/{harness}/refresh` is a write from `web/src/data/client.ts` for an admin's release refresh.
@@ -56,16 +58,31 @@ STA-473 (2026-12-05) adds seven operations tagged `mcp-catalog`; since STA-475 (
 
 STA-65 (2026-12-07) adds eight operations tagged `organizations`: two reads and six `write`. Since STA-65-F (2026-12-07) `web/src/data/organizations-client.ts` calls all eight for Settings › Organizations, so the two reads (`GET /organizations` and `GET /organizations/{organization_id}/members`) are `page-read` and the six writes stay `write` with that file listed. The page reads Zero first and sends those two reads only when no replica answers (an identity without an email, or Zero unavailable) or a write outlives its one 10 s shot. STA-830 (2026-12-12) adds a seventh write, `POST /organizations/invitations/{invitation_id}/decline`, which that file also calls. [Billing organizations](organizations.md) STA-65 also adds `GET /admin/compute-usage/months/{month}/organizations`, tagged `admin`, which is `page-read`. [Compute usage](compute-usage-metering.md)
 
-STA-65 (2026-12-08) adds three reads tagged `charges`. STA-701 calls all three from `web/src/data/charges-client.ts` for Settings → Charges, so they are `page-read`. Zero answers first; REST answers when a replica cannot. The scan also lists `web/src/data/organizations-client.ts` on the organization charges read because its path template matches it. [Compute usage](compute-usage-metering.md#what-accounts-are-charged-sta-65)
+STA-65 (2026-12-08) adds three reads tagged `charges`. STA-701 calls all three from `web/src/data/charges-client.ts` for Settings → Charges, so they are `page-read`. Zero answers first; REST answers when a replica cannot. The scan also lists `web/src/data/organizations-client.ts` on the organization charges read because its path template matches it. STA-920 (2026-12-13) adds `GET /organizations/{organization_id}/balance`, and STA-951 calls it from `web/src/data/billing-client.ts` as the REST fallback for Settings → Charges' live Zero balance read. STA-931 (2026-12-13) adds a fifth, `GET /charges/in-flight` (tagged `charges`, `page-read`, called from `web/src/data/charges-client.ts`) for server-computed live in-flight integer cents on active runs (never replicated over Zero per ADR-0020 and ADR-0044). [Compute usage](compute-usage-metering.md#what-accounts-are-charged-sta-65)
+
+STA-937 adds two Stripe Checkout writes under `organizations`, and STA-951 calls both (`POST /organizations/{organization_id}/billing/checkout` and `POST /organizations/{organization_id}/billing/checkout/{session_id}/confirm`) from `web/src/data/billing-client.ts` for Settings → Charges. The signed webhook is outside OpenAPI. [Billing organizations](organizations.md#stripe-checkout-sta-937)
 
 STA-775 adds `GET /tasks/{task_id}/archive` under `tasks`. The gzip response is
 `file-or-stream`, with `web/src/data/dataset-client.ts` listed for the task page's
 download link. [Task bundle downloads](task-bundle-downloads.md)
 
+STA-958 adds HTTP 402 to paid file and archive GETs across tasks, harnesses, MCP, trials
+and Task QA. The task detail response retains `bundle_url` as a nullable field and returns
+null. [Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)
+
 STA-852 adds four owner-scoped Settings operations for saved Tailscale keys.
 The web client reads the names and IDs when a network control opens. Creating,
 replacing and removing a key use POST, PUT and DELETE. The gateway's private
 stream is internal and does not appear in the public API inventory.
+
+STA-919 adds GET /custom-benchmarks/{benchmark_id}/analyze/owned-run-groups.
+The inventory lists it as a page-read called by web/src/data/analyze-run-ownership.ts.
+It reads one benchmark's caller-owned group IDs when the replica cannot answer.
+
+STA-463-EARLYMINT (2026-12-16) adds `user_id`, `role` and `can_review` to the response of
+`POST /sync/token`, so its schema's values now include booleans. Its row stays a `write` with no
+`files`: its callers, `ZeroReadProvider` (`web/src/lib/zero-reads.tsx`) and the verified layout's
+early-mint script (`web/src/lib/early-mint.ts`), are outside `web/src/data`. [ADR-0057](../adrs/adr-0057-document-start-token-mint.md)
 
 ## Drift
 

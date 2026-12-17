@@ -53,7 +53,7 @@ class CredentialKind(StrEnum):
     ADMIN_KEY = "admin_key"
 
 
-GATEWAY_KINDS = frozenset({CredentialKind.API_KEY, CredentialKind.API_PROXY})
+GATEWAY_KINDS = frozenset({CredentialKind.API_KEY})
 
 
 #: Variables the platform's credential mappings set or unset. Each role can

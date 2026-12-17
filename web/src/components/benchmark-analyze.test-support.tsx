@@ -7,19 +7,41 @@ import { IdentityProvider } from "@/lib/identity";
 import { LiveQueryProvider } from "@/lib/live-events.test-support";
 import type { Identity } from "@/contracts";
 import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
+import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import storedBoard from "@/components/analyze-board/fixtures/stored-board.json";
+import type { useZeroDatasetRounds, useZeroRunGroupList } from "@/lib/zero-reads";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 
-const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); },
+const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: undefined as ReturnType<typeof useZeroRunGroupList>, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); },
   // Each board's replicated parts by board id, read when the status says the board is replicated.
-  boards: new Map<string, unknown>(), listeners: new Set<() => void>(),
+  boards: new Map<string, unknown>(), datasetRounds: new Map<string, ReturnType<typeof useZeroDatasetRounds>>(), listeners: new Set<() => void>(),
+  datasetRoundsEnabled: new Set<string>(), membersCalls: 0, personNamesIds: [] as string[][],
   /** Replace a board's replicated parts, as zero-cache would after a refresh. */
-  publishBoard(id: string, parts: unknown) { this.boards.set(id, parts); for (const listener of this.listeners) listener(); } }));
-vi.mock("@/lib/zero-reads", async () => {
+  publishBoard(id: string, parts: unknown) { this.boards.set(id, parts); for (const listener of this.listeners) listener(); },
+  /** Replace a dataset's replicated stored rounds header, as zero-cache would on publish or withdrawal. */
+  publishDatasetRounds(id: string, header: ReturnType<typeof useZeroDatasetRounds>) { this.datasetRounds.set(id, header); for (const listener of this.listeners) listener(); } }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
-  return { /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, useZeroRunGroupList: () => undefined, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } },
+  const { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt } = await importOriginal<typeof import("@/lib/zero-reads")>();
+  return { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt, /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, useZeroRunGroupList: () => syncedState.runGroups, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args, datasetPage: (args: unknown) => args } },
+    /** Serve controlled stored dataset rounds from `synced.datasetRounds`, defaulting to REST fallback. */
+    useZeroDatasetRounds: (id: string | undefined, enabled = true) => {
+      if (id && enabled) syncedState.datasetRoundsEnabled.add(id);
+      return useSyncExternalStore((listener) => { syncedState.listeners.add(listener); return () => { syncedState.listeners.delete(listener); }; },
+        () => (id && enabled ? syncedState.datasetRounds.get(id) : undefined));
+    },
+    /** Track any enabled missing-task member subscription; Analyze must never open one. */
+    useZeroDatasetRoundMembers: (_id: string | undefined, _rowId: string | undefined, _ordinals: readonly number[], enabled = false) => {
+      if (enabled) syncedState.membersCalls += 1;
+      return undefined;
+    },
+    /** Track any non-empty contributor name lookup; Analyze snapshot mode requests none. */
+    useZeroPersonNames: (ids: readonly string[]) => {
+      if (ids.length) syncedState.personNamesIds.push([...ids]);
+      return { rows: undefined, held: false };
+    },
     useZeroBoardParts: (id: string | undefined) => useSyncExternalStore((listener) => { syncedState.listeners.add(listener); return () => { syncedState.listeners.delete(listener); }; },
       () => (id && syncedState.zero ? syncedState.boards.get(id) : undefined)) };
 });
@@ -30,6 +52,12 @@ export const FIRST = "11111111-1111-4111-8111-111111111111";
 export const XHIGH_ROW = "row:sha256:53109caf75f526c9ea3ae9d26f9cb9abf38a040f99a454907d5f7c29e396d337";
 export const LOW_ROW = "row:sha256:ad55d4efe660b640bb26265318a837946d24e3a3eeb1eb11bf3602372bf5a608";
 export const SECOND = "22222222-2222-4222-8222-222222222222";
+export const OWNED_GROUPS_PATH = "/custom-benchmarks/11111111-1111-4111-8111-111111111111/analyze/owned-run-groups";
+export const RECORDED_RUN_GROUPS = [
+  "a6f63170-5bc1-4773-8131-f7fdfbb0e7d2",
+  "2bb1c913-8002-4c1a-bafc-d2b12f5deedf",
+  "46615ee6-4808-40a9-8ff0-38cb590ce8f1",
+];
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
 vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable, target, onView, onPick, onLaunched }: { launchable?: boolean; target: unknown; onView?: () => void; onPick?: (id: string) => void; onLaunched?: () => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}{onPick ? <button onClick={() => onPick("55555555-5555-4555-8555-555555555555")}>Pick older</button> : null}{onLaunched ? <button onClick={() => onLaunched()}>Launched</button> : null}</> }));
@@ -62,6 +90,7 @@ const datasetPage = (datasetId: string) => ({ ...groupPage, benchmark_id: datase
   items: groupPage.items.map((item) => ({ ...item, evidence: item.evidence.map((e) => ({ ...e, group_id: datasetId })) })) });
 /** The mocked API by path: a custom benchmark's group summary, a dataset's group list, or a group page. */
 export function groupsResponse(path: string, datasetGroups: unknown = DATASET_GROUPS) {
+  if (path === OWNED_GROUPS_PATH) return RECORDED_RUN_GROUPS;
   if (path.endsWith("/leaderboard/groups/summary")) return groupsSummary;
   // The opening-view answer for an owner with no saved model group, as `/model-groups/default` gives it.
   if (path.endsWith("/leaderboard/model-groups/default")) return { audience: null, settings_ids: {} };
@@ -89,7 +118,11 @@ vi.mock("@/data/analyze-board", async (importOriginal) => ({ ...await importOrig
   fetchBoardNewTrials: vi.fn(async () => ({ trial_ids: [], launch_job_ids: [], launch_trial_ids: [] })) }));
 // Charts draw on canvas, which jsdom lacks; what the page reads and selects is what these tests check.
 vi.mock("@/components/analyze-board/echart", () => ({ EChart: ({ label }: { label: string }) => <div role="img" aria-label={label} /> }));
-vi.mock("@/data/dataset-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/dataset-client")>(), fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
+vi.mock("@/data/dataset-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/dataset-client")>(),
+  fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })),
+  fetchDatasetLeaderboard: vi.fn(async () => ({ items: [] })),
+}));
 // The issue panel has its own tests; stubbed at the query since it calls fetchIssues inside its module.
 vi.mock("@/data/improvement-issues", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/data/improvement-issues")>();
@@ -115,12 +148,20 @@ vi.mock("@/data/analyses-client", async (importOriginal) => ({
 
 beforeEach(() => {
   synced.zero = undefined;
+  synced.runGroups = undefined;
   synced.boards.clear();
+  synced.datasetRounds.clear();
+  synced.datasetRoundsEnabled.clear();
+  synced.membersCalls = 0;
+  synced.personNamesIds = [];
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   // jsdom has no layout; viewing a SE Analyze report scrolls it into view.
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   localStorage.clear();
   vi.clearAllMocks();
+  // Clearing keeps an answer a case set, so each case starts on the stored board's own status and read again.
+  vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async () => BOARD_STATUS as never);
+  vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => BOARD_READ as never);
   HTMLCanvasElement.prototype.getContext = () => null;
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => groupsResponse(path));
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&baseline=${FIRST}`);
@@ -140,9 +181,9 @@ export async function clickWhenEnabled(name: string) {
 }
 
 /** Mount the comparison with isolated query state and, when requested, the live stream. */
-export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), identity?: Identity, live = false) {
+export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), identity?: Identity, live = false, canEdit = false) {
   const Provider = live ? LiveQueryProvider : QueryClientProvider;
-  return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />, {
+  return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} canEdit={canEdit} hasPrompts />, {
     wrapper: /** Supply the viewer and an isolated query client. */ ({ children }) => <IdentityProvider initialIdentity={identity}><Provider client={client}>{children}</Provider></IdentityProvider>,
   });
 }

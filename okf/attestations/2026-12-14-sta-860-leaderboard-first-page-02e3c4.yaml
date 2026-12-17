@@ -1,0 +1,84 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-12-14T02:47:04.556393Z"
+  kind: reread
+  status: pass
+  method: "Read the leaderboard fallback and live startup sections against the shared Zero hook, both page callers, and the exact EventSource handlers. Read the guide registration and updated benchmark guide paragraphs against their views."
+  details: "STA-860 describes the one-shot cold first REST wait, its exclusions, and unchanged catch-up."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-12-14T02:47:04.556393Z"
+  kind: reread
+  status: pass
+  method: "Read the leaderboard fallback and live startup sections against the shared Zero hook, both page callers, and the exact EventSource handlers. Read the guide registration and updated benchmark guide paragraphs against their views."
+  details: "STA-860 describes the one-shot cold first REST wait, its exclusions, and unchanged catch-up."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-12-14T02:47:04.556393Z"
+  kind: reread
+  status: pass
+  method: "Read the leaderboard fallback and live startup sections against the shared Zero hook, both page callers, and the exact EventSource handlers. Read the guide registration and updated benchmark guide paragraphs against their views."
+  details: "STA-860 describes the one-shot cold first REST wait, its exclusions, and unchanged catch-up."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent4"
+  at: "2026-12-14T02:47:04.556393Z"
+  kind: reread
+  status: pass
+  method: "Read the leaderboard fallback and live startup sections against the shared Zero hook, both page callers, and the exact EventSource handlers. Read the guide registration and updated benchmark guide paragraphs against their views."
+  details: "STA-860 describes the one-shot cold first REST wait, its exclusions, and unchanged catch-up."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-12-14T02:47:04.556393Z"
+  kind: reread
+  status: pass
+  method: "Read the leaderboard fallback and live startup sections against the shared Zero hook, both page callers, and the exact EventSource handlers. Read the guide registration and updated benchmark guide paragraphs against their views."
+  details: "STA-860 describes the one-shot cold first REST wait, its exclusions, and unchanged catch-up."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent4"
+  at: "2026-12-14T02:47:06.830639Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each dependent note for leaderboard, Zero and subscription references and compared the STA-860 diff to those interfaces. Did not re-read the full notes or re-verify the dependent features."
+  details: "The dependencies describe docs delivery, campaign behavior, research experiments, Analyze storage, benchmark building, and RandomBench findings. None changes with the browser startup wait."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-12-14T02:47:06.830639Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each dependent note for leaderboard, Zero and subscription references and compared the STA-860 diff to those interfaces. Did not re-read the full notes or re-verify the dependent features."
+  details: "The dependencies describe docs delivery, campaign behavior, research experiments, Analyze storage, benchmark building, and RandomBench findings. None changes with the browser startup wait."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/agent4"
+  at: "2026-12-14T02:47:06.830639Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each dependent note for leaderboard, Zero and subscription references and compared the STA-860 diff to those interfaces. Did not re-read the full notes or re-verify the dependent features."
+  details: "The dependencies describe docs delivery, campaign behavior, research experiments, Analyze storage, benchmark building, and RandomBench findings. None changes with the browser startup wait."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/agent4"
+  at: "2026-12-14T02:47:06.830639Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each dependent note for leaderboard, Zero and subscription references and compared the STA-860 diff to those interfaces. Did not re-read the full notes or re-verify the dependent features."
+  details: "The dependencies describe docs delivery, campaign behavior, research experiments, Analyze storage, benchmark building, and RandomBench findings. None changes with the browser startup wait."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent4"
+  at: "2026-12-14T02:47:06.830639Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each dependent note for leaderboard, Zero and subscription references and compared the STA-860 diff to those interfaces. Did not re-read the full notes or re-verify the dependent features."
+  details: "The dependencies describe docs delivery, campaign behavior, research experiments, Analyze storage, benchmark building, and RandomBench findings. None changes with the browser startup wait."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/agent4"
+  at: "2026-12-14T02:47:06.830639Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each dependent note for leaderboard, Zero and subscription references and compared the STA-860 diff to those interfaces. Did not re-read the full notes or re-verify the dependent features."
+  details: "The dependencies describe docs delivery, campaign behavior, research experiments, Analyze storage, benchmark building, and RandomBench findings. None changes with the browser startup wait."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/agent4"
+  at: "2026-12-14T03:10:50.466230Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0049 against useZeroLeaderboardPage and useLeaderboardRestEnabled, the LiveEvents readiness and recovery handlers, and both Standard and Model page callers. Checked the recorded cf7b33990 Chromium run against the ADR."
+  details: "With synthetic services, all three runs started no page read before exact readiness, started one page and two summaries after readiness, and displayed a newer score after the next change with zero browser errors."

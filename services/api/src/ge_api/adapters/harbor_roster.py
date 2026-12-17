@@ -85,7 +85,7 @@ def _credential_kinds(
         return ()
     row = provider_for_harness(name)
     if row is not None and row.credential_provider is provider:
-        return row.credential_kinds
+        return row.cli_kinds
     return (CredentialKind.API_KEY,)
 
 

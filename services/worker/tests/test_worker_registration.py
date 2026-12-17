@@ -1,0 +1,120 @@
+"""Startup bindings share Temporal queues and the deployment's existing recovery."""
+
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from temporalio import activity, workflow
+
+from ge_core.config import TemporalSettings
+from ge_worker import main
+from ge_worker.activities import JobActivities
+from ge_worker.registration import QueueRegistration, WorkerRegistration
+from ge_worker.settings import WorkerSettings
+
+
+@activity.defn
+async def feature(value: int) -> int:
+    """A registered activity with no external dependencies."""
+    return value + 1
+
+
+@workflow.defn
+class FeatureWorkflow:
+    """An additional workflow for queues with workflow slots."""
+
+    @workflow.run
+    async def run(self) -> int:
+        """Return a constant for the test workflow."""
+        return 42
+
+
+@pytest.mark.parametrize(
+    "scope", ["shared", "host", "control", "imports", "finish", "scores"]
+)
+async def test_registration_is_local_to_each_worker(monkeypatch, scope):
+    """Two starts keep public activities and append one callable per selected queue."""
+    worker = Mock()
+    monkeypatch.setattr(main, "Worker", worker)
+    settings = WorkerSettings()
+    client = Mock()
+    jobs = JobActivities(Mock(), client, TemporalSettings(), host_queue=None)
+    extra = QueueRegistration(activities=(feature,), workflows=(FeatureWorkflow,))
+
+    def build(*args):
+        """Capture exactly what this scope would pass to Temporal."""
+        if scope == "scores":
+            main._score_worker(client, "q", settings, Mock(), *args)
+        else:
+            main._worker(client, scope, "q", jobs, settings, (), (), *args)
+        return worker.call_args.kwargs
+
+    public = build()
+    assert feature not in public["activities"]
+    assert FeatureWorkflow not in public.get("workflows", [])
+    for _ in range(2):
+        bound = build(extra)
+        assert [main.activity_name(fn) for fn in bound["activities"]] == [
+            *(main.activity_name(fn) for fn in public["activities"]),
+            "feature",
+        ]
+        assert await bound["activities"][-1](41) == 42
+        if scope == "finish":
+            assert "workflows" not in bound
+        else:
+            assert bound["workflows"] == [*public["workflows"], FeatureWorkflow]
+    assert feature not in build()["activities"]
+
+
+async def test_recovery_preserves_order_counts_and_failure_isolation(monkeypatch):
+    """One extension failure leaves the following recovery and final sweep runnable."""
+    calls = []
+
+    async def broken():
+        """Fail after recording the first registered step."""
+        calls.append("broken")
+        raise RuntimeError("unavailable")
+
+    async def recover():
+        """Report two recovered rows."""
+        calls.append("recover")
+        return 2
+
+    service = AsyncMock()
+    activities = JobActivities(
+        service,
+        Mock(),
+        TemporalSettings(),
+        host_queue=None,
+        recovery=(("first", broken), ("second", recover)),
+    )
+    monkeypatch.setattr(activities, "recover_local", AsyncMock(return_value=0))
+    monkeypatch.setattr(activities, "reconcile_orphans", AsyncMock(return_value=0))
+    for _, callback in activities._reconcile_steps():
+        if isinstance(callback, AsyncMock):
+            callback.return_value = None
+    service.wake_gateway_sync_asks.side_effect = lambda: calls.append("gateway")
+    service.prepare_human_reviews.side_effect = lambda: calls.append("reviews")
+    assert await activities.reconcile_remote_lanes() == 2
+    assert calls == ["gateway", "broken", "recover", "reviews"]
+
+
+def test_entrypoint_forwards_factory_under_watchdog(monkeypatch):
+    """The original application can register its factory through main and run."""
+
+    @asynccontextmanager
+    async def bind(context):
+        """An application with no extra activities."""
+        yield WorkerRegistration()
+
+    serve = AsyncMock()
+    watchdog = Mock()
+    monkeypatch.setattr(main, "LoopWatchdog", Mock(return_value=watchdog))
+    monkeypatch.setattr(main, "serve", serve)
+    monkeypatch.setattr(main, "start_cpu_line", Mock())
+    monkeypatch.setattr(main, "configure_process_logging", Mock())
+    main.main(factory=bind)
+    assert serve.await_args is not None
+    assert serve.await_args.kwargs["factory"] is bind
+    watchdog.start.assert_called_once()
+    watchdog.stop.assert_called_once()

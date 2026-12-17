@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -40,6 +40,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupTask,
 )
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
+from ge_api.performance import measure_stage
 from ge_api.schemas import (
     RUN_GROUP_SUBSET_LIMIT,
     BenchmarkLeaderboardPage,
@@ -165,8 +166,29 @@ ROUNDS_CHANGED = (
 )
 
 
+RefusalReason = Literal[
+    "launch",
+    "configuration",
+    "hold",
+    "regrade",
+    "judge",
+    "round",
+    "task",
+    "source",
+    "credential",
+]
+
+
 class RoundCompletionRefused(Exception):
     """A round this caller cannot complete exactly; the message says why."""
+
+    reason: RefusalReason = "round"
+
+    def __init__(self, message: str, *, reason: RefusalReason | None = None) -> None:
+        """Keep the refusal message and its fixed logging class."""
+        super().__init__(message)
+        if reason is not None:
+            self.reason = reason
 
 
 def require_launchable(benchmark: CustomBenchmark, *, can_launch: bool) -> None:
@@ -175,16 +197,19 @@ def require_launchable(benchmark: CustomBenchmark, *, can_launch: bool) -> None:
     if not can_launch:
         raise RoundCompletionRefused(
             "you can view this benchmark but not run it; its owner can give you"
-            " edit access"
+            " edit access",
+            reason="launch",
         )
     try:
         require_live(benchmark)
     except CustomBenchmarkConflict as exc:
-        raise RoundCompletionRefused(str(exc)) from exc
+        raise RoundCompletionRefused(str(exc), reason="launch") from exc
 
 
 class CampaignHoldsRound(RoundCompletionRefused):
     """A live campaign holds the round's remaining tasks; the panel links to it."""
+
+    reason: RefusalReason = "hold"
 
     def __init__(self, campaign_id: UUID, reason: str) -> None:
         """Keep the holding campaign the panel links to beside the refusal reason."""
@@ -194,6 +219,8 @@ class CampaignHoldsRound(RoundCompletionRefused):
 
 class JudgeRouteRefused(RoundCompletionRefused):
     """Only the round's judge route stops this caller; another judge would not."""
+
+    reason: RefusalReason = "judge"
 
 
 @dataclass(frozen=True, slots=True)
@@ -404,14 +431,16 @@ async def complete_gap(
     progress, missing = gap.progress, gap.missing
     if not harness_versions_enabled:
         raise RoundCompletionRefused(
-            "this deployment cannot pin a CLI version, so it cannot match the round"
+            "this deployment cannot pin a CLI version, so it cannot match the round",
+            reason="configuration",
         )
     in_flight, claimed = await _round_holds(session, principal, gap)
     remaining = [task for task in missing if task not in in_flight]
     if not remaining:
         raise RoundCompletionRefused(
             "a completion of these tasks is still running (run group"
-            f" {in_flight[missing[0]]}); it fills the round when it finishes"
+            f" {in_flight[missing[0]]}); it fills the round when it finishes",
+            reason="hold",
         )
     remaining = [task for task in remaining if task not in claimed]
     # One live campaign holds a setup, so any missing task it holds names it.
@@ -431,7 +460,8 @@ async def complete_gap(
     remaining = [task for task in remaining if task not in regrades.keys() | regrading]
     if not remaining and not regrades:
         raise RoundCompletionRefused(
-            "these tasks' regrades are still running; they fill the round when done"
+            "these tasks' regrades are still running; they fill the round when done",
+            reason="regrade",
         )
     planned_regrades = [RoundRegrade(task, trial) for task, trial in regrades.items()]
     if not remaining:
@@ -478,7 +508,8 @@ async def complete_gap(
     except RoundCompletionRefused as exc:
         raise RoundCompletionRefused(
             f"{configuration.harness} {_replay_version(configuration)}"
-            f" can no longer be launched: {exc}"
+            f" can no longer be launched: {exc}",
+            reason="configuration",
         ) from exc
     requests = []
     for start in range(0, len(remaining), RUN_GROUP_SUBSET_LIMIT):
@@ -529,7 +560,8 @@ async def _launch_configuration(
         version = _replay_version(configuration)
         if harness_version not in (None, version):
             raise RoundCompletionRefused(
-                f"this round keeps its CLI version, {configuration.harness} {version}"
+                f"this round keeps its CLI version, {configuration.harness} {version}",
+                reason="configuration",
             )
         return configuration, [version]
     harness = document["harness"]
@@ -549,7 +581,8 @@ async def _launch_configuration(
     if chosen not in choices:
         raise RoundCompletionRefused(
             f"{harness} {chosen} is not a version this group admits"
-            f" ({', '.join(choices) or 'none'})"
+            f" ({', '.join(choices) or 'none'})",
+            reason="configuration",
         )
     configuration = progress_configuration(
         {**document, "harness_version": chosen},
@@ -727,7 +760,8 @@ async def _caller_credential(
         or credential.revoked_at is not None
     ):
         raise RoundCompletionRefused(
-            "the chosen judge credential is not one of your live credentials"
+            "the chosen judge credential is not one of your live credentials",
+            reason="judge",
         )
 
 
@@ -855,8 +889,8 @@ async def _round_gap(
 ) -> tuple[DatasetLeaderboardProgressRead, list[UUID]]:
     """The round at this panel position and every task it misses, from the settled
     stored board when it can answer, else scored live and logged `round_gap`."""
-    if (
-        settled := await _stored_round_gap(
+    with measure_stage("completion_stored_page_ms"):
+        settled = await _stored_round_gap(
             session,
             dataset_id,
             incomplete_offset,
@@ -864,18 +898,19 @@ async def _round_gap(
             config_digest=config_digest,
             round_key=round_key,
         )
-    ) is not None:
+    if settled is not None:
         return settled
     reads_live(("dataset", dataset_id), "round_gap")
-    return await _live_round_gap(
-        session,
-        principal,
-        dataset_id,
-        incomplete_offset,
-        page_size,
-        config_digest=config_digest,
-        round_key=round_key,
-    )
+    with measure_stage("completion_gap_ms"):
+        return await _live_round_gap(
+            session,
+            principal,
+            dataset_id,
+            incomplete_offset,
+            page_size,
+            config_digest=config_digest,
+            round_key=round_key,
+        )
 
 
 async def convertible_round(
@@ -993,7 +1028,8 @@ async def _unheld(
         raise RoundCompletionRefused(
             f"a completion of {len(running)} of this round's missing tasks is still"
             f" running (run group {in_flight[running[0]]}); convert the round once it"
-            " ends"
+            " ends",
+            reason="hold",
         )
     return gap
 
@@ -1045,27 +1081,30 @@ async def _gap_page(
     # fold that may lag a score, or a campaign conversion (*live*), scores live.
     # Review (#3447, a conversion should skip the settled page) shown invalid: it read
     # that page before STA-156b too, and a queued score flags it (`_flagged_row`).
-    stored = await stored_leaderboard_page(
-        session,
-        benchmark,
-        principal,
-        revision=None,
-        group_id=group_id,
-        partition_id=partition_id,
-        sort=(),
-        offset=0,
-        limit=ALL_ROWS,
-    )
-    # Review finding (a reader who may read more task versions than the owner can be
-    # offered a covered task) shown invalid: the board is built once, as its owner, and
-    # completion follows the board shown, so that alone sends no reader to the live
-    # build. A reader who sees a run the owner cannot is refused it and reads live.
-    if (
-        stored is not None
-        and not (stored.building or stored.scores_updating or stored.scores_stale)
-        and stored.task_keys
-    ):
-        return stored.with_scored([*stored.items, *stored.incomplete], stored.task_keys)
+    with measure_stage("completion_stored_page_ms"):
+        stored = await stored_leaderboard_page(
+            session,
+            benchmark,
+            principal,
+            revision=None,
+            group_id=group_id,
+            partition_id=partition_id,
+            sort=(),
+            offset=0,
+            limit=ALL_ROWS,
+        )
+        # Review finding (a reader who may read more task versions than the owner can
+        # be offered a covered task) shown invalid: the board is built once, as its
+        # owner, and completion follows the board shown, so that alone sends no reader
+        # to the live build. A reader who sees a run the owner cannot is refused it.
+        if (
+            stored is not None
+            and not (stored.building or stored.scores_updating or stored.scores_stale)
+            and stored.task_keys
+        ):
+            return stored.with_scored(
+                [*stored.items, *stored.incomplete], stored.task_keys
+            )
     evidence = None
     # Every slot a run launched, not today's members: a saved group keeps dropped tasks.
     # Review (#3447, loading these ids costs memory) shown invalid: one id per task, and
@@ -1076,25 +1115,26 @@ async def _gap_page(
         .where(RunGroup.custom_benchmark_id == benchmark.benchmark_id)
         .distinct()
     )
-    if _another_reader(benchmark, principal) or (
-        not live
-        and await _fold_answers(session, stored, list(await session.scalars(slots)))
-    ):
-        evidence = await benchmark_read_evidence(session, benchmark, principal)
-    else:
-        reads_live(("benchmark", benchmark.benchmark_id), "round_gap")
-    return await benchmark_leaderboard(
-        session,
-        benchmark,
-        principal,
-        revision=None,
-        limit=1,
-        offset=0,
-        group_id=group_id,
-        partition_id=partition_id,
-        include_usage=False,
-        evidence=evidence,
-    )
+    with measure_stage("completion_gap_ms"):
+        if _another_reader(benchmark, principal) or (
+            not live
+            and await _fold_answers(session, stored, list(await session.scalars(slots)))
+        ):
+            evidence = await benchmark_read_evidence(session, benchmark, principal)
+        else:
+            reads_live(("benchmark", benchmark.benchmark_id), "round_gap")
+        return await benchmark_leaderboard(
+            session,
+            benchmark,
+            principal,
+            revision=None,
+            limit=1,
+            offset=0,
+            group_id=group_id,
+            partition_id=partition_id,
+            include_usage=False,
+            evidence=evidence,
+        )
 
 
 async def private_round_gap(
@@ -1171,44 +1211,46 @@ async def _model_gap_page(
     # Mirror `_gap_page`: a settled stored setup answers; a fold that may lag a score,
     # or a campaign conversion (*live*), scores live.
     task_keys = list(setup_families(context).values())
-    stored = await _stored_model_page(
-        session, context, task_keys, limit=ALL_ROWS, offset=0, sort=()
-    )
     key_set = set(task_keys)
-    # Review finding (a concurrent task-list edit can match the old page's task count)
-    # shown invalid: a definition edit marks the setup, `answer_from_store` returns
-    # Building for a definition mark and sets `scores_updating` for any other mark, so
-    # this guard never answers a marked setup from its stored page.
-    if (
-        stored is not None
-        and not (stored.building or stored.scores_updating or stored.scores_stale)
-        and all(row.task_count == len(task_keys) for row in stored.items)
-        and all(
-            e.task_key in key_set
-            for row in stored.items
-            for e in row.evidence
-            if e.task_key
+    with measure_stage("completion_stored_page_ms"):
+        stored = await _stored_model_page(
+            session, context, task_keys, limit=ALL_ROWS, offset=0, sort=()
         )
-    ):
-        rows: list[BenchmarkLeaderboardRow] = list(stored.items)
-        return stored.with_scored(rows, task_keys)
-    if _another_reader(context.owner.benchmark, context.owner.principal) or (
-        not live
-        and await _fold_answers(
-            session,
-            stored,
-            [UUID(task_id) for task_id in task_keys],
-            context.owner.owner_id if context.owner.benchmark is None else None,
+        # Review finding (a concurrent task-list edit can match the old page's task
+        # count) shown invalid: a definition edit marks the setup, `answer_from_store`
+        # returns Building for a definition mark and sets `scores_updating` for any
+        # other mark, so this guard never answers a marked setup from its stored page.
+        if (
+            stored is not None
+            and not (stored.building or stored.scores_updating or stored.scores_stale)
+            and all(row.task_count == len(task_keys) for row in stored.items)
+            and all(
+                e.task_key in key_set
+                for row in stored.items
+                for e in row.evidence
+                if e.task_key
+            )
+        ):
+            rows: list[BenchmarkLeaderboardRow] = list(stored.items)
+            return stored.with_scored(rows, task_keys)
+    with measure_stage("completion_gap_ms"):
+        if _another_reader(context.owner.benchmark, context.owner.principal) or (
+            not live
+            and await _fold_answers(
+                session,
+                stored,
+                [UUID(task_id) for task_id in task_keys],
+                context.owner.owner_id if context.owner.benchmark is None else None,
+            )
+        ):
+            if (folded := await _read_evidence(session, context.owner)) is not None:
+                context = replace(context, evidence=folded)
+        else:
+            kind = "dataset" if context.owner.benchmark is None else "benchmark"
+            reads_live((kind, context.owner.owner_id), "round_gap")
+        return await model_group_page(
+            session, context, limit=1, include_usage=False, use_prepared=False
         )
-    ):
-        if (folded := await _read_evidence(session, context.owner)) is not None:
-            context = replace(context, evidence=folded)
-    else:
-        kind = "dataset" if context.owner.benchmark is None else "benchmark"
-        reads_live((kind, context.owner.owner_id), "round_gap")
-    return await model_group_page(
-        session, context, limit=1, include_usage=False, use_prepared=False
-    )
 
 
 async def model_group_round_gap(
@@ -1298,12 +1340,14 @@ async def _row_gap(
     absent = [key for key in missing_keys if key not in current]
     if hidden and (not page.ignore_task_versions or hidden.intersection(absent)):
         raise RoundCompletionRefused(
-            "this round has a task you cannot open, so you cannot fill it"
+            "this round has a task you cannot open, so you cannot fill it",
+            reason="task",
         )
     if absent:
         raise RoundCompletionRefused(
             f"{', '.join(names.get(key) or key for key in absent)} is no longer in this"
-            " benchmark, so the round cannot be filled"
+            " benchmark, so the round cannot be filled",
+            reason="task",
         )
     missing = [current[key] for key in missing_keys]
     if task_range is not None:
@@ -1312,7 +1356,8 @@ async def _row_gap(
             raise RoundCompletionRefused(
                 f"{', '.join(f'{t.name} v{t.version}' for t in outside)} is outside"
                 f" this group's task versions v{low}–v{high}, so a run could never"
-                " count; widen the group's task versions first"
+                " count; widen the group's task versions first",
+                reason="task",
             )
     stats = await _round_trials(session, [e.trial_id for e in in_round])
     progress = DatasetLeaderboardProgressRead(
@@ -1542,6 +1587,25 @@ async def _source_job(
 ) -> tuple[JobSubmission, dict[str, Any], str]:
     """The newest replayable job behind these digests, with its digest and document;
     caller-funded, then routeless; then a shown, fundable judge and the shown route."""
+    with measure_stage("completion_source_job_ms"):
+        return await _source_job_choice(
+            session,
+            principal,
+            config_digests,
+            judges=judges,
+            route=route,
+        )
+
+
+async def _source_job_choice(
+    session: AsyncSession,
+    principal: Principal,
+    config_digests: frozenset[str],
+    *,
+    judges: Sequence[DatasetLeaderboardProgressJudgeConfigurationRead] | None = None,
+    route: str | None = None,
+) -> tuple[JobSubmission, dict[str, Any], str]:
+    """Choose the newest replayable source job behind the completion's digests."""
     produced = (
         Trial.evaluation_config_digest.in_(config_digests),
         JobSubmission.kind == HARBOR_RUN_KIND,
@@ -1677,7 +1741,7 @@ async def _source_job(
     if fallback is not None:
         return fallback
     if unloadable:
-        raise RoundCompletionRefused(_UNLOADED_OVERLAY)
+        raise RoundCompletionRefused(_UNLOADED_OVERLAY, reason="source")
     retired: Sequence[str] = ()
     if not jobs:
         # A hidden live job is not read to choose this sentence: that read would
@@ -1699,10 +1763,12 @@ async def _source_job(
         lanes = ", ".join(names)
         raise RoundCompletionRefused(
             f"a run you can see is on a retired lane ({lanes}), and no run of"
-            " this round is one you may replay, so there is no launch to replay"
+            " this round is one you may replay, so there is no launch to replay",
+            reason="source",
         )
     raise RoundCompletionRefused(
-        "no run of this round is one you may replay, so there is no launch to replay"
+        "no run of this round is one you may replay, so there is no launch to replay",
+        reason="source",
     )
 
 
@@ -1718,7 +1784,8 @@ def _replay_version(configuration: DatasetLeaderboardProgressConfigurationRead) 
         raise RoundCompletionRefused(
             f"this round's recorded {configuration.harness} version ({shown!r}) is"
             " not a bare version number, so its run cannot be replayed until it is"
-            " repaired"
+            " repaired",
+            reason="configuration",
         )
     return version
 
@@ -1771,7 +1838,8 @@ async def _replayed_launch(
     if len(targets if targets is not None else pairs) != 1:
         raise RoundCompletionRefused(
             f"the run that produced this round does not name exactly one {harness}"
-            f" target for {configuration.model_name}"
+            f" target for {configuration.model_name}",
+            reason="source",
         )
     models = [model for _, model in pairs if model is not None]
     # Review finding shown invalid: when `complete_gap` passed None (platform funding),
@@ -1843,7 +1911,7 @@ async def _replayed_overlay(
         return None
     overlay_id = await own_overlay_like(session, principal, record)
     if overlay_id is None:
-        raise RoundCompletionRefused(_UNLOADED_OVERLAY)
+        raise RoundCompletionRefused(_UNLOADED_OVERLAY, reason="source")
     return overlay_id
 
 
@@ -1892,13 +1960,8 @@ def _usable(
     *,
     harness: str | sa.ColumnElement[str] | None = None,
 ) -> tuple[sa.ColumnElement[bool], ...]:
-    """Filters for a live credential of the caller's with this provider and kind, or any
-    kind the CLI `harness` (a name or column) takes for its registry row's provider."""
+    """Match the original kind or another native CLI kind in the same round."""
     now = datetime.now(UTC)
-    # Review finding shown invalid (PR 1762): a source's own kind never falls outside
-    # its CLI row's kinds; registration refuses a kind its provider does not list,
-    # each CLI row lists every usable kind of its provider, and no production job
-    # ran off-row.
     takes: list[sa.ColumnElement[bool]] = [UserCredential.kind == kind]
     for row in MODEL_PROVIDERS.values():
         if harness is None or row.harness is None or row.credential_provider is None:
@@ -1910,6 +1973,7 @@ def _usable(
             sa.and_(
                 *cli,
                 UserCredential.provider == row.credential_provider,
+                kind != CredentialKind.API_PROXY,
                 UserCredential.kind.in_(row.credential_kinds),
             )
         )
@@ -1936,7 +2000,11 @@ def _agent_kinds(
     """The kinds the round's CLI takes from the source's provider; a provider its row
     does not own, or no CLI (a gateway route's key), keeps the source's kind."""
     row = provider_row_for_harness(harness) if harness is not None else None
-    if row is not None and row.credential_provider is source.provider:
+    if (
+        row is not None
+        and row.credential_provider is source.provider
+        and source.kind in row.credential_kinds
+    ):
         return row.credential_kinds
     return (source.kind,)
 
@@ -1950,6 +2018,18 @@ async def _agent_credential(
 ) -> tuple[UUID | None, list[UserCredential]]:
     """The agent's credential, `chosen` or the closest to the source's, and each live
     one of the caller's in the source's provider and a kind the CLI takes."""
+    with measure_stage("completion_agent_credential_ms"):
+        return await _agent_credential_choice(session, principal, harness, job, chosen)
+
+
+async def _agent_credential_choice(
+    session: AsyncSession,
+    principal: Principal,
+    harness: str,
+    job: JobSubmission,
+    chosen: UUID | None,
+) -> tuple[UUID | None, list[UserCredential]]:
+    """Choose the agent credential completion replays on from the source's route."""
     source_id = _agent_source(job)
     if source_id is None:
         if chosen is not None:
@@ -1960,15 +2040,17 @@ async def _agent_credential(
                 else "the owner's keys"
             )
             raise RoundCompletionRefused(
-                f"this round ran on {payer}, so its agent takes no credential"
+                f"this round ran on {payer}, so its agent takes no credential",
+                reason="credential",
             )
         return None, []
     source = await session.get(UserCredential, source_id)
     if source is None:
-        raise RoundCompletionRefused("the round's agent credential route is unknown")
-    # Review finding shown invalid: a kind is not round identity (ROUND_EXCLUDED_PATHS);
-    # 22 production digests mixed sign-in and API-key trials in 30 days to 2026-11-11.
-    # A gateway route's key replays on the gateway, which takes only its own kind.
+        raise RoundCompletionRefused(
+            "the round's agent credential route is unknown", reason="credential"
+        )
+    # Native keys and logins share round identity. Proxy results have their own
+    # provider in evaluate_configuration, and gateway routes keep their original kind.
     cli = harness if job.gateway_route is None else None
     kinds = _agent_kinds(cli, source)
     # Review finding shown invalid (PR 1762): no `unsupported` health reaches here.
@@ -1995,13 +2077,15 @@ async def _agent_credential(
         if not any(choice.credential_id == chosen for choice in choices):
             raise RoundCompletionRefused(
                 f"the chosen agent credential is not one of your live"
-                f" {source.provider.value} {named} credentials"
+                f" {source.provider.value} {named} credentials",
+                reason="credential",
             )
         return chosen, choices
     if not choices:
         raise RoundCompletionRefused(
             f"completing this round needs your own {source.provider.value}"
-            f" {named} credential for the agent; add one in Settings"
+            f" {named} credential for the agent; add one in Settings",
+            reason="credential",
         )
     return choices[0].credential_id, choices
 

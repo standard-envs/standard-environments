@@ -1,7 +1,53 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import stored from "@/components/analyze-board/fixtures/stored-board.json";
 import parts from "@/components/analyze-board/fixtures/stored-board-parts.json";
-import { assembleBoard, boardFromParts, BOARD_MARK, boardSchema, isMarked } from "./analyze-board";
+import { assembleBoard, boardFromParts, BOARD_MARK, boardSchema, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, fetchBoardNewTrials, isMarked } from "./analyze-board";
+import { CustomBenchmarkRequestError } from "./custom-benchmarks-client";
+import { DatasetRequestError } from "./dataset-client";
+import { apiUrl } from "./test-support";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const statusSources = [
+  ["custom", "custom-benchmarks", CustomBenchmarkRequestError],
+  ["dataset", "datasets", DatasetRequestError],
+] as const;
+
+it.each(statusSources)("keeps the source error for a %s setup status refusal", async (kind, route, RequestError) => {
+  const fetchStatus = vi.fn(async () => Response.json({ kind: "refused", detail: "Trials unavailable" }));
+  vi.stubGlobal("fetch", fetchStatus);
+  const { signal } = new AbortController();
+
+  const read = fetchAnalyzeBoardStatus({ kind, id: "source", settingsId: "setup" }, signal);
+  await expect(read).rejects.toBeInstanceOf(RequestError);
+  await expect(read).rejects.toMatchObject({ message: "Trials unavailable", status: 404 });
+  expect(fetchStatus).toHaveBeenCalledExactlyOnceWith(
+    apiUrl(`/${route}/source/analyze/status?settings_id=setup&include_refusal=true`),
+    expect.objectContaining({ signal }),
+  );
+});
+
+it.each(statusSources)("opts in only to %s setup status reads and preserves ordinary errors", async (kind, route, RequestError) => {
+  const fetchStatus = vi.fn<typeof fetch>(async () => Response.json({ detail: "Trials unavailable" }, { status: 404 }));
+  vi.stubGlobal("fetch", fetchStatus);
+  const { signal } = new AbortController();
+  const setup = { kind, id: "source", settingsId: "setup" } as const;
+
+  const reads = [
+    fetchAnalyzeBoardStatus({ kind, id: "source", groupId: "group", partitionId: null }, signal),
+    fetchAnalyzeBoard(setup, signal),
+    fetchBoardNewTrials(setup, signal),
+  ];
+  await Promise.all(reads.map(async (read) => {
+    await expect(read).rejects.toBeInstanceOf(RequestError);
+    await expect(read).rejects.toMatchObject({ message: "Trials unavailable", status: 404 });
+  }));
+  expect(fetchStatus.mock.calls.map(([input]) => input)).toEqual([
+    apiUrl(`/${route}/source/analyze/status?group_id=group`),
+    apiUrl(`/${route}/source/analyze?settings_id=setup`),
+    apiUrl(`/${route}/source/analyze/new-trials?settings_id=setup`),
+  ]);
+});
 
 /** *document* with its split sections' rows in one order, to compare contents. */
 const sorted = (document: Record<string, unknown>) => ({ ...document,
@@ -45,6 +91,51 @@ it("keeps the count of a pair's tasks each cell averages, and reads a board stor
 it("assembles the parts the API splits a board into back into that board", () => {
   // The parts fixture matches `analyze_parts.split`; STA-107 deleted the API test that pinned it.
   expect(sorted(assembleBoard(parts))).toEqual(sorted(stored));
+});
+
+it("appends keyed parts without replacing arrays of preceding entries", () => {
+  const sections = new Set<string>();
+  let displaced = 0;
+  /** Observe only the fixture's split sections during synchronous assembly. */
+  class ObservedMap extends Map<unknown, unknown> {
+    /** Count earlier entries discarded when a section gets a different array. */
+    override set(key: unknown, value: unknown) {
+      if ((key === "cells" || key === "task_field") && Array.isArray(value)) {
+        sections.add(key);
+        const previous = super.get(key);
+        if (Array.isArray(previous) && previous !== value) displaced += previous.length;
+      }
+      return super.set(key, value);
+    }
+  }
+  let board;
+  vi.stubGlobal("Map", ObservedMap);
+  try {
+    board = assembleBoard(parts);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(sections).toEqual(new Set(["cells", "task_field"]));
+  expect(sorted(board)).toEqual(sorted(stored));
+  expect(displaced).toBe(0);
+});
+
+it("keeps row order and duplicates within tied part names without carrying parts across calls", () => {
+  const first = Object.freeze({ ...stored.cells[0], config: "c0", task: "org/a" });
+  const second = Object.freeze({ ...first, key: "cache_hit_rate" });
+  const tied = Object.freeze({ ...first, key: "reward" });
+  const last = Object.freeze({ ...first, task: "org/z" });
+  const field = Object.freeze({ ...stored.task_field[0], task: "org/a" });
+  const input = Object.freeze([
+    { part: '["cells", "c0", "org/z"]', content: Object.freeze([last]) },
+    { part: '["task_field", "org/a"]', content: Object.freeze([field]) },
+    { part: '["cells", "c0", "org/a"]', content: Object.freeze([first, second, first]) },
+    { part: '["cells", "c0", "org/a"]', content: Object.freeze([tied]) },
+  ]);
+  const board = assembleBoard(input);
+  expect(board).toEqual({ cells: [first, second, first, tied, last], task_field: [field] });
+  expect((board.cells as unknown[])[3]).toBe(tied);
+  expect(assembleBoard([input[0]])).toEqual({ cells: [last] });
 });
 
 // Review finding (docstring on this callback) does not hold: none of the web tests' 5,625

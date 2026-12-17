@@ -284,6 +284,8 @@ class ResolvedTrialArtifacts:
     #: Masks what is served: the run's exact credential scrubber when resolved with a
     #: secret store (TM-03), else the shape-only `scrub`.
     scrubber: Callable[[str], str] = scrub
+    #: The owning job's purge fact when it was loaded; a purged tree still resolves.
+    purged: bool = False
 
     async def aclose(self) -> None:
         """Release the bucket client once every read of this trial is done."""
@@ -706,12 +708,38 @@ async def locate_trial_artifacts(
 ) -> ResolvedTrialArtifacts | None:
     """Locate an already authorized trial's trace tree, or with *phase* `agent` the
     agent-tree folder its grader regraded; the caller checks access."""
-    trial_id = trial.trial_id
     if trial.job_id is None:
         return None
     job = await session.get(JobSubmission, trial.job_id)
     if job is None or job.output_dir is None:
         return None
+    # Read now: the locate below closes the session before any object I/O.
+    purged = job.purged_at is not None
+    located = await _locate_job_trial(
+        session,
+        trial,
+        job,
+        storage=storage,
+        original_storage=original_storage,
+        lane_output_storage=lane_output_storage,
+        phase=phase,
+    )
+    return None if located is None else replace(located, purged=purged)
+
+
+async def _locate_job_trial(
+    session: AsyncSession,
+    trial: Trial,
+    job: JobSubmission,
+    *,
+    storage: ObjectStorage | None,
+    original_storage: ObjectStorage | None,
+    lane_output_storage: LaneOutputStorage | None,
+    phase: str | None,
+) -> ResolvedTrialArtifacts | None:
+    """Open *trial*'s tree in its loaded *job*: the agent phase, a retained CLI
+    original, or the job's own output."""
+    trial_id = trial.trial_id
     if phase is not None:
         source = await agent_phase_source(session, trial, job)
         if phase != AGENT_PHASE or source is None:

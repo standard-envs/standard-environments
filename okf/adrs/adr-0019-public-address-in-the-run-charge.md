@@ -18,6 +18,7 @@ sources:
   - "services/worker/src/ge_worker/metering.py"
 related:
   - "okf/architectures/compute-usage-metering.md"
+  - "okf/adrs/adr-0048-per-user-transfer-metering.md"
 depends_on:
   - "okf/architectures/compute-usage-metering.md"
 ---
@@ -54,14 +55,16 @@ the data, and the worker's database use is not tied to a user.
 3. **Past estimates do not change.** The rate is fixed at launch, so only machines launched after
    this ships carry the address.
 4. **The database gets no charge of its own.** It stays in the 1.25 markup.
-   - Modal, E2B and Daytona list no database charge.
+   - Hosted sandbox providers list no database charge.
    - We cannot measure database use per user fairly.
    - We pay for a fixed-size database machine, so one user's extra reads do not change the bill.
    - No full month has run at 1.25 yet. If one shows the markup does not cover the database, the
      next step to propose is a one-time charge when a run finishes, based on how much data it saved.
-5. **Nothing else is charged yet.** Cloud NAT is not a run cost now that machines use their own
-   addresses. A pushed task costs nothing. Pulls are not charged for now, and outbound traffic
-   stays in the markup.
+5. **Transfer metering amended (2026-12-13, [ADR-0048](adr-0048-per-user-transfer-metering.md)).**
+   Per the principal's 2026-12-13 ruling on STA-66, pulls and outbound egress are no longer left in
+   the markup: they are metered in `transfer_usage_events` and charged at GCP list price ×
+   `compute_markups` (PR 1 foundation in STA-957; route wiring and Batch VM measurements in
+   follow-up PRs). Local pushes remain `$0` (free GCP ingress), and Cloud SQL stays in the markup.
 
 ## Consequences
 

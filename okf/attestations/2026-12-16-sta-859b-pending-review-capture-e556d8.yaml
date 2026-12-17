@@ -1,0 +1,30 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-859b-pending-review-capture"
+  at: "2026-12-16T15:03:31.594737Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with rg for review_route_token, review_claim_token, human_review_requests, human_review_recipients, and human_review_capture (0 matches); notes were flagged only via db/tables/__init__.py, jobs.py, and run_groups.py additive private fields and were not reread in full."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-859b-pending-review-capture"
+  at: "2026-12-16T15:03:31.594737Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with rg for review_route_token, review_claim_token, human_review_requests, human_review_recipients, and human_review_capture (0 matches); notes were flagged only via db/tables/__init__.py, jobs.py, and run_groups.py additive private fields and were not reread in full."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-859b-pending-review-capture"
+  at: "2026-12-16T15:03:31.594737Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with rg for review_route_token, review_claim_token, human_review_requests, human_review_recipients, and human_review_capture (0 matches); notes were flagged only via db/tables/__init__.py, jobs.py, and run_groups.py additive private fields and were not reread in full."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "agent9/sta-859b-pending-review-capture"
+  at: "2026-12-16T15:03:31.594737Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with rg for review_route_token, review_claim_token, human_review_requests, human_review_recipients, and human_review_capture (0 matches); notes were flagged only via db/tables/__init__.py, jobs.py, and run_groups.py additive private fields and were not reread in full."
+- note: "okf/architectures/organizations.md"
+  by: "agent9/sta-859b-pending-review-capture"
+  at: "2026-12-16T15:03:31.594737Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with rg for review_route_token, review_claim_token, human_review_requests, human_review_recipients, and human_review_capture (0 matches); notes were flagged only via db/tables/__init__.py, jobs.py, and run_groups.py additive private fields and were not reread in full."

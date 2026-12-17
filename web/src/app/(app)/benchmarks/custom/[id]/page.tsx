@@ -11,9 +11,10 @@ export default async function CustomBenchmarkPage({
   searchParams: Promise<{ view?: string; group?: string; issue?: string }>;
 }) {
   const [{ id }, search] = await Promise.all([params, searchParams]);
+  const benchmarkId = id.toLowerCase();
   return (
     <CustomBenchmarkDetail
-      benchmarkId={id}
+      benchmarkId={benchmarkId}
       initialView={viewFrom(search.view, CUSTOM_BENCHMARK_VIEWS)}
       initialGroupId={search.group}
       issueId={search.issue}

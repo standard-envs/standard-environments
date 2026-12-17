@@ -92,6 +92,7 @@ from ge_api.services.jobs import (
     replacement_images,
     retry_grading_job,
 )
+from ge_api.services.launch_gate import require_prepaid_launch_balance
 from ge_api.services.launch_organization import OrganizationCache, retry_organization
 from ge_api.services.owner_key_spend import (
     OWNER_KEYS_SPEND_REFUSAL,
@@ -158,11 +159,17 @@ from ge_core.harbor.regrade_policy import (
     source_agent_failure_refusal,
     source_agent_refusal,
 )
+from ge_core.metering.payer import AttemptOutcome, Payer, payer_for
 from ge_core.models.credential import CredentialRole, provider_display_name
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.meter import CostMeter, enforce_ceiling, total_estimated_usd
+from ge_core.ports.meter import (
+    CostMeter,
+    SpendRefused,
+    enforce_ceiling,
+    total_estimated_usd,
+)
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
@@ -3029,6 +3036,8 @@ async def _trial_regrade_job(
             # locks, and still runs the source check under them.
             walked_root=root,
             organization_cache=organization_cache,
+            # The operator's press reads the balance once for all it queued.
+            balance_checked=True,
         )
     except (
         JobSubmissionRefused,
@@ -3237,6 +3246,10 @@ async def _create_run_group_attempt_replacement(
         if operator_request_id is None
         else _operator_retry_classification(source)
     )
+    # The failed attempt's payer and organization, read before `source` may become the
+    # run it clones.
+    payer = payer_for(AttemptOutcome.FAILED, source.failure_reason)
+    admitted_organization = source.organization_id
     source_attempt_number = current.attempt_number
     cas_regrade = _is_grading_replacement(source.harbor_job_config)
     # A Docker regrade keeps its agents and names a trial, so no rerun may clone it.
@@ -3414,9 +3427,24 @@ async def _create_run_group_attempt_replacement(
             refusal = source_agent_failure_refusal(provenance_failure(provenance))
             assert refusal is not None
             raise RunGroupRefused(refusal)
-        organization_id = await retry_organization(
-            session, source, source.submitted_by, cache=organization_cache
+        # An automatic retry of a failure the customer pays for is new work; of one
+        # the platform pays for, recovery that stays where it was admitted (STA-741 d3).
+        organization_id = (
+            admitted_organization
+            if operator_request_id is None and payer is not Payer.USER
+            else await retry_organization(
+                session, source, source.submitted_by, cache=organization_cache
+            )
         )
+        if operator_request_id is None and payer is Payer.USER:
+            try:
+                organization_id = await require_prepaid_launch_balance(
+                    session,
+                    user_id=source.submitted_by,
+                    organization_id=organization_id,
+                )
+            except SpendRefused as exc:
+                raise RunGroupRefused(str(exc)) from exc
         replacement = (
             _build_version_regrade_retry(
                 source,
@@ -3566,8 +3594,8 @@ async def retry_run_group_failures(
     regrade: GradingRegrade | None = None,
     job_ids: frozenset[UUID] | None = None,
 ) -> OperatorRetryResult:
-    """`_retry_run_group_failures` under the account ceiling: a rerun is new spend, put
-    to it as a first submit is (Codex, PR 441), and a refusal leaves no replacement."""
+    """`_retry_run_group_failures` under the ceiling and prepaid gate: a rerun is new
+    spend, put to both as a first submit is (Codex, PR 441); a refusal adds nothing."""
     source_snapshots, budgeted_source_ids = await _operator_source_snapshots(
         session,
         group_id,
@@ -3602,6 +3630,18 @@ async def retry_run_group_failures(
             ):
                 await enforce_ceiling(
                     meter, user_id=submitted_by, estimated_usd=estimated_usd
+                )
+            payers = await session.execute(
+                sa.select(JobSubmission.submitted_by, JobSubmission.organization_id)
+                .where(
+                    JobSubmission.job_id
+                    == sa.any_(uuid_array(result.replacement_job_ids))
+                )
+                .distinct()
+            )
+            for submitted_by, organization_id in payers.tuples():
+                await require_prepaid_launch_balance(
+                    session, user_id=submitted_by, organization_id=organization_id
                 )
     return result
 

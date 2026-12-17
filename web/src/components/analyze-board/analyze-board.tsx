@@ -7,14 +7,15 @@ import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { BarsRow } from "./board-bars";
 import { CARDS, SECTORS, type Card } from "./board-cards";
-import { boardRowId, buildModel, distinguish, EFFORTS, fmt, meta, modelShort, say, whatWhy, type Model } from "./board-model";
+import { boardRowId, buildModel, distinguish, EFFORTS, fmt, isFullRounds, meta, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
-import { ChartKey, chip } from "./board-ui";
-import type { Built, Fit, View } from "./chart-primitives";
+import { ChartKey, chip, OutsideLineup } from "./board-ui";
+import { scopedChart, widened, type Built, type Fit, type View } from "./chart-primitives";
 import { EChart, type ChartHub } from "./echart";
+import { ChoiceCard, HeldChoices, useCardChoice, useHeldBoard } from "./card-choices";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
-import { isQueryAccessRefused, isQueryScopeAccessRefused, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, scopeRefusal, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
 /** The current theme's chart colours, re-read when the app switches theme. */
 function useTheme(): Theme | null {
@@ -69,41 +70,62 @@ function Listed({ summary, items }: { summary: string; items: readonly string[] 
   return <details className="text-xs text-muted"><summary className="cursor-pointer">{summary}</summary><p className="mt-1">{items.join(", ")}.</p></details>;
 }
 
-/** One card: title, controls, and its chart or table. */
-function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = false }: {
+/** The props one card takes. */
+interface CardProps {
   card: Card; v: View; judge: BoardJudge | null; hub: ChartHub; toggle: (key: string) => void; tau: string; setTau: (t: string) => void;
   /** The card has no neighbour in its row, so it takes the whole row. */
   alone?: boolean;
-}) {
-  const [pressed, setScope] = useState<string | null>(null);
+}
+
+/** One card, whose controls the page keeps for it while the same board comes back. */
+function BoardCard(props: CardProps) {
+  return <ChoiceCard id={props.card.id}><CardBody {...props} /></ChoiceCard>;
+}
+
+/** One card's title, controls, and its chart or table. */
+function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = false }: CardProps) {
+  const [pressed, setScope] = useCardChoice<string | null>("scope", null);
   // A chart follows the lineup until the viewer presses All or Lineup on it; an empty or full lineup draws every run group.
   const scope = pressed ?? (board.lineup.length && board.lineup.length < board.m.ids.length ? "lineup" : "all");
   // A card that draws only the lineup draws every run group as its lineup under All.
   // Review finding (headless review, All on a pairwise card draws every pair past the lineup's limit)
   // does not hold: production's largest board compares 14 run groups (91 pairs, 2026-11-01), and this
   // repo caps nothing without a measured problem.
-  const v = useMemo(() => (card.widens && scope === "all" ? { ...board, lineup: board.m.order } : board), [card.widens, scope, board]);
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [view, setView] = useState<"chart" | "table">("chart");
+  const v = useMemo<View>(() => {
+    if (card.scope && scope === "lineup") return { ...board, showAll: () => setScope("all") };
+    return card.widens ? widened(board) : board;
+  }, [card, scope, board, setScope]);
+  const [chosen, setChosen] = useCardChoice<string | null>("metric", null);
+  const [view, setView] = useCardChoice<"chart" | "table">("view", "chart");
   const tabled = !!card.table && (!card.views || view === "table");
   const list = card.list?.(v, judge) ?? [];
   const flat = card.flat?.(v) ?? [];
+  // Review finding (PR 4034, clear a kept measure the card stops offering) does not hold: ADR-0052 keeps it while away, so a
+  // same-board refresh that offers it again shows it again; the fallback writes nothing, and only a measure chip replaces it.
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const showMetrics = list.length > 1 || (card.showSingleMetric && list.length === 1);
-  const state = { scope, metric, tau };
+  const state = useMemo(() => ({ scope, metric, tau }), [scope, metric, tau]);
   const detail = card.detail?.(v, metric, tau);
   /** The note naming measures left out for holding one value wherever they were measured. */
   const flatNote = flat.length ? <Listed summary={`${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same value wherever measured`}
     items={flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`)} /> : null;
-  const built = useMemo(() => (tabled || card.upright || (card.list && !list.length) ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau, tabled]); // eslint-disable-line react-hooks/exhaustive-deps
-  const buildUpright = useCallback((fit: Fit) => card.upright!(v, { scope, metric, tau }, fit), [card, v, scope, metric, tau]);
+  const built = useMemo(() => {
+    if (tabled || !card.build || (card.list && !list.length)) return;
+    return scopedChart(v, card.build(v, state, judge), () => card.build!(card.widens ? widened(board) : board, { ...state, scope: "all" }, judge));
+  }, [card, board, v, judge, state, tabled, list.length]);
+  /** Fit the selected rows, checking the same measure under All if they have no bars. */
+  const buildUpright = useCallback((fit: Fit) => scopedChart(v, card.upright!(v, state, fit),
+    () => card.upright!(board, { ...state, scope: "all" }, fit)), [card, board, v, state]);
   // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
   if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}</article>;
   // Review finding (`draw` is a new closure each render) does not hold: EChart gets the props it got inline, lambdas included.
   /** A built chart with its key and notes under it. Chart cards draw theirs through it, and `table` cards are handed it. */
-  const draw = (b: Built) => <>
-    <EChart built={b} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
-      configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
+  const draw = (b: Built) => b.outside && !v.lineup.length ? <OutsideLineup v={v} /> : <>
+    <div className={b.fit ? "mx-auto max-w-full" : undefined} style={b.fit ? { width: b.fit.bars } : undefined}>
+      <EChart built={b} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
+        configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
+    </div>
+    {b.outside ? <OutsideLineup v={v} /> : null}
     {b.key?.length ? <ChartKey items={b.key.map((k) => ({ ...k, text: say(v.m, k.text) }))} /> : null}
     {b.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {b.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
     {b.missing?.length ? <p className="text-xs text-muted">No value here for: {b.missing.map((id) => v.m.label[id]).join(", ")}.</p> : null}
@@ -158,7 +180,7 @@ export function alone(cards: readonly Card[], i: number): boolean {
 /** A failed read's HTTP status from either source's client, or null for any other error. */
 const failedStatus = (error: unknown) => (error instanceof CustomBenchmarkRequestError || error instanceof DatasetRequestError ? error.status : null);
 /** A refusal (signed out, access lost, board gone) rather than a failure a later read may clear. */
-const refusal = (error: unknown) => [401, 403, 404].includes(failedStatus(error) ?? 0);
+export const refusal = (error: unknown) => [401, 403, 404].includes(failedStatus(error) ?? 0);
 
 /** The key every read of one board starts with. */
 const boardKey = (userId: string, source: BoardSource) => [...analyzeBoardKey(userId, source.id), ...boardSourceKey(source)];
@@ -167,6 +189,9 @@ const matchesBoardKey = (board: readonly unknown[], candidate: readonly unknown[
   candidate.slice(0, board.length).every(/** Match board prefix segment. */ (part, i) => part === board[i]) &&
   candidate[board.length] !== "new-trials" &&
   candidate.includes("status") === isStatus;
+/** Match *board*'s status and REST reads only, excluding auxiliary queries like new-trials. */
+const boardReads = (board: readonly unknown[]) => /** Whether *candidate* reads *board*. */ (candidate: readonly unknown[]) =>
+  matchesBoardKey(board, candidate, true) || matchesBoardKey(board, candidate, false);
 /** Keep the same board's previous read drawn while a newer one arrives, unless it or its scope was refused. */
 const keepSameBoard = (queryClient: QueryClient, board: readonly unknown[], isStatus: boolean) => <T,>(
   previous: T | undefined,
@@ -186,6 +211,12 @@ const keepSameBoard = (queryClient: QueryClient, board: readonly unknown[], isSt
     : undefined;
 /** Retry a board read once on a server error; a refusal (no board stored yet, no access) reads the same again. */
 const boardRetry = (count: number, error: Error) => (failedStatus(error) ?? 500) >= 500 && count < 1;
+/** *read*, an enabled read of *board* asked again, answered with the board's last refusal until it answers itself. */
+function holdRefusal<R extends { isPending: boolean }>(queryClient: QueryClient, board: readonly unknown[], read: R, enabled: boolean): R {
+  // A read asked again holds no data, so it is pending with no error and would draw Loading instead.
+  const held = enabled && read.isPending ? scopeRefusal(queryClient, { predicate: boardReads(board) }) : undefined;
+  return held instanceof Error ? { ...read, error: held, isError: true, isPending: false, status: "error" } : read;
+}
 
 /** Build the status query key for one board snapshot. */
 const boardStatusKey = (board: readonly unknown[], revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }) =>
@@ -202,14 +233,14 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   // The status is read again when the replica shows a part or the mark change, never on a timer; the
   // board itself comes from the replica, or from REST again when its calculation time moves.
   // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
-  // (Code rule 10): that viewer's label says to reload, and a read starts the rebuild.
-  return useQuery({
+  // (Code rule 10): that viewer's label says to reload, and only a write requests a rebuild.
+  return holdRefusal(queryClient, board, useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
     placeholderData: keepSameBoard(queryClient, board, true),
     retry: boardRetry,
     enabled,
-  });
+  }), enabled);
 }
 
 /** Whether a board read was refused as not found: no board stored yet, or not this viewer's to read. */
@@ -257,18 +288,18 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     seen.current = { boardId, digest };
     if (landed || (last?.boardId === boardId && last.digest !== digest)) void refetchStatus();
   }, [boardId, digest, landed, refetchStatus]);
-  /** Whether a replica read gives REST the board: no replica will answer, or it took the board away. */
+  /** A parts read yields to REST when unavailable, revoked or still pending at its three-second deadline. */
   const restAnswers = (read: typeof parts) => read === undefined || (typeof read === "object" && !Array.isArray(read));
-  // A replica that will answer is waited for, however large the board (no fixed delay).
+  // Either the board or its judge pairing can trigger fallback. Late live parts still take precedence over REST data.
   const viaRest = !!ids && !ids.building && !live && (!ids.replicated || restAnswers(parts) || (!!ids.judge_board_id && restAnswers(judgeParts)));
   const restKey = [...board, revision ?? null, ids?.computed_at ?? null] as const;
-  const rest = useQuery({
+  const rest = holdRefusal(queryClient, board, useQuery({
     queryKey: restKey,
     queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
     enabled: viaRest,
     placeholderData: sameBoard,
     retry: boardRetry,
-  });
+  }), viaRest);
   // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
   // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
   const [kept, setKept] = useState<{ key: string; read: NonNullable<typeof rest.data> }>();
@@ -276,16 +307,14 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const queryCache = queryClient.getQueryCache();
   const statusRefused = isQueryAccessRefused(queryCache.find({ queryKey: statusKey, exact: true }));
   const restRefused = isQueryAccessRefused(queryCache.find({ queryKey: restKey, exact: true }));
-  const boardScopeRefused = useQueryScopeAccessRefused(
-    board,
-    /** Match only status and REST board reads, excluding auxiliary queries like new-trials. */
-    (candidate) => matchesBoardKey(board, candidate, true) || matchesBoardKey(board, candidate, false),
-  );
+  const boardScopeRefused = useQueryScopeAccessRefused(board, boardReads(board));
   const boardRefused = refusal(status.error) || refusal(rest.error) || statusRefused || restRefused || boardScopeRefused;
   const fresh = boardRefused ? undefined : (live ?? rest.data);
   if (boardRefused && kept !== undefined) setKept(undefined);
   else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });
   const shown = boardRefused ? undefined : (fresh ?? (kept?.key === keptKey ? kept.read : undefined));
+  // Bound to the drawn document, not the status, so kept controls only reopen beside the labels they were chosen on.
+  const choices = useHeldBoard(shown ? JSON.stringify([...board, shown.board_id]) : null, boardRefused);
   // The status read is the fresher of the two for the flags, the calculation time and the viewer's own stats.
   const data = useMemo(() => (shown && ids
     ? { ...shown, ...ids, board: { ...shown.board, stats: { ...shown.board.stats, ...viewerStats(ids) } } } : shown), [shown, ids]);
@@ -369,15 +398,17 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const familyNames = distinguish(families, (ids) => modelShort(m.cfg[ids[0]].model), [(ids) => m.cfg[ids[0]].harness, (ids) => m.cfg[ids[0]].provider, (ids) => m.cfg[ids[0]].harness_version, (ids) => m.cfg[ids[0]].model]);
   /** A family's preset name, adding the agent, provider, version or full model where names collide. */
   const familyName = (ids: string[]) => `${familyNames.get(ids)}, every effort`;
-  // A model board's groups may each miss tasks; its presets pick from the groups it compares.
-  const model = m.d.group.kind === "model", picked = new Set(model ? m.compared : m.complete);
+  // Legacy model boards without `full_rounds` may compare incomplete groups; rebuilt boards pick complete ones.
+  const legacyModel = m.d.group.kind === "model" && !isFullRounds(m), picked = new Set(legacyModel ? m.compared : m.complete);
   const presets: [string, string[]][] = [
     [say(m, `Every run group${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`), m.order],
     ["Top 3 by reward", m.order.filter((id) => m.compared.includes(id)).slice(0, 3)],
     ...families.map((ids): [string, string[]] => [familyName(ids), [...ids].sort((a, b) => EFFORTS.indexOf(m.cfg[a].effort ?? "") - EFFORTS.indexOf(m.cfg[b].effort ?? ""))]),
-    [`${model ? "All compared" : "All complete"} (${picked.size})`, m.order.filter((id) => picked.has(id))],
+    [`${legacyModel ? "All compared" : "All complete"} (${picked.size})`, m.order.filter((id) => picked.has(id))],
     ["Clear", []],
   ];
+  const emptyComplete = isFullRounds(m) && m.ids.length === 0 && m.complete.length === 0
+    && !heldForRun && !read.data.scores_updating && !marked && !read.data.scores_stale && !read.isRefetchError;
   const judge = read.data.judge;
   /** Whether *c* has data to draw on this board. */
   const hasCard = (c: Card) => (!c.show || c.show(v, judge)) && (!c.list || c.list(v, judge).length > 0 || (c.flat?.(v).length ?? 0) > 0);
@@ -390,7 +421,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const foldedSectorIds = new Set(detailedSectors.map(({ sector }) => sector.id));
   const foldedCards = CARDS.filter((c) => !foldedSectorIds.has(c.sector) && c.detailed && hasCard(c));
   const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>;
-  return <div className="space-y-5">
+  return <HeldChoices place={choices}><div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
       <span><b className="font-mono text-text">{m.tasks.length}</b> tasks</span>
       <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
@@ -400,6 +431,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     {!heldForRun && (read.data.scores_updating || marked) && <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p>}
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
+    {emptyComplete ? <p role="status" className="text-sm text-warn">No complete round yet.</p> : null}
     {attention?.(m, read.data.computed_at)}
 
     <section ref={lineupElement} aria-label="Lineup" style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
@@ -468,5 +500,5 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
         <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
       </section>)}
     </details> : null}
-  </div>;
+  </div></HeldChoices>;
 }

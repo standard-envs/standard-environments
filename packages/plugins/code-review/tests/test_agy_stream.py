@@ -45,10 +45,9 @@ def test_a_reviewers_file_counts_on_the_model_alone_for_a_row_that_says_so(tmp_p
     assert "session record incomplete" in _problems(meta, "gemini-3.8-flash", "medium", None)
 
 
-def test_antigravity_takes_a_sign_in_only_and_the_model_is_never_waived(tmp_path: Path) -> None:
-    """An API-key pick finds no row, and a row may not call its model unrecorded."""
-    with pytest.raises(RegistryError, match="antigravity-cli on a api_key pick: none"):
-        row_for(load_registry(), "antigravity-cli", "api_key")
+def test_antigravity_takes_gateway_orders_and_the_model_is_never_waived(tmp_path: Path) -> None:
+    """Proxy and sign-in orders run agy and both must report the model."""
+    assert row_for(load_registry(), "antigravity-cli", "api_key").name == "agy-ci"
     text = RECORDED.parents[2].parent.joinpath("src/review_core/launcher/runners.toml").read_text()
     bad = tmp_path / "runners.toml"
     bad.write_text(text.replace('unrecorded = ["effort", "cli_version"]', 'unrecorded = ["model"]'))

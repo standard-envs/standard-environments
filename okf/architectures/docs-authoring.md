@@ -65,14 +65,26 @@ is titled `Settings`), and its detail guides are children by `parent_slug`. Sect
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
 Since STA-700 the Runs guide remains in the reader without a site-wide Runs target:
 it describes the benchmark Runs tab and task runs, and trial reveals fall back to Evaluations.
+The Runs guide describes how browser history restores the benchmark tab and run group named in the address.
 Quickstart, Review and Retry and rerun direct readers to those scoped surfaces.
+Read a trial and Retry and rerun explain the replacement workbench action and its access recheck.
 The Settings detail guides sit in tab order by `position`: `settings-credentials` 0, `settings-api-keys` 1, `settings-repositories` 2,
 `settings-billing-organizations` 3 (the Organizations tab, STA-65), `settings-organizations` 4 (Task orgs), `settings-plugins` 5 and `settings-admin` 6.
 The Organizations guide's What members share section (STA-598) lists what a shared organization's members can open and run, what stays hidden and what leaving changes; the Evaluations and Custom benchmarks guides link to it. The Runs guide's Runs in a shared organization says which of a teammate's runs you see.
 The `mcp-catalog` starter guide (titled `MCP`, `position` 3 right after `harnesses` in `services/api/src/ge_api/docs_seed.json`, STA-475) covers catalogue columns, single-source file browsing and downloads, the `[[environment.mcp_servers]]` task TOML snippet, and the admin `se mcp push`/`pull` commands (STA-474), binding targets `mcp`, `mcp-library`, and `mcp-source`.
+Since STA-892, the MCP guide describes opening files or downloading an archive while
+another source read is in progress. The Harnesses guide describes browsing in another
+tab while a repository import runs, and that disconnecting the repository before the
+import finishes saves nothing but still counts toward the storage limits.
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
+The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
+The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
+dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.
+The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
 The Task format guide covers API downloads by version UUID and distinguishes errors before streaming
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
+STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP,
+Read a trial and Settings → Charges. The billing guide also explains zero-charge upload transfer.
 The CLI guide explains trace group discovery, local masking, named-folder upload,
 and the trace folder listing (STA-174). Its layout paragraph names a Harbor trial's
 `agent/trajectory.json` or a step's `steps/<step>/agent/trajectory.json` as uploading
@@ -151,7 +163,7 @@ lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_vi
 a run carrying a private skill's instructions is owner-only even for an admin. Getting started's "Signing in" section distinguishes open sign-up deployments from invite-only deployments, describes signing in or creating an account with Google, GitHub or an email code, and says signing in agrees to the Terms, which the sign-in page links to `TERMS_URL` in `web/src/lib/site.ts`; `site.test.ts` pins that origin to `landing/wrangler.jsonc`. Run setup's Run on row names both
 lanes (Local Docker, GCP Batch); its boot disk row is not part of this slice. The Analyze guide has one heading for each board section and `analyze-se-analyze-where` for where a finished
 SE analyze report opens; `analyze-se-analyze-diagnosis-p` and `analyze-se-analyze-issues-p` (run-analysis 0.21.0, extended in 0.24.0 with the per-attempt `invented_claim` assessment) give the own score, the 0.60 line, the
-failure tiers, grader ratings, issue kinds with their owners and realism points from the shared Task QA method `METHOD.md`; its Cost and tokens paragraph (`analyze-cost-p`) says a reasoning figure is what a harness reports in its usage, so one that reports none has none; its Time and speed paragraph (`analyze-time-p`) says By task's time to first token rows show only on a run whose agent called its model through the gateway, and which calls count (STA-121); its Metrics sections and sector paragraphs (`analyze-metrics-sections`, `analyze-cost-p`, `analyze-time-p`, `analyze-outcome-p`, `analyze-outcome-invented-claims`, `analyze-reliability-p`, `analyze-behaviour-p`, `analyze-tasks-p`, `analyze-sectors-p`) describe Sectors first, the eight upright linear-from-0 ranking bar cards, Chart-first defaults on By task and Task discrimination, `(i)`-only card explanations, and the Show detailed statistics fold for dense tables (2026-12-11, STA-795; By task/Coverage/pass@k pickers and Sectors measure switch from 2026-12-01, STA-109); `analyze-outcome-invented-claims` (2026-12-12, STA-111) gives the Model-judged hallucination (invented-claim) rate's rule: each scored attempt's newest assessment from a finished in-app SE Analyze report the reader can read, no fallback past an unknown newest, uploads and older reports never counted, and a round's report only for its launcher and admins; Read a trial's section table lists what the trial page draws, and its transcript, grades
+failure tiers, grader ratings, issue kinds with their owners and realism points from the shared Task QA method `METHOD.md`; its Cost and tokens paragraph (`analyze-cost-p`) says a reasoning figure is what a harness reports in its usage, so one that reports none has none; its Time and speed section explains the task means and configuration medians of measured trial percentiles (`analyze-time-first-token`, STA-971) and which gateway calls count and why unassigned calls are left out (`analyze-time-gateway`, STA-121); its Grader agreement paragraph (`analyze-judge-p`) excludes pairs with conflicting retained-output references or local evidence digests (STA-111); its Metrics sections and sector paragraphs (`analyze-metrics-sections`, `analyze-cost-p`, `analyze-time-p`, `analyze-outcome-p`, `analyze-outcome-invented-claims`, `analyze-reliability-p`, `analyze-behaviour-p`, `analyze-tasks-p`, `analyze-sectors-p`) describe Sectors first, the upright linear-from-0 ranking bar cards, Chart-first defaults on By task and Task discrimination, `(i)`-only card explanations, and the Show detailed statistics fold for dense tables (2026-12-11, STA-795; By task/Coverage/pass@k pickers and Sectors measure switch from 2026-12-01, STA-109); `analyze-outcome-invented-claims` (2026-12-12, STA-111) gives the Model-judged hallucination (invented-claim) rate's rule: each scored attempt's newest assessment from a finished in-app SE Analyze report the reader can read, no fallback past an unknown newest, uploads and older reports never counted, and a round's report only for its launcher and admins; Read a trial's section table lists what the trial page draws, and its transcript, grades
 and SE analyze headings are bound; its Traces row says direct ATIF trajectory downloads keep recognized metadata and record containers
 while the document exceeds the saved composite credential span. Explicit Draft 3 dependency
 property names survive only under one unambiguous Draft 3 URI, with or without a trailing #;
@@ -170,10 +182,22 @@ while a public run is still in progress), and shows the Building notice until it
 publish build finishes (2026-12-01, STA-135).
 The Benchmarks and Custom benchmarks guides explain the leaderboard's Columns control and
 its unsaved visibility choices; the Benchmarks guide also describes compact judge and contributor cells.
+The Custom benchmarks guide's `custom-benchmarks-leaderboard-revisions` paragraph says which runs
+add an entry to a private benchmark's Benchmark revision menu for their launcher, the owner and
+admins, and which saved task sets every reader sees (2026-12-17).
+The opening paragraphs for Custom benchmarks Standard and Model groups, and Library Model
+groups, describe the brief loading wait for live updates when no stored first page is available.
 It says what a failed round progress refresh shows and retries (2026-11-27; `live-events.md` is
 a source ref). It also says a round whose Complete this round confirm is open stays on screen
 through those refreshes until Cancel or Done, whatever the launch's result, and that moving to
 another incomplete round or switching the model group audience or comparison group releases it.
+It also says a refused plan shows its reason, offers another judge when that alone is
+missing, and links to a campaign holding the round.
+The Custom benchmarks guide's `custom-benchmarks-model-groups-stored` paragraph says which
+readers are served the stored Model groups page, lists each check and says which one a
+published, live benchmark skips (STA-880, 2026-12-17).
+The guide's Run scores paragraph explains when stored rounds can include a readable
+trial on a task version the reader cannot open and when the tab calculates scores live.
 The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide
 describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
 Both guides explain how to retry a failed Prompts listing after an Edit-to-View downgrade.
@@ -187,7 +211,7 @@ running) and a cancel stops it even before it starts, that a refused start shows
 a dataset has one unfinished import: a retry re-sends a queued one, and any other refuses with its run id
 (`dataset-loading-pipeline.md`). It also says a cancel that cannot read how the stopped workflow ended returns 503
 `cancellation_dispatch_failed` and can be retried, and that publication for a finished run is refused with
-`publication_run_finished`. Its Compute usage amounts paragraph (`settings-admin-compute-usage-amounts-p`) describes the displayed cost and actual charge fields and missing values. STA-701 removes the pricing derivation from the guide. The Organizations guide’s Charges section describes My charges, the shared owner scope, month, person and feature filters, 50-run pages, and the three run states.
+`publication_run_finished`. Its Compute usage amounts paragraph (`settings-admin-compute-usage-amounts-p`) describes the displayed cost and actual charge fields and missing values. STA-701 removes the pricing derivation from the guide. STA-844 adds the monthly spend email to the operator section, including the default amount, exclusions and where to inspect the charges. The Organizations guide’s Charges section describes My charges, the shared owner scope, month, person and feature filters, 50-run pages, and the three run states.
 `test_docs_seed_guides.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
 `Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of
@@ -195,12 +219,20 @@ the order `AUDIENCES` lists them in, and the admin row naming each role in `ADMI
 every lane in `EXECUTION_LANES`, and the report location.
 The Runs guide explains why a quota-paced agent or grader can show acquiring capacity after
 an unused Google Cloud reservation has been released and where to find the quota limit.
+The Runs and Read a trial guides explain why workbench actions depend on current task
+access, what a still-visible action does after a share ends, and how to read retained trials.
+The Runs guide covers the individual table and In progress, submitter logs and task-only retries.
 Its Failure traces paragraph (`runs-section-0-failure-trace`, STA-67) says a Runs-list submitter or admin can download the verifier log for the trial whose stored failure matches the run's error, or for the lone trial when the run has one, and offers no download when several trials disagree or the matching trial is hidden from the viewer.
 It also says Retry agent never shows on a regrade, which runs no agent, and that its trial
 page grades that answer again; the trial guide says a regrade that failed at any stage can
 offer Regrade. Since the Harbor 0.28 pin (STA-378) the trial guide names every agent error that
 gets no Retry agent: a time limit, a refusal, an agent version too old for the task, model
 settings the provider rejects, and a judge CLI that failed its check or is out of date.
+Since STA-902 (2026-12-13) the trial guide has a paragraph (`read-a-trial-no-trajectory`) saying a trial with no
+retained trajectory shows No steps recorded, and that `empty_if_unavailable=true` on the artifact preview gives an
+empty 204 instead of a 404 for the combined, root or step trajectory of a trial the caller may read, while other files,
+a purged run, an unreadable trial and server errors answer as before (`prepared-display-reads.md`);
+`test_docs_seed_content.py` checks the option, the step path and those unchanged answers.
 `test_run_setup_harness_options_table_follows_the_pinned_harnesses` checks that the Run setup
 guide's harness options table lists each pinned harness's user-facing options. The test loads
 Harbor's LiteLLM dependency during collection, then reads the installed declarations. At 0.28 the
@@ -264,7 +296,7 @@ follow the books with no reload, a month keeps its last figures while new ones a
 are stored, the month list shows Loading… until then, a month ends and a markup starts at midnight Pacific,
 a close's buttons stay off for that month while it is sent and once it succeeds, with Close month itself off after a month switch, a failed close turns them back on, and features and attempts are read on selection once the month's figures are stored, and again when the figures or the markup in effect change. The Plugins guide's Skill refinement section says Refine skills
 launches only inside a Task QA chat, so Task QA's switch (Admins only until saved) comes before Skill refinement's
-own (Everyone until saved). Run setup and Plugins say harness availability updates while open as credentials change; Run setup also names server changes. Since STA-866 (2026-12-12) the Plugins guide's Pick your own section has a paragraph (`settings-plugins-pick-your-own-lists`) saying the picker lists the saved key's models on open and another key's when its route is chosen, searches the OpenRouter catalog only on typing, Free only or Show more, keeps an unusable route disabled with its reason, confirms a saved model past the held page with one lookup and names it when delisted, offers Show more again after a failed search, and says a switched-to key's model list has not loaded. The Plugins guide's outside-the-app list names the Open Code Review traces artifact, its 14 days and the credential words `keep_traces.py` matches (2026-11-19), and says a file is left out when a credential still shows once marks are removed, JSON escapes read first, and `test_docs_seed_content.py` holds the name, days and words equal to the workflow's upload and the script's. The Plugins guide's Alert triage paragraph says a ready report is kept only when the pull request is open, not a draft, its merge state is CLEAN, no review thread is unresolved, and no check is pending or failed. Since 2026-12-05 (STA-446) a second Alert triage paragraph (`settings-plugins-alert-triage-refused`) says the plugin posts once to its Slack channel when it cannot start runs, naming the credential, its roles and why it cannot be used (revoked, including a key its provider rejected, expired, or owned by an inactive account) but never the key, or the role whose credential was deleted; that held alerts start with the next alert mail after the fix; and that it posts again for a different reason, or for the same one after a new alert has started a run. The Credentials guide's lead links Who pays instead of saying compute is metered,
+own (Everyone until saved). Run setup and Plugins say harness availability updates while open as credentials change; Run setup also names server changes. Since STA-866 (2026-12-12) the Plugins guide's Pick your own section has a paragraph (`settings-plugins-pick-your-own-lists`) saying the picker lists the saved key's models on open and another key's when its route is chosen, searches the OpenRouter catalog only on typing, Free only or Show more, keeps an unusable route disabled with its reason, checks a saved model past the held page at in-app plugin run time and refuses the run if the credential no longer lists it, while external plugin cards confirm it on the page, offers Show more again after a failed search, and says a switched-to key's model list has not loaded. Since STA-872 (2026-12-13) it says the card holds the whole list of each key the saved picks name, so those models show with no further read and a model the key lists but cannot serve now is refused from the start, and that a key whose card holds only the first page of a longer list, or none, is listed on open. The Plugins guide's outside-the-app list names the Open Code Review traces artifact, its 14 days and the credential words `keep_traces.py` matches (2026-11-19), and says a file is left out when a credential still shows once marks are removed, JSON escapes read first, and `test_docs_seed_content.py` holds the name, days and words equal to the workflow's upload and the script's. The Plugins guide's Alert triage paragraph says a ready report is kept only when the pull request is open, not a draft, its merge state is CLEAN, no review thread is unresolved, and no check is pending or failed. Since 2026-12-05 (STA-446) a second Alert triage paragraph (`settings-plugins-alert-triage-refused`) says the plugin posts once to its Slack channel when it cannot start runs, naming the credential, its roles and why it cannot be used (revoked, including a key its provider rejected, expired, or owned by an inactive account) but never the key, or the role whose credential was deleted; that held alerts start with the next alert mail after the fix; and that it posts again for a different reason, or for the same one after a new alert has started a run. The Credentials guide's lead links Who pays instead of saying compute is metered,
 and its model-list section explains that a key awaiting its first check stays pending
 if a different key was refused. It distinguishes shared CLI-kind lists from each
 Anthropic, CheaperInference, DeepSeek, Google, OpenAI and OpenRouter API key's stored
@@ -297,8 +329,9 @@ Its sign-in table names that file for Codex and a separate grok login for Grok, 
 `test_docs_seed_content.py` holds each row to the home the guide's code signs that CLI in under
 (`CODEX_HOME="$HOME/<dir>" codex`, spaces or tabs between, on one line): the row must name `~/<dir>/auth.json`, and a home whose line runs no `codex` command fails. `codex` counts when whitespace, a shell metacharacter (`|&;()<>`) or the line's end follows it, so `codex<&0` passes and `codex-login` fails. A home set any other way, such as unquoted `CODEX_HOME=~/.codex-other`, fails too, so no home skips these checks. Its Studio section explains that an interrupted
 load is shown after its reservation expires and that the owner or a queued run can start a new load.
-The CLI guide's Set up uses a checkout with the Python `cli/pyproject.toml`
-declares until the first PyPI release (STA-790).
+The CLI guide gives separate `uv tool install` and `pip install` commands for the verified
+`standardenvs` release. Set up also covers the Python floor in `cli/pyproject.toml` and
+the checkout option for the pinned Harbor fork (STA-790).
 It links to the public CLI reference at `https://standardenvs.com/docs/cli` (STA-855).
 The CLI guide's and Task format guide's opening paragraphs say a task also runs under stock `harbor run` unless it
 relies on a change the platform has made to Harbor (2026-12-11; `test_docs_seed_content.py` checks both).
@@ -334,6 +367,11 @@ The Admin settings guide's Dataset imports section says when a registered import
 The Task format guide's Separate verifier approval section explains when Docker and
 GCP Batch require approval and how to run a draft without privileged verifier settings.
 
+Credentials covers CLI proxy setup, refresh and direct backend calls. Plugins
+distinguishes reviewer order authentication from the CLI client key. Benchmarks,
+Custom benchmarks, Evaluations and Run setup walk through the agent, its
+reasoning level and the independent CLI judge selection.
+
 The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
 address, header, model and level, one `curl` per protocol and each refusal. Its examples name
 `https://gateway.standardenvs.com`, and one note before the first example says an installation with
@@ -350,6 +388,10 @@ sends it, so only its row is checked. Its "Prompt caching on Claude calls" part 
 2026-11-20) lists the conditions `fill_end_marker` applies; no test holds that text to the
 hook. The Credentials lines open the section
 through the `ui.openGuide` action.
+Its Your keys section describes the Runs button for active keys, session grouping,
+no-session single-call rows, owner-only live totals, paging, unknown or partial
+usage, the unavailable state without a live connection (STA-509), and opening a run
+to list its recorded call metadata in order with live updates and cursor paging (STA-510).
 Its Call records section describes the Settings Delete saved call records action, confirmation, live
 pending/completion status and request errors. The registered `settings-api-keys-call-records-deletion`
 target follows and reveals that passage. The section also describes the account-scoped API, account deletion,

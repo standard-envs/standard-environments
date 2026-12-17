@@ -11,7 +11,7 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-12-12T16:44:03Z"
+timestamp: "2026-12-14T02:19:48Z"
 status: stable
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
@@ -192,8 +192,11 @@ which reaches both the catalog route price and the gateway registration.
 
 **CLI API proxy (STA-852).** The pinned Antigravity adapter accepts
 `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_API_KEY` and the OpenAI wire protocol.
-The source contract and the retained smoke evidence are separate. A proxy
-trial needs both, as other gateway trials do.
+The adapter uses those settings for the proxy endpoint and client key. No
+LiteLLM route or gateway smoke proof is involved. Proxy routes offer reasoning
+effort when the harness accepts it and the saved model lists compatible levels.
+Harbor checks and trial rendering apply the pinned CLI transport settings
+after user option admission. Grok and Pi require their chat protocol options.
 
 **Own-key upstreams (2026-10-22):** a stored Anthropic, OpenAI or OpenRouter API key
 adds a `byo_api_key` route the same way, from its `PROVIDER_UPSTREAMS` row, to every
@@ -355,17 +358,31 @@ key's models are read when the viewer picks its route (the row read naming it, t
 listing of the key the card is then on). The combobox (`searchOnDemand`) opens on the embedded
 list and starts the live search at the first query, Free only change or Show more; while the
 embedded `modelCatalog` or `gatewayModels` is `truncated` it offers Show more before any
-search, and pressing it runs the first page (offset 0). `useDelistedTargetConfirmation` is
-unchanged: a saved pick past the embedded page still does its one `limit=1` lookup, and a
-confirmed-delisted model is still refused as "no longer offered". A stored plugin card holds
-an own-key route's `choices` only (`_own_key_route`, `include_models=False`), so the selected
-key's display names, prices and efforts still come from its listing until a card carries them.
+search, and pressing it runs the first page (offset 0). In-app plugin settings skip the saved-pick
+delisting lookup; plugin run admission validates the model against the selected credential and
+refuses an unavailable gateway model. External plugin cards and the launchers still use `useDelistedTargetConfirmation`:
+a saved pick past the embedded page gets one `limit=1` lookup, and a confirmed-delisted platform
+pick is refused as "no longer offered". Since STA-872 a stored plugin
+card's route on each own key its picks name holds that key's whole fresh stored list, each model
+under its choice id (`_own_key_route(models=True)`); `storedListings` (harness-routing.ts) hands it
+to the plugin page and its selector as that key's listing, so no listing read is sent for it and a
+held or in-flight one is dropped. A page of a longer list, a list not fresh or with a deadline and
+an older card carry `choices` only; they and every `GET /agents` row are read as above.
 A failed first search puts Show more back (the combobox clears its asked state), so pressing it asks again.
 An own-key route the roster emitted unread (no freshness, models or choices, as `_own_key_route` does for a key the
 card did not pick) proves no absence: `ownKeyRouteUnread` (harness-routing.ts) keeps `ownKeyRouteLacksModel` false for it and
 `routeLacksModelRefusal` (target-refusal.ts) says "<key>'s model list has not loaded" until its listing lands, for
 the launchers too; the refusal still blocks Save and Run, and read, unavailable and populated routes are worded as before.
 Not verified here: Zero-served cards in a live database (the checks used synthetic transport).
+
+The Settings, Workbench and benchmark pickers show one option per key and Harbor
+name on a fresh gateway list. Both supported IDs find that option. A new pick uses
+the roster's selection ID or, for a model only the full listing supplies, its Harbor
+name. Reopening, clicking or pressing Enter on the selection keeps the saved ID,
+including both `model` and `picked_model` on a plugin save. Each role keeps its own
+spelling. The selected key supplies the price, availability and reasoning tiers.
+When a search misses the selected row, the picker pins it without counting it as
+a match. Free only still hides a paid row.
 
 A row picked from that search on a gateway route launches on the gateway even when
 it is past the embedded page (2026-10-07): `agentOffersGatewayModel` accepts a

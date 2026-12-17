@@ -13,7 +13,7 @@ check is `user_id` equality with no `is_admin` branch, and `CredentialForbidden`
 is a 403 rather than a 404 -- an admin who reaches for someone else's
 credential gets told no, not told it does not exist.
 
-**No route returns a stored secret**: plaintext resolves only via `resolve_for_run`;
+Vault reads omit secrets. An authenticated review order carries its CLI login.
 `POST /settings/api-keys` shows a new CLI key once and stores only its hash.
 """
 
@@ -114,7 +114,7 @@ from ge_api.services.api_keys import (
     list_own_keys_with_gateway_access,
     revoke_own_key,
 )
-from ge_api.services.api_proxy import discover_proxy
+from ge_api.services.api_proxy import discover_proxy, store_proxy_catalog
 from ge_api.services.credential_usage import (
     CredentialUsageReport,
     check_credential_usage,
@@ -505,7 +505,7 @@ def _refuse_disabled_byok(
     """409 for new custody of a gateway-only key while user-funded routing is off."""
     if (
         provider in gateway_only_credential_providers()
-        or kind is CredentialKind.API_PROXY
+        and kind is not CredentialKind.API_PROXY
     ) and not services.settings.cheaperinference_byok_enabled:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -848,10 +848,7 @@ async def refresh_credential_models(
                 await check_tailnet(
                     session, principal.user_id, tailnet_id, auth_key.ref
                 )
-            credential.proxy_models = [
-                model.provider_model_id for model in listing.models
-            ]
-            credential.proxy_listed_at = listing.observed_at
+            store_proxy_catalog(credential, listing)
             await session.flush()
             return CredentialModelsRefreshRead(requested=[])
     # Review (2026-11-19), shown invalid: refreshes queue on the row lock, held for one
@@ -2076,7 +2073,7 @@ async def post_plugin_order(
         model=order.model,
         effort=order.effort,
         credential="api_key"
-        if order.credential is CredentialKind.API_KEY
+        if order.credential in (CredentialKind.API_KEY, CredentialKind.API_PROXY)
         else "sign_in",
         env=dict(order.env),
         files=dict(order.files),

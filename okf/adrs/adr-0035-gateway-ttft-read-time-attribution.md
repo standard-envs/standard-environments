@@ -19,6 +19,7 @@ related:
   - "okf/architectures/lane-contract.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-121"
+  - "https://linear.app/standard-environments/issue/STA-940"
 ---
 
 # ADR-0035: Gateway Time to First Token by Read-Time Trial Attribution
@@ -26,7 +27,9 @@ links:
 ## Status
 
 Accepted for [STA-121](https://linear.app/standard-environments/issue/STA-121) on 2026-12-11
-(decision 1, option A, and decision 2, per model).
+(decision 1, option A, and decision 2, per model). Decision 3 builds no judge-model
+backfill: 0 of 3,511 rows had a job judge route, and sampled stored reward files
+named `judge.agent` but no `judge.model`.
 
 ## Context
 
@@ -40,7 +43,9 @@ benchmark jobs that used the gateway each fell inside exactly one trial's agent 
 
 The score drain attributes calls when it reads them. A routed job's successful calls to the
 route's own model go to the trial they name, else to the one trial whose agent window holds the
-call's start, else, where windows overlap, to the trial that holds all its session's other calls. A
+call's start, else, where windows overlap, to its session's owner if that trial's window holds the
+call. A session gets an owner only when an assigned call names a trial or starts in a unique open
+window, and all assigned calls in the session agree on that trial. A
 call names the route's model, or its gateway entry where the route stores one (`deployment_alias`:
 a login's alias, or a self-hosted endpoint's). Any other call is left out, never guessed. The
 registry stores each trial's p50 and p90 delay in milliseconds. Untimed calls can establish
@@ -62,9 +67,12 @@ can be projected too.
 
 Every lane and harness that calls its model through the gateway gets the rows with no client or
 key change. Calls made in the verifier phase or before the agent starts, failed or disconnected
-calls, judge calls and calls to other models (a harness's background model included) do not count. Two trials of one job that run
-at once with no session header leave their shared calls unplaced. Until a run of two or more
-concurrent trials is measured, how often that happens is unknown.
+calls, judge calls and calls to other models (a harness's background model included) do not count.
+Job keys carry no trial id, so a session needs a call in a unique open window to gain an owner unless
+the client names a trial. In concurrent attempts or targets in one job, such as pass@k or multi-target
+run groups, an attempt whose whole agent window overlaps sibling windows can have all its calls left
+unplaced even with a session header. On 2026-12-13 the principal chose to document this limit and
+observe overlap in the live two-round concurrent check, rather than add per-trial keys or headers.
 
 Each score rebuild that covers the trial computes TTFT from its remaining calls (`_metric_values`,
 `score_projection.py:471`). A rebuild covers a trial when a job in its lineage changes, or when a

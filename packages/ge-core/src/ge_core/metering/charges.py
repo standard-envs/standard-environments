@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from ge_core.metering.payer import Payer
-from ge_core.metering.pricing import estimate_from_rate
+from ge_core.metering.pricing import (
+    _CENT_SNAP,
+    MICROS_PER_CENT,
+    SERVICE_MINIMUM_SECONDS,
+    estimate_from_rate,
+    service_for,
+)
 from ge_core.metering.usage import BILL_DAY
 
 #: The first bill day whose launches are charged; earlier ones carry an older markup.
@@ -38,3 +44,32 @@ def charge_cents(
         return None
     ran = (ended_at - running_at).total_seconds() if running_at is not None else 0.0
     return estimate_from_rate(lane, charge_micros_per_second, Decimal(str(ran)))
+
+
+def running_charge_cents(
+    *,
+    lane: str,
+    charge_micros_per_second: Decimal | None,
+    started_at: datetime,
+    running_at: datetime | None,
+    now: datetime,
+) -> int:
+    """In-flight whole cents accrued so far for an open, running attempt; 0 while
+    queued, unpriced, or launched before charges began."""
+    if (
+        charge_micros_per_second is None
+        or running_at is None
+        or not launch_is_charged(started_at)
+    ):
+        return 0
+    elapsed = Decimal(str(max((now - running_at).total_seconds(), 0.0)))
+    minimum = SERVICE_MINIMUM_SECONDS.get(service_for(lane), Decimal(0))
+    return estimate_from_rate(lane, charge_micros_per_second, max(elapsed, minimum))
+
+
+def transfer_charge_cents(total_charge_micros: Decimal) -> int:
+    """Whole cents (half up) from summed exact transfer charge micro-dollars."""
+    if total_charge_micros <= 0:
+        return 0
+    cents = (total_charge_micros / MICROS_PER_CENT).quantize(_CENT_SNAP)
+    return int(cents.quantize(Decimal(1), rounding=ROUND_HALF_UP))

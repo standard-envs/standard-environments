@@ -119,6 +119,11 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/openrouter_sync.py"
   - "packages/ge-core/src/ge_core/models/model_*.py"
   - "infra/litellm/gcp/**"
+  - "services/api/src/ge_api/db/tables/gateway_routes.py"
+  - "services/api/migrations/versions/20261206_gateway_key_runs.py"
+  - "services/worker/src/ge_worker/gateway_key_runs.py"
+  - "services/worker/src/ge_worker/call_record_backfill.py"
+  - "services/worker/src/ge_worker/call_record_deletion.py"
 ---
 
 # Platform Gateway Architecture
@@ -153,30 +158,50 @@ listing must still match the version of the owner's Tailscale key used for
 discovery. Omitting the network on a key rotation retains the link. Explicit
 null clears it. For a public proxy
 the API checks every resolved address.
-The worker checks the destination against the frozen route and resolves it again.
-The worker signs the address, URL and key with `GE_METER__GATEWAY_HOOK_TOKEN`.
-The login entry points at the private LiteLLM listener's `/ge-cli/` route on port
-4000. Deploy the updated `ge_callbacks.py` with the matching `GE_GATEWAY_API_TOKEN`.
-This route checks the signature and forwards inference to the signed public IP over
-HTTPS with the original hostname. Overlapping public calls share an HTTPX
-pool only for the same verified signature, which binds the URL, IP and key.
-Two hostnames on one IP therefore keep separate TLS connections.
-Claude uses Messages and the other providers use
-the OpenAI-compatible endpoint. Each task or role receives its own GE key.
-For Tailscale, the worker signs the credential and network IDs in place of the IP.
-LiteLLM sends the signature and operation to `GE_GATEWAY_API_URL` at
-`/internal/gateway/tailnet`. Overlapping calls on one signed network share
-one HTTPX connection pool per gateway process. Calls wait for a free connection
-before reaching the web relay. On both paths the gateway discards cookies
-and closes the pool when the last call ends. The web relay streams only the required headers
-and body. The API checks the hook token, re-derives the signature from the active
-credential and fetches the owner's linked key. Only this process has both keys.
+A CLI API proxy has no LiteLLM registration, saved-key sync, named gateway
+address or virtual key. On 2026-12-14 production had no job or plugin
+gateway routes for proxy credentials, so removing the old forwarder needed no drain.
+The worker gives each CLI its endpoint and key through
+its existing provider settings. The CLI sends the model ID and selected effort
+to the public proxy directly. The proxy controls what the client key can do.
+Both the credentials guide and `landing/public/llms.txt` advise using a
+dedicated key for trusted runners and tasks because the runner receives it.
+
+For a linked network the CLI posts to
+`/api/cli-proxy/<credential_id>/v1/<operation>` on the public HTTPS origin
+(`GE_WORKER_TASK_QA_API_URL` or `GE_API_WEB_ORIGIN`). The web route forwards the
+request to the API without cookies. The bridge shutdown closer (`withShutdownClose`)
+covers this proxy and every other proxied response: on `SIGTERM` or a body starting
+after shutdown began, SSE closes cleanly and non-SSE errors, so `server.close()` drains
+without making a truncated transfer look complete.
+The API verifies a signed grant against
+the current proxy secret, vault reference, URL, credential ID and network ID.
+The worker signs a separate grant for each selected agent model. The private
+channel uses the harness and model together to match a grant to a trial.
+A refresh leaves the models selected for a running role unchanged. An agent or CLI judge with
+no explicit model uses the saved list. A task-default proxy judge gets only the rubric model. The task workflow, analysis or chat generation must
+still be active. External review orders expire after the workflows' 60 minutes.
+Before opening the socket the API spools each request to an anonymous temporary
+file. The control-plane image puts these files on the container's private
+`/dev/shm` so uploads cannot fill `/run/ge`. A full upload volume returns 507
+before the API contacts the peer. The API reads one top-level `model` field through a read-only mapping.
+Duplicate or mixed-case spellings are ambiguous across peers. After the
+upload it reloads the credential and key, then checks the grant, launch and
+requested model again before connecting. It replays the original bytes in
+chunks as plain JSON and streams the response. The peer receives no caller
+content encoding or charset that could change which model it reads.
+The request closes the file as soon as it sends the last chunk, or on interruption.
+The API asks for an uncompressed reply and streams raw bytes. If the peer
+returns a compressed body, the API closes the connection and returns 502.
+The API reads the current network key after checking the grant. It substitutes the stored client key for the private hop.
 `ge-tailnet` joins an ephemeral userspace node with in-memory state, selects
 the advertised peer by its full DNS name and bridges TLS bytes over a private
-Unix socket. A disconnect during the dial cancels it. Both relays preserve
+Unix socket. A disconnect during the dial cancels it. The web and API handlers preserve
 repeated query parameters and close their upstream connections even if the
 caller disconnects before receiving headers. Messages requests on the private
 relay use the stored client key in `x-api-key`. Socket reuse requires the same link, auth key, peer and port.
+Concurrent CLI streams to that socket share a single HTTPX connection pool.
+Each request keeps its own headers and cookies. The last lease closes the pool.
 The last stream releases its lease and an idle node disconnects after a minute.
 [ADR-0040](../adrs/adr-0040-cli-api-proxy.md) covers the boundary.
 
@@ -1104,6 +1129,10 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   none at submit: the `google` row serves `ModelSurface.TASK_JUDGE`, the judge a task's own
   rubric names, but the launch no longer hands it to the verifier (next bullet). Cursor, Meta and xAI with no selector
   are unverified against LiteLLM (2026-11-21, issue 2493).
+- **A task-default judge on a CLI proxy.** The same rubric inspection below drops
+  an unused judge binding before the worker reads its secret. A single listed
+  rubric model selects the matching native judge CLI, model and default effort.
+  Incompatible or mixed rubrics need an explicit judge. No gateway route is created.
 - **A task-default judge on a saved key (2026-11-21, #2527).** When the job names no
   `REWARDKIT_JUDGE` and binds a saved API key as judge, the worker reads every rubric TOML
   the task and its steps carry (`task_judge.RUBRIC_GLOBS`) and never gives the verifier the raw
@@ -1322,11 +1351,16 @@ of these hold:
   set; such a call goes as sent, and no production deployment carries the end point
   there.
 - The client's markers number 1 to 3. `_markers_in` counts a `cache_control` or
-  `prompt_cache_breakpoint` on a message, on a block of its content, on a system block
-  and on a tool (or its `function`), a marker nested in a block's own `content`
-  included, because Anthropic counts those toward its limit of 4. It reads no tool
-  schema and no `tool_use` input, so a property called `cache_control` there is the
-  client's data and counts for nothing.
+  `prompt_cache_breakpoint` on a message, on a block of its content, on a system block,
+  on a tool (or its `function`) and on a `tool_calls` entry's own
+  `cache_control`, a marker nested in a block's own `content` included, because Anthropic
+  counts those toward its limit of 4. LiteLLM counts a tool call's own `cache_control`
+  (`anthropic_cache_control_hook.py`, `_tool_call_carries_cache_breakpoint`) and copies it
+  onto the `tool_use` block (`prompt_templates/factory.py`, `convert_to_anthropic_tool_invoke`).
+  The walk reads that one key and not the entry's `function`, which holds the tool's
+  arguments. It reads no tool schema and no `tool_use`
+  input, so a property called `cache_control` there is the client's data and counts
+  for nothing.
 - The last message holds no marker anywhere: on the message, on any of its blocks, or
   inside a block's own content. Such a marker is the client's end marker; it stays as
   sent, TTL included, and the fill adds no second one.
@@ -1734,6 +1768,39 @@ count matches what `--apply` links. A filled row is not scanned again, so run `-
 the jobs in flight when the new callback rolled out have finished: a call whose trial lands
 later stays unlinked.
 
+**SE-key run summaries (STA-509, storage, [ADR-0051](../adrs/adr-0051-gateway-key-run-summaries.md)).**
+The gateway's stored session identifies a run within the indexed call's owner and SE key prefix.
+A call with no session is a run of its own. W3C trace IDs and time gaps do not decide membership.
+The run id is a SHA-256 of the owner, key prefix and session (or the call's object name), so the
+summary copies neither the session header nor the object name.
+
+The call record's nullable `run_summary_id` names the run that has counted the call. Only the
+rows the index insert's `ON CONFLICT DO NOTHING` returns add to `gateway_key_runs`, so a
+redelivered notice adds nothing. The same transaction updates the call count, the token and cost
+sums, a known count beside each, and the earliest start and latest end. An unknown value does not
+count as zero usage. Each delete (owner deletion, expiry, the creation-time backfill) subtracts
+only the counted rows its `RETURNING` names. The legacy metadata fill locks the source row, then
+subtracts its old contribution and adds the new one. Each summary upsert locks its runs in key
+order. After a removal, one `UPDATE` recomputes start and end from the run's remaining calls, and
+a run with no calls left is deleted. Zero publishes only the named summary columns (never the call
+index or its object locators); the Settings > API keys Runs panel subscribes to the expanded active
+key. The query anchors the related summaries on the verified account's matching unrevoked key row;
+a missing key is not an empty run list. Without a live replica the panel is unavailable, and
+pending or refused reads show no cached rows. Known usage and cost counts distinguish unknown,
+partial and zero values.
+
+Once the new worker has replaced the old one and the jobs in flight at the callback rollout have
+finished, as above, run the existing `call_record_backfill --apply`.
+It also counts each unmarked SE row that names an owner and key prefix into its run, in keyset
+batches, without downloading objects, and leaves every other SE row uncounted. An old-callback
+row (above) with no prefix whose object is missing or unreadable is read again by each later run
+and counted once its object supplies a prefix. Once the fill has set a row's `ended_at` or
+`trace_id`, no later run reads it again. Separately, the worker's `backfill_creation_times`
+deletes an index row whose object is missing and whose `object_created_at` is NULL.
+Each batch locks its source rows and writes their markers and summaries in one transaction. A
+rerun does not count marked rows again, and a dry run commits nothing. The migration changes no
+rows, and no timer rebuilds the summaries.
+
 No object names a trial: job keys are minted per job (`litellm_route_lifecycle.py`, with no
 trial id), and a 2026-11-30 sample of 360 objects found no `owner.trial_id` and no
 `ids.parent_agent`. The backfill gives each job call it scanned with no `trial_id` the one trial of its
@@ -1751,7 +1818,13 @@ Like `settle_saved_key`, it re-reads the row after each write, so when two worke
 drain the same ask, an older value landing last is written over; a switch still changing after
 `SETTLE_ROUNDS` fails the drain, so its asks stay for the retry.
 The callback reads that credential with `read_saved_key` on every call, as the hook reads saved keys,
-so a change counts from the first call after the worker writes it. No credential means on. A deleted person's switch is written
+so a change counts from the first call after the worker writes it. A gateway database with no credential
+for the person, such as a new one after a gateway move, makes the callback ask the API once,
+`POST /internal/gateway/record-switch` with the same token and web relay as First use. The API answers 503
+with no gateway configured; otherwise it runs `settle_record_switch` from the row, and the callback reads the
+credential again. Until that write lands, or when the API answers anything but 204, the call keeps no record.
+The worker writes a change only to the current gateway, so a gateway that still holds an older credential
+keeps that value. A deleted person's switch is written
 off. One switch covers SE, job and plugin keys. It is not on the key's metadata because
 `/key/update` replaces a key's whole metadata and would wipe `ge_user_id` (probe 2026-11-10).
 
@@ -1768,7 +1841,10 @@ the insert and post-commit check. A notice with no valid creation time is stored
 unindexed. `GET /settings/gateway-calls/records` and `GET /settings/gateway-calls/sessions`
 provide owner-scoped metadata reads (no admin bypass, `Cache-Control: private, no-store`,
 immediately excluding rows covered by a caller's pending `gateway_call_deletions` cutoff or
-account tombstone, and omitting raw GCS `object_name` paths). No page reads the record contents yet.
+account tombstone, and omitting raw GCS `object_name` paths). The Runs panel lists stored
+summary rows from Zero, and opening a run reads its indexed call metadata from
+`GET /settings/gateway-calls/records` filtered by `se_key_prefix` and `run_summary_id`
+(woken by `gateway_calls:<user_id>` and `gateway_call_deletion:<user_id>`); no page reads request or response bodies yet.
 Settings → Call records offers Delete saved call records, with a confirmation, disabled action
 while pending, a completion status and request errors.
 `POST /settings/gateway-calls/deletion` asks to remove the caller's objects created through the
@@ -1822,7 +1898,7 @@ gateway's Cloud Run services. The merge's own release therefore applies the gran
 opens its own Storage client as that account and closes it when the ask settles or fails, so its
 sockets do not wait for garbage collection.
 
-**Reading records.** Find a person's calls in `gateway_call_records` by `user_id`, `key_kind`, `se_key_prefix` (partial index `ix_gateway_call_records_user_se_key_started` on `(user_id, se_key_prefix, started_at)` where `se_key_prefix IS NOT NULL`), `job_id`, `trial_id`, `saved_key`, `session`, `model`, `status`, `started_at` or index arrival `(created_at, object_name)` (concurrent index `ix_gateway_call_records_user_created_object`, migration `e4c81b9a2f07`, used by `GET /settings/gateway-calls/records` for keyset paging; live tailers pair `created_after` overlap reads with `call_id` deduplication so neither slow calls nor concurrent worker commits are skipped). Statement-level `AFTER INSERT`, `AFTER UPDATE` and `AFTER DELETE` triggers emit `ge_live_changes` notices for `gateway_calls:<user_id>` once per distinct affected owner per statement (ADR-0029; deletion requests hide rows on REST reads immediately and wake live streams when the worker deletes the rows). Each row also holds `trace_id`,
+**Reading records.** Find a person's calls in `gateway_call_records` by `user_id`, `key_kind`, `se_key_prefix` (partial index `ix_gateway_call_records_user_se_key_started` on `(user_id, se_key_prefix, started_at)` where `se_key_prefix IS NOT NULL`), `run_summary_id` (partial index `ix_gateway_call_records_user_se_key_run_summary` on `(user_id, se_key_prefix, run_summary_id)` where `run_summary_id IS NOT NULL`, matched by `GET /settings/gateway-calls/records?se_key_prefix=...&run_summary_id=...`), `job_id`, `trial_id`, `saved_key`, `session`, `model`, `status`, `started_at` or index arrival `(created_at, object_name)` (concurrent index `ix_gateway_call_records_user_created_object`, migration `e4c81b9a2f07`, used by `GET /settings/gateway-calls/records` for keyset paging; live tailers pair `created_after` overlap reads with `call_id` deduplication so neither slow calls nor concurrent worker commits are skipped). Statement-level `AFTER INSERT`, `AFTER UPDATE` and `AFTER DELETE` triggers emit `ge_live_changes` notices for `gateway_calls:<user_id>` once per distinct affected owner per statement (ADR-0029; deletion requests hide rows on REST reads immediately and wake live streams when the worker deletes the rows). Each row also holds `trace_id`,
 `traceparent`, `error_code`, `first_token_at`, `ended_at`, `duration_ms`, token counts
 (`prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_write_tokens`) and `cost_usd`;
 `object_name` is the object to fetch. Migration `9a3c7e51d2f4` added the nullable SE-key, trace,
@@ -1871,7 +1947,7 @@ before the provider call; the record reads LiteLLM's own copy of the request hea
 plugin traffic on their keys) is kept with its full request and response unless they turn the
 switch off. Turning it off stops recording once the worker has written the switch, and records
 already kept stay. The bucket
-is private and no page shows records yet. A body's `no-log: true` does not stop a record; the
+is private and no page shows the full records yet. A body's `no-log: true` does not stop a record; the
 switch is the one way. A provider key, an SE key, and any `api_key`, `api_base` or
 `litellm_credential_name` a client puts in the body are never written into a record.
 

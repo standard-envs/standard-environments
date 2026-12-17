@@ -308,6 +308,10 @@ class LaunchMeter(Protocol):
         """Write the usage record for an attempt about to start."""
         ...
 
+    async def started(self, attempt_key: str, running_at: datetime) -> None:
+        """Record when an open attempt entered its billable running state."""
+        ...
+
     async def ended(self, ending: PhaseEnding) -> None:
         """Close an attempt the runner finished with while the job runs on."""
         ...

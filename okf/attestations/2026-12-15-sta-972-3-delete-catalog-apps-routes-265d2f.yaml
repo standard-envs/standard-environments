@@ -1,0 +1,77 @@
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "codex/sta-972-3"
+  at: "2026-12-15T04:35:11.755012Z"
+  kind: reread
+  status: pass
+  method: "Read the decision against the catalog router, component schemas, OpenAPI paths, app slug mapping, draft footer and publication joins. Other retirement stages were outside this check."
+  details: "Retire app listing, submission and review. Keep both component operations."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-972-3"
+  at: "2026-12-15T04:35:14.101508Z"
+  kind: reread
+  status: pass
+  method: "Compared the operation and kind rules with the generator, the catalog paths in OpenAPI and the generated inventory diff. Other endpoints were outside this check."
+  details: "The inventory drops three app operations and retains the component read and write."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-972-3"
+  at: "2026-12-15T04:35:16.475768Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for /catalog/apps, /catalog/components, CatalogApp, CredentialIn, McpToolIn, UserCredentialCreate, McpTransport, catalog_apps and registry_components. Did not reread these notes."
+  details: "The shared schemas or OpenAPI document changed outside the subjects of these notes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-972-3"
+  at: "2026-12-15T04:35:16.475768Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for /catalog/apps, /catalog/components, CatalogApp, CredentialIn, McpToolIn, UserCredentialCreate, McpTransport, catalog_apps and registry_components. Did not reread these notes."
+  details: "The shared schemas or OpenAPI document changed outside the subjects of these notes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-972-3"
+  at: "2026-12-15T04:35:16.475768Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for /catalog/apps, /catalog/components, CatalogApp, CredentialIn, McpToolIn, UserCredentialCreate, McpTransport, catalog_apps and registry_components. Did not reread these notes."
+  details: "The shared schemas or OpenAPI document changed outside the subjects of these notes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-972-3"
+  at: "2026-12-15T04:35:16.475768Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for /catalog/apps, /catalog/components, CatalogApp, CredentialIn, McpToolIn, UserCredentialCreate, McpTransport, catalog_apps and registry_components. Did not reread these notes."
+  details: "The shared schemas or OpenAPI document changed outside the subjects of these notes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-972-3"
+  at: "2026-12-15T04:35:16.475768Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for /catalog/apps, /catalog/components, CatalogApp, CredentialIn, McpToolIn, UserCredentialCreate, McpTransport, catalog_apps and registry_components. Did not reread these notes."
+  details: "The shared schemas or OpenAPI document changed outside the subjects of these notes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-972-3"
+  at: "2026-12-15T04:35:16.475768Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for /catalog/apps, /catalog/components, CatalogApp, CredentialIn, McpToolIn, UserCredentialCreate, McpTransport, catalog_apps and registry_components. Did not reread these notes."
+  details: "The shared schemas or OpenAPI document changed outside the subjects of these notes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-972-3"
+  at: "2026-12-15T04:35:16.475768Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for /catalog/apps, /catalog/components, CatalogApp, CredentialIn, McpToolIn, UserCredentialCreate, McpTransport, catalog_apps and registry_components. Did not reread these notes."
+  details: "The shared schemas or OpenAPI document changed outside the subjects of these notes."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-972-3"
+  at: "2026-12-15T04:35:16.475768Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for /catalog/apps, /catalog/components, CatalogApp, CredentialIn, McpToolIn, UserCredentialCreate, McpTransport, catalog_apps and registry_components. Did not reread these notes."
+  details: "The shared schemas or OpenAPI document changed outside the subjects of these notes."
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "codex/sta-972-3"
+  at: "2026-12-15T05:29:53.266969Z"
+  kind: reread
+  status: pass
+  method: "Compared the revised stages with both route tests, the regenerated OpenAPI and REST paths, API image_build references, worker catalog source and settings, and the catalog/mcp directory. Did not recheck other ADR sections."
+  details: "The draft and catalog app APIs have retired. Component routes remain and worker cleanup is planned."

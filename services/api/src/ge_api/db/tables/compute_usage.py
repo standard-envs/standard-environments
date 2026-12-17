@@ -28,6 +28,7 @@ from ge_core.metering.usage import AmountKind, PriceSource, UsageSource
 #: Every table here gets `trg_<table>_append_only` from its migration.
 COMPUTE_USAGE_APPEND_ONLY_TABLES = (
     "compute_usage_attempts",
+    "compute_usage_starts",
     "compute_usage_closes",
     "compute_usage_measurements",
     "compute_usage_amounts",
@@ -35,6 +36,7 @@ COMPUTE_USAGE_APPEND_ONLY_TABLES = (
     "compute_prices",
     "compute_markups",
     "compute_month_closes",
+    "transfer_usage_events",
 )
 
 
@@ -118,6 +120,55 @@ class ComputeUsageAttempt(Base):
         sa.ARRAY(sa.Text), nullable=False, server_default=sa.text("'{}'")
     )
     recorded_at: Mapped[datetime] = created_at()
+
+
+class ComputeUsageStart(Base):
+    """When one open attempt entered its billable running state (append-only)."""
+
+    __tablename__ = "compute_usage_starts"
+
+    attempt_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("compute_usage_attempts.attempt_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    running_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    recorded_at: Mapped[datetime] = created_at()
+
+
+class ComputeUsageActive(Base):
+    """Currently open attempts maintained by triggers for server-only in-flight reads;
+    never replicated to Zero (ADR-0020, ADR-0044)."""
+
+    __tablename__ = "compute_usage_active"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "charge_micros_per_second IS NULL OR charge_micros_per_second >= 0",
+            name="charge_rate_non_negative",
+        ),
+        sa.CheckConstraint(
+            "cost_micros_per_second IS NULL OR cost_micros_per_second >= 0",
+            name="cost_rate_non_negative",
+        ),
+        sa.Index("ix_compute_usage_active_org", "organization_id"),
+        sa.Index("ix_compute_usage_active_user", "user_id"),
+    )
+
+    attempt_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("compute_usage_attempts.attempt_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    organization_id: Mapped[str | None] = mapped_column(sa.Text)
+    user_id: Mapped[str | None] = mapped_column(sa.Text)
+    feature: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    lane: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    subject_kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    subject_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    running_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    charge_micros_per_second: Mapped[Decimal | None] = mapped_column(sa.Numeric)
+    cost_micros_per_second: Mapped[Decimal | None] = mapped_column(sa.Numeric)
 
 
 class ComputeUsageClose(Base):
@@ -528,6 +579,44 @@ class ComputeUsageAttemptView(Base):
             "started_at_key",
             "attempt_key",
         ),
+        sa.Index(
+            "ix_compute_usage_attempt_views_month_user_billed",
+            "month",
+            "user_id",
+            sa.text("has_billed DESC"),
+            sa.text("billed_cents DESC"),
+            sa.text("started_at_key DESC"),
+            "attempt_key",
+            "attempt_id",
+            "organization_id",
+            "feature",
+            "owner_key",
+        ),
+        sa.Index(
+            "ix_compute_usage_attempt_views_month_user_estimate",
+            "month",
+            "user_id",
+            sa.text("has_estimate DESC"),
+            sa.text("estimate_cents DESC"),
+            sa.text("started_at_key DESC"),
+            "attempt_key",
+            "attempt_id",
+            "organization_id",
+            "feature",
+            "owner_key",
+        ),
+        sa.Index(
+            "ix_compute_usage_attempt_views_month_user_outcome",
+            "month",
+            "user_id",
+            sa.text("outcome DESC"),
+            sa.text("started_at_key DESC"),
+            "attempt_key",
+            "attempt_id",
+            "organization_id",
+            "feature",
+            "owner_key",
+        ),
     )
 
     attempt_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
@@ -595,3 +684,106 @@ class ComputeCharge(Base):
     charge_cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
     #: "running", "charged" or "not_charged".
     state: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+
+class ComputeSpendAlert(Base):
+    """The first alertable charge for an organization, month and threshold."""
+
+    __tablename__ = "compute_spend_alerts"
+
+    month: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    organization_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    threshold_cents: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True)
+    charged_cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+
+
+class TransferUsageEvent(Base):
+    """Append-only transfer event with exact micro-dollar cost and charge (ADR-0048)."""
+
+    __tablename__ = "transfer_usage_events"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "feature IN ('task_pull', 'harness_pull', 'mcp_pull', "
+            "'artifact_download', 'vm_transfer', 'task_push', 'trace_push')",
+            name="feature_known",
+        ),
+        sa.CheckConstraint(
+            "direction IN ('egress', 'ingress', 'nat')", name="direction_known"
+        ),
+        sa.CheckConstraint(
+            "subject_kind IN ('task', 'harness_version', 'mcp_server', "
+            "'trial', 'attempt', 'upload_session')",
+            name="subject_kind_known",
+        ),
+        sa.CheckConstraint("bytes >= 0", name="bytes_non_negative"),
+        sa.CheckConstraint(
+            "cost_micros_per_gib IS NULL OR cost_micros_per_gib >= 0",
+            name="cost_rate_non_negative",
+        ),
+        sa.CheckConstraint(
+            "charge_micros_per_gib IS NULL OR charge_micros_per_gib >= 0",
+            name="charge_rate_non_negative",
+        ),
+        sa.CheckConstraint(
+            "cost_micros IS NULL OR cost_micros >= 0", name="cost_non_negative"
+        ),
+        sa.CheckConstraint(
+            "charge_micros IS NULL OR charge_micros >= 0", name="charge_non_negative"
+        ),
+        sa.CheckConstraint(
+            "charge_micros_per_gib IS NULL OR cost_micros_per_gib IS NOT NULL",
+            name="charge_rate_requires_cost",
+        ),
+        sa.CheckConstraint(
+            "charge_micros IS NULL OR cost_micros IS NOT NULL",
+            name="charge_requires_cost",
+        ),
+        sa.Index(
+            "ix_transfer_usage_events_org_occurred", "organization_id", "occurred_at"
+        ),
+        sa.Index("ix_transfer_usage_events_user_occurred", "user_id", "occurred_at"),
+        sa.Index("ix_transfer_usage_events_occurred", "occurred_at"),
+    )
+
+    event_id: Mapped[UUID] = _uuid_pk()
+    #: Optional idempotency key per request or attempt transfer leg.
+    event_key: Mapped[str | None] = mapped_column(sa.Text, unique=True)
+    user_id: Mapped[str | None] = mapped_column(sa.Text)
+    organization_id: Mapped[str | None] = mapped_column(sa.Text)
+    feature: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    direction: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    transfer_kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    subject_kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    subject_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    bytes: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    region: Mapped[str | None] = mapped_column(sa.Text)
+    cost_micros_per_gib: Mapped[Decimal | None] = mapped_column(sa.Numeric)
+    charge_micros_per_gib: Mapped[Decimal | None] = mapped_column(sa.Numeric)
+    cost_micros: Mapped[Decimal | None] = mapped_column(sa.Numeric)
+    charge_micros: Mapped[Decimal | None] = mapped_column(sa.Numeric)
+    payer: Mapped[Payer] = mapped_column(
+        pg_enum(Payer, "compute_payer"), nullable=False
+    )
+    occurred_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    recorded_at: Mapped[datetime] = created_at()
+
+
+class TransferLedgerWatermark(Base):
+    """Sub-cent unposted transfer micro-dollars per enrolled organization (ADR-0048)."""
+
+    __tablename__ = "transfer_ledger_watermarks"
+    __table_args__ = (
+        sa.CheckConstraint("unposted_micros >= 0", name="unposted_non_negative"),
+    )
+
+    organization_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    unposted_micros: Mapped[Decimal] = mapped_column(
+        sa.Numeric, nullable=False, server_default="0"
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        Timestamp, nullable=False, server_default=sa.func.now()
+    )

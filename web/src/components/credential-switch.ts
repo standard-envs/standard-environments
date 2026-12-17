@@ -17,6 +17,7 @@ import {
   isByokRoute,
   nativeListIsWhole,
 } from "@/lib/harness-routing";
+import { isSelfHostedAlias } from "@/lib/self-hosted";
 import { cardRow, cardRowKey } from "@/lib/harness-versions";
 import { carryLaunchOptions } from "@/lib/launch-options";
 
@@ -97,7 +98,9 @@ export function targetForCredential(
   const catalogMatchesCredential =
     credential.id === agent.satisfyingCredentialId ||
     agent.credentialProvider === "openrouter";
+  const fromStudio = isSelfHostedAlias(target.providerModelId ?? "");
   const keepCurrentModel =
+    !fromStudio &&
     catalogMatchesCredential &&
     fromProvider === agent.credentialProvider &&
     (agentOffersNativeModel(agent, target.providerModelId) ||
@@ -106,6 +109,7 @@ export function targetForCredential(
   // to name (T14b); a gateway id is no native model, so it takes the list's first (PR 2688 r1).
   const keepForRefusal =
     Boolean(target.providerModelId) &&
+    !fromStudio &&
     !target.gateway &&
     fromProvider === agent.credentialProvider &&
     nativeListIsWhole(agent);
@@ -118,7 +122,7 @@ export function targetForCredential(
         ? target.providerModelId
         : firstSelectableNativeModel(agent)
       : undefined;
-  return carryLaunchOptions(agent, target, {
+  const next: RunTargetSelection = {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),
     credentialId: credential.id,
@@ -126,7 +130,8 @@ export function targetForCredential(
     ...(keepCurrentModel && target.modelFreshness
       ? { modelFreshness: target.modelFreshness }
       : {}),
-  });
+  };
+  return fromStudio ? next : carryLaunchOptions(agent, target, next);
 }
 
 /** A BYO gateway route (CheaperInference and kin) picked as a route: the run
@@ -143,7 +148,7 @@ export function targetForByokRoute(
   const offered = (id: string | undefined) =>
     id !== undefined &&
     id !== "" &&
-    (target.gateway === "litellm" ||
+    ((target.gateway === "litellm" && !isSelfHostedAlias(id)) ||
       (fresh
         ? fresh.some((model) => model.harborModelName === id && model.available)
         : agentOffersByokModel(agent, id, route.credentialId)));

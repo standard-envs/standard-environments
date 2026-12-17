@@ -1,0 +1,56 @@
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T04:21:56.904819Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0047-stripe-usage-meter-delivery.md in full (lines 1-96) against 20261215_stripe_transfer_deliveries.py, stripe_billing.py, transfer_metering.py, worker_wakes.py, and ge_worker/stripe_usage.py."
+  details: "STA-983: documented transfer_event_id (unique nullable UUID, no FK matching attempt_id), XOR check ck_stripe_usage_deliveries_exactly_one_source, ge:transfer:{event_id} queueing + queue:stripe-usage wake in _accumulate_and_post_ledger, pre-boundary sub-cent rollover, and migration c4e8a91b2d70 protected downgrade."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T04:21:59.204231Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md in full (lines 1-84) against transfer_metering.py and adr-0047-stripe-usage-meter-delivery.md."
+  details: "STA-983: added ADR-0047 cross-reference and one sentence in Decision 2 noting whole-cent transfer_charge debits enqueue stripe_usage_deliveries + queue:stripe-usage when stripe_usage_from covers occurred_at."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T04:22:01.508396Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited passages of okf/architectures/compute-usage-metering.md (lines 45-80, 150-170, 585-605) against 20261215_stripe_transfer_deliveries.py, stripe_billing.py, transfer_metering.py, and test_stripe_transfer_delivery_migration.py; remaining sections of compute-usage-metering.md were not re-read."
+  details: "STA-983: added migration, stripe_billing.py, and migration test to covers; documented transfer_charge queueing into stripe_usage_deliveries (attempt_id=NULL, transfer_event_id=event_id, ge:transfer:{event_id}) and pre-boundary watermark rollover."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T05:11:40.690503Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md in full (lines 1-84) after rebasing onto origin/main 04ef54d88 and resolving the Decision 2/3 conflict against transfer_metering.py and adr-0047-stripe-usage-meter-delivery.md."
+  details: "STA-983 rebase onto 04ef54d88: preserved PR #4013 Decision 3 pricing text verbatim and clarified Decision 2 that Stripe outbox enqueue runs for that posted whole-cent debit."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T05:11:42.986374Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited passages of okf/architectures/compute-usage-metering.md (lines 45-80, 150-185, 590-615) after rebasing onto origin/main 04ef54d88 (auto-merged with PR #4013); remaining sections were not re-read."
+  details: "STA-983 rebase onto 04ef54d88: verified PR #4013 TRANSFER_SKU paragraph and STA-983 transfer-to-Stripe outbox passages coexist cleanly."
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T06:49:54.099815Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0047-stripe-usage-meter-delivery.md in full (lines 1-96) after rebasing onto 54dcdf4e8 and re-chaining migration c4e8a91b2d70 down_revision to de5987a61b42."
+  details: "STA-983 rebase onto 54dcdf4e8: verified ADR-0047 still accurately describes migration c4e8a91b2d70 and Stripe transfer delivery behavior after re-chaining onto de5987a61b42."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-15T06:49:56.992598Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited passages of okf/architectures/compute-usage-metering.md (lines 45-80, 155-175, 598-620) after rebasing onto 54dcdf4e8 (auto-merged cleanly) and re-chaining c4e8a91b2d70 onto de5987a61b42; remaining sections were not re-read."
+  details: "STA-983 rebase onto 54dcdf4e8: verified covers list and transfer-to-Stripe outbox passages remain accurate after re-chaining migration c4e8a91b2d70 to parent de5987a61b42."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent1/sta-983-queue-transfer-stripe-deliveries"
+  at: "2026-12-16T20:10:41.482998Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/adrs/adr-0048-per-user-transfer-metering.md in full (lines 1-86) at 84e3f8bce after rebasing onto origin/main 17fb4dc07, which auto-merged main's new Decision 8 (STA-998/STA-984); checked Decision 2's Stripe outbox sentence against transfer_metering.py:220-242 and worker_wakes.py QUEUE_CHANNEL/STRIPE_USAGE_SUBJECT."
+  details: "STA-983 rebase onto 17fb4dc07: main's Decision 8 (Batch VM transfer evidence) and this PR's ADR-0047 related link and Decision 2 outbox sentence coexist unchanged; migration c4e8a91b2d70 re-chained onto 1024a7c3e9b1."

@@ -4,7 +4,7 @@ title: "Pre-push reviews"
 description: "Independent Codex and Claude reviews and the receipts checked before a branch's first push."
 resource: "scripts/review_receipt.py"
 tags: [runbook, review, tooling]
-timestamp: "2026-11-05T16:59:17+00:00"
+timestamp: "2026-12-15T07:21:33+00:00"
 status: stable
 sources:
   - "Makefile"
@@ -350,7 +350,9 @@ code and constants built from it, for the same reason, and a moved file counts a
 
 The hook selects the changed tests, the tests that name each changed path, and the
 tests whose child Python starts the file: its `-m` target, a script it runs, or what a
-`-c` snippet imports. A child importing the file further down only passes through it,
+`-c` snippet imports. A changed shell test, a `test_*.sh` or `*_test.sh` file under a
+`tests/` folder, runs with `bash` on that file. An OKF note or attestation also selects
+the tests whose text names its path. A child importing the file further down only passes through it,
 unless the file was deleted, which crashes every child importing it. The hook prints
 the tests these rules add after the map's own selection. From the map, a file whose
 behaviour changed adds:
@@ -523,7 +525,12 @@ a module gaining such a call is one no test names for it.
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks (the alert-triage eval tasks had a row from 2026-12-02 until they were deleted on 2026-12-06), by the
 test that rebuilds and compares them, migrations by
-`services/api/tests/test_migrations.py`. A plugin Python file nothing imports or names is
+`services/api/tests/test_migrations.py`, and since 2026-12-16 Zero sources under
+`services/zero/src/` by `packages/ge-core/tests/test_build_hosted_image_script.py`, which strips
+every one. The generated `services/zero/src/search-words.generated.ts` and
+`scripts/search-words.generated.json` are `GENERATED_TREES` rows owned by
+`services/api/tests/test_generate_search_words.py`, which rebuilds and compares both. A plugin
+Python file nothing imports or names is
 unmapped and fails the push, as any other source is, never the plugin's suite; the next
 tree is a row. A file in a plugin folder
 that is neither Python nor under its `tests/` — the manifest, a prompt, an asset — runs
@@ -645,11 +652,34 @@ A changed runnable Python test module also selects the runnable tests importing 
 own suite, a full path (`services.api.tests.test_x`) from any suite. Deletion and rename keep surviving old-name
 readers; a module with no importer selects no additional suite. The same rule supplies
 the gate's execution targets and pushed-head test evidence.
-An unknown renamed-away Python source can
-use its present destination's confirmed reader, but generic fallbacks, copies,
-true deletions, test/document destinations and unlinked replacements supply no
-such proof. Exact Git path spellings preserve case-only renames on case-insensitive
-filesystems while retaining old-name import readers.
+A renamed Python source on a known surface can use a confirmed reader of its
+tracked destination. Exact Git paths preserve case-only renames on case-insensitive
+filesystems and keep tests that import the old name.
+
+A script in a retired folder that `RETIRED_SCRIPT_ROOTS` in
+`scripts/run_touched_tests.py` lists (only `catalog/mcp/`) can also move into a
+registered test root as a helper or test data. Git must record a rename, the old file
+must be gone from disk, and the new file needs readers in that root, else the root's
+runnable tests. No tracked file outside a registered test root may name the folder,
+or the file with its own folder, as a whole word joined by slashes or as quoted parts
+joined by ` / ` (`catalog/mcp`, `"catalog" / "mcp"`, `clock/server.py`,
+`"clock" / "server.py"`), nor name the folder as a dotted module path (`catalog.mcp`),
+as an import or `python -m` of a file in it by full module path does
+(`from catalog.mcp.clock import server`). No file left in the folder may name the file or its stem
+(`server.py`, `server`), which covers that folder's own launchers however they write
+the path. Both searches skip Markdown, `okf/attestations/` and the selector itself,
+whose `RETIRED_SCRIPT_ROOTS` row names the folder, and a search error blocks the move. A file the first search finds in a registered test root selects itself when
+it is a runnable test, the tests reaching it when it is a helper, and its readers or
+its root's tests when it is test data. A helper no test reaches blocks the move.
+Tests naming the old path also run. Any other spelling of the folder is not seen,
+such as `cd catalog && cd mcp`, `from catalog import mcp`, `Path("catalog") / "mcp"`,
+`Path("catalog", "mcp")` or `os.path.join("catalog", "mcp")`, and neither is a path
+built at run time.
+A Python file moved from any other unmapped place stays blocked, and copies,
+documents, runnable test destinations and unmapped replacements cannot justify a
+rename.
+
+The deletion rule also covers Python modules outside known surfaces.
 A Python module the push deletes outright is admitted with no reader (2026-12-01) when the
 push's own record gives the path Git's `D` status, no tracked Python
 file anywhere in the repo still imports its old dotted name,
@@ -683,11 +713,10 @@ never `-n auto`: five-file chunks of one pytest process per lane, each lane with
 across all ten slots) and one core. It takes one lane up to 25 test files and one more for each further 25,
 up to four. It waits for the first lane's slot of ten
 (`~/.cache/ge-gate/ge-lane-<n>.lock`) as before and takes the others only if they are
-free at that moment, never waiting for one. The `~` in these lock paths and in the gate's
-`~/.cache/ge-gate-tmp` folder is the account's home from `pwd`, not `$HOME`, so a wrapper that
-moves `HOME` still shares one lock. The lock and temp-folder tests in `cli/tests/test_repo_tooling.py`
-expect the same account home; until 2026-12-13 four of them read `$HOME` and failed wherever it differed.
-Its memory and CPU scope is sized from the
+free at that moment, never waiting for one. That `~`, like the gate's temp folder
+`~/.cache/ge-gate-tmp/<worktree>` (`gate_temp_dir`), is the account's home from the password
+database, not `$HOME`, so a wrapper that moves `HOME` keeps one lock set per account;
+`cli/tests/test_repo_tooling.py` expects that folder too (2026-12-13). Its memory and CPU scope is sized from the
 slots free just before the run starts inside it, since the run takes its slots there.
 A lane's worker id is `gw<n>`, the index of the slot it holds, and `slot_environment` in
 `scripts/suite_lock.py` sets it for every slot holder: the push gate, `merge_check` and the

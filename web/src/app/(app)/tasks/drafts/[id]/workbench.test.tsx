@@ -77,7 +77,6 @@ function workspaceResponse(
       instruction,
       task_toml: '[task]\nname = "acme/my-private-fork"\n',
       app_slugs: appSlugs,
-      base_image_id: "b6358f8c-d839-40f9-8139-55d00397e304",
       criteria: {
         aggregation: "weighted_mean",
         criteria: [
@@ -555,6 +554,22 @@ describe("DraftWorkbench saving a private fork", () => {
 });
 
 describe("DraftWorkbench", () => {
+  it("keeps the draft app count without loading the retired selector", async () => {
+    const fetchMock = vi.fn(/** Serve the draft workspace for each read. */ async (url: string) => {
+      void url;
+      return workspaceResponse();
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect(await screen.findByText("1 apps")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "App catalog" })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).filter((url) =>
+      url.includes("/catalog/apps") || url.includes("/app-catalog/base-images"),
+    )).toEqual([]);
+  });
+
   it("rechecks lane readiness in the draft workbench", /** Verify that a draft can use Docker once its daemon comes back. */ async () => {
     vi.stubGlobal("fetch", vi.fn(/** Serve the draft workspace outside the readiness query. */ async () => workspaceResponse()));
     const docker = {
@@ -922,12 +937,6 @@ describe("DraftWorkbench", () => {
           },
         }), { status: 200 });
       }
-      if (url.endsWith("/app-catalog/base-images?origin=platform")) {
-        return new Response(JSON.stringify({ items: [] }), { status: 200 });
-      }
-      if (url.includes("/catalog/apps?")) {
-        return new Response(JSON.stringify({ items: [], total: 0, limit: 200, offset: 0 }), { status: 200 });
-      }
       return workspaceResponse();
     });
     vi.stubGlobal("fetch", fetch);
@@ -979,12 +988,6 @@ describe("DraftWorkbench", () => {
             },
           },
         }), { status: 200 });
-      }
-      if (url.endsWith("/app-catalog/base-images?origin=platform")) {
-        return new Response(JSON.stringify({ items: [] }), { status: 200 });
-      }
-      if (url.includes("/catalog/apps?")) {
-        return new Response(JSON.stringify({ items: [], total: 0, limit: 200, offset: 0 }), { status: 200 });
       }
       if (url.endsWith(`/drafts/${DRAFT_ID}/preview`)) {
         return new Response(JSON.stringify({
@@ -1082,164 +1085,6 @@ describe("DraftWorkbench", () => {
       {
         method: "GET",
         headers: {},
-        signal: expect.any(AbortSignal),
-      },
-    );
-  });
-
-  it("browses selector metadata before selection and applies a credential-safe app set", async () => {
-    const baseImageId = "b6358f8c-d839-40f9-8139-55d00397e304";
-    const otherBaseImageId = "7b6334ce-5bec-4f81-a01d-9c2a777accd5";
-    const clockAppId = "42d0d0a4-4fe8-4795-89d8-b21ed96b5147";
-    const ledgerAppId = "e02f09d9-4d9a-4dd1-806a-ed4eecc2bb70";
-    const nextRevision = "f9469e6b-8100-475a-b64f-132576118cc3";
-    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith("/app-catalog/base-images?origin=platform")) {
-        return new Response(
-          JSON.stringify({
-            items: [
-              {
-                image_id: otherBaseImageId,
-                reference: "ge-standard:1.0.0",
-                origin: "platform",
-              },
-              {
-                image_id: baseImageId,
-                reference: "ge-minimal:0.1.0",
-                origin: "platform",
-              },
-            ],
-          }),
-          { status: 200 },
-        );
-      }
-      if (url.endsWith("/catalog/apps?limit=200&offset=0")) {
-        return new Response(
-          JSON.stringify({
-            items: [
-              {
-                app_id: clockAppId,
-                slug: "clock",
-                name: "Clock",
-                description: "Reads the current time",
-                version: "0.1.0",
-                domains: ["productivity"],
-                tools: [
-                  {
-                    name: "read-time",
-                    description: "Reads time",
-                    is_destructive: false,
-                  },
-                ],
-                credentials: [],
-                is_stateful: false,
-              },
-              {
-                app_id: ledgerAppId,
-                slug: "ledger",
-                name: "Ledger",
-                description: "Maintains account state",
-                version: "1.0.0",
-                domains: ["accounting"],
-                tools: [
-                  {
-                    name: "erase-ledger",
-                    description: "Deletes ledger rows",
-                    is_destructive: true,
-                  },
-                ],
-                credentials: [
-                  {
-                    env_var: "LEDGER_TOKEN",
-                    description: "Required per-run token",
-                    required: true,
-                    third_party_api: true,
-                  },
-                ],
-                is_stateful: true,
-              },
-            ],
-            total: 2,
-            limit: 50,
-            offset: 0,
-          }),
-          { status: 200 },
-        );
-      }
-      if (init?.method === "PUT" && url.endsWith(`/drafts/${DRAFT_ID}/apps`)) {
-        return new Response(
-          JSON.stringify({
-            draft: {
-              draft_id: DRAFT_ID,
-              base_task_id: null,
-              org: "acme",
-              name: "my-private-fork",
-              current: {
-                revision_id: nextRevision,
-                sequence: 2,
-                manifest_digest: `sha256:${"d".repeat(64)}`,
-                harbor_digest: `sha256:${"e".repeat(64)}`,
-              },
-            },
-            selection: { app_slugs: ["clock"] },
-            build: {
-              status: "pending",
-              spec_digest: `sha256:${"f".repeat(64)}`,
-              image: "ge-composed:ffffffffffffffffffffffffffffffff",
-              error: null,
-            },
-          }),
-          { status: 202 },
-        );
-      }
-      return fetch.mock.calls.filter(([called]) =>
-        String(called).endsWith(`/drafts/${DRAFT_ID}/workspace`),
-      ).length === 1
-        ? workspaceResponse("Pick safe apps.", undefined, 1, false, [])
-        : workspaceResponse("Pick safe apps.", nextRevision, 2, false, ["clock"]);
-    });
-    vi.stubGlobal("fetch", fetch);
-    const user = (await import("@testing-library/user-event")).default.setup();
-
-    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
-
-    expect(await screen.findByRole("heading", { name: "App catalog" })).toBeInTheDocument();
-    expect(screen.getByText("erase-ledger")).toBeInTheDocument();
-    expect(screen.getByText("Destructive")).toBeInTheDocument();
-    expect(screen.getByText("LEDGER_TOKEN")).toBeInTheDocument();
-    expect(screen.getByText("Required per-run token")).toBeInTheDocument();
-    expect(screen.getByText(/Stateful app.*artifact/i)).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: /Select Ledger/ })).toBeDisabled();
-    expect(screen.getByRole("combobox", { name: "Certified base image" })).toHaveValue(
-      baseImageId,
-    );
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Filter apps by domain" }),
-      "accounting",
-    );
-    expect(screen.queryByRole("checkbox", { name: /Select Clock/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: /Select Ledger/ })).toBeInTheDocument();
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Filter apps by domain" }),
-      "all",
-    );
-
-    await user.click(screen.getByRole("checkbox", { name: /Select Clock/ }));
-    await user.click(screen.getByRole("button", { name: "Apply app selection" }));
-
-    expect(await screen.findByText("1 apps")).toBeInTheDocument();
-    expect(fetch).toHaveBeenCalledWith(
-      apiUrl(`/drafts/${DRAFT_ID}/apps`),
-      {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          expected_revision_id: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
-          base_image_id: baseImageId,
-          app_ids: [clockAppId],
-          wire_state_dumps: true,
-        }),
         signal: expect.any(AbortSignal),
       },
     );
@@ -1362,16 +1207,7 @@ describe("DraftWorkbench", () => {
 
   it("shows the current revision and reload or retry guidance after a stale draft write", async () => {
     const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith("/app-catalog/base-images?origin=platform")) {
-        return new Response(JSON.stringify({ items: [] }), { status: 200 });
-      }
-      if (url.endsWith("/catalog/apps?limit=200&offset=0")) {
-        return new Response(
-          JSON.stringify({ items: [], total: 0, limit: 200, offset: 0 }),
-          { status: 200 },
-        );
-      }
+      void input;
       if (init?.method === "PUT") {
         return new Response(
           JSON.stringify({

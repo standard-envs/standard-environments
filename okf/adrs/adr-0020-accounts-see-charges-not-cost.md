@@ -17,6 +17,8 @@ sources:
   - "services/api/src/ge_api/routers/charges.py"
   - "services/zero/src/queries.ts"
 related:
+  - "okf/adrs/adr-0044-live-in-flight-charges.md"
+  - "okf/adrs/adr-0048-per-user-transfer-metering.md"
   - "okf/architectures/compute-usage-metering.md"
   - "okf/architectures/organizations.md"
   - "okf/architectures/zero-display-sync.md"
@@ -29,7 +31,7 @@ depends_on:
 
 ## Status
 
-Accepted. PR #3771 implements the tables, API and live sync. STA-701 adds Settings → Charges and the actual charge column on the owner’s Compute usage page.
+Accepted. PR #3771 implements the tables, API and live sync. STA-701 adds Settings → Charges and the actual charge column on the owner’s Compute usage page. STA-931 ([ADR-0044](adr-0044-live-in-flight-charges.md)) adds server-computed live in-flight integer-cent reads without replicating rates, cost, or timestamps to browsers.
 
 ## Date
 
@@ -54,6 +56,15 @@ would still send it to the browser.
    and stopped.
 3. **A charge uses the rate fixed when the run launched**, times the seconds it ran, in whole
    cents. Runs launched before 2026-12-08 are left out, because they carry an older markup.
+   For currently running attempts ([ADR-0044](adr-0044-live-in-flight-charges.md)), the server
+   evaluates the same fixed launch rate against elapsed running seconds on demand and sends
+   only whole integer cents (`GET /charges/in-flight` and `in_flight_cents` on the REST charge
+   endpoints), never replicating `compute_usage_active`, rates, cost, markup, or `running_at`.
+   For per-user transfer charges ([ADR-0048](adr-0048-per-user-transfer-metering.md)), each
+   transfer fixes its GCP list-price rate × markup when recorded in exact micro-dollars, and
+   `sync_charges` projects one monthly whole-cent row (`subject_kind='transfer_month'`) per
+   `(month, organization_id, user_id, feature)` into `compute_charges` and `compute_charge_totals`
+   with zero cost, markup, rate, or byte columns exposed.
 4. **Each run's charge is shown**, with its retries added together.
 
 ## Alternatives considered

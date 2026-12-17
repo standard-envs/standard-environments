@@ -1,0 +1,60 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-918"
+  at: "2026-12-13T19:25:09.652631Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited launch-options and Agent traces passages against analyses.py, analyses-client.ts and chat-access.ts; other passages not re-read."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-918"
+  at: "2026-12-13T19:25:09.652631Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited launch-options and Agent traces passages against analyses.py, analyses-client.ts and chat-access.ts; other passages not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-918"
+  at: "2026-12-13T19:25:11.869276Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for launch-options, unknown_plugin, empty_if_absent and PluginLaunchOptionsRead; hits concern harness options or trial analysis, not this plugin read. Notes not otherwise re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-918"
+  at: "2026-12-13T19:25:11.869276Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for launch-options, unknown_plugin, empty_if_absent and PluginLaunchOptionsRead; hits concern harness options or trial analysis, not this plugin read. Notes not otherwise re-read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-918"
+  at: "2026-12-13T19:25:11.869276Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for launch-options, unknown_plugin, empty_if_absent and PluginLaunchOptionsRead; hits concern harness options or trial analysis, not this plugin read. Notes not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-918"
+  at: "2026-12-13T19:25:11.869276Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for launch-options, unknown_plugin, empty_if_absent and PluginLaunchOptionsRead; hits concern harness options or trial analysis, not this plugin read. Notes not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-918"
+  at: "2026-12-13T19:25:11.869276Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for launch-options, unknown_plugin, empty_if_absent and PluginLaunchOptionsRead; hits concern harness options or trial analysis, not this plugin read. Notes not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-918"
+  at: "2026-12-13T19:25:11.869276Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for launch-options, unknown_plugin, empty_if_absent and PluginLaunchOptionsRead; hits concern harness options or trial analysis, not this plugin read. Notes not otherwise re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-918"
+  at: "2026-12-13T19:25:11.869276Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for launch-options, unknown_plugin, empty_if_absent and PluginLaunchOptionsRead; hits concern harness options or trial analysis, not this plugin read. Notes not otherwise re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-918"
+  at: "2026-12-13T19:25:11.869276Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for launch-options, unknown_plugin, empty_if_absent and PluginLaunchOptionsRead; hits concern harness options or trial analysis, not this plugin read. Notes not otherwise re-read."

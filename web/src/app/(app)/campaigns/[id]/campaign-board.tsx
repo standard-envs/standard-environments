@@ -179,12 +179,14 @@ export function CampaignBoard({
     setAuthorization({ userId: identity.userId, campaignId, markers, sequence, withdrawn });
   }
   // A withdrawal must use REST, so the replica detail cannot hide the access error.
-  const zeroDetail = revoked === undefined && liveCampaign && "campaignId" in liveCampaign && Array.isArray(liveCampaign.viewers) && liveCampaign.setup != null && typeof liveCampaign.starterMayEnd === "boolean" ? liveCampaign : undefined;
+  // Pending is a string, and `in` throws on one; a replica still answering is not a missing row.
+  const detailPending = liveCampaign === ZERO_PENDING;
+  const zeroDetail = !detailPending && revoked === undefined && liveCampaign && "campaignId" in liveCampaign && Array.isArray(liveCampaign.viewers) && liveCampaign.setup != null && typeof liveCampaign.starterMayEnd === "boolean" ? liveCampaign : undefined;
   // A viewer row absent (a non-contributor, or a campaign an old API wrote) needs REST
   // for the viewer's own facts, but the campaign and tile facts still come from Zero.
   const needsViewerFacts = zeroDetail !== undefined && zeroDetail.viewers?.length === 0;
   // A new key starts a fresh authorized read even when the old key has a request in flight.
-  const stored = useCampaign(identity.userId, campaignId, revoked, zeroDetail === undefined || needsViewerFacts);
+  const stored = useCampaign(identity.userId, campaignId, revoked, revoked !== undefined || (!detailPending && (zeroDetail === undefined || needsViewerFacts)));
   const { refetch: reread } = stored;
   const reauthorizing = revoked !== undefined && stored.data === undefined;
   const retriedAuthorization = useRef<string>(undefined);
@@ -210,7 +212,7 @@ export function CampaignBoard({
   // at most the count the form showed, and a claim skips taken tasks.
   const connected = useZeroConnected();
   const storedTiles = useCampaignTasks(identity.userId, campaignId, !live && liveTiles !== ZERO_PENDING);
-  const liveFields = liveCampaign && "status" in liveCampaign ? liveCampaign : undefined;
+  const liveFields = !detailPending && liveCampaign && "status" in liveCampaign ? liveCampaign : undefined;
   const zeroBase = zeroDetail ? campaignFromZeroDetail(zeroDetail, identity) : undefined;
   let base = stored.data;
   if (zeroBase) {

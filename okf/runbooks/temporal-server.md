@@ -46,7 +46,9 @@ on `127.0.0.1:5432` with `--auto-iam-authn`. History and visibility are the
 `ge-dev-temporal@…iam` identity, which cannot connect to `ge`. The VM sits in its
 own VPC. One ingress rule admits Google's IAP range on 22, 7233 and 8080, a second
 admits the main VM's peered app subnet (`10.123.0.0/24`) on 7233 alone
-(`allowed_client_cidrs`), and `tailnet.nft` lets the tailnet reach 7233 alone. The frontend requires a
+(`allowed_client_cidrs`), and `tailnet.nft` lets the tailnet reach 7233 alone.
+`tailscaled`, `temporal-server` and `temporal-ui` require and start after
+`tailnet-firewall.service`, so a failed firewall stops them. The frontend requires a
 client certificate signed by the CA in `ge-dev-temporal-tls-ca-*`; the UI and
 the server's system worker present the server certificate, which is also a
 client certificate. `numHistoryShards` is 512 and cannot change for the life of the cluster.
@@ -72,7 +74,10 @@ impersonate the restricted controller, fetches its existing Secret Manager
 halves at explicit numeric versions on each start and polls only `ge-runner-images`. Image builds run on
 fresh managed Cloud Build workers. Contract changes fetch reviewed source without
 updating the signer application. Rare application updates use the attended
-provisioner; it does not depend on a Mac, user OAuth session or new VM.
+provisioner. Both `prepare` and installation wait for an exclusive lock on
+`/var/cache/ge-runner-release/provision.lock` before setting up keys. The installer
+holds it through activation, rollback and cleanup. Provisioning does not depend
+on a Mac, user OAuth session or new VM.
 Macs are for local development and recovery files only. Follow the
 [signer installation and recovery](../../infra/runner-builder/README.md) when
 installing or updating its host files; Temporal server provisioning stays separate.
@@ -80,7 +85,7 @@ Systemd waits for the signer to enter its Temporal worker context before startup
 succeeds, with a 120-second deadline. The provisioner precompiles the signer's bytecode,
 since the signer cannot write it into its release; uncompiled, its imports took 117
 seconds on 2026-10-07 and the builder looped on that deadline while runs waited. The signer imports none of the API's services: the Temporal helpers it shares with the API live in the leaf module `ge_api.temporal_client`. Importing `ge_api.services` pulled in litellm and held 336 MB of this 2 GB VM at idle (measured 2026-10-18); the signer now imports in 95 MB, and `test_runner_main_does_not_import_the_api` keeps it there. Its source archive streams each Git bundle and hashes in chunks (`ge_core.file_digest`), so a build no longer holds the 144 MB repository bundle in memory. Host-file updates explicitly restart it and restore the prior checkout
-and unit if startup fails. Successful activation of a different revision keeps
+and unit if switching the release link, installing the unit, reloading systemd, enabling it or starting it fails. Successful activation of a different revision keeps
 current and preceding managed checkouts and removes older registered revisions.
 Reinstalling the active revision skips worktree removal, so older registered
 checkouts remain. Both cases prune the uv cache; cleanup failure warns without
@@ -114,6 +119,23 @@ users remain inside the metadata/controller trust boundary.
    ```bash
    PROJECT=general-envs-poc-20260824 TLS_SECRET_PREFIX=ge-dev-temporal-tls infra/temporal/tls.sh init
    ```
+   `init` runs take turns, from one machine or several, so no stored key and
+   certificate come from two runs. A run first sets the `tls_init` annotation on
+   `ge-dev-temporal-tls-ca-key`, sending the secret's etag it just read. Secret Manager
+   refuses that write when the etag has changed, so of two runs that found the
+   annotation unset, only one can set it. On exit, Ctrl-C included, it
+   clears the annotation if it still holds its own value. A run that finds the
+   annotation set writes nothing, exits 1 and names the holder (host, pid, UTC time);
+   one that loses that write also writes nothing and exits 1. Run it again once the
+   other run has ended. A run killed with
+   `kill -9`, or on a machine that went away, leaves its value; run `init` again and
+   clear it with the exact `--etag` command it prints, so a delayed clear fails after
+   another run has taken the lock.
+   `init` already lists, reads and adds versions; the lock also needs
+   `secretmanager.secrets.get` and `secretmanager.secrets.update` on that secret.
+   Secret Manager Admin holds all five permissions. Secret Version Manager with Secret
+   Accessor holds neither of the two the lock adds. With that account gcloud prints the
+   refusal, and the run exits 1 having written nothing.
 4. `mise run temporal:provision`. It verifies every artifact against
    `release.toml`, installs the units, creates or upgrades both schemas with
    `temporal-sql-tool`, places the TLS files and the tailnet firewall, joins the
@@ -121,6 +143,23 @@ users remain inside the metadata/controller trust boundary.
    `/etc/resolv.conf` stays on the metadata resolver, not MagicDNS), starts the
 server and creates namespace `ge-dev` (30-day
    retention). A second run prints `no changes` and restarts nothing.
+   Before enabling the proxy, the provisioner restarts `tailnet-firewall` if the unit
+   is inactive or the hash of `tailnet.nft` and `tailnet-firewall.service` differs
+   from the last successful restart. It writes `firewall.applied` in
+   `/var/cache/temporal-provision/` after the restart succeeds.
+   Once the frontend answers on 7233 the provisioner stores a hash of the Temporal
+   files (the proxy, server, UI, CLI and SQL tool binaries, `instance.env`, the
+   two server configs and the UI config, the three TLS files and the three units) in
+   `/var/cache/temporal-provision/temporal.applied`. It restarts the proxy when the run
+   counted a change, when that hash differs from the stored one, or when the proxy is
+   inactive. It restarts the server and UI together when the run counted a change or
+   the hash differs, so a run that stopped after placing a file is finished by the next.
+   When neither holds, it runs `systemctl start`, which starts a stopped server or UI
+   on its own and leaves a running one alone. In the tailnet step, after the last
+   `tailscale` call, it restarts `tailscaled` when the hash of its two binaries and
+   unit differs from the one in `tailscaled.applied`; that step runs once the tailnet
+   key has a version. With no stored hashes the first run restarts the firewall,
+   proxy, server and UI, and `tailscaled` once the key has a version.
 
 ## Reaching it
 
@@ -132,6 +171,11 @@ and `GE_TEMPORAL__NAMESPACE=ge-dev`:
 PROJECT=general-envs-poc-20260824 TLS_SECRET_PREFIX=ge-dev-temporal-tls \
   infra/temporal/tls.sh client worker ~/.config/ge/temporal
 ```
+
+`tls.sh client` and `client-secret` refuse the name `ca` with exit 2, before any secret
+is read, because the new pair would overwrite the CA certificate copy in `<dir>` or the
+CA key in the work folder. The refusal ignores case and any directory part (`CA`,
+`./ca`), since a Mac's filesystem reads `CA.pem` as `ca.pem`.
 
 A deployed host reads its pair from Secret Manager instead. `tls.sh client-secret
 <name>` adds one `ge-dev-temporal-tls-client-<name>` version holding certificate then key,
@@ -163,10 +207,20 @@ before that fails its handshake (`Missing Authority Key Identifier`); mint it ag
 
 ## Upgrade
 
+On existing hosts the first provision with the expanded Temporal hash restarts the
+proxy, server and UI once because the hash now includes `temporal` and
+`temporal-sql-tool`. The firewall also restarts once to record its first hash.
+
 Pin the new server, CLI or UI in `release.toml` (release at least 14 days old,
 sha256 from its checksums file), then `mise run temporal:provision`: it runs
 `update-schema` for both databases before restarting the server. Workflows
 survive the restart; activities in flight retry after their heartbeat timeout.
+
+For each database, the provisioner runs `setup-schema -v 0.0` and retries the
+update once when the SQL tool reports that reading the current version failed
+because the `schema_version` table does not exist. Other errors, including a
+missing row in that table, stop provisioning with exit 5 and the original
+diagnostic. A failed setup or retry also stops provisioning with exit 5.
 
 ## Operating jobs
 

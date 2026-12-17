@@ -1,4 +1,4 @@
-"""Companion hosts: reviewed redirect targets an allowlist carries with their source."""
+"""Reviewed companion hosts in build and agent setup allowlists."""
 
 import json
 from types import MappingProxyType
@@ -105,6 +105,19 @@ def test_pytorch_index_carries_its_wheel_host():
     assert "download-r2.pytorch.org" not in with_companions(["github.com"])
 
 
+def test_alpine_package_cdn_follows_the_legacy_host():
+    """Alpine 3.25 uses the new CDN without granting the old host in reverse."""
+    assert with_companions(["dl-cdn.alpinelinux.org"]) == (
+        "dl-cdn.alpinelinux.org",
+        "cdn.alpinelinux.org",
+    )
+    assert with_companions(["cdn.alpinelinux.org"]) == ("cdn.alpinelinux.org",)
+    assert without_companions(["dl-cdn.alpinelinux.org", "cdn.alpinelinux.org"]) == [
+        "dl-cdn.alpinelinux.org"
+    ]
+    assert without_companions(["cdn.alpinelinux.org"]) == ["cdn.alpinelinux.org"]
+
+
 def test_gradle_services_carries_its_release_redirect_hosts():
     """Gradle distributions redirect through GitHub to its release assets."""
     assert with_companions(["services.gradle.org"]) == (
@@ -187,12 +200,13 @@ def _approved(tmp_path, hosts):
         "go.dev",
         "services.gradle.org",
         "downloads.gradle.org",
+        "dl-cdn.alpinelinux.org",
     ],
 )
 async def test_download_host_companions_reach_both_build_and_run_proxies(
     tmp_path, parent
 ):
-    """A task listing only the download host reaches its redirect targets in RUN too."""
+    """A task listing a download host reaches its companions in RUN too."""
     root = tmp_path / "task"
     root.mkdir()
     (root / "task.toml").write_text(

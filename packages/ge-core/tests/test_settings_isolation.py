@@ -145,9 +145,7 @@ def test_collection_ignores_invalid_operator_dotenv(request, operator_dotenv):
         "GE_WORKER_MAX_ATTEMPTS=invalid\n"
         "GE_DATA_DIR=/operator-data\n"
     )
-    _configure_collection(
-        request, "not docker and not harbor and not apex and not gcs and not live"
-    )
+    _configure_collection(request, "not docker and not harbor and not gcs and not live")
     assert get_api_settings().database_pool_size == 10
     assert Settings().data_dir.as_posix() != "/operator-data"
     assert WorkerSettings().max_attempts == 3
@@ -202,12 +200,11 @@ def test_selected_live_mode_reads_dotenv_during_collection(
 @pytest.mark.parametrize(
     ("marker_expression", "allows_dotenv"),
     [
-        ("not docker and not harbor and not apex and not gcs and not live", False),
+        ("not docker and not harbor and not gcs and not live", False),
         ("not docker", False),
-        ("not (docker or harbor or apex or gcs or live)", False),
+        ("not (docker or harbor or gcs or live)", False),
         ("docker", True),
         ("harbor", True),
-        ("apex", True),
         ("gcs", True),
         ("live", True),
         ("not (not gcs)", True),

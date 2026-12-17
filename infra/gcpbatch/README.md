@@ -9,9 +9,13 @@ machine type, spot, and disk size are runtime settings (below).
 
 ```
 cd infra/gcpbatch/bootstrap && terraform init && terraform apply -var project_id=<project>
-cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform apply
+cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform apply -var project_id=<project>  # overrides poc.auto.tfvars; needs TF_VAR_batch_worker_token_creators (.env.local.example)
 terraform output            # names -> GE_GCPBATCH__* (see below)
 ```
+
+Before a fresh project's first root apply (`bootstrap` creates only `<project>-tfstate`), ensure:
+- `<project>-cas` exists (`main.tf` reads it as a data source) and `<project>-gateway-calls` exists (created by `infra/litellm/gcp`).
+- The dataset and kernel boot image families in `poc.auto.tfvars` exist in the project, or override `datasets` and `kernel_boot_images` (for example `-var datasets='{}' -var kernel_boot_images='{}'` or a project-specific tfvars file).
 
 That is a new project's first bring-up. After it, every release's Deploy applies this root
 (`infra/terraform-roots.toml`, okf/runbooks/main-vm.md "After a merge that changes the VM's
@@ -28,7 +32,7 @@ Runtime settings, all names:
 | `GE_GCPBATCH__CANARY_RUNNER_SERVICE_ACCOUNTS` | `canary_runner_service_accounts` (JSON map, defaults empty) |
 | `GE_GCPBATCH__NETWORK` / `SUBNETWORK` | `network` / `subnetwork` |
 | `GE_GCPBATCH__REGISTRY_HOST` | `<region>-docker.pkg.dev` |
-| `GE_GCPBATCH__RUNNER_IMAGE` | `<registry>/ge/batch-runner:main` — a tag, resolved to its digest on every lookup (`RegistryImageResolver` keeps no cache, 2026-11-21), so the next runner preparation picks up a rebuild; a job already prepared launches on the digest it stored |
+| `GE_GCPBATCH__RUNNER_IMAGE` | `<registry>/ge/batch-runner:main` (tag) or `<registry>/ge/batch-runner@sha256:<digest>` (explicit digest); tags resolve afresh (`RegistryImageResolver` keeps no cache, 2026-11-21), and successful resolution selects a digest. A direct adapter launch without a prepared digest may pass its configured tag to Batch on an ordinary lookup error such as registry access denial; reported missing images and failed fresh inspections use their refusal or preparation paths. Worker-bound launches use their stored digest. |
 | `GE_GCPBATCH__WORKER_SERVICE_ACCOUNT` | `worker_service_account` |
 
 The runner sets `allocationPolicy.serviceAccount` to the job's saved account
@@ -42,10 +46,11 @@ laptop's `gcloud auth application-default login`, granted by
 
 For an authorized canary, set `retain_canary_job_objects_role = true`, reserve
 fresh GE job UUIDs in `job_identity_canaries`, and provision them through the
-release's Terraform job. Put the `canary_runner_service_accounts` output JSON in
-the worker setting above. Submit the controlled run with the reserved
-`JobSpec.job_id` through the Batch runner. The ordinary API allocates its own
-UUID. Keep the map stable through submission.
+release's Terraform job. The principal chose a probe job that runs as the
+canary account over a GE submission (2026-12-15, ADR-0036 rollout step 2), so
+the worker setting above stays empty. A GE submission would instead need the
+`canary_runner_service_accounts` output JSON in that setting and the reserved
+`JobSpec.job_id`; the ordinary API allocates its own UUID.
 
 Use disposable objects to check that each VM can read its manifest, append and
 resume live output, overwrite its completion marker, and is denied writes to
@@ -57,13 +62,31 @@ to `false`. Removing the managed folders preserves the stored objects. The
 shared account retains its bucket write grant during this rollout. See
 [ADR-0036](../../okf/adrs/adr-0036-gcp-batch-job-write-isolation.md).
 
-**Version skew is refused at submit, not tolerated mid-trial (187).** The
-runner image bakes its `PhaseManifest` schema hash into an OCI label at
-build; `GcpBatchRunner.submit` compares it to the worker's own hash before
-writing a manifest, refusing a stale image with a rebuild hint instead of
-failing the agent phase at manifest load. Rebuild on beast whenever
-`ge_core` changes -- `GE_BATCH_REGISTRY` defaults from `.env`'s own
-`GE_GCPBATCH__RUNNER_IMAGE`, or name it explicitly:
+**The Batch image carries the toolchain; worker code ships by digest.** The
+image includes Harbor, its runtime dependencies and the bootstrap. ge-core and
+its workspace wheels come from the launching worker: the deployed control-plane
+image sets `GE_RUNNER__CODE_WHEELS_DIR` to prebuilt wheels under
+`/opt/ge/runner-code`; without that setting, a local checkout falls back to
+building them once per process. For each new phase, the worker puts missing wheel
+digests in shared CAS and names the selected wheel filenames and digests in the
+Batch job. The VM bootstrap verifies and installs those exact bytes. A
+worker-bound phase keeps its selected image and wheel inputs; launch uses the
+stored runner-image digest without a new registry probe. A direct adapter
+launch without a prepared digest follows the tag-resolution behavior in the
+setting row above.
+
+The image contract covers the Harbor pin, exported requirements, bootstrap
+bytes and image recipe. Missing or incompatible toolchain images are prepared
+automatically before a new phase launches. Changes confined to ge-core/workspace
+runtime wheels need no image rebuild if the Harbor pin, toolchain requirements,
+bootstrap bytes and image recipe stay unchanged.
+See [runner code ships per
+job](../../okf/runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23) and
+[automatic runner image preparation](../../okf/runbooks/worker-loop.md#automatic-runner-image-preparation-2026-10-01).
+
+Manual toolchain-image publication on beast remains an operator option.
+`GE_BATCH_REGISTRY` defaults from `.env`'s `GE_GCPBATCH__RUNNER_IMAGE`, or name
+it explicitly:
 
     DOCKER_HOST=ssh://beast make build-batch-runner
     # or, without a populated .env:
@@ -74,6 +97,45 @@ restart the control worker to record the new lane readiness verdict. Launch and
 preparation still verify the chosen image.
 
 See also `okf/runbooks/benchmark-onboarding.md` for the per-dataset checklist.
+
+#### Identity probe (STA-325)
+
+`python -m ge_core.gcp_batch.identity_probe` checks the managed-folder boundary (ADR-0036)
+from the canary account's side. It exits 0 only when every check passes; `--format json`
+prints the report instead of one line per check.
+
+    python -m ge_core.gcp_batch.identity_probe --project <project> --bucket <batch-bucket> \
+      --job-id <canary-uuid> --other-job-id <sibling-uuid> --format json
+
+The probe reads Application Default Credentials, so it must run as the canary account: inside
+a GCP Batch task whose VM runs as that job's service account (`canary_runner_service_accounts`).
+A run from a laptop tests the operator's identity instead. This repo has no runbook for starting
+the probe inside such a task, and no Terraform grants an operator impersonation of a canary account.
+
+- `--seed-manifest`: needed only when no `manifest.json` exists for the phase, which is the case
+  for a probe job that GE did not submit (ADR-0036 step 2). It writes a synthetic one; if one
+  already exists, that check fails rather than overwriting it. A GE-submitted canary already has
+  its manifest, because submission writes it before the VM is placed, so omit the flag there.
+- `--own-secret` and `--other-secret` each need a Secret Manager secret with an enabled version.
+  A full resource path (`projects/<project>/...`) must name the same project as `--project`: the
+  probe refuses another project before it calls GCP.
+  A submitted job creates its own secret, `ge-job-<job_id>`, with the job's account as accessor.
+  A hand-made secret needs `roles/secretmanager.secretAccessor` granted to the canary account, on
+  the own secret only. Create the other secret first: the deny check passes on any 403, so an
+  absent secret could look refused.
+- `--cas-bucket` (must differ from `--bucket`) with `--cas-read-digest sha256:<64 lowercase hex>`:
+  the digest must already exist in the CAS bucket. `--cas-bucket` alone also adds a deny check.
+  The probe attempts one write to `probe-deny/<job>/outside-sha256-<nonce>.json`, which must be refused. If it is
+  ever allowed, the probe tries to delete that object, which the canary account cannot do on CAS,
+  so the object stays and the check fails.
+- `--cas-write-probe` (needs `--cas-bucket`) writes one synthetic JSON object under CAS `sha256/`.
+  The probe never deletes it, and the canary account has no delete role on CAS, so omit the flag
+  if you do not want that object.
+
+A run writes objects and deletes none of them on success: two live batches under
+`jobs/<canary>/<phase>/live/<trial>-<nonce>/batches/`, a marker `done.json.sta-325-<nonce>.json`
+beside `done.json`, and the seeded manifest if used. Each run uses a fresh trial name and nonce,
+so it never overwrites a real `done.json` or live batch.
 
 ## Boot image with pre-pulled platform images
 

@@ -4499,6 +4499,57 @@ describe("useWorkspace with a live trial", () => {
     mounted.unmount();
   });
 
+  it("keeps the live preview when the opted-in recorded read answers 204 on completion", async () => {
+    const previews: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (!String(url).includes("/artifacts/")) return new Response(null, { status: 404 });
+      previews.push(String(url));
+      return new Response(null, { status: 204 });
+    }));
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "state",
+        data: { stream_ref: liveRef, trial_name: "pi-0", agent_name: "pi", state: "running", last_step_id: 0 },
+      });
+      await onEvent({ type: "complete", data: { state: "complete", trial_id: INGESTED_TRIAL, trajectory: null } });
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(() => useLiveTranscript(liveRef, "dev-contributor"), { wrapper: Wrapper });
+
+    await waitFor(() => expect(previews).toHaveLength(1));
+
+    expect(previews[0]).toMatch(/\/trials\/[^/]+\/artifacts\/agent\/trajectory\.json\?empty_if_unavailable=true$/);
+    expect(mounted.result.current.transcript?.status).toBe("complete");
+    expect(mounted.result.current.transcript?.steps.some((s) => s.kind === "error")).toBe(false);
+    expect(mounted.result.current.transcript?.steps).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: "setup", name: "No structured trajectory" })]),
+    );
+    mounted.unmount();
+  });
+
+  it("reads an opted-in 204 recorded fallback as no steps, with no read error", async () => {
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    const previews: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (!String(url).includes("/artifacts/")) return new Response(null, { status: 404 });
+      previews.push(String(url));
+      return new Response(null, { status: 204 });
+    }));
+    vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, steps: [] });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(() => new Promise(() => {}));
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
+
+    await waitFor(() => expect(previews).toHaveLength(1));
+    await waitFor(() => expect(mounted.result.current.transcriptRead?.isPending).toBe(false));
+
+    expect(previews[0]).toMatch(/\/artifacts\/agent\/trajectory\.json\?empty_if_unavailable=true$/);
+    expect(mounted.result.current.transcriptRead?.error).toBeNull();
+    expect(mounted.result.current.resources.transcript?.steps).toEqual([]);
+    expect(previews).toHaveLength(1);
+    mounted.unmount();
+  });
+
   it("publishes completion before the recorded transcript arrives (Codex P2, PR 415 r2)", async () => {
     let resolveFetch!: (
       value: Awaited<ReturnType<typeof streamApi.fetchRecordedTrajectory>>,

@@ -51,7 +51,6 @@ from ge_api.services.gate import (
     _record_passing_gate_history,
     materialise_bundle,
 )
-from ge_api.services.launch_organization import retry_organization
 from ge_api.services.quality import assemble_quality_check_task, load_quality_definition
 from ge_core.bundle import resolve_task_path, task_reference_digest, wrapper_reference
 from ge_core.models.credential import CredentialRole
@@ -175,9 +174,8 @@ async def enqueue_draft_quality_check(
         ],
         kind=GATE_KIND,
         submitted_by=oracle_job.submitted_by,
-        organization_id=await retry_organization(
-            session, oracle_job, oracle_job.submitted_by
-        ),
+        # Accepted work behind the oracle, so it is filed where the oracle was.
+        organization_id=oracle_job.organization_id,
         status=RunStatus.PENDING,
         environment=oracle_job.environment,
         harbor_job_config=_quality_job_config(

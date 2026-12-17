@@ -154,6 +154,8 @@ async def user_listed_catalog(
 ) -> ModelCatalog:
     """The list of `credential`'s group (its user, CLI and kind) at `version`, default
     the newest release, else the group's newest list; no read asks for a listing."""
+    if credential.kind is CredentialKind.API_PROXY:
+        return proxy_catalog(credential)
     row = await read_listing(
         session, user_id=credential.user_id, harness=listing_provider_id(provider)
     )

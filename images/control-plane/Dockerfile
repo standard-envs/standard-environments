@@ -39,6 +39,8 @@ RUN set -eux; \
 COPY --from=tailnet /ge-tailnet /usr/local/bin/ge-tailnet
 COPY runner-code /opt/ge/runner-code
 ENV GE_RUNNER__CODE_WHEELS_DIR=/opt/ge/runner-code
+# Keep private CLI uploads on Docker's separate in-memory volume.
+ENV GE_CLI_PROXY_SPOOL=/dev/shm
 ENV GE_RUNNER_METADATA=/opt/ge/runner-code/runner-contract.json
 
 COPY app /app

@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CustomBenchmark, StoredBenchmarkRounds
+from ge_api.db.tables import CustomBenchmark, RunGroup, StoredBenchmarkRounds
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import User
 from ge_api.deps import (
@@ -29,6 +29,7 @@ from ge_api.deps import (
     Storage,
     WorkflowWakerDep,
 )
+from ge_api.routers.analyze_status_http import analyze_status_read
 from ge_api.routers.follow_origin_http import (
     FOLLOW_ORIGIN_ERRORS,
     follow_origin_http_error,
@@ -36,7 +37,7 @@ from ge_api.routers.follow_origin_http import (
 )
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
-    completion_read,
+    completion_preview,
     judge_override,
     round_read,
 )
@@ -44,7 +45,9 @@ from ge_api.schemas import (
     AnalyzeBoardQuery,
     AnalyzeBoardRead,
     AnalyzeBoardStatus,
+    AnalyzeBoardStatusQuery,
     AnalyzeNewTrials,
+    AnalyzeSetupRefusalRead,
     BehindForkPage,
     BehindForkRead,
     BehindForkSummary,
@@ -69,6 +72,7 @@ from ge_api.schemas import (
     LeaderboardGroupsWrite,
     Page,
     RoundCompletionRead,
+    RoundCompletionRefusalRead,
     TaskRead,
     TaxonomyRegistryRead,
 )
@@ -99,6 +103,7 @@ from ge_api.services.custom_benchmark_leaderboard import (
 )
 from ge_api.services.custom_benchmark_reads import benchmark_read
 from ge_api.services.custom_benchmark_run_scores import (
+    HeldRounds,
     custom_benchmark_rounds,
     stored_rounds_page,
 )
@@ -682,17 +687,19 @@ async def list_benchmark_rounds(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CustomBenchmarkRoundsPage:
     """Scored rounds of the owner's run groups, complete first; others get 404."""
+    await session.execute(
+        sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+    )
     limit = min(limit, settings.max_page_size)
     try:
         row = await owned_detail(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     header = await session.get(StoredBenchmarkRounds, benchmark_id)
-    # Captured before the coverage read: a later refresh can see a generation this
-    # viewer was not authorized to read.
-    authorized_at = None if header is None else header.computed_at
     covered = False
+    rounds = None
     if header is not None:
+        held = HeldRounds.capture(header)
         covered = await viewer_may_read_stored_page(
             session,
             principal,
@@ -701,21 +708,19 @@ async def list_benchmark_rounds(
                 header.trial_ids,
                 header.run_group_ids,
                 header.named_run_group_ids,
-                header.task_ids,
-                header.page_trial_ids,
+                await held.tasks_for_access(session, row.benchmark),
+                held.page_trial_ids,
             ),
         )
-    rounds = None
-    if header is not None and covered and authorized_at is not None:
-        rounds = await stored_rounds_page(
-            session,
-            header,
-            principal=principal,
-            limit=limit,
-            offset=offset,
-            group_id=group_id,
-            authorized_at=authorized_at,
-        )
+        if covered:
+            rounds = await stored_rounds_page(
+                session,
+                held,
+                principal=principal,
+                limit=limit,
+                offset=offset,
+                group_id=group_id,
+            )
     if rounds is None:
         # A covered viewer with no page: the stored generation moved mid-read, or its
         # payload failed validation (`stored_rounds_page` returns None for both).
@@ -947,7 +952,7 @@ async def read_private_round_gap(
 
 @router.get(
     "/{benchmark_id}/leaderboard/completion",
-    response_model=RoundCompletionRead,
+    response_model=RoundCompletionRead | RoundCompletionRefusalRead,
     responses={**_ERRORS, **ROUND_COMPLETION_ERRORS},
     summary="Run-group requests that complete one private Standard row's round",
 )
@@ -965,9 +970,9 @@ async def read_private_round_completion(
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
     judge_credential_id: UUID | None = None,
     agent_credential_id: UUID | None = None,
-) -> RoundCompletionRead:
-    """The row's round replayed on the caller's credentials, model locked, under another
-    judge, agent credential or admitted CLI version when given; 409 says why not."""
+    include_refusal: bool = False,
+) -> RoundCompletionRead | RoundCompletionRefusalRead:
+    """Plan the row's round on the caller's credentials; opt in to a normal refusal."""
     override = judge_override(judge, judge_credential_id)
 
     async def plan() -> RoundCompletion:
@@ -997,7 +1002,7 @@ async def read_private_round_completion(
         )
 
     try:
-        return completion_read(await round_read(plan))
+        return await completion_preview(plan, include_refusal=include_refusal)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
 
@@ -1041,32 +1046,54 @@ async def read_analyze_board(
 
 @router.get(
     "/{benchmark_id}/analyze/status",
-    response_model=AnalyzeBoardStatus,
+    response_model=AnalyzeBoardStatus | AnalyzeSetupRefusalRead,
     responses={**_ERRORS, 404: {"description": "No board stored for the group yet"}},
 )
 async def read_analyze_board_status(
     benchmark_id: UUID,
     principal: CurrentUser,
     session: DbSession,
-    board: Annotated[AnalyzeBoardQuery, Query()],
-) -> AnalyzeBoardStatus:
+    board: Annotated[AnalyzeBoardStatusQuery, Query()],
+) -> AnalyzeBoardStatus | AnalyzeSetupRefusalRead:
     """A group partition's or a model setup's board ids, score flags and regrade
     counts under the board read's rule, for a page with the board from elsewhere."""
     try:
         row = await owned_detail(session, principal, benchmark_id)
-        result = await read_group_status(
-            session,
-            principal,
-            row.benchmark,
-            board.group_id,
-            board.partition_id,
-            board.settings_id,
+        return await analyze_status_read(
+            read_group_status(
+                session,
+                principal,
+                row.benchmark,
+                board.group_id,
+                board.partition_id,
+                board.settings_id,
+            ),
+            include_refusal=board.include_refusal,
         )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    except AnalyzeStatsUnavailable as exc:
-        raise HTTPException(404, detail=str(exc)) from exc
-    return AnalyzeBoardStatus.model_validate(result)
+
+
+@router.get(
+    "/{benchmark_id}/analyze/owned-run-groups",
+    response_model=list[UUID],
+    responses={404: {"description": "No such readable custom benchmark"}},
+)
+async def read_analyze_owned_run_groups(
+    benchmark_id: UUID, principal: CurrentUser, session: DbSession
+) -> list[UUID]:
+    """List the caller's own run group IDs for SE Analyze on a readable benchmark."""
+    try:
+        await load_owned(session, principal, benchmark_id, edit=False)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    owned = await session.scalars(
+        sa.select(RunGroup.group_id).where(
+            RunGroup.custom_benchmark_id == benchmark_id,
+            RunGroup.submitted_by == principal.user_id,
+        )
+    )
+    return list(owned)
 
 
 @router.get(

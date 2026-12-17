@@ -112,8 +112,10 @@ def world(monkeypatch):
         """Return each sample's task and version."""
         return dict(versions)
 
-    async def lock(*_args, **_kwargs):
-        """Record one scope lock, taken before the round is read."""
+    async def lock(_session, scope, family, principal):
+        """Record one scope lock, taken before the round is read, whose Edit recheck
+        is for the caller."""
+        assert (scope, family, principal) == (SCOPE, FAMILY, REVIEWER)
         calls.append("lock")
 
     async def touch(*_args, **_kwargs):

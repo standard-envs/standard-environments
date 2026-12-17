@@ -1,0 +1,77 @@
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-944-live-stream-http2-error"
+  at: "2026-12-13T21:57:14.357344Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/live-events.md L1-560 and L801-1339 (updated L1009-1023) against serve.py, main.py, routers/live.py, routers/task_qa_sessions.py, services/task_qa_commands.py, services/trial_stream.py, routers/trials.py, worker_wakes.py, and web/src/lib/api-transport.ts; rest of note not re-read. 111 pytest and 168 vitest tests passed."
+  details: "Documented API stream_shutdown graceful SSE close across all four SSE routes, web SIGTERM SSE drain, and clean EOF on AuthKit expiry and upstream socket drops in api-transport.ts."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-944-live-stream-http2-error"
+  at: "2026-12-13T21:57:16.634818Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/task-qa.md L385-415 (updated L390-395) against routers/task_qa_sessions.py L580-680 and services/task_qa_commands.py L150-245; rest of note not re-read."
+  details: "Documented stream_shutdown graceful exit for Task QA transcript and runtime command SSE streams."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent9/sta-944-live-stream-http2-error"
+  at: "2026-12-13T21:57:18.907353Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes with rg for stream_shutdown, SIGTERM, api-transport, withLiveDeadline, command_frames, event: reconnect, live/stream, trial stream, pipe, EOF, and graceful; none govern SSE shutdown or chunked EOF framing. Full notes not re-read."
+  details: "Dependency-only: SSE graceful shutdown and bridge clean EOF change nothing these notes govern."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent9/sta-944-live-stream-http2-error"
+  at: "2026-12-13T21:57:18.907353Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes with rg for stream_shutdown, SIGTERM, api-transport, withLiveDeadline, command_frames, event: reconnect, live/stream, trial stream, pipe, EOF, and graceful; none govern SSE shutdown or chunked EOF framing. Full notes not re-read."
+  details: "Dependency-only: SSE graceful shutdown and bridge clean EOF change nothing these notes govern."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent9/sta-944-live-stream-http2-error"
+  at: "2026-12-13T21:57:18.907353Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes with rg for stream_shutdown, SIGTERM, api-transport, withLiveDeadline, command_frames, event: reconnect, live/stream, trial stream, pipe, EOF, and graceful; none govern SSE shutdown or chunked EOF framing. Full notes not re-read."
+  details: "Dependency-only: SSE graceful shutdown and bridge clean EOF change nothing these notes govern."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "agent9/sta-944-live-stream-http2-error"
+  at: "2026-12-13T21:57:18.907353Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes with rg for stream_shutdown, SIGTERM, api-transport, withLiveDeadline, command_frames, event: reconnect, live/stream, trial stream, pipe, EOF, and graceful; none govern SSE shutdown or chunked EOF framing. Full notes not re-read."
+  details: "Dependency-only: SSE graceful shutdown and bridge clean EOF change nothing these notes govern."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent9/sta-944-live-stream-http2-error"
+  at: "2026-12-13T21:57:18.907353Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes with rg for stream_shutdown, SIGTERM, api-transport, withLiveDeadline, command_frames, event: reconnect, live/stream, trial stream, pipe, EOF, and graceful; none govern SSE shutdown or chunked EOF framing. Full notes not re-read."
+  details: "Dependency-only: SSE graceful shutdown and bridge clean EOF change nothing these notes govern."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent9/sta-944-live-stream-http2-error"
+  at: "2026-12-13T21:57:18.907353Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes with rg for stream_shutdown, SIGTERM, api-transport, withLiveDeadline, command_frames, event: reconnect, live/stream, trial stream, pipe, EOF, and graceful; none govern SSE shutdown or chunked EOF framing. Full notes not re-read."
+  details: "Dependency-only: SSE graceful shutdown and bridge clean EOF change nothing these notes govern."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-944-live-stream-http2-error"
+  at: "2026-12-13T21:57:52.102433Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these three notes with rg for stream_shutdown, SIGTERM, api-transport, withLiveDeadline, command_frames, event: reconnect, live/stream, pipe, EOF, and graceful (0 matches for SSE shutdown or chunked EOF framing). Full notes not re-read."
+  details: "Dependency-only: transitive dependency of live-events.md/task-qa.md; SSE graceful shutdown and bridge clean EOF change nothing these notes govern."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent9/sta-944-live-stream-http2-error"
+  at: "2026-12-13T21:57:52.102433Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these three notes with rg for stream_shutdown, SIGTERM, api-transport, withLiveDeadline, command_frames, event: reconnect, live/stream, pipe, EOF, and graceful (0 matches for SSE shutdown or chunked EOF framing). Full notes not re-read."
+  details: "Dependency-only: transitive dependency of live-events.md/task-qa.md; SSE graceful shutdown and bridge clean EOF change nothing these notes govern."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "agent9/sta-944-live-stream-http2-error"
+  at: "2026-12-13T21:57:52.102433Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these three notes with rg for stream_shutdown, SIGTERM, api-transport, withLiveDeadline, command_frames, event: reconnect, live/stream, pipe, EOF, and graceful (0 matches for SSE shutdown or chunked EOF framing). Full notes not re-read."
+  details: "Dependency-only: transitive dependency of live-events.md/task-qa.md; SSE graceful shutdown and bridge clean EOF change nothing these notes govern."

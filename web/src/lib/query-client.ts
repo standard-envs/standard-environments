@@ -36,7 +36,7 @@ function dropRefusedRows(error: Error, query: Query<unknown, unknown, unknown>):
 
 /** The tab's one query client: every page's reads share its cache and these defaults. */
 export function createQueryClient(): QueryClient {
-  return new QueryClient({
+  const client = new QueryClient({
     queryCache: new QueryCache({ onError: dropRefusedRows }),
     defaultOptions: {
       queries: {
@@ -47,4 +47,10 @@ export function createQueryClient(): QueryClient {
       },
     },
   });
+  for (const root of RUN_ROOTS) {
+    client.setQueryDefaults([root], {
+      retry: (failureCount, error) => failureCount < 1 && !refusedRun(error),
+    });
+  }
+  return client;
 }

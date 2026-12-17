@@ -13,7 +13,10 @@ from ge_api.services.compute_usage import (
     MonthLines,
     OrganizationFacts,
     PartCents,
+    TransferEventFacts,
     _view,
+    summarize_transfer_month,
+    transfer_billed_cents,
 )
 from ge_api.services.compute_usage_projection import (
     attempt_document,
@@ -463,3 +466,136 @@ def test_attempt_document_ignores_close_row_when_view_snapshot_is_open() -> None
         "billed": {"cents": None, "at_markup_cents": None, "state": "running"},
         "allocated": {"cents": None, "at_markup_cents": None, "state": "running"},
     }
+
+
+def test_month_document_includes_owner_transfer_reconciliation() -> None:
+    """VIEWS_VERSION=5 adds owner-only `transfer` summary beside unchanged lines."""
+    from decimal import Decimal
+
+    at = datetime(2026, 12, 14, 17, tzinfo=UTC)
+    events = [
+        TransferEventFacts(
+            organization_id=str(UUID(int=1)),
+            user_id="alice",
+            feature="task_pull",
+            direction="egress",
+            transfer_kind="api_egress",
+            bytes=1024**3,
+            cost_micros=Decimal("120000"),
+            charge_micros=Decimal("150000"),
+            payer=Payer.USER,
+            occurred_at=at,
+        ),
+        TransferEventFacts(
+            organization_id=str(UUID(int=1)),
+            user_id="alice",
+            feature="vm_transfer",
+            direction="egress",
+            transfer_kind="ar_inter_region_us",
+            bytes=2 * 1024**3,
+            cost_micros=None,
+            charge_micros=None,
+            payer=Payer.USER,
+            occurred_at=at,
+        ),
+        TransferEventFacts(
+            organization_id=str(UUID(int=1)),
+            user_id="alice",
+            feature="task_push",
+            direction="ingress",
+            transfer_kind="ingress",
+            bytes=512 * 1024**2,
+            cost_micros=Decimal(0),
+            charge_micros=Decimal(0),
+            payer=Payer.USER,
+            occurred_at=at,
+        ),
+    ]
+    summary = summarize_transfer_month(events, billed_cents=14)
+    document = month_document(
+        MonthLines("2026-12", always_on_micros=140_000),
+        {},
+        [],
+        None,
+        transfer=summary,
+    )
+    assert document["lines"]["always_on_micros"] == 140_000
+    assert document["transfer"] == {
+        "estimated_cost_cents": 12,
+        "charged_cents": 15,
+        "billed_cents": 14,
+        "unpriced_events": 1,
+        "by_category": {
+            "api_egress": {
+                "events": 1,
+                "bytes": 1024**3,
+                "estimated_cost_cents": 12,
+                "charged_cents": 15,
+                "unpriced_events": 0,
+            },
+            "ingress": {
+                "events": 1,
+                "bytes": 512 * 1024**2,
+                "estimated_cost_cents": 0,
+                "charged_cents": 0,
+                "unpriced_events": 0,
+            },
+            "vm_inter_region": {
+                "events": 1,
+                "bytes": 2 * 1024**3,
+                "estimated_cost_cents": 0,
+                "charged_cents": 0,
+                "unpriced_events": 1,
+            },
+        },
+    }
+
+
+async def test_transfer_billed_cents_counts_cloud_nat_processing_only() -> None:
+    """Owner reconciliation bills 1,852 GiB of Cloud NAT processing as 8,334 cents."""
+
+    class _Result:
+        """Minimal SQLAlchemy result exposing `.tuples()`."""
+
+        def tuples(self) -> list[tuple[str, str, None, int]]:
+            """Grouped export bill lines including four rejected NAT SKUs."""
+            return [
+                (
+                    "Networking",
+                    "Networking Cloud Nat Data Processing",
+                    None,
+                    83_340_000,
+                ),
+                (
+                    "Networking",
+                    "Networking Cloud Nat Gateway Uptime",
+                    None,
+                    140_000,
+                ),
+                ("Networking", "Networking Cloud NAT IP Usage", None, 50_000),
+                (
+                    "Networking",
+                    "Networking Private Nat Data Processing",
+                    None,
+                    4_500_000,
+                ),
+                (
+                    "Networking",
+                    "Networking Private Nat Gateway Uptime",
+                    None,
+                    450_000,
+                ),
+            ]
+
+    class _Session:
+        """Minimal session returning grouped bill-line query rows."""
+
+        async def execute(self, _stmt: object) -> _Result:
+            """Return fixed bill-line rows."""
+            return _Result()
+
+    session = _Session()
+    assert (
+        await transfer_billed_cents(session, "2026-11")  # type: ignore[arg-type]
+        == 8334
+    )

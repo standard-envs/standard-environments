@@ -45,11 +45,21 @@ x-temporal: &temporal
   GE_TEMPORAL__TLS_KEY_FILE: /etc/ge/temporal/client-key.pem
   GE_RUNNER_PUBLICATION__PUBLIC_KEY_FILE: /etc/ge/runner-publications/runner-publication-public.pem
 
+# These empty values override control-plane.env in every worker process.
+x-worker-environment: &worker-environment
+  <<: *temporal
+  GE_API_STRIPE_SECRET_KEY: ""
+  GE_API_STRIPE_WEBHOOK_SECRET: ""
+
 services:
   api:
     <<: *control-plane
+    # The workers' grace: the old container finishes its open requests on a release.
+    # Docker's 10 s default force-stopped ge-api-1714 at 2026-12-16 23:52:39 UTC.
+    stop_grace_period: 150s
     environment:
       <<: *temporal
+      GE_WORKER_STRIPE_METER_SECRET_KEY: ""
       GE_GCPBATCH__EGRESS_SIDECAR_IMAGE: ${GE_GCPBATCH__EGRESS_SIDECAR_IMAGE:-us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar:main}
       # The landing's counts KV key (landing/worker/counts.ts); the API pushes once a token
       # is set as GE_API_LANDING_KV_TOKEN in control-plane.env.
@@ -85,7 +95,7 @@ services:
     # Docker's default is 10 s.
     stop_grace_period: 150s
     environment:
-      <<: *temporal
+      <<: *worker-environment
       GE_GCPBATCH__EGRESS_SIDECAR_IMAGE: ${GE_GCPBATCH__EGRESS_SIDECAR_IMAGE:-us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar:main}
       GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE: /etc/ge/runner-admission/runner-admission-private.pem
       # No host queue: its marker, lock and run trees would sit on this worker's disk.
@@ -119,7 +129,8 @@ services:
     <<: *control-plane
     stop_grace_period: 150s
     environment:
-      <<: *temporal
+      <<: *worker-environment
+      GE_WORKER_STRIPE_METER_SECRET_KEY: ""
       GE_WORKER_SERVES: '["scores"]'
     volumes:
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
@@ -136,7 +147,8 @@ services:
     <<: *control-plane
     stop_grace_period: 150s
     environment:
-      <<: *temporal
+      <<: *worker-environment
+      GE_WORKER_STRIPE_METER_SECRET_KEY: ""
       GE_WORKER_SERVES: '["finish"]'
     volumes:
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
@@ -151,11 +163,21 @@ services:
   web:
     image: ${GE_WEB_IMAGE:?set in deploy.env}
     network_mode: host
+    # Review: long uploads can be cut off at Docker's default 10 s; 150 s cannot protect
+    # a 15-minute upload and delayed Deploy 49952728899 past its 600 s wait.
     # The uid startup.sh's web-egress table denies the metadata token; no way to change it.
     user: "1000:1000"
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
     logging: *logging
+    # The file disappears on reboot. Docker can restore web once startup has loaded nft.
+    configs:
+      - source: startup-ready
+        target: /run/ge-startup-ready
     env_file: /etc/ge/web.env
     depends_on: [api]
+
+configs:
+  startup-ready:
+    file: /run/ge-startup-ready

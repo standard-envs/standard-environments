@@ -37,6 +37,7 @@ from ge_core.trace_convert import trace_conversion_workflow_id
 from ge_worker import orphan_reconcile
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.plugin_runs import plugin_run_workflow_id
+from ge_worker.registration import RecoveryStep
 from ge_worker.schedules import HELD_PREPARATION_RETRY
 from ge_worker.schema_gate import WorkerFailFast
 from ge_worker.service import JobService
@@ -214,7 +215,10 @@ class JobActivities:
         temporal: TemporalSettings,
         *,
         host_queue: str | None,
+        recovery: tuple[RecoveryStep, ...] = (),
     ) -> None:
+        """Bind job steps and ordered recovery work for this process."""
+        self._recovery = recovery
         self._service = service
         self._client = client
         self._temporal = temporal
@@ -793,9 +797,7 @@ class JobActivities:
     # Review finding ("shared 30-min timeout") shown invalid: STA-207 folds these rows
     # into remote-lane-reconcile alongside STA-128/204/206; no measured incident backs
     # splitting them back or inventing per-step timeout caps (Code rule 12).
-    def _reconcile_steps(
-        self,
-    ) -> tuple[tuple[str, Callable[[], Awaitable[int | None]]], ...]:
+    def _reconcile_steps(self) -> tuple[RecoveryStep, ...]:
         """Isolated recovery steps folded into the deployment's single reconcile."""
         return (
             ("gateway_sync_asks", self._service.wake_gateway_sync_asks),
@@ -809,6 +811,7 @@ class JobActivities:
             ("activity_counts", self._service.maintain_activity_counts),
             ("remote_lanes", self._service.reconcile_remote_lanes),
             ("review_runners", self._service.relaunch_review_runners),
+            *self._recovery,
             ("human_reviews", self._service.prepare_human_reviews),
         )
 

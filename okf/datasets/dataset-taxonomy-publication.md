@@ -144,6 +144,7 @@ covers:
   - "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
   - "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
   - "web/src/data/dataset-client.ts"
+  - "web/src/lib/zero-dataset-rounds.ts"
   - "web/src/data/hooks.ts"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
@@ -556,8 +557,11 @@ classification is applied.
 
 `GET /datasets` accepts `q`, repeated `domain`, repeated `capability`, the
 deprecated `category` alias, and `search_tasks` (false by default for API callers).
-Without task search, each word of a keyword search must be a case-insensitive literal
-substring of the benchmark name, organization, or description, or lie inside a token of
+`q` is split by `split_words` and is not trimmed first. A `q` with no words, such as only
+spaces, NUL or U+0085, adds no keyword filter and starts no task search (STA-938).
+Without task search, each word of a keyword search must be a literal substring of the
+benchmark's name, organization and description as `datasets.search_text` stores them,
+lowercased by the same Python 3.13 rule (ADR-0026 decision 5), or lie inside a token of
 the benchmark's stored word set (`okf/architectures/catalog-search-index.md`, Library word
 sets): its benchmark members' names, titles, summaries, domains, categories, tags,
 taxonomy labels and generated metadata, MCP server names included (2026-12-09, STA-469).
@@ -625,7 +629,9 @@ STA-107 deleted it.
 Pending keywords survive changes to domain, category, or task-search scope.
 Clear filters and browser navigation discard pending keyword edits.
 The screen persists controls in URL parameters, debounces keywords by 300 ms,
-and cancels obsolete requests. Query keys include identity and filters. The
+and cancels obsolete requests. Query keys include identity and filters. The URL, the
+query keys and REST's `q` drop only the word separators at the keyword's ends (NUL,
+U+0085, U+001C-U+001F and Python whitespace), so U+FEFF and letter case stay as typed (STA-938-B). The
 frontend does not walk the task corpus to derive filters. Every datasets page
 advertises `filtering_supported: true`; filtered reads require that capability
 on every page, so an older server that ignores query parameters produces a
@@ -768,7 +774,9 @@ replay keeps takes nothing else; `_usable`), then the newest job naming no crede
 to add, on every lane. Since 2026-11-11 the agent runs on any of the caller's live
 credentials of the source's provider in a kind the CLI's registry row takes
 (`_agent_credential`; an own-key gateway key keeps its own kind), the source's kind first, so a
-sign-in completes an API-key round and the reverse, and the refusal names both kinds.
+sign-in can complete an API-key round and the reverse. A proxy round offers only
+saved CLI API proxies for that provider. Native rounds exclude proxies because
+the result would count toward a different round.
 `agent_credential_id` picks one of them; another user's or another provider's is refused with
 409. A round that ran on no credential takes none, so a pick is refused with 409 naming what it
 ran on: "the owner's keys", or "a self-hosted model" (read as the owner's keys until
@@ -824,11 +832,18 @@ model locked, each task as a re-run or a regrade, and the round's judge (with se
 the one that graded most of the round, since 2026-11-12) or the
 launcher's judge picker; a judge change re-plans inside the open confirm. A refusal only
 the round's judge route causes (the caller holds no credential of its provider and kind)
-answers 409 with `{"reason", "judge_replaceable": true}` instead of a string, and the
+answers 409 by default with `{"reason", "judge_replaceable": true}` instead of a string, and the
 confirm opens with the model locked, that reason shown and "Choose another judge" picked. Since 2026-11-03 the route's admission, deadline, judge parsing and 409/503 shapes live
 in `routers/round_completion_http.py`, which the private and model-group completions share
-and whose `ROUND_COMPLETION_ERRORS` every completion and round-gap route publishes in OpenAPI;
-the response adds `harness_versions` and `harness_version`: an exact round (this route's
+and whose `ROUND_COMPLETION_ERRORS` every completion and round-gap route publishes in OpenAPI.
+All four completion GETs accept `include_refusal=true`, which returns mapped refusals as
+HTTP 200 `{kind: "refused", detail}` with the same string or object detail the default
+409 carries. The web opts in and accepts the legacy 409 from older servers. Other
+errors, round-gap reads and campaign writes keep their status and body on every lane.
+Each completion GET that reaches `completion_preview` logs `completion_outcome` and its
+stored-page, fold/live gap, `_source_job` and `_agent_credential` stage times on
+`api_request` (2026-12-16; `okf/architectures/gcp-control-plane.md`).
+The successful response adds `harness_versions` and `harness_version`: an exact round (this route's
 Standard rows) lists its one source version, while a pooled model-group round lists every CLI
 version the group admits for the model, newest first, and `harness_version` is the planned one.
 The panel moved to `web/src/components/round-completion.tsx` unchanged; since 2026-11-06 its
@@ -920,6 +935,10 @@ remain unchanged.
 
 `GET /datasets/{id}/analyze?group_id=` (2026-10-27; per group since 2026-10-28) needs a session and a saved group. It returns that group's stored Analyze board ([analyze board](../architectures/analyze-board.md)), and answers 404 for an unknown dataset, a group the viewer cannot read, or one with no board stored yet. `GET /datasets/{id}/analyze/status` answers the same viewers with the board's ids, score flags, regrade counts, per-viewer `judging` and `invented_claims` summaries, whether Zero serves the viewer the board and, since 2026-10-30, `building`: a saved or newly published group whose board is only a placeholder with its mark. Since 2026-11-13 it also says `run_in_progress` for a board held for a run still going (a score mark), whose statistics are built once at the run's end. A read that sees any other mark starts the dataset's board rebuild, and a held board's read starts none; publish and group saves mark instead of rebuilding in their commit. `GET /datasets/{id}/analyze/new-trials` (2026-11-01) answers the same viewers with the trials no report they may read has read, and which of them they may send to an analysis ([analyze board](../architectures/analyze-board.md), "New trials"). Since 2026-11-02 the three routes also take `settings_id=` for a model setup's board in place of `group_id`: a public setup's for any signed-in viewer, a personal one's for its creator alone; a read names exactly one of the two (422 otherwise). Since 2026-12-09 `/analyze` builds its body as the custom benchmark read does: the board's stored part texts spliced, parsed only where this viewer's read changes them ([analyze board](../architectures/analyze-board.md)).
 
+`GET /datasets/{id}/analyze/status?settings_id=&include_refusal=true` returns the
+[setup refusal result](../architectures/analyze-board.md#reading-a-board) when a
+readable stored setup covers a trial the viewer cannot read.
+
 ## Leaderboard groups on a public dataset (2026-10-28)
 
 `/datasets/{id}/leaderboard/groups` (`services/dataset_groups.py`) keeps a dataset's saved groups, each a `leaderboard_groups` row of one of two kinds. A group has no watch: Analyze runs only when someone starts it (`okf/architectures/analyze-board.md`, "Run ends"). Every route needs a session. These rules decide what a user sees:
@@ -940,7 +959,10 @@ carries it). With no remembered choice a dataset card opens on Model groups when
 viewer's own setup holds a group (audience Yours), else when the public setup does (Public),
 else on Standard; `GET /datasets/{id}/leaderboard/model-groups/default` answers which, and
 names each audience's saved setup (`settings_ids`).
-Its rows follow the custom benchmark round rules: pass@k over every attempt, no "Next"
+A visible cold Model groups first page or a named Standard group page can wait
+up to one second for live coverage after Zero confirms it has no stored row.
+The Library Standard completed-round table has its own stored REST read.
+Its Model groups rows follow the custom benchmark round rules: pass@k over every attempt, no "Next"
 marker or "partial" usage label, and an unfinished group unranked ("—") in a lighter font with
 its figures so far. The Standard view's closest-incomplete-round panel adds `score_so_far`,
 the mean reward of the tasks the round covers so far, shown as "Mean so far" in the same
@@ -1126,8 +1148,8 @@ parameterized `datasets.facetCounts`), non-task-search Library facets
 `datasets.facetSummaries`/`facetCounts`/`facetState`/`viewerOnlyFacetMemberCount`,
 and `datasets.get` over Zero with REST fallback. Multi-select taxonomy card filters
 (`domains.length > 1 || capabilities.length > 1`), non-benchmark viewer-visible canonical
-members (`viewerOnlyMemberCount > 0`), task-text searches (`q` with `search_tasks=true`,
-served by Tantivy REST), stale/unbuilt/version-skewed facet snapshots, and signed-out
+members (`viewerOnlyMemberCount > 0`), task-text searches (a `q` holding a word, with
+`search_tasks=true`, served by Tantivy REST), stale/unbuilt/version-skewed facet snapshots, and signed-out
 visitors read REST directly.
 
 The Benchmarks page sends no `search_tasks` (2026-12-09, STA-469). A signed-in keyword
@@ -1139,6 +1161,8 @@ fallbacks.
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate
 `section=progress` read; changing its offset does not refetch completed scores.
+For a usable non-Building progress answer, the browser combines each score status
+flag with the completed snapshot, so either section can show the matching notice.
 The original endpoint defaults to the combined response for existing API callers.
 Both public and private browser reads use the [shared query client](../architectures/run-outcome-classification.md#browser-benchmark-reads).
 
@@ -1168,8 +1192,12 @@ both `GET /datasets/{id}/leaderboard` and `GET /datasets/{id}/leaderboard/snapsh
 exclusively from `stored_dataset_rounds` and `stored_dataset_round_rows` via
 `stored_dataset_leaderboard` (never calling `dataset_leaderboard` or scoring trials),
 serving the same shared board to every viewer and answering `building: true` when the
-header is missing, unbuilt (`stored_at` null), or carries a `definition` mark (affecting
-both REST routes and the Benchmarks Library Standard view on every lane); a `data` or held
+header is missing, unbuilt (`stored_at` null), carries a `definition` mark, or has
+`published = false` (with `published`, `withdrawal_seq`, `scores_updating`, and `scores_stale`
+maintained in-commit by `settle_stored_dataset_rounds()`, while `gap_task_ids` and
+`complete_round_count` are calculated by rebuild and migration backfill writes, STA-1018 /
+ADR-0053; affects both REST routes and the Benchmarks Library Standard view on every lane); a
+`data` or held
 `score` mark serves the stored rows with `scores_updating: true` until the run-end rebuild
 lands. Since 2026-12-12 (STA-862), public dataset completion and Library campaign conversion
 (`round_completion._round_gap`) also read the settled stored board in one snapshot via
@@ -1181,6 +1209,33 @@ returned-fork families), and `_has_board_mark` are all false in the same SQL sna
 parity tests.
 The shared round statement still carries the representative rule, and a score drain reads it
 through `family_round_rows`.
+Since 2026-12-16 (STA-1019), the writer also stores each row's `public_row` (REST's own
+serialization at build time, less contributor names, latest analysis id and the missing-task
+list and its paging), its completed round's `round_id`, a `tie_rank` that orders tied rows as
+REST's `complete_round_order` and `incomplete_round_order` do, and a random `row_id`, and sets
+the header's `public_rows`; it upserts rows by round key, so an unchanged row keeps its
+`row_id`. Signed-in Zero reads them through `datasets.rounds`
+([Zero Display Sync](../architectures/zero-display-sync.md#stored-dataset-rounds), ADR-0053).
+A registration that numbers a new round sets its stored row's `round_id` in its transaction,
+and the follow ask a newly logged level leaves serializes its configuration's stored rows again.
+The pure `zero-dataset-rounds.ts` mapper converts the published rows, current names and requested
+missing-task window through the REST decoder; `useDatasetLeaderboard` reads it for signed-in
+BenchmarkLeaderboard views and `useDatasetLeaderboardSnapshot` renders completed rows only for
+`BenchmarkAnalyze` SE Analyze, sharing the scoped REST cache reset on withdrawal or disconnect
+while Analyze keeps run groups under `analyze-candidates`. Signed-in UUID datasets other than the
+derived corpus use Zero; signed-out readers, the derived corpus, a disconnect, a withdrawn or
+unpublished header, a pre-STA-1019 header (`public_rows = false`) and missing or incomplete member
+rows read the REST board. The header's `scores_updating` and `scores_stale` flags pass through to
+the page (stale before updating), absence or an unpublished header gives Building from REST until
+a republish, and a complete absence or disconnect after Zero answered clears cached snapshots and
+offsets and masks them until a fresh REST answer. With `allCompleted`, Zero lists every completed
+round while the REST snapshot keeps its 1,000-row cap and reports the total; the Standard board
+never reuses a prior missing-task window across rows, and Analyze's snapshot filters the shared
+`datasets.rounds` header to its completed rows (the subscription still carries the header's
+incomplete rows) and opens no member, name or progress read.
+Wakes and browser resets are detailed in
+[Zero Display Sync](../architectures/zero-display-sync.md#stored-dataset-rounds) and
+[Browser Live Events](../architectures/live-events.md).
 
 ## Round analyses on the benchmark page (2026-10-11)
 

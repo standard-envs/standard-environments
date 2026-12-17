@@ -125,6 +125,13 @@ class TraceGroup(Base):
     execution: Mapped[str | None] = mapped_column(sa.Text)
     #: Next wake timestamp written by provider events and drained by the dispatcher.
     look_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: The folder owner's organization the upload was admitted under, which its
+    #: conversion is charged to; NULL for groups from before the launch gate.
+    organization_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT"),
+        nullable=True,
+    )
 
 
 class TraceLane(Base):

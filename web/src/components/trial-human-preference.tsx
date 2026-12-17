@@ -32,7 +32,7 @@ export function TrialHumanPreference({ trialId, role, reviewEnabled, taskId, tas
     enabled: integrity,
   });
   const preference = humanPreferenceFromWire(read.data?.human_preference);
-  const jobId = read.data?.job_id ?? null;
+  const jobId = read.data?.readable_job_id ?? null;
   const job = useQuery({
     queryKey: queryKeys.job(jobId ?? "", devUserId),
     queryFn: () => fetchJob(jobId as string),

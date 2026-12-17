@@ -174,7 +174,12 @@ def current(*groups):
 @pytest.fixture
 def reader(monkeypatch):
     """Serve fake group data while checking the reader and query inputs."""
-    benchmark = SimpleNamespace(benchmark_id=BENCHMARK, archived_at=None)
+    benchmark = SimpleNamespace(
+        benchmark_id=BENCHMARK,
+        visibility="private",
+        archived_at=None,
+        deletion_started_at=None,
+    )
     principal = object()
     hidden_group, hidden_task = UUID(int=20), UUID(int=21)
     alias, second_version = UUID(int=22), UUID(int=23)

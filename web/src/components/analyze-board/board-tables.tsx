@@ -1,9 +1,10 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { displayModelName } from "@/lib/self-hosted";
-import { taskGaps } from "./board-charts";
+import { hasTask, taskGaps } from "./board-charts";
 import { bad, fmt, meta, say, setName, signed } from "./board-model";
-import { chip, Swatch, Table, TD, TH } from "./board-ui";
+import { chip, OutsideLineup, Swatch, Table, TD, TH } from "./board-ui";
 import type { View } from "./chart-primitives";
+import { taskNames, useCardChoice, useCardInput } from "./card-choices";
 
 /** Rows a task table shows before "Show all": RandomBench's 254 tasks drew charts nobody could read (2026-11-03). */
 const FIRST = 15;
@@ -12,22 +13,32 @@ const FIRST = 15;
 interface TaskRow { key: string; search: string; sort: Record<string, number | null>; cells: ReactNode[] }
 
 /** A table of tasks that opens on its first rows, with a search over task names and a way to show every row. */
-function PagedTable({ v, noun, headers, rows, sorts, empty }: {
+function PagedTable({ v, noun, headers, rows, names, sorts, empty, matchesAll }: {
   v: View; noun: string; headers: ReactNode[]; rows: TaskRow[];
+  /** What the search can name, the board's tasks unless given; the search clears once one of them is gone. */
+  names?: ReadonlySet<string>;
   /** The orders the reader may pick, the first being the opening one; each sorts descending, nulls last. */
-  sorts: [key: string, label: string][]; empty: string;
+  sorts: [key: string, label: string][]; empty: string; matchesAll?: (query: string) => boolean;
 }) {
-  const [query, setQuery] = useState("");
-  const [all, setAll] = useState(false);
-  const [picked, setOrder] = useState(sorts[0]?.[0] ?? "");
+  const tasks = useMemo(() => taskNames(v.m), [v.m]);
+  // Review finding (PR 4034, clear the search when this table loses a searched row) does not hold: `useCardInput` over `taskNames`
+  // clears a task search when a task's key, full or short name changes or its stored row disappears, and keeps it through value-only changes such as a lost cell.
+  const [query, setQuery] = useCardInput("", names ?? tasks);
+  const [all, setAll] = useCardChoice(`${noun}:all`, false);
+  const [picked, setOrder] = useCardChoice(`${noun}:order`, sorts[0]?.[0] ?? "");
   // A new measure may not offer the picked order ("Lowest first" on a neutral one): open on the first.
+  // Review finding (PR 4034, clear the kept order then) does not hold: ADR-0052 keeps it, so it shows again once offered.
   const order = sorts.some(([key]) => key === picked) ? picked : sorts[0]?.[0] ?? "";
+  const q = query.trim().toLowerCase();
   const found = useMemo(() => {
-    const q = query.trim().toLowerCase();
     const kept = q ? rows.filter((r) => r.search.toLowerCase().includes(q)) : rows;
     return [...kept].sort((a, b) => (b.sort[order] ?? -Infinity) - (a.sort[order] ?? -Infinity));
-  }, [rows, query, order]);
-  if (!rows.length) return <p className="text-sm text-muted">{say(v.m, empty)}</p>;
+  }, [rows, q, order]);
+  const outside = !found.length && v.showAll && matchesAll?.(q);
+  let notice: ReactNode = null;
+  if (outside) notice = <OutsideLineup v={v} />;
+  else if (!rows.length && (!v.lineup.length || !q)) notice = <p className="text-sm text-muted">{say(v.m, empty)}</p>;
+  if (!rows.length && !query) return notice;
   const shown = all || query ? found : found.slice(0, FIRST);
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -39,11 +50,12 @@ function PagedTable({ v, noun, headers, rows, sorts, empty }: {
       <span className="text-muted">{query ? `${found.length} of ${rows.length} ${noun} match` : `${shown.length} of ${rows.length} ${noun}`}</span>
       {!query && rows.length > FIRST ? <button type="button" className="text-accent underline" onClick={() => setAll(!all)}>{all ? `Show the first ${FIRST}` : `Show all ${rows.length}`}</button> : null}
     </div>
-    <div className={`overflow-auto ${all ? "max-h-[36rem]" : ""}`}><table className="w-full text-sm">
+    {notice}
+    {rows.length ? <div className={`overflow-auto ${all ? "max-h-[36rem]" : ""}`}><table className="w-full text-sm">
       <thead className="sticky top-0 bg-panel"><tr className="border-b border-border-soft">{headers.map((h, i) => <th key={i} className={i ? `${TH} text-right` : TH}>{h}</th>)}</tr></thead>
       <tbody>{shown.map((r) => <tr key={r.key} className="border-b border-border-soft">{r.cells.map((c, i) => i ? <td key={i} className={TD}>{c}</td>
         : <td key={i} className="max-w-[22rem] truncate px-2 py-1.5 font-mono text-xs" title={r.search}>{c}</td>)}</tr>)}</tbody>
-    </table></div>
+    </table></div> : null}
   </div>;
 }
 
@@ -65,7 +77,8 @@ export function TaskTable({ v, metric, ids }: { v: View; metric: string; ids: re
   const headers: ReactNode[] = ["Task", ...ids.map((id) => <Swatch key={id} v={v} id={id} />),
     "Field median", ratio ? "Highest ÷ lowest" : "Highest − lowest"];
   const worst = direction === "higher" ? "Lowest first" : "Highest first";
-  return <PagedTable v={v} noun="tasks" headers={headers} rows={rows} empty="No values recorded for this measure."
+  return <PagedTable v={v} noun="tasks" headers={headers} rows={rows} matchesAll={(q) => hasTask(v, metric, q)}
+    empty={ids.length ? "No values recorded for this measure." : "Add a run group to see it task by task."}
     sorts={[["gap", "Where they differ most"], ...(direction === "neutral" ? [] : [["worst", worst] as [string, string]]), ["median", "Field median"]]} />;
 }
 
@@ -92,7 +105,7 @@ export function WeakTasks({ v }: { v: View }) {
 
 /** Each tool name or MCP server the run groups *ids* called, as mean calls per read trace, busiest first. */
 export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
-  const [kind, setKind] = useState<"tool" | "server">("tool");
+  const [kind, setKind] = useCardChoice<"tool" | "server">("kind", "tool");
   const all = useMemo(() => v.m.d.tool_names ?? [], [v.m.d.tool_names]);
   const rows = useMemo(() => {
     const by = new Map<string, Map<string, (typeof all)[number]>>();
@@ -105,7 +118,9 @@ export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
           return r ? <span key={id} title={`${r.trials} of ${r.traced} read traces called it, ${fmt("count", r.calls)} calls`}>{fmt("count", r.per_trial)}</span> : <span key={id}>–</span>; })] };
     });
   }, [all, kind, ids]);
+  const names = useMemo(() => new Set(all.filter((r) => r.kind === kind).map((r) => r.name)), [all, kind]);
   if (!all.length) return <p className="text-sm text-muted">{say(v.m, "No trace was read for these run groups, or this board was built before tool names were stored.")}</p>;
+  const noCalls = kind === "tool" ? "No tool calls recorded." : "No MCP server calls recorded.";
   const traced = ids.map((id) => all.find((r) => r.config === id)?.traced ?? 0);
   const headers: ReactNode[] = [kind === "tool" ? "Tool" : "MCP server", ...(kind === "tool" ? ["Class"] : []),
     ...ids.map((id, i) => <Swatch key={id} v={v} id={id} title={`${traced[i]} read traces`} />)];
@@ -113,7 +128,9 @@ export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
     <div role="group" aria-label="Kind" className="flex gap-1 text-xs">{(["tool", "server"] as const).map((k) =>
       <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}
         className={chip(kind === k)}>{k === "tool" ? "Tools" : "MCP servers"}</button>)}</div>
-    <PagedTable key={kind} v={v} noun={kind === "tool" ? "tools" : "servers"} headers={headers} rows={rows} empty={kind === "tool" ? "No tool calls recorded." : "No MCP server calls recorded."}
+    <PagedTable key={kind} v={v} noun={kind === "tool" ? "tools" : "servers"} headers={headers} rows={rows} names={names}
+      matchesAll={(q) => all.some((r) => r.kind === kind && v.m.order.includes(r.config) && r.name.toLowerCase().includes(q))}
+      empty={ids.length ? noCalls : "Add a run group to see its calls."}
       sorts={[["peak", "Most calls per trial"], ["groups", "Most run groups"]]} />
   </div>;
 }

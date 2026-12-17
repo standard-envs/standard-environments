@@ -426,6 +426,8 @@ async def _cancelled_after_run(
     write: BaseException | None = None,
     store: MagicMock | None = None,
     secrets: MagicMock | None = None,
+    organization: UUID | None = None,
+    recorder: MagicMock | None = None,
 ) -> BaseException:
     """What Task QA's launch raises when its handle write after `:run` raises *write* (a
     cancel with *details* by default) and the always-tried stop raises *stop*."""
@@ -436,7 +438,7 @@ async def _cancelled_after_run(
         session_id=UUID(session_id), owner_id="u1", plugin="task-qa",
         plugin_version="1.0.0", skill_text="", agent="codex", model="gpt-6",
         effort=None, credential_id=uuid4(), deployment="dev", status="starting",
-        generation=2, token_totals={},
+        generation=2, token_totals={}, organization_id=organization,
     )  # fmt: skip
     credential = SimpleNamespace(
         provider=CredentialProvider.ANTHROPIC, kind=CredentialKind.OAUTH_SUBSCRIPTION,
@@ -478,7 +480,7 @@ async def _cancelled_after_run(
             task_qa, "claim_credential_use", AsyncMock(return_value="sec-ref")
         ),
         patch.object(task_qa, "agent_secret", side_effect=lambda *args: args[-1]),
-        patch.object(task_qa, "cloud_run_recorder"),
+        patch.object(task_qa, "cloud_run_recorder", recorder or MagicMock()),
         patch("temporalio.activity.cancellation_details", return_value=details),
         pytest.raises((asyncio.CancelledError, ApplicationError)) as caught,
     ):
@@ -505,6 +507,20 @@ async def test_a_chat_launches_on_what_replaced_the_sign_in_it_claimed() -> None
     ]
     handed = json.loads(secrets.ensure_secret.await_args.args[1])
     assert (handed["credential"], handed["source_ref"]) == ("new", "new-ref")
+
+
+@pytest.mark.parametrize("organization", [UUID(int=40), None])
+async def test_a_chat_meters_under_the_organization_it_was_admitted_to(
+    organization: UUID | None,
+) -> None:
+    """The recorder files the generation under the organization the launch gate stored
+    on the session; an older row's is left to `attempt_organization`."""
+    recorder = MagicMock()
+    await _cancelled_after_run(None, organization=organization, recorder=recorder)
+
+    assert recorder.call_args.kwargs["organization_id"] == (
+        str(organization) if organization else None
+    )
 
 
 @LAUNCH_CANCELS

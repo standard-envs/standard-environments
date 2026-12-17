@@ -67,6 +67,18 @@ it("says no values are recorded when the board has the measure but no lineup run
   expect(drawn).toEqual([]);
 });
 
+it("offers only tasks matching the current search outside the lineup", () => {
+  const v = patched({ cells: stored.cells.filter((c) => c.key !== "reward" || c.config === "c0") });
+  const { rerender } = render(<TaskBars v={{ ...v, lineup: ["c1"], showAll: () => undefined }} metric="reward" draw={draw} />);
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "no such task" } });
+  expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+  fireEvent.change(search, { target: { value: v.m.taskName(t1) } });
+  expect(screen.getByRole("button", { name: "Show all" })).toBeVisible();
+  rerender(<TaskBars v={{ ...v, lineup: ["c1"], showAll: () => undefined }} metric="missing" draw={draw} />);
+  expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+});
+
 it("opens Coverage at the line 0.50 in a select of every stored line, and redraws the shares at the line picked", () => {
   render(<CoverBars v={patched()} draw={draw} />);
   const select = screen.getByRole("combobox", { name: "Line τ" }) as HTMLSelectElement;

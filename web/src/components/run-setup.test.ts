@@ -1,8 +1,10 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
+import type { AgentCatalogModel, AgentModelRoute, AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
 import * as client from "@/data/client";
+import { credentialListingRefusal, rosterWithListings, storedListings } from "@/lib/harness-routing";
+import { byokModelOptionsWithListings } from "@/lib/model-search";
 
 import {
   resolveRunTargetRefusal,
@@ -1028,6 +1030,38 @@ describe("runTargetRefusal for an own-key OpenRouter pick the gateway page does 
     credentialSource: "byo_api_key",
   };
 
+  it("keeps a saved bare pick on its release despite a public delisting of that spelling", () => {
+    const bare = "deepseek/deepseek-v4.1-flash-1017";
+    const route = claudeCode.modelRoutes![0];
+    const row = { ...claudeCode, listedVersion: "2.0.0", modelRoutes: [
+      { ...route, catalog: { ...route.catalog, choices: ["vendor/other"], models: undefined, truncated: true } },
+    ] };
+    const listings = new Map([["cred-or", { items: [{ ...listed, providerModelId: bare }], total: 1, freshness: "fresh" as const }]]);
+    const [current] = rosterWithListings([row], listings);
+    const sibling = { ...claudeCode, listedVersion: "1.0.0", modelRoutes: [] };
+    const roster = [sibling, current];
+    const target = { ...picked, credentialSource: undefined, providerModelId: bare, harnessVersion: "2.0.0",
+      options: { reasoning_effort: "high" } };
+    const absent = new Set([`claude-code::${bare}`]);
+    expect(resolveRunTargets(roster, [target], absent)).toEqual([target]);
+    expect(resolveRunTargetRefusal(roster, [target], absent)).toBeNull();
+    expect(resolveRunTargets(roster, [{ ...target, harnessVersion: "1.0.0" }], absent)).toEqual([]);
+    expect(runTargetRefusal(roster, [{ ...target, options: undefined }])).toBe(
+      "deepseek/deepseek-v4.1-flash-1017 needs a reasoning effort; pick one of its tiers.",
+    );
+  });
+
+  it("keeps a disabled exact own-key row refused when the public lookup also misses", () => {
+    const route = claudeCode.modelRoutes![0];
+    const disabled = { ...listed, providerModelId: "deepseek/deepseek-v4.1-flash-1017", available: false };
+    const row = { ...claudeCode, modelRoutes: [
+      { ...route, catalog: { ...route.catalog, choices: [], models: [disabled] } },
+    ] };
+    const absent = new Set([`claude-code::${DEEPSEEK}`]);
+    expect(resolveRunTargets([row], [picked], absent)).toEqual([]);
+    expect(resolveRunTargetRefusal([row], [picked], absent)).toBe("no longer offered");
+  });
+
   it("launches at a tier the key's listing offers", () => {
     expect(
       runTargetRefusal([claudeCode], [{ ...picked, options: { reasoning_effort: "high" } }]),
@@ -1410,4 +1444,97 @@ it("validates OpenRouter effort from a retained live-search pick", () => {
   const pick: RunTargetSelection = { harness: "codex", providerModelId: catalogModel.providerModelId, gateway: "litellm", modelFreshness: "fresh", gatewayCatalogModel: catalogModel, options: { reasoning_effort: "high" } };
   expect(runTargetRefusal([agent], [pick])).toBeNull();
   expect(runTargetRefusal([agent], [{ ...pick, options: { reasoning_effort: "medium" } }])).toMatch(/does not accept medium/);
+});
+
+describe("a plugin card's whole own-key list (STA-872)", () => {
+  const KEY = "cred-own";
+  const OBSERVED = "2026-12-13T20:00:00Z";
+  /** One model of the key's list as `GET /settings/credentials/{id}/models` sends it. */
+  const listed = (i: number, available = true): AgentCatalogModel => ({
+    providerModelId: `model-${i}`,
+    harborModelName: `anthropic/model-${i}`,
+    displayName: `Model ${i}`,
+    contextLength: 200_000,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: ["tools"],
+    price: {
+      inputUsdPerToken: "0.000003",
+      outputUsdPerToken: "0.000015",
+      requestUsd: null,
+      imageUsd: null,
+      webSearchUsd: null,
+      internalReasoningUsd: null,
+      inputCacheReadUsdPerToken: null,
+      inputCacheWriteUsdPerToken: null,
+      currency: "USD",
+      tokenUnit: "token",
+      requestUnit: "request",
+      imageUnit: "image",
+      observedAt: OBSERVED,
+    },
+    efforts: ["low", "high"],
+    isFree: false,
+    available,
+    ...(available ? {} : { availabilityReason: "provider_unavailable" as const }),
+  });
+  const items = [listed(0), listed(1, false), listed(2)];
+  const GET: client.CredentialModelListing = { items, total: 3, liveAccountCatalog: false, freshness: "fresh", observedAt: OBSERVED };
+  const choices = items.map((model) => model.harborModelName);
+  /** langgraph's row with one own-key route; the card's also carries the list. */
+  const row = (catalog: Partial<AgentModelRoute["catalog"]> = {}): AgentRosterEntry => ({
+    name: "langgraph",
+    state: "available",
+    credentialKinds: [],
+    routing: { classification: "unproven", acceptedProviders: [], credentialChannel: "undetermined", evidenceFreshness: "fresh" },
+    modelCatalog: { state: "unknown", choices: [] },
+    modelRoutes: [
+      {
+        provider: "anthropic",
+        credentialId: KEY,
+        credentialLabel: "main key",
+        gateway: "litellm",
+        catalog: { state: "gateway_proven", choices, freshness: "fresh", observedAt: OBSERVED, providerTotal: 3, truncated: false, ...catalog },
+      },
+    ],
+  });
+  // As `_own_key_choices` stores it: each model under its route choice id.
+  const card = [row({ models: items.map((model) => ({ ...model, providerModelId: model.harborModelName })) })];
+  const pick = (providerModelId: string): RunTargetSelection => ({
+    harness: "langgraph",
+    providerModelId,
+    gateway: "litellm",
+    credentialId: KEY,
+    credentialSource: "byo_api_key",
+  });
+  /** What the plugin page refuses a pick with, after its row read. */
+  const refusal = (
+    roster: readonly AgentRosterEntry[],
+    target: RunTargetSelection,
+    listings: ReadonlyMap<string, client.CredentialModelListing>,
+  ) => runTargetRefusal(roster, [target]) ?? credentialListingRefusal(roster, [target], listings);
+
+  it("judges, offers and lists every pick as today's route does once its listing read lands", () => {
+    const settledListings = new Map([[KEY, GET]]);
+    const settled = rosterWithListings([row()], settledListings);
+    for (const id of [...choices, ...items.map((model) => model.providerModelId), "anthropic/not-listed"]) {
+      const listings = storedListings(card, [pick(id)]);
+      const stored = rosterWithListings(card, listings);
+      expect(stored).toEqual(settled);
+      expect(refusal(stored, pick(id), listings)).toBe(refusal(settled, pick(id), settledListings));
+      expect(byokModelOptionsWithListings(stored[0], listings)).toEqual(
+        byokModelOptionsWithListings(settled[0], settledListings),
+      );
+    }
+  });
+
+  it("refuses a listed but unavailable model from the first render, as the read page does", () => {
+    const unavailable = pick(choices[1]);
+    const listings = storedListings(card, [unavailable]);
+    // Today's route accepts it until the key's listing read lands.
+    expect(runTargetRefusal([row()], [unavailable])).toBeNull();
+    expect(refusal(rosterWithListings(card, listings), unavailable, listings)).toBe(
+      "main key does not offer anthropic/model-1; pick a model it lists or another key.",
+    );
+  });
 });

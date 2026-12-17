@@ -535,7 +535,37 @@ For an identical active user-funded (CheaperInference or DeepSeek, 460) submissi
 the gateway intent from that retained route before any provider catalog request.
 The normal locked comparison still checks fanout, environment, credentials,
 budget, and gateway identity before returning the active job. A new job checks the selected login's model list. An API proxy uses its
-own saved listing. Missing or stale model rates never block a BYOK launch.
+own saved listing to check both the model and any selected reasoning effort.
+The benchmark launcher submits a native credential with its selected agent.
+Complete this round keeps proxy trials separate from native trials because
+the proxy changes the recorded model identity. A native round can still use
+either a login or a native API key for the same CLI and provider.
+Grading binds a separate credential matching the CLI judge. The selected
+judge harness determines its transport variables, including when a rubric
+supplies the judge. On claim, the worker restores a queued proxy judge's
+old own-key selector to the matching CLI and model even when the agent
+has no gateway route. A native API key keeps its own-key selector. Each role reads
+its own proxy endpoint and key without a LiteLLM route. Switching from a
+Studio server drops the alias and local options before the next selection.
+With a proxy judge credential and no explicit judge, the worker inspects
+the task rubrics. No named judge means the verifier receives no key. One
+compatible model runs on the matching CLI. Other cases require a judge selection.
+The runner uses the agent proxy host for inference only. A verifier with an
+allowlist receives the judge proxy host independently. The private credential
+payload carries each URL. A private multi-model job signs a grant per model.
+The runner matches each grant by harness and model so two trials using the
+same CLI receive only the grant for their own model. Public proxies share
+the saved key under each CLI's own variable names.
+Credentialless entries receive none. Exact targets keep each harness paired
+with its model through admission, spend estimates, trial counts and launch.
+For jobs queued before the switch, the worker converts a proxy route to an
+agent binding when it still names the submitter’s saved
+secret version. A pause can clear IDs while a key is live. The worker releases
+the old aliases before deleting the route and keeps it for retry if release
+fails. It restores the original model for the task or Harbor checker.
+Missing or stale model rates never block a BYOK launch.
+For a proxy agent, ingestion validates the model and options against the
+CLI transport. A judge-only proxy leaves the agent's identity checks unchanged.
 A proxy can report a vendor's model name without proving its identity. Ingestion
 and configuration backfill therefore group these scores under `api-proxy`
 with a model name beginning `proxy-agent/`, `proxy-judge/` or
@@ -611,7 +641,7 @@ populated by the combobox search in `openrouter-model-combobox.tsx`)
 overrides a stale embedded snapshot: the pick's own proof outranks the
 snapshot it was found outside of.
 
-Page-absence is not permanent leniency, though: `useDelistedTargetConfirmation`
+In run setup, the benchmark launcher and external plugin cards, `useDelistedTargetConfirmation`
 confirms an absent-but-selected pick with one exact live lookup per id per
 roster refresh, deduped, and never blocking on a failed lookup or on one whose
 catalog came back `stale` or `unavailable` (2026-10-07: only a fresh catalog can
@@ -621,13 +651,18 @@ also has an OpenRouter route (2026-11-15). Once that
 lookup comes back with no match, the pick is refused with `"no longer
 offered"` instead of staying silently current until the provider itself
 rejects it at execution time.
+In-app plugin settings skip this lookup; plugin run admission validates the saved model against
+its credential and refuses an unavailable gateway model.
 
 The same absence rule covers the platform gateway's list (2026-10-07). A row's
 `gateway_models` is also one page (`truncated`), and `agentOffersGatewayModel`
 (`web/src/lib/harness-routing.ts`) reads a pick the picker marked `gateway` as a
 gateway model when the page is cut short and holds no row for it; the server then
 admits or refuses it. A model an own-key route lists is the exception: it is that
-route's to offer, so the form still asks for that credential. Before this the gate
+route's to offer, so the form still asks for that credential. When the target names
+the key, a public delisting cannot override an available model on that key's
+fresh list under either supported ID. On every lane the launcher checks reasoning
+effort against the selected row and submits the saved spelling (STA-872). Before this the gate
 looked only in the page, so a searched model past it, on an agent that also holds a
 native credential (claude-code with an Anthropic subscription), was given that
 credential and sent as a native run, which the server refused with `models not
@@ -656,7 +691,10 @@ label (`catalogUnavailableText`, PR 2688 r3 and r5, PR 2700). An own key whose r
 unread (no freshness, models or choices: `ownKeyRouteUnread`, STA-866) is refused as "<label>'s model list has not
 loaded; try again shortly or pick another key." until its listing lands, never as lacking the model; a read-empty
 or populated route keeps "does not offer", and Save and Run stay off, on every lane since the rule is in the form.
-`useDelistedTargetConfirmation` gives such a pick the same exact lookup a page-absent
+On the plugin page a stored card's whole fresh list of a key (STA-872) is that key's listing in the
+form (`storedListings`) and sends no listing read; run setup and the benchmark launcher take no
+stored lists, and their launch reads' own-key routes carry choices only, so both still read each key.
+In the launchers and external plugin cards, `useDelistedTargetConfirmation` gives such a pick the same exact lookup a page-absent
 native pick gets (the route's retained smoke model excepted), and one the lookup finds
 gone is refused with `"no longer offered"`. The rule is in the form, before a lane is
 chosen, so it applies to every lane.
@@ -1457,6 +1495,11 @@ since in production they were mostly quotas that reset hours later.
   that the group's failed current slots carry: the registry-retryable ones, and
   `platform_failure` (ticket 445, below).
 
+On every lane, a trial or workbench's grading retry status opens the replacement's
+own task version. The authorized job detail returns a nullable navigation task
+only for requests with include_navigation_task. The action checks that detail
+again before opening. The original trial and its grading keep their own reads.
+
 ## Operator retry, result recovery and judge switch (ticket 445, 2026-09-18)
 
 Principal rulings: "everything should be retryable and with a different judge if
@@ -1630,7 +1673,11 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   replays. That frozen ceiling is extra spend on top of the launch's own attempts (194).
   A slot's automatic retry is refused as `spend_ceiling_exceeded` when the group's
   retained spend plus the replacement's estimate would pass the ceiling plus the launch's
-  own spend (`_retained_group_spend`). Since STA-101 a measured job's retained spend is
+  own spend (`_retained_group_spend`). Since STA-950 an automatic retry of a failure the customer
+  pays for (`payer_for(FAILED, failure_reason)` of the failed attempt, not of the agent run a
+  local regrade's retry clones, is `Payer.USER`) is also refused as
+  `replacement_refused` when its organization's prepaid balance is spent; one the platform
+  pays for is not gated ([organizations](organizations.md#prepaid-launch-gate-sta-950)). Since STA-101 a measured job's retained spend is
   its `cost_usd` plus its `judge_cost_usd` when the platform pays for its judge: the job's
   `job_env` `REWARDKIT_JUDGE` passes `_billed_gateway_judge`, the same test by which
   `_launch_estimate_usd` budgets a judge share into the estimate the ceiling derives from.
@@ -1772,12 +1819,15 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   stamps `terminal_result_processing_failed` (stage from `job_demotion.retry_failure_stage`,
   `failure_retryable` false) when nothing classified the job, so a failed run never
   reads "classification pending" for ever.
-- **A rerun is held to the account ceiling.** The retry route puts the summed estimate
-  of the replacements it just created, per submitter, to `enforce_ceiling` (the same
-  meter call a first submit makes) inside one savepoint, so a refusal answers 402 and
-  leaves no replacement behind (`replacement_estimates`,
-  `test_an_operator_rerun_is_held_to_the_account_ceiling` (deleted in STA-107); Codex security, PR 441). The
-  account ceiling is the only spend bound on a rerun.
+- **A rerun is held to the account ceiling and the prepaid gate.** The retry route puts the
+  summed estimate of the replacements it just created, per submitter, to `enforce_ceiling`
+  (the same meter call a first submit makes) inside one savepoint, so a refusal answers 402
+  and leaves no replacement behind (`replacement_estimates`,
+  `test_an_operator_rerun_is_held_to_the_account_ceiling` (deleted in STA-107); Codex security, PR 441).
+  Since STA-950 the same savepoint reads the prepaid launch gate once per submitter and
+  organization of those replacements, with the same 402
+  ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)). The account ceiling and, for an
+  enrolled prepaid organization, its balance are the only spend bounds on a rerun.
 - **Result recovery is the free rung.** `POST /run-groups/{id}/recover-results`
   (`recover_run_group_results`) selects current slots that are `FAILED` with
   `terminal_status` `SUCCEEDED`, not cancelled, and no ingested result, and resets each to
@@ -2098,7 +2148,8 @@ deletion purges whole jobs. Each owned run group pinning the version drops it fr
 `selected_task_count` and `planned_trial_count`; a group whose only member it was is
 deleted. Human-review rounds holding one of its runs go with its slots, and the task's
 other declared launches are marked due so the review sweep prepares them a new round
-(`repository-human-review.md`). The confirm takes the task-identity lock, then the version's custom benchmarks `FOR UPDATE` in
+(`repository-human-review.md`). The confirm takes the task-identity lock, then the removed versions' review family keys
+(`human_review_access.lock_review_families`, STA-900), then the version's custom benchmarks `FOR UPDATE` in
 id order, then the `tasks` row and its run groups `FOR UPDATE` before its last check (a version
 save locks the identity before its benchmarks, and a launch holds its benchmark `FOR SHARE`
 before it needs the task, so this order meets both without a cycle), so a launch's foreign-key check waits for it, and a
@@ -2158,7 +2209,7 @@ With no run left, one transaction removes, children first:
   except inside a transaction that ran `set_config('ge.draft_delete', 'on', true)`,
   which only `draft_deletion._remove` does.
 
-On My tasks, each card under Drafts has a ⋯ menu with Delete draft… for a writer (`web/src/components/draft-delete.tsx`). It previews what goes (revisions, runs, private published versions with their `published_task_ids`), and a deleted draft's published versions leave the page's run selection. A confirm that keeps the draft says how many runs are left and when to delete again, or, when more remain than the preview counted, that runs started after it. The removal takes `task_deletion.lock_versions` first: identities, then benchmarks by id, then the task rows and their run groups, the order a version save and a launch also use. Only then does it lock the draft row, re-check the refusals (reading each published version fresh) and count the runs, gates and quality checks still live, so one launched just before the locks keeps the draft. A conflict during the removal answers 409 "preview again". Tests: `services/api/tests/test_draft_delete_api.py` (deleted in STA-107).
+On My tasks, each card under Drafts has a ⋯ menu with Delete draft… for a writer (`web/src/components/draft-delete.tsx`). It previews what goes (revisions, runs, private published versions with their `published_task_ids`), and a deleted draft's published versions leave the page's run selection. A confirm that keeps the draft says how many runs are left and when to delete again, or, when more remain than the preview counted, that runs started after it. The removal takes `task_deletion.lock_versions` first: identities, then review family keys, then benchmarks by id, then the task rows and their run groups; a version save and a launch take that order without the family keys. Only then does it lock the draft row, re-check the refusals (reading each published version fresh) and count the runs, gates and quality checks still live, so one launched just before the locks keeps the draft. A conflict during the removal answers 409 "preview again". Tests: `services/api/tests/test_draft_delete_api.py` (deleted in STA-107).
 
 ## Admission reads the small files, never the bundle (2026-09-29)
 
@@ -2342,6 +2393,9 @@ written again in between is refused (422) and its digest key is never written. S
 copies stay until the task is indexed and are then deleted, so a finalize that failed
 partway on a storage error runs again over the same files. A skipped file whose stored
 copy is missing is refused by name (422), also on a store that finds that only on read.
+STA-958 records only the needed files' verified bytes as zero-charge ingress when
+finalize commits. A repeat finalize records no new bytes, and a multipart upload to
+`POST /bundles` records the compressed bundle part.
 The read-back takes files in order: those of at most 1 MiB are fetched from storage eight
 at a time and then hashed and scanned one at a time (the scan has one time budget), a larger
 file streams by itself, and a group's publishes run together, so a task of many small files
@@ -2603,6 +2657,10 @@ their old path, and bare tags still need a central binding. terminal-bench-4
 submit before this. Tests: `packages/ge-core/tests/test_local_image_staging.py`,
 `services/api/tests/test_sandbox_preflight.py`.
 
+The local runner's `GE_RUNNER__CENTRAL_REPOSITORY` setting chooses the central
+repository for staging; its default remains `CENTRAL_REPOSITORY`. The Batch VM
+constructs its runner from phase arguments and keeps the default.
+
 A tag beside the digest (2026-10-28): `<host>/<repo>:<tag>@sha256:<64 hex>` counts as
 digest-pinned in source approval, Docker-lane submit and staging
 (`source_approval.image_digest`), because `docker pull` ignores the tag. Identity checks
@@ -2831,7 +2889,8 @@ read the runs of every `tasks` row sharing the asked task's `org/name`, so a re-
 version still shows the earlier versions' scores. All three also take the runs of forks
 returned to that task ("Returning a fork's runs" in `okf/datasets/custom-benchmarks.md`).
 Each run is still filtered by
-`job_visible_to` against its own version, so another user's private version contributes
+`job_visible_to` against its own version (forwarding an optional `candidate_job_ids`
+anchor to `shared_job` without changing `IN` or unscoped behavior since STA-895), so another user's private version contributes
 nothing, and an asked id resolves to its family only when the caller can see that task
 (`visibility.visible_to`), so a hidden id reads nothing. The batch reads each family's
 runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it
@@ -3669,6 +3728,14 @@ credentials and captures and continue masking with remaining live vault keys plu
 shape patterns (text from an opaque removed key without a known prefix is no longer
 masked by exact value; only a genuine vault or database outage still fails closed
 with 503 or retries).
+
+On every lane, explicit trial output, trace, file and folder archive downloads and saved
+trial analysis report downloads meter sent bytes as `artifact_download`. The API applies
+the prepaid credit check after authorizing the trial or report and before sending the
+attachment, returning HTTP 402 when the caller's enrolled prepaid organization runs
+out of available credit. Read-only previews continue through their existing routes.
+[Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)
+
 Since 2026-11-15 a trial's files are served under the same exact scrubber, on every lane
 (`resolve_trial_artifacts(secrets=...)`): file and trace listings, trace previews and
 downloads, outputs, grading details, the run folder's files and archive, and Task QA's
@@ -4165,9 +4232,14 @@ shared projection, even when a reader's own grants could open more. A reader who
 every contributing trial (`group_trial_data_readable_to`) gets the row withheld from REST
 either way: read from its stored row, or recalculated because that row was missing or of an
 older shape. `group_trial_evidence_readable_to` is the same check without its purge filter,
-built from the same pieces (`_group_inputs_readable` over `_hidden_group_arms`). It decides who
-reads a report published over the group, which a private input hides and a purge alone does
-not; the group branch of `shared_analysis` uses it (2026-11-28). The Runs list reads
+built from the same pieces (`_group_inputs_readable` over `_hidden_group_arms`, keeping the
+same submitter override, trial-less job arm, and 3-valued `IS NOT TRUE` semantics while
+probing each contributing trial via correlated `EXISTS (... OFFSET 0)` in `_hidden_trials_probe`
+so `OFFSET 0` keeps the subquery boundary; `group_trial_data_readable_to` and
+`_hidden_shared_group_ids` retain the join arm). The group branch of `shared_analysis` pairs it
+with `shared_group` (alongside the named-job branch and outer analysis read gates) to gate
+reports published over a group, where an unreadable input fails the group branch for
+non-submitters while a purge alone does not (2026-11-28, probe 2026-12-14). The Runs list reads
 this one shared Zero row, including for the submitting owner. The owner sees full values
 on the group page and its expansion; direct REST detail reads for other readers apply trial
 visibility per reader; for a benchmark-share reader that check runs in the statement that looks
@@ -4981,7 +5053,20 @@ A group with an unfinished task shows no Harbor-metrics or comparable-cohort box
 finished group with no Harbor aggregates shows none; on every lane, each appears once it has content.
 Expanded Harbor metrics, child jobs and
 execution lineage each show four entries and scroll the rest through `FourRowScroll`,
-including wrapped text and row gaps. Every loaded entry and its links remain available.
+including wrapped text and row gaps.
+
+STA-885 scopes workbench actions to the expanded group detail and the current execution
+lineage page, for both REST and replica lists. Each batches the exact task-version read
+checks, including returned forks, and checks job detail access (`job_readable_to` with
+`board=True`) before returning a job's actual task target. STA-997 reuses the same
+predicate to project standalone `TrialDetail.readable_job_id` in one query alongside
+`navigation_task_id`, and `TrialHumanReviewRead.readable_job_id` when review is enabled,
+so trial-page `fetchJob` callers skip unauthorized `GET /jobs/{job_id}` requests across
+every lane while keeping `job_id`, direct `GET /jobs/{job_id}` 404 refusals, global
+retry rules and shared-report visibility unchanged. Retained slot references and trial
+links keep their evidence rules. An absent target leaves the label as text. The
+collapsed list and stored summary carry no viewer-specific targets. Direct task and job
+URLs authorize on their own read.
 
 Task QA's `skill-refinement` plugin uses a `refinement` target whose inputs are owned
 by its conversation. Generated revisions stay inactive until a fixed-arm evaluation
@@ -5399,10 +5484,24 @@ documents live where "Where run files live" says. The review contract and its sc
 (every shared run group on the benchmark, in rounds) are in
 [repository human review](repository-human-review.md). The `run_group_tasks` rows that
 keep a review (`review_snapshot IS NOT NULL`) have their own partial index on `task_id`,
-`ix_run_group_tasks_reviewed`. Four statements filter on that predicate: the reconcile's repair
+`ix_run_group_tasks_reviewed`. The predicate applies to the reconcile's repair
 sweep, a round's other-submitter read (`_other_submitters` in `ge_worker/human_reviews.py`),
 the review inventory (`_inventory_rows` in `services/human_review_access.py`), and a task
-deletion that re-arms the versions left (`services/task_deletion.py`).
+deletion that re-arms the versions left (`services/task_deletion.py`). Migration
+`859b4c2e1f0a` (`STA-859B`, [ADR-0055](../adrs/adr-0055-pending-human-review-selection.md))
+adds nullable private `job_submissions.review_route_token` (rotated `BEFORE UPDATE` on
+deployment retag) and `run_group_tasks.review_claim_token`, private FK-free
+`human_review_requests`, `human_review_recipients`, and `human_review_capture_state` tables
+(all excluded from Zero), and single-table capture triggers with no deferred settle pass;
+the reconcile sweep keeps its full selector until Slice E. In Slice C the sweep seeds
+reviewed owners once and expands requests into recipients on the current job deployment.
+The launch deployment still defines the comparison. Losing the last draft pin can move
+every reviewed family on a benchmark group to shared scope, even when the removed task
+had no review. The resolver includes the private peers left behind. Slice D moves
+their outstanding work with the current scope and family. Removing a task version
+clears both the surviving versions' preparation stamps and their claim tokens.
+A worker checks the original claim and source job generations before crediting
+observed work, including a retry on a retained execution.
 
 
 ## AGY mailbox notification blocker (2026-11-05)

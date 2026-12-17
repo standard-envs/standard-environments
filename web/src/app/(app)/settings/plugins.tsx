@@ -382,11 +382,13 @@ function PickSelector({
   saved,
   clis,
   onReport,
+  external = false,
 }: {
   label: string;
   saved: PluginPick & Pick<PluginSettings, "gateway">;
   clis: readonly string[];
   onReport: (report: RoleReport) => void;
+  external?: boolean;
 }) {
   const { identity } = useIdentity();
   const vault = useVault(identity.userId);
@@ -397,7 +399,7 @@ function PickSelector({
   const [listings, setListings] = useState<ReadonlyMap<string, CredentialModelListing>>(new Map());
   // Every pick on this page is a plugin's (Harbor checks' too), so it reads the roster
   // a plugin run is judged by.
-  const pick = useTargetPick(identity.userId, chosen, listings, vault.resources.credentials, true);
+  const pick = useTargetPick(identity.userId, chosen, listings, vault.resources.credentials, true, !external);
   const request = configuredRunRequest({
     roster: pick.roster,
     selectedTargets: pick.selectedTargets,
@@ -443,6 +445,7 @@ function PickSelector({
           maxTargets={1}
           ownRoutesOnly
           onDemandReads
+          storedListings={pick.picker.storedListings}
           onCredentialListingsChange={setListings}
           onLoadAgentModels={pick.agents.loadAgentModels}
         />
@@ -547,10 +550,10 @@ function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: r
           <Panel title="How it runs">
             {roles.length > 0 ? (
               roles.map((role) => (
-                <PickSelector key={`${plugin.launch}:${role.role}`} label={pickLegend(launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} />
+                <PickSelector key={`${plugin.launch}:${role.role}`} label={pickLegend(launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} external={plugin.external} />
               ))
             ) : (
-              <PickSelector key={plugin.launch} label={pickLegend(launch, null)} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} />
+              <PickSelector key={plugin.launch} label={pickLegend(launch, null)} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} external={plugin.external} />
             )}
           </Panel>
           <div className="flex flex-wrap items-center gap-3">

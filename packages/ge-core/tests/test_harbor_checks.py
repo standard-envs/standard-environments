@@ -30,8 +30,7 @@ from ge_core.harbor_checks import (
 from ge_core.ports.runner import RuntimeState
 
 FIXTURE_TASK = (
-    Path(__file__).resolve().parents[3]
-    / "tests/fixtures/task-bundles/q3-ledger-reconcile"
+    Path(__file__).resolve().parent / "fixtures/task-bundles/q3-ledger-reconcile"
 )
 
 

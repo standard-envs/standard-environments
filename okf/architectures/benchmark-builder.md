@@ -107,7 +107,10 @@ id is the default seed.
 The builder reads `task_metadata_documents` (`okf/architectures/task-metadata-documents.md`). Its
 searches also read generated metadata, but only a field's value: every document has a `software` line,
 so matching line names would return them all for that word. `search_benchmarks` reads the same text
-through `search_metadata`, so a metadata-only match counts there too. Benchmark counts do not apply
+through `search_metadata`, so a metadata-only match counts there too. It passes `q` untrimmed.
+A `q` holding no word, only blank characters or NUL, counts as no `q`. A benchmark's name,
+organization and description match in their stored lowercase, `datasets.search_text` (STA-938).
+Benchmark counts do not apply
 admission, so one can exceed what a default `search_tasks` returns when a member fails admission. The
 dataset listing page leaves that flag off. `grep_tasks`
 adds `patterns` to the same filters: each is a case-insensitive regular expression run newline-sensitive,
@@ -251,7 +254,10 @@ tab.
 
 Opening the chat queues the runtime when the conversation is idle or failed
 (`POST /task-qa/sessions/{id}/open`, one call when the conversation mounts). A queued,
-starting or running chat is left as it is, and the launch switch still refuses. The open
+starting or running chat is left as it is, and the launch switch still refuses. Since
+STA-950 an open, a create and a message that would start the runtime also read the prepaid
+launch gate and answer 402 for an enrolled prepaid organization with no credit left
+([Task QA](task-qa.md#compute-usage-metering-2026-10-18)). The open
 writes no chat event; the page shows a refusal. The page does not ask again if the
 runtime later goes idle; the next message starts it. Creating the chat still queues it
 at create. Task QA does not use this open.

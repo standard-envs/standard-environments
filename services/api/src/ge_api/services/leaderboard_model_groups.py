@@ -72,6 +72,7 @@ from ge_api.services.leaderboard_scoring import (
 )
 from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
+from ge_api.services.ordinary_reader import reader_stored_page
 from ge_api.services.pass_timing import pass_lap
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
@@ -85,6 +86,7 @@ from ge_api.services.stored_leaderboard import (
     viewer_may_read_stored_page,
     viewer_reads_dataset_page,
 )
+from ge_api.services.task_access import is_live_public, newest_family_tasks
 from ge_api.services.visibility import public_task_clause, visible_to
 from ge_core.ports.identity import Principal
 
@@ -149,8 +151,9 @@ async def model_group_context(
     """Load one authorized evidence source, *evidence* when given, and the independent
     saved definitions."""
     if owner.benchmark is not None:
-        assert owner.principal is not None
+        # With no principal, the caller's evidence is the ordinary readers' (ADR-0056).
         if evidence is None:
+            assert owner.principal is not None
             evidence = benchmark_evidence(owner.benchmark, owner.principal)
         tasks = await visible_benchmark_group_tasks(
             session, owner.benchmark, owner.principal
@@ -291,6 +294,14 @@ def _families(
     dropping one that left; a following setup also takes members added since."""
     visible = {(task.org, task.name) for task in context.tasks}
     current = {str(task.task_id): (task.org, task.name) for task in context.tasks}
+    use_public_alias = context.owner.benchmark is not None and is_live_public(
+        context.owner.benchmark
+    )
+    visible_id = (
+        {key: str(task.task_id) for key, task in _newest_tasks(context).items()}
+        if use_public_alias
+        else {}
+    )
     families = {}
     for task_id in definition["task_ids"]:
         value = definition.get("task_families", {}).get(str(task_id)) or current.get(
@@ -306,7 +317,12 @@ def _families(
             raise BenchmarkRevisionNotFound(
                 "saved model-group tasks are unavailable; choose visible tasks"
             )
-        families[tuple(value)] = str(task_id)
+        family = tuple(value)
+        families[family] = (
+            visible_id.get(family, str(task_id))
+            if use_public_alias and str(task_id) not in current
+            else str(task_id)
+        )
     if definition.get("follows_members"):
         for key, task in _newest_tasks(context).items():
             families.setdefault(key, str(task.task_id))
@@ -347,12 +363,7 @@ def _model_identity_key(identity: ModelIdentity) -> tuple[str, str, str]:
 
 def _newest_tasks(context: ModelGroupContext) -> dict[tuple[str, str], Task]:
     """Each visible task family's newest version the viewer may read."""
-    families: dict[tuple[str, str], Task] = {}
-    for task in context.tasks:
-        key = (task.org, task.name)
-        if key not in families or task.version > families[key].version:
-            families[key] = task
-    return families
+    return newest_family_tasks(context.tasks)
 
 
 def read_model_summary(context: ModelGroupContext) -> LeaderboardModelSummary:
@@ -608,6 +619,24 @@ async def _stored_model_page(
     # The flags come first, so a rebuild that commits between the two reads shows as
     # updating beside a newer page, never as current beside an older one (as Standard).
     flags = await scores_state(session, [UUID(key) for key in task_keys])
+    benchmark, principal = context.owner.benchmark, context.owner.principal
+    if (
+        benchmark is not None
+        and principal is not None
+        and principal.user_id != benchmark.owner_id
+    ):
+        covered = await reader_stored_page(
+            session,
+            principal,
+            benchmark.benchmark_id,
+            context.row.id,
+            flags,
+            sort=sort,
+            offset=offset,
+            limit=limit,
+        )
+        if covered is not None:
+            return covered
     stored = (
         await session.execute(
             sa.select(*stored_columns(table)).where(
@@ -615,7 +644,6 @@ async def _stored_model_page(
             )
         )
     ).first()
-    principal = context.owner.principal
     if stored is None or principal is None:
         return None
     return await answer_from_store(
@@ -711,7 +739,7 @@ def _model_rows(
                 **row.model_dump(exclude={"model_group_id", "model_group_name"}),
                 model_group_id=group.group_id,
                 model_group_name=group.name,
-            )
+            ).with_included_effort(row.included_effort_label)
         )
     return aggregated
 
@@ -898,6 +926,40 @@ async def model_group_page(
         scores_updating=updating,
         scores_stale=stale,
     ).with_scored(aggregated, task_keys)
+
+
+@dataclass(frozen=True)
+class ReaderModelPage:
+    """A benchmark setup's page as its ordinary readers see it (None when they have
+    none) and the families it compares."""
+
+    page: LeaderboardModelPage | None
+    compared: list[UUID]
+
+
+async def build_reader_model_page(
+    session: AsyncSession, benchmark: CustomBenchmark
+) -> ReaderModelPage | None:
+    """Score a setup from its benchmark's ordinary readers' folded totals, with their
+    task and run access; None while their answer is not fresh."""
+    from ge_api.services.leaderboard_totals import reader_folded_evidence
+
+    evidence = await reader_folded_evidence(session, benchmark.benchmark_id)
+    if evidence is None:
+        return None
+    owner = ModelGroupOwner(benchmark.benchmark_id, None, benchmark)
+    context = await model_group_context(session, owner, evidence)
+    if context.row is None or not context.groups:
+        return ReaderModelPage(None, [])
+    try:
+        # `_families` raises, as the owner's build does, for a task the readers lack.
+        families = _families(context, _definition(context))
+        page = await model_group_page(
+            session, context, limit=max(1, len(context.groups)), use_prepared=False
+        )
+    except BenchmarkRevisionNotFound:
+        return ReaderModelPage(None, [])
+    return ReaderModelPage(page, [UUID(key) for key in families.values()])
 
 
 async def store_model_group_settings(

@@ -4,7 +4,7 @@ title: "Reviewed Harbor wheel acceptance at 104d81c8"
 description: "Exact-pin local image receipts, gateway canary evidence, review scope, and production release boundaries."
 resource: "packages/ge-core/src/ge_core/harbor/provider_support.py"
 tags: [research, harbor, wheels, acceptance]
-timestamp: "2026-12-12T16:44:03Z"
+timestamp: "2026-12-14T02:19:48Z"
 status: stable
 sources:
   - "okf/research/wheel-104d81c8-evidence/manifest.json"
@@ -32,8 +32,8 @@ and RewardKit come from private fork commit
 `425f866f` with only the dependency/source-evidence changes in this PR.
 
 The later [CLI API proxy](../../adrs/adr-0040-cli-api-proxy.md) uses a newer
-Antigravity gateway adapter. This historical wheel receipt provides no live
-evidence for that route.
+Antigravity adapter to pass the proxy URL and key directly to the CLI.
+This receipt provides no live evidence for that connection.
 
 ## Scope and review
 

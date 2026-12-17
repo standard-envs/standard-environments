@@ -484,6 +484,41 @@ async def test_an_api_refusal_of_a_first_use_is_logged_with_its_status(
     assert "a-token-the-api-does-not-hold" not in caplog.text
 
 
+async def test_a_missing_switch_is_asked_of_the_api_with_the_hook_token(
+    monkeypatch,
+) -> None:
+    """The record switch uses the saved keys' API URL and token; with neither set
+    the ask is a 503, so the call goes unrecorded."""
+    module = _callbacks()
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """The web relay's answer to the gateway's ask."""
+        seen.append(request)
+        return httpx.Response(204)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        module.httpx,
+        "AsyncClient",
+        lambda **options: real_client(transport=httpx.MockTransport(answer), **options),
+    )
+    monkeypatch.delenv("GE_GATEWAY_API_URL", raising=False)
+    unset = await module.ask_api_for_switch(OWNER)
+    monkeypatch.setenv("GE_GATEWAY_API_URL", "https://api.example.test/api/")
+    monkeypatch.setenv("GE_GATEWAY_API_TOKEN", "hook-token")
+
+    status = await module.ask_api_for_switch(OWNER)
+
+    assert (unset, status) == (503, 204)
+    assert len(seen) == 1
+    assert str(seen[0].url) == (
+        "https://api.example.test/api/internal/gateway/record-switch"
+    )
+    assert seen[0].headers["x-ge-gateway-token"] == "hook-token"
+    assert json.loads(seen[0].content) == {"user_id": OWNER}
+
+
 @pytest.mark.parametrize(
     ("headers", "api", "status"),
     [
@@ -519,7 +554,7 @@ async def test_a_name_only_reaches_its_owners_key(monkeypatch) -> None:
 async def test_a_revoked_key_asks_again_and_is_refused(monkeypatch) -> None:
     """A blanked row may mean a key saved since under the name; the API decides."""
     name = saved_key_credential_name(OWNER, "anthro_4")
-    blank = ({"api_key": REVOKED_CREDENTIAL_VALUE}, {})
+    blank: tuple[dict, dict] = ({"api_key": REVOKED_CREDENTIAL_VALUE}, {})
     gateway = _Gateway({name: blank}, api=404)
 
     with pytest.raises(HTTPException) as refused:
@@ -797,218 +832,6 @@ def test_the_gateway_serves_one_keyless_catch_all_per_saved_key_provider() -> No
     assert {params["api_key"] for params in catch_alls.values()} == {"ge-no-key"}
 
 
-@pytest.mark.parametrize(
-    ("path", "auth"),
-    [
-        ("chat/completions", {"Authorization": "Bearer test-key"}),
-        ("messages", {"x-api-key": "test-key"}),
-    ],
-)
-async def test_proxy_egress_uses_the_checked_address(monkeypatch, path, auth):
-    """Pin the IP, verify the original TLS name and refuse redirects."""
-    from fastapi import FastAPI
-    from pydantic import SecretStr
-
-    from ge_core.adapters.litellm_proxy import proxy_egress_base
-
-    module = _callbacks()
-    monkeypatch.setenv("GE_GATEWAY_API_TOKEN", "test-token")
-    app = FastAPI()
-    module.install_proxy_egress(app)
-    base = proxy_egress_base(
-        "https://proxy.example:8443/cli", "1.1.1.1", SecretStr("test-key"), "test-token"
-    )
-    sent = []
-
-    async def upstream(request):
-        """Capture the final request before it leaves the gateway."""
-        sent.append(request)
-        if len(sent) == 1:
-            return httpx.Response(
-                200, content=b"event", headers={"content-type": "text/event-stream"}
-            )
-        return httpx.Response(307, headers={"location": "https://elsewhere.example"})
-
-    monkeypatch.setattr(
-        module,
-        "_egress_client",
-        lambda: httpx.AsyncClient(transport=httpx.MockTransport(upstream)),
-    )
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as client:
-        url = base + "/v1/" + path
-        reply = await client.post(url, headers=auth, content=b"request")
-        assert reply.content == b"event"
-        assert str(sent[0].url) == f"https://1.1.1.1:8443/cli/v1/{path}"
-        assert sent[0].headers["host"] == "proxy.example:8443"
-        assert sent[0].extensions["sni_hostname"] == "proxy.example"
-        assert sent[0].content == b"request"
-        assert all(sent[0].headers[k] == v for k, v in auth.items())
-        assert (await client.post(url, headers=auth)).status_code == 502
-        assert (
-            await client.post(url, headers={"Authorization": "Bearer other-key"})
-        ).status_code == 403
-        unsafe = proxy_egress_base(
-            "https://proxy.example", "10.0.0.1", SecretStr("test-key"), "test-token"
-        )
-        assert (
-            await client.post(unsafe + "/v1/" + path, headers=auth)
-        ).status_code == 403
-        assert len(sent) == 2
-
-
-async def test_a_tailnet_proxy_uses_only_the_fixed_authenticated_relay(monkeypatch):
-    """A private name never reaches the gateway's DNS or gets either key in transit."""
-    from fastapi import FastAPI
-    from pydantic import SecretStr
-
-    from ge_core.adapters.litellm_proxy import proxy_egress_base
-
-    module = _callbacks()
-    monkeypatch.setenv("GE_GATEWAY_API_TOKEN", "hook")
-    monkeypatch.setenv("GE_GATEWAY_API_URL", "https://ge.example/api")
-    app = FastAPI()
-    module.install_proxy_egress(app)
-    base = proxy_egress_base(
-        "https://example.tailnet.ts.net:8317",
-        "tailnet:credential:network",
-        SecretStr("proxy-secret"),
-        "hook",
-    )
-    calls = []
-
-    async def relay(request):
-        """Collect the callback's destination and actual outgoing headers."""
-        calls.append(request)
-        return httpx.Response(200, content=b"ok")
-
-    monkeypatch.setattr(
-        module,
-        "_egress_client",
-        lambda: httpx.AsyncClient(transport=httpx.MockTransport(relay)),
-    )
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as client:
-        result = await client.post(
-            base + "/v1/responses",
-            headers={
-                "Authorization": "Bearer proxy-secret",
-                "x-ge-credential": "forged",
-            },
-            content=b"stream",
-        )
-    assert result.content == b"ok"
-    assert str(calls[0].url) == "https://ge.example/api/internal/gateway/tailnet"
-    assert calls[0].headers["x-ge-credential"] == "credential"
-    assert calls[0].headers["x-ge-gateway-token"] == "hook"
-    assert calls[0].headers["x-ge-operation"] == "responses"
-    assert "authorization" not in calls[0].headers
-    assert "x-api-key" not in calls[0].headers
-
-
-async def test_egress_disconnect_before_first_chunk_closes_upstream(monkeypatch):
-    """Closing during response.start must release both the reply and its client."""
-    from unittest.mock import AsyncMock
-
-    from pydantic import SecretStr
-    from starlette.requests import Request
-
-    from ge_core.adapters.litellm_proxy import proxy_egress_base
-
-    module = _callbacks()
-    monkeypatch.setenv("GE_GATEWAY_API_TOKEN", "token")
-    base = proxy_egress_base(
-        "https://proxy.example", "1.1.1.1", SecretStr("key"), "token"
-    )
-    sig, target = base.split("/")[-2:]
-    reply = httpx.Response(200, stream=httpx.ByteStream(b"event"))
-    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: reply))
-    monkeypatch.setattr(module, "_egress_client", lambda: client)
-    scope = {
-        "type": "http",
-        "asgi": {"spec_version": "2.4"},
-        "headers": [(b"authorization", b"Bearer key")],
-        "query_string": b"tag=a&tag=b",
-    }
-    receive = AsyncMock(return_value={"type": "http.request", "body": b"{}"})
-    response = await module._proxy_egress(
-        Request(scope, receive), sig, target, "responses"
-    )
-    with pytest.raises(RuntimeError, match="gone"):
-        await response(scope, receive, AsyncMock(side_effect=RuntimeError("gone")))
-    assert reply.is_closed and client.is_closed
-    assert reply.request.url.params.get_list("tag") == ["a", "b"]
-
-
-@pytest.mark.parametrize("isolation", ["network", "host", "ip", "key"])
-async def test_relays_share_only_their_signed_pool(monkeypatch, isolation):
-    """Overlapping calls share capacity, but never cookies or stream lifetimes."""
-    from unittest.mock import AsyncMock
-
-    from pydantic import SecretStr
-    from starlette.requests import Request
-
-    from ge_core.adapters.litellm_proxy import proxy_egress_base
-
-    module = _callbacks()
-    monkeypatch.setenv("GE_GATEWAY_API_TOKEN", "hook")
-    monkeypatch.setenv("GE_GATEWAY_API_URL", "https://ge.example/api")
-    clients = []
-    requests = []
-
-    def serve(request):
-        """Keep the stream pending and check for replayed gateway cookies."""
-        requests.append(request)
-        return httpx.Response(
-            200,
-            headers={"set-cookie": "trace=private; Path=/"},
-            stream=httpx.ByteStream(b"ok"),
-        )
-
-    def client():
-        """Observe active connection pools without opening a socket."""
-        clients.append(httpx.AsyncClient(transport=httpx.MockTransport(serve)))
-        return clients[-1]
-
-    monkeypatch.setattr(module, "_egress_client", client)
-    scope = {
-        "type": "http",
-        "asgi": {"spec_version": "2.4"},
-        "headers": [(b"authorization", b"Bearer key")],
-        "query_string": b"",
-    }
-
-    async def call(credential, network):
-        """Leave the response open until ASGI consumes or disconnects it."""
-        other = network == "b"
-        key = "new" if isolation == "key" and other else "key"
-        if isolation == "network":
-            url = "https://peer.example.ts.net"
-            address = f"tailnet:{credential}:{network}"
-        else:
-            host = "other" if isolation == "host" and other else "proxy"
-            url = f"https://{host}.example"
-            address = "1.0.0.1" if isolation == "ip" and other else "1.1.1.1"
-        scope["headers"] = [(b"authorization", f"Bearer {key}".encode())]
-        base = proxy_egress_base(url, address, SecretStr(key), "hook")
-        sig, target = base.split("/")[-2:]
-        receive = AsyncMock(return_value={"type": "http.request", "body": b"{}"})
-        return await module._proxy_egress(
-            Request(scope, receive), sig, target, "responses"
-        )
-
-    first = await call("one", "a")
-    second = await call("two", "a")
-    other = await call("three", "b")
-    assert len(clients) == 2
-    assert all("cookie" not in req.headers for req in requests)
-    assert all(not client.cookies for client in clients)
-    with pytest.raises(RuntimeError, match="gone"):
-        await first(scope, AsyncMock(), AsyncMock(side_effect=RuntimeError("gone")))
-    assert not clients[0].is_closed
-    await other(scope, AsyncMock(), AsyncMock())
-    assert clients[1].is_closed and not clients[0].is_closed
-    await second(scope, AsyncMock(), AsyncMock())
-    assert clients[0].is_closed
-    again = await call("one", "a")
-    assert len(clients) == 3
-    await again(scope, AsyncMock(), AsyncMock())
-    assert clients[-1].is_closed
+def test_gateway_does_not_install_cli_proxy_routes():
+    """CLI credentials never enter the LiteLLM listener."""
+    assert not hasattr(_callbacks(), "install_proxy_egress")

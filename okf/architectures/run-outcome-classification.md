@@ -183,6 +183,7 @@ covers:
   - "web/src/app/(app)/runs/runs-table.tsx"
   - "web/src/app/(app)/runs/stage-tone.ts"
   - "web/src/app/(app)/runs/run-link.ts"
+  - "web/src/app/(app)/runs/run-navigation.tsx"
   - "web/src/app/(app)/tasks/[[]id]/workbench.tsx"
 ---
 
@@ -190,8 +191,7 @@ covers:
 
 ## Trial analysis credentials
 
-Analysis readiness includes the caller's API proxy credentials when matching a
-user-funded gateway route. It prefers the original usable credential. The
+Analysis readiness treats a CLI proxy as a native credential. It prefers the original usable credential. The
 selected login still has to list the model when the analysis launches.
 
 ## Result presentation
@@ -205,7 +205,7 @@ the same filters and task join as page selection.
 
 Across local Docker and cloud execution lanes, the verifier panel treats a recorded scalar reward (including zero) as a scored result without requiring per-criterion details or a task validity gate. No-answer and void outcomes retain their distinct labels; absent results are not described as completed grades. The validity gate is presented separately from the trial score. A scored trial whose launch declared `execution_integrity` is the one relabel: the panel heads it "Execution integrity" with passed or failed, and runs lists show its saved human preference in the reward cell, or "Integrity passed" or "Integrity failed" when no review round can show the run ([Repository-declared human preference](repository-human-review.md)).
 
-The browser reads the associated task's bounded `task.toml` file for a simple `[metadata].grading_type` declaration and labels `automated`, `llm_judge`, and `hybrid` accordingly. This is the task's declared method, not proof of which checks ran; missing, unsupported, or unreadable metadata leaves the score visible without an inferred method. Other simple identifiers are displayed with underscores replaced by spaces. Scalar-only results are described neutrally because automated checks, LLM judges, and hybrid verifiers may report them.
+The verifier reads the trial's rewards as `GET /trials/{id}/rewards?include_declared_grading_type=true`, which wraps the same rows with `declared_grading_type`: the API reads the task's bounded `task.toml` only when the viewer may read that task, takes a simple `[metadata].grading_type` identifier by the grammar the browser reader used, and returns null for a withheld task, a trial with no task, no `task.toml` or an unsupported declaration; an unreadable store is null with one warning naming only the error class, and never fails the rewards. Without the flag the route still returns the plain array, and an older server's array leaves the label unset without another read. A trial whose authorized detail already names a different regrade reads its own rewards without the flag and takes the label from that regrade; only when that regrade yields no grading does it read its own rewards once more with the flag, for a trial with a task. The browser makes no `GET /tasks/{id}/file` request for the label, and labels `automated`, `llm_judge`, and `hybrid` accordingly. This is the task's declared method, not proof of which checks ran; missing, unsupported, or unreadable metadata leaves the score visible without an inferred method. Other simple identifiers are displayed with underscores replaced by spaces. Scalar-only results are described neutrally because automated checks, LLM judges, and hybrid verifiers may report them.
 
 The runs table labels another user's linked trial as shared. An unlinked activity row says no trial is available from that row; ownership alone no longer produces a claim that a trajectory is unreadable. Trial and task authorization, owner-only execution logs, and private-task visibility remain enforced by the existing APIs.
 
@@ -219,13 +219,16 @@ shows only the viewer's own runs. Clearing the box widens both to every run
 the replica and REST lanes alike (`sameSubmitter`, `heldForSubmitter`), so a list
 shows loading until the new read returns (REST shows at once a page its query cache still holds for that setting, then refetches
 it once it is over 30 seconds old, `staleTime` in `providers.tsx`), never the other setting's rows; a change of
-search, sort, status or page still holds the page. Since STA-700 the site-wide Runs
-page is removed; retry, replacement and regrade links open the job at
-`/tasks/<task>?job=<job>` when its task is known and show the job id otherwise.
-The agent retry chip links the exact source job for its submitter and admins: retries
-clone the source's submitter, task and private-evidence config. Other readers open the
-task without `?job` and see the full source id as text because public run-list visibility
-does not prove job-detail access (`_readable_job`); the row carries no sharing grant.
+search, sort, status or page still holds the page. Since STA-700 the site-wide Runs page is removed. STA-955 makes individual Runs and In progress
+workbench controls check access on selection in both REST and Zero, on every execution lane.
+A job control reads opted-in job detail once and uses that job's exact authorized task.
+Its own task and Execution logs controls require the displayed task to match, and Execution logs stays submitter-only.
+Agent retry checks the predecessor job for the submitter or an admin. Other readers check only the displayed task
+and see the predecessor id as text. A replacement checks its own job and task. Rows without a known task
+show the predecessor or replacement job id as text.
+An unavailable candidate is reported in place. Hover starts no workspace read.
+A newer selection, including a trial link, supersedes a pending check. A viewer, generation, scope or displayed
+window change discards its response. Trial links and their evidence retain their own authorization.
 The grading retry control reads the replacement job by id even when terminal to
 link its actual task version; its live subscription stays active-only. A
 benchmark's run groups table is not filtered by it, and
@@ -936,6 +939,12 @@ produced a completely graded replacement trial. `reward_policy.py` prefers the `
 then the highest available dimension for display; run summaries aggregate those
 retained values. This presentation policy does not recompute Harbor metrics.
 
+For a CLI proxy trial the recorder recognizes the agent and judge independently.
+It checks the retained base URL, credential variable and host list against the
+selected CLI channel. The public configuration identifies the proxy roles and
+omits the endpoints and keys. An unrecognized environment still leaves the
+configuration unresolved.
+
 Every newly ingested trial also projects a public-safe evaluation configuration
 from the retained result: resolved model and provider, harness and observed
 harness version, credential funding source, reasoning effort, admitted
@@ -1092,7 +1101,9 @@ writes `environment.stream: false`. `evaluation_config` removes both host lists 
 may add exactly one endpoint host (its gateway). A model list recorded before a host in its
 row's `added_inference` joined (agy's `www.googleapis.com`, 2026-11-25) matches the row
 without that host, so it is the same run. The environment list may be empty (runs
-ingested before 2026-10-12), or hold this harness's setup hosts plus other offered harnesses'
+ingested before 2026-10-12, or since 2026-12-16 when `baked_cli.probe_job_baked_clis` proves
+every active agent CLI and `stdbuf` are already baked into the restricted task images and
+withholds setup hosts), or hold this harness's setup hosts plus other offered harnesses'
 (`offered_setup_hosts`), since one job's agents share one environment. Companion hosts
 (`host_companions.py`, including `releases.astral.sh`, `static.rust-lang.org`, and
 `download-r2.pytorch.org`)
@@ -1101,12 +1112,15 @@ so a list recorded before a companion row existed is the same list. A nested par
 remains when its complete row adds hosts not covered by other kept parents; an incomplete
 nested row leaves its independent hosts in the list. A standalone
 companion remains an independent host, and the runner's own hosts must appear in the
-recorded list as recorded, so a companion the runner needs itself (claude-code's
-`nodejs.org`, beside `deb.nodesource.com`) still counts. The exception is `github.com`'s row:
-its three hosts (`codeload.github.com`, `release-assets.githubusercontent.com`,
-`raw.githubusercontent.com`) are in every harness's setup list beside `github.com`, so they compare
-out of the required side as well, and a list recorded without them is still the runner's. Any other host leaves
-the run unresolved, as does `stream: true`. From 2026-10-11 to this change every fresh trial was left unresolved by
+recorded list, so a host the runner needs independently (claude-code's `nodejs.org`
+when its derived setup lacks `deb.nodesource.com`) still counts. Every offered harness's
+setup list includes `github.com` with `codeload.github.com`, `release-assets.githubusercontent.com`
+and `raw.githubusercontent.com`. It also includes `dl-cdn.alpinelinux.org` with Alpine 3.25's
+`cdn.alpinelinux.org`, regardless of the task's build policy. The comparison drops these
+companions from the required list and keeps their parents, so older records that include
+the parents but lack the companions still match. After normalization, any recorded setup
+host outside the offered set leaves the run unresolved, as does `stream: true`.
+From 2026-10-11 to this change every fresh trial was left unresolved by
 these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
 
 Harbor 0.25 (the 2026-11-11 pin) records three more things the runner or Harbor writes on every
@@ -1993,7 +2007,9 @@ version each missing task still needs, and a stored round's members carry `task_
 pinned one, and the catalog `scored_run_count` counts them; regrades (`_regradable`) stay
 on the exact bytes. `private_group_scope` in
 `custom_benchmark_run_scores.py` serves `GET /custom-benchmarks/{id}/rounds` with the
-owner's run groups of one custom benchmark and the group id as the pool, so a private
+owner's run groups of one custom benchmark (or the signed-in stranger's scope,
+`shared_group(None)` plus anchored non-direct trial lineage checks, when the benchmark
+is live and published, STA-1036..1039) and the group id as the pool, so a private
 round is one group's attempt at one target and is computed on read, never registered.
 `eligible_round_trials(scope, ungraded=True)` returns the same scope's errored trials
 for the error rate. The aggregate columns shared by both consumers live in
@@ -2012,7 +2028,9 @@ leaderboard GET routes read from `stored_dataset_rounds` / `stored_dataset_round
 `building: true` when unbuilt or definition-marked (affecting both REST routes and the
 Benchmarks Library view on every lane), and `dataset_leaderboard` stays for the completion
 panel action and parity tests; a live `dataset_leaderboard` call still sends four
-statements (one when a dataset has no members).
+statements (one when a dataset has no members). Since 2026-12-16 (STA-1019) the live page,
+the stored snapshot and the stored rows' `tie_rank` all order complete rounds through
+`complete_round_order` (score, then latest completion, digest, pool and number).
 
 Incomplete progress is separate and actionable: every viewer receives the same shared
 communal rounds built over public tasks (`public_task_clause()`), with `missing_tasks`
@@ -2212,7 +2230,13 @@ analysis is readable, listable and publishable only by the run group's or every 
 submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
 for one job of a selection that is not theirs, and nothing is recorded. `GET
 /analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis
-that read it. `GET /analyses?dataset_id=` or `?custom_benchmark_id=` lists every readable
+that read it. The web lists a jobs target through `POST /analyses/by-jobs` instead, the same
+list with the same authorization, because a model row names more jobs than a URL can carry
+(STA-759, HTTP 431); the body is `job_ids` with no maximum length, and `limit`, `cursor` and
+`comparisons` as the GET takes them. The jobs lookups match those ids with one array bind
+(`uuid_array`), since an `IN` list becomes one parameter per id at execution.
+The GET `job_id` form stays for the callers that use it.
+`GET /analyses?dataset_id=` or `?custom_benchmark_id=` lists every readable
 `round` (dataset only), `run_group` and `jobs` analysis belonging to that benchmark newest
 first (matching runs via `RunGroup`, rounds via `CompletedRound`, and jobs including regrades
 via `run_group_membership.credited_membership`), excluding comparisons, refinements and events;
@@ -2652,7 +2676,7 @@ and ingestion honor both forms, and derived trials remain private after lineage 
 
 Cancelled Harbor analyses retain their terminal error and timestamp in analysis history. Markdown publication failures preserve the completed JSON result; opening the report retries publication.
 
-Harbor analysis admission uses the configured token/rate estimate and stores it on each new job before gateway execution. Default clicks reuse active jobs without another spend check; an explicit credential change conflicts with an active route. Readiness requires an available gateway and offers caller-owned provider API keys to repair a revoked BYOK credential on every lane.
+Harbor analysis admission uses the configured token/rate estimate and stores it on each new job before gateway execution. Since STA-950 a new job also reads the prepaid launch gate after the spend ceiling, and an enrolled prepaid organization with no credit left is refused with 402 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)). Default clicks reuse active jobs without another spend check; an explicit credential change conflicts with an active route. Readiness requires an available gateway and offers caller-owned provider API keys to repair a revoked BYOK credential on every lane.
 
 Analysis report downloads commit lazy Markdown retention and release the database
 session before streaming bytes. Wrapper retries reuse the saved CAS task reference
@@ -2818,7 +2842,8 @@ results. A 404 on a detail, member, Standard-group or Model-group read clears th
 benchmark's other reads. There is no stored result to authorize a later call and no
 restore hold: the authenticated shell renders immediately.
 
-The dataset leaderboard's completed and progress sections keep one shared subscription
+Signed-in dataset leaderboards read Zero first (`useZeroDatasetRounds` and `useZeroDatasetRoundMembers`), keeping completed rows visible while missing tasks load and resetting the whole `["datasets", viewer, datasetId, "leaderboard"]` REST scope on withdrawal or disconnect after Zero answered.
+On REST fallback, the dataset leaderboard's completed and progress sections keep one shared subscription
 on the `leaderboard` key prefix, so one event re-reads both once. Each read records a
 monotonic start order; a progress response that started before the completed response
 cannot make a stale Building state win, and equal starts fall back to the completion

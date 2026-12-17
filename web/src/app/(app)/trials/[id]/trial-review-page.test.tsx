@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { Transcript } from "@/contracts";
@@ -7,15 +8,17 @@ import type { Transcript } from "@/contracts";
 import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import * as reviewsApi from "@/data/human-reviews-client";
-import { trialDetail } from "@/data/trial.test-support";
+import { rewardsRead, trialDetail } from "@/data/trial.test-support";
 import * as hooks from "@/data/hooks";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 
 import { TrialReview } from "./trial-review";
 import { trialReviewLayout } from "@/data/layouts";
 import { transcriptViewerConfigSchema } from "@/modules/transcript-viewer/manifest";
+import { appears } from "@/test/events";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 const TRIAL = "47601005-1236-4425-9c77-c713e1f56d09";
 const RUN_JOB = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
@@ -44,7 +47,11 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
   if (api.isApiTrialId(trialId)) {
     vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId, { job_id: RUN_JOB, ...detail }));
   }
-  vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
+  vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({
+    taskId: typeof detail.task_id === "string" ? detail.task_id : null,
+    jobId: RUN_JOB,
+    readableJobId: "readable_job_id" in detail ? (detail.readable_job_id as string | null) : RUN_JOB,
+  });
   vi.spyOn(api, "fetchJob").mockResolvedValue({ id: RUN_JOB, status: "succeeded", submittedBy: "dev-contributor" } as api.PlatformJob);
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
     plugin: "run-analysis",
@@ -100,6 +107,71 @@ it("stays open when a re-read of its trial fails for any reason but a refusal", 
   expect(button).toBeInTheDocument();
 });
 
+/** Mount a retained transcript alongside the real trial navigation controls. */
+function renderRetainedTrial(detail: Record<string, unknown>) {
+  const transcript = hooks.transcriptFromAtif(TRIAL, {
+    schema_version: "ATIF-v1.7",
+    agent: { name: "test-agent", model_name: "test-model" },
+    steps: [{ step_id: 1, source: "agent", message: "Retained playback step." }],
+  }, "complete");
+  return renderPage(TRIAL, transcript, { task_id: RUN_JOB, ...detail });
+}
+
+it.each([{}, { navigation_task_id: null }])("keeps retained playback when the task target is absent: %j", async (detail) => {
+  renderRetainedTrial(detail);
+  expect(await appears(() => screen.queryByText("Retained playback step."))).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Open task/ })).toBeNull();
+  expect(screen.queryByRole("link", { name: /Open task/ })).toBeNull();
+  expect(screen.queryByRole("tab", { name: "Rubric" })).toBeNull();
+});
+
+it("keeps retained playback without calling fetchJob when readable_job_id is null", async () => {
+  renderRetainedTrial({ readable_job_id: null });
+  expect(await appears(() => screen.queryByText("Retained playback step."))).toBeVisible();
+  expect(vi.mocked(api.fetchJob)).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "View analysis" })).toBeNull();
+});
+
+it("opens the exact task on Enter after a fresh authorized trial read", async () => {
+  renderRetainedTrial({ navigation_task_id: RUN_JOB });
+  const button = await appears(() => screen.queryByRole("button", { name: /Open task/ }));
+  const destination = Promise.withResolvers<string>();
+  push.mockImplementationOnce(destination.resolve);
+  button.focus();
+  await userEvent.setup({ delay: null }).keyboard("{Enter}");
+  expect(await destination.promise).toBe(`/tasks/${RUN_JOB}`);
+  expect(vi.mocked(api.fetchApiTrial)).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Retained playback step.")).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "Rubric" })).toBeNull();
+});
+
+it("retires the invalidated task action while preserving the trial playback", async () => {
+  const { queries } = renderRetainedTrial({ navigation_task_id: RUN_JOB });
+  await appears(() => screen.queryByRole("button", { name: /Open task/ }));
+  const started = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.fetchApiTrial>>>();
+  vi.mocked(api.fetchApiTrial).mockImplementationOnce(() => {
+    started.resolve();
+    return pending.promise;
+  });
+  let refresh: Promise<void> | undefined;
+  await act(async () => {
+    refresh = queries.invalidateQueries({ queryKey: trialDetailQuery(TRIAL, "dev-contributor").queryKey, exact: true });
+    await started.promise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.getByText("Retained playback step.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Open task/ })).toBeNull();
+  expect(screen.queryByRole("tab", { name: "Rubric" })).toBeNull();
+  await act(async () => {
+    pending.resolve(trialDetail(TRIAL, { task_id: RUN_JOB, navigation_task_id: null }));
+    await refresh;
+  });
+  expect(screen.getByText("Retained playback step.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Open task/ })).toBeNull();
+});
+
 it("uses the page's authorized detail for the retained verifier", async () => {
   renderPage(TRIAL);
   await screen.findByRole("button", { name: "SE analyze" });
@@ -124,9 +196,9 @@ it("lists saved preference decisions when the trial has no readable verdict", as
 
 it("names a worked no-answer's 0 without claiming a board counts this trial", async () => {
   renderPage(TRIAL, undefined, { score_reason: "no_answer", no_answer_counts: true });
-  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/rewards")
-    ? Response.json([{ dimension: "reward", value: 0, status: "scored" }])
-    : new Response("{}", { status: 404 }));
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    rewardsRead(String(url), [{ dimension: "reward", value: 0, status: "scored" }])
+    ?? new Response("{}", { status: 404 }));
 
   expect(await screen.findByText("no answer")).toHaveAttribute(
     "title",
@@ -136,9 +208,9 @@ it("names a worked no-answer's 0 without claiming a board counts this trial", as
 
 it("names a refusal's 0 in the trial header", async () => {
   renderPage(TRIAL, undefined, { score_reason: "refusal" });
-  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/rewards")
-    ? Response.json([{ dimension: "reward", value: 0, status: "scored" }])
-    : new Response("{}", { status: 404 }));
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    rewardsRead(String(url), [{ dimension: "reward", value: 0, status: "scored" }])
+    ?? new Response("{}", { status: 404 }));
 
   expect(await screen.findByText("refusal")).toBeInTheDocument();
   expect(screen.queryByText("no answer")).toBeNull();
@@ -155,9 +227,7 @@ it("says a reference-solution refusal is a task defect", async () => {
     },
   });
   vi.mocked(fetch).mockImplementation(async (url) =>
-    String(url).endsWith("/rewards")
-      ? Response.json([])
-      : new Response("{}", { status: 404 }),
+    rewardsRead(String(url), []) ?? new Response("{}", { status: 404 }),
   );
 
   expect(
@@ -173,9 +243,9 @@ it("says why a scored trial is not on the leaderboard", async () => {
   renderPage(TRIAL, undefined, {
     leaderboard_unrecorded: { reason: "agent_option_not_accepted", text: "The run used an agent option the leaderboard does not accept." },
   });
-  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/rewards")
-    ? Response.json([{ dimension: "reward", value: 1, status: "scored" }])
-    : new Response("{}", { status: 404 }));
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    rewardsRead(String(url), [{ dimension: "reward", value: 1, status: "scored" }])
+    ?? new Response("{}", { status: 404 }));
 
   expect(await screen.findByText(/^Not on the leaderboard:/)).toHaveTextContent(
     "Not on the leaderboard: The run used an agent option the leaderboard does not accept.",

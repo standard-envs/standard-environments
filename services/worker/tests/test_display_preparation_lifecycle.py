@@ -5,6 +5,8 @@ import logging
 import re
 import signal
 from collections.abc import Callable
+from contextlib import asynccontextmanager
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, Mock
@@ -15,6 +17,7 @@ from pydantic import SecretStr
 from ge_api.settings import ApiSettings
 from ge_core.config import GcpBatchSettings, TemporalSettings
 from ge_worker import main
+from ge_worker.registration import QueueRegistration, WorkerRegistration
 from ge_worker.schema_gate import WorkerFailFast
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
@@ -31,6 +34,7 @@ async def lifecycle(monkeypatch, tmp_path):
     """Keep the real worker lifecycle and replace its external startup services."""
     events = []
     signals: dict[signal.Signals, Callable[[], None]] = {}
+    monkeypatch.delenv("GE_WORKER_SPEND_ALERT_USD", raising=False)
     settings = WorkerSettings(_env_file=None, serves=["control"])  # type: ignore[call-arg]
     core = SimpleNamespace(
         runner_work_dir=tmp_path,
@@ -851,15 +855,38 @@ async def test_gateway_sync_consumer_runs_on_a_control_worker_with_a_gateway(
         await asyncio.gather(running, return_exceptions=True)
 
 
-@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+@pytest.mark.parametrize(
+    ("scope", "cloud_sql", "usage_close", "spend_alert_usd", "starts", "threshold"),
+    [
+        ("control", False, False, None, True, None),
+        ("control", True, False, None, False, None),
+        ("control", True, True, None, True, 10_000),
+        ("control", True, True, "125.01", True, 12_501),
+        ("shared", True, True, None, False, None),
+    ],
+)
 async def test_only_a_control_worker_drains_compute_usage_asks_until_shutdown(
-    lifecycle, monkeypatch, scope, starts
+    lifecycle,
+    monkeypatch,
+    scope,
+    cloud_sql,
+    usage_close,
+    spend_alert_usd,
+    starts,
+    threshold,
 ):
-    """A control worker runs the compute usage consumer on its own sessions until the
-    shutdown signal; no other scope starts it."""
+    """Cloud SQL asks belong to the usage-close worker and isolated asks stay local."""
     import ge_api.services.compute_usage_stored as compute_usage_stored
 
     lifecycle.settings.serves = [scope]
+    lifecycle.settings.usage_close_enabled = usage_close
+    if spend_alert_usd:
+        monkeypatch.setenv("GE_WORKER_SPEND_ALERT_USD", spend_alert_usd)
+        configured = WorkerSettings(_env_file=None)  # type: ignore[call-arg]
+        assert configured.spend_alert_usd == Decimal(spend_alert_usd)
+        lifecycle.settings.spend_alert_usd = configured.spend_alert_usd
+    if cloud_sql:
+        lifecycle.api.cloud_sql_instance = "project:region:instance"
     started = asyncio.Event()
     finished = asyncio.Event()
     startup_complete = asyncio.Event()
@@ -867,9 +894,10 @@ async def test_only_a_control_worker_drains_compute_usage_asks_until_shutdown(
         startup_complete.set()
     )
 
-    async def consume(factory, stop):
+    async def consume(factory, stop, *, spend_alert_threshold_cents=None):
         """Check the consumer's sessions and run until the worker stops."""
         assert factory is lifecycle.sessionmaker
+        assert spend_alert_threshold_cents == threshold
         started.set()
         await stop.wait()
         finished.set()
@@ -1166,6 +1194,53 @@ async def test_page_key_ask_consumer_exit_stops_worker(lifecycle, monkeypatch):
     """A dead page key ask consumer cannot leave a healthy-looking control worker."""
     monkeypatch.setattr("ge_api.services.board_keys.page_key_asks", AsyncMock())
     with pytest.raises(WorkerFailFast, match="page key ask consumer stopped"):
+        await asyncio.wait_for(main.run(), 2)
+
+
+@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+async def test_reader_change_asks_are_served_by_the_control_worker(
+    lifecycle, monkeypatch, scope, starts
+):
+    """Only a control worker routes the asks a reader-visible change leaves."""
+    lifecycle.settings.serves = [scope]
+    started = asyncio.Event()
+    startup_complete = asyncio.Event()
+
+    def started_up(*_args):
+        """Mark that the worker reached the end of its startup."""
+        startup_complete.set()
+
+    lifecycle.service.watch_supervisors.side_effect = started_up
+
+    async def consume(factory, stop):
+        """Check the consumer dependency and remain alive until worker shutdown."""
+        assert factory is lifecycle.sessionmaker
+        started.set()
+        await stop.wait()
+
+    consumer = AsyncMock(side_effect=consume)
+    monkeypatch.setattr("ge_api.services.reader_changes.reader_change_asks", consumer)
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.wait_for(startup_complete.wait(), 2)
+        if starts:
+            await asyncio.wait_for(started.wait(), 2)
+        else:
+            consumer.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_reader_change_ask_consumer_exit_stops_worker(lifecycle, monkeypatch):
+    """A dead reader change ask consumer cannot leave a healthy control worker."""
+    monkeypatch.setattr(
+        "ge_api.services.reader_changes.reader_change_asks", AsyncMock()
+    )
+    with pytest.raises(WorkerFailFast, match="reader change ask consumer stopped"):
         await asyncio.wait_for(main.run(), 2)
 
 
@@ -1475,3 +1550,240 @@ async def test_only_a_control_worker_runs_expiring_sessions_start_pass(
     finally:
         running.cancel()
         await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize("registered", [True, False], ids=["registered", "built-in"])
+async def test_startup_pass_failure_stops_worker(lifecycle, registered):
+    """An unhandled failure stops serving and reaches the caller after cleanup."""
+    failure = RuntimeError("unhandled startup failure")
+    if not registered:
+        lifecycle.trace_refresh.side_effect = failure
+
+    @asynccontextmanager
+    async def bind(_context):
+        """Use the same label as the built-in pass so neither can hide the other."""
+        callback = AsyncMock(side_effect=failure if registered else None)
+        yield WorkerRegistration(startup=(("trace metrics refresh", callback),))
+
+    with pytest.raises(RuntimeError, match="unhandled startup failure") as stopped:
+        await asyncio.wait_for(main.serve(lifecycle.settings, factory=bind), 0.5)
+    assert stopped.value is failure
+    assert lifecycle.stop.is_set()
+    assert lifecycle.events.index("consumer stopped") < lifecycle.events.index(
+        "worker exited"
+    )
+    assert lifecycle.events[-1] == "locks released"
+
+
+async def test_startup_pass_return_keeps_serving_until_sigterm(lifecycle):
+    """Finishing startup work leaves the control worker serving its queues."""
+    finished = asyncio.Event()
+
+    async def once():
+        """Notify the test after the pass task has returned."""
+        task = asyncio.current_task()
+        assert task is not None
+        task.add_done_callback(lambda _: finished.set())
+
+    @asynccontextmanager
+    async def bind(_context):
+        """Register a successful pass."""
+        yield WorkerRegistration(startup=(("example", once),))
+
+    running = asyncio.create_task(main.serve(lifecycle.settings, factory=bind))
+    try:
+        await asyncio.wait_for(finished.wait(), 0.5)
+        assert not running.done()
+        assert not lifecycle.stop.is_set()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 0.5)
+        assert lifecycle.events[-1] == "locks released"
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_registered_control_tasks_drain_before_resources(lifecycle):
+    """A duplicate label still leaves both consumers supervised through shutdown."""
+    started = asyncio.Event()
+    events = lifecycle.events
+
+    async def once():
+        """Record cancellation of a start pass still in flight."""
+        try:
+            started.set()
+            await asyncio.Event().wait()
+        finally:
+            events.append("pass cancelled")
+
+    async def consume(stop):
+        """Stop after the start pass and both consumers have begun."""
+        await started.wait()
+        await lifecycle.started.wait()
+        lifecycle.signals[signal.SIGTERM]()
+        await stop.wait()
+        events.append("extra drained")
+
+    @asynccontextmanager
+    async def bind(context):
+        """Borrow this process's services until the workers have exited."""
+        assert context.sessions is lifecycle.sessionmaker
+        assert context.services is lifecycle.services
+        assert context.settings is lifecycle.settings
+        try:
+            yield WorkerRegistration(
+                consumers=(("display preparation", consume),),
+                startup=(("extra", once),),
+            )
+        finally:
+            events.append("extra closed")
+
+    await asyncio.wait_for(main.run(factory=bind), 1)
+    for event in ("extra drained", "consumer stopped", "pass cancelled"):
+        assert events.index(event) < events.index("worker exited")
+    assert events[-5:] == [
+        "extra closed",
+        "service closed",
+        "engine disposed",
+        "lease released",
+        "locks released",
+    ]
+
+
+@pytest.mark.parametrize("mode", ["early", "fault", "cancel"])
+async def test_registered_consumer_shutdown(lifecycle, mode):
+    """An early exit fails the worker, a fault cancels, and task cancellation drains."""
+    events = lifecycle.events
+    owner = asyncio.current_task()
+    assert owner is not None
+
+    async def consume(stop):
+        """Expose one exit path for each cause of shutdown."""
+        await lifecycle.started.wait()
+        try:
+            if mode == "early":
+                return
+            if mode == "fault":
+                main.fail_fast_causes.append(WorkerFailFast("lease lost"))
+                main.fail_fast.set()
+                await asyncio.Event().wait()
+            else:
+                owner.cancel()
+                await stop.wait()
+                events.append("extra drained")
+        finally:
+            events.append("extra stopped")
+
+    @asynccontextmanager
+    async def bind(context):
+        """Supply one long-lived consumer."""
+        yield WorkerRegistration(consumers=(("example", consume),))
+
+    if mode == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            await main.run(factory=bind)
+        assert "extra drained" in events
+    else:
+        message = (
+            "lease lost" if mode == "fault" else "example consumer stopped unexpectedly"
+        )
+        with pytest.raises(WorkerFailFast, match=message):
+            await asyncio.wait_for(main.run(factory=bind), 1)
+    assert events.index("extra stopped") < events.index("worker exited")
+    assert events[-1] == "locks released"
+
+
+async def test_failed_worker_construction_unwinds_factory_and_identity(
+    lifecycle, monkeypatch
+):
+    """A rejected Temporal registration releases every earlier owner in order."""
+    from ge_core.config import IdentityBackend
+
+    lifecycle.core.identity.backend = IdentityBackend.OIDC
+    events = lifecycle.events
+    delegate = object()
+    build = Mock(return_value=lifecycle.services)
+    monkeypatch.setattr(main, "build_services", build)
+    monkeypatch.setattr(
+        main, "_worker", Mock(side_effect=ValueError("duplicate activity"))
+    )
+
+    @asynccontextmanager
+    async def identity(settings, database, sessions):
+        """Open the provider before constructing runner services."""
+        assert (settings, database, sessions) == (
+            lifecycle.core,
+            lifecycle.api,
+            lifecycle.sessionmaker,
+        )
+        try:
+            yield delegate
+        finally:
+            events.append("identity closed")
+
+    @asynccontextmanager
+    async def bind(context):
+        """Release any clients borrowed by activity methods before the job service."""
+        try:
+            yield WorkerRegistration()
+        finally:
+            events.append("factory closed")
+
+    with pytest.raises(ValueError, match="duplicate activity"):
+        await main.run(factory=bind, oidc_factory=identity)
+    assert build.call_args.kwargs["oidc_provider"] is delegate
+    assert build.call_args.kwargs["principal_repository"] is None
+    lifecycle.listener.close.assert_awaited_once()
+    assert events == [
+        "factory closed",
+        "service closed",
+        "identity closed",
+        "lease released",
+        "locks released",
+        "engine disposed",
+    ]
+
+
+@pytest.mark.parametrize("scores_only", [True, False])
+async def test_one_factory_per_process_scopes_scores_and_skips_control(
+    lifecycle, monkeypatch, scores_only
+):
+    """Scores take their handlers with or without a job queue in the same process."""
+    lifecycle.settings.serves = ["scores"] if scores_only else ["shared", "scores"]
+    calls = []
+    consumer = AsyncMock()
+    once = AsyncMock()
+    score_queue = QueueRegistration(activities=(AsyncMock(),))
+
+    @asynccontextmanager
+    async def bind(context):
+        """Supply distinct score handlers and control tasks that must stay idle."""
+        calls.append(context.services)
+        yield WorkerRegistration(
+            queues={"scores": score_queue},
+            consumers=(("skip", consumer),),
+            startup=(("skip", once),),
+        )
+
+    scores = Mock(wraps=main._score_worker)
+    jobs = Mock(wraps=main._worker)
+    monkeypatch.setattr(main, "_score_worker", scores)
+    monkeypatch.setattr(main, "_worker", jobs)
+    running = asyncio.create_task(main.run(factory=bind))
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 1)
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 1)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+    assert calls == [None if scores_only else lifecycle.services]
+    assert scores.call_args.args[-1] is score_queue
+    if scores_only:
+        jobs.assert_not_called()
+    else:
+        assert jobs.call_args.args[-1].activities == ()
+    consumer.assert_not_called()
+    once.assert_not_called()

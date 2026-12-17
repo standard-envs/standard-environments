@@ -1,6 +1,7 @@
 import { humanPreferenceFromWire, type HumanPreference } from "@/lib/human-preference";
 import type { UnrecordedReason } from "@/lib/leaderboard-unrecorded";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
+import { trimSearchSeparators } from "../../../services/zero/src/search-words";
 /**
  * The corpus-browsing seam: datasets, their tasks, and one task's contents.
  *
@@ -92,14 +93,21 @@ function errorDetail(payload: unknown, status: number): string {
   return `Dataset request failed with HTTP ${status}`;
 }
 
+/** Read JSON, optionally treating a 204 as an empty answer. *method* and *body* carry a
+ * read whose target is too long for a URL; a refusal is the same `DatasetRequestError`. */
 export async function datasetJson(
   path: string,
   signal?: AbortSignal,
+  emptyOn204 = false,
+  method: "GET" | "POST" = "GET",
+  body?: object,
 ): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    method: "GET",
+    method,
     signal,
+    ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
+  if (emptyOn204 && response.status === 204) return undefined;
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     throw new DatasetRequestError(
@@ -514,7 +522,8 @@ function appendFilterValues(params: URLSearchParams, key: string, value?: string
 
 export function datasetFilterParams(filters: DatasetFilters): URLSearchParams {
   const params = new URLSearchParams();
-  if (filters.q?.trim()) params.set("q", filters.q.trim());
+  const q = trimSearchSeparators(filters.q ?? "");
+  if (q) params.set("q", q);
   appendFilterValues(params, "domain", filters.domain);
   appendFilterValues(params, "capability", filters.capability);
   if (filters.category) params.set("category", filters.category);
@@ -761,6 +770,11 @@ export async function fetchDatasetLeaderboard(
 async function readDatasetLeaderboard(path: string, signal?: AbortSignal): Promise<DatasetLeaderboardPage | undefined> {
   const payload = await proposedJson(path, signal);
   if (payload === undefined) return undefined;
+  return datasetLeaderboardFromWire(payload);
+}
+
+/** Parse a leaderboard wire page for both REST and replicated rows. */
+export function datasetLeaderboardFromWire(payload: unknown): DatasetLeaderboardPage {
   const page = datasetLeaderboardWireSchema.parse(payload);
   return {
     total: page.total,
@@ -920,6 +934,29 @@ const roundCompletionWireSchema = z.object({
     .default([]),
 });
 
+const roundCompletionRefusalWireSchema = z.object({
+  kind: z.literal("refused"),
+  detail: z.union([
+    z.string(),
+    z.object({ reason: z.string(), judge_replaceable: z.boolean().optional(), campaign_id: z.string().optional() }),
+  ]),
+});
+
+/** Turn a mapped refusal detail into the panel's existing state. */
+function completionRefusal(detail: unknown, payload: unknown): Extract<RoundCompletion, { kind: "refused" }> {
+  if (detail && typeof detail === "object" && "reason" in detail && typeof detail.reason === "string") {
+    return {
+      kind: "refused",
+      reason: detail.reason,
+      judgeReplaceable: "judge_replaceable" in detail && detail.judge_replaceable === true,
+      ...("campaign_id" in detail && typeof detail.campaign_id === "string"
+        ? { campaignId: detail.campaign_id }
+        : {}),
+    };
+  }
+  return { kind: "refused", reason: requestErrorDetail(payload, 409, "Run group"), judgeReplaceable: false };
+}
+
 /** The work that completes `target`'s round, under `judge`, `harnessVersion` and
  *  `agentCredentialId` when chosen, else the round's own. */
 export async function fetchRoundCompletion(
@@ -937,32 +974,22 @@ export async function fetchRoundCompletion(
   }
   if (harnessVersion) params.set("harness_version", harnessVersion);
   if (agentCredentialId) params.set("agent_credential_id", agentCredentialId);
+  params.set("include_refusal", "true");
   const response = await fetch(`${API_BASE_URL}${path}?${params}`, { method: "GET" });
   const payload: unknown = await response.json().catch(() => null);
   if (response.status === 409) {
-    // Only the round's judge route refuses: the page offers another judge.
     const detail = (payload as { detail?: unknown } | null)?.detail;
-    if (detail && typeof detail === "object" && "reason" in detail && typeof detail.reason === "string") {
-      return {
-        kind: "refused",
-        reason: detail.reason,
-        judgeReplaceable: "judge_replaceable" in detail && detail.judge_replaceable === true,
-        ...("campaign_id" in detail && typeof detail.campaign_id === "string"
-          ? { campaignId: detail.campaign_id }
-          : {}),
-      };
-    }
-    return {
-      kind: "refused",
-      reason: requestErrorDetail(payload, 409, "Run group"),
-      judgeReplaceable: false,
-    };
+    return completionRefusal(detail, payload);
   }
   if (!response.ok) {
     throw new ApiRequestError(
       requestErrorDetail(payload, response.status, "Run group"),
       response.status,
     );
+  }
+  if (payload && typeof payload === "object" && "kind" in payload && payload.kind === "refused") {
+    const refusal = roundCompletionRefusalWireSchema.parse(payload);
+    return completionRefusal(refusal.detail, refusal);
   }
   const wire = roundCompletionWireSchema.parse(payload);
   return {

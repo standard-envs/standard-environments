@@ -47,6 +47,11 @@ from ge_api.services.benchmark_builder_tools import (
 )
 from ge_api.services.forks import ForkSetChanged
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.local_transfer import (
+    PAYMENT_REQUIRED,
+    LocalTransfer,
+    paid_download,
+)
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
     accept_runtime_event,
@@ -519,7 +524,9 @@ async def task_runs(
     }
 
 
-@router.get("/sessions/{session_id}/artifacts/{index}")
+@router.get(
+    "/sessions/{session_id}/artifacts/{index}", responses={402: PAYMENT_REQUIRED}
+)
 async def artifact(
     session_id: UUID,
     index: int,
@@ -531,7 +538,12 @@ async def artifact(
     row = await session_for(db, principal, session_id)
     if index < 0 or index >= len(row.artifacts):
         raise HTTPException(404, "Conversation artifact not found")
-    return artifact_download(storage, session_id, index, row.artifacts[index])
+    item = row.artifacts[index]
+    transfer = await paid_download(
+        db, principal.user_id, LocalTransfer.CONVERSATION_DOWNLOAD, session_id
+    )
+    await db.close()
+    return artifact_download(storage, session_id, index, item, transfer=transfer)
 
 
 @router.get("/sessions/{session_id}/turns/{turn_id}/sources/{source_id}")
@@ -719,7 +731,11 @@ async def launch_refinement(
     """Authorize the prepared induction job through the ordinary plugin launcher."""
     from ge_api.analysis_targets import AnalysisTarget
     from ge_api.services.analyses import AnalysisTargetSpec
-    from ge_api.services.plugin_runs import PluginRunRefused, launch_plugin_run
+    from ge_api.services.plugin_runs import (
+        BALANCE_EXHAUSTED,
+        PluginRunRefused,
+        launch_plugin_run,
+    )
     from ge_api.services.skill_refinement import (
         PLUGIN,
         authorized_refinement,
@@ -749,7 +765,9 @@ async def launch_refinement(
             catalogs=catalogs,
         )
     except PluginRunRefused as exc:
-        raise HTTPException(409, str(exc)) from exc
+        raise HTTPException(
+            402 if exc.code == BALANCE_EXHAUSTED else 409, str(exc)
+        ) from exc
     row.analysis_id, row.status = analysis.analysis_id, "queued"
     return refinement_record(row, analysis)
 

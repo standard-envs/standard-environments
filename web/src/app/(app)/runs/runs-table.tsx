@@ -3,7 +3,6 @@
 import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import { RowLink } from "@/components/ui/row-link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
@@ -33,7 +32,8 @@ import { useZeroReplica } from "@/lib/zero-reads";
 import type { ZeroRunCursor } from "@/lib/zero-run-types";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
-import { isOwnRun, runHref, runLogsHref, taskJobHref } from "./run-link";
+import { isOwnRun, runDestination, runLogsDestination, type RunDestination } from "./run-link";
+import { RunDestinationControl, useRunNavigation } from "./run-navigation";
 import { useIdentity } from "@/lib/identity";
 import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
@@ -90,7 +90,6 @@ export function RunsTable({
   mineOnly: boolean;
   onMineOnlyChange: (mineOnly: boolean) => void;
 }) {
-  const router = useRouter();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<RunStatus | "">("");
   const [sinceHours, setSinceHours] = useState<number | null>(null);
@@ -152,6 +151,7 @@ export function RunsTable({
   useMarkContent(page !== null && queryView(runs) === "content");
   const people = usePersonNames((page?.items ?? []).flatMap((run) => (run.org ? [run.org] : [])));
   const viewportKey = JSON.stringify([scope, search, status, since, mineOnly, sort, order, offset, page?.offset]);
+  const navigation = useRunNavigation(devUserId, JSON.stringify([viewportKey, starts.at(-1), replica]), runs.error ? undefined : page?.items);
   useEffect(() => {
     if (viewportRef.current) viewportRef.current.scrollTop = 0;
   }, [viewportKey]);
@@ -183,7 +183,7 @@ export function RunsTable({
   ) : null;
 
   return (
-    <section className="surface-card m-4 overflow-hidden sm:m-5">
+    <section onClickCapture={navigation.followTrial} className="surface-card m-4 overflow-hidden sm:m-5">
       <div className="flex flex-wrap items-end gap-2.5 px-3.5 py-2">
         <span className="section-label self-center">{title}</span>
 
@@ -318,7 +318,8 @@ export function RunsTable({
                   key={run.jobId}
                   run={run}
                   devUserId={devUserId}
-                  onOpen={(href) => router.push(href)}
+                  onOpen={(destination) => void navigation.open(run.jobId, destination)}
+                  notice={navigation.notice?.intent.runId === run.jobId ? navigation.notice.text : undefined}
                   onCancel={() => void cancellation.cancel(run.jobId)}
                   cancelling={cancellation.pendingIds.has(run.jobId)}
                   cancelError={cancellation.errors.get(run.jobId) ?? null}
@@ -386,6 +387,7 @@ function RunRow({
   run,
   devUserId,
   onOpen,
+  notice,
   onCancel,
   cancelling,
   cancelError,
@@ -396,7 +398,8 @@ function RunRow({
 }: {
   run: Run;
   devUserId: string;
-  onOpen: (href: string) => void;
+  onOpen: (destination: RunDestination | null) => void;
+  notice?: string;
   onCancel: () => void;
   cancelling: boolean;
   cancelError: string | null;
@@ -405,9 +408,9 @@ function RunRow({
   retryError: string | null;
   people: ReadonlyMap<string, PersonName> | undefined;
 }) {
-  const href = runHref(run, devUserId);
-  const logsHref = runLogsHref(run, devUserId);
-  const replacementHref = run.replacedByJobId ? taskJobHref(run.replacedByJobId, run.taskId) : null;
+  const destination = runDestination(run, devUserId);
+  const logs = runLogsDestination(run, devUserId);
+  const replacement = run.replacedByJobId && run.taskId ? { jobId: run.replacedByJobId } : null;
   const [votesShown, setVotesShown] = useState(false);
   // Review note: a run with votes holds one trial; `prepare_run_group` refuses a reviewed
   // launch with more than one attempt per model, and production held none on 2026-11-03.
@@ -416,8 +419,8 @@ function RunRow({
   const { capabilities } = useIdentity();
   // Agent retries copy the submitter, task and private-evidence config; public list access alone cannot open a job.
   const exactRetry = own || capabilities.isAdmin;
-  const retryHref = run.retryOfJobId && run.taskId
-    ? exactRetry ? taskJobHref(run.retryOfJobId, run.taskId) : `/tasks/${run.taskId}`
+  const retry = run.retryOfJobId && run.taskId
+    ? exactRetry ? { jobId: run.retryOfJobId } : { taskId: run.taskId }
     : null;
   const active = run.status === "pending" || run.status === "running";
   const hasRowError = Boolean(
@@ -434,29 +437,26 @@ function RunRow({
         data-run-row
         className={cn(
           "border-b border-border-soft",
-          href ? "cursor-pointer hover:bg-elev" : null,
+          destination ? "cursor-pointer hover:bg-elev" : null,
           hasRowError ? "border-b-0" : null,
         )}
-        onClick={href ? () => onOpen(href) : undefined}
+        onClick={destination ? () => onOpen(destination) : undefined}
       >
         <td className="px-3.5 py-2.5">
           <span className="flex items-center gap-1.5">
             <Chip tone={runStageTone(run)}>{run.stage ?? run.status}</Chip>
             {own ? null : (
-              <Chip title={href
+              <Chip title={destination
                 ? "Submitted by another user. Open the trial to inspect its results."
                 : "Submitted by another user. No trial is available to open from this row."}>
-                {href ? "shared" : "activity"}
+                {destination ? "shared" : "activity"}
               </Chip>
             )}
-            {retryHref ? (
+            {retry ? (
               <>
-                <RowLink
-                  href={retryHref}
-                  onClick={(event) => event.stopPropagation()}
-                >
+                <RunDestinationControl destination={retry} onOpen={onOpen}>
                   <Chip tone="accent">agent retry</Chip>
-                </RowLink>
+                </RunDestinationControl>
                 {exactRetry ? null : <span className="font-mono text-[10.5px] text-muted">{run.retryOfJobId}</span>}
               </>
             ) : run.retryOfJobId ? (
@@ -477,25 +477,20 @@ function RunRow({
           />
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[12px]">
-          {href ? (
-            <RowLink
-              href={href}
-              className="hover:underline"
-              title={run.org && run.taskName ? rawTitle(run.org, run.taskName, people) : undefined}
-              onClick={(event) => event.stopPropagation()}
-            >
+          {destination ? (
+            <RunDestinationControl destination={destination} onOpen={onOpen} className="text-left hover:underline"
+              title={run.org && run.taskName ? rawTitle(run.org, run.taskName, people) : undefined}>
               <RunTask run={run} people={people} />
-            </RowLink>
+            </RunDestinationControl>
           ) : (
             <span title={run.org && run.taskName ? rawTitle(run.org, run.taskName, people) : undefined}>
               <RunTask run={run} people={people} />
             </span>
           )}
-          {logsHref ? (
-            <RowLink href={logsHref} onClick={(event) => event.stopPropagation()} className="block text-xs text-muted hover:underline">
-              Execution logs
-            </RowLink>
-          ) : null}
+          {logs && <RunDestinationControl destination={logs} onOpen={onOpen} className="block text-xs text-muted hover:underline">
+            Execution logs
+          </RunDestinationControl>}
+          {notice && <p role="status" className="text-xs text-warn">{notice}</p>}
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
           {run.dataset ?? <span className="text-faint">—</span>}
@@ -548,19 +543,16 @@ function RunRow({
               aria-label={`Cancel ${runTaskLabel(run)}`}
               onClick={(event) => {
                 event.stopPropagation();
+                onOpen(null);
                 onCancel();
               }}
             >
               {cancelling ? "Cancelling…" : "Cancel"}
             </Button>
-          ) : own && replacementHref ? (
-            <RowLink
-              href={replacementHref}
-              className="font-mono text-[10.5px] text-muted underline"
-              onClick={(event) => event.stopPropagation()}
-            >
+          ) : own && replacement ? (
+            <RunDestinationControl destination={replacement} onOpen={onOpen} className="font-mono text-[10.5px] text-muted underline">
               replacement {run.replacedByJobStatus ?? "unknown"}
-            </RowLink>
+            </RunDestinationControl>
           ) : own && run.replacedByJobId ? (
             <span className="font-mono text-[10.5px] text-muted">
               replacement {run.replacedByJobStatus ?? "unknown"} · {run.replacedByJobId}
@@ -576,6 +568,7 @@ function RunRow({
               title={run.canRetryAgent === false ? "Current execution permission is required to retry the agent." : undefined}
               onClick={(event) => {
                 event.stopPropagation();
+                onOpen(null);
                 if (run.canRetryAgent !== false) onRetryAgent();
               }}
             >

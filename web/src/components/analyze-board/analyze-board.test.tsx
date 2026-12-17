@@ -10,6 +10,7 @@ import { apiUrl } from "@/data/test-support";
 import { analyzeBoardKey, boardSourceKey } from "@/data/analyze-board";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
+import { appears } from "@/test/events";
 import { AnalyzeBoard } from "./analyze-board";
 import { SECTORS } from "./board-cards";
 import { labelFor } from "./board-model";
@@ -23,6 +24,20 @@ const SOURCE = { kind: "custom", id: BENCHMARK, groupId: GROUP, partitionId: "" 
 const [A, B] = stored.configurations;
 /** The selection id the page's URL carries for a stored configuration row. */
 const row = (c: { id: string }) => `row:${c.id}`;
+
+const zero = vi.hoisted(() => ({ parts: undefined as unknown[] | undefined }));
+
+vi.mock("@/lib/zero-reads", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/zero-reads")>();
+  return {
+    ...actual,
+    /** Override replica parts when a test exercises marked-board notice state. */
+    useZeroBoardParts: (id?: string, enabled?: boolean) => {
+      const real = actual.useZeroBoardParts(id, enabled ?? true);
+      return id && zero.parts ? zero.parts : real;
+    },
+  };
+});
 
 vi.mock("next/navigation", () => ({
   /** Return empty query params for DocsProvider in tests. */
@@ -40,8 +55,8 @@ vi.mock("./echart", () => ({
       data-values={built.opt?.series?.[0]?.data?.map((d) => (d as { value?: unknown } | null)?.value).join(",")} />,
 }));
 
-beforeEach(() => { localStorage.clear(); HTMLCanvasElement.prototype.getContext = () => null; });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+beforeEach(() => { zero.parts = undefined; localStorage.clear(); HTMLCanvasElement.prototype.getContext = () => null; });
+afterEach(() => { zero.parts = undefined; cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 /** The status read's fields, which the board read carries too (regrade counts inside the board). */
 const STATUS = { board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null, computed_at: "2026-10-23T14:00:00+00:00",
@@ -244,6 +259,21 @@ it("redraws pass@k's bars from the pass line its chips pick", async () => {
   expect(bars()).toBe("0.9,0.8");
 });
 
+it("keeps the rate and attempts pick when widening an empty Lineup", async () => {
+  const c = stored.stats.config.c1;
+  const pass = { ...c.pass["0.5"], k: 2, pass_at_k: { 1: 0.5, 2: 0.7 }, pass_hat_k: { 1: 0.5, 2: 0.3 } };
+  const c1 = { ...c, k_min: 2, k_max: 2, pass: { ...c.pass, "0.5": pass } };
+  serve({ board: { ...stored, stats: { ...stored.stats, config: { ...stored.stats.config, c1 } } } });
+  mount([row(A)]);
+  const card = within((await screen.findByRole("heading", { name: /^pass@k and pass/ })).closest("article")!);
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "0.7");
+  fireEvent.click(card.getByRole("button", { name: "pass^k" }));
+  fireEvent.click(card.getByRole("button", { name: "Lineup" }));
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "0.3");
+});
+
 it("keeps a chart's own All or Lineup choice when the lineup changes, while the other charts follow it", async () => {
   serve();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -399,6 +429,87 @@ it.each([401, 404])("drops the loaded board when a later read is refused (%i)", 
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
 });
 
+it("keeps a refusal on screen while a later score revision asks again, until that read answers", async () => {
+  const fetchMock = serve({}, 404);
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "Trials unavailable" }), { status: 404, headers: { "content-type": "application/json" } }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(boardAt(client, 1));
+  expect((await screen.findByRole("alert")).textContent).toBe("Trials unavailable");
+  // As a leaderboard's next REST answer moves the revision while the refused status is asked again.
+  fetchMock.mockImplementation(() => new Promise(() => {}));
+  rerender(boardAt(client, 2));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("alert").textContent).toBe("Trials unavailable");
+  expect(screen.queryByText("Loading stored statistics…")).toBeNull();
+});
+
+it("keeps a refused board read on screen while a later score revision asks again, until that read answers", async () => {
+  const fetchMock = serve();
+  // As the board read answers once access is lost after the status read passed.
+  fetchMock.mockImplementation(async (input) => String(input).includes("/status")
+    ? new Response(JSON.stringify(STATUS), { status: 200, headers: { "content-type": "application/json" } })
+    : new Response(JSON.stringify({ detail: "Trials unavailable" }), { status: 404, headers: { "content-type": "application/json" } }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(boardAt(client, 1));
+  expect((await screen.findByRole("alert")).textContent).toBe("Trials unavailable");
+  fetchMock.mockImplementation(() => new Promise(() => {}));
+  rerender(boardAt(client, 2));
+  await waitFor(() => expect(urls(fetchMock).filter((u) => !u.includes("/status"))).toHaveLength(2));
+  expect(screen.getByRole("alert").textContent).toBe("Trials unavailable");
+  expect(screen.queryByText("Loading stored statistics…")).toBeNull();
+});
+
+it("asks a refused board again when it mounts again, keeping the refusal shown until access returns", async () => {
+  const fetchMock = serve({}, 404);
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "Trials unavailable" }), { status: 404, headers: { "content-type": "application/json" } }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { unmount } = render(boardAt(client, 1));
+  expect((await screen.findByRole("alert")).textContent).toBe("Trials unavailable");
+  unmount();
+  // As the viewer comes back to Analyze after the owner shared the group's trials.
+  let answer: () => void = () => {};
+  fetchMock.mockImplementation((input) => new Promise((resolve) => { answer = () => resolve(new Response(JSON.stringify(String(input).includes("/status")
+    ? STATUS : { ...STATUS, board: stored, judge: null }), { status: 200, headers: { "content-type": "application/json" } })); }));
+  render(boardAt(client, 1));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("alert").textContent).toBe("Trials unavailable");
+  expect(screen.queryByText("Loading stored statistics…")).toBeNull();
+  answer();
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  answer();
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+});
+
+it.each(["custom", "dataset"] as const)("hides the %s model setup board on a typed refusal", async (kind) => {
+  const source = { kind, id: BENCHMARK, settingsId: GROUP } as const;
+  const scope = [...analyzeBoardKey("owner", BENCHMARK), ...boardSourceKey(source)];
+  const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+  let readable = true;
+  const fetchMock = serve();
+  fetchMock.mockImplementation(async (input) => String(input).includes("/status")
+    ? Response.json(readable ? STATUS : { kind: "refused", detail: "Trials unavailable" })
+    : Response.json({ ...STATUS, board: stored, judge: null }));
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={source} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  await appears(() => screen.queryByRole("region", { name: "Lineup" }));
+  expect(screen.getByRole("region", { name: "Lineup" })).toBeVisible();
+
+  readable = false;
+  const statusReads = urls(fetchMock).filter((url) => url.includes("/status")).length;
+  await act(async () => {
+    await client.refetchQueries({ queryKey: scope, predicate: (query) => query.queryKey.includes("status") });
+  });
+  await appears(() => screen.queryByRole("alert"));
+  expect(screen.getByRole("alert")).toHaveTextContent("Trials unavailable");
+  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  expect(urls(fetchMock).filter((url) => url.includes("/status"))).toHaveLength(statusReads + 1);
+
+  readable = true;
+  await act(async () => { await client.invalidateQueries({ queryKey: scope }); });
+  await appears(() => screen.queryByRole("region", { name: "Lineup" }));
+  expect(screen.getByRole("region", { name: "Lineup" })).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("sweeps effort alone in an every-effort preset, leaving out another version of the agent", async () => {
   /** A stored codex configuration of model-a at *version* and *effort*, keyed *key*. */
   const cfg = (key: string, version: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, harness: "codex", harness_version: version, effort });
@@ -454,6 +565,200 @@ it("draws a measure the registry adds to a group with no board list to edit", as
   expect(document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent).toContain("A measure only the registry names.");
 });
 
+/** Registry metadata for the measured trial percentile. */
+const tokenMetric = (p: number) => ({
+  key: `ttft_p${p}_ms`, label: `Time to first token, p${p}`, unit: "milliseconds", direction: "lower", group: "Efficiency and cost",
+  method: `The ${p}th percentile of the trial's first-token delays.`, config_aggregate: "median",
+});
+
+/** The second group recorded a first token delay on one task, optionally alongside the first group. */
+function timedBoard(second = 1470, first?: number) {
+  const metric = tokenMetric(50), key = metric.key;
+  const samples = [{ config: B.key, value: second }];
+  if (first !== undefined) samples.push({ config: A.key, value: first });
+  return { ...stored, configurations: [{ ...A, model: "Astra" }, { ...B, model: "Solar" }],
+    metrics: [...stored.metrics, metric],
+    configs: [...stored.configs, ...samples.map(({ config, value }) => ({ key, config, value, mean: value, median: value, n: 1, attempts: 1,
+      lo: value, hi: value, q1: value, q3: value, sd: null, ci_low: null, ci_high: null }))],
+    cells: [...stored.cells, ...samples.map(({ config, value }) => ({ key, config, task: stored.tasks[0].task, mean: value, lo: value, hi: value, n: 1, sd: null }))] };
+}
+
+/** The middle task is 400 ms at p50 and 1400 ms at p90. The means across tasks are 500 and 1500 ms. */
+function firstTokenBoard() {
+  const samples = [{ key: "ttft_p50_ms", offset: 0 }, { key: "ttft_p90_ms", offset: 1000 }];
+  return { ...stored,
+    metrics: [...stored.metrics, tokenMetric(50), tokenMetric(90)],
+    configs: [...stored.configs, ...samples.map(({ key, offset }) => ({
+      key, config: B.key, value: 400 + offset, median: 400 + offset, mean: 500 + offset, n: 3, attempts: 3,
+      lo: 100 + offset, hi: 1000 + offset, q1: 250 + offset, q3: 700 + offset, sd: Math.sqrt(210000), ci_low: null, ci_high: null,
+    }))],
+    cells: [...stored.cells, ...samples.flatMap(({ key, offset }) => [100, 400, 1000].map((x, i) => ({
+      key, config: B.key, task: stored.tasks[i].task, mean: x + offset, lo: x + offset, hi: x + offset, n: 1, sd: null,
+    })))],
+  };
+}
+
+/** Find the configuration card without matching the task view's percentile controls. */
+const configurationCard = () => within(screen.getByRole("heading", { name: /^Time to first token by configuration/ }).closest("article")!);
+
+it("shows first-token configuration medians independently of the filtered task, lineup and reads", async () => {
+  const requests = serve({ board: firstTokenBoard() });
+  const select = mount([row(A)]);
+  const section = await screen.findByRole("region", { name: "Time and speed" });
+  const task = within(within(section).getByRole("heading", { name: /^By task/ }).closest("article")!);
+  fireEvent.click(task.getByRole("button", { name: "Time to first token, p50" }));
+  fireEvent.change(task.getByRole("searchbox"), { target: { value: "9b9285" } });
+  const config = configurationCard();
+  expect(config.getByText(/outside (?:the|your) lineup/i)).toBeVisible();
+  fireEvent.click(config.getByRole("button", { name: "Show all" }));
+  expect(config.getByRole("img")).toHaveAttribute("data-values", "400");
+  fireEvent.click(config.getByRole("button", { name: "Time to first token, p90" }));
+  expect(config.getByRole("img")).toHaveAttribute("data-values", "1400");
+  expect(task.getByRole("button", { name: "Lineup" })).toHaveAttribute("aria-pressed", "true");
+  expect(task.getByRole("searchbox")).toHaveValue("9b9285");
+  fireEvent.click(task.getByRole("button", { name: "Show all" }));
+  expect(task.getByRole("img")).toHaveAttribute("data-values", "100");
+  fireEvent.click(config.getByRole("button", { name: "Lineup" }));
+  expect(config.getByRole("button", { name: "Show all" })).toBeVisible();
+  expect(task.getByRole("img")).toHaveAttribute("data-values", "100");
+  expect(select).not.toHaveBeenCalled();
+  expect(urls(requests)).toEqual([apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}`), apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`)]);
+});
+
+it.each([
+  ["custom", true], ["dataset", true], ["dataset", false],
+] as const)("keeps a single first-token configuration with a measured zero on %s (model groups %s)", async (kind, model) => {
+  const board = timedBoard(0);
+  serve({ board: model ? { ...board, group: MODEL_BOARD.group, configurations: MODEL_BOARD.configurations }
+    : { ...board, group: { ...board.group, kind: "public" } } });
+  const source = { kind, id: BENCHMARK, ...(model ? { settingsId: "setup" } : { groupId: GROUP, partitionId: null }) };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={source} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  await screen.findByRole("region", { name: "Time and speed" });
+  const card = configurationCard();
+  expect(card.getByRole("button", { name: "Time to first token, p50" })).toHaveAttribute("aria-pressed", "true");
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "0");
+  fireEvent.click(card.getByRole("button", { name: "Lineup" }));
+  expect(card.queryByRole("img")).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "0");
+});
+
+it("ranks first-token configurations fastest first, including zero", async () => {
+  serve({ board: timedBoard(0, 875) });
+  mount([]);
+  await screen.findByRole("region", { name: "Time and speed" });
+  expect(configurationCard().getByRole("img")).toHaveAttribute("data-values", "0,875");
+});
+
+it("lists the flat first-token configuration value with its unit instead of ranking identical cells", async () => {
+  serve({ board: timedBoard(875, 875) });
+  mount([]);
+  await screen.findByRole("region", { name: "Time and speed" });
+  const card = configurationCard();
+  expect(card.queryByRole("img")).toBeNull();
+  expect(card.queryByRole("button")).toBeNull();
+  fireEvent.click(card.getByText(/same value wherever measured/));
+  expect(card.getByText(/Time to first token, p50 \(875 ms\)/)).toBeVisible();
+});
+
+it("keeps a single selectable first-token configuration measure beside a flat percentile", async () => {
+  const board = firstTokenBoard();
+  serve({ board: { ...board,
+    cells: board.cells.map((c) => c.key === "ttft_p50_ms" ? { ...c, mean: 400, lo: 400, hi: 400 } : c),
+    configs: board.configs.map((r) => r.key === "ttft_p50_ms" ? { ...r, mean: 400, lo: 400, hi: 400, q1: 400, q3: 400, sd: 0 } : r),
+  } });
+  mount([]);
+  await screen.findByRole("region", { name: "Time and speed" });
+  const card = configurationCard();
+  expect(card.queryByRole("button", { name: "Time to first token, p50" })).toBeNull();
+  expect(card.getByRole("button", { name: "Time to first token, p90" })).toHaveAttribute("aria-pressed", "true");
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "1400");
+});
+
+it("omits the first-token configuration card when only the registry names the measures", async () => {
+  serve({ board: { ...stored, metrics: [...stored.metrics, tokenMetric(50), tokenMetric(90)] } });
+  mount([]);
+  await screen.findByRole("region", { name: "Time and speed" });
+  expect(screen.queryByRole("heading", { name: /^Time to first token by configuration/ })).toBeNull();
+});
+
+/** Open Time and speed's task comparison at the first token delay. */
+async function firstToken() {
+  const section = await screen.findByRole("region", { name: "Time and speed" });
+  const card = within(within(section).getByRole("heading", { name: /^By task/ }).closest("article")!);
+  expect(card.getByRole("button", { name: "About Time to first token, p50" })).toBeVisible();
+  return card;
+}
+
+it("offers measured groups outside the lineup in Chart and Table without changing picks or fetching", async () => {
+  const requests = serve({ board: timedBoard() });
+  const select = mount([row(A)]);
+  const card = await firstToken();
+  const before = urls(requests);
+  expect(card.getByText(/outside (?:the|your) lineup/i)).toBeVisible();
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "1470");
+  expect(card.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+  expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Lineup" }));
+  fireEvent.click(card.getByRole("button", { name: "Table" }));
+  expect(card.queryByRole("table")).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByRole("columnheader", { name: /Solar/ })).toBeVisible();
+  expect(card.getByText("1.47 s")).toBeVisible();
+  expect(drawn("Rasch ability").pressed).toBe("Lineup");
+  expect(select).not.toHaveBeenCalled();
+  expect(urls(requests)).toEqual(before);
+});
+
+it("keeps an explicitly empty Lineup empty in both task views on a dataset", async () => {
+  serve({ board: timedBoard() });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "dataset", id: BENCHMARK, groupId: "group", partitionId: null }} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  const card = await firstToken();
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "1470");
+  fireEvent.click(card.getByRole("button", { name: "Lineup" }));
+  for (const view of ["Chart", "Table"]) {
+    fireEvent.click(card.getByRole("button", { name: view }));
+    expect(card.queryByRole("img")).toBeNull();
+    expect(card.queryByRole("table")).toBeNull();
+    expect.soft(card.queryByText(/Add a run group/), view).toBeNull();
+    expect.soft(card.queryByText(/Your lineup is empty/), view).toBeVisible();
+    expect(card.getByRole("button", { name: "Show all" })).toBeVisible();
+  }
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByText("1.47 s")).toBeVisible();
+});
+
+it("keeps an explicitly empty Lineup empty in Tools called and checks the chosen kind", async () => {
+  serve({ board: { ...stored, tool_names: [{ config: B.key, kind: "tool", name: "read_file", class: "read", calls: 1, traced: 1, trials: 1, per_trial: 1 }] } });
+  mount([]);
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
+  const card = within(screen.getByRole("heading", { name: /^Tools called/ }).closest("article")!);
+  fireEvent.click(card.getByRole("button", { name: "Lineup" }));
+  expect(card.queryByText("read_file")).toBeNull();
+  expect.soft(card.queryByText(/Add a run group/)).toBeNull();
+  expect.soft(card.queryByText(/Your lineup is empty/)).toBeVisible();
+  fireEvent.click(card.getByRole("button", { name: "MCP servers" }));
+  expect(card.getByText(/Add a run group/)).toBeVisible();
+  expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "Tools" }));
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByText("read_file")).toBeVisible();
+});
+
+it("offers measured groups for an assessed zero rate outside the model lineup", async () => {
+  const assessed = { invented: 0, assessed: 1, unknown: 0, rate: 0 };
+  serve({ board: MODEL_BOARD, invented_claims: { configs: [{ ...assessed, config: B.key }, { config: A.key, invented: 0, assessed: 0, unknown: 1, rate: null }],
+    total: { ...assessed, unknown: 1 } } });
+  mount([`group:${A.key}`]);
+  const card = within((await screen.findByRole("heading", { name: /^Model-judged/ })).closest("article")!);
+  fireEvent.click(card.getByRole("button", { name: "Show all" }));
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "0");
+  expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
+});
+
 it("shows native agent measures by selected metric, not a missing or derived quantity", async () => {
   serve({ board: rewardMetricBoard() });
   mount([row(A)]);
@@ -461,12 +766,14 @@ it("shows native agent measures by selected metric, not a missing or derived qua
   const card = within(chart.closest("article")!);
   expect(card.queryByRole("button", { name: "findings" })).toBeNull();
   expect(card.queryByRole("button", { name: "validator/recall" })).toBeNull();
+  expect(card.getByRole("button", { name: "Show all" })).toBeVisible();
   fireEvent.click(card.getByRole("button", { name: "All" }));
   expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0.8");
   fireEvent.click(card.getByRole("button", { name: "recall" }));
   expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0.75,0");
   fireEvent.click(card.getByRole("button", { name: "Lineup" }));
   expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0");
+  expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
   fireEvent.click(card.getByRole("button", { name: "All" }));
   fireEvent.click(card.getByRole("button", { name: "f1" }));
   expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0.5,0.5");
@@ -492,6 +799,18 @@ it("omits the agent metrics card when the board has no qualifying native measure
 /** The viewer's invented-claim counts as the status read returns them: run group A assessed, B never. */
 const CLAIMS = { configs: [{ config: A.key, invented: 1, assessed: 4, unknown: 2, rate: 0.25 }, { config: B.key, invented: 0, assessed: 0, unknown: 3, rate: null }],
   total: { invented: 1, assessed: 4, unknown: 5, rate: 0.25 } };
+
+it("keeps a single bar fitted without narrowing its missing-value caption", async () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  serve({ invented_claims: CLAIMS });
+  mount([row(A), row(B)]);
+  const chart = await screen.findByRole("img", { name: "Model-judged hallucination (invented-claim) rate" });
+  const caption = within(chart.closest("article")!).getByText(/^No value here for:/);
+  const frame = chart.parentElement!;
+  expect(frame.style.width).toBe("80px");
+  expect(frame).not.toContainElement(caption);
+  expect(caption.parentElement).toHaveAttribute("data-bars-row");
+});
 
 it("draws each run group's invented-claim rate from the viewer's status, its totals under (i)", async () => {
   // Only the status carries the counts: the stored board's stats hold none, as for every viewer-only stat.
@@ -559,34 +878,165 @@ it("names the counts and thresholds of a judge criterion too small for either ag
   expect(await screen.findByText(/1 run group and 2 cases/)).toBeInTheDocument();
 });
 
-it("names what a model board's statistics compare, and leaves Standard's wording", async () => {
-  // A model board names each row by its saved group, as the builder writes it.
+it("keeps truthful legacy model board wording without full_rounds, and uses complete wording with full_rounds", async () => {
+  // Legacy model board without full_rounds still has complete=false, compared=true.
   serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
   mount([row(A)]);
   fireEvent.click(await screen.findByText("Show detailed statistics"));
   expect(await screen.findByText("Needs three or more model groups with attempts sharing two or more tasks.")).toBeTruthy();
   cleanup();
+
+  // New full_rounds model board uses complete model groups wording.
+  serve({ board: { ...stored, full_rounds: true, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true })) } });
+  mount([row(A)]);
+  fireEvent.click(await screen.findByText("Show detailed statistics"));
+  expect(await screen.findByText("Needs three or more complete model groups sharing two or more tasks.")).toBeTruthy();
+  cleanup();
+
   serve();
   mount([row(A)]);
   fireEvent.click(await screen.findByText("Show detailed statistics"));
   expect(await screen.findByText("Needs three or more run groups sharing two or more tasks.")).toBeTruthy();
-  expect(screen.queryByText(/model groups? with attempts/)).toBeNull();
+  expect(screen.queryByText(/complete model groups?|model groups? with attempts/)).toBeNull();
 });
 
-it("picks a model board's presets from the groups it compares, though none ran every task", async () => {
-  // A model board names each row by its saved group, as the builder writes it.
-  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
-  const select = mount([]);
-  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
+it("keeps All compared preset on legacy model boards (with and without d.compared) and All complete on full_rounds boards", async () => {
   const every = stored.configurations.map((c) => `group:${c.key}`);
-  fireEvent.click(screen.getByRole("button", { name: "Top 3 by reward" }));
-  expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
+  const legacyModelConfigs = stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true }));
+
+  // Legacy model board without d.compared keeps All compared (N) selecting both partial groups.
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: legacyModelConfigs } });
+  const selectLegacy = mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
   fireEvent.click(screen.getByRole("button", { name: `All compared (${every.length})` }));
-  expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
+  expect(new Set(selectLegacy.mock.lastCall![0])).toEqual(new Set(every));
+  cleanup();
+
+  // Legacy model board with explicit d.compared also keeps All compared (N).
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: legacyModelConfigs, compared: { configs: stored.configurations.map((c) => c.key), tasks: 3 } } });
+  const selectLegacyCompared = mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
+  fireEvent.click(screen.getByRole("button", { name: "Top 3 by reward" }));
+  expect(new Set(selectLegacyCompared.mock.lastCall![0])).toEqual(new Set(every));
+  fireEvent.click(screen.getByRole("button", { name: `All compared (${every.length})` }));
+  expect(new Set(selectLegacyCompared.mock.lastCall![0])).toEqual(new Set(every));
+  cleanup();
+
+  // New full_rounds model board uses All complete (N).
+  serve({ board: { ...stored, full_rounds: true, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: true, compared: true })) } });
+  const selectNew = mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add model group" }));
+  fireEvent.click(screen.getByRole("button", { name: `All complete (${every.length})` }));
+  expect(new Set(selectNew.mock.lastCall![0])).toEqual(new Set(every));
 });
 
-/** The stored board as a model board, each row a saved model group as #1382's builder writes it. */
+/** The stored board as a legacy model board, each row a saved model group as #1382's builder wrote it. */
 const MODEL_BOARD = { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) };
+
+it("shows 'No complete round yet.' only for known new empty statistics and never on legacy, held, stale, or filtered states", async () => {
+  const emptyStats = {
+    ...stored,
+    full_rounds: true,
+    configurations: [],
+    tasks: [],
+    cells: [],
+    configs: [],
+    pairs: [],
+    outcomes: [],
+    task_field: [],
+    frontier: [],
+    metric_field: [],
+    compared: { configs: [], tasks: 0 },
+    usage: { rounds: [] },
+    tool_names: [],
+    sectors: { gate: { ok: false, tasks: 0, labelled: 0, sectors: 0, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [], cross: [] },
+    stats: { ...stored.stats, config: {}, pairs: [], omnibus: null, ranks: {}, tiers: {}, tasks: [], irt_ability: {}, irt_difficulty: {} },
+  };
+  serve({ board: emptyStats });
+  const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} />
+  </QueryClientProvider>);
+  const emptyNotice = await screen.findByText("No complete round yet.");
+  expect(emptyNotice).toBeInTheDocument();
+  expect(emptyNotice.className).toContain("text-warn");
+  expect(emptyNotice.className).not.toContain("text-muted");
+  expect(view.container.querySelector("section#analyze-sectors[data-docs-target='analyze-sectors']")).toBeTruthy();
+  cleanup();
+
+  // Legacy board without full_rounds marker (empty or partial) must not show the empty-complete notice.
+  const legacyEmpty = { ...emptyStats, full_rounds: undefined };
+  serve({ board: legacyEmpty });
+  mount([]);
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  const legacyPartial = {
+    ...stored,
+    configurations: stored.configurations.map((c) => ({ ...c, complete: false, tasks: 2, task_count: 3 })),
+  };
+  serve({ board: legacyPartial });
+  mount([]);
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // Recalculating (scores_updating alone) hides the empty-complete notice.
+  serve({ board: emptyStats, scores_updating: true });
+  mount([]);
+  await screen.findByText(/Scores are being recalculated/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // In-progress run alone (scores_updating=false) hides the empty-complete notice.
+  serve({ board: emptyStats, scores_updating: false, run_in_progress: true });
+  mount([]);
+  await screen.findByText(/A run is in progress/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // Marked replica board alone (scores_updating=false, scores_stale=false) hides it.
+  zero.parts = [
+    { part: '["board"]', digest: "d1", content: emptyStats },
+    { part: '["stale"]', digest: "d2", content: { why: "definition" } },
+  ];
+  serve({ board: emptyStats, scores_updating: false, scores_stale: false, replicated: true });
+  mount([]);
+  await screen.findByText(/Scores are being recalculated/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  zero.parts = undefined;
+  cleanup();
+
+  // Out-of-date (scores_stale alone) hides the empty-complete notice.
+  serve({ board: emptyStats, scores_stale: true });
+  mount([]);
+  await screen.findByText(/Some scores are out of date/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // Refresh error (isRefetchError) hides the empty-complete notice while keeping the board.
+  let failNext = false;
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(
+    JSON.stringify(failNext ? { detail: "gateway timeout" } : { ...STATUS, board: emptyStats, judge: null }),
+    { status: failNext ? 500 : 200, headers: { "content-type": "application/json" } },
+  )));
+  const refetchClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={refetchClient}>
+    <AnalyzeBoard source={SOURCE} userId="owner" limit={20} selected={[]} select={vi.fn()} />
+  </QueryClientProvider>);
+  expect(await screen.findByText("No complete round yet.")).toBeInTheDocument();
+  failNext = true;
+  await act(async () => { await refetchClient.refetchQueries(); });
+  await screen.findByText(/Could not refresh/);
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+  cleanup();
+
+  // Non-empty board with empty lineup selection must not show the empty-complete notice.
+  serve({ board: { ...stored, full_rounds: true } });
+  mount([]);
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(screen.queryByText("No complete round yet.")).toBeNull();
+});
 
 it("names a model board's rows by their model, and calls them model groups", async () => {
   serve({ board: MODEL_BOARD });
@@ -610,7 +1060,16 @@ it("draws every run group on a card that draws only the lineup when no lineup is
   expect(drawn("Gap on shared tasks")).toEqual({ rows: 2, pressed: "All" });
   const gap = screen.getByRole("img", { name: "Gap on shared tasks" }).closest("article")!;
   fireEvent.click(within(gap).getByRole("button", { name: "Lineup" }));
-  expect(drawn("Gap on shared tasks")).toEqual({ rows: NaN, pressed: "Lineup" });
+  expect(within(gap).getByRole("button", { name: "Lineup" })).toHaveAttribute("aria-pressed", "true");
+  expect(within(gap).queryByRole("img")).toBeNull();
+  expect(within(gap).getByText(/Your lineup is empty/)).toBeVisible();
+  expect(within(gap).getByRole("button", { name: "Show all" })).toBeVisible();
+  const coverage = within(screen.getByRole("img", { name: "Coverage (Cover@τ)" }).closest("article")!);
+  fireEvent.change(coverage.getByRole("combobox"), { target: { value: "1.0" } });
+  fireEvent.click(coverage.getByRole("button", { name: "Lineup" }));
+  fireEvent.click(coverage.getByRole("button", { name: "Show all" }));
+  expect(coverage.getByRole("combobox")).toHaveValue("1.0");
+  expect(coverage.getByRole("img")).toHaveAttribute("data-rows", "2");
   // Neither run group retried an attempt, so the retries card is left out.
   expect(screen.queryByRole("heading", { name: /Retries per round/ })).toBeNull();
 });
@@ -857,6 +1316,10 @@ it("draws the term bars inside the composition card through the board's own char
   expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("1");
   fireEvent.click(within(card).getByRole("button", { name: "S2, 10 tasks" }));
   expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("2");
+  fireEvent.click(within(card).getByRole("button", { name: "Lineup" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Show all" }));
+  expect(within(card).getByRole("button", { name: "S2, 10 tasks" })).toHaveAttribute("aria-pressed", "true");
+  expect(within(card).getByRole("img", { name: "What the benchmark is made of" })).toHaveAttribute("data-values", "0.7,0.4");
   // The card's title is its only text about its figures: the frame draws no empty sub line and no why line.
   expect(within(card).queryByText(/Mean reward per run group/)).toBeNull();
   expect(within(card).queryByText(/Shows which sectors/)).toBeNull();

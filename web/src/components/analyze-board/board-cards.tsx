@@ -7,7 +7,7 @@ import {
 } from "./board-charts";
 import type { Built, Fit, View } from "./chart-primitives";
 import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
-import { bad, failedBy, fewN, fmt, INFO, meta, pIs, say, setName, type Model } from "./board-model";
+import { bad, failedBy, fewN, fmt, INFO, isFullRounds, meta, pIs, say, setName, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
 import { mixAxes, SectorBalanced, SectorGate, SectorMarks, SectorRanks, SectorMix } from "./board-sectors";
@@ -43,7 +43,7 @@ export interface Card {
 
 /** The set the field statistics compare, as a tooltip opens it; nothing below three run groups. */
 const overSet = (v: View) => (v.m.compared.length < 3 ? "" : `Over ${v.m.compared.length} ${setName(v.m, "run groups")} on ${v.m.shared ?? "their"} shared tasks${
-  v.m.d.group.kind === "model" || v.m.compared.every((id) => v.m.cfg[id].complete) ? "" : ", those covering the most tasks, as fewer than three ran every task"}; the lineup does not change it.`);
+  isFullRounds(v.m) || v.m.d.group.kind === "model" || v.m.compared.every((id) => v.m.cfg[id].complete) ? "" : ", those covering the most tasks, as fewer than three ran every task"}; the lineup does not change it.`);
 /** A ranking's note for a measure with no better direction: its order is by size alone. */
 const bySize = (v: View, k: string) => (meta(v.m, k).direction === "neutral" ? "Neither direction is better, so the order is by size alone." : undefined);
 
@@ -54,8 +54,8 @@ const registry = (v: View, group: string, timed?: boolean) =>
   v.m.d.metrics.filter((r) => r.group === group && (timed === undefined || TIMED.has(r.unit) === timed)).map((r) => r.key);
 /** A per-task card's chart: a task picker over each run group's bar on the task. */
 const taskChart = (v: View, c: CardState, _judge: BoardJudge | null, draw: (built: Built) => ReactNode) => <TaskBars v={v} metric={c.metric} draw={draw} />;
-/** A per-task card's table: the lineup, or every run group when it is empty. */
-const taskTable = (v: View, c: CardState) => <TaskTable v={v} metric={c.metric} ids={v.lineup.length ? v.lineup : v.m.order} />;
+/** A per-task table uses the same scoped rows as its chart. */
+const taskTable = (v: View, c: CardState) => <TaskTable v={v} metric={c.metric} ids={v.lineup} />;
 /** Failure signals: the agent failure rate and the registry's Reliability rows. */
 const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];
 /** The native answer-quality dimensions this board actually carries, including ties and zeros. */
@@ -68,8 +68,12 @@ const claimRows = (v: View, scope: string) => {
     return r ? [{ config: id, value: r.rate, extra: [["Invented / assessed", `${r.invented} of ${r.assessed}`], ["Without a usable assessment", `${r.unknown}`]] as [string, string][] }] : [];
   });
 };
-/** Time measures: the registry's efficiency rows in seconds or tokens per second. */
+/** Time and speed measures from the efficiency registry. */
 const TIME = (v: View) => registry(v, "Efficiency and cost", true);
+const FIRST_TOKEN = new Set(["ttft_p50_ms", "ttft_p90_ms"]);
+/** Only offer percentiles measured for at least one configuration on this board. */
+const firstToken = (v: View) => TIME(v).filter((key) => FIRST_TOKEN.has(key) && v.m.ids.some((id) => !bad(v.m.row(key, id)?.value)));
+const TASK_PERCENTILE = "Each task mean averages the selected percentile across measured trials for that task and configuration.";
 /** Behaviour measures: the registry's Behaviour rows. */
 const BEHAV = (v: View) => registry(v, "Behaviour");
 
@@ -185,8 +189,12 @@ export const CARDS: Card[] = [
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
       after: { key: "verifier_seconds", label: "Grading", color: "#8f7be0" } }) },
+  { sector: "time", id: "t-first-token", wide: true, scope: true, showSingleMetric: true, title: "Time to first token by configuration",
+    list: (v) => avail(v, firstToken), flat: (v) => flatOf(v, firstToken),
+    detail: () => `Each bar shows the median of the task means for that configuration. ${TASK_PERCENTILE}`,
+    upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
   { sector: "time", id: "t-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, TIME), flat: (v) => flatOf(v, TIME), title: "By task",
-    chart: taskChart },
+    detail: (_v, k) => FIRST_TOKEN.has(k) ? TASK_PERCENTILE : undefined, chart: taskChart },
 
   { sector: "behaviour", id: "b-rank", scope: true, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "Ranked",
     detail: (v, k) => bySize(v, k),
@@ -194,8 +202,8 @@ export const CARDS: Card[] = [
   { sector: "behaviour", id: "b-mix", scope: true, info: "tool_mix", title: "Tool mix",
     build: (v, c) => stacked(v, [{ key: "share_read", label: "Read", color: "#3fa7d6" }, { key: "share_search", label: "Search", color: "#a9d8ee" }, { key: "share_edit", label: "Edit", color: "#ef9a5f" },
       { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: "#d7dce2" }], { scope: c.scope, sortKey: "share_read", unit: "fraction", infoKey: "tool_mix" }) },
-  { sector: "behaviour", id: "b-tools", wide: true, detailed: true, scope: true, info: "tools_called", title: "Tools called",
-    table: (v, c) => <ToolTable v={v} ids={c.scope === "lineup" && v.lineup.length ? v.lineup : v.m.order} /> },
+  { sector: "behaviour", id: "b-tools", wide: true, detailed: true, scope: true, widens: true, info: "tools_called", title: "Tools called",
+    table: (v) => <ToolTable v={v} ids={v.lineup} /> },
   { sector: "behaviour", id: "b-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "By task",
     chart: taskChart },
 

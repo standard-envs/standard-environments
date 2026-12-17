@@ -41,6 +41,7 @@ const synced = vi.hoisted(
   () => ({
     zero: undefined as unknown,
     benchmark: undefined as unknown,
+    members: undefined as unknown,
     /** Stub Zero client invalidation by closing the passed client handle. */
     invalidate: (client: { close: () => Promise<void> }) => {
       void client.close();
@@ -54,6 +55,8 @@ vi.mock("@/lib/zero-reads", /** Provide controllable Zero read stubs for benchma
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
   /** Return current stubbed Zero custom benchmark row or revocation sentinel. */
   useZeroCustomBenchmark: () => synced.benchmark,
+  /** Return current stubbed Zero custom member list when set. */
+  useZeroCustomMemberList: () => synced.members,
   /** Disable replicated run group list by default. */
   useZeroRunGroupList: () => undefined,
   /** Disable replicated repo sources so detail tests use stubbed REST sources. */
@@ -114,8 +117,8 @@ vi.mock("@/components/benchmark-analyze", () => ({
 }));
 vi.mock("../../../runs/benchmark-runs", () => ({
   /** The runs view, reduced to the source it was handed. */
-  BenchmarkRuns: (props: { source: BenchmarkSource }) => (
-    <p>runs for {props.source.kind} {props.source.id}</p>
+  BenchmarkRuns: (props: { source: BenchmarkSource; initialGroupId?: string }) => (
+    <p data-group-id={props.initialGroupId}>runs for {props.source.kind} {props.source.id}</p>
   ),
 }));
 
@@ -129,7 +132,7 @@ import {
   runGroupWith,
   serve,
 } from "./custom-benchmark-detail.test-support";
-import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, FakeSource, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import {
   page as modelPage, row as modelRow, saved as savedModel, settings as modelSettings, SETUP as MODEL_SETUP,
 } from "@/components/leaderboard-model-groups.test-support";
@@ -141,6 +144,7 @@ const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: fal
 beforeEach(/** Reset Zero stubs and default API mocks before each detail test. */ () => {
   synced.zero = undefined;
   synced.benchmark = undefined;
+  synced.members = undefined;
   Object.assign(qaAccess, { known: true, shown: true, needsPick: false, closed: false, failed: false });
   // No repository keeps these benchmarks, so the repository panel stays empty.
   vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
@@ -150,6 +154,7 @@ beforeEach(/** Reset Zero stubs and default API mocks before each detail test. *
 });
 
 afterEach(() => {
+  window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -158,6 +163,12 @@ afterEach(() => {
 
 /** The id `runGroupWith` gives a group when none is named. */
 const GROUP = "11111111-0000-4000-8000-0000000000aa";
+
+/** Mark the tab's stream ready once it asks for the viewer's comparison definitions, which the first group read waits on. */
+async function readyDefinitions(userId = identityStore.PRESETS.contributor.userId) {
+  await waitFor(() => expect(streamSubjects()).toContain(`comparison_definition:${BENCHMARK_ID}:${userId}`));
+  await act(async () => { markReady(); });
+}
 
 
 it("heads a Multiple benchmark with every domain and every capability, joined", async () => {
@@ -1360,6 +1371,16 @@ it("reads no members when it opens on the Runs view", async () => {
   expect(customBenchmarksApi.fetchCustomBenchmarkMembers).not.toHaveBeenCalled();
 });
 
+it("mounts restored Runs and its group without a Tasks read", /** Model the retained Tasks prop from a real history return. */ () => {
+  serve([member(1)]);
+  window.history.replaceState(null, "", "/?view=runs&group=restored-group");
+
+  renderDetail("runs", "tasks");
+
+  expect(screen.getByText(`runs for custom ${BENCHMARK_ID}`)).toHaveAttribute("data-group-id", "restored-group");
+  expect(customBenchmarksApi.fetchCustomBenchmarkMembers).not.toHaveBeenCalled();
+});
+
 it("starts the Runs view before the benchmark detail answers", async () => {
   serve([member(1)]);
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockReturnValue(new Promise(() => undefined));
@@ -1579,7 +1600,7 @@ it("follows a same-page link to the Runs view and a group", async () => {
     <CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="runs" initialGroupId="g1" />,
   );
 
-  expect(await screen.findByText(`runs for custom ${BENCHMARK_ID}`)).toBeInTheDocument();
+  expect(await screen.findByText(`runs for custom ${BENCHMARK_ID}`)).toHaveAttribute("data-group-id", "g1");
 });
 
 // Code review, PR 577: a tab's own URL update reached the page as new search
@@ -2256,6 +2277,7 @@ it("loads Leaderboard lazily right after Tasks and mirrors its tab in the URL", 
   expect(tabs[1]).toBe("Leaderboard");
   expect(fetchLeaderboard).not.toHaveBeenCalled();
   await userEvent.setup().click(tab);
+  await readyDefinitions(identityStore.PRESETS.admin.userId);
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   expect(window.location.search).toBe("?view=leaderboard");
   expect(routerReplace).not.toHaveBeenCalled();
@@ -2267,6 +2289,7 @@ it("opens the Leaderboard deep link for a benchmark owner", async () => {
     items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
   });
   renderDetail("leaderboard");
+  await readyDefinitions();
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   expect(screen.getByRole("tab", { name: "Leaderboard" })).toHaveAttribute("aria-selected", "true");
 });
@@ -2450,6 +2473,7 @@ it("keeps open field and Standard drafts but disables their saves on archive", /
     items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
   });
   const { client } = renderDetail("leaderboard");
+  await readyDefinitions();
   const user = userEvent.setup();
   await chooseHeader(user, "Edit");
   const field = within(screen.getByRole("region", { name: "Edit benchmark" }));
@@ -2508,6 +2532,7 @@ it("keeps Standard readable and disables editing after a live share downgrade", 
     items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
   });
   const { client } = renderDetail("leaderboard");
+  await readyDefinitions();
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create group" });
   expect(create).toBeEnabled();
@@ -2545,6 +2570,7 @@ it("ignores a pending Standard editor load after a live share downgrade", /** A 
   const choices = Promise.withResolvers<leaderboardApi.LeaderboardGroups>();
   const groups = vi.spyOn(leaderboardApi, "fetchLeaderboardGroups").mockReturnValue(choices.promise);
   const { client } = renderDetail("leaderboard");
+  await readyDefinitions();
   const create = await screen.findByRole("button", { name: "Create group" });
   await waitFor(/** Let the initial Standard and detail reads finish. */ () => expect(client.isFetching()).toBe(0));
   await userEvent.click(create);
@@ -2582,6 +2608,7 @@ it("closes an open Model group draft on a live share downgrade", /** Losing Edit
   vi.spyOn(modelGroupsApi, "fetchModelGroupPage").mockResolvedValue(modelGroupsApi.modelGroupPageSchema.parse(modelPage()));
   vi.spyOn(modelGroupsApi, "fetchModelGroupDefault").mockResolvedValue({ audience: "custom", settings_ids: { custom: MODEL_SETUP } });
   const { client } = renderDetail("leaderboard");
+  await readyDefinitions();
   const ranks = await screen.findByRole("table", { name: "Ranked configurations" });
   expect(within(ranks).getByText(savedModel.name)).toBeVisible();
   const manage = screen.getByRole("button", { name: /Manage model groups/ });
@@ -2862,6 +2889,7 @@ it("refreshes the Standard page on focus for a published non-owner", /** Public 
   const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue(answer);
   onTestFinished(/** Reset the focus state shared by the file's query clients. */ () => { focusManager.setFocused(undefined); });
   const { client } = renderDetail("leaderboard");
+  await readyDefinitions();
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   await waitFor(() => expect(client.isFetching()).toBe(0));
   const before = leaderboard.mock.calls.length;
@@ -2894,9 +2922,11 @@ it("refreshes the Model summary and page on focus for a published non-owner", /*
   const client = new QueryClient({
     defaultOptions: { queries: { refetchOnWindowFocus: false, retry: false, gcTime: 0 } },
   });
+  window.history.replaceState(null, "", "/?view=leaderboard");
   render(<LiveQueryProvider client={client}>
     <CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="leaderboard" />
   </LiveQueryProvider>);
+  await readyDefinitions();
   const table = await screen.findByRole("table", { name: "Ranked configurations" });
   expect(within(table).getByText(savedModel.name)).toBeVisible();
   await waitFor(() => expect(client.isFetching()).toBe(0));
@@ -2927,6 +2957,7 @@ it("refreshes an open leaderboard when its watched run settles", async () => {
       items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
     });
     renderDetail("leaderboard");
+    await readyDefinitions();
     await screen.findByText(/No configuration has completed/);
     await waitFor(() => expect(groups).toHaveBeenCalled());
     const before = leaderboard.mock.calls.length;
@@ -2948,6 +2979,7 @@ it("lets a running leaderboard read finish when the first group read is already 
   const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard")
     .mockImplementationOnce(() => new Promise((resolve) => { finishLeaderboard = resolve; }));
   renderDetail("leaderboard");
+  await readyDefinitions();
   await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(1));
   await act(async () => { finishGroups(groupPage([runGroupWith(0)])); });
   await act(async () => { finishLeaderboard({ items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false }); });
@@ -3279,4 +3311,88 @@ it("offers Update all from replicated Zero behindForks with 0 GET /behind-forks/
   await user.click(screen.getByRole("button", { name: "Benchmark actions" }));
   expect(await screen.findByRole("menuitem", { name: "Update all to latest version" })).toBeVisible();
   expect(fetchBehindSummary).not.toHaveBeenCalled();
+});
+
+it("does not refetch custom benchmark detail on initial SSE ready while served from Zero, yet still rechecks on change, resync and reconnect", /** Confirm Zero-answered detail skips initial ready catch-up while preserving change, resync and reconnect recovery. */ async () => {
+  synced.benchmark = zeroCustomBenchmark({
+    benchmarkId: BENCHMARK_ID,
+    ownerId: "someone-else",
+    name: "Shared Zero Detail",
+    description: "Loaded from Zero replica",
+  });
+  serve([member(1)]);
+  const fetchDetail = vi
+    .mocked(customBenchmarksApi.fetchCustomBenchmark)
+    .mockResolvedValue(customBenchmark({ ownerId: "someone-else", canEdit: false, name: "Shared Zero Detail" }));
+  fetchDetail.mockClear();
+  const subject = `comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`;
+  installFakeEventSource();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  render(
+    <LiveQueryProvider client={client}>
+      <CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="tasks" />
+    </LiveQueryProvider>,
+  );
+
+  expect(await screen.findByRole("heading", { name: "Shared Zero Detail" })).toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+  await act(async () => { markReady(); });
+  expect(fetchDetail).not.toHaveBeenCalled();
+
+  await act(async () => { emitChange([subject]); });
+  await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(1));
+
+  await act(async () => { FakeSource.instances.at(-1)!.emit("resync"); });
+  await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(2));
+
+  await act(async () => {
+    const stream = FakeSource.instances.at(-1)!;
+    stream.onerror?.();
+    stream.emit("ready");
+  });
+  await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(3));
+});
+
+it("keeps SSE ready catch-up on members when partial Zero keeps REST rows, and skips it for whole Zero members", /** Confirm members catchUp tracks restFallbackPending while skipping ready for a whole Zero list. */ async () => {
+  synced.benchmark = zeroCustomBenchmark({
+    benchmarkId: BENCHMARK_ID,
+    ownerId: "someone-else",
+    name: "Shared Zero Detail",
+    description: "Loaded from Zero replica",
+  });
+  serve([member(1)]);
+  const subject = `comparison_definition:${BENCHMARK_ID}:${identityStore.PRESETS.contributor.userId}`;
+  const membersKey = customBenchmarkKeys.members(identityStore.PRESETS.contributor.userId, BENCHMARK_ID);
+  const partialMember = {
+    benchmarkId: BENCHMARK_ID, ordinal: 0, taskId: member(1).task.id, taskDigest: member(1).task.digest,
+    contributorId: "someone-else", org: "dev-contributor", name: "task-1-fork", title: "Task 1",
+    domain: null, category: null, difficulty: null, tags: [], appSlugs: [], primaryDomainKey: null,
+    primaryCapabilityKey: null, visibility: "private", provenance: "human", state: "accepted", version: 1,
+    digest: member(1).task.digest, forkedFromDigest: null, signedInRunCount: 0, signedInGradedTrialCount: 0,
+    runReadiness: { runnable: true, admission: "accepted", reason: null }, runKeys: [], viewerCounts: [],
+    forkFacts: null, createdAt: Date.parse("2026-12-01T00:00:00Z"),
+  };
+  installFakeEventSource();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = <LiveQueryProvider client={client}><CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="tasks" /></LiveQueryProvider>;
+  const { rerender } = render(ui);
+  await waitFor(() => expect(client.getQueryState(membersKey)?.status).toBe("success"));
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+
+  // Whole Zero members: initial SSE ready leaves the members query un-invalidated.
+  synced.members = { items: [partialMember], partial: false };
+  rerender(ui);
+  await act(async () => { markReady(); });
+  expect(client.getQueryState(membersKey)?.isInvalidated).toBe(false);
+
+  // Partial Zero window keeping REST rows (`restFallbackPending: true`): a fresh subject-bearing ready invalidates it without first omitting the subject.
+  const partialClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  partialClient.setQueryData(membersKey, [member(1)]);
+  synced.members = { items: [partialMember], partial: true };
+  installFakeEventSource();
+  render(<LiveQueryProvider client={partialClient}><CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="tasks" /></LiveQueryProvider>);
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+  await act(async () => { markReady(); });
+  expect(partialClient.getQueryState(membersKey)?.isInvalidated).toBe(true);
 });

@@ -20,8 +20,15 @@ import {
   type TrialStreamEvent,
 } from "./trial-stream";
 import { API_BASE, apiUrl } from "./test-support";
+import { trialDetail } from "./trial.test-support";
 
 const encoder = new TextEncoder();
+
+/** A request path with the artifact preview's opt-in dropped; every other query stays in it. */
+function withoutPreviewFlag(url: string): string {
+  const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
+  return path.replace(/(\/artifacts\/[^?]+)\?empty_if_unavailable=true$/, "$1");
+}
 
 function streamedResponse(
   chunks: readonly string[],
@@ -579,7 +586,13 @@ describe("trial traces", () => {
 
   function routed(routes: Record<string, unknown>) {
     return vi.fn((url: string) => {
-      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
+      const asked = withoutPreviewFlag(url);
+      const plain = asked.replace(/\?include_declared_grading_type=true$/, "");
+      // An opted-in read of rows mapped only plainly answers as the API does, wrapped.
+      if (!(asked in routes) && Array.isArray(routes[plain])) {
+        return Promise.resolve(Response.json({ rewards: routes[plain], declared_grading_type: null }));
+      }
+      const path = asked in routes ? asked : plain;
       if (!(path in routes)) {
         return Promise.resolve(new Response("null", { status: 404 }));
       }
@@ -1053,7 +1066,7 @@ describe("trial traces", () => {
        re-derives folded steps from the raw transcript, and that must win
        over downloading and parsing the giant sealed document. */
     const fetchMock = vi.fn(async (url: string) => {
-      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
+      const path = withoutPreviewFlag(url);
       const payloads: Record<string, unknown> = {
         [`/trials/${TRIAL}`]: { harbor_payload: null },
         [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
@@ -1126,7 +1139,7 @@ describe("trial traces", () => {
   it("reads a projected transcript of any size, never refusing it", async () => {
     const message = "z".repeat(9 * 1024 * 1024);
     const fetchMock = vi.fn(async (url: string) => {
-      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
+      const path = withoutPreviewFlag(url);
       if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
       if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
         return Response.json({
@@ -1259,18 +1272,144 @@ describe("trial traces", () => {
     expect(verifier?.exceptionType).toBeNull();
   });
 
-  it.each([true, false])("preserves a scalar score when task metadata is readable: %s", async (readable) => {
-    const taskId = "6d357f35-ef22-4386-b8e6-5b221efad960";
-    vi.stubGlobal("fetch", routed({
-      [`/trials/${TRIAL}/rewards`]: [{ dimension: "reward", value: 0.12, status: "scored" }],
-      [`/trials/${TRIAL}`]: { task_id: taskId, exception_type: null },
-      ...(readable ? { [`/tasks/${taskId}/file?path=task.toml`]: {
-        path: "task.toml", content: '[metadata]\ngrading_type = "hybrid"', digest: "a".repeat(64), size_bytes: 34, mode: "0644",
-      } } : {}),
-    }));
-    const verifier = await fetchTrialVerifier(TRIAL);
-    expect(verifier?.reward).toEqual({ reward: 0.12 });
-    expect(verifier?.gradingType).toBe(readable ? "hybrid" : null);
+  describe("declared grading method", () => {
+    const TASK = "6d357f35-ef22-4386-b8e6-5b221efad960";
+    const REGRADE = "8d8e2862-2872-41e0-b4aa-b90ed7a027e9";
+    const FLAG = "?include_declared_grading_type=true";
+    const ROWS = [{ dimension: "reward", value: 0.12, status: "scored" }];
+
+    /** Authorized detail as `fetchApiTrial` passes it through, with its regrade pointer. */
+    function pointing(pointer: string | null, taskId: string | null = TASK) {
+      return { ...trialDetail(TRIAL, { task_id: taskId }), grading_retry_trial_id: pointer };
+    }
+
+    /** Every path the verifier asked for, in order. */
+    function asked(fetch: ReturnType<typeof routed>): string[] {
+      return fetch.mock.calls.map(([url]) => withoutPreviewFlag(url));
+    }
+
+    it("reads the declaration with the trial's rewards and never asks for a task file", async () => {
+      const fetch = routed({
+        [`/trials/${TRIAL}/rewards`]: ROWS,
+        [`/trials/${TRIAL}/rewards${FLAG}`]: { rewards: ROWS, declared_grading_type: "hybrid" },
+        [`/trials/${TRIAL}`]: { task_id: TASK, exception_type: null },
+      });
+      vi.stubGlobal("fetch", fetch);
+      const verifier = await fetchTrialVerifier(TRIAL);
+      expect(verifier?.reward).toEqual({ reward: 0.12 });
+      expect(verifier?.gradingType).toBe("hybrid");
+      expect(asked(fetch)).toContain(`/trials/${TRIAL}/rewards${FLAG}`);
+      expect(asked(fetch).filter((path) => path.startsWith("/tasks/"))).toEqual([]);
+    });
+
+    it("takes an old server's plain reward array as no declaration, without another read", async () => {
+      const fetch = routed({
+        // An old server ignores the query it does not know and answers its array.
+        [`/trials/${TRIAL}/rewards${FLAG}`]: ROWS,
+        [`/trials/${TRIAL}`]: { task_id: TASK, exception_type: null },
+      });
+      vi.stubGlobal("fetch", fetch);
+      const verifier = await fetchTrialVerifier(TRIAL);
+      expect(verifier?.reward).toEqual({ reward: 0.12 });
+      expect(verifier?.gradingType).toBeNull();
+      expect(asked(fetch).filter((path) => path.includes("/rewards"))).toEqual([`/trials/${TRIAL}/rewards${FLAG}`]);
+    });
+
+    it("keeps valid rewards when the declaration is not a string", async () => {
+      vi.stubGlobal("fetch", routed({
+        [`/trials/${TRIAL}/rewards${FLAG}`]: { rewards: ROWS, declared_grading_type: 42 },
+        [`/trials/${TRIAL}`]: { task_id: TASK, exception_type: null },
+      }));
+      const verifier = await fetchTrialVerifier(TRIAL);
+      expect(verifier?.reward).toEqual({ reward: 0.12 });
+      expect(verifier?.gradingType).toBeNull();
+    });
+
+    it("keeps the declaration when the grading report cannot be read", async () => {
+      vi.stubGlobal("fetch", routed({
+        [`/trials/${TRIAL}/rewards${FLAG}`]: { rewards: ROWS, declared_grading_type: "llm_judge" },
+        [`/trials/${TRIAL}`]: { task_id: TASK, exception_type: null },
+        [`/trials/${TRIAL}/grading-details`]: new Response("unavailable", { status: 503 }),
+      }));
+      const verifier = await fetchTrialVerifier(TRIAL);
+      expect(verifier?.detailsError).toBeTruthy();
+      expect(verifier?.gradingType).toBe("llm_judge");
+    });
+
+    it("reads only the replacement's declaration when the detail in hand names it", async () => {
+      const fetch = routed({
+        [`/trials/${TRIAL}/rewards`]: ROWS,
+        [`/trials/${REGRADE}/rewards${FLAG}`]: { rewards: [{ dimension: "reward", value: 1, status: "scored" }], declared_grading_type: "automated" },
+        [`/trials/${REGRADE}`]: { task_id: TASK, exception_type: null, grading_retry_trial_id: null },
+      });
+      vi.stubGlobal("fetch", fetch);
+      const detail = pointing(REGRADE);
+      const verifier = await fetchTrialVerifier(TRIAL, true, detail);
+      expect(verifier?.trialId).toBe(REGRADE);
+      expect(verifier?.gradingType).toBe("automated");
+      expect(asked(fetch).filter((path) => path.includes("/rewards"))).toEqual([
+        `/trials/${TRIAL}/rewards`, `/trials/${REGRADE}/rewards${FLAG}`,
+      ]);
+    });
+
+    it.each([
+      ["readable", { rewards: ROWS, declared_grading_type: "hybrid" }, "hybrid"],
+      ["refused", new Response("boom", { status: 500 }), null],
+    ] as const)("reads the original's declaration once more when its replacement fails (%s)", async (_, second, expected) => {
+      const fetch = routed({
+        [`/trials/${TRIAL}/rewards`]: ROWS,
+        [`/trials/${TRIAL}/rewards${FLAG}`]: second,
+        [`/trials/${REGRADE}/rewards${FLAG}`]: new Response("boom", { status: 500 }),
+      });
+      vi.stubGlobal("fetch", fetch);
+      const detail = pointing(REGRADE);
+      const verifier = await fetchTrialVerifier(TRIAL, true, detail);
+      expect(verifier?.trialId).toBe(TRIAL);
+      expect(verifier?.reward).toEqual({ reward: 0.12 });
+      expect(verifier?.gradingType).toBe(expected);
+      expect(asked(fetch).filter((path) => path.startsWith(`/trials/${TRIAL}/rewards`))).toEqual([
+        `/trials/${TRIAL}/rewards`, `/trials/${TRIAL}/rewards${FLAG}`,
+      ]);
+    });
+
+    it("asks no second time for a failed replacement's original without a task", async () => {
+      const fetch = routed({
+        [`/trials/${TRIAL}/rewards`]: ROWS,
+        [`/trials/${REGRADE}/rewards${FLAG}`]: new Response("boom", { status: 500 }),
+      });
+      vi.stubGlobal("fetch", fetch);
+      const verifier = await fetchTrialVerifier(TRIAL, true, pointing(REGRADE, null));
+      expect(verifier?.gradingType).toBeNull();
+      expect(asked(fetch).filter((path) => path.startsWith(`/trials/${TRIAL}/rewards`))).toEqual([`/trials/${TRIAL}/rewards`]);
+    });
+
+    it("never repeats an opt-in made before the fetched detail named a failed replacement", async () => {
+      const fetch = routed({
+        [`/trials/${TRIAL}/rewards${FLAG}`]: { rewards: ROWS, declared_grading_type: "hybrid" },
+        [`/trials/${TRIAL}`]: { task_id: TASK, exception_type: null, grading_retry_trial_id: REGRADE },
+        [`/trials/${REGRADE}/rewards${FLAG}`]: new Response("boom", { status: 500 }),
+      });
+      vi.stubGlobal("fetch", fetch);
+      const verifier = await fetchTrialVerifier(TRIAL);
+      expect(verifier?.gradingType).toBe("hybrid");
+      expect(asked(fetch).filter((path) => path.startsWith(`/trials/${TRIAL}/rewards`))).toEqual([`/trials/${TRIAL}/rewards${FLAG}`]);
+    });
+
+    it.each([
+      ["absent", null],
+      ["self", TRIAL],
+      ["malformed", "not-a-trial"],
+    ])("opts in at once when the detail in hand names no other replacement (%s)", async (_, pointer) => {
+      const fetch = routed({
+        [`/trials/${TRIAL}/rewards${FLAG}`]: { rewards: ROWS, declared_grading_type: "hybrid" },
+      });
+      vi.stubGlobal("fetch", fetch);
+      const detail = pointing(pointer);
+      const verifier = await fetchTrialVerifier(TRIAL, true, detail);
+      expect(verifier?.trialId).toBe(TRIAL);
+      expect(verifier?.gradingType).toBe("hybrid");
+      expect(asked(fetch).filter((path) => path.includes("/rewards"))).toEqual([`/trials/${TRIAL}/rewards${FLAG}`]);
+    });
   });
 
   it("shows a succeeded regrade's grading for the trial it regraded", async () => {
@@ -1430,4 +1569,64 @@ it.each(["detail", "artifact", "projection", "refold"])("aborts a pending %s tra
     pending.reject?.(controller.signal.reason);
     await result;
   }
+});
+
+describe("empty trajectory preview opt-in", () => {
+  const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+  const SCOPES = ["agent/trajectory.json", "agent/root-trajectory.json", "steps/security/agent/trajectory.json"];
+  /** The opted-in preview URL of one trajectory scope. */
+  const previewUrl = (name: string) => `${API_BASE}/trials/${TRIAL}/artifacts/${name}?empty_if_unavailable=true`;
+
+  /** Stub `fetch` to answer every request with *response* and return the mock. */
+  function stub(response: () => Response) {
+    const fetchMock = vi.fn<(url: string) => Promise<Response>>(async () => response());
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it.each(SCOPES)("reads a 204 as no preview, without parsing a body (%s)", async (name) => {
+    const fetchMock = stub(() => new Response(null, { status: 204 }));
+
+    await expect(fetchTrialTrace(TRIAL, name)).resolves.toBeNull();
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([previewUrl(name)]);
+  });
+
+  it.each(SCOPES)("hands a recorded read the same null for a 204 with one request (%s)", async (name) => {
+    const fetchMock = stub(() => new Response(null, { status: 204 }));
+
+    await expect(fetchRecordedTrajectory(TRIAL, undefined, name, { hasEmbeddedTrajectory: false })).resolves.toBeNull();
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([previewUrl(name)]);
+  });
+
+  it("still reads an older server's 404 as no preview", async () => {
+    const fetchMock = stub(() => new Response("null", { status: 404 }));
+
+    await expect(fetchTrialTrace(TRIAL, SCOPES[0] as string)).resolves.toBeNull();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a server error an error", async () => {
+    const fetchMock = stub(() => new Response("down", { status: 503 }));
+
+    await expect(fetchTrialTrace(TRIAL, SCOPES[0] as string)).rejects.toMatchObject({
+      name: "ApiRequestError",
+      status: 503,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the listing and the download without the opt-in", async () => {
+    const fetchMock = stub(() => Response.json([]));
+    await fetchTrialTraces(TRIAL);
+    fetchMock.mockImplementation(async () => new Response("x", { status: 200 }));
+    await fetchTrialTraceDownload(TRIAL, SCOPES[0] as string);
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `${API_BASE}/trials/${TRIAL}/artifacts`,
+      `${API_BASE}/trials/${TRIAL}/artifacts/${SCOPES[0]}/download`,
+    ]);
+  });
 });

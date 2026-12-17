@@ -13,7 +13,7 @@ tags:
   - llama-cpp
   - unsloth
   - self-hosted
-timestamp: "2026-10-07T12:42:31Z"
+timestamp: "2026-12-14T00:59:32Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
@@ -222,6 +222,14 @@ vision, and reasoning; the UI renders nothing for those rather than "no".
 - `/v1/responses` and `/v1/messages` are served for any deployment, which is
   what lets Codex (Responses API) and Claude Code (Messages API) reach an
   OpenAI-only upstream.
+
+## CLIProxyAPI
+
+On 2026-12-13, the same key returned IDs from `GET /v1/models` and a Codex
+listing from `GET /v1/models?client_version=0.159.2` on v8.1.14. The latter
+included visibility, context, input types and reasoning levels across providers.
+The shared HTTPS transport preserves the query when dialing a verified IP.
+The self-hosted probe continues to use the plain endpoint.
 
 ## Generic OpenAI-compatible
 

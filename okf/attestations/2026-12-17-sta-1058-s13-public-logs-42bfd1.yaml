@@ -1,0 +1,6 @@
+- note: "okf/architectures/live-events.md"
+  by: "agent10/sta-1058-s13-public-logs"
+  at: "2026-12-17T09:43:00.186041Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ran grep -nE 'prod-logs|state|cursor|--zone|prod_logs|logs/' on okf/runbooks/main-vm.md and okf/architectures/live-events.md; live-events.md matched only line 155 (resource scripts/prod_logs.py) and lines 1617-1618 (5 s gcloud loop, unchanged). Other state/cursor hits elsewhere in the note are unrelated sections and were not read; the full note was not re-read."

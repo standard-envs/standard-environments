@@ -26,8 +26,9 @@ from ge_api.db.tables import (
     ComputeUsageNumberAsk,
     ComputeUsageViewAsk,
     ComputeUsageViewState,
+    TransferUsageEvent,
 )
-from ge_api.services.compute_charges import sync_charges
+from ge_api.services.compute_charges import SpendAlert, sync_charges
 from ge_api.services.compute_usage import (
     LINES_VERSION,
     NUMBERS_VERSION,
@@ -43,6 +44,9 @@ from ge_api.services.compute_usage import (
     months,
     organization_facts,
     stored_month_lines,
+    summarize_transfer_month,
+    transfer_billed_cents,
+    transfer_events_for_month,
 )
 from ge_api.services.compute_usage_projection import (
     attempt_fingerprint,
@@ -53,6 +57,7 @@ from ge_api.services.compute_usage_projection import (
 from ge_api.services.user_permissions import OWNER_AUDIENCE_KEY
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.metering.usage import BILL_DAY, AmountKind
+from ge_core.ports.identity import OrganizationKind
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +71,7 @@ FIRST_BACKOFF_SECONDS = 1.0
 _LOCK_CLASS = 1526
 _NUMBERS_LOCK = "numbers"
 _VIEWS_LOCK = "views"
-VIEWS_VERSION = 4
+VIEWS_VERSION = 6
 #: Derived from PostgreSQL v3 Bind's Int16 parameter limit (32,767) across 15 insert
 #: columns; needed by the 2026-12-03 STA-225 10k-attempt backfill (140,000 params).
 _ATTEMPT_VIEW_BATCH = 32_767 // 15
@@ -358,17 +363,19 @@ async def _sync_attempt_views(
         )
 
 
-async def store_views(session: AsyncSession) -> bool:
-    """Rebuild ready views, clear captured asks, and retry locked or pending work."""
+async def store_views(
+    session: AsyncSession, *, spend_alert_threshold_cents: int | None = None
+) -> tuple[bool, list[SpendAlert]]:
+    """Rebuild ready views and return whether all asks ran, with new alert records."""
     if not await _locked(session, _VIEWS_LOCK):
-        return False
+        return False, []
     asks = (
         await session.execute(
             sa.select(ComputeUsageViewAsk.ask_id, ComputeUsageViewAsk.month)
         )
     ).all()
     if not asks:
-        return True
+        return True, []
     # Read the asks after the index: a line that reached the index has a visible ask.
     index = await months(session)
     pending = set(await session.scalars(sa.select(ComputeUsageMonthAsk.month)))
@@ -379,16 +386,32 @@ async def store_views(session: AsyncSession) -> bool:
         wanted.update(listed | views)
     blocked = wanted & pending
     built = wanted - blocked
+    alerts: list[SpendAlert] = []
     for month in sorted(built):
         lines, pools = await stored_month_lines(session, month)
         month_views = await attempt_views(session, month)
+        month_transfers = await transfer_events_for_month(session, month)
+        transfer_summary = summarize_transfer_month(
+            month_transfers, billed_cents=await transfer_billed_cents(session, month)
+        )
+        transfer_orgs = {
+            event.organization_id for event in month_transfers if event.organization_id
+        }
+        organizations = (
+            await organization_facts(
+                session, month_views, extra_organization_ids=transfer_orgs
+            )
+            if transfer_orgs
+            else await organization_facts(session, month_views)
+        )
         document = month_document(
             lines,
             pools,
             month_views,
             await month_close(session, month),
             # Organization rows are only ever inserted, so these copies cannot go stale.
-            await organization_facts(session, month_views),
+            organizations,
+            transfer=transfer_summary,
         )
         stmt = insert(ComputeUsageMonthView).values(
             month=month,
@@ -410,7 +433,20 @@ async def store_views(session: AsyncSession) -> bool:
             )
         )
         await _sync_attempt_views(session, month, month_views)
-        await sync_charges(session, month, month_views)
+        alerts.extend(
+            await sync_charges(
+                session,
+                month,
+                month_views,
+                transfer_events=month_transfers,
+                spend_alert_threshold_cents=spend_alert_threshold_cents,
+                excluded_organizations={
+                    organization_id
+                    for organization_id, facts in organizations.items()
+                    if facts.kind == OrganizationKind.INTERNAL
+                },
+            )
+        )
     # A pending month's stored lines are still stale. Keep its asks, including a
     # global ask that covers it, until its own month pass commits.
     answered = [
@@ -428,10 +464,14 @@ async def store_views(session: AsyncSession) -> bool:
             .where(ComputeUsageViewState.id == "months")
             .values(ready=True, month_index=month_index(index))
         )
-    return not blocked
+    return not blocked, alerts
 
 
-async def drain_asks(factory: async_sessionmaker[AsyncSession]) -> bool:
+async def drain_asks(
+    factory: async_sessionmaker[AsyncSession],
+    *,
+    spend_alert_threshold_cents: int | None = None,
+) -> bool:
     """Answer every ask once, the numbers in one commit and each month in its own; True
     when a pass failed or met a held lock, leaving its asks for the retry."""
     failed = False
@@ -458,10 +498,23 @@ async def drain_asks(factory: async_sessionmaker[AsyncSession]) -> bool:
     if numbers_ready:
         try:
             async with factory() as session, session.begin():
-                failed |= not await store_views(session)
+                views_ready, alerts = await store_views(
+                    session, spend_alert_threshold_cents=spend_alert_threshold_cents
+                )
         except Exception:  # noqa: BLE001 -- failed views leave their asks for retry
             logger.exception("compute usage view pass failed")
             failed = True
+        else:
+            failed |= not views_ready
+            for alert in alerts:
+                logger.warning(
+                    "org spend threshold crossed month=%s organization=%s "
+                    "charged=%d threshold=%d",
+                    alert.month,
+                    alert.organization_id,
+                    alert.charged_cents,
+                    alert.threshold_cents,
+                )
     return failed
 
 
@@ -483,6 +536,9 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
     started = sa.func.to_char(
         sa.func.timezone(BILL_DAY.key, ComputeUsageAttempt.started_at), "YYYY-MM"
     )
+    transferred = sa.func.to_char(
+        sa.func.timezone(BILL_DAY.key, TransferUsageEvent.occurred_at), "YYYY-MM"
+    )
     every = sa.union(
         sa.select(ComputeBillLine.booked_month.label("month")),
         sa.select(sa.func.to_char(ComputeBillLine.usage_date, "YYYY-MM")),
@@ -490,6 +546,7 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
             ComputeUsageAmount.kind == AmountKind.ALLOCATED
         ),
         sa.select(started),
+        sa.select(transferred),
     ).subquery()
     stale_months = (
         sa.select(every.c.month)
@@ -528,7 +585,10 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
 
 
 async def compute_usage_stored(
-    factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
+    factory: async_sessionmaker[AsyncSession],
+    stop: asyncio.Event,
+    *,
+    spend_alert_threshold_cents: int | None = None,
 ) -> None:
     """Serve each ask as it commits; asks outstanding at start or after a reconnect are
     drained with no new event, and an empty queue holds no session or timer."""
@@ -543,7 +603,9 @@ async def compute_usage_stored(
                     if not started:
                         await ask_for_stale_rows(factory)
                         started = True
-                    if await drain_asks(factory):
+                    if await drain_asks(
+                        factory, spend_alert_threshold_cents=spend_alert_threshold_cents
+                    ):
                         delay, backoff = backoff, backoff * 2
                     else:
                         backoff = FIRST_BACKOFF_SECONDS

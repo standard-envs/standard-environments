@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Run, RunPage } from "@/data/runs-client";
 import * as jobsApi from "@/data/client";
 import * as runsApi from "@/data/runs-client";
+import { runKeys } from "@/data/runs-hooks";
+import * as reviewsApi from "@/data/human-reviews-client";
 import * as identityStore from "@/lib/identity-store";
 
 import { formatViewerTimestamp } from "@/lib/utils";
@@ -55,6 +57,15 @@ function run(overrides: Partial<Run> = {}): Run {
   };
 }
 
+/** The exact detail response for a visible run with a currently authorized task. */
+function authorizedJob(displayed: Run): jobsApi.PlatformJob {
+  return {
+    id: displayed.jobId, taskId: displayed.taskId ?? undefined, navigationTaskId: displayed.taskId,
+    kind: "harbor_run", environment: "docker", status: "succeeded", submittedAt: displayed.submittedAt,
+    cancelRequestedAt: null, estimatedUsd: null, trialIds: displayed.trialIds, liveTrialIds: [],
+  };
+}
+
 function pageOf(items: readonly Run[]): RunPage {
   return { items, total: items.length, limit: 50, offset: 0 };
 }
@@ -81,7 +92,7 @@ function renderRuns(devUserId = VIEWER) {
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(<RunsLists devUserId={devUserId} scope={{ grouped: false }} title="individual runs" />, { wrapper: Wrapper });
+  return { ...render(<RunsLists devUserId={devUserId} scope={{ grouped: false }} title="individual runs" />, { wrapper: Wrapper }), client };
 }
 
 
@@ -98,6 +109,7 @@ function lastActiveQuery(): runsApi.RunQuery {
 }
 
 beforeEach(() => {
+  routerPush.mockClear();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY);
   vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(EMPTY);
@@ -175,18 +187,19 @@ describe("RunsLists in-progress aggregation", () => {
     expect(chips).toHaveLength(0);
   });
 
+  /** A live workbench control resolves the current task and job on selection. */
   it("re-enters an own live run through its workbench", async () => {
-    vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(
-      pageOf([run({ status: "running", trialIds: [] })]),
-    );
-
+    const displayed = run({ status: "running", trialIds: [] });
+    const read = vi.spyOn(jobsApi, "fetchJob").mockResolvedValue(authorizedJob(displayed));
+    vi.mocked(runsApi.fetchActiveRuns).mockResolvedValue(pageOf([displayed]));
     renderRuns();
 
-    const rows = await screen.findAllByRole("link", { name: /codex/ });
-    expect(rows[0]).toHaveAttribute(
-      "href",
-      `/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`,
-    );
+    const entry = await screen.findByRole("button", { name: /codex/ });
+    expect(read).not.toHaveBeenCalled();
+    entry.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(read).toHaveBeenCalledExactlyOnceWith(displayed.jobId, { includeNavigationTask: true });
+    expect(routerPush).toHaveBeenCalledExactlyOnceWith(`/tasks/${TASK_ID}?job=${displayed.jobId}`);
   });
 
   /**
@@ -211,9 +224,9 @@ describe("RunsLists in-progress aggregation", () => {
     expect(
       screen.queryByRole("link", { name: /codex/ }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: "Execution logs" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /codex/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Execution logs" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Execution logs" })).not.toBeInTheDocument();
   });
 
   it("says nothing is running rather than leaving the section blank", async () => {
@@ -234,6 +247,188 @@ describe("RunsLists in-progress aggregation", () => {
 });
 
 describe("RunsLists table", () => {
+  /** A retained job may still read after its task has been withdrawn. */
+  it("refuses the workbench on deliberate activation while keeping the trial link", async () => {
+    const displayed = run();
+    const read = vi.spyOn(jobsApi, "fetchJob").mockResolvedValue({
+      ...authorizedJob(displayed), navigationTaskId: null,
+    });
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([displayed]));
+    renderRuns();
+
+    const logs = await screen.findByText("Execution logs");
+    expect(read).not.toHaveBeenCalled();
+    await userEvent.click(logs);
+    expect(read).toHaveBeenCalledExactlyOnceWith(displayed.jobId, { includeNavigationTask: true });
+    expect(await screen.findByText("This task is unavailable.")).toHaveAttribute("role", "status");
+    expect(routerPush).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: "apex-agents/world131-ib-05" })).toHaveAttribute("href", `/trials/${TRIAL_ID}`);
+  });
+
+  /** The trial click is newer even while Next is still rendering the Runs view. */
+  it("lets the grading trial supersede a held workbench read from Activity", async () => {
+    const original = run();
+    const active = run({ jobId: "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", status: "running", trialIds: [] });
+    const held = Promise.withResolvers<jobsApi.PlatformJob>();
+    const read = vi.spyOn(jobsApi, "fetchJob").mockReturnValue(held.promise);
+    vi.mocked(runsApi.fetchActiveRuns).mockResolvedValue(pageOf([active]));
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([{ ...original, retryOfTrialId: TRIAL_ID }]));
+    renderRuns();
+
+    await userEvent.click(await screen.findByRole("button", { name: /codex/ }));
+    expect(read).toHaveBeenCalledExactlyOnceWith(active.jobId, { includeNavigationTask: true });
+    const trial = await screen.findByRole("link", { name: "grading retry" });
+    expect(trial).toHaveAttribute("href", `/trials/${TRIAL_ID}`);
+    await userEvent.click(trial);
+    await act(async () => held.resolve(authorizedJob(active)));
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  /** All reachable nested trial anchors dismiss an earlier table selection before unmount. */
+  it.each([
+    { name: "table task", anchor: "apex-agents/world131-ib-05", suffix: "" },
+    { name: "Activity trial", anchor: /other-harness/, suffix: "" },
+    { name: "preference section", anchor: "Awaiting review", suffix: "#human-preference" },
+    { name: "vote trial", anchor: "vote-model", suffix: "" },
+  ])("keeps a later $name link ahead of a held table workbench read", async ({ name, anchor, suffix }) => {
+    const listed = run({ humanPreference: {
+      role: "execution_integrity", reviewEnabled: true, preferred: Number(name === "vote trial"),
+      decided: Number(name === "vote trial"), leading: name === "vote trial",
+    } });
+    const active = run({
+      jobId: "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", status: "running", submittedBy: "other-account",
+      agent: "other-harness",
+    });
+    const held = Promise.withResolvers<jobsApi.PlatformJob>();
+    const read = vi.spyOn(jobsApi, "fetchJob").mockReturnValue(held.promise);
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([listed]));
+    vi.mocked(runsApi.fetchActiveRuns).mockImplementation(async (query) => query?.submittedBy ? EMPTY : pageOf([active]));
+    const picked = { trial_id: TRIAL_ID, agent: "grok-build", agent_version: "1.0.70", model: "vote-model" };
+    vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue({
+      trial_id: TRIAL_ID, job_id: listed.jobId,
+      human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 1, leading: true },
+      decisions: [{ reviewer_id: "dev-admin", round_number: 1, label: "B", outcome: "favorite", chosen: true,
+        saved_at: "2026-11-02T22:58:51Z", chosen_runs: [picked] }],
+      leaders: [],
+    });
+    renderRuns();
+    if (name === "Activity trial") await userEvent.click(await screen.findByLabelText("Only mine"));
+    if (name === "vote trial") await userEvent.click(await screen.findByRole("button", { name: /show votes/ }));
+    const link = await screen.findByRole("link", { name: anchor });
+    expect(link).toHaveAttribute("href", `/trials/${TRIAL_ID}${suffix}`);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Execution logs" }));
+    expect(read).toHaveBeenCalledExactlyOnceWith(listed.jobId, { includeNavigationTask: true });
+    // Keep the page mounted while the previous request completes.
+    link.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await userEvent.click(link);
+    await act(async () => held.resolve(authorizedJob(listed)));
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  /** A later Activity selection owns navigation even if the table responds afterward. */
+  it("lets only the latest workbench activation navigate across both lists", async () => {
+    const listed = run({ status: "running", trialIds: [] });
+    const active = run({ jobId: "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", status: "running", trialIds: [] });
+    const held = Promise.withResolvers<jobsApi.PlatformJob>();
+    const read = vi.spyOn(jobsApi, "fetchJob").mockReturnValueOnce(held.promise).mockResolvedValueOnce(authorizedJob(active));
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([listed]));
+    vi.mocked(runsApi.fetchActiveRuns).mockResolvedValue(pageOf([active]));
+    renderRuns();
+
+    const table = await screen.findByRole("table");
+    await userEvent.click(within(table).getByRole("button", { name: "apex-agents/world131-ib-05" }));
+    expect(within(table).getByRole("status")).toHaveTextContent("Checking task access");
+    await userEvent.click(await screen.findByRole("button", { name: /codex/ }));
+    await act(async () => held.resolve(authorizedJob(listed)));
+    expect(read.mock.calls.map(([id]) => id)).toEqual([listed.jobId, active.jobId]);
+    expect(routerPush).toHaveBeenCalledExactlyOnceWith(`/tasks/${TASK_ID}?job=${active.jobId}`);
+  });
+
+  /** Returning to the same viewer or query cannot revive the old selection. */
+  it.each(["search", "viewer"] as const)("discards a delayed owning read after a %s round trip", async (change) => {
+    const displayed = run();
+    const held = Promise.withResolvers<jobsApi.PlatformJob>();
+    const read = vi.spyOn(jobsApi, "fetchJob").mockReturnValueOnce(held.promise).mockResolvedValueOnce(authorizedJob(displayed));
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([displayed]));
+    renderRuns();
+    await userEvent.click(await screen.findByRole("button", { name: "Execution logs" }));
+    if (change === "search") {
+      const search = screen.getByLabelText("Search");
+      fireEvent.change(search, { target: { value: "held" } });
+      fireEvent.change(search, { target: { value: "" } });
+    } else {
+      await act(async () => identityStore.setIdentity(identityStore.PRESETS.lab));
+      await act(async () => identityStore.setIdentity(identityStore.PRESETS.contributor));
+    }
+    await act(async () => held.resolve(authorizedJob(displayed)));
+    expect(routerPush).not.toHaveBeenCalled();
+    await userEvent.click(await screen.findByRole("button", { name: "Execution logs" }));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(routerPush).toHaveBeenCalledExactlyOnceWith(`/tasks/${TASK_ID}?job=${displayed.jobId}`);
+  });
+
+  /** A late positive must not navigate after the visible candidate or window moves. */
+  it.each(["candidate", "page"] as const)("discards a delayed positive result after the %s changes", async (change) => {
+    const displayed = run();
+    const held = Promise.withResolvers<jobsApi.PlatformJob>();
+    const read = vi.spyOn(jobsApi, "fetchJob").mockReturnValue(held.promise);
+    const later = change === "candidate" ? run({ trialIds: ["a0d4de91-2345-4e97-a4da-c1a6be46d7c5"] }) : run({
+      jobId: "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", trialIds: ["a0d4de91-2345-4e97-a4da-c1a6be46d7c5"],
+    });
+    vi.mocked(runsApi.fetchRuns).mockImplementation(async (query) => ({
+      ...pageOf([query?.offset === 50 ? later : displayed]), total: 100, offset: query?.offset ?? 0,
+    }));
+    const { client } = renderRuns();
+    await userEvent.click(await screen.findByRole("button", { name: "Execution logs" }));
+    expect(read).toHaveBeenCalledExactlyOnceWith(displayed.jobId, { includeNavigationTask: true });
+    if (change === "page") {
+      await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    } else {
+      await act(async () => client.setQueriesData<RunPage>({ queryKey: runKeys.list(VIEWER, {}).slice(0, 3) },
+        (current) => current && { ...current, items: [later] }));
+      expect(screen.getByText("1–1")).toBeInTheDocument();
+    }
+    await waitFor(() => expect(screen.getByRole("link", { name: "apex-agents/world131-ib-05" }))
+      .toHaveAttribute("href", "/trials/a0d4de91-2345-4e97-a4da-c1a6be46d7c5"));
+    await act(async () => held.resolve(authorizedJob(displayed)));
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  /** A positive read for the wrong job or task is never a same-job target. */
+  it.each([
+    { taskId: "148920ac-ccea-4887-b7f7-d8e53cd0d2f3", navigationTaskId: "148920ac-ccea-4887-b7f7-d8e53cd0d2f3" },
+    { id: "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" },
+    { navigationTaskId: undefined },
+    { navigationTaskId: "148920ac-ccea-4887-b7f7-d8e53cd0d2f3" },
+  ])("refuses a mismatched or unresolved job target %j", async (other) => {
+    const displayed = run({ status: "pending", trialIds: [] });
+    const read = vi.spyOn(jobsApi, "fetchJob").mockResolvedValue({ ...authorizedJob(displayed), ...other });
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([displayed]));
+    renderRuns();
+    const row = (await screen.findByRole("button", { name: "apex-agents/world131-ib-05" })).closest("tr")!;
+    await userEvent.click(within(row).getByRole("cell", { name: "codexgpt-5.4" }));
+    expect(read).toHaveBeenCalledExactlyOnceWith(displayed.jobId, { includeNavigationTask: true });
+    expect(await within(row).findByRole("status")).toHaveTextContent("This task is unavailable.");
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  /** Temporary errors allow another intentional read and never print the API body. */
+  it("retries an access check without displaying the raw refusal", async () => {
+    const displayed = run();
+    vi.spyOn(jobsApi, "fetchJob").mockRejectedValueOnce(new jobsApi.ApiRequestError("raw private detail", 503))
+      .mockResolvedValueOnce(authorizedJob(displayed));
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([displayed]));
+    renderRuns();
+    const logs = await screen.findByRole("button", { name: "Execution logs" });
+    await userEvent.click(logs);
+    expect(await screen.findByRole("status")).toHaveTextContent("Could not check task access. Try again.");
+    expect(screen.queryByText(/raw private detail/)).not.toBeInTheDocument();
+    expect(routerPush).not.toHaveBeenCalled();
+    await userEvent.click(logs);
+    expect(routerPush).toHaveBeenCalledExactlyOnceWith(`/tasks/${TASK_ID}?job=${displayed.jobId}`);
+  });
+
   it("offers Delete run on the viewer's own finished run without opening the row", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run()]));
     const user = userEvent.setup();
@@ -282,9 +477,8 @@ describe("RunsLists table", () => {
     expect(
       screen.queryByTitle(/trajectory is not readable/),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: "Execution logs" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Execution logs" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Execution logs" })).not.toBeInTheDocument();
   });
 
   it.each([TASK_ID, null])("links retry and replacement jobs only for a known task (%s)", async (taskId) => {
@@ -293,12 +487,19 @@ describe("RunsLists table", () => {
     vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([run({ taskId, retryOfJobId, replacedByJobId, replacedByJobStatus: "running" })]));
     renderRuns();
     if (taskId) {
-      expect(await screen.findByRole("link", { name: "agent retry" })).toHaveAttribute("href", `/tasks/${taskId}?job=${retryOfJobId}`);
-      expect(screen.getByRole("link", { name: "replacement running" })).toHaveAttribute("href", `/tasks/${taskId}?job=${replacedByJobId}`);
+      const newerTask = "148920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+      const read = vi.spyOn(jobsApi, "fetchJob").mockImplementation(async (id) => authorizedJob(run({ jobId: id, taskId: newerTask })));
+      await userEvent.click(await screen.findByRole("button", { name: "agent retry" }));
+      await userEvent.click(screen.getByRole("button", { name: "replacement running" }));
+      expect(read.mock.calls.map(([id]) => id)).toEqual([retryOfJobId, replacedByJobId]);
+      expect(routerPush.mock.calls).toEqual([
+        [`/tasks/${newerTask}?job=${retryOfJobId}`], [`/tasks/${newerTask}?job=${replacedByJobId}`],
+      ]);
     } else {
       expect(await screen.findByText(`agent retry · ${retryOfJobId}`)).toBeInTheDocument();
       expect(screen.getByText(`replacement running · ${replacedByJobId}`)).toBeInTheDocument();
       expect(screen.queryByRole("link", { name: /agent retry|replacement running/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /agent retry|replacement running/ })).not.toBeInTheDocument();
     }
   });
 
@@ -307,8 +508,16 @@ describe("RunsLists table", () => {
     vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([run({ submittedBy: "another-account", retryOfJobId })]));
     renderRuns();
     await userEvent.click(await screen.findByLabelText("Only mine"));
-    const retry = await screen.findByRole("link", { name: "agent retry" });
-    expect(retry).toHaveAttribute("href", `/tasks/${TASK_ID}`);
+    const task = vi.spyOn(jobsApi, "resolveLaunchTaskId").mockResolvedValueOnce("148920ac-ccea-4887-b7f7-d8e53cd0d2f3").mockResolvedValueOnce(TASK_ID);
+    const job = vi.spyOn(jobsApi, "fetchJob");
+    const retry = await screen.findByRole("button", { name: "agent retry" });
+    await userEvent.click(retry);
+    expect(await screen.findByText("This task is unavailable.")).toBeInTheDocument();
+    expect(routerPush).not.toHaveBeenCalled();
+    await userEvent.click(retry);
+    expect(task.mock.calls).toEqual([[TASK_ID], [TASK_ID]]);
+    expect(job).not.toHaveBeenCalled();
+    expect(routerPush).toHaveBeenCalledExactlyOnceWith(`/tasks/${TASK_ID}`);
     expect(screen.getByText(retryOfJobId)).toBeInTheDocument();
     expect(screen.getByText(retryOfJobId).closest("a")).toBeNull();
   });
@@ -319,7 +528,10 @@ describe("RunsLists table", () => {
     vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([run({ submittedBy: "another-account", retryOfJobId })]));
     renderRuns(identityStore.PRESETS.admin.userId);
     await userEvent.click(await screen.findByLabelText("Only mine"));
-    expect(await screen.findByRole("link", { name: "agent retry" })).toHaveAttribute("href", `/tasks/${TASK_ID}?job=${retryOfJobId}`);
+    const read = vi.spyOn(jobsApi, "fetchJob").mockResolvedValue(authorizedJob(run({ jobId: retryOfJobId })));
+    await userEvent.click(await screen.findByRole("button", { name: "agent retry" }));
+    expect(read).toHaveBeenCalledExactlyOnceWith(retryOfJobId, { includeNavigationTask: true });
+    expect(routerPush).toHaveBeenCalledExactlyOnceWith(`/tasks/${TASK_ID}?job=${retryOfJobId}`);
   });
 
   it("formats run times in the viewer's timezone", () => {
@@ -838,20 +1050,21 @@ describe("RunsLists table", () => {
     expect(unknown).toHaveClass("text-ok");
   });
 
-  it("routes a finished run to its ingested trial", async () => {
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run()]));
+  it("routes a finished run to its ingested trial and its submitter logs to the exact job", async () => {
+    const displayed = run();
+    const read = vi.spyOn(jobsApi, "fetchJob").mockResolvedValue(authorizedJob(displayed));
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([displayed]));
 
     renderRuns();
 
     expect(
       await screen.findByRole("link", { name: "apex-agents/world131-ib-05" }),
     ).toHaveAttribute("href", `/trials/${TRIAL_ID}`);
-    expect(
-      screen.getByRole("link", { name: "Execution logs" }),
-    ).toHaveAttribute(
-      "href",
-      `/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`,
-    );
+    const logs = screen.getByRole("button", { name: "Execution logs" });
+    expect(logs).not.toHaveAttribute("href");
+    await userEvent.click(logs);
+    expect(read).toHaveBeenCalledExactlyOnceWith(displayed.jobId, { includeNavigationTask: true });
+    expect(routerPush).toHaveBeenCalledExactlyOnceWith(`/tasks/${TASK_ID}?job=${displayed.jobId}`);
   });
 
   it("sends the search to the server rather than filtering a page client-side", async () => {

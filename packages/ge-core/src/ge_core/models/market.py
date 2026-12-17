@@ -173,6 +173,12 @@ class LedgerEntryKind(StrEnum):
     PLATFORM_FEE = "platform_fee"
     PAYOUT = "payout"  # stub until a processor exists
     COMPUTE_CHARGE = "compute_charge"  # a closed attempt an enrolled organization pays
+    TRANSFER_CHARGE = "transfer_charge"  # whole-cent transfer debit from org watermark
+    STARTER_GRANT = "starter_grant"  # a personal organization's credit at enrollment
+    CREDIT_GRANT = "credit_grant"  # credit the platform funds on purpose, as a pilot's
+    TOP_UP = "top_up"
+    REFUND = "refund"
+    DISPUTE = "dispute"
 
 
 class LedgerEntry(BaseModel):

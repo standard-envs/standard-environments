@@ -22,7 +22,7 @@ from ge_api.db.tables import (
     UploadSession,
     UploadSessionFile,
 )
-from ge_api.services import upload_sessions
+from ge_api.services import trace_upload_finalize, upload_sessions
 from ge_api.services.trace_upload_finalize import iter_bounded_utf8_lines
 from ge_api.services.upload_sessions import UploadRefused, finalize
 from ge_cli_core.trace_layout import MAX_CODEX_META_LINE_BYTES, TraceLayoutError
@@ -35,6 +35,12 @@ FOLDER_ID = UUID(int=10)
 GROUP_ID = UUID(int=20)
 SESSION_ID = UUID(int=30)
 NOW = datetime(2026, 12, 4, 15, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _ingress(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep telemetry SQL separate from the lock and storage operations under test."""
+    monkeypatch.setattr(trace_upload_finalize, "record_upload", AsyncMock())
 
 
 class _OpenedStaged:

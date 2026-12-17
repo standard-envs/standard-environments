@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -59,6 +62,157 @@ class _FakeSession:
         return self._pages[(url, p.get("pageToken"))]
 
 
+async def test_default_catalog_reads_paginated_artifact_registry_prices() -> None:
+    """Catalog pages retain paid rates and drop entries with no price."""
+    base = "https://cloudbilling.googleapis.com/v1/services/"
+    ar_url = f"{base}149C-F9EC-3994/skus"
+    sku = (
+        "Artifact Registry Network Inter Region Egress Intercontinental (Excl Oceania)"
+    )
+    gcs_sku = "GCP Storage Data Transfer between Northern America and Europe"
+    pages: dict[tuple[str, str | None], _Response] = {
+        (f"{base}{service_id}/skus", None): _Response(200, {"skus": []})
+        for service_id in (
+            "6F81-5844-456A",
+            "152E-C115-5142",
+            "95FF-2EF5-5EA1",
+            "E505-1604-58F8",
+        )
+    }
+    pages[(ar_url, None)] = _Response(
+        200,
+        {
+            "skus": [
+                {
+                    "skuId": "87E5-9097-2DD4",
+                    "description": "Artifact Registry Network Inter Region Egress "
+                    "Intercontinental to/from Africa",
+                    "serviceRegions": ["global"],
+                }
+            ],
+            "nextPageToken": "next",
+        },
+    )
+    pages[(ar_url, "next")] = _Response(
+        200,
+        {
+            "skus": [
+                {
+                    "skuId": "F867-73D9-ACCD",
+                    "description": sku,
+                    "serviceRegions": ["global"],
+                    "pricingInfo": [
+                        {
+                            "effectiveTime": "2026-12-14T08:00:00Z",
+                            "pricingExpression": {
+                                "usageUnit": "GiBy",
+                                "usageUnitDescription": "gibibyte",
+                                "baseUnit": "By",
+                                "baseUnitConversionFactor": 1073741824,
+                                "displayQuantity": 1,
+                                "tieredRates": [
+                                    {
+                                        "startUsageAmount": 0,
+                                        "unitPrice": {
+                                            "currencyCode": "USD",
+                                            "nanos": 80000000,
+                                        },
+                                    },
+                                ],
+                            },
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    pages[(f"{base}95FF-2EF5-5EA1/skus", None)] = _Response(
+        200,
+        {
+            "skus": [
+                {
+                    "skuId": "C7FF-4F9E-C0DB",
+                    "description": gcs_sku,
+                    "serviceRegions": ["global"],
+                    "pricingInfo": [
+                        {
+                            "effectiveTime": "2026-12-14T08:00:00Z",
+                            "pricingExpression": {
+                                "usageUnit": "GiBy",
+                                "usageUnitDescription": "gibibyte",
+                                "baseUnit": "By",
+                                "baseUnitConversionFactor": 1073741824,
+                                "displayQuantity": 1,
+                                "tieredRates": [
+                                    {
+                                        "startUsageAmount": 0,
+                                        "unitPrice": {"currencyCode": "USD"},
+                                    },
+                                    {
+                                        "startUsageAmount": 100,
+                                        "unitPrice": {
+                                            "currencyCode": "USD",
+                                            "nanos": 50000000,
+                                        },
+                                    },
+                                ],
+                            },
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    session = _FakeSession(pages)
+    assert await PriceCatalog(session=session).prices() == [
+        CatalogPrice(
+            gcs_sku,
+            "C7FF-4F9E-C0DB",
+            "global",
+            "gibibyte",
+            Decimal("0.05"),
+            date(2026, 12, 14),
+        ),
+        CatalogPrice(
+            sku,
+            "F867-73D9-ACCD",
+            "global",
+            "gibibyte",
+            Decimal("0.08"),
+            date(2026, 12, 14),
+        ),
+    ]
+
+
+async def test_catalog_reads_networking_cloud_nat_processing_only() -> None:
+    """Verified Networking row yields 0.045/GiB globally; four NAT negatives drop."""
+    assert CATALOG_SERVICES["Networking"] == "E505-1604-58F8"
+    fixture = json.loads(
+        (
+            Path(__file__).parent
+            / "fixtures"
+            / "price_catalog"
+            / "networking_nat_skus.json"
+        ).read_text()
+    )
+    url = "https://cloudbilling.googleapis.com/v1/services/E505-1604-58F8/skus"
+    session = _FakeSession({(url, None): _Response(200, fixture)})
+    got = await PriceCatalog(
+        services={"Networking": "E505-1604-58F8"}, session=session
+    ).prices()
+    assert got == [
+        CatalogPrice(
+            "Networking Cloud Nat Data Processing",
+            "015F-5732-FFF0",
+            "global",
+            "gibibyte",
+            Decimal("0.045"),
+            date(2026, 12, 14),
+        )
+    ]
+    assert session.calls == [("GET", url, {"pageSize": 5000}, {})]
+
+
 async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
     """Multi-region SKUs expand per region, unpriced SKUs drop, pagination continues."""
     ce_url = (
@@ -68,6 +222,18 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
     cr_url = (
         "https://cloudbilling.googleapis.com/v1/services/"
         f"{CATALOG_SERVICES['Cloud Run']}/skus"
+    )
+    cs_url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Cloud Storage']}/skus"
+    )
+    ar_url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Artifact Registry']}/skus"
+    )
+    net_url = (
+        "https://cloudbilling.googleapis.com/v1/services/"
+        f"{CATALOG_SERVICES['Networking']}/skus"
     )
     session = _FakeSession(
         {
@@ -99,13 +265,13 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
                             ],
                         },
                         {
-                            "skuId": "EGRESS-1",
-                            "description": "Network Internet Egress from Americas",
+                            "skuId": "SNAP-1",
+                            "description": "Storage PD Snapshot",
                             "serviceRegions": ["us-east1"],
                             "pricingInfo": [
                                 {
                                     "pricingExpression": {
-                                        "usageUnitDescription": "gibibyte",
+                                        "usageUnitDescription": "gibibyte month",
                                         "displayQuantity": 1,
                                         "tieredRates": [
                                             {
@@ -113,7 +279,7 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
                                                 "unitPrice": {
                                                     "currencyCode": "USD",
                                                     "units": "0",
-                                                    "nanos": 120000000,
+                                                    "nanos": 26000000,
                                                 },
                                             }
                                         ],
@@ -185,6 +351,41 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
                     ]
                 },
             ),
+            (ar_url, None): _Response(200, {"skus": []}),
+            (net_url, None): _Response(200, {"skus": []}),
+            (cs_url, None): _Response(
+                200,
+                {
+                    "skus": [
+                        {
+                            "skuId": "GCS-EGRESS-1",
+                            "description": (
+                                "Download Worldwide Destinations "
+                                "(excluding Asia & Australia)"
+                            ),
+                            "serviceRegions": ["us-east1", "us-central1"],
+                            "pricingInfo": [
+                                {
+                                    "pricingExpression": {
+                                        "usageUnitDescription": "gibibyte",
+                                        "displayQuantity": 1,
+                                        "tieredRates": [
+                                            {
+                                                "startUsageAmount": 0,
+                                                "unitPrice": {
+                                                    "currencyCode": "USD",
+                                                    "units": "0",
+                                                    "nanos": 120000000,
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                },
+            ),
         }
     )
 
@@ -194,6 +395,9 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
     assert CATALOG_SERVICES == {
         "Compute Engine": "6F81-5844-456A",
         "Cloud Run": "152E-C115-5142",
+        "Cloud Storage": "95FF-2EF5-5EA1",
+        "Artifact Registry": "149C-F9EC-3994",
+        "Networking": "E505-1604-58F8",
     }
     assert got == [
         CatalogPrice(
@@ -223,6 +427,13 @@ async def test_catalog_expands_multi_region_skus_and_filters_unpriced() -> None:
             region="us-east1",
             unit="second",
             unit_price=Decimal("0.000018"),
+        ),
+        CatalogPrice(
+            sku="Download Worldwide Destinations (excluding Asia & Australia)",
+            sku_id="GCS-EGRESS-1",
+            region="global",
+            unit="gibibyte",
+            unit_price=Decimal("0.12"),
         ),
     ]
     assert all(h == {"X-Goog-User-Project": "ge-proj"} for _, _, _, h in session.calls)

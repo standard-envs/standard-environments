@@ -6,6 +6,44 @@ import { markConnected, useReportFallback, type FallbackReason } from "./page-re
 /** Returned while a replica will answer and has not yet; a page waits instead of reading REST. */
 export const ZERO_PENDING = "pending";
 
+/** Server retention TTL after a view unmounts: 1 minute (`60` as a number is 60 ms in Zero 1.12, STA-861). */
+const RETENTION_MINUTES = 1;
+export const ZERO_QUERY_TTL = `${RETENTION_MINUTES}m` as const;
+
+interface ReadHistory {
+  active: Map<string, { readers: number; seen: boolean }>;
+  idle: Map<string, number>;
+}
+const historyByClient = new WeakMap<object, ReadHistory>();
+
+/** Share prior deliveries across readers of one key until its last listener has been gone for Zero's TTL. */
+export function retainZeroHistory(zero: object, key: string) {
+  let history = historyByClient.get(zero);
+  if (!history) {
+    history = { active: new Map(), idle: new Map() };
+    historyByClient.set(zero, history);
+  }
+  const { active, idle } = history;
+  const now = Date.now();
+  // Reopening removes the idle entry, so subsequent releases append in expiry order.
+  for (const [id, expires] of idle) {
+    if (expires > now) break;
+    idle.delete(id);
+  }
+  const entry = active.get(key) ?? { readers: 0, seen: idle.delete(key) };
+  entry.readers++;
+  active.set(key, entry);
+  return {
+    entry,
+    /** Start the retention window when the final subscriber leaves a previously answered read. */
+    release() {
+      if (--entry.readers) return;
+      active.delete(key);
+      if (entry.seen) idle.set(key, Date.now() + RETENTION_MINUTES * 60_000);
+    },
+  };
+}
+
 // 2026-11-16: a connected replica held the Runs page on "loading…" for 14 s; a normal load takes about 1 s.
 export const ZERO_WAIT_DEADLINE_MS = 3_000;
 
@@ -88,16 +126,30 @@ export function zeroWillAnswer(state: ZeroConnectionState): boolean {
   return state.name === "connected" || state.name === "initializing" || (state.name === "connecting" && state.reason === undefined);
 }
 
-// Review findings (only a mounted read records a failure; a module-level set read in render), shown invalid: a read that mounts mid-retry with
-// none recorded waits once, as on a first attempt (3 s at most), and the first failure it sees keeps every read on REST (`zero-connection.test.tsx`);
-// the render read is the pre-subscription fallback, which reads the client's own mutable state the same way, and the mount effect recomputes both.
-// The clients whose connect attempt failed and that have not connected since; an entry is dropped when its client is garbage-collected.
+// Review finding (a module-level set read in render), shown invalid: the render read is the pre-subscription fallback, which reads
+// the client's own mutable state the same way, and the mount effect recomputes both.
+// The clients whose connect attempt failed and that have not connected since, recorded by the provider (`watchConnection`) and each mounted read;
+// an entry is dropped when its client is garbage-collected.
 const failedClients = new WeakSet<ConnectionSource>();
 
 /** The part of a Zero client a connection read uses. */
 export type ConnectionSource = {
   readonly connection: { readonly state: { readonly current: ZeroConnectionState; subscribe(listener: (state: ZeroConnectionState) => void): () => void } };
 };
+
+/** Mark *zero* failed once a state says it will not answer, until it next connects. */
+function recordConnectionState(zero: ConnectionSource, state: ZeroConnectionState): void {
+  if (state.name === "connected") failedClients.delete(zero);
+  else if (!zeroWillAnswer(state)) failedClients.add(zero);
+}
+
+// Review finding (a state that is no failure marks the client failed), shown invalid: Zero 1.12's start states answer (`zeroWillAnswer`), its
+// hidden-tab disconnect waits `HIDDEN_TAB_DISCONNECT_MS`, and a mounted read marked these same states before this watch.
+/** Record each state of *zero* for its whole life, so a read that mounts after a failure no mounted read saw still answers from REST; returns the unsubscribe. */
+export function watchConnection(zero: ConnectionSource): () => void {
+  recordConnectionState(zero, zero.connection.state.current);
+  return zero.connection.state.subscribe((state) => recordConnectionState(zero, state));
+}
 
 /** The client's connection: whether it is connected, whether it will answer, and how many times it has connected. */
 export function useZeroConnection(zero: ConnectionSource | undefined): { connected: boolean; answering: boolean; epoch: number } {
@@ -106,10 +158,8 @@ export function useZeroConnection(zero: ConnectionSource | undefined): { connect
     if (!zero) return undefined;
     /** Record a state, counting each move into "connected" as a new connection and marking a failed client until it next connects. */
     const apply = (state: ZeroConnectionState) => {
-      if (state.name === "connected") {
-        markConnected();
-        failedClients.delete(zero);
-      } else if (!zeroWillAnswer(state)) failedClients.add(zero);
+      if (state.name === "connected") markConnected();
+      recordConnectionState(zero, state);
       const answering = zeroWillAnswer(state) && !failedClients.has(zero);
       setSeen((previous) => {
         const same = previous?.zero === zero;

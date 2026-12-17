@@ -846,3 +846,90 @@ def test_rebake_kernel_only_and_missing_family_error(monkeypatch):
         module.main()
     assert "failed to inspect image family" in str(exc.value.code)
     assert "ERROR: not found" in str(exc.value.code)
+
+
+def test_published_image_is_reported_before_vm_delete_failure(monkeypatch, capsys):
+    """Published image reference prints before VM cleanup even if VM delete fails."""
+    module = _load(monkeypatch)
+
+    def run(args, **_kwargs):
+        """Succeed through image creation and fail when deleting the bake VM."""
+        if "describe-from-family" in args:
+            return subprocess.CompletedProcess(
+                args,
+                0,
+                json.dumps({"name": "batch-debian-12-official-20261130-00-p01"}),
+            )
+        if "instances" in args and "delete" in args:
+            raise subprocess.CalledProcessError(1, args, stderr="delete denied")
+        return subprocess.CompletedProcess(
+            args, 0, json.dumps({"status": "TERMINATED"})
+        )
+
+    monkeypatch.setattr(module, "run", run)
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda args, **_kwargs: subprocess.CompletedProcess(args, 0, "ok\n"),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "bake",
+            "--project",
+            "p",
+            "--zone",
+            "us-east1-b",
+            "--subnetwork",
+            "s",
+            "--service-account",
+            "sa",
+            "--family",
+            "ge-batch-x",
+            REF,
+        ],
+    )
+    with pytest.raises((SystemExit, subprocess.CalledProcessError)) as exc:
+        module.main()
+    out = capsys.readouterr().out
+    assert "boot image: projects/p/global/images/ge-batch-x-" in out
+    assert isinstance(exc.value, SystemExit)
+    assert "published ge-batch-x-" in str(exc.value.code)
+    assert "failed to delete bake VM ge-bake-" in str(exc.value.code)
+
+
+def test_failed_docker_pull_cleans_up_registry_credentials_before_shutdown(
+    monkeypatch, tmp_path
+):
+    """A failed docker pull logs out and deletes /root/.docker before VM shutdown."""
+    module = _load(monkeypatch)
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    _stubs(stubs)
+    (stubs / "docker").write_text(
+        '#!/bin/sh\necho "docker $*" >> "$CALLS"\n[ "$1" = pull ] && exit 1\nexit 0\n'
+    )
+    (stubs / "docker").chmod(0o755)
+    (stubs / "rm").write_text('#!/bin/sh\necho "rm $*" >> "$CALLS"\nexit 0\n')
+    (stubs / "rm").chmod(0o755)
+    calls = tmp_path / "calls"
+    script = module.startup_script(host="us-east1-docker.pkg.dev", refs=[REF])
+    subprocess.run(
+        ["bash", "-c", script],
+        env={"PATH": f"{stubs}:/usr/bin:/bin", "CALLS": str(calls)},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+    )
+    logged = calls.read_text()
+    assert (
+        "docker login -u oauth2accesstoken --password-stdin https://us-east1-docker.pkg.dev"
+        in logged
+    )
+    logout_idx = logged.index("docker logout https://us-east1-docker.pkg.dev")
+    rm_idx = logged.index("rm -rf /root/.docker")
+    shutdown_idx = logged.index("shutdown -h now")
+    assert logout_idx < shutdown_idx
+    assert rm_idx < shutdown_idx
+    assert "-d failed " in logged

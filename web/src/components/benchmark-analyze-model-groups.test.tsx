@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount } from "./benchmark-analyze.test-support";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount, OWNED_GROUPS_PATH } from "./benchmark-analyze.test-support";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -24,7 +24,7 @@ const model = { model_provider: "openai", model_name: "gpt-test", reasoning_effo
 /** A saved setup as `/model-groups/summary` answers it, with its row id and one group. */
 function settings(overrides: Record<string, unknown> = {}) {
   return { settings_id: SETUP, task_count: 1, version: "v1", task_ids: [FIRST], archived: false, editable: true, unavailable: false,
-    groups: [{ group_id: "33333333-3333-4333-8333-333333333333", name: "Reliable model", ...model, task_version_from: 1, task_version_to: 1, harness_versions: {} }],
+    groups: [{ group_id: "33333333-3333-4333-8333-333333333333", name: "Reliable model", ...model, task_version_from: 1, task_version_to: 1, harness_versions: { codex: ["1"] } }],
     tasks: [{ task_id: FIRST, task_name: "Task A", org: "ge", versions: [1] }], task_versions: [1], harness_versions: {}, models: [model], ...overrides };
 }
 
@@ -55,8 +55,8 @@ const groupingKey = (kind: "custom" | "dataset") => `ge.leaderboard-grouping:${P
 /** Remember *mode* as a click on the switch would, so the page opens on it. */
 const remember = (kind: "custom" | "dataset", mode: "standard" | "models") => localStorage.setItem(groupingKey(kind), mode);
 
-/** Model groups defer their selected row's submitter reads until SE Analyze. */
-it("defers Model group ownership reads until SE Analyze", async () => {
+/** Model Metrics needs no ownership, and SE Analyze can authorize without detail reads. */
+it("resolves Model row ownership without detail reads", async () => {
   remember("custom", "models");
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup();
@@ -64,8 +64,11 @@ it("defers Model group ownership reads until SE Analyze", async () => {
   mount("custom");
   await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`] }));
   expect(fetchRunGroup).not.toHaveBeenCalled();
+  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalledWith(OWNED_GROUPS_PATH, expect.anything());
   await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
-  await waitFor(() => expect(fetchRunGroup).toHaveBeenCalled());
+  await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
+  expect(fetchRunGroup).not.toHaveBeenCalled();
+  expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => path === OWNED_GROUPS_PATH)).toHaveLength(1);
 });
 
 it("opens Metrics on the setup's board once the benchmark has a saved model group", async () => {
@@ -142,6 +145,29 @@ it("shows Standard, saying why, when the setup has no stored board yet", async (
   expect(await screen.findByText("Model group statistics are unavailable here (no statistics stored for this setup yet); showing Standard groups.")).toBeInTheDocument();
   expect(await screen.findByLabelText("Leaderboard group")).toBeInTheDocument();
   await waitFor(() => expect(statusSources()).toContainEqual(expect.objectContaining({ groupId: groupsSummary.groups[0].group_id })));
+});
+
+it("keeps the Standard fallback, reading no model rows, while a refused setup is asked again", /** Refresh asks a refused setup again; the page waits on that answer under the refusal it holds. */ async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup();
+  let answer = true;
+  vi.mocked(fetchAnalyzeBoardStatus).mockImplementation((source) => !("settingsId" in source) ? Promise.resolve(BOARD_STATUS as never)
+    : answer ? Promise.reject(new CustomBenchmarkRequestError("Trials unavailable", 404)) : new Promise(() => {}));
+  onTestFinished(() => { vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async () => BOARD_STATUS as never); });
+  const user = userEvent.setup();
+  mount("custom");
+  const note = "Model group statistics are unavailable here (Trials unavailable); showing Standard groups.";
+  expect(await screen.findByText(note)).toBeInTheDocument();
+  expect(await screen.findByLabelText("Leaderboard group")).toBeInTheDocument();
+  const setupReads = () => statusSources().filter((source) => "settingsId" in source).length;
+  const modelRowReads = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => /\/leaderboard\/model-groups\?/.test(path)).length;
+  const [asked, rows] = [setupReads(), modelRowReads()];
+  answer = false;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(setupReads()).toBe(asked + 1));
+  expect(screen.getByText(note)).toBeInTheDocument();
+  expect(screen.queryByText("Loading stored statistics…")).toBeNull();
+  expect(modelRowReads()).toBe(rows);
 });
 
 it("shows Standard, saying why, when Model groups is chosen but no group is saved", /** A remembered Model groups choice with no saved group falls back to Standard, saying why. */ async () => {
@@ -487,6 +513,23 @@ async function openLiveModelRows(kind: "custom" | "dataset", subject: string) {
   return client;
 }
 
+it("reads a cold Analyze load's summaries and model page once each, after the stream that names them is ready", async () => {
+  const { reads } = modelRowsResponses();
+  installFakeEventSource();
+  onTestFinished(/** Restore EventSource outside these live-reader cases. */ () => { vi.unstubAllGlobals(); });
+  remember("custom", "models");
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom", new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } }), undefined, true);
+  const groupSummaries = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => path.endsWith("/leaderboard/groups/summary")).length;
+  await waitFor(/** The stream opened at mount asks for the model page's subjects too. */ () => expect(streamSubjects()).toEqual(expect.arrayContaining([RECIPIENT_DEFINITION, `leaderboard:${FIRST}`])));
+  expect([reads.summary, groupSummaries(), reads.pages.length]).toEqual([0, 0, 0]);
+  await act(/** The stream now hears every subject the three reads wait on. */ async () => markReady());
+  await waitFor(/** The model page starts once its summary answers. */ () => expect(reads.pages).toHaveLength(1));
+  await screen.findByText(/when this setup's scores last changed/);
+  await act(/** A second ready on the same stream hears nothing new. */ async () => markReady());
+  expect([reads.summary, groupSummaries(), reads.pages.length]).toEqual([1, 1, 1]);
+});
+
 /** Read a visible row label from the table, including while it is Building. */
 function shownModelRow(name: string) {
   const table = screen.queryByRole("table", { name: "Model rows" });
@@ -819,4 +862,211 @@ it("says a Building group is building, not that it has no graded attempts", asyn
   mount("custom");
   expect(await screen.findByText(BUILDING_PAGE)).toBeInTheDocument();
   expect(screen.queryByText("No graded attempts in this group yet.")).not.toBeInTheDocument();
+});
+
+it("keeps a setup board's display choices through the hidden Standard group's refusal, and drops them for another setup", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  let rows = true, setup = SETUP;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    if (path.endsWith("/model-groups/default")) return { audience: "custom", settings_ids: { custom: setup } };
+    if (path.includes("/model-groups/summary")) return settings({ settings_id: setup });
+    if (/\/leaderboard\/model-groups\?/.test(path)) { if (!rows) throw new CustomBenchmarkRequestError("Service unavailable", 503); return modelPage(); }
+    // The Standard groups behind the setup's board refuse this viewer throughout.
+    if (path.endsWith("/leaderboard/groups/summary")) throw new CustomBenchmarkRequestError("Forbidden", 403);
+    return groupsResponse(path);
+  });
+  const user = userEvent.setup();
+  mount("custom");
+  /** The first card's Table button on the setup's board. */
+  const table = async () => (await screen.findAllByRole("button", { name: "Table" }))[0];
+  await user.click(await table());
+  expect(await table()).toHaveAttribute("aria-pressed", "true");
+  // The page asked for the Standard groups' summary, so the choice is kept through that refusal.
+  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => path.endsWith("/leaderboard/groups/summary"))).toBe(true));
+  // The setup's rows fail, so the board leaves; Refresh brings it back.
+  rows = false;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.queryAllByRole("button", { name: "Table" })).toHaveLength(0));
+  rows = true;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await table()).toHaveAttribute("aria-pressed", "true");
+  setup = "44444444-4444-4444-8444-444444444444";
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(statusSources()).toContainEqual({ kind: "custom", id: FIRST, settingsId: setup }));
+  await waitFor(async () => expect(await table()).toHaveAttribute("aria-pressed", "false"));
+});
+
+const UNAVAILABLE = "saved model-group tasks are unavailable; choose visible tasks";
+/** A Standard group's page read, on a benchmark or a dataset. */
+const standardPage = (path: string) => /\/leaderboard\?/.test(path) || /\/leaderboard\/groups\/[^/]+\/leaderboard/.test(path);
+
+/** The first card's Table button on the setup's board. */
+const table = async () => (await screen.findAllByRole("button", { name: "Table" }))[0];
+/** Open *kind*'s saved setup on Metrics with live notices and press its first card's Table; `server` steers the next answers. */
+async function setupBoardOnTable(kind: "custom" | "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })) {
+  // One server state answers every read: a saved task out of reach marks the summary unavailable and refuses the rows.
+  const server = { hidden: false, rows: [] as number[], summaries: 0, rowReads: 0, standardReads: 0 };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    if (path.endsWith("/model-groups/default")) return { audience: "custom", settings_ids: { custom: SETUP } };
+    if (path.includes("/model-groups/summary")) { server.summaries += 1; return settings({ unavailable: server.hidden }); }
+    if (/\/leaderboard\/model-groups\?/.test(path)) {
+      server.rowReads += 1;
+      const status = server.rows.shift() ?? (server.hidden ? 409 : 0);
+      if (status) throw new CustomBenchmarkRequestError(status === 409 ? UNAVAILABLE : "Service unavailable", status);
+      return modelPage();
+    }
+    // The Standard group behind the setup's board refuses its page in the background throughout, with 404 as the API does.
+    if (standardPage(path)) { server.standardReads += 1; throw new CustomBenchmarkRequestError("saved tasks or runs are unavailable; edit the group to choose evidence", 404); }
+    return groupsResponse(path);
+  });
+  installFakeEventSource();
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  remember(kind, "models");
+  window.history.replaceState(null, "", `/?view=analyze${kind === "dataset" ? "&leaderboard_models_audience=custom" : ""}`);
+  mount(kind, client, undefined, true);
+  await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${FIRST}`));
+  await act(async () => markReady());
+  await userEvent.setup().click(await table());
+  expect(await table()).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${FIRST}`));
+  await act(async () => markReady());
+  return server;
+}
+
+/** Deliver the leaderboard notice that reads the setup's rows again and not its summary. */
+const rowsNotice = () => act(async () => emitChange([`leaderboard:${FIRST}`]));
+/** Whether every board status read named the one saved setup. */
+const sameSetup = (kind: "custom" | "dataset") => statusSources().every((source) => JSON.stringify(source) === JSON.stringify({ kind, id: FIRST, settingsId: SETUP }));
+
+it.each(["custom", "dataset"] as const)("opens a %s setup board's cards on their defaults once its rows settle on 409 for unavailable saved tasks", async (kind) => {
+  const server = await setupBoardOnTable(kind);
+  const summaries = server.summaries;
+  server.hidden = true;
+  await rowsNotice();
+  expect(await screen.findByText(UNAVAILABLE)).toBeInTheDocument();
+  expect(screen.queryAllByRole("button", { name: "Table" })).toHaveLength(0);
+  server.hidden = false;
+  await rowsNotice();
+  const back = await table();
+  expect(server.summaries, "MODEL_ROWS_409_SUMMARY_NOT_READ").toBe(summaries);
+  expect(sameSetup(kind), "MODEL_ROWS_409_SAME_SETUP").toBe(true);
+  expect(back, "MODEL_ROWS_409_RESETS_CHOICES").toHaveAttribute("aria-pressed", "false");
+});
+
+it.each(["custom", "dataset"] as const)("keeps a %s setup board's choices through a rows 503 and the Standard group's background 404", async (kind) => {
+  const server = await setupBoardOnTable(kind);
+  await waitFor(() => expect(server.standardReads).toBeGreaterThan(0));
+  server.rows.push(503);
+  await rowsNotice();
+  expect(await screen.findByText("Service unavailable")).toBeInTheDocument();
+  expect(screen.queryAllByRole("button", { name: "Table" })).toHaveLength(0);
+  await rowsNotice();
+  expect(await table(), "MODEL_ROWS_503_KEEPS_CHOICES").toHaveAttribute("aria-pressed", "true");
+});
+
+it.each(["custom", "dataset"] as const)("keeps a %s setup board's choices when a retry answers its rows after a 409", async (kind) => {
+  const server = await setupBoardOnTable(kind, new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0, refetchOnWindowFocus: false } } }));
+  const reads = server.rowReads;
+  server.rows.push(409);
+  await rowsNotice();
+  await waitFor(() => expect(server.rowReads).toBe(reads + 2));
+  expect(screen.queryByText(UNAVAILABLE)).not.toBeInTheDocument();
+  expect(await table(), "MODEL_ROWS_RETRIED_409_KEEPS_CHOICES").toHaveAttribute("aria-pressed", "true");
+});
+
+const alternative = { model_provider: "xai", model_name: "grok", reasoning_effort: null };
+
+/** Serve a model definition, the editor's observed choices and a first save under the same owner. */
+function editableSetup(empty = false) {
+  let definition = settings(empty ? { settings_id: null, task_ids: [], groups: [] } : {});
+  const writes: unknown[] = [];
+  withSetup();
+  const read = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => {
+    if (path.includes("/model-groups/summary")) return definition;
+    if (!path.includes("/model-groups/settings")) return read(path, init);
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      definition = settings({ ...body, version: "v2" });
+    }
+    return { ...definition, models: [model, alternative], harness_versions: { codex: ["1"] } };
+  });
+  return writes;
+}
+
+it("creates a first model group over Standard fallback results and loads its saved board", async () => {
+  remember("custom", "models");
+  const writes = editableSetup(true);
+  mount("custom", undefined, undefined, false, true);
+  await screen.findByLabelText("Leaderboard group");
+  expect(screen.queryByRole("button", { name: "Create group" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Create model group" }));
+  fireEvent.change(await screen.findByLabelText("Model and reasoning"), { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await screen.findByText(/when this setup's scores last changed/);
+  expect(writes).toEqual([{ version: "v1", task_ids: [FIRST], groups: [expect.objectContaining({ ...alternative, harness_versions: { codex: ["1"] } })] }]);
+  expect(statusSources()).toContainEqual({ kind: "custom", id: FIRST, settingsId: SETUP });
+  expect(screen.queryByLabelText("Leaderboard group")).toBeNull();
+});
+
+it("edits a community model group in Analyze without a second model page or an eager choices read", async () => {
+  const writes = editableSetup();
+  mount("custom", undefined, undefined, false, true);
+  await screen.findByText(/when this setup's scores last changed/);
+  fireEvent.click(screen.getByRole("button", { name: /Manage model groups/ }));
+  const paths = vi.mocked(fetchCustomBenchmarkJson).mock.calls.map(([path]) => path);
+  expect(paths.filter((path) => path.includes("/model-groups?"))).toHaveLength(1);
+  expect(paths.some((path) => path.includes("/model-groups/settings"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.change(await screen.findByLabelText("Model and reasoning"), { target: { value: "1" } });
+  const before = statusSources().length;
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await screen.findByText("xai / grok");
+  expect(writes).toEqual([expect.objectContaining({ groups: [expect.objectContaining({ ...alternative, group_id: "33333333-3333-4333-8333-333333333333" })] })]);
+  await waitFor(() => expect(statusSources().slice(before)).toContainEqual({ kind: "custom", id: FIRST, settingsId: SETUP }));
+});
+
+it("switches from read-only public dataset groups to personal model editing", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&leaderboard_models_audience=public");
+  editableSetup();
+  mount("dataset");
+  await screen.findByText(/when this setup's scores last changed/);
+  fireEvent.click(screen.getByRole("button", { name: /Manage model groups/ }));
+  expect(screen.getByRole("button", { name: "Create model group" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: "custom" } });
+  await waitFor(() => expect(screen.getByLabelText("Model group audience")).toHaveValue("custom"));
+  fireEvent.click(await screen.findByRole("button", { name: /Manage model groups/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Create model group" }));
+  expect(await screen.findByLabelText("Model and reasoning")).toBeEnabled();
+  expect(fetchCustomBenchmarkJson).toHaveBeenCalledWith(`/datasets/${FIRST}/leaderboard/model-groups/settings?kind=custom`, expect.anything());
+  fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: "public" } });
+  expect(screen.queryByLabelText("Model and reasoning")).toBeNull();
+});
+
+it("keeps model editing available without stored statistics and in custom SE Analyze", async () => {
+  editableSetup();
+  vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async (source) => {
+    if ("settingsId" in source) throw new CustomBenchmarkRequestError("no statistics stored for this setup yet", 404);
+    return BOARD_STATUS as never;
+  });
+  mount("custom", undefined, undefined, false, true);
+  await screen.findByLabelText("Leaderboard group");
+  expect(screen.queryByRole("button", { name: "Edit group" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Manage model groups/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.change(await screen.findByLabelText("Model name"), { target: { value: "manual" } });
+  fireEvent.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  expect(screen.getByLabelText("Model name")).toHaveValue("manual");
+  fireEvent.click(screen.getByRole("button", { name: "Standard" }));
+  expect(screen.queryByLabelText("Model name")).toBeNull();
+  expect(await screen.findByRole("button", { name: "Edit group" })).toBeEnabled();
+});
+
+it("keeps a custom reader's model controls read-only even when the summary allows editing", async () => {
+  editableSetup();
+  mount("custom");
+  fireEvent.click(await screen.findByRole("button", { name: /Manage model groups/ }));
+  expect(screen.getByRole("button", { name: "Edit Reliable model" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Create model group" })).toBeDisabled();
 });

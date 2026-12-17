@@ -1,15 +1,20 @@
-"""Source read admission, and what a cancelled upload still waits for."""
+"""Concurrent harness source reads and cancellation of active source work."""
 
 import asyncio
+import io
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI, Request
 
 from ge_api import deps
-from ge_api.routers import harnesses, source_admission
+from ge_api.db.tables import HarnessVersion
+from ge_api.routers import harnesses
+from ge_cli_core.harness_package import pack
 
 
 @pytest.fixture
@@ -33,7 +38,7 @@ def source_app(monkeypatch):
         )
 
     async def tree(*args):
-        """Return a tiny tree through the real archive admission dependency."""
+        """Return a tiny tree through the real source route."""
         return harnesses.SourceTree(
             repository="example/harness",
             revision="a" * 40,
@@ -48,6 +53,55 @@ def source_app(monkeypatch):
     app.dependency_overrides[deps.get_services] = settings
     monkeypatch.setattr(harnesses, "source_tree", tree)
     return app
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix"),
+    [
+        ("GET", "/tree"),
+        ("GET", "/file?path=main.py"),
+        ("GET", "/archive"),
+        ("HEAD", "/archive"),
+    ],
+)
+async def test_uploaded_version_returns_connection_before_cas(
+    source_app, method, suffix
+):
+    """Uploaded source reads give back the session's connection before CAS opens."""
+    archive = pack({"main.py": b"print(42)\n"})
+    row = HarnessVersion(
+        version_id=uuid4(),
+        owner_id="alice",
+        name="test-harness",
+        digest="sha256:" + "a" * 64,
+        size_bytes=len(archive),
+        provenance="upload",
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=row), commit=AsyncMock(), close=AsyncMock()
+    )
+    # Archive downloads meter first, then close; tree and file reads commit.
+    release = session.close if suffix == "/archive" else session.commit
+
+    def open_reader(*args, **kwargs):
+        """Require the loaded archive metadata to outlive the read transaction."""
+        release.assert_awaited_once()
+        return io.BytesIO(archive)
+
+    storage = SimpleNamespace(open_reader=Mock(side_effect=open_reader))
+    source_app.dependency_overrides[deps.get_session] = lambda: session
+    source_app.dependency_overrides[deps.get_object_storage] = lambda: storage
+    source_app.dependency_overrides[deps.get_api_config] = lambda: None
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=source_app), base_url="http://test"
+    ) as client:
+        response = await client.request(
+            method, f"/harnesses/versions/{row.version_id}{suffix}"
+        )
+    assert response.status_code == 200, response.text
+    storage.open_reader.assert_called_once_with(
+        row.digest, expected_size=row.size_bytes
+    )
 
 
 @asynccontextmanager
@@ -77,7 +131,7 @@ async def stalled_upload(client, user):
 
 
 async def test_stalled_uploads_leave_archive_browsing_available(source_app):
-    """Two incomplete uploads do not consume either archive-work slot."""
+    """A tree lookup finishes while two uploads are still receiving data."""
     async with (
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app=source_app), base_url="http://test"
@@ -91,14 +145,16 @@ async def test_stalled_uploads_leave_archive_browsing_available(source_app):
         assert response.status_code == 200, response.text
 
 
-async def test_one_principal_cannot_take_all_archive_work(source_app, monkeypatch):
-    """A caller's blocked tree lookup leaves one work slot for another user."""
-    started = asyncio.Event()
+async def test_one_principal_can_read_another_tree_while_one_is_busy(
+    source_app, monkeypatch
+):
+    """A caller can finish a tree lookup while its earlier lookup is still waiting."""
+    started = asyncio.Queue()
 
     async def tree(session, client, name, *args):
-        """Hold the first lookup while allowing the other user's lookup to finish."""
+        """Hold the slow lookups until the test cancels them."""
         if name == "slow":
-            started.set()
+            started.put_nowait(None)
             await asyncio.Event().wait()
         return harnesses.SourceTree(
             repository="example/harness",
@@ -112,20 +168,26 @@ async def test_one_principal_cannot_take_all_archive_work(source_app, monkeypatc
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=source_app), base_url="http://test"
     ) as client:
-        task = asyncio.create_task(client.get("/harnesses/slow/tree"))
-        try:
-            await asyncio.wait_for(started.wait(), 2)
-            denied = await client.get("/harnesses/aider/tree")
-            assert denied.status_code == 429, denied.text
-            allowed = await client.get(
-                "/harnesses/aider/tree", headers={"x-test-user": "bob"}
+        tasks = [
+            asyncio.create_task(
+                client.get("/harnesses/slow/tree", headers={"x-test-user": user})
             )
-            assert allowed.status_code == 200, allowed.text
+            for user in ("alice", "bob")
+        ]
+        try:
+            for _ in tasks:
+                await asyncio.wait_for(started.get(), 0.5)
+            for user in ("alice", "carol"):
+                response = await client.get(
+                    "/harnesses/aider/tree", headers={"x-test-user": user}
+                )
+                assert response.status_code == 200, response.text
+                assert response.json()["repository"] == "example/harness"
+            assert all(not task.done() for task in tasks)
         finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-        response = await client.get("/harnesses/aider/tree")
-        assert response.status_code == 200, response.text
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @pytest.mark.parametrize("worker_fails", [False, True])
@@ -134,7 +196,6 @@ async def test_cancelled_upload_waits_for_its_worker(
 ):
     """Repeated cancellation drains the parser and never resumes ingestion."""
     from threading import Event
-    from unittest.mock import AsyncMock
 
     started = asyncio.Event()
     release = Event()
@@ -186,17 +247,15 @@ async def test_cancelled_upload_waits_for_its_worker(
 
 
 @pytest.mark.parametrize("raw", [False, True])
-async def test_public_file_admission_bounds_callers_without_blocking_trees(
+async def test_public_file_reads_finish_while_two_reads_are_busy(
     source_app, monkeypatch, raw
 ):
-    """One caller cannot take both readers, and busy readers leave trees available."""
+    """Another read can finish for a busy caller or a third caller."""
     started = asyncio.Queue()
     release = asyncio.Event()
-    calls = []
 
     async def read(client, name, view, revision, path):
-        """Hold admitted reads and record that refused requests never begin work."""
-        calls.append(path)
+        """Hold two reads while returning content for the requested quick file."""
         if path == "blocked.py":
             started.put_nowait(None)
             await release.wait()
@@ -207,35 +266,30 @@ async def test_public_file_admission_bounds_callers_without_blocking_trees(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=source_app), base_url="http://test"
     ) as client:
-        tasks = []
-        try:
-            tasks.append(
-                asyncio.create_task(client.get("/harnesses/codex/file", params=params))
-            )
-            await asyncio.wait_for(started.get(), 2)
-            refused = await client.get(
-                "/harnesses/codex/file", params={**params, "path": "quick.py"}
-            )
-            assert refused.status_code == 429
-            tasks.append(
-                asyncio.create_task(
-                    client.get(
-                        "/harnesses/codex/file",
-                        params=params,
-                        headers={"x-test-user": "bob"},
-                    )
+        tasks = [
+            asyncio.create_task(
+                client.get(
+                    "/harnesses/codex/file",
+                    params=params,
+                    headers={"x-test-user": user},
                 )
             )
-            await asyncio.wait_for(started.get(), 2)
-            refused = await client.get(
-                "/harnesses/codex/file",
-                params={**params, "path": "quick.py"},
-                headers={"x-test-user": "carol"},
-            )
-            assert refused.status_code == 429
-            assert calls == ["blocked.py", "blocked.py"]
+            for user in ("alice", "bob")
+        ]
+        try:
+            for _ in tasks:
+                await asyncio.wait_for(started.get(), 0.5)
+            for user in ("alice", "carol"):
+                response = await client.get(
+                    "/harnesses/codex/file",
+                    params={**params, "path": "quick.py"},
+                    headers={"x-test-user": user},
+                )
+                assert response.status_code == 200, response.text
+                assert response.content == b"print(42)\n"
             tree = await client.get("/harnesses/codex/tree")
             assert tree.status_code == 200
+            assert all(not task.done() for task in tasks)
             release.set()
             completed = await asyncio.gather(*tasks)
             assert all(response.status_code == 200 for response in completed)
@@ -246,36 +300,27 @@ async def test_public_file_admission_bounds_callers_without_blocking_trees(
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def test_public_file_admission_is_separate_and_releases_errors(
+async def test_public_file_read_can_retry_after_validation_error(
     source_app, monkeypatch
 ):
-    """Busy archive workers cannot block file reads, even after a failed request."""
-    from unittest.mock import AsyncMock
-
+    """A preview error leaves the caller able to request the file again."""
     read = AsyncMock(side_effect=[ValueError("missing file"), b"print(42)\n"])
     monkeypatch.setattr(harnesses, "source_file", read)
-    assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
-    assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
-    try:
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=source_app), base_url="http://test"
-        ) as client:
-            params = {"revision": "a" * 40, "path": "main.py", "view": "adapter"}
-            failed = await client.get("/harnesses/codex/file", params=params)
-            assert failed.status_code == 422
-            retried = await client.get("/harnesses/codex/file", params=params)
-            assert retried.status_code == 200
-    finally:
-        source_admission._SOURCE_SLOTS.release()
-        source_admission._SOURCE_SLOTS.release()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=source_app), base_url="http://test"
+    ) as client:
+        params = {"revision": "a" * 40, "path": "main.py", "view": "adapter"}
+        failed = await client.get("/harnesses/codex/file", params=params)
+        assert failed.status_code == 422
+        assert failed.json()["detail"] == "missing file"
+        retried = await client.get("/harnesses/codex/file", params=params)
+        assert retried.status_code == 200
+        assert retried.content == b"print(42)\n"
 
 
-async def test_cancelled_public_file_retains_reader_until_worker_finishes(
-    source_app, monkeypatch
-):
-    """Thread cancellation cannot free a reader for replacement work before it ends."""
+async def test_cancelled_public_file_waits_for_its_worker(source_app, monkeypatch):
+    """Cancelling a file read still drains its worker while another read can finish."""
     from threading import Event
-    from unittest.mock import AsyncMock
 
     from ge_api.services.harness_workers import source_thread
 
@@ -309,8 +354,10 @@ async def test_cancelled_public_file_retains_reader_until_worker_finishes(
             monkeypatch.setattr(
                 harnesses, "source_file", AsyncMock(return_value=b"safe\n")
             )
-            refused = await client.get("/harnesses/codex/file", params=params)
-            assert refused.status_code == 429
+            concurrent = await client.get("/harnesses/codex/file", params=params)
+            assert concurrent.status_code == 200
+            assert concurrent.content == b"safe\n"
+            assert not task.done()
             release.set()
             with pytest.raises(asyncio.CancelledError, match="first cancellation"):
                 await task
@@ -327,10 +374,8 @@ async def test_cancelled_cas_write_finishes_without_publishing(
 ):
     """Drain an active CAS write under repeated cancellation without creating a row."""
     from threading import Event
-    from unittest.mock import AsyncMock
 
     from ge_api.services import harness_versions
-    from ge_cli_core.harness_package import pack
     from ge_core.adapters.local_storage import LocalFileStorage
 
     reserve = AsyncMock(return_value=None)

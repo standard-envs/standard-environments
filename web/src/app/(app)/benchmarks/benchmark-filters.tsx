@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
 import { datasetFilterParams, type DatasetFacets, type DatasetFilters } from "@/data/dataset-client";
+import { trimSearchSeparators } from "@/data/dataset-facets-zero";
 
 const FILTER_EVENT = "benchmark-filters-change";
 function subscribe(listener: () => void) {
@@ -15,7 +16,7 @@ function subscribe(listener: () => void) {
 }
 
 function filtersFromParams(params: URLSearchParams): DatasetFilters {
-  const q = params.get("q")?.trim() || "";
+  const q = trimSearchSeparators(params.get("q") ?? "");
   const capabilities = [
     ...params.getAll("capability"),
     ...params.getAll("category"),

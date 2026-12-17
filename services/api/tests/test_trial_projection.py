@@ -29,7 +29,13 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
-from ge_api.schemas import HumanPreferenceRead, TrialLatestVersionRerunRead
+from ge_api.routers import trials as trial_routes
+from ge_api.schemas import (
+    HumanPreferenceRead,
+    TrialDetail,
+    TrialLatestVersionRerunRead,
+    TrialRewardRead,
+)
 from ge_api.services import trial_projection as projection
 from ge_api.services.evaluation_config import UnrecordedReason
 from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
@@ -125,6 +131,45 @@ def test_the_owner_reads_their_trial_with_its_path_and_submitter() -> None:
         "owner",
         False,
     )
+
+
+@pytest.mark.parametrize("readable", [False, True])
+async def test_trial_detail_projects_a_nullable_task_target_separately(
+    monkeypatch: pytest.MonkeyPatch, readable: bool
+) -> None:
+    """Expose navigable task and readable job targets without discarding rewards."""
+    task_id = uuid4()
+    trial = _trial(task_id=task_id)
+    retained = TrialDetail.model_validate(
+        projection.trial_read(trial, STRANGER, scored=True).model_dump()
+    )
+    retained.rewards = [
+        TrialRewardRead.model_validate(scored_reward(trial.trial_id, "reward", 0.625))
+    ]
+    monkeypatch.setattr(
+        trial_routes, "load_trial_detail", AsyncMock(return_value=retained)
+    )
+    rows = [("task", task_id), ("job", trial.job_id)] if readable else []
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: rows)),
+        close=AsyncMock(),
+    )
+
+    response = await trial_routes.get_trial(STRANGER, session, None, trial.trial_id)
+    session.execute.assert_awaited_once()
+    statement = session.execute.await_args.args[0]
+    assert task_id in statement.compile().params.values()
+    assert trial.job_id in statement.compile().params.values()
+    wire = response.model_dump(mode="json")
+    assert wire["task_id"] == str(task_id)
+    assert wire["job_id"] == str(trial.job_id)
+    assert wire["navigation_task_id"] == (str(task_id) if readable else None)
+    assert wire["readable_job_id"] == (str(trial.job_id) if readable else None)
+    assert [(reward.dimension, reward.value) for reward in response.rewards] == [
+        ("reward", 0.625)
+    ]
+    assert "navigation_task_id" not in retained.model_dump()
+    assert "readable_job_id" not in retained.model_dump()
 
 
 def test_a_stranger_reads_the_trial_without_its_path_or_its_submitter() -> None:

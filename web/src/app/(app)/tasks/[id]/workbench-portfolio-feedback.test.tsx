@@ -13,7 +13,7 @@ import { queryKeys } from "@/data/hooks";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as lanesApi from "@/data/run-groups-client";
 import * as trialStream from "@/data/trial-stream";
-import { trialDetail } from "@/data/trial.test-support";
+import { rewardsRead, trialDetail } from "@/data/trial.test-support";
 import { IdentityProvider } from "@/lib/identity";
 
 import { Workbench } from "./workbench";
@@ -120,8 +120,8 @@ it("refreshes cached partial named rewards when a retained run becomes terminal"
 it("refreshes cached finished-detail grading metadata when the source job becomes terminal", async () => {
   const { client, fetchJob, verifier } = await renderWorkbench({ ...JOB, status: "running" });
   verifier.mockRestore();
-  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => String(url).endsWith("/rewards")
-    ? Response.json([]) : Response.json({ details: null, errors: [], evidence_invalid: false })));
+  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => rewardsRead(String(url), [])
+    ?? Response.json({ details: null, errors: [], evidence_invalid: false })));
   await userEvent.setup().click(await screen.findByRole("tab", { name: "Grades" }));
   await waitFor(() => expect(client.getQueryData<VerifierArtifacts>(verifierKey)?.exceptionType).toBeNull());
   expect(api.fetchApiTrial).toHaveBeenCalledTimes(1);

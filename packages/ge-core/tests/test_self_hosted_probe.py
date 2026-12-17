@@ -385,7 +385,7 @@ async def test_transport_dials_the_checked_ip_and_keeps_host_and_sni(
     )
     response = await HttpxEndpointTransport().request(
         "GET",
-        f"{keyed.base_url}/models",
+        f"{keyed.base_url}/models?client_version=1",
         headers=keyed.headers(),
         resolved_ip=keyed.resolved_ip,
         server_hostname=keyed.server_hostname,
@@ -393,6 +393,7 @@ async def test_transport_dials_the_checked_ip_and_keeps_host_and_sni(
     assert response.status_code == 200
     (request,) = seen
     assert request.url.host == "93.184.216.34"
+    assert request.url.query == b"client_version=1"
     assert request.headers["Host"] == "models.example.com"
     assert request.extensions["sni_hostname"] == "models.example.com"
     assert request.headers["Authorization"] == "Bearer tok"

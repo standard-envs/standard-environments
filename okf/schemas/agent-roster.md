@@ -186,6 +186,18 @@ OpenRouter shares `openai/` and `anthropic/` ids with those routes. The same che
 (`missingOwnKeyProvider`) decides whether `resolveRunTargets` keeps the pick, so a pick the
 prompt lets through is also launched. A card already on an own key is not asked for one.
 
+On a fresh gateway list, `ownKeyModels` matches a saved ID within one credential,
+harness and release. An exact `harbor_model_name` wins even when disabled. When a
+key repeats the same provider ID and Harbor name, the picker follows
+`admit_own_key_price` and takes the first row. That row supplies availability,
+price and reasoning levels. A supplied `provider_model_id` can also select that
+row if no other Harbor name claims it and the roster offers it as a choice or
+embedded selection ID. A route stamped
+`openrouter` also accepts that unique ID beyond the first 200 choices (STA-872).
+The client keeps it as `gatewaySelectionId` when the option offers the Harbor name.
+A partial page alone supplies no such match. Settings (including Harbor checks),
+Workbench and benchmark launches still refuse a model removed from the key on every lane.
+
 Since T14b a key switch keeps the card's model, and only a card with no model takes the key's
 first listed one (`targetForByokRoute`, `targetForCredential` in `credential-switch.ts`). A
 native pick moves onto an own key's gateway route only when that key offers it, since native
@@ -251,12 +263,21 @@ pinned CLI reads its API key from a gateway channel (`plugin_runs.plugin_gateway
 `available` when the caller holds a runnable API key the gateway can call
 (`plugin_runs.own_key_gateway_pair`, the rule `_gateway_pair` admits a save and a launch by), and
 the full row adds one `byo_api_key` route per such key whose catalog is fresh or that the
-read did not list (#1784). Both need
+read did not list (#1784). Every such route `GET /agents` sends carries choices only, whatever
+keys `credential` names, since its caller names keys freely and no REST reader uses a list there
+(STA-872, Codex review on #3962). Only a stored card's build (`for_pick_card`, set by
+`viewer_cards` alone) gives the route of each key its picks name that key's models, each under
+its route choice id (`_own_key_choices`), when its list is fresh, is not a page of a longer one,
+and is a stored list with no `fresh_until` (a live read's list has one and would age on a card
+nothing rebuilds). Both need
 `cheaperinference_byok_enabled` and a gateway, as a plugin launch does. A key the harness takes
 natively is left to its credential path. With the flag those are the row's only own-key routes:
-a trial's gateway proof adds none. A CLI API proxy gets its own `byo_api_key`
-route with the saved model list even beside the same provider's native credential.
-Grok and Antigravity accept the proxy route while retaining their sign-in path.
+a trial's gateway proof adds none. A CLI API proxy appears as a native credential
+choice with its saved model list. It can coexist with the provider's other
+sign-ins. A compatible CLI can use another provider's proxy by explicit choice.
+The selector labels the credential and shows only known capabilities.
+A Codex listing includes visible models only. ID-only listings omit image,
+audio and realtime endpoints identified by the proxy catalog filter.
 The flag also drops the
 platform-funded route and catalog and the self-hosted catalog, whatever the caller's funding: a
 plugin pick with no credential of the caller's own is never saved (`routeRefusal` on the page,
@@ -527,9 +548,11 @@ one full rebuild took 0.14–0.28 s, one with nothing changed 0.15–0.22 s.
 
 The card a saved plugin pick opens on is stored too, one `agent_pick_cards` row per account
 and harness, and Settings › Plugins reads it through Zero. `card` holds `row`, the item that
-`GET /agents?agent=<harness>&plugin_picks=true&compact_models=true&credential=<keys>` returns;
-`shared_models`, that page's table of repeated model lists; and `credential_ids`, the
-account's own keys its picks name for that harness, whose model lists the row holds.
+`GET /agents?agent=<harness>&plugin_picks=true&compact_models=true&credential=<keys>` returns,
+except that since STA-872 the route of each `credential_ids` key also holds that key's whole
+fresh stored list, which that GET sends as choices only; `shared_models`, that page's table of
+repeated model lists; and `credential_ids`, the account's own keys its picks name for that
+harness, whose model lists the row holds.
 
 An account has a card for each harness its own `user_plugin_picks` name. An admin or dev also
 has one for each harness `plugin_settings` and `plugin_role_settings` name, since only they
@@ -592,9 +615,27 @@ send that GET. It sends the GET when:
   card offers nowhere is another account's, and a GET would add nothing for it;
 - Zero is off or disconnected, its read was revoked, or it shows no clean marker by its deadline.
 
+A card's route on each key in `credential_ids` holds that key's whole fresh stored list, so the
+plugin picker takes it as the key's listing (`storedListings` in `web/src/lib/harness-routing.ts`,
+only when `useTargetPick` has `pluginPicks`) and sends no `GET /settings/credentials/<id>/models`
+for it (STA-872). The page then judges the pick as it does once that read lands: a model the key
+lists as unavailable is refused from the first render, whatever lane the plugin runs on. A read in
+flight or held for that key is dropped, so it does not overlay the card. Re-listing the key writes
+`user_cli_models`, which marks the card for a rebuild that Zero delivers. A route holding no list
+(a page of a longer OpenRouter list, a list not fresh or with a deadline, a card built before
+STA-872) is read as before. So is any row this tab read over `GET /agents` (`clientReadSequence`
+set), even one naming the key after a route change: that GET sends no list, and the guard keeps
+a REST row from ever counting as stored, because no listing event re-reads that row.
+Run setup and the benchmark launcher take no stored lists.
+
 A row already on the page stays until a card or a GET replaces it, and of the two the later
 arrival shows. A card that arrives while its pick's GET is running cancels that GET, whose answer
-may be older. A revoked Zero read removes the row before the GET. The run launcher reads no card.
+may be older. A revoked Zero read removes the row before the GET. If a clean marker loses a
+saved card or its credential coverage, `usePickerRoster` hides the cached Zero row
+(`clientReadSequence` unset) immediately, including on a return within the one-minute TTL.
+The effect removes that exact query synchronously, so its cleanup cannot delete a replacement
+card while `GET /agents` is pending. A dirty marker or outage keeps the previous row.
+A clean marker missing the card leaves a REST row in place. The run launcher reads no card.
 
 ## Credential Choices (2026-09-14)
 
@@ -658,8 +699,8 @@ default, the roster no longer hides the native path. Each item carries:
   aider, computer-1) is an `enum` with `catalog_field: "efforts"` and empty `choices`:
   the picked model's tiers are its only values. cline-cli and antigravity-sdk keep theirs
   hidden (each maps effort into its own levels). `gateway_providers` lists providers
-  accepting the option on a gateway route: OpenRouter reasoning effort is intersected
-  with catalog efforts, and an option with empty `choices` takes the efforts whole.
+  accepting the option on a gateway route. OpenRouter routes and native CLI proxies intersect
+  reasoning choices with catalog efforts, and an option with empty `choices` takes the efforts whole.
   An empty list keeps the option native-only. Denied names (`test_cmd`, `permission_mode`, cost limits, ...)
   never appear; a harness Harbor never pinned lists none. The web maps the
   list to `AgentRosterEntry.launchOptions` and renders one control per row.

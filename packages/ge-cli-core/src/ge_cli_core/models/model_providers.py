@@ -425,15 +425,16 @@ class ModelProvider:
             return None
         return f"{OWN_KEY_JUDGE_WRAPPER}/{self.harbor_model_prefix}"
 
-    def judge_kinds(self, *, own_key: bool) -> tuple[CredentialKind, ...]:
-        """A proxy judge requires a provider-supported scoped gateway route."""
-        if (
-            own_key
-            and self.own_key_judge_prefix
-            and self.credential_provider in PROXY_PROVIDERS
-        ):
+    @property
+    def cli_kinds(self) -> tuple[CredentialKind, ...]:
+        """A CLI can take a proxy route in place of its own login."""
+        if self.harness and self.credential_provider in PROXY_PROVIDERS:
             return (*self.credential_kinds, CredentialKind.API_PROXY)
-        return tuple(self.credential_kinds)
+        return self.credential_kinds
+
+    def judge_kinds(self, *, own_key: bool) -> tuple[CredentialKind, ...]:
+        """Only CLI judges accept a CLI proxy."""
+        return self.cli_kinds
 
     def admits_model(self, value: str) -> bool:
         if self.admits is not None:
@@ -900,15 +901,12 @@ def serves_judge(
     """Whether a row serving the judge surface, or with `task_default` (the job
     names no judge selector) the task-judge surface, takes this credential kind."""
     rows = providers if providers is not None else MODEL_PROVIDERS.values()
-    if kind is CredentialKind.API_PROXY and provider in PROXY_PROVIDERS:
-        row = litellm_byok_provider(provider, rows)
-        return bool(row and kind in row.judge_kinds(own_key=True))
     surfaces = {ModelSurface.JUDGE}
     if task_default:
         surfaces.add(ModelSurface.TASK_JUDGE)
     return any(
         row.credential_provider is provider
-        and kind in row.credential_kinds
+        and kind in row.cli_kinds
         and any(row.serves(surface) for surface in surfaces)
         for row in rows
     )

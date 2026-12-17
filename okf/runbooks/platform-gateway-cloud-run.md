@@ -316,7 +316,8 @@ unset GE_METER__LITELLM_RUNTIME_BASE_URLS
 ```
 
 The process should run as the `management_client_service_account` output.
-Members explicitly listed in `control_plane_impersonator_members` may create a
+Members explicitly listed in `control_plane_impersonator_members` (a required
+`TF_VAR_*` from the owner's root `.env` and Deploy's secret) may create a
 local ADC file with
 `gcloud auth application-default login --impersonate-service-account=<management-client-sa>`.
 Name that file in `GE_METER__LITELLM_IDENTITY_CREDENTIALS_FILE`; the API, worker
@@ -472,6 +473,10 @@ handful of instances.
   (`POST /internal/gateway/saved-keys`) and is refused when the owner has none live
   (`_serve_from_saved_key`); it never runs on the gateway's own provider key. Deleting
   or blanking a row therefore revokes nothing: revoke the saved key itself.
+- A `ge-rec-*` row is the gateway's copy of a person's call-record switch. A recorded
+  call that finds it missing asks the API to write it from `users.record_gateway_calls`
+  (`POST /internal/gateway/record-switch`) and keeps no record until the API has
+  written it, so a new gateway database needs no copy of these rows.
 - The facade's public name: `runtime_public_domain` maps it with a Cloud Run domain
   mapping; `terraform output runtime_public_domain_records` gives the DNS record to
   add at Cloudflare, DNS only so Google can issue the certificate.

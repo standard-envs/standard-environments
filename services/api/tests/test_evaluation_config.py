@@ -2453,3 +2453,73 @@ def test_proxy_identity_cannot_join_the_claimed_vendor_round() -> None:
         assert vendor[0]["model_name"] in model["model_name"]
         setups.add(digest)
     assert len(setups) == 4
+
+
+@pytest.mark.parametrize(
+    ("agent", "judge"), [(True, False), (False, True), (True, True)]
+)
+def test_direct_proxy_records_cli_channels_without_endpoint_identity(agent, judge):
+    """Proxy hosts are transport details and never enter a public round digest."""
+    from ge_core.harbor.harness_hosts import run_hosts
+
+    trial = retained_config_payload()
+    config = trial["config"]
+    entry = config["agent"]
+    if agent:
+        trial["agent_info"].update(
+            name="codex", model_info={"provider": "openai", "name": "gpt-6-luna"}
+        )
+        entry.update(
+            name="codex",
+            model_name="openai/gpt-6-luna",
+            kwargs={"reasoning_effort": "high"},
+            env={
+                "OPENAI_API_KEY": "[redacted:credential]",
+                "OPENAI_BASE_URL": "https://private.example/v1",
+            },
+        )
+        hosts = run_hosts("codex", entry["model_name"], ("https://private.example",))
+        entry["extra_allowed_hosts"] = list(hosts.inference)
+        config["environment"] = {"extra_allowed_hosts": list(hosts.setup)}
+    if judge:
+        config["verifier"] = {
+            "extra_allowed_hosts": ["judge.example"],
+            "env": {
+                "REWARDKIT_JUDGE": "claude-code",
+                "REWARDKIT_MODEL": "claude-haiku-5-5",
+                "ANTHROPIC_API_KEY": "[redacted:credential]",
+                "ANTHROPIC_BASE_URL": "https://judge.example",
+            },
+        }
+    assert resolved_config(trial) is None
+    result = resolved_config(
+        trial,
+        agent_proxy=agent,
+        judge_proxy=judge,
+        uses_gateway_route=False,
+        judge_credential_source=CredentialSource.BYO_API_KEY if judge else None,
+        judge_credential_provider=CredentialProvider.ANTHROPIC if judge else None,
+    )
+    assert result is not None and result[1]
+    assert result[0]["model_provider"] == "api-proxy"
+    assert ".example" not in json.dumps(result[0])
+
+
+@pytest.mark.parametrize("override", [None, False])
+def test_antigravity_proxy_uses_the_recorded_cli_protocol(override):
+    """An OpenAI proxy can run a model outside the native Antigravity catalog."""
+    trial = _agy_trial("openai", "gpt-5", model_name="openai/gpt-5")
+    assert resolved_config(trial, judge_proxy=True) is None
+    result = resolved_config(
+        trial,
+        agent_proxy=True,
+        agent_uses_gateway_route=override,
+        agent_credential_provider=CredentialProvider.OPENAI,
+    )
+    assert result is not None
+    record, digest = result
+    assert record["model_provider"] == "api-proxy"
+    assert record["model_name"] == "proxy-agent/openai/gpt-5"
+    assert digest
+    trial["agent_info"]["model_info"]["name"] = "other"
+    assert resolved_config(trial, agent_proxy=True) is None

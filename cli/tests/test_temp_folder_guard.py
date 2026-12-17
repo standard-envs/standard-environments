@@ -475,7 +475,10 @@ def test_the_guard_reads_commands_and_not_prose(
         ("web/src/app/page.tsx", None),
         ("infra/control-plane/tests/test_migrate_ge_database.sh", "code"),
         ("cli/example/demo-mcp/tests/test.sh", "code"),
-        ("tests/fixtures/task-bundles/q3-ledger-reconcile/tests/test.sh", None),
+        (
+            "packages/ge-core/tests/fixtures/task-bundles/q3-ledger-reconcile/tests/test.sh",
+            None,
+        ),
         ("services/api/tests/data/harbor-dataset-v1/tasks/x/solution/solve.sh", None),
         (".github/workflows/ci.yml", "code"),
         ("web/scripts/extract-trials.mjs", "js"),

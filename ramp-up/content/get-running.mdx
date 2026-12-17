@@ -28,7 +28,7 @@ Why the Windows `pnpm test` failures are not your code: `spawnSync uv ENOENT` (u
 ## The documented path (macOS/Linux; not run here)
 
 ```sh
-uv sync --all-packages           # needs read access to davidbzyk/harbor-patches
+uv sync --all-packages           # needs read access to standard-envs/harbor-patches
 (cd web && pnpm install --frozen-lockfile)
 make install-hooks               # sets core.hooksPath to .githooks
 mise run dev:db                  # creates and migrates ge_test_dev_<user>, prints its URL

@@ -7,10 +7,12 @@ Evidence: `.notes/plans/probes/2026-10-17-usage-billing/` (SKU units by region).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from enum import StrEnum
 from fractions import Fraction
 from uuid import UUID
 
@@ -66,6 +68,238 @@ SERVICE_MINIMUM_SECONDS: dict[str, Decimal] = {
 }
 MICROS_PER_DOLLAR = Decimal(1_000_000)
 MICROS_PER_CENT = 10_000
+BYTES_PER_GIB = 1024**3
+_BYTES_PER: dict[str, int] = {
+    "gibibyte": BYTES_PER_GIB,
+    "gigabyte": 1_000_000_000,
+    "byte": 1,
+}
+
+
+class TransferKind(StrEnum):
+    """Billable and telemetry transfer classes (ADR-0048)."""
+
+    API_EGRESS = "api_egress"
+    GCS_INTERNET_EGRESS = "gcs_internet_egress"
+    GCS_INTER_REGION_NA = "gcs_inter_region_na"
+    GCS_INTER_REGION_EU = "gcs_inter_region_eu"
+    GCS_INTER_REGION_ASIA = "gcs_inter_region_asia"
+    GCS_INTER_REGION_OCEANIA = "gcs_inter_region_oceania"
+    GCS_INTER_REGION_LATAM = "gcs_inter_region_latam"
+    GCS_INTER_REGION_ME = "gcs_inter_region_me"
+    GCS_INTER_NA_EU = "gcs_inter_na_eu"
+    GCS_INTER_NA_ASIA = "gcs_inter_na_asia"
+    GCS_INTER_NA_ID = "gcs_inter_na_id"
+    GCS_INTER_NA_OCEANIA = "gcs_inter_na_oceania"
+    GCS_INTER_NA_LATAM = "gcs_inter_na_latam"
+    GCS_INTER_NA_ME = "gcs_inter_na_me"
+    GCS_INTER_NA_AF = "gcs_inter_na_af"
+    GCS_INTER_EU_ASIA = "gcs_inter_eu_asia"
+    GCS_INTER_EU_ID = "gcs_inter_eu_id"
+    GCS_INTER_EU_OCEANIA = "gcs_inter_eu_oceania"
+    GCS_INTER_EU_LATAM = "gcs_inter_eu_latam"
+    GCS_INTER_EU_ME = "gcs_inter_eu_me"
+    GCS_INTER_EU_AF = "gcs_inter_eu_af"
+    GCS_INTER_ASIA_ID = "gcs_inter_asia_id"
+    GCS_INTER_ASIA_OCEANIA = "gcs_inter_asia_oceania"
+    GCS_INTER_ASIA_LATAM = "gcs_inter_asia_latam"
+    GCS_INTER_ASIA_ME = "gcs_inter_asia_me"
+    GCS_INTER_ASIA_AF = "gcs_inter_asia_af"
+    GCS_INTER_ID_OCEANIA = "gcs_inter_id_oceania"
+    GCS_INTER_ID_LATAM = "gcs_inter_id_latam"
+    GCS_INTER_ID_ME = "gcs_inter_id_me"
+    GCS_INTER_ID_AF = "gcs_inter_id_af"
+    GCS_INTER_OCEANIA_LATAM = "gcs_inter_oceania_latam"
+    GCS_INTER_OCEANIA_ME = "gcs_inter_oceania_me"
+    GCS_INTER_OCEANIA_AF = "gcs_inter_oceania_af"
+    GCS_INTER_LATAM_ME = "gcs_inter_latam_me"
+    GCS_INTER_LATAM_AF = "gcs_inter_latam_af"
+    GCS_INTER_ME_AF = "gcs_inter_me_af"
+    AR_INTER_REGION_US = "ar_inter_region_us"
+    AR_INTER_REGION_EU = "ar_inter_region_eu"
+    AR_INTER_REGION_ASIA = "ar_inter_region_asia"
+    AR_INTER_REGION_ME = "ar_inter_region_me"
+    AR_INTER_CONTINENTAL_OCEANIA = "ar_inter_continental_oceania"
+    AR_INTER_CONTINENTAL_AFRICA = "ar_inter_continental_africa"
+    AR_INTER_CONTINENTAL_ME = "ar_inter_continental_me"
+    AR_INTER_CONTINENTAL = "ar_inter_continental"
+    CLOUD_NAT_PROCESSING = "cloud_nat_processing"
+    INGRESS = "ingress"
+
+
+@dataclass(frozen=True, slots=True)
+class TransferSku:
+    """One transfer kind's matching GCP SKU prefixes and price-lookup scope."""
+
+    sku_prefixes: tuple[str, ...]
+    #: Fixed lookup region (`global`), or None to prefer the event's region then global.
+    region: str | None = None
+    #: Reconciliation bucket for owner-only monthly transfer summaries.
+    category: str = "api_egress"
+
+
+#: Google Cloud Storage names these zones in this order in its SKU descriptions.
+_GCS_ZONE_LABEL = {
+    "na": "Northern America",
+    "eu": "Europe",
+    "asia": "Asia",
+    "id": "Indonesia",
+    "au": "Oceania",
+    "sa": "Latin America",
+    "me": "Middle East",
+    "af": "Africa",
+}
+
+GCS_ZONE_PAIR_KIND: dict[tuple[str, str], TransferKind] = {
+    ("na", "eu"): TransferKind.GCS_INTER_NA_EU,
+    ("na", "asia"): TransferKind.GCS_INTER_NA_ASIA,
+    ("na", "id"): TransferKind.GCS_INTER_NA_ID,
+    ("na", "au"): TransferKind.GCS_INTER_NA_OCEANIA,
+    ("na", "sa"): TransferKind.GCS_INTER_NA_LATAM,
+    ("na", "me"): TransferKind.GCS_INTER_NA_ME,
+    ("na", "af"): TransferKind.GCS_INTER_NA_AF,
+    ("eu", "asia"): TransferKind.GCS_INTER_EU_ASIA,
+    ("eu", "id"): TransferKind.GCS_INTER_EU_ID,
+    ("eu", "au"): TransferKind.GCS_INTER_EU_OCEANIA,
+    ("eu", "sa"): TransferKind.GCS_INTER_EU_LATAM,
+    ("eu", "me"): TransferKind.GCS_INTER_EU_ME,
+    ("eu", "af"): TransferKind.GCS_INTER_EU_AF,
+    ("asia", "id"): TransferKind.GCS_INTER_ASIA_ID,
+    ("asia", "au"): TransferKind.GCS_INTER_ASIA_OCEANIA,
+    ("asia", "sa"): TransferKind.GCS_INTER_ASIA_LATAM,
+    ("asia", "me"): TransferKind.GCS_INTER_ASIA_ME,
+    ("asia", "af"): TransferKind.GCS_INTER_ASIA_AF,
+    ("id", "au"): TransferKind.GCS_INTER_ID_OCEANIA,
+    ("id", "sa"): TransferKind.GCS_INTER_ID_LATAM,
+    ("id", "me"): TransferKind.GCS_INTER_ID_ME,
+    ("id", "af"): TransferKind.GCS_INTER_ID_AF,
+    ("au", "sa"): TransferKind.GCS_INTER_OCEANIA_LATAM,
+    ("au", "me"): TransferKind.GCS_INTER_OCEANIA_ME,
+    ("au", "af"): TransferKind.GCS_INTER_OCEANIA_AF,
+    ("sa", "me"): TransferKind.GCS_INTER_LATAM_ME,
+    ("sa", "af"): TransferKind.GCS_INTER_LATAM_AF,
+    ("me", "af"): TransferKind.GCS_INTER_ME_AF,
+}
+
+
+def _gcs_pair_sku(zone_a: str, zone_b: str) -> TransferSku:
+    """Return the documented Cloud Storage SKU for a cross-zone route."""
+    first = (
+        "North America" if (zone_a, zone_b) == ("na", "af") else _GCS_ZONE_LABEL[zone_a]
+    )
+    second = _GCS_ZONE_LABEL[zone_b]
+    return TransferSku(
+        (f"GCP Storage Data Transfer between {first} and {second}",),
+        region=GLOBAL_REGION,
+        category="vm_inter_region",
+    )
+
+
+#: One registry for transfer SKU matching, price sync, and rate lookup (ADR-0048).
+TRANSFER_SKU: dict[TransferKind, TransferSku] = {
+    TransferKind.API_EGRESS: TransferSku(
+        sku_prefixes=(
+            "Network Internet Data Transfer Out from Americas to Americas",
+            "Network Data Transfer Out via Carrier Peering Network",
+        ),
+        region=None,
+        category="api_egress",
+    ),
+    TransferKind.GCS_INTERNET_EGRESS: TransferSku(
+        sku_prefixes=(
+            "Download Worldwide Destinations (excluding Asia & Australia)",
+            "Data Transfer Out to Worldwide Destinations (excl. Asia & Australia)",
+        ),
+        region=GLOBAL_REGION,
+        category="api_egress",
+    ),
+    TransferKind.GCS_INTER_REGION_NA: TransferSku(
+        sku_prefixes=(
+            "Network Data Transfer GCP Inter Region within Northern America",
+            "Network Data Transfer GCP Multi-region within Northern America",
+            "Inter-region Data Transfer Out from Northern America to Northern America",
+            "Cloud Storage North America Inter-region",
+        ),
+        region=GLOBAL_REGION,
+        category="vm_inter_region",
+    ),
+    TransferKind.AR_INTER_REGION_US: TransferSku(
+        sku_prefixes=(
+            "Artifact Registry Network Inter Region Egress "
+            "North America to North America",
+            "Artifact Registry Inter-Region Data Transfer Out",
+            "Artifact Registry Data Transfer Out",
+        ),
+        region=GLOBAL_REGION,
+        category="vm_inter_region",
+    ),
+    **{
+        kind: _gcs_pair_sku(zone_a, zone_b)
+        for (zone_a, zone_b), kind in GCS_ZONE_PAIR_KIND.items()
+    },
+    **{
+        kind: TransferSku(prefixes, region=GLOBAL_REGION, category="vm_inter_region")
+        for kind, prefixes in {
+            TransferKind.GCS_INTER_REGION_EU: (
+                "Network Data Transfer GCP Inter Region within Europe",
+                "Network Data Transfer GCP Multi-region within Europe",
+            ),
+            TransferKind.GCS_INTER_REGION_ASIA: (
+                "Network Data Transfer GCP Inter Region within Asia",
+                "Network Data Transfer GCP Multi-region within Asia",
+            ),
+            TransferKind.GCS_INTER_REGION_OCEANIA: (
+                "Network Data Transfer GCP Inter Region within Oceania",
+            ),
+            TransferKind.GCS_INTER_REGION_LATAM: (
+                "Network Data Transfer GCP Inter Region within Latin America",
+            ),
+            TransferKind.GCS_INTER_REGION_ME: (
+                "Network Data Transfer GCP Inter Region within Middle East",
+            ),
+            TransferKind.AR_INTER_REGION_EU: (
+                "Artifact Registry Network Inter Region Egress Europe to Europe",
+            ),
+            TransferKind.AR_INTER_REGION_ASIA: (
+                "Artifact Registry Network Inter Region Egress "
+                "AsiaPacfic to AsiaPacfic",
+            ),
+            TransferKind.AR_INTER_REGION_ME: (
+                "Artifact Registry Network Inter Region Egress "
+                "MiddleEast to MiddleEast",
+            ),
+            TransferKind.AR_INTER_CONTINENTAL: (
+                "Artifact Registry Network Inter Region Egress "
+                "Intercontinental (Excl Oceania)",
+            ),
+            TransferKind.AR_INTER_CONTINENTAL_OCEANIA: (
+                "Artifact Registry Network Inter Region Egress "
+                "Intercontinental to/from Oceania",
+            ),
+            TransferKind.AR_INTER_CONTINENTAL_AFRICA: (
+                "Artifact Registry Network Inter Region Egress "
+                "Intercontinental to/from Africa",
+            ),
+            TransferKind.AR_INTER_CONTINENTAL_ME: (
+                "Artifact Registry Network Inter Region Egress Intercontinental "
+                "to/from MiddleEast (Excl Oceania)",
+            ),
+        }.items()
+    },
+    TransferKind.CLOUD_NAT_PROCESSING: TransferSku(
+        sku_prefixes=(
+            "Networking Cloud Nat Data Processing",
+            "NAT Gateway: Data processing charge",
+        ),
+        # Review note (STA-993 PR 4019): both prefixes stay global: STA-833 found no
+        # stored NAT price rows at audit time, fresh exports normalize regional rows to
+        # global, and booked owner reconciliation reads bill lines independently.
+        region=GLOBAL_REGION,
+        category="cloud_nat",
+    ),
+    TransferKind.INGRESS: TransferSku(sku_prefixes=(), region=None, category="ingress"),
+}
+_CONTROL_PLANE_VM_RE = re.compile(r"(^|/)ge-dev-(main|temporal)(-scratch)?$")
 #: The parts a bill line charges for; a GPU part names its model (`gpu:<SKU name>`).
 CPU_PART, MEMORY_PART, DISK_PART = "cpu", "memory", "disk"
 ADDRESS_PART, OTHER_PART = "address", "other"
@@ -151,9 +385,40 @@ def learned_price(cost: Decimal, amount: Decimal) -> Decimal | None:
     return price.quantize(Decimal(1).scaleb(exponent), rounding=ROUND_HALF_UP)
 
 
+def transfer_kind_of(sku: str) -> TransferKind | None:
+    """The transfer kind matching *sku* via `TRANSFER_SKU`, or None."""
+    for kind, spec in TRANSFER_SKU.items():
+        if spec.sku_prefixes and sku.startswith(spec.sku_prefixes):
+            return kind
+    return None
+
+
+def price_region_for(sku: str, region: str | None) -> str | None:
+    """Normalized `compute_prices.region` for *sku* (global for addresses and global
+    transfer SKUs, else *region*)."""
+    if part_of(sku) == ADDRESS_PART:
+        return GLOBAL_REGION
+    kind = transfer_kind_of(sku)
+    if kind is not None and TRANSFER_SKU[kind].region is not None:
+        return TRANSFER_SKU[kind].region
+    return region
+
+
 def prices_sku(sku: str) -> bool:
-    """Whether an estimate prices *sku*, so its unit price is worth learning."""
-    return part_of(sku) != OTHER_PART
+    """Whether compute or transfer estimates price *sku*, so its price is learned."""
+    return part_of(sku) != OTHER_PART or transfer_kind_of(sku) is not None
+
+
+def is_transfer_bill_line(
+    service: str, sku: str, resource_name: str | None = None
+) -> bool:
+    """Whether a `compute_bill_lines` row is an egress/NAT line for owner transfer
+    reconciliation (excluding `RUN_COMPUTE` Batch VM lines)."""
+    if transfer_kind_of(sku) is None:
+        return False
+    if service == DEFAULT_SERVICE:
+        return bool(resource_name and _CONTROL_PLANE_VM_RE.search(resource_name))
+    return service in {"Cloud Storage", "Artifact Registry", "Networking"}
 
 
 def same_price(learned: Decimal, held: Decimal) -> bool:
@@ -369,3 +634,50 @@ def estimate(
     whole, rem = divmod(exact.numerator, exact.denominator)
     cents = whole + (1 if 2 * rem >= exact.denominator else 0)
     return Estimate(cents, used)
+
+
+def _bytes_per(unit: str) -> int | None:
+    """Bytes in one transfer pricing unit (`gibibyte`, `gigabyte`, `byte`)."""
+    return _BYTES_PER.get(unit.strip().lower())
+
+
+def transfer_rate_micros(
+    transfer_kind: TransferKind | str,
+    region: str | None,
+    prices: Iterable[PriceRow],
+    on: date,
+) -> Decimal | None:
+    """Cost in micro-dollars per GiB for *transfer_kind* in *region* on *on*."""
+    try:
+        kind = TransferKind(transfer_kind)
+    except ValueError:
+        return None
+    if kind is TransferKind.INGRESS:
+        return Decimal(0)
+    spec = TRANSFER_SKU[kind]
+    rows = [row for row in prices if transfer_kind_of(row.sku) is kind]
+    lookup_regions: tuple[str | None, ...] = (
+        (spec.region,)
+        if spec.region is not None
+        else ((region, GLOBAL_REGION) if region != GLOBAL_REGION else (GLOBAL_REGION,))
+    )
+    for prefix in spec.sku_prefixes:
+        part = _Part(prefix, Decimal(1))
+        for wanted in lookup_regions:
+            row = _price_for(part, wanted, rows, on)
+            per_bytes = _bytes_per(row.unit) if row is not None else None
+            if row is not None and per_bytes is not None:
+                rate = (
+                    Fraction(row.unit_price)
+                    * Fraction(MICROS_PER_DOLLAR)
+                    * Fraction(BYTES_PER_GIB, per_bytes)
+                )
+                return Decimal(rate.numerator) / Decimal(rate.denominator)
+    return None
+
+
+def transfer_micros(n_bytes: int, rate_micros_per_gib: Decimal) -> Decimal:
+    """Exact transfer cost or charge in micro-dollars for *n_bytes* at *rate*."""
+    if n_bytes <= 0 or rate_micros_per_gib <= 0:
+        return Decimal(0)
+    return Decimal(n_bytes) * rate_micros_per_gib / Decimal(BYTES_PER_GIB)

@@ -95,6 +95,17 @@ const apiKeys = table('apiKeys').from('api_keys').columns({
 const gatewayCallDeletions = table('gatewayCallDeletions').from('gateway_call_deletions').columns({
   userId: string().from('user_id'), pending: boolean(), generation: number(),
 }).primaryKey('userId');
+// Per-key aggregate display fields only; raw call records and storage references stay private.
+const gatewayKeyRuns = table('gatewayKeyRuns').from('gateway_key_runs').columns({
+  userId: string().from('user_id'), seKeyPrefix: string().from('se_key_prefix'), runId: string().from('run_id'),
+  hasSession: boolean().from('has_session'), callCount: number().from('call_count'),
+  promptTokens: number().from('prompt_tokens'), promptTokensKnown: number().from('prompt_tokens_known'),
+  completionTokens: number().from('completion_tokens'), completionTokensKnown: number().from('completion_tokens_known'),
+  cacheReadTokens: number().from('cache_read_tokens'), cacheReadTokensKnown: number().from('cache_read_tokens_known'),
+  cacheWriteTokens: number().from('cache_write_tokens'), cacheWriteTokensKnown: number().from('cache_write_tokens_known'),
+  costUsd: number().from('cost_usd'), costUsdKnown: number().from('cost_usd_known'),
+  startedAt: number().from('started_at').optional(), endedAt: number().from('ended_at').optional(),
+}).primaryKey('userId', 'seKeyPrefix', 'runId');
 // Owner-visible metadata and prepared allowance only; private guards and vault references are never replicated.
 const userCredentials = table('userCredentials').from('user_credentials').columns({
   credentialId: string().from('credential_id'), userId: string().from('user_id'), provider: string(), kind: string(), label: string(), hint: string(),
@@ -216,6 +227,10 @@ const billingOrganizationInvitations = table('billingOrganizationInvitations').f
   invitationId: string().from('invitation_id'), organizationId: string().from('organization_id'),
   email: string(), role: string(), invitedBy: string().from('invited_by'), createdAt: number().from('created_at'),
 }).primaryKey('invitationId');
+// An organization's plan and ledger-kept balance; Stripe ids, sessions and cost stay unpublished (ADR-0020, ADR-0043).
+const organizationBilling = table('organizationBilling').from('organization_billing').columns({
+  organizationId: string().from('organization_id'), plan: string(), balanceCents: number().from('balance_cents'),
+}).primaryKey('organizationId');
 // The benchmark each eval set of a connected repository keeps.
 const repoBenchmarks = table('repoBenchmarks').from('repo_benchmarks').columns({
   benchmarkId: string().from('benchmark_id'), sourceId: string().from('source_id'),
@@ -353,6 +368,23 @@ const datasetLeaderboardPages = table('datasetLeaderboardPages').from('analyze_d
   ...storedPageColumns,
 }).primaryKey('datasetId', 'groupId', 'partitionId');
 const datasetModelLeaderboardPages = table('datasetModelLeaderboardPages').from('analyze_dataset_model_stats').columns(modelPageColumns).primaryKey('settingsId');
+// A dataset's stored Standard board header (ADR-0053): its gates and flags; the task, trial and gap ids stay behind REST.
+const storedDatasetRounds = table('storedDatasetRounds').from('stored_dataset_rounds').columns({
+  datasetId: string().from('dataset_id'), published: boolean(), publicRows: boolean().from('public_rows'),
+  storedAt: number().from('stored_at').optional(), taskCount: number().from('task_count').optional(),
+  completeRoundCount: number().from('complete_round_count'), scoresUpdating: boolean().from('scores_updating'), scoresStale: boolean().from('scores_stale'),
+}).primaryKey('datasetId');
+// One stored round by its random key: REST's own row and the columns its order reads; the payload and digest key stay behind REST.
+const storedDatasetRoundRows = table('storedDatasetRoundRows').from('stored_dataset_round_rows').columns({
+  rowId: string().from('row_id'), datasetId: string().from('dataset_id'), complete: boolean(), score: number(),
+  completedAt: number().from('completed_at'), coveredTasks: number().from('covered_tasks'), roundNumber: number().from('round_number'),
+  tieRank: number().from('tie_rank'), roundId: string().from('round_id').optional(), hasPublicGap: boolean().from('has_public_gap'),
+  missingOrdinals: json<number[]>().from('missing_ordinals').optional(), publicRow: json().from('public_row').optional(),
+}).primaryKey('rowId');
+// A registered round's latest shared analysis, kept by triggers on `analyses`; its members and digest stay behind REST.
+const completedRounds = table('completedRounds').from('completed_rounds').columns({
+  roundId: string().from('round_id'), latestAnalysisId: string().from('latest_analysis_id').optional(),
+}).primaryKey('roundId');
 const analyzeBoardParts = table('analyzeBoardParts').from('analyze_board_parts').columns({
   boardId: string().from('board_id'), part: string(), digest: string(), content: json().from('value'),
 }).primaryKey('boardId', 'part');
@@ -551,6 +583,13 @@ const leaderboardPageRelations = relationships(leaderboardPages, /** A Standard 
 const datasetLeaderboardPageRelations = relationships(datasetLeaderboardPages, /** A dataset group page's keys. */ ({many}) => ({
   keys: many({sourceField: ['boardId', 'pageId'], destField: ['boardId', 'pageId'], destSchema: analyzePageKeys}),
 }));
+const storedDatasetRoundRelations = relationships(storedDatasetRounds, /** A header's rows, which a query splits into complete and incomplete. */ ({many}) => ({
+  completedRows: many({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: storedDatasetRoundRows}),
+  incompleteRows: many({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: storedDatasetRoundRows}),
+}));
+const storedDatasetRoundRowRelations = relationships(storedDatasetRoundRows, /** A complete row's registered round. */ ({one}) => ({
+  completedRound: one({sourceField: ['roundId'], destField: ['roundId'], destSchema: completedRounds}),
+}));
 const modelLeaderboardPageRelations = relationships(modelLeaderboardPages, /** A benchmark model setup page's keys. */ ({many}) => ({
   keys: many({sourceField: ['boardId', 'pageId'], destField: ['boardId', 'pageId'], destSchema: analyzePageKeys}),
 }));
@@ -586,6 +625,9 @@ const runGroupSummaryRelations = relationships(runGroupSummaries, /** A summary 
 const runGroupReviewEventRelations = relationships(runGroupReviewEvents, /** A review counter is read through its group's keys. */ ({many}) => ({
   keys: many({sourceField: ['groupId'], destField: ['groupId'], destSchema: runGroupKeys}),
 }));
+const apiKeyRelations = relationships(apiKeys, /** A key's summaries match both its prefix and its owner. */ ({many}) => ({
+  runs: many({sourceField: ['prefix', 'userId'], destField: ['seKeyPrefix', 'userId'], destSchema: gatewayKeyRuns}),
+}));
 const repoSourcesRelations = relationships(repoSources, /** A repository's links follow the source row its owner read. */ ({many}) => ({
   benchmarks: many({sourceField: ['sourceId'], destField: ['sourceId'], destSchema: repoBenchmarks}),
 }));
@@ -616,6 +658,9 @@ const billingOrganizationMemberRelations = relationships(billingOrganizationMemb
 const billingOrganizationInvitationRelations = relationships(billingOrganizationInvitations, /** The organization an invitation joins, and who sent it. */ ({one}) => ({
   organization: one({sourceField: ['organizationId'], destField: ['organizationId'], destSchema: billingOrganizations}),
   inviter: one({sourceField: ['invitedBy'], destField: ['userId'], destSchema: scrubOwners}),
+}));
+const organizationBillingRelations = relationships(organizationBilling, /** The organization a billing row belongs to. */ ({one}) => ({
+  organization: one({sourceField: ['organizationId'], destField: ['organizationId'], destSchema: billingOrganizations}),
 }));
 const computeChargeTotalRelations = relationships(computeChargeTotals, /** The organization a total was charged in. */ ({one}) => ({
   organization: one({sourceField: ['organizationId'], destField: ['organizationId'], destSchema: billingOrganizations}),
@@ -650,8 +695,8 @@ const customBenchmarkTaskMemberRelations = relationships(customBenchmarkTaskMemb
   forkFacts: one({sourceField: ['taskId'], destField: ['taskId'], destSchema: benchmarkMemberForkFacts}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [agentVerdictViewers, agentVerdicts, agentPickCards, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, computeUsageViewState, computeUsageMonthViews, computeUsageMarkupViews, computeUsageMonthAsks, computeUsageViewAsks, computeUsageAttemptViews, computeChargeTotals, computeCharges, apiKeys, gatewayCallDeletions, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, harnessCatalog, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, pluginHistoryRuns, pluginHistoryConversations, repoSources, repoImports, repoImportTasks, orgs, orgMembers, githubInstallationGrants, billingOrganizations, billingOrganizationMembers, billingOrganizationInvitations, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetSummaries, benchmarkFacetStale, benchmarkFacetCountStale, benchmarkFacetSummaryStale, benchmarkFacetViewerOnlyCounts, benchmarkFacetViewerOnlyStale, benchmarkSearchChunks, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [agentVerdictViewerRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, analyzeBoardKeyRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, repoImportsRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, billingOrganizationRelations, billingOrganizationMemberRelations, billingOrganizationInvitationRelations, computeChargeTotalRelations, computeChargeRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [agentVerdictViewers, agentVerdicts, agentPickCards, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, computeUsageViewState, computeUsageMonthViews, computeUsageMarkupViews, computeUsageMonthAsks, computeUsageViewAsks, computeUsageAttemptViews, computeChargeTotals, computeCharges, apiKeys, gatewayCallDeletions, gatewayKeyRuns, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, harnessCatalog, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, pluginHistoryRuns, pluginHistoryConversations, repoSources, repoImports, repoImportTasks, orgs, orgMembers, githubInstallationGrants, billingOrganizations, billingOrganizationMembers, billingOrganizationInvitations, organizationBilling, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetSummaries, benchmarkFacetStale, benchmarkFacetCountStale, benchmarkFacetSummaryStale, benchmarkFacetViewerOnlyCounts, benchmarkFacetViewerOnlyStale, benchmarkSearchChunks, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, storedDatasetRounds, storedDatasetRoundRows, completedRounds, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+  relationships: [agentVerdictViewerRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, analyzeBoardKeyRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, storedDatasetRoundRelations, storedDatasetRoundRowRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, apiKeyRelations, repoSourcesRelations, repoImportsRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, billingOrganizationRelations, billingOrganizationMemberRelations, billingOrganizationInvitationRelations, organizationBillingRelations, computeChargeTotalRelations, computeChargeRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none, nor `runDrivers` (`queries.ts`).
  *  `email` is the viewer's own, in lower case: the server's is the stored one, a client's only narrows what it was sent. */

@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroOwnRunGroupList, useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroOwnRunGroupList, useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
+import { useZeroRestQuery } from "@/lib/zero-revocation-gate";
 
 import {
   fromStoredSummary,
@@ -31,11 +32,12 @@ export function useRunGroups(
 ): { readonly data: RunGroupPage; readonly error: Error | null } | { readonly data: undefined; readonly error: Error | null } {
   const query = runGroupsQuery(devUserId, source, page);
   const rows = useZeroRunGroupList(source, enabled);
+  const revokedAt = enabled && isZeroRevoked(rows) ? rows.zeroReadRevokedAt : undefined;
   const stored = useStoredRunGroupPage(rows, page);
-  // REST answers only when the replica will not: a connected one still answering is waited for.
-  const viaRest = enabled && stored === undefined && rows !== ZERO_PENDING;
-  const groups = useQuery({ ...query, enabled: viaRest });
-  const rest = viaRest ? groups.data?.items ?? [] : [];
+  const { rest: groups, gate, viaRest } = useZeroRestQuery(query, {
+    enabled, fromZero: stored !== undefined, fallback: stored === undefined && rows !== ZERO_PENDING, revokedAt,
+  });
+  const rest = viaRest && !gate.maskCachedData ? groups.data?.items ?? [] : [];
   // The viewer's own groups start and change under `user_runs`; a listed group that is
   // still working changes under its own subject, whoever launched it.
   useLiveSubjects(viaRest ? [
@@ -45,7 +47,8 @@ export function useRunGroups(
   useReadWhenStockoutsLapse(rest, groups.dataUpdatedAt, query.queryKey);
   // A page REST filled before its gate closed is not shown while it stays closed.
   if (!enabled) return { data: undefined, error: null };
-  if (stored !== undefined) return { data: stored, error: null };
+  if (stored !== undefined && !gate.refusalError) return { data: stored, error: null };
+  if (gate.maskCachedData) return { data: undefined, error: groups.error ?? (gate.refusalError instanceof Error ? gate.refusalError : null) };
   // While the replica re-syncs, a page REST already filled stays; a cold mount has none yet.
   return { data: groups.data, error: groups.error };
 }
@@ -113,9 +116,13 @@ export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page:
   };
 }
 
-/** One run group, re-read whenever it changes; `catchUp` false skips the re-read a newly ready stream asks. */
+/** Cache scope of an expanded group's detail. */
+export const runGroupKey = (viewer: string, groupId?: string) =>
+  ["run-group", viewer, groupId] as const;
+
+/** Re-read the group when it changes, optionally skipping the initial stream catch-up. */
 export function useRunGroup(devUserId: string, groupId?: string, catchUp = true) {
-  const queryKey = ["run-group", devUserId, groupId];
+  const queryKey = runGroupKey(devUserId, groupId);
   useLiveSubjects([liveSubject.runGroup(groupId)], queryKey, catchUp);
   const group = useQuery({
     queryKey,
@@ -147,6 +154,10 @@ export function useRunGroupCohort(
   });
 }
 
+/** The cache scope for the attempt page displayed by a group. */
+export const runGroupLineageKey = (viewer: string, groupId: string, limit: number, cursor: string | null) =>
+  ["run-group-lineage", viewer, groupId, limit, cursor] as const;
+
 /** One page of this group's attempt lineage, re-read when the group changes while `enabled`. */
 export function useRunGroupLineage(
   devUserId: string,
@@ -155,7 +166,7 @@ export function useRunGroupLineage(
   enabled: boolean,
   catchUp = true,
 ) {
-  const queryKey = ["run-group-lineage", devUserId, groupId, page.limit, page.cursor];
+  const queryKey = runGroupLineageKey(devUserId, groupId, page.limit, page.cursor);
   useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey, catchUp);
   return useQuery({
     queryKey,

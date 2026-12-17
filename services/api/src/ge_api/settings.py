@@ -190,13 +190,6 @@ class ApiSettings(BaseSettings):
     bundle_cache_max_files: int = Field(default=500_000, gt=0)
     #: Reviewed MCP components available to image composition on this host.
     mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
-    #: Optional for local Restless experiments; the hosted default stays unset.
-    #: Keep it secret and out of serialized settings while loading repo `.env`.
-    restless_key: SecretStr | None = Field(
-        default=None,
-        validation_alias="RESTLESS_KEY",
-        exclude=True,
-    )
     #: The WorkOS key People invites with; the deletion reconcile reads it too.
     workos_api_key: SecretStr | None = Field(
         default=None, validation_alias="WORKOS_API_KEY", exclude=True
@@ -207,6 +200,9 @@ class ApiSettings(BaseSettings):
     )
     #: The Slack app's signing secret; unset, `/plugin-events/slack` answers 404.
     slack_signing_secret: SecretStr | None = Field(default=None, exclude=True)
+    stripe_secret_key: SecretStr | None = Field(default=None, exclude=True)
+    stripe_webhook_secret: SecretStr | None = Field(default=None, exclude=True)
+    web_origin: str = ""
     #: The GitHub App (`GE_API_GITHUB_APP_*`); repo sources are off when unset.
     github_app_id: int | None = None
     github_app_slug: str | None = None

@@ -12,14 +12,20 @@ LIVE_CHANNEL = "ge_live_changes"
 QUEUE_CHANNEL = "ge_worker_queues"
 #: A dispatcher notice adds its deployment after this; one that adds none wakes all.
 DISPATCHER_SUBJECT = "queue:dispatcher:"
+STRIPE_USAGE_SUBJECT = "queue:stripe-usage"
 
 
 async def wait_for_change(
-    changed: asyncio.Event, stop: asyncio.Event, delay: float | None
+    changed: asyncio.Event,
+    stop: asyncio.Event,
+    delay: float | None,
+    *,
+    shutdown: asyncio.Event | None = None,
 ) -> None:
     """Wait for one change, shutdown, or a known deadline; only a queue with a stated
     deadline or a failed backoff passes *delay*, so an idle wait has no timer."""
-    waits = [asyncio.create_task(event.wait()) for event in (changed, stop)]
+    events = {event for event in (changed, stop, shutdown) if event is not None}
+    waits = [asyncio.create_task(event.wait()) for event in events]
     try:
         await asyncio.wait(waits, timeout=delay, return_when=asyncio.FIRST_COMPLETED)
     finally:

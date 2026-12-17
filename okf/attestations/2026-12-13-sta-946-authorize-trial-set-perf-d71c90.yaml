@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-946-authorize-trial-set-perf"
+  at: "2026-12-13T22:22:12.429378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because tests/test_canonical_task_counts.py, which it covers, gained a structure test of _shared_job_ids. Searched the note for test_canonical_task_counts, shared_job, _shared_job_ids, STA-408, STA-418, graded count and walk: no text describes how the shared-job set is built; read lines 653-656 (canonical member counts), which name the counts only. The change keeps the signed-in families set identical (read-only digest on the shared database, 2026-12-13). The rest of the note was not read."
+  details: "No change: the set the counts read is the same; only its plan changed (STA-946)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-946-authorize-trial-set-perf"
+  at: "2026-12-13T22:22:14.664150Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it depends on analyze-board.md, which gained a timing paragraph on the trial-set check. Searched the note for analyze-board, shared_job, trial-set and authorize_trial_set: it links analyze-board.md as a source (line 12) and describes no trial-set timing. The rest of the note was not read."
+  details: "No change: the dependency's edit adds a measurement, not a rule (STA-946)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-946-authorize-trial-set-perf"
+  at: "2026-12-13T22:22:23.247803Z"
+  kind: reread
+  status: pass
+  method: "Read the sharing paragraphs (lines 330-338) against benchmark_access._shared_job_ids, shared_job and organization_run on the final tree; the added sentence matches the descended arm, and the set's equality was checked read-only on the shared database (2026-12-13: shared_job over all 25,552 jobs for 10 users and 16 benchmark audiences, identical digests before and after). The rest of the note was not read."
+  details: "Sharing: shared_job reads the lineage walk's jobs back through job_submissions so Postgres hashes the set (STA-946)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-946-authorize-trial-set-perf"
+  at: "2026-12-13T22:22:25.477304Z"
+  kind: reread
+  status: pass
+  method: "Read 'Reading a board' (lines 1482-1500) and the per-viewer rule paragraph (lines 2443-2456) against stored_leaderboard.viewer_reads_all and observability._any_inaccessible; the added timings are the 2026-12-13 read-only measurements of authorize_trial_set as contributor 704b24b7 on the shared database (3 runs each, before and after). The rest of the note was not read."
+  details: "Per-viewer rule: the trial-set check's 2026-12-13 timings before and after STA-946."

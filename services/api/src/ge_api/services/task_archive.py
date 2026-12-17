@@ -8,11 +8,11 @@ from uuid import UUID
 
 import anyio
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.task_tree import TaskTreeUnavailable
+from ge_api.services.transfer_metering import MeteredStreamingResponse, TransferMeta
 from ge_core.layer_manifest import (
     EXECUTABLE_MODE,
     LayerEntry,
@@ -27,14 +27,17 @@ from ge_core.tar_stream import tar_gz
 ARCHIVE_MEDIA_TYPE = "application/gzip"
 
 
-class TaskArchiveResponse(StreamingResponse):
+class TaskArchiveResponse(MeteredStreamingResponse):
     """A private gzip attachment with a reader closed on disconnect."""
 
-    def __init__(self, task_id: UUID, chunks: Generator[bytes]) -> None:
+    def __init__(
+        self, task_id: UUID, chunks: Generator[bytes], transfer: TransferMeta
+    ) -> None:
         """Serve the exact version as a download and retain its closeable body."""
         self._chunks = chunks
         super().__init__(
             chunks,
+            transfer=transfer,
             media_type=ARCHIVE_MEDIA_TYPE,
             headers={
                 "Content-Disposition": f'attachment; filename="task-{task_id}.tar.gz"',

@@ -131,6 +131,59 @@ resource "google_logging_metric" "missed_events" {
   }
 }
 
+resource "google_logging_metric" "org_spend_threshold" {
+  for_each = local.main_vm
+  name     = "ge/org_spend_threshold"
+  filter   = "${local.control_plane_logs} AND ${local.level_match.WARNING} AND jsonPayload.message:\"[ge_api.services.compute_usage_stored] org spend threshold crossed month=\""
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+    labels {
+      key = "month"
+    }
+    labels {
+      key = "organization"
+    }
+    labels {
+      key = "threshold"
+    }
+  }
+  label_extractors = {
+    month        = "REGEXP_EXTRACT(jsonPayload.message, \" month=([0-9]{4}-[0-9]{2})\")"
+    organization = "REGEXP_EXTRACT(jsonPayload.message, \" organization=([^ ]+)\")"
+    threshold    = "REGEXP_EXTRACT(jsonPayload.message, \" threshold=([0-9]+)$\")"
+  }
+}
+
+resource "google_monitoring_alert_policy" "org_spend_threshold" {
+  for_each              = local.main_vm
+  display_name          = "GE organization spend threshold crossed"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "One committed threshold crossing per organization, month and threshold"
+    condition_threshold {
+      filter          = "resource.type = \"gce_instance\" AND metric.type = \"logging.googleapis.com/user/${google_logging_metric.org_spend_threshold[each.key].name}\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_SUM"
+      }
+    }
+  }
+  alert_strategy {
+    notification_prompts = ["OPENED"]
+    auto_close           = "1800s"
+  }
+  documentation {
+    content   = "Organization $${metric.label.organization} exceeded $${metric.label.threshold} cents in $${metric.label.month}. Find the `org spend threshold crossed` warning for the actual amount. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
 resource "google_monitoring_alert_policy" "critical_lines" {
   for_each              = local.main_vm
   display_name          = "GE critical log line"

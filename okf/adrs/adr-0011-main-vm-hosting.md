@@ -110,7 +110,24 @@ nightly window this ADR first set.
    Deploy writes `zero.json` beside `release.json`. Since 2026-10-30 it also sets the
    `ge-billing` job's image, acting as the runtime account (`billing_job.tf`), and since
    2026-11-22 it mints the alert-triage resolver's token (`alert_triage.tf`). It holds
-   nothing else.
+   nothing else. The swapped `api` container (`uvicorn` via `ge_api.serve`, left unchanged by
+   `reuse-port.cjs` because it already drains and exits on `SIGTERM`) carries the workers'
+   `stop_grace_period` of 150 s for open requests. Web keeps Docker's 10 s default:
+   `images/web/reuse-port.cjs` attaches `SIGTERM`/`SIGINT` drain handlers once per HTTP server at
+   `listen` time (destroying idle, 0-byte, partial-header, and upgraded sockets immediately and
+   closing keep-alive sockets once all active or pipelined responses end, without mutating response
+   headers or adding a timer or cap) instead of letting `server.close()` wait on preconnected,
+   upgraded, or keep-alive sockets. Earlier web containers were
+   force-killed at 2026-12-17 01:53:22 UTC (`ge-web-1722`) and 05:36:49 UTC (`ge-web-1724`),
+   while interim `ge-web-1723` stopped in 0.11 s at 05:34:22 UTC; the exact production cause
+   remains unconfirmed because no live socket state was recorded, so whether held sockets
+   caused those kills and why `ge-web-1723` exited in 0.11 s stay open outside local
+   reproduction. At shutdown (`SIGTERM`/`SIGINT`) it logs `ge-web sigterm idle=<n> active=<n>
+   upgraded=<n> handles=<Type:n>` (appending `active_oldest_ms=<n> active_path=<path>` with query
+   strings stripped and non-static identifier/token path segments normalized to `:id` when an
+   active response is tracked) and `ge-web sigterm closed ms=<n>` on server close.
+   As a trade-off, destroying partial-header sockets drops a request mid-send
+   if its headers have not finished when `SIGTERM` arrives.
 
 ## Alternatives considered
 
@@ -134,8 +151,8 @@ nightly window this ADR first set.
 - The laptop runs no worker or orchestrator against production; local development
   uses its own deployment name or database and the local Temporal dev server.
 - A migration reaches production with the code that needs it, in the release that
-  carries both (ADR-0028), with no approval step: the migration environment has only a
-  `main` branch policy. A merge that adds a migration while that release runs makes it
+  carries both (ADR-0028), after one approval step: the migration environment has a
+  `main` branch policy and a required reviewer. A merge that adds a migration while that release runs makes it
   refuse, and a later release of a commit carrying that migration ships it. A rollback reuses an earlier release's recorded digests. Any release is
   refused across a different Alembic head, or while the newest migration run's outcome
   leaves the head unknown.

@@ -11,6 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGES = (ROOT / "cli", ROOT / "packages/ge-cli-core")
+PACKAGE_NAMES = ("standardenvs", "standardenvs-core")
 EXACT_REQUIREMENT = re.compile(r"[A-Za-z0-9_.-]+==[A-Za-z0-9_.+-]+")
 HOOK_MODULES = (
     "hatchling",
@@ -26,7 +27,7 @@ def _project(directory: Path) -> dict:
     return tomllib.loads((directory / "pyproject.toml").read_text())
 
 
-@pytest.mark.parametrize("directory", PACKAGES, ids=("ge-cli", "ge-cli-core"))
+@pytest.mark.parametrize("directory", PACKAGES, ids=PACKAGE_NAMES)
 def test_published_dependencies_are_exact(directory: Path) -> None:
     """The standalone package has no unpinned or platform-only dependency."""
     for requirement in _project(directory)["project"]["dependencies"]:
@@ -36,21 +37,26 @@ def test_published_dependencies_are_exact(directory: Path) -> None:
 
 def test_cli_pins_its_core_version() -> None:
     """The CLI requires exactly the version of its companion distribution."""
-    version = _project(PACKAGES[1])["project"]["version"]
-    assert f"ge-cli-core=={version}" in _project(PACKAGES[0])["project"]["dependencies"]
+    cli, core = (_project(directory)["project"] for directory in PACKAGES)
+    assert cli["name"] == "standardenvs"
+    assert core["name"] == "standardenvs-core"
+    assert cli["scripts"]["se"] == cli["scripts"]["ge"] == "ge_cli.main:app"
+    assert f"standardenvs-core=={core['version']}" in cli["dependencies"]
 
 
-@pytest.mark.parametrize("directory", PACKAGES, ids=("ge-cli", "ge-cli-core"))
+@pytest.mark.parametrize("directory", PACKAGES, ids=PACKAGE_NAMES)
 def test_published_project_urls_are_public(directory: Path) -> None:
     """Every PyPI project link points to a public Standard Environments page."""
     assert _project(directory)["project"]["urls"] == {
         "Homepage": "https://standardenvs.com/",
         "Documentation": "https://standardenvs.com/docs/cli",
         "Support": "https://standardenvs.com/contact/",
+        "Repository": "https://github.com/standard-envs/standard-environments",
+        "Issues": "https://github.com/standard-envs/standard-environments/issues",
     }
 
 
-@pytest.mark.parametrize("directory", PACKAGES, ids=("ge-cli", "ge-cli-core"))
+@pytest.mark.parametrize("directory", PACKAGES, ids=PACKAGE_NAMES)
 def test_published_package_files(directory: Path) -> None:
     """Metadata identifies the license, readme, Python floor and sdist inputs."""
     document = _project(directory)
@@ -106,7 +112,7 @@ def _load_sdist_hook(directory: Path, monkeypatch: pytest.MonkeyPatch) -> type:
     return module.CustomBuildHook
 
 
-@pytest.mark.parametrize("directory", PACKAGES, ids=("ge-cli", "ge-cli-core"))
+@pytest.mark.parametrize("directory", PACKAGES, ids=PACKAGE_NAMES)
 def test_sdist_hook_is_registered(directory: Path) -> None:
     """Each published package registers its sdist custom build hook."""
     sdist = _project(directory)["tool"]["hatch"]["build"]["targets"]["sdist"]
@@ -114,7 +120,7 @@ def test_sdist_hook_is_registered(directory: Path) -> None:
     assert (directory / "hatch_build.py").is_file()
 
 
-@pytest.mark.parametrize("directory", PACKAGES, ids=("ge-cli", "ge-cli-core"))
+@pytest.mark.parametrize("directory", PACKAGES, ids=PACKAGE_NAMES)
 def test_sdist_hook_excludes_gitignore(
     directory: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -5,7 +5,7 @@ import type {
   LaunchOptionValue,
   RunTargetSelection,
 } from "@/contracts";
-import { isByokRoute } from "@/lib/harness-routing";
+import { isByokRoute, ownKeyCatalogModel } from "@/lib/harness-routing";
 
 /** The launch option a run's reasoning level rides on (`reasoning_effort_kwarg`). */
 export const EFFORT_OPTION = "reasoning_effort";
@@ -127,8 +127,9 @@ export function carryLaunchOptions(
   const next = previous.compaction === false ? withCompaction(rebuilt, false) : rebuilt;
   if (!previous.options || previous.gateway !== next.gateway) return next;
   if (next.gateway) {
-    if (previous.providerModelId !== next.providerModelId) return next;
-    const model = next.gatewayCatalogModel ?? previous.gatewayCatalogModel;
+    if (previous.providerModelId !== next.providerModelId || previous.credentialId !== next.credentialId) return next;
+    const carried = next.gatewayCatalogModel ?? previous.gatewayCatalogModel;
+    const model = carried ?? (next.credentialId ? pickedCatalogModel(agent, next, true) : undefined);
     const options = model ? offeredLaunchOptions(agent, next, model) :
       (agent.launchOptions ?? []).filter((option) => option.gatewayProviders?.length);
     const kept = Object.fromEntries(
@@ -136,7 +137,7 @@ export function carryLaunchOptions(
         options.some((option) => option.name === name && option.choices.includes(String(value))),
       ),
     );
-    const selection = model ? { ...next, gatewayCatalogModel: model } : next;
+    const selection = carried ? { ...next, gatewayCatalogModel: carried } : next;
     return Object.keys(kept).length ? { ...selection, options: kept } : selection;
   }
   const sameModel = previous.providerModelId === next.providerModelId;
@@ -173,7 +174,10 @@ export function pickedCatalogModel(
           isByokRoute(candidate) && candidate.credentialId === target.credentialId,
       )
     : undefined;
-  return find(route?.catalog.models) ?? find(agent.gatewayModels?.models);
+  const own = route?.catalog.freshness === "fresh" && target.providerModelId
+    ? ownKeyCatalogModel(route, target.providerModelId)
+    : find(route?.catalog.models);
+  return own ?? find(agent.gatewayModels?.models);
 }
 
 /** The launch-time refusal for a target's options, mirroring the server's rules;
@@ -198,7 +202,8 @@ export function launchOptionRefusal(
       !(target.keepsDefaultEffort && option.name === EFFORT_OPTION),
   );
   if (missing) {
-    const needs = `${model?.providerModelId ?? target.providerModelId ?? agent.name} needs a ${missing.name.replaceAll("_", " ")}`;
+    const id = gatewayRouted && target.credentialId ? target.providerModelId : model?.providerModelId;
+    const needs = `${id ?? target.providerModelId ?? agent.name} needs a ${missing.name.replaceAll("_", " ")}`;
     // A direct OpenRouter target cannot carry a tier-bound level (`_direct_target_without_effort`).
     if (!gatewayRouted && missing.catalogField === "efforts" && agent.credentialProvider === "openrouter") {
       return `${needs}; a direct OpenRouter target cannot carry one, so launch it through the gateway${alone ? "" : ", one target per launch"}.`;

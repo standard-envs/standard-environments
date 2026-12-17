@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1043-ownership-boundary"
+  at: "2026-12-17T05:19:58.093284Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0062-public-core-private-hosted-boundary.md lines 1-155 in full at b5a349d20 against packages/ge-core/src/ge_core/ports/identity.py:164 (IdentityProvider), packages/ge-core/src/ge_core/ports/runner.py:321 (RunnerLaunchMetering), packages/ge-core/src/ge_core/lanes.py:25,36 (LaneSpec, meters_compute), packages/ge-core/pyproject.toml:89-90 and packages/ge-criteria/pyproject.toml:13 (Harbor fork commit pins), services/api/src/ge_api/services/launch_gate.py:51 (require_prepaid_launch_balance, called by name from 11 non-test files under services/), services/api/src/ge_api/services/transfer_metering.py:246-253 (record_transfer_event records and settles ledger debits), and the STA-1042 plan document in Linear. ge-okf validate and impact passed on b5a349d20. The decisions restate the plan; nothing in them runs."
+  details: "Added ADR-0062: the public core and private hosted platform boundary (STA-1043)."

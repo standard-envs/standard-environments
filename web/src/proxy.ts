@@ -17,7 +17,7 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
 // The tab icon and link-preview card skip it (crawlers fetch them signed out), as does
 // api/blog/, the public site's Worker, which presents its own token or none.
 export const config = {
-  // WorkOS, Slack and GitHub reach api/workos/webhook, api/slack/interactions and the two
-  // api/github relays with signatures; LiteLLM's saved-keys route brings its own token.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/blog/|api/workos/webhook$|api/slack/interactions$|api/github/review-runners$|api/github/repo-sources$|api/internal/gateway/(?:saved-keys|tailnet)$|api/ge/(?:harnesses/versions|mcp-catalog/servers|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|uploads/[^/]+/files/\\d+)$).*)"],
+  // WorkOS, Stripe, Slack and GitHub sign deliveries to their relays.
+  // LiteLLM's saved-keys and record-switch routes bring their own token.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/blog/|api/workos/webhook$|api/stripe/webhook$|api/slack/interactions$|api/github/review-runners$|api/github/repo-sources$|api/internal/gateway/(?:saved-keys|record-switch)$|api/cli-proxy/[0-9a-f-]{36}/v1/[a-z_/]+$|api/ge/(?:harnesses/versions|mcp-catalog/servers|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|uploads/[^/]+/files/\\d+)$).*)"],
 };

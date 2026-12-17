@@ -4,6 +4,7 @@ required of every caller."""
 from __future__ import annotations
 
 from typing import cast
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -19,6 +20,8 @@ from trial_analysis_enqueue_support import (
 )
 from trial_analysis_support import USER
 
+from ge_api.db.tables import JobSubmission
+from ge_api.services import trial_analysis
 from ge_api.services.trial_analysis import enqueue_trial_analysis
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 
@@ -78,3 +81,45 @@ async def test_an_analysis_cannot_be_queued_without_a_meter(monkeypatch) -> None
 
     admission.ceiling.assert_not_called()
     assert scene.events == []
+
+
+async def test_a_spent_organization_queues_no_analysis(monkeypatch) -> None:
+    """The prepaid gate reads the submitter's launch organization after the ceiling,
+    and its refusal reaches the caller before any route or row."""
+    admission = _admission(monkeypatch)
+    gate = AsyncMock(
+        side_effect=SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+    )
+    monkeypatch.setattr(trial_analysis, "require_prepaid_launch_balance", gate)
+    scene = _gateway_scene()
+
+    with pytest.raises(SpendRefused):
+        await _enqueue(
+            scene,
+            meter=object(),
+            gateway_lifecycle=object(),
+            registry=_registry(_proof()),
+            catalogs=object(),
+        )
+
+    gate.assert_awaited_once_with(scene.session, user_id=USER)
+    admission.retry.assert_not_called()
+    assert scene.events == []
+
+
+async def test_an_analysis_is_filed_under_the_organization_it_read(monkeypatch) -> None:
+    """The job gets the organization the gate read, so a switch mid-request cannot
+    move the bill."""
+    _admission(monkeypatch)
+    checked = uuid4()
+    monkeypatch.setattr(
+        trial_analysis,
+        "require_prepaid_launch_balance",
+        AsyncMock(return_value=checked),
+    )
+    scene = _scene()
+
+    await _enqueue(scene, model="openai/gpt-x")
+
+    [job] = [event for event in scene.events if isinstance(event, JobSubmission)]
+    assert job.organization_id == checked

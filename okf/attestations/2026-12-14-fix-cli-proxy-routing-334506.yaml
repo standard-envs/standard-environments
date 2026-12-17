@@ -1,0 +1,66 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T00:44:55.440410Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0033 against the new CLI API proxy paragraph in landing/public/llms.txt. It names access methods for user credentials and keeps the existing public format."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T00:59:34.145855Z"
+  kind: reread
+  status: pass
+  method: "Read the proxy decisions against _store_or_request_listings, refreshable_sign_in, reresolve_for_retry and store_proxy_catalog. A refresh writes models and capabilities on the same credential, leaving login refresh and retry binding intact. Unrelated sections were not reread."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T00:59:34.145855Z"
+  kind: reread
+  status: pass
+  method: "Read the proxy decisions against _store_or_request_listings, refreshable_sign_in, reresolve_for_retry and store_proxy_catalog. A refresh writes models and capabilities on the same credential, leaving login refresh and retry binding intact. Unrelated sections were not reread."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T00:59:35.178770Z"
+  kind: reread
+  status: pass
+  method: "Checked the Codex listing and generic endpoint sections against codex_reasoning, discover_proxy and HttpxEndpointTransport. Compared ordinary GET and versioned GET model metadata on CLIProxyAPI and tested IP pinning. Did not reread unrelated vendor sections."
+- note: "okf/research/local-model-server-facts.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T00:59:35.178770Z"
+  kind: reread
+  status: pass
+  method: "Checked the Codex listing and generic endpoint sections against codex_reasoning, discover_proxy and HttpxEndpointTransport. Compared ordinary GET and versioned GET model metadata on CLIProxyAPI and tested IP pinning. Did not reread unrelated vendor sections."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T02:12:59.200302Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for API proxy, api_proxy and gateway key references in these dependent notes. Checked the edited Task QA and security paragraphs and the CLI path in web/src/proxy.ts. Did not reread unrelated authoring, comparison, historical reviews or docs page behavior."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T02:12:59.200302Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for API proxy, api_proxy and gateway key references in these dependent notes. Checked the edited Task QA and security paragraphs and the CLI path in web/src/proxy.ts. Did not reread unrelated authoring, comparison, historical reviews or docs page behavior."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T02:12:59.200302Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for API proxy, api_proxy and gateway key references in these dependent notes. Checked the edited Task QA and security paragraphs and the CLI path in web/src/proxy.ts. Did not reread unrelated authoring, comparison, historical reviews or docs page behavior."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T02:12:59.200302Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for API proxy, api_proxy and gateway key references in these dependent notes. Checked the edited Task QA and security paragraphs and the CLI path in web/src/proxy.ts. Did not reread unrelated authoring, comparison, historical reviews or docs page behavior."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T02:12:59.200302Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for API proxy, api_proxy and gateway key references in these dependent notes. Checked the edited Task QA and security paragraphs and the CLI path in web/src/proxy.ts. Did not reread unrelated authoring, comparison, historical reviews or docs page behavior."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "codex/cli-proxy-routing"
+  at: "2026-12-14T02:15:42.518338Z"
+  kind: reread
+  status: pass
+  method: "Read the Muse Code harness note and checked MODEL_PROVIDERS[\"muse\"], _credential_kinds, supports_proxy and plugin_gateway_channel. The Meta row still offers exactly oauth_subscription and api_key, has no proxy channel and keeps its own MuseModelsCatalog."

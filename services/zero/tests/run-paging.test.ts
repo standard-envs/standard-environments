@@ -285,8 +285,10 @@ const planned = plannedReplica();
  *  first keeps a whole window among the first *within* runs (every list read here is newest first, unbounded and holds no purged run). */
 const plannedReader: RunCountReader = {
   keys: /** Each key's stored count, leaving out a key no run holds. */ async keys => Object.fromEntries(keys.flatMap(key => key in planned.held ? [[key, planned.held[key]]] : [])),
-  fills: /** Whether the newest *within* runs hold a window that matches every set and *grouped*. */ async ({sets, grouped}, within) => [...planned.runs].reverse().slice(0, within)
-    .filter(run => (grouped === undefined || run.grouped === grouped) && sets.every(set => set.some(key => run.keys.includes(key)))).length >= RUN_WINDOW,
+  fills: /** Whether the newest *within* runs hold a window that matches every set and *grouped*. */ async (walks, viewerKeys) =>
+    walks.map(({walk: {sets, grouped}, within}) => [...planned.runs].reverse().slice(0, within)
+      .filter(run => (grouped === undefined || run.grouped === grouped)
+        && [...sets, viewerKeys].every(set => set.some(key => run.keys.includes(key)))).length >= RUN_WINDOW),
 };
 
 /** `runs.list` through Zero's own planner and cost model, as zero-cache runs it: the ids it returns in order, and the run rows SQLite visited. */
@@ -360,7 +362,7 @@ test('runs.list returns the same rows in the same order whichever key or the run
   for (const [driver, held] of [['scope', {[`cb:${BIG}`]: 1, 'user:u1': PLANNED_RUNS}], ['submitter', {[`cb:${BIG}`]: PLANNED_RUNS, 'user:u1': 1}],
     ['runs', {[`cb:${BIG}`]: PLANNED_RUNS, 'user:u1': PLANNED_RUNS}], ['planner', undefined]] as const) {
     const args = {scope, submittedBy: 'u1'}, context = {userId: 'u1', keys};
-    const counts = held && {keys: /** The case's counts. */ async () => held, fills: /** Every walk fills a window. */ async () => true};
+    const counts = held && {keys: /** The case's counts. */ async () => held, fills: /** Every walk fills a window. */ async () => [true]};
     const chosen = counts && await runDrivers(counts, [args], context);
     assert.equal(chosen && Object.values(chosen)[0], {scope: `cb:${BIG}`, submitter: 'user:u1', runs: null, planner: undefined}[driver]);
     assert.deepEqual((await plannedList(args, {...context, runDrivers: chosen})).ids, expected, `driven by the ${driver}`);

@@ -3778,6 +3778,40 @@ describe("AgentSelector launch options (layer 3)", () => {
   const maxTurns = () =>
     screen.queryByRole("spinbutton", { name: "codex max turns" });
 
+  it("labels the proxy and sends its listed Codex effort with the review pick", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    const id = "openai/gpt-6-luna";
+    const { credential } = nativeRouteFixtures();
+    const proxy = credential(OTHER_CREDENTIAL_ID, "work", {
+      provider: "openai", kind: "api_proxy", credentialSource: "byo_api_key",
+    });
+    const listed: AgentCatalogModel = {
+      ...astra, providerModelId: "gpt-6-luna", harborModelName: id, provider: "openai",
+      efforts: ["low", "medium", "high", "xhigh", "max"], contextLength: 272000,
+      inputModalities: ["text", "image"], outputModalities: ["text"],
+      supportedParameters: ["reasoning_effort"], price: null,
+    };
+    const routed: AgentRosterEntry = {
+      ...codex, credentialProvider: "openai", credentialKinds: ["api_key", "api_proxy"],
+      credentialChoices: [{
+        provider: "openai", credentialId: proxy.id, label: proxy.label, kind: "api_proxy", source: "byo_api_key", preferred: false,
+        modelCatalog: { state: "credential_derived", freshness: "fresh", choices: [id], models: [listed] },
+      }],
+    };
+    render(<AgentSelector {...selectorRoster([routed])} credentials={[proxy]}
+      targets={[{ harness: "codex", providerModelId: listed.providerModelId,
+        credentialId: proxy.id, credentialSource: "byo_api_key" }]} onTargetsChange={onTargetsChange} />);
+    expect(screen.getByText("work · CLI API proxy")).toBeInTheDocument();
+    expect(screen.getByText("272,000 context · text, image → text · reasoning_effort")).toBeInTheDocument();
+    expect(within(effort()!).queryByRole("option", { name: "ultra" })).toBeNull();
+    await user.selectOptions(effort()!, "xhigh");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([expect.objectContaining({
+      credentialId: proxy.id, options: { reasoning_effort: "xhigh" },
+    })]);
+    expect(onTargetsChange.mock.lastCall![0][0]).not.toHaveProperty("gateway");
+  });
+
   /** The selected supported effort reaches the gateway target callback. */
   it("offers supported OpenRouter effort and submits the selection", async () => {
     const user = userEvent.setup();

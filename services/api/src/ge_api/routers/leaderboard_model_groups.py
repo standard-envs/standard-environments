@@ -20,11 +20,15 @@ from ge_api.leaderboard_model_schemas import (
 from ge_api.routers.custom_benchmarks import http_error
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
-    completion_read,
+    completion_preview,
     judge_override,
     round_read,
 )
-from ge_api.schemas import DatasetLeaderboardProgressRead, RoundCompletionRead
+from ge_api.schemas import (
+    DatasetLeaderboardProgressRead,
+    RoundCompletionRead,
+    RoundCompletionRefusalRead,
+)
 from ge_api.services.benchmark_access import (
     benchmark_access,
     may_launch,
@@ -418,7 +422,8 @@ async def _completion_read(
     judge: list[str] | None,
     judge_credential_id: UUID | None,
     agent_credential_id: UUID | None,
-) -> RoundCompletionRead:
+    include_refusal: bool,
+) -> RoundCompletionRead | RoundCompletionRefusalRead:
     """One model group's round replayed with its model locked, on the caller's
     credentials and under the chosen judge, agent credential and CLI version."""
     override = judge_override(judge, judge_credential_id)
@@ -453,7 +458,7 @@ async def _completion_read(
         )
 
     try:
-        return completion_read(await round_read(plan))
+        return await completion_preview(plan, include_refusal=include_refusal)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
 
@@ -489,7 +494,7 @@ async def benchmark_round_gap(
 
 @router.get(
     "/custom-benchmarks/{owner_id}/leaderboard/model-groups/completion",
-    response_model=RoundCompletionRead,
+    response_model=RoundCompletionRead | RoundCompletionRefusalRead,
     responses=ROUND_COMPLETION_ERRORS,
 )
 async def benchmark_round_completion(
@@ -504,7 +509,8 @@ async def benchmark_round_completion(
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
     judge_credential_id: UUID | None = None,
     agent_credential_id: UUID | None = None,
-) -> RoundCompletionRead:
+    include_refusal: bool = False,
+) -> RoundCompletionRead | RoundCompletionRefusalRead:
     """Run-group requests that complete a benchmark model group's next round."""
     return await _completion_read(
         session,
@@ -520,6 +526,7 @@ async def benchmark_round_completion(
         judge=judge,
         judge_credential_id=judge_credential_id,
         agent_credential_id=agent_credential_id,
+        include_refusal=include_refusal,
     )
 
 
@@ -555,7 +562,7 @@ async def dataset_round_gap(
 
 @router.get(
     "/datasets/{owner_id}/leaderboard/model-groups/completion",
-    response_model=RoundCompletionRead,
+    response_model=RoundCompletionRead | RoundCompletionRefusalRead,
     responses=ROUND_COMPLETION_ERRORS,
 )
 async def dataset_round_completion(
@@ -571,7 +578,8 @@ async def dataset_round_completion(
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
     judge_credential_id: UUID | None = None,
     agent_credential_id: UUID | None = None,
-) -> RoundCompletionRead:
+    include_refusal: bool = False,
+) -> RoundCompletionRead | RoundCompletionRefusalRead:
     """Run-group requests that complete a dataset model group's next round."""
     return await _completion_read(
         session,
@@ -587,4 +595,5 @@ async def dataset_round_completion(
         judge=judge,
         judge_credential_id=judge_credential_id,
         agent_credential_id=agent_credential_id,
+        include_refusal=include_refusal,
     )

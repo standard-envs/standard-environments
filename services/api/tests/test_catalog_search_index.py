@@ -6,9 +6,11 @@ from __future__ import annotations
 import string
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+import tantivy
 
 from ge_api.services.catalog_search import (
     BENCH,
@@ -264,3 +266,39 @@ def test_stored_word_set_chunks_find_what_the_index_finds(tmp_path: Path) -> Non
             if matches(held, q)
         }
         assert mirrored == found, q
+
+
+def test_the_writer_hands_the_tokenizer_the_words_a_query_splits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NUL, U+001C and U+0085 separate words for `split_words` but not for the
+    whitespace tokenizer, so the writer joins `search_tokens` with spaces."""
+    texts: dict[str, list[str]] = {}
+
+    class _Document:
+        """Records the text each field of one document is given."""
+
+        def add_text(self, name: str, value: str) -> None:
+            """Keep *value* under *name*."""
+            texts.setdefault(name, []).append(value)
+
+        def add_integer(self, name: str, value: int) -> None:
+            """The document number is not text."""
+
+    monkeypatch.setattr(tantivy, "Document", _Document)
+    writer = CatalogIndexWriter(tmp_path / "version", _DATASETS, [])
+    added: list[object] = []
+    monkeypatch.setattr(writer, "_writer", SimpleNamespace(add_document=added.append))
+    writer.add(
+        uuid4(),
+        {NAMES: "Ab\x00C\x1cd\x85E", BODY: "\ufeffDog  A\u03a3"},
+        ["Kind:X"],
+        {},
+        (),
+    )
+    assert len(added) == 1
+    assert texts == {
+        NAMES: ["ab c d e"],
+        BODY: ["\ufeffdog a\u03c2"],
+        "facet": ["Kind:X"],
+    }

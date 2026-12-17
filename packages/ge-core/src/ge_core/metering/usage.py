@@ -40,6 +40,8 @@ BILL_DAY = ZoneInfo("America/Los_Angeles")
 IMPORT_LOCK = "compute_bill_import"
 #: The ledger account platform-absorbed compute posts to.
 PLATFORM_COMPUTE_ACCOUNT = "platform:compute"
+#: The ledger account organization transfer charges credit.
+PLATFORM_TRANSFER_ACCOUNT = "platform:transfer"
 
 
 def account_for(

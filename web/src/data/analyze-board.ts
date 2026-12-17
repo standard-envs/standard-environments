@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
-import { datasetJson } from "./dataset-client";
+import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
+import { DatasetRequestError, datasetJson } from "./dataset-client";
 
 const num = z.number().nullable();
 const spread = { n: z.number(), median: num, q1: num, q3: num, lo: num, hi: num };
@@ -105,6 +105,8 @@ export const boardSchema = z.object({
   }).optional().transform((u) => (u?.rounds.every((r) => r.retried !== undefined) ? u : undefined)),
   // The run groups the field statistics compare and how many tasks they all share; a board stored before it has none.
   compared: z.object({ configs: z.array(z.string()), tasks: z.number() }).optional(),
+  // Present on boards built under complete-rounds-only Analyze eligibility (STA-867).
+  full_rounds: z.boolean().optional(),
   configs: z.array(z.object({ config: z.string(), key: z.string(), value: num, mean: num, sd: num, ci_low: num, ci_high: num, attempts: num, ...spread })),
   pairs: z.array(z.object({ key: z.string(), a: z.string(), b: z.string(), delta: num, a_wins: z.number(), b_wins: z.number(), ties: z.number() })),
   outcomes: z.array(z.object({ config: z.string(), outcome_class: z.string(), no_answer: z.boolean(), refusal: z.boolean().optional().default(false), fclass: z.string().nullable(), trials: z.number() })),
@@ -154,6 +156,7 @@ const statusSchema = z.object({
   // A group saved or published whose first board is not built yet: only its mark is stored.
   building: z.boolean().default(false),
 });
+const setupStatusSchema = statusSchema.or(z.strictObject({ kind: z.literal("refused"), detail: z.string() }));
 const responseSchema = statusSchema.omit({ regrades: true, judging: true, invented_claims: true, replicated: true, building: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
 
 export type Board = z.infer<typeof boardSchema>;
@@ -177,6 +180,7 @@ export const analyzeBoardKey = (userId: string, sourceId: string) => ["analyze-b
 /** One board route of *source* (`""` the board, or a named read of it), through its kind's API client. */
 async function boardJson(source: BoardSource, route: "" | "/status" | "/new-trials", signal: AbortSignal): Promise<unknown> {
   const params = new URLSearchParams("settingsId" in source ? { settings_id: source.settingsId } : { group_id: source.groupId });
+  if (route === "/status" && "settingsId" in source) params.set("include_refusal", "true");
   if ("partitionId" in source && source.partitionId) params.set("partition_id", source.partitionId);
   if (source.kind === "dataset") return datasetJson(`/datasets/${encodeURIComponent(source.id)}/analyze${route}?${params}`, signal);
   return fetchCustomBenchmarkJson(`/custom-benchmarks/${source.id}/analyze${route}?${params}`, { signal });
@@ -187,9 +191,14 @@ export async function fetchAnalyzeBoard(source: BoardSource, signal: AbortSignal
   return responseSchema.parse(await boardJson(source, "", signal));
 }
 
-/** A group's board ids, score flags and regrade counts, under the board read's rule. */
+/** Read the board's status, keeping the source's refusal error for an unavailable setup. */
 export async function fetchAnalyzeBoardStatus(source: BoardSource, signal: AbortSignal): Promise<BoardStatus> {
-  return statusSchema.parse(await boardJson(source, "/status", signal));
+  const status = ("settingsId" in source ? setupStatusSchema : statusSchema).parse(await boardJson(source, "/status", signal));
+  if ("kind" in status) {
+    const RequestError = source.kind === "dataset" ? DatasetRequestError : CustomBenchmarkRequestError;
+    throw new RequestError(status.detail, 404);
+  }
+  return status;
 }
 
 const newTrialsSchema = z.object({
@@ -228,7 +237,14 @@ export function assembleBoard(parts: readonly Omit<BoardPart, "digest">[]): Reco
   for (const { part, content } of documentParts(parts)) {
     const [section, ...keys] = JSON.parse(part) as string[];
     if (section === "board") Object.assign(document, content);
-    else if (keys.length) runs.set(section, [...(runs.get(section) ?? []), [part, content as unknown[]]]);
+    else if (keys.length) {
+      let bucket = runs.get(section);
+      if (!bucket) {
+        bucket = [];
+        runs.set(section, bucket);
+      }
+      bucket.push([part, content as unknown[]]);
+    }
     else document[section] = content;
   }
   // Rows join by key, so a split section's order is only made the same as the API's.

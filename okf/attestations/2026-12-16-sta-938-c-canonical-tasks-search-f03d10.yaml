@@ -1,0 +1,31 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T11:41:42.452397Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because catalog-search-index.md changed. Searched the note with grep -i -E for search_text, ILIKE, icontains, search_lower, split_words, search_tokens, splitSearchWords, canonicalBenchmarks, taskCount, keyword, lowercase, lower(, Tantivy, whitespace, STA-938, q=, member search. Its hits, line 112 (benchmark metadata matches datasets.search_text) and 128 (grep_tasks uses the trigram index on task_metadata_documents.search_text), sit in lines 105-130, which I read: they describe the builder's REST benchmark search and greps, which STA-938-C does not change. The Tantivy writer change splits index tokens the builder's search_tasks reads, which the note does not describe at token level; the rest of the note was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T11:41:44.704299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched each note with grep -i -E for search_text, ILIKE, icontains, search_lower, split_words, search_tokens, splitSearchWords, canonicalBenchmarks, taskCount, keyword, lowercase, lower(, Tantivy, whitespace, STA-938, q=, member search and found no hit, so neither discusses canonical member search, its lowercase or its words; the notes were not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T11:41:44.704299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched each note with grep -i -E for search_text, ILIKE, icontains, search_lower, split_words, search_tokens, splitSearchWords, canonicalBenchmarks, taskCount, keyword, lowercase, lower(, Tantivy, whitespace, STA-938, q=, member search and found no hit, so neither discusses canonical member search, its lowercase or its words; the notes were not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T11:41:55.292893Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/benchmarks.json changed (the Tasks tab row now states the search word rule). Searched the note with grep -i -E for search_text, ILIKE, icontains, search_lower, split_words, search_tokens, splitSearchWords, canonicalBenchmarks, taskCount, keyword, lowercase, lower(, Tantivy, whitespace, STA-938, q=, member search. Its two hits, line 167 (an unrecognized schema keyword) and 316 (spaces or tabs in a CODEX_HOME line), are unrelated to the guide's search text; the rest of the note was not read."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-938-c-canonical-tasks-search"
+  at: "2026-12-16T12:12:38.010614Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note (290 lines). Checked against the code: search_tokens and split_words (catalog_search.py:87-102), SEARCH_WORD_CHARACTERS 100, the SearchScope table (:68-74), the whitespace tokenizer and the writer's add (:131-164), the 503 (:77-83, :463-465), CatalogSearchHolder start, notices and resync (:371-445), the build's benchmark-or-public_member read and names/body/meta/bench texts (catalog_search_build.py:107, :155, :223-250), keeping the newest two versions (:450), the workflow's 60 s and 2 min gaps and continue-as-new (workflows/catalog_search.py:16-60), the generated JSON (Unicode 15.1.0, width 100, 1,432 one-to-one code points, the U+0130 expansion), migration 8e0d251960a9's translate over A-Z, this PR's migration 1b6d2fb52966 and routers/tasks.py at origin/main (title and name ILIKE). The ILIKE gap and the timing table are from this PR's scratch PostgreSQL 18.7 runs. Not checked: the production figures (203,095 tasks, 28.5 s, 1,055 private tasks, 269 a day, RandomBench's 362 members, the word-set timings), the trigger column lists (lines 96-114), the failure backoff arithmetic (lines 249-259) and A's 5,560,315-string equivalence run."
+  details: "Generated word rule: member search_text set by the 1b6d2fb52966 trigger and matched by canonicalBenchmarks.tasks and taskCount; GET /tasks keeps ILIKE for non-benchmark tasks, with its measured cost; CatalogIndexWriter.add gives the tokenizer search_tokens joined by spaces."

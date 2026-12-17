@@ -1,0 +1,42 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "deepseek/sta-888-transform-batch-limit"
+  at: "2026-12-13T00:22:12.175721Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed sentences against services/zero/src/handler.ts:72-79 (both transform-array maxima removed; ids, name enums, arg shapes and the body bound unchanged), body.ts:1 MAX_REQUEST_BYTES = 262144, and the STA-888 real-HTTP harness result (101 signed-in and 101 public answered; malformed final item 400, private name 401, bad credentials 401, 300 KiB 413). The rest of each note was not re-read."
+  details: "Names what bounds a transform batch: the 256 KiB body and each query's argument schema, with the two 100-query array maxima removed (STA-888)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "deepseek/sta-888-transform-batch-limit"
+  at: "2026-12-13T00:22:12.175721Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed sentences against services/zero/src/handler.ts:72-79 (both transform-array maxima removed; ids, name enums, arg shapes and the body bound unchanged), body.ts:1 MAX_REQUEST_BYTES = 262144, and the STA-888 real-HTTP harness result (101 signed-in and 101 public answered; malformed final item 400, private name 401, bad credentials 401, 300 KiB 413). The rest of each note was not re-read."
+  details: "Names what bounds a transform batch: the 256 KiB body and each query's argument schema, with the two 100-query array maxima removed (STA-888)."
+- note: "okf/architectures/campaigns.md"
+  by: "deepseek/sta-888-transform-batch-limit"
+  at: "2026-12-13T00:22:17.468233Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because zero-display-sync.md, which it lists as a source, changed what bounds a transform batch. Searched it for '100 quer', 'transform', 'query limit', 'handler.ts' and 'ZERO_SEARCH' and found 0 hits; it only links to zero-display-sync elsewhere. Not read otherwise."
+  details: "Removing the transform-query count cap touches no statement in this note."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "deepseek/sta-888-transform-batch-limit"
+  at: "2026-12-13T00:22:19.661697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because zero-display-sync.md, which it lists as a source, changed what bounds a transform batch. Searched it for '100 quer', 'transform', 'query limit', 'handler.ts' and 'ZERO_SEARCH' and found 0 hits. Not read otherwise."
+  details: "Removing the transform-query count cap touches no statement in this research note."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-888-transform-batch-limit"
+  at: "2026-12-13T02:57:00.871991Z"
+  kind: reread
+  status: pass
+  method: "Read the run-list planning and phase-log passages and the signed-in transform paragraph against services/zero/src/{queries,permissions,handler}.ts and the affected handler and reader tests. The rest of each note was not reread."
+  details: "STA-888 PR 3932 batches all distinct optional run-list walks in one statement after the count. The array result follows walk order. The existing planner fallback keeps the viewer-key predicates."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-888-transform-batch-limit"
+  at: "2026-12-13T02:57:00.871991Z"
+  kind: reread
+  status: pass
+  method: "Read the run-list planning and phase-log passages and the signed-in transform paragraph against services/zero/src/{queries,permissions,handler}.ts and the affected handler and reader tests. The rest of each note was not reread."
+  details: "STA-888 PR 3932 batches all distinct optional run-list walks in one statement after the count. The array result follows walk order. The existing planner fallback keeps the viewer-key predicates."

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any, cast
 from uuid import UUID
 
@@ -23,7 +24,13 @@ from ge_api.db.tables import (
     TaskShare,
     Trial,
 )
-from ge_api.services.benchmark_access import organization_run, shared_job
+from ge_api.schemas import WorkbenchTargets
+from ge_api.services.benchmark_access import (
+    CandidateJobIds,
+    organization_run,
+    shared_job,
+    shared_job_exists,
+)
 from ge_api.services.benchmark_access import ran_a_draft as ran_a_draft
 from ge_api.services.task_access import (
     QueryViewer,
@@ -128,16 +135,12 @@ def _own_or_public(principal: Principal) -> tuple[sa.ColumnElement[bool], ...]:
     return Trial.submitted_by == principal.user_id, public_task_trial_clause()
 
 
-def trial_readable_to(
-    principal: Principal | None, *, benchmark_id: Any | None = None
+def _trial_readable_with(
+    principal: Principal | None,
+    allowed: sa.ColumnElement[bool],
+    shared: sa.ColumnElement[bool],
 ) -> sa.ColumnElement[bool]:
-    """Authorize a caller or synthetic benchmark audience for retained trial access."""
-    allowed = trial_evidence_allowed(principal)
-    if principal is not None and principal.is_admin:
-        return allowed
-    if principal is None and benchmark_id is None:
-        return sa.and_(allowed, public_task_trial_clause())
-    shared = shared_job(principal, Trial.job_id, benchmark_id=benchmark_id)
+    """Combine trial evidence privacy with ownership, public, org and *shared*."""
     if principal is None:
         return sa.and_(allowed, sa.or_(public_task_trial_clause(), shared))
     return sa.and_(
@@ -149,6 +152,27 @@ def trial_readable_to(
             grades_own_run(principal),
         ),
     )
+
+
+def trial_readable_to(
+    principal: Principal | None,
+    *,
+    benchmark_id: Any | None = None,
+    candidate_job_ids: CandidateJobIds | None = None,
+) -> sa.ColumnElement[bool]:
+    """Authorize a caller or synthetic benchmark audience for retained trial access."""
+    allowed = trial_evidence_allowed(principal)
+    if principal is not None and principal.is_admin:
+        return allowed
+    if principal is None and benchmark_id is None:
+        return sa.and_(allowed, public_task_trial_clause())
+    shared = shared_job(
+        principal,
+        Trial.job_id,
+        benchmark_id=benchmark_id,
+        candidate_job_ids=candidate_job_ids,
+    )
+    return _trial_readable_with(principal, allowed, shared)
 
 
 def grades_own_run(principal: Principal) -> sa.Exists:
@@ -175,7 +199,10 @@ def _unpurged() -> sa.ColumnElement[bool]:
 
 
 def trial_visible_to(
-    principal: Principal | None, *, benchmark_id: Any | None = None
+    principal: Principal | None,
+    *,
+    benchmark_id: Any | None = None,
+    candidate_job_ids: CandidateJobIds | None = None,
 ) -> sa.ColumnElement[bool]:
     """Return visible trials for a caller or the row's least-privileged audience."""
     if principal is not None and principal.is_admin:
@@ -184,8 +211,24 @@ def trial_visible_to(
         return trial_readable_to(None)
     return sa.and_(
         _unpurged(),
-        trial_readable_to(principal, benchmark_id=benchmark_id),
+        trial_readable_to(
+            principal,
+            benchmark_id=benchmark_id,
+            candidate_job_ids=candidate_job_ids,
+        ),
     )
+
+
+def trial_visible_to_candidates(
+    principal: Principal, candidate_job_ids: CandidateJobIds
+) -> sa.ColumnElement[bool]:
+    """`trial_visible_to` anchored to *candidate_job_ids* via positive `EXISTS`, for
+    enclosing `EXISTS` set checks where NULL-job FALSE matches UNKNOWN."""
+    allowed = trial_evidence_allowed(principal)
+    if principal.is_admin:
+        return allowed
+    shared = shared_job_exists(principal, Trial.job_id, candidate_job_ids)
+    return sa.and_(_unpurged(), _trial_readable_with(principal, allowed, shared))
 
 
 def trial_plainly_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
@@ -252,6 +295,58 @@ def campaign_job(
                 Trial.trial_id == CampaignTask.trial_id, signed_in_trial_clause()
             ),
         ),
+    )
+
+
+def job_detail_granted_to(
+    principal: Principal, job_ids: Collection[UUID], *, board: bool
+) -> sa.ColumnElement[bool]:
+    """Grant job detail beyond ownership, including board jobs when requested."""
+    candidates = tuple(job_ids)
+    grants = [
+        shared_job(principal, JobSubmission.job_id, candidate_job_ids=candidates),
+        organization_run(principal, JobSubmission.job_id, candidate_job_ids=candidates),
+    ]
+    if board:
+        grants.append(campaign_job(JobSubmission.job_id))
+    return sa.and_(job_evidence_allowed(principal), sa.or_(*grants))
+
+
+def job_readable_to(
+    principal: Principal, job_ids: Collection[UUID], *, board: bool
+) -> sa.ColumnElement[bool]:
+    """Authorize job detail by ownership, share, organization or campaign board."""
+    return sa.or_(
+        job_owned(principal),
+        job_detail_granted_to(principal, job_ids, board=board),
+    )
+
+
+async def workbench_targets(
+    session: AsyncSession, principal: Principal, task_ids: set[UUID], job_ids: set[UUID]
+) -> WorkbenchTargets:
+    """Check exact task and job targets in one batch after authorizing the response."""
+    queries = []
+    if task_ids:
+        queries.append(
+            sa.select(sa.cast(sa.null(), sa.Uuid()), Task.task_id).where(
+                Task.task_id.in_(task_ids), visible_to(principal)
+            )
+        )
+    if job_ids:
+        queries.append(
+            sa.select(JobSubmission.job_id, Task.task_id)
+            .join(Task, Task.task_id == JobSubmission.task_id)
+            .where(
+                JobSubmission.job_id.in_(job_ids),
+                visible_to(principal),
+                job_readable_to(principal, job_ids, board=True),
+            )
+        )
+    rows = (await session.execute(sa.union_all(*queries))).all() if queries else ()
+    return WorkbenchTargets(
+        tasks=[task for job, task in rows if job is None],
+        jobs={job: task for job, task in rows if job is not None},
     )
 
 

@@ -10,6 +10,7 @@ sources:
   - "okf/architectures/gcp-control-plane.md"
 depends_on: []
 covers:
+  - "infra/control-plane/dev/tests/org_spend_threshold.tftest.hcl"
   - "packages/ge-core/src/ge_core/metering/__init__.py"
   - "packages/ge-core/src/ge_core/metering/charges.py"
   - "packages/ge-core/src/ge_core/metering/cost_classes.py"
@@ -33,6 +34,7 @@ covers:
   - "packages/ge-core/tests/test_metering_pricing.py"
   - "packages/ge-core/tests/test_metering_registries.py"
   - "packages/ge-core/tests/test_price_catalog.py"
+  - "packages/ge-core/tests/test_transfer_pricing.py"
   - "services/api/migrations/versions/20261018_compute_usage_books.py"
   - "services/api/migrations/versions/20261114_compute_usage_stored_reads.py"
   - "services/api/migrations/versions/20261201_compute_usage_launch_rates.py"
@@ -41,22 +43,34 @@ covers:
   - "services/api/migrations/versions/20261203_compute_usage_attempt_views.py"
   - "services/api/migrations/versions/20261207_compute_markup_125.py"
   - "services/api/migrations/versions/20261208_compute_charges.py"
+  - "services/api/migrations/versions/20261213_compute_spend_alerts.py"
   - "services/api/migrations/versions/20261212_usage_close_marks.py"
   - "services/api/migrations/versions/20261212_usage_close_backfill.py"
   - "services/api/migrations/versions/20261213_usage_close_pending_stats.py"
+  - "services/api/migrations/versions/20261213_compute_usage_attempt_sort_indexes.py"
+  - "services/api/migrations/versions/20261213_compute_usage_active.py"
+  - "services/api/migrations/versions/20261214_transfer_metering.py"
+  - "services/api/migrations/versions/20261215_stripe_transfer_deliveries.py"
   - "services/api/src/ge_api/db/tables/jobs.py"
+  - "services/api/src/ge_api/db/tables/__init__.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
+  - "services/api/src/ge_api/db/tables/stripe_billing.py"
   - "services/api/src/ge_api/routers/charges.py"
   - "services/api/src/ge_api/routers/compute_usage.py"
   - "services/api/src/ge_api/services/compute_charges.py"
   - "services/api/src/ge_api/services/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage_projection.py"
   - "services/api/src/ge_api/services/compute_usage_stored.py"
+  - "services/api/src/ge_api/services/transfer_metering.py"
   - "services/api/tests/test_compute_charges.py"
+  - "services/api/tests/test_compute_usage_active_migration.py"
   - "services/api/tests/test_compute_usage_api.py"
   - "services/api/tests/test_compute_usage_projection.py"
   - "services/api/tests/test_compute_usage_stored.py"
   - "services/api/tests/test_compute_usage_view_rebuild.py"
+  - "services/api/tests/test_transfer_metering.py"
+  - "services/api/tests/test_transfer_metering_migration.py"
+  - "services/api/tests/test_stripe_transfer_delivery_migration.py"
   - "services/worker/src/ge_worker/billing_job.py"
   - "services/worker/src/ge_worker/billing_sync.py"
   - "services/worker/src/ge_worker/lost_launches.py"
@@ -79,6 +93,7 @@ covers:
   - "web/src/app/(app)/settings/compute-usage.tsx"
   - "web/src/app/(app)/settings/compute-usage.test.tsx"
   - "web/src/lib/compute-feature-label.ts"
+  - "web/src/lib/compute-feature-label.test.ts"
   - "web/src/data/charges-client.ts"
   - "web/src/data/charges-hooks.ts"
   - "web/src/data/charges-hooks.test.tsx"
@@ -108,7 +123,7 @@ month rollups only distinguish `platform:compute` from non-platform accounts.
 
 ## The books
 
-Eight append-only tables (`services/api/src/ge_api/db/tables/compute_usage.py`), each
+Ten append-only tables (`services/api/src/ge_api/db/tables/compute_usage.py`), each
 refusing `UPDATE` and `DELETE` through `compute_usage_append_only()`, with soft
 references only, so a deleted job, analysis or user keeps its usage (R20):
 
@@ -125,10 +140,12 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
   `user_id`, populated on insert by `trg_compute_usage_attempts_fill_organization`
   (`attempt_organization(NEW.subject_kind, NEW.subject_id, NEW.user_id)::text` when
   `NEW.organization_id IS NULL AND NEW.user_id IS NOT NULL`, copying the parent
-  `job_submissions` or `analyses` `organization_id` first and falling back to
-  `launch_organization(NEW.user_id)`);
+  `job_submissions`, `analyses`, `task_qa_sessions` or `trace_groups` `organization_id`
+  first and falling back to `launch_organization(NEW.user_id)`); since STA-950 the Task QA
+  and trace conversion recorders also pass the organization their row was admitted under;
   the migration backfilled historical attempts by disabling and re-enabling
   `trg_compute_usage_attempts_append_only` inside the same transaction.
+- `compute_usage_starts` (since 2026-12-13, STA-931, [ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), written once (`ON CONFLICT DO NOTHING`) when an open attempt enters its billable running state (`running_at`). Batch trial phases emit starts from `GcpBatchRunner._write_handle` (`_phase_starts` -> `LaunchMeter.started` -> `JobUsageMeter.started` / `record_start`); Cloud Run jobs and Batch plugin runs (`BatchPluginJobs`) call `record_cloud_run_start` from their `poll` activities (`plugin_runs.poll`, `task_qa.poll`, `trace_conversions.poll`) once `ExecutionState.RUNNING` carries `view.start_time`. To heal Cloud Run cold starts (initial `poll` before `start_time`), transient DB errors, and pre-migration running jobs without new timers or provider API calls, both `mark_cloud_run_looks` and `mark_batch_looks` in `reconcile_remote_lanes` pass still-running views to batched fail-open `record_missing_starts()` (joining `compute_usage_active WHERE running_at IS NULL`).
 - `compute_usage_closes`, written once when the attempt stops, carrying the outcome,
   the payer and the payer rule's version.
 - `compute_usage_measurements` (since 2026-11-01), written with the close of an attempt
@@ -141,6 +158,22 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
 - `compute_bill_lines`: the export summed per import key, in micro-dollars, so a
   month's lines sum to the invoice exactly.
 - `compute_prices` (tagged by `source`: `bill_export` or `catalog`), `compute_markups` (2.0 from 2026-08-01, 1.25 from 2026-12-08) and `compute_month_closes`.
+- `transfer_usage_events` (since 2026-12-14, STA-957, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), recording per-user/org transfer events (`task_pull`, `harness_pull`, `mcp_pull`, `artifact_download`, `vm_transfer`, `task_push`, `trace_push`) with exact `bytes` and `Numeric` micro-dollar cost/charge (`cost_micros_per_gib`, `charge_micros_per_gib`, `cost_micros`, `charge_micros`) plus optional unique `event_key` for idempotency. An `AFTER INSERT` statement trigger appends affected Pacific `YYYY-MM` months into `compute_usage_view_asks`. Its mutable companion `transfer_ledger_watermarks(organization_id, unposted_micros, updated_at)` accumulates sub-cent micro-dollars per enrolled organization and settles whole-cent `transfer_charge` ledger debits (`organization:<id>` -> `platform:transfer`) atomically in `record_transfer_event` (`services/api/src/ge_api/services/transfer_metering.py`), also enqueuing `stripe_usage_deliveries` (`attempt_id = NULL`, `transfer_event_id = event_id`, `identifier = ge:transfer:{event_id}`) and sending `queue:stripe-usage` when `stripe_usage_from` covers `occurred_at` (STA-983). `MeteredStreamingResponse` and `MeteredResponse` wrap ASGI `send` to count exact transmitted body bytes on non-`HEAD` 2xx responses and record once in a shielded `finally:` session.
+
+STA-958 records local upload and download traffic in that book. The owner transfer
+reconciliation includes zero-cost ingress for accepted task, harness, skill overlay and
+trace uploads. `LocalTransfer` assigns the stored feature and subject pair before the
+recorder writes each event. User-visible Charges includes the paid download features.
+
+`TRANSFER_SKU` classifies the documented Cloud Storage within-zone and cross-zone
+transfer SKUs, Artifact Registry inter-region SKUs and Cloud NAT processing SKUs by
+route. Cloud NAT processing matches the verified global `Networking Cloud Nat Data
+Processing` prefix first and keeps the legacy `NAT Gateway: Data processing charge`
+alias; gateway uptime, NAT IP and Private NAT SKUs stay unpriced. Transfer rate lookup
+uses only rows classified to the requested kind, leaving missing prices unpriced;
+for each matched prefix and region, Catalog prices take precedence over bill-export
+prices. This registry does not assign
+routes to VM measurements; that wiring is separate.
 
 An estimate (`pricing.py`) prices each billable part of an attempt's shape (cores,
 RAM, boot disk, GPUs, Cloud Run CPU and memory) at the newest `compute_prices` row in
@@ -293,8 +326,16 @@ holds, Cloud Build and review runners are platform lines. A review runner is a B
 `review-runners` row claims a review runner's lines by resource name before `batch-vm` does,
 and since `2026-12-12.1` (STA-842) a second `review-runners` row also claims Compute Engine
 lines whose `batch_job_id` starts with `review-runner-` (such as External IP lines, which omit
-`resource_name`), so allocation no longer splits their cost over users' attempts. Lines imported
-before each rule keep their class. `failure_class` applies the same reasons to evaluation
+`resource_name`), so allocation no longer splits their cost over users' attempts. Since
+`2026-12-15.1` (STA-1000) a `zero-pilot` row, after `control-plane-vms`, claims Compute Engine
+lines whose resource is `ge-dev-zero` (the Zero VM) or `ge-dev-zero-data` (its data disk), bare or
+as a path, as always-on. A line an earlier row (reservation hold, review runner or job) matches
+keeps that row's class. These lines were unattributed before. The owner's month view now counts
+them under always-on Compute Engine. Allocation reads only `run_compute` lines and charges read
+none, so both are unchanged. `is_transfer_bill_line` keeps its own control-plane regex, so Zero's
+egress stays out of owner transfer billed cents. Lines imported before each rule keep their class,
+so a key restated after a release can have lines in both classes. `failure_class` applies the same
+reasons to evaluation
 statistics: a system error kind or platform reason is `system` and stays out of a
 model's rates (GE Analyze's export and Compare runs), anything else is `agent`;
 `USER_PAID_REASONS` changes only the payer, so `artifact_collection_failed` stays `system`.
@@ -304,8 +345,8 @@ model's rates (GE Analyze's export and Compare runs), anything else is `agent`;
 The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs daily at
 00:30 UTC from Cloud Scheduler with its own CPU and connections: it syncs public list prices
 from the Cloud Billing Catalog API (`ge_core.adapters.price_catalog`, `ge_worker.price_catalog`,
-Compute Engine `6F81-5844-456A` and Cloud Run `152E-C115-5142`, using ADC with no API key and
-expanding multi-region SKUs per region), imports the bill, then
+Compute Engine `6F81-5844-456A`, Cloud Run `152E-C115-5142`, Cloud Storage `95FF-2EF5-5EA1`, Artifact Registry `149C-F9EC-3994`, and Networking `E505-1604-58F8`, using ADC with no API key and
+expanding multi-region SKUs per region — normalizing global addresses and global transfer SKUs via `price_region_for`), imports the bill, then
 prices the books. A failed Catalog API read is logged and does not stop the bill import or
 allocation. The worker's folded `usage_close` step still runs on the worker because
 only the worker reads a lane's phase report (attempts closed there wait up to a day for the
@@ -434,7 +475,9 @@ and one day's 11,458 bill lines took 0.45 s in one insert. A new bill line asks
 for its booked month and its usage month. Each ask wakes `queue:compute-usage`, and
 the worker's control consumer (`services/compute_usage_stored.py`) rewrites the asked rows with
 `attempt_numbers` and `month_lines`, the same calculators a read used before, then deletes the
-asks it answered. The consumer drains what waits at start, retries a failed pass on a backoff
+asks it answered. On Cloud SQL the control worker with `usage_close_enabled` owns that consumer.
+Local workers on shared Cloud SQL leave the asks for it, and isolated Postgres workers still
+rebuild their own views. The consumer drains what waits at start, retries a failed pass on a backoff
 that doubles with no ceiling, and no reconcile row wakes it (the `compute-usage-asks` row went
 with PR 35a, 2026-11-17): the next ask's insert ends a long wait. A pass that finds another
 worker holding its rewrite lock counts as failed too, so a holder that exits before its commit
@@ -466,12 +509,21 @@ only month the run asks for. The month close still reads the books live under th
 
 The same consumer also prepares `compute_usage_month_views`, one owner-keyed document per
 month with its lines, raw totals, user-paid totals, users, per-user ranked `user_features`
-(since version 2), `organizations` (since version 3), each sum's `charged_cents` (since `VIEWS_VERSION = 4`), accuracy, days and close, plus `compute_usage_attempt_views`
+(since version 2), `organizations` (since version 3), each sum's `charged_cents` (since version 4), an owner-only `transfer` reconciliation summary comparing estimated transfer cost, user-charged transfer cents, and billed egress/NAT lines outside `RUN_COMPUTE` (introduced at `VIEWS_VERSION = 5`, STA-957, and recomputed at `VIEWS_VERSION = 6`, STA-993, so stored owner views include Cloud NAT processing; the shared attempt projection version follows the same constant, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), accuracy, days and close, plus `compute_usage_attempt_views`
 (migration `e8c4b1f92a61`, 2026-12-03, STA-225), one owner-keyed row per attempt (`attempt_id`
 PK) carrying `organization_id` (migration `c41f7d90b2e6`: the attempt's, or `platform`; null on a
 row not yet rewritten) and its REST sort columns (`month`, `user_id`, `feature`, `started_at_key`,
 `attempt_key`, `has_estimate`, `estimate_cents`, `has_billed`, `billed_cents`, `outcome`) and
-raw JSON `document` before markup. In the same transaction as `compute_usage_month_views`,
+raw JSON `document` before markup. Since migration `c874a1f9e302` (2026-12-13, STA-874), three
+concurrent composite sort indexes (`ix_compute_usage_attempt_views_month_user_{billed,estimate,outcome}`)
+cover `(month, user_id, <sort keys DESC>, started_at_key DESC, attempt_key, attempt_id, organization_id, feature, owner_key)`
+so Zero avoids full SQLite temp B-tree sorts on large user-months and filters trailing scope/owner columns inside
+the index without heap lookups (retaining `month_user` and `month_user_feature` for `started`; rare feature slices
+sorted by `billed`/`estimate`/`outcome` scan the user-month index entries rather than `month_user_feature`).
+Because production Zero runs without PostgreSQL DDL event triggers, the migration calls `zero_publication.notify`
+once after all three concurrent builds succeed, advancing the publication generation and triggering a full Zero
+replica resync (nothing serves `:4848` during the resync and first backup; 3 to 8 minutes for the copy alone in
+2026-12-04–12-06 Cloud SQL logs per `infra/zero/README.md`, while clients fall back to REST). In the same transaction as `compute_usage_month_views`,
 `_sync_attempt_views` compares each attempt's mutable fingerprint (`attempt_fingerprint`)
 against stored rows, fetches and upserts only changed or new attempts in wire-limit batches
 (`32,767 // 15` rows) with `ON CONFLICT (attempt_id) DO UPDATE ... WHERE ... IS DISTINCT FROM ...` so unchanged
@@ -544,11 +596,31 @@ so every close path (live meter, terminal ack, reconcile sweep, Cloud Run jobs, 
 posts it once. It posts only for an organization whose `organizations.charges_from` is set and at
 or before the attempt's launch, and never 0 cents. Every organization's `charges_from` is NULL
 until one is enrolled, and a trigger refuses one before the clock at that write (`clock_timestamp()`), so no charge shown before
-enrollment becomes an entry. Nothing reads the entries yet: no balance, gate or payment.
+enrollment becomes an entry. Since STA-920 ([ADR-0043](../adrs/adr-0043-organization-balance-and-grants.md))
+each entry moves its organization's `organization_billing.balance_cents` at commit.
+[Stripe Checkout](organizations.md#stripe-checkout-sta-937) funds that same balance, and
+successful refunds and dispute withdrawals lower it. A failed or canceled refund restores its posted debit.
+Since STA-950 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)) the launch gate reads it,
+subtracts that organization's running work (`in_flight_charges` with `launched_from` set to
+`charges_from`), and refuses new work for an enrolled prepaid organization left at 0 cents or
+less ([organizations](organizations.md#prepaid-launch-gate-sta-950)).
+
+With [Stripe usage enrollment](../adrs/adr-0047-stripe-usage-meter-delivery.md),
+the close also writes a meter delivery in the ledger transaction (and since STA-983,
+whole-cent `transfer_charge` ledger debits write `stripe_usage_deliveries` rows with
+`attempt_id = NULL`, `transfer_event_id = event_id`, and `identifier = ge:transfer:{event_id}`
+when `stripe_usage_from` covers `occurred_at`; any pre-boundary sub-cent watermark remainder
+rides into the first post-`stripe_usage_from` whole-cent debit). The launch
+must meet both `charges_from` and `stripe_usage_from`, including on a recovery
+close or backfill. `stripe_usage_from` defaults to NULL, accepts a future time
+for billable organizations, and excludes attempts launched before that time.
+The control worker sends the ledger's whole cents to the configured Stripe
+meter. It records delivery and failures in the private outbox. Settings →
+Charges continues to read the local usage books and wallet.
 
 The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
-unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them. Both leave out launches before
-`CHARGES_FROM` and attempts with no user.
+unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them (`VIEWS_VERSION = 5` in STA-957 adds transfer charges and the owner-only `transfer` reconciliation summary; `VIEWS_VERSION = 6` in STA-993 recomputes stored owner month views after Cloud NAT processing classification, and the shared attempt projection version moves with it). Both leave out launches before
+`CHARGES_FROM` and attempts with no user. `sync_charges` also unions user-paid non-ingress `transfer_usage_events` grouped per `(month, organization_id, user_id, feature)` into `compute_charge_totals` and one `subject_kind='transfer_month'`, `subject_id=month` row in `compute_charges` (rounded half-up from exact summed `charge_micros`, exposing zero cost/markup/rate columns), and `months()` / `ask_for_stale_rows()` union `transfer_usage_events` bill months. `computeFeatureLabel` maps `task_pull`, `harness_pull`, `mcp_pull`, `artifact_download`, and `vm_transfer` to their display names.
 
 | Table | One row per | Holds |
 | --- | --- | --- |
@@ -563,12 +635,22 @@ the charge of its finished attempts. An attempt with no organization is under `p
 | an account's totals | `charges.mine` | `GET /charges` |
 | an organization's totals by person | `charges.organization` | `GET /organizations/{organization_id}/charges` |
 | a month's runs, of either | `charges.runs` | `GET /charges/runs` |
+| live in-flight cents for active runs | — (server-only, ADR-0020) | `GET /charges/in-flight` |
+
+Since STA-931 ([ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), migration `f3a8c6d21e94` also maintains a server-only `compute_usage_active` table (never replicated to Zero) holding currently open attempts, updated by `AFTER INSERT` triggers on `compute_usage_attempts`, `compute_usage_starts` (filling `running_at` while open), and `compute_usage_closes` (deleting closed attempts). `running_charge_cents` (`ge_core/metering/charges.py`) evaluates each active attempt's fixed `charge_micros_per_second` against elapsed running time using `estimate_from_rate` (returning `0` while queued with `running_at IS NULL`, unpriced, or before `CHARGES_FROM`, and applying Compute Engine's 60-second minimum once running). The prepaid launch gate calls `in_flight_charges` with `launched_from`, which reads only attempts with `started_at` at or after it. `GET /charges/in-flight` (optional `organization_id` owner-checked via `_check_owner`, optional Pacific `BILL_DAY` `month`) returns integer cents only (`as_of`, `total_in_flight_cents`, `by_feature_cents`, `by_person_cents` for org owners, and `by_run`), and the three REST charge routes include `in_flight_cents: int = 0` whenever charge rows are present. On Settings → Charges, `useInFlightCharges` skips fetching when `running === 0` and refreshes only on mount, scope/month switch, Zero `running`/`runs`/`chargeCents` transitions, or the manual **Refresh** button (zero timers or polling), showing live `In flight` amounts in Monthly total, Kinds of work, People, and Running rows of Runs.
 
 The organization reads are for its current owners. REST answers 404 to someone not in it, and 403
 to a plain member and for a personal or the internal organization. Zero sends those viewers no
 rows, and takes an owner's rows away when they are removed.
 
-Settings → Charges defaults to the viewer’s own charges and newest month with runs. Current owners of shared organizations can select their organization; that scope shows totals by person as well as kind of work. Each month lists the total, run and running counts, then runs newest first, optionally filtered by person or feature, 50 per page: `PAGE_SIZE` in `routers/charges.py` and the browser's `CHARGE_PAGE_SIZE` are held equal by `test_the_browser_uses_the_api_charge_runs_page_size`, so Zero and REST pages list the same runs. The page sums cents from the charge-only reads. A running run can have a nonzero charge, and a charged run can be zero. Both Settings billing pages use `computeFeatureLabel` for feature labels, retaining unrecognized ids and using raw ids for filters. All lanes represented in the charge tables use the same display; launches before the cutoff are absent. Zero answers first, with REST fallback when it cannot. Losing ownership removes the scope once the organizations list settles without it; while that read is pending or failed the page shows the viewer's own charges and keeps the choice for when the list returns.
+Settings → Charges defaults to the viewer’s own charges and newest month with runs, and displays a Balance card (`balance-card.tsx`, `STA-951`) at the top for the viewer's owned `personal` organization under My charges or the selected owned `shared` organization under Scope (live via Zero `charges.balance` with REST fallback and Stripe Checkout top-up + one-shot return confirm). Current owners of shared organizations can select their organization; that scope shows totals by person as well as kind of work. Each month lists the total, run and running counts, then runs newest first, optionally filtered by person or feature, 50 per page: `PAGE_SIZE` in `routers/charges.py` and the browser's `CHARGE_PAGE_SIZE` are held equal by `test_the_browser_uses_the_api_charge_runs_page_size`, so Zero and REST pages list the same runs. The page sums cents from the charge-only reads. A running run can have a nonzero charge, and a charged run can be zero. Both Settings billing pages use `computeFeatureLabel` for feature labels, retaining unrecognized ids and using raw ids for filters. All lanes represented in the charge tables use the same display; launches before the cutoff are absent. Zero answers first, with REST fallback when it cannot. Losing ownership removes the scope once the organizations list settles without it; while that read is pending or failed the page shows the viewer's own charges and keeps the choice for when the list returns.
+
+The enabled worker sums those same charge totals by organization during the view
+rebuild. When the total exceeds `GE_WORKER_SPEND_ALERT_USD` (default $100), it
+inserts into `compute_spend_alerts` in the view transaction, once per month,
+organization and threshold. The internal organization and the `platform` group
+are excluded. Each new committed row yields one warning for the platform owner's
+Cloud Monitoring email. See [ADR-0042](../adrs/adr-0042-monthly-organization-spend-alerts.md).
 
 The platform owner's reads carry the same amounts: `charge_cents` on each attempt and
 `charged_cents` in each sum. They can differ from the amounts at the markup, which apply today's

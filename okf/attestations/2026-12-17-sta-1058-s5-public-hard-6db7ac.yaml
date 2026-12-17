@@ -1,0 +1,28 @@
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent1/sta-1058-s5-public-hard"
+  at: "2026-12-17T12:55:40.086527Z"
+  kind: reread
+  status: unknown
+  method: "Read only the new step 3 paragraph (runbook lines 120-129 at 7137ac4a5) against infra/temporal/tls.sh at the same head: holder and clear_lock (46-47), describe printing etag and holder (49-52), lock refusing with the holder when the annotation is set (56-59), the trap set before the etag-checked update and the exit 1 when that update fails (61-66), unlock clearing only its own value by etag (69-78), and init calling lock before its first check (98). The etag claim rests on cloud.google.com/secret-manager/docs/etags (secrets.patch fails with FAILED_PRECONDITION on a mismatched etag), not on a live run. Ctrl-C: bash 5.3.9 ran an EXIT trap on INT, TERM and HUP and not on KILL in a scratch run. The rest of the note was not re-read."
+  details: "Step 3 says init runs take turns through an etag-checked tls_init annotation on the CA key secret, what a refused run prints and exits with, and how to clear a lock a killed run left\nRetraction: Retracted: it named a commit that the rebase onto origin/main 95b358504 replaced; re-recorded below on the rebased head."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent1/sta-1058-s5-public-hard"
+  at: "2026-12-17T12:59:37.884248Z"
+  kind: reread
+  status: unknown
+  method: "Read only the step 3 paragraph (runbook lines 120-133 at 6048f085f) against infra/temporal/tls.sh at the same head: holder and clear_lock (46-47), describe (51-54), lock refusing with the holder when the annotation is set (58-62), the trap before the etag-checked update and exit 1 when the update fails (63-68), unlock clearing only its own value by etag (71-80), init calling lock before its first check (100), has_version listing, put adding and get reading versions (35-42). Permissions: cloud.google.com/secret-manager/docs/access-control (Admin lists secrets.get, secrets.update, versions.list, versions.access, versions.add; Secret Version Manager and Secret Accessor list neither secrets.get nor secrets.update). The etag claim rests on cloud.google.com/secret-manager/docs/etags, not a live run. Ctrl-C: bash 5.3.9 ran an EXIT trap on INT, TERM and HUP, not KILL, in a scratch run. The rest of the note was not re-read."
+  details: "Step 3 says init runs take turns through an etag-checked tls_init annotation on the CA key secret, what a refused run prints and exits with, how to clear a lock a killed run left, and the two secret permissions the lock needs\nRetraction: Retracted: it named a commit that the rebase onto origin/main 95b358504 replaced; re-recorded below on the rebased head."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent1/sta-1058-s5-public-hard"
+  at: "2026-12-17T13:01:52.422336Z"
+  kind: reread
+  status: unknown
+  method: "Read only the step 3 paragraph (runbook lines 120-135 at cdea09920) against infra/temporal/tls.sh at the same head: has_version listing, put adding and get reading versions (35-42), holder and clear_lock (46-47), describe (51-54), lock refusing with the holder when the annotation is set (58-62), the trap before the etag-checked update and exit 1 when the update fails (63-68), unlock clearing only its own value by etag (71-80), init calling lock before its first check (100). Secret Manager refusing a stale etag: cloud.google.com/secret-manager/docs/etags (secrets.patch fails with FAILED_PRECONDITION), not a live run. Permissions: cloud.google.com/secret-manager/docs/access-control (Admin lists secrets.get, secrets.update, versions.list, versions.access, versions.add; Secret Version Manager and Secret Accessor list neither secrets.get nor secrets.update). Ctrl-C: bash 5.3.9 ran an EXIT trap on INT, TERM and HUP, not KILL, in a scratch run. The rest of the note was not re-read."
+  details: "Step 3 says init runs take turns through an etag-checked tls_init annotation on the CA key secret, that Secret Manager refuses a stale etag, what a refused run prints and exits with, how to clear a lock a killed run left, and the two secret permissions the lock adds\nRetraction: Retracted: it named a commit that the rebase onto origin/main 95b358504 replaced; re-recorded below on the rebased head."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent1/sta-1058-s5-public-hard"
+  at: "2026-12-17T13:04:59.297114Z"
+  kind: reread
+  status: pass
+  method: "Read only the step 3 paragraph (runbook lines 120-135 at 40f4cfe41, rebased onto origin/main 95b358504) against infra/temporal/tls.sh at the same head: has_version listing, put adding and get reading versions (35-42), holder and clear_lock (46-47), describe (51-54), lock refusing with the holder when the annotation is set (58-62), the trap before the etag-checked update and exit 1 when the update fails (63-68), unlock clearing only its own value by etag (71-80), init calling lock before its first check (100). Secret Manager refusing a stale etag: cloud.google.com/secret-manager/docs/etags (secrets.patch fails with FAILED_PRECONDITION), not a live run. Permissions: cloud.google.com/secret-manager/docs/access-control (Admin lists secrets.get, secrets.update, versions.list, versions.access, versions.add; Secret Version Manager and Secret Accessor list neither secrets.get nor secrets.update). Ctrl-C: bash 5.3.9 ran an EXIT trap on INT, TERM and HUP, not KILL, in a scratch run. The rest of the note was not re-read."
+  details: "Step 3 says init runs take turns through an etag-checked tls_init annotation on the CA key secret, that Secret Manager refuses a stale etag, what a refused run prints and exits with, how to clear a lock a killed run left, and the two secret permissions the lock adds"

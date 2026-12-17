@@ -1,6 +1,6 @@
-# ge-cli-core
+# standardenvs-core
 
-The contracts the `se` CLI shares with the general-environments platform, so a task
+The contracts the `se` CLI shares with the Standard Environments platform, so a task
 checked on a laptop and on the server is checked by one definition.
 
 - `ge_cli_core.task_layout`: a task's shared paths, step names and step files, and bundle limits.
@@ -29,6 +29,6 @@ checked on a laptop and on the server is checked by one definition.
 - `ge_cli_core.harbor.publishable_files`: the files `se push` uploads, chosen by the pinned
   Harbor publisher's rules without importing Harbor.
 
-`ge-core` and `ge-cli` depend on this package, and the platform imports these modules from
+`ge-core` and `standardenvs` depend on this package, and the platform imports these modules from
 here. Its runtime dependencies are `packaging`, `pathspec`, `pydantic` and `regex`.
 A boundary test checks that modules import only these dependencies and the standard library.

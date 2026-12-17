@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import type { RunQuery } from "@/data/runs-client";
 
+import { RunNavigationProvider } from "./run-navigation";
 import { RunsActivity } from "./runs-activity";
 import { RunsTable } from "./runs-table";
 
@@ -20,7 +21,7 @@ export function RunsLists({
   const [mineOnly, setMineOnly] = useState(true);
 
   return (
-    <>
+    <RunNavigationProvider>
       <RunsActivity
         devUserId={devUserId}
         scope={mineOnly ? { ...scope, submittedBy: devUserId } : scope}
@@ -32,6 +33,6 @@ export function RunsLists({
         mineOnly={mineOnly}
         onMineOnlyChange={setMineOnly}
       />
-    </>
+    </RunNavigationProvider>
   );
 }

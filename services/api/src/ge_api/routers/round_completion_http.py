@@ -10,10 +10,12 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from pydantic import ValidationError
 
+from ge_api.performance import record_completion_outcome
 from ge_api.schemas import (
     JobEnvSelectors,
     RoundAgentCredentialRead,
     RoundCompletionRead,
+    RoundCompletionRefusalRead,
     RoundRegradeRead,
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
@@ -41,6 +43,10 @@ ROUND_COMPLETION_ERRORS: dict[int | str, dict[str, str]] = {
 }
 
 
+class RoundReadRefusal(HTTPException):
+    """A refusal mapped by round_read, distinct from other HTTP errors."""
+
+
 async def round_read[ResultT](
     read: Callable[[], Awaitable[ResultT]],
 ) -> ResultT:
@@ -51,18 +57,18 @@ async def round_read[ResultT](
             return await read()
     except CampaignHoldsRound as exc:
         # The panel links to the campaign that already fills this round.
-        raise HTTPException(
+        raise RoundReadRefusal(
             status_code=status.HTTP_409_CONFLICT,
             detail={"reason": str(exc), "campaign_id": str(exc.campaign_id)},
         ) from exc
     except JudgeRouteRefused as exc:
         # The page offers another judge for this one; any other refusal stays a string.
-        raise HTTPException(
+        raise RoundReadRefusal(
             status_code=status.HTTP_409_CONFLICT,
             detail={"reason": str(exc), "judge_replaceable": True},
         ) from exc
     except (RoundCompletionRefused, BenchmarkRevisionNotFound) as exc:
-        raise HTTPException(
+        raise RoundReadRefusal(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     except TimeoutError as exc:
@@ -78,6 +84,55 @@ async def round_read[ResultT](
             detail=str(exc),
             headers={"Retry-After": "5"},
         ) from exc
+
+
+_OUTCOME_TYPES: tuple[tuple[type[BaseException], str], ...] = (
+    (BenchmarkRevisionNotFound, "refused_revision"),
+    (RegradeEligibilityUnavailable, "refused_unavailable"),
+    (TimeoutError, "refused_deadline"),
+)
+
+
+def _typed_outcome(exc: BaseException | None) -> str | None:
+    """The fixed outcome for a typed refusal or failure cause, if one matches."""
+    for kind, label in _OUTCOME_TYPES:
+        if exc is not None and isinstance(exc, kind):
+            return label
+    return None
+
+
+def _refusal_outcome(exc: BaseException) -> str:
+    """The fixed class label a completion preview logs for a refusal or error."""
+    if isinstance(exc, RoundReadRefusal):
+        if exc.__cause__ is None:
+            return f"refused_http_{exc.status_code}"
+        exc = exc.__cause__
+    if isinstance(exc, RoundCompletionRefused):
+        return f"refused_{exc.reason}"
+    if isinstance(exc, HTTPException):
+        return _typed_outcome(exc.__cause__) or f"refused_http_{exc.status_code}"
+    return _typed_outcome(exc) or "error"
+
+
+async def completion_preview(
+    read: Callable[[], Awaitable[RoundCompletion]], *, include_refusal: bool
+) -> RoundCompletionRead | RoundCompletionRefusalRead:
+    """Return the normal plan or, when requested, a mapped refusal as a result."""
+    outcome = "cancelled"
+    try:
+        result = completion_read(await round_read(read))
+        outcome = "ready"
+        return result
+    except RoundReadRefusal as exc:
+        outcome = _refusal_outcome(exc)
+        if not include_refusal:
+            raise
+        return RoundCompletionRefusalRead(kind="refused", detail=exc.detail)
+    except Exception as exc:
+        outcome = _refusal_outcome(exc)
+        raise
+    finally:
+        record_completion_outcome(outcome)
 
 
 def completion_read(completion: RoundCompletion) -> RoundCompletionRead:

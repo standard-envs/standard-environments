@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
-import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { pageReplica } from "@/lib/zero-leaderboard-page.test-support";
 import { loads, visitFresh } from "@/test/beacons";
 import { LeaderboardGrouping } from "./leaderboard-model-groups";
@@ -146,9 +146,10 @@ it("falls back to one REST read past the boundary, and a row arriving later read
 
 it("shows Building for a setup with no stored page, and reads its page again once the build's subject fires", async () => {
   const { reads, answers } = mount({ replica: pageReplica(() => undefined), answer: { ...page, items: [], total: 0, building: true }, live: true });
+  await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${ID}`));
+  await act(async () => { markReady(); });
   await screen.findByText(BUILDING_PAGE);
   expect(screen.queryByRole("table", { name: "Ranked configurations" })).toBeNull();
-  await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${ID}`));
   answers.page = page;
   await act(async () => { emitChange([`leaderboard:${ID}`]); });
   await screen.findByRole("table", { name: "Ranked configurations" });

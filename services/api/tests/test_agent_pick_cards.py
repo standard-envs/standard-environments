@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
@@ -121,8 +124,10 @@ def _cards(session: Any) -> dict[str, dict[str, Any]]:
     return cards
 
 
-async def _rest_body(reads: Any, harness: str, credential_ids: list[UUID]) -> Any:
-    """The body `GET /agents` sends the page for one saved pick."""
+async def _rest_body(
+    reads: Any, harness: str | None, credential_ids: list[UUID]
+) -> Any:
+    """The body `GET /agents` sends the page for one saved pick, or every harness."""
     page = await agents_router.list_agents(
         Principal(user_id="viewer", role=Role.CONTRIBUTOR),
         _rebuild_session("contributor", None, []),
@@ -178,6 +183,150 @@ async def test_a_saved_picks_card_is_the_body_the_page_gets(monkeypatch) -> None
             ("langgraph", langgraph, []),
         )
     }
+
+
+def _own_list(
+    key: Any, count: int, *, freshness: CatalogFreshness = CatalogFreshness.FRESH
+) -> ModelCatalog:
+    """*key*'s stored own-key list of *count* models, ids as its provider names them."""
+    prefix = "acme/" if key.provider is CredentialProvider.OPENROUTER else ""
+    harbor = f"{key.provider.value}/{prefix}"
+    return ModelCatalog(
+        provider=key.provider,
+        credential_id=key.credential_id,
+        endpoint="stored",
+        freshness=freshness,
+        models=tuple(
+            CatalogModel(
+                provider_model_id=f"{prefix}model-{i}",
+                harbor_model_name=f"{harbor}model-{i}",
+                display_name=f"Model {i}",
+            )
+            for i in range(count)
+        ),
+        observed_at=NOW,
+        fresh_until=None,
+        stale_until=None,
+        provider_total=count,
+    )
+
+
+def _route(body: dict[str, Any], key: Any) -> dict[str, Any]:
+    """The langgraph row's route through *key*."""
+    (route,) = [
+        route
+        for route in body["model_routes"]
+        if route["credential_id"] == str(key.credential_id)
+    ]
+    return route["catalog"]
+
+
+async def test_a_card_keeps_the_picked_keys_whole_list_under_its_choice_ids(
+    monkeypatch,
+) -> None:
+    """The key a pick names carries its models on the card, as the page names them; the
+    REST read naming it gets the same row less that list; other keys keep choices."""
+    picked = _credential(CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, 1)
+    default = _credential(CredentialProvider.OPENAI, CredentialKind.API_KEY, 2)
+    default.is_default = True
+    _roster(monkeypatch, [picked, default])
+    listed = AsyncMock(
+        return_value=[(picked, _own_list(picked, 3)), (default, _own_list(default, 3))]
+    )
+    monkeypatch.setattr(agents_service, "own_key_catalogs", listed)
+    reads, version = _reads(), uuid4()
+    session = _rebuild_session(
+        "contributor", version, [], picks=[("langgraph", picked.credential_id)]
+    )
+
+    await rebuild_viewer(session, reads, "viewer", version, now=NOW)
+
+    card = _cards(session)["langgraph"]
+    assert card["credential_ids"] == [str(picked.credential_id)]
+    stored = _route(card["row"], picked)
+    assert [model["provider_model_id"] for model in stored["models"]] == stored[
+        "choices"
+    ]
+    assert stored["choices"] == [
+        "anthropic/model-0",
+        "anthropic/model-1",
+        "anthropic/model-2",
+    ]
+    assert "models" not in _route(card["row"], default)
+    without = deepcopy(card["row"])
+    del _route(without, picked)["models"]
+    named = await _rest_body(reads, "langgraph", [picked.credential_id])
+    assert named["items"][0] == without
+    unnamed = (await _rest_body(reads, "langgraph", []))["items"][0]
+    assert "models" not in _route(unnamed, picked)
+    assert _route(unnamed, picked)["choices"] == stored["choices"]
+
+
+async def test_a_rest_read_of_every_harness_keeps_a_named_keys_routes_choices_only(
+    monkeypatch,
+) -> None:
+    """`GET /agents` naming a key lists its choices on each harness it routes, never
+    its models inline or shared: only a stored card holds the list (STA-872)."""
+    picked = _credential(CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, 1)
+    _roster(monkeypatch, [picked])
+    listed = AsyncMock(return_value=[(picked, _own_list(picked, 3))])
+    monkeypatch.setattr(agents_service, "own_key_catalogs", listed)
+
+    every = await _rest_body(_reads(), None, [picked.credential_id])
+
+    routed = [
+        route["catalog"]
+        for item in every["items"]
+        for route in item.get("model_routes", [])
+        if route.get("credential_id") == str(picked.credential_id)
+    ]
+    assert len(routed) > 1
+    assert {tuple(catalog["choices"]) for catalog in routed} == {
+        ("anthropic/model-0", "anthropic/model-1", "anthropic/model-2")
+    }
+    assert not [
+        catalog for catalog in routed if {"models", "models_ref"} & set(catalog)
+    ]
+    assert "anthropic/model-0" not in str(every.get("shared_models", {}))
+
+
+@pytest.mark.parametrize(
+    ("provider", "count", "freshness", "deadline"),
+    [
+        (CredentialProvider.OPENROUTER, 201, CatalogFreshness.FRESH, None),
+        (CredentialProvider.ANTHROPIC, 3, CatalogFreshness.STALE, None),
+        (
+            CredentialProvider.ANTHROPIC,
+            3,
+            CatalogFreshness.FRESH,
+            NOW + timedelta(hours=1),
+        ),
+    ],
+)
+async def test_a_page_or_a_stale_list_keeps_its_route_choices_only(
+    monkeypatch,
+    provider: CredentialProvider,
+    count: int,
+    freshness: CatalogFreshness,
+    deadline: datetime | None,
+) -> None:
+    """A searchable list past its page, one not fresh, or a live one that ages is not
+    a whole list a card keeps: the page still reads the key's listing."""
+    picked = _credential(provider, CredentialKind.API_KEY, 1)
+    _roster(monkeypatch, [picked])
+    own = replace(_own_list(picked, count, freshness=freshness), fresh_until=deadline)
+    listed = AsyncMock(return_value=[(picked, own)])
+    monkeypatch.setattr(agents_service, "own_key_catalogs", listed)
+    version = uuid4()
+    session = _rebuild_session(
+        "contributor", version, [], picks=[("langgraph", picked.credential_id)]
+    )
+
+    await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    route = _route(_cards(session)["langgraph"]["row"], picked)
+    assert "models" not in route
+    assert route["truncated"] is (count > 200)
 
 
 def _marker_update(session: Any) -> dict[str, Any]:

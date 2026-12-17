@@ -1,0 +1,54 @@
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent10/sta-993"
+  at: "2026-12-15T05:15:06.475923Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0048 lines 62-70 and compute-usage-metering lines 163-172 and 331-340 and checked them against pricing.py and price_catalog.py; rest of each note not reread in this pass."
+  details: "Cloud NAT processing uses the verified global Networking prefix first with legacy alias kept and four other NAT SKUs rejected; Networking service added to Catalog sync."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent10/sta-993"
+  at: "2026-12-15T05:15:06.475923Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0048 lines 62-70 and compute-usage-metering lines 163-172 and 331-340 and checked them against pricing.py and price_catalog.py; rest of each note not reread in this pass."
+  details: "Cloud NAT processing uses the verified global Networking prefix first with legacy alias kept and four other NAT SKUs rejected; Networking service added to Catalog sync."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent10/sta-993"
+  at: "2026-12-15T05:45:59.450241Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0048 lines 60-70, compute-usage-metering lines 499-506 and 606-609, and zero-display-sync line 778; checked version and Cloud NAT reconciliation updates against pricing.py and compute_usage_stored.py; rest of each note not reread in this pass."
+  details: "STA-993 raises VIEWS_VERSION to 6 so stored owner month views recompute Cloud NAT processing billed reconciliation; STA-957 history preserved and shared attempt projection version acknowledged."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent10/sta-993"
+  at: "2026-12-15T05:45:59.450241Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0048 lines 60-70, compute-usage-metering lines 499-506 and 606-609, and zero-display-sync line 778; checked version and Cloud NAT reconciliation updates against pricing.py and compute_usage_stored.py; rest of each note not reread in this pass."
+  details: "STA-993 raises VIEWS_VERSION to 6 so stored owner month views recompute Cloud NAT processing billed reconciliation; STA-957 history preserved and shared attempt projection version acknowledged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent10/sta-993"
+  at: "2026-12-15T05:45:59.450241Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0048 lines 60-70, compute-usage-metering lines 499-506 and 606-609, and zero-display-sync line 778; checked version and Cloud NAT reconciliation updates against pricing.py and compute_usage_stored.py; rest of each note not reread in this pass."
+  details: "STA-993 raises VIEWS_VERSION to 6 so stored owner month views recompute Cloud NAT processing billed reconciliation; STA-957 history preserved and shared attempt projection version acknowledged."
+- note: "okf/architectures/campaigns.md"
+  by: "agent10/sta-993"
+  at: "2026-12-15T05:47:29.479485Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with grep for VIEWS_VERSION, Cloud NAT, Cloud Nat, transfer reconciliation, compute_usage_month_views, and compute_usage_stored (no matches); neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent10/sta-993"
+  at: "2026-12-15T05:47:29.479485Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with grep for VIEWS_VERSION, Cloud NAT, Cloud Nat, transfer reconciliation, compute_usage_month_views, and compute_usage_stored (no matches); neither note was re-read."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "agent2/sta-993"
+  at: "2026-12-16T20:31:35.746780Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0019 in full (73 lines) and checked its decisions 1, 2 and 5 (address priced at Catalog list as an optional part, transfer metering amendment) against pricing.py lines 56-57, 398-402 and 514-516 and the PR's single pricing.py hunk (Cloud NAT registry row, lines 289-299), which touches none of them; did not re-read the five other listed sources (ports/runner.py, gcp_batch_runner.py, batch_plugin_jobs.py, cloud_run_jobs.py, worker metering.py) and did not check the dollar figures in Context."
+  details: "pricing.py changed only in the Cloud NAT processing row; address pricing and the transfer amendment text stay accurate; note not edited."

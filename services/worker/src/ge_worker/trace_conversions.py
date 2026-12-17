@@ -40,6 +40,7 @@ from ge_worker.lost_launches import launched_execution
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
+    record_cloud_run_start,
     trace_conversion_attempt_key,
 )
 from ge_worker.plugin_runs import (
@@ -233,7 +234,7 @@ class TraceConversionActivities:
                 if old_manifest:
                     await remember_deleted_cas_roots(db, {old_manifest})
                 return ""
-            owner_id = folder.owner_id
+            owner_id, organization = folder.owner_id, row.organization_id
             order = TraceConvertOrder(
                 group_id=gid,
                 source=row.source,
@@ -251,6 +252,7 @@ class TraceConversionActivities:
                 deps.sessions,
                 attempt_key=trace_conversion_attempt_key(group_id),
                 user_id=owner_id,
+                organization_id=str(organization) if organization else None,
                 feature="trace_conversion",
                 subject_kind="trace_group",
                 subject_id=group_id,
@@ -293,6 +295,12 @@ class TraceConversionActivities:
             return Seen(
                 state=ExecutionState.FAILED,
                 message="trace conversion execution not found",
+            )
+        if view.state is ExecutionState.RUNNING and view.start_time is not None:
+            await record_cloud_run_start(
+                deps.sessions,
+                trace_conversion_attempt_key(group_id),
+                view.start_time,
             )
         return Seen(state=view.state, message=view.message)
 

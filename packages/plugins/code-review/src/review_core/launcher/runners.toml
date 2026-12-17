@@ -279,7 +279,6 @@ argv = [
 stdin = "closed"
 metadata = "agy_stream"
 harness = "antigravity-cli"
-credential = "sign_in"
 cli = "Antigravity"
 team = "separate"
 # agy's stream names its model but neither its effort nor its version.

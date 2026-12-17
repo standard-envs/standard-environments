@@ -22,7 +22,7 @@ os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
 
 #: Markers whose tests keep operator configuration (`.env`, the real data dir).
-LIVE_MARKERS = frozenset(("docker", "harbor", "apex", "gcs", "live"))
+LIVE_MARKERS = frozenset(("docker", "harbor", "gcs", "live"))
 
 
 @pytest.fixture(autouse=True)

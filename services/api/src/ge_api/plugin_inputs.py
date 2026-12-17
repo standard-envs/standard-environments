@@ -213,9 +213,8 @@ class _Recorder:
         """One task and its file tree, once."""
         route = f"/tasks/{task_id}"
         if task_id is not None and route not in self.responses:
-            storage = self.reads.services.storage
             await self.read(
-                route, get_task(self.principal, self.session, storage, UUID(task_id))
+                route, get_task(self.principal, self.session, UUID(task_id))
             )
             await self.tree(UUID(task_id))
 

@@ -42,10 +42,12 @@ from ge_api.services.upload_sessions import (
     upload_targets,
 )
 from ge_core.bundle import MAX_BUNDLE_ENTRIES
+from ge_core.ports.meter import SpendRefused
 
 router = APIRouter(prefix="/uploads", tags=["bundles"])
 
 _REFUSALS = {
+    402: "The trace folder owner's organization has no prepaid credit left",
     403: "The caller's role may not use this upload session kind",
     404: "No open upload or owned trace folder of the caller's has this id",
     409: "The task's org or its open draft refuses the push",
@@ -72,7 +74,8 @@ def _refusals(*codes: int) -> dict[int | str, dict[str, Any]]:
 
 @contextmanager
 def _session_errors() -> Iterator[None]:
-    """Map upload session role, not-found, and concurrency errors to HTTP statuses."""
+    """Map upload session role, not-found, concurrency and prepaid-credit errors to
+    HTTP statuses."""
     try:
         yield
     except UploadForbidden as exc:
@@ -89,6 +92,8 @@ def _session_errors() -> Iterator[None]:
             str(exc),
             headers={"Retry-After": str(exc.retry_after)},
         ) from exc
+    except SpendRefused as exc:
+        raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, str(exc)) from exc
 
 
 @router.post(
@@ -167,7 +172,7 @@ async def put_upload_file(
             "model": BundleIngestResponse | TraceGroupRead,
             "description": "Already finalized: the same task or trace group again",
         },
-        **_refusals(403, 404, 409, 429),
+        **_refusals(402, 403, 404, 409, 429),
     },
 )
 async def finalize_upload(

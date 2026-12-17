@@ -339,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     stale.add_argument("--built-head", default="")
     stale.add_argument("--released-head", default="")
     stale.add_argument(
-        "--tick", action="store_true", help="a four-hourly tick may skip a commit"
+        "--tick", action="store_true", help="an hourly tick may skip a commit"
     )
     stale.add_argument("--failed", default="", help="the newest attempt that failed")
     build = commands.add_parser("build-admission", help="admit main or stop this run")

@@ -22,6 +22,7 @@ from temporalio.exceptions import ApplicationError
 from ge_api.db.background import retry_beside, run_beside
 from ge_api.db.tables import PluginRunGatewayRoute, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+from ge_api.services.api_proxy import ProxyUse, proxy_address, proxy_key
 from ge_api.services.credentials import (
     REFRESHABLE,
     claim_credential_use,
@@ -50,6 +51,7 @@ from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
     conversation_feature,
+    record_cloud_run_start,
     task_qa_attempt_key,
 )
 from ge_worker.plugin_runs import (
@@ -183,7 +185,7 @@ class TaskQaActivities:
             secret_ref = credential.secret_ref
             provider, kind = credential.provider, credential.kind
             credential_id = credential.credential_id
-            owner, plugin = row.owner_id, row.plugin
+            owner, plugin, organization = row.owner_id, row.plugin, row.organization_id
             route = await db.get(
                 PluginRunGatewayRoute,
                 (row.session_id, DEFAULT_ROLE),
@@ -197,7 +199,7 @@ class TaskQaActivities:
             # holds it, as the generation secret is written only after this commit.
             runtime = (
                 await activate_gateway(deps, db, route, payer=credential.user_id)
-                if route is not None
+                if route is not None and kind is not CredentialKind.API_PROXY
                 else None
             )
             row.token_hash = hashlib.sha256(token.encode()).hexdigest()
@@ -222,7 +224,11 @@ class TaskQaActivities:
                 cas_bucket=deps.cas_bucket,
                 cas_project=deps.cas_project,
                 secret_version="pending",
-                gateway_base_url=runtime.base_url if runtime is not None else None,
+                gateway_base_url=proxy_address(credential)
+                if kind is CredentialKind.API_PROXY
+                else runtime.base_url
+                if runtime is not None
+                else None,
             )
         async with deps.sessions() as db, db.begin():
             # The ref the claim saw: an edit it waited for may have replaced the blob.
@@ -236,7 +242,16 @@ class TaskQaActivities:
             secret_ref, stored = await claimed_secret(
                 deps.sessions, deps.store, credential_id, secret_ref
             )
-            secret = agent_secret(cli.run, provider, kind, stored)
+            if kind is CredentialKind.API_PROXY:
+                if secret_ref != credential.secret_ref:
+                    raise ValueError("The proxy was replaced during launch")
+                secret = proxy_key(
+                    credential,
+                    stored,
+                    ProxyUse("chat", session_id, (order.model,), str(generation)),
+                )
+            else:
+                secret = agent_secret(cli.run, provider, kind, stored)
         version = await deps.secrets.ensure_secret(
             f"ge-task-qa-{session_id}-{generation}",
             json.dumps(
@@ -255,6 +270,7 @@ class TaskQaActivities:
                 deps.sessions,
                 attempt_key=task_qa_attempt_key(session_id, generation),
                 user_id=owner,
+                organization_id=str(organization) if organization else None,
                 feature=conversation_feature(plugin),
                 subject_kind="task_qa_session",
                 subject_id=session_id,
@@ -328,6 +344,12 @@ class TaskQaActivities:
             # No event reaches a row past `running`: `finish` waits out the stop.
             return Seen(state=ExecutionState.CANCELLED, message=view.message)
         live = not stop and view is not None and view.state is ExecutionState.RUNNING
+        if live and view is not None and view.start_time is not None:
+            await record_cloud_run_start(
+                self.deps.sessions,
+                task_qa_attempt_key(session_id, generation),
+                view.start_time,
+            )
         return Seen(
             state=view.state if view else ExecutionState.FAILED,
             message=view.message if view else "Conversation runtime is gone",

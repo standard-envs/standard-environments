@@ -1,0 +1,95 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:48.962179Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited launch-ownership passages in both notes against BenchmarkAnalyze rowCandidates, runsOf, withOwner, AnalyzeControl and read_analyze_owned_run_groups. The other sections were not reread."
+  details: "Custom Standard and Model use complete Zero source summaries or a compact current-viewer projection instead of per-run details."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:48.962179Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited launch-ownership passages in both notes against BenchmarkAnalyze rowCandidates, runsOf, withOwner, AnalyzeControl and read_analyze_owned_run_groups. The other sections were not reread."
+  details: "Custom Standard and Model use complete Zero source summaries or a compact current-viewer projection instead of per-run details."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:51.396390Z"
+  kind: reread
+  status: pass
+  method: "Reread the new ownership paragraph against useAnalyzeRunOwnership, useZeroRunGroupList, Zero runGroups.forSource and idsForSource, and the submitter-only ownForSource query. The rest of the note was not reread."
+  details: "Ownership waits for complete viewer-scoped summaries and reauthorizes on REST when the replica is incomplete or revoked."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:53.729855Z"
+  kind: reread
+  status: pass
+  method: "Reread the ownership event paragraph against useAnalyzeRunOwnership, liveSubject and the reread gate in live-events.tsx. The rest of the note was not reread."
+  details: "The compact read follows viewer-specific run and recipient definition notices."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:55.991633Z"
+  kind: reread
+  status: pass
+  method: "Reread the added entry against the generated OpenAPI and REST inventory rows and the actual fetch call. The rest of the note was not reread."
+  details: "The new authorized fallback is a page-read in the generated inventory."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:58.223484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for ownerReads, ownership reads, submitter checks, owned-run-groups, Analyze and the changed shared source files, and compared the OpenAPI delta and guide block. The new ownership projection does not change the documented behaviors here. The note bodies were not reread."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:58.223484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for ownerReads, ownership reads, submitter checks, owned-run-groups, Analyze and the changed shared source files, and compared the OpenAPI delta and guide block. The new ownership projection does not change the documented behaviors here. The note bodies were not reread."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:58.223484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for ownerReads, ownership reads, submitter checks, owned-run-groups, Analyze and the changed shared source files, and compared the OpenAPI delta and guide block. The new ownership projection does not change the documented behaviors here. The note bodies were not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:58.223484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for ownerReads, ownership reads, submitter checks, owned-run-groups, Analyze and the changed shared source files, and compared the OpenAPI delta and guide block. The new ownership projection does not change the documented behaviors here. The note bodies were not reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:58.223484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for ownerReads, ownership reads, submitter checks, owned-run-groups, Analyze and the changed shared source files, and compared the OpenAPI delta and guide block. The new ownership projection does not change the documented behaviors here. The note bodies were not reread."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:58.223484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for ownerReads, ownership reads, submitter checks, owned-run-groups, Analyze and the changed shared source files, and compared the OpenAPI delta and guide block. The new ownership projection does not change the documented behaviors here. The note bodies were not reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:58.223484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for ownerReads, ownership reads, submitter checks, owned-run-groups, Analyze and the changed shared source files, and compared the OpenAPI delta and guide block. The new ownership projection does not change the documented behaviors here. The note bodies were not reread."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:58.223484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for ownerReads, ownership reads, submitter checks, owned-run-groups, Analyze and the changed shared source files, and compared the OpenAPI delta and guide block. The new ownership projection does not change the documented behaviors here. The note bodies were not reread."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:58.223484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for ownerReads, ownership reads, submitter checks, owned-run-groups, Analyze and the changed shared source files, and compared the OpenAPI delta and guide block. The new ownership projection does not change the documented behaviors here. The note bodies were not reread."
+- note: "okf/adrs/adr-0038-share-suggestions-from-organization.md"
+  by: "codex/sta-919-se-analyze-owners"
+  at: "2026-12-13T19:59:58.223484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for ownerReads, ownership reads, submitter checks, owned-run-groups, Analyze and the changed shared source files, and compared the OpenAPI delta and guide block. The new ownership projection does not change the documented behaviors here. The note bodies were not reread."

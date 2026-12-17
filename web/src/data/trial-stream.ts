@@ -20,8 +20,6 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { unrecordedReasonWireSchema } from "@/lib/leaderboard-unrecorded";
 import { mergeRewardDetails, rewardDetailsFromCriteria } from "@/lib/verifier";
 import { retryableStatus } from "@/lib/stream-backoff";
-import { readTaskGradingType } from "@/lib/task-toml";
-import { fetchTaskFile } from "@/data/dataset-client";
 
 // No bound by default: a step is never cut or refused; tests pass a small one.
 const DEFAULT_MAX_FRAME_BYTES = Number.MAX_SAFE_INTEGER;
@@ -769,13 +767,13 @@ export interface TrialTraceContent extends TrialTrace {
   readonly text: string;
 }
 
-/** Read trace JSON with optional cancellation shared by its caller. */
-async function traceJson(path: string, signal?: AbortSignal): Promise<unknown> {
+/** Read trace JSON with optional cancellation shared by its caller; `emptyIs204` reads a 204 as null. */
+async function traceJson(path: string, signal?: AbortSignal, emptyIs204 = false): Promise<unknown> {
   signal?.throwIfAborted();
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET", signal,
   });
-  if (response.status === 404) return null;
+  if (response.status === 404 || (emptyIs204 && response.status === 204)) return null;
   if (!response.ok) {
     throw new ApiRequestError(`Trial traces request failed with HTTP ${response.status}`, response.status);
   }
@@ -813,14 +811,15 @@ export async function fetchTrialTraces(
   return z.array(artifactSchema).parse(payload).map(toTrace);
 }
 
-/** One JSON read of a trace: whole, or its last 4 MiB with `truncated` set. */
+/** One JSON read of a trace: whole, or its last 4 MiB with `truncated` set; null when the API has none (204) or is older (404). */
 async function fetchTracePreview(trialId: string, name: string, signal?: AbortSignal) {
   const payload = await traceJson(
     `/trials/${encodeURIComponent(trialId)}/artifacts/${name
       .split("/")
       .map(encodeURIComponent)
-      .join("/")}`,
+      .join("/")}?empty_if_unavailable=true`,
     signal,
+    true,
   );
   return payload === null ? null : artifactContentSchema.parse(payload);
 }
@@ -1226,6 +1225,28 @@ const rewardRowSchema = z.object({
   status: z.enum(["scored", "errored"]),
 });
 
+// An old server answers the opted-in read with its plain array; a bad label keeps the rows.
+const rewardsReadSchema = z.union([
+  z.array(rewardRowSchema),
+  z.object({
+    rewards: z.array(rewardRowSchema),
+    declared_grading_type: z.string().nullable().catch(null),
+  }),
+]);
+
+/** One trial's rewards path, opted in to its task's declared grading method on request. */
+function rewardsPath(trialId: string, declared: boolean): string {
+  const path = `/trials/${encodeURIComponent(trialId)}/rewards`;
+  return declared ? `${path}?include_declared_grading_type=true` : path;
+}
+
+/** The declaration alone, for an original whose replacement left no grading; failure is none. */
+async function fetchDeclaredGradingType(trialId: string): Promise<string | null> {
+  const payload = await traceJson(rewardsPath(trialId, true)).catch(() => null);
+  const read = rewardsReadSchema.safeParse(payload).data;
+  return read === undefined || Array.isArray(read) ? null : read.declared_grading_type;
+}
+
 const storedCriteriaSchema = z
   .object({
     criterion_results: z
@@ -1492,8 +1513,14 @@ export async function fetchTrialVerifier(
   followRegrade = true,
   detail?: Awaited<ReturnType<typeof fetchApiTrial>>,
 ): Promise<VerifierArtifacts | null> {
+  // A detail in hand naming another trial's regrade leaves the label to that trial.
+  // Review finding shown invalid: with no detail in hand the flag stays on though a regrade may
+  // discard it; awaiting the detail would serialize the rewards read, and asking only after the
+  // lookup would read rewards twice for every trial without a regrade (STA-943 approval, D3).
+  const named = detail && trialExceptionSchema.safeParse(detail).data?.grading_retry_trial_id;
+  const declared = !(followRegrade && named && named !== trialId);
   const [rewardPayload, detailPayload] = await Promise.all([
-    traceJson(`/trials/${encodeURIComponent(trialId)}/rewards`),
+    traceJson(rewardsPath(trialId, declared)),
     detail ?? traceJson(`/trials/${encodeURIComponent(trialId)}`),
   ]);
   const retry = trialExceptionSchema.safeParse(detailPayload).data;
@@ -1512,19 +1539,19 @@ export async function fetchTrialVerifier(
     }
   }
   if (rewardPayload === null) return null;
-  const rows = z.array(rewardRowSchema).parse(rewardPayload);
+  const read = rewardsReadSchema.parse(rewardPayload);
+  const rows = Array.isArray(read) ? read : read.rewards;
   const scored = rows.filter(
     (row) => row.status === "scored" && row.value !== null,
   );
   const taskId = trialExceptionSchema.safeParse(detailPayload).data?.task_id;
   const [details, gradingType] = await Promise.all([
     fetchRecordedGrading(trialId),
-    taskId
-      ? fetchTaskFile(taskId, "task.toml")
-        .then((file) => readTaskGradingType(file.content))
-        // Optional task context must never hide the trial's recorded score.
-        .catch(() => null)
-      : null,
+    // Only a replacement that left no grading asks again, and only for a task's label.
+    // Review finding shown invalid: the rows shown stay the first read's, so a row changed by
+    // the second read is never shown; D3 approves this one extra read and its failure as no label.
+    !Array.isArray(read) ? read.declared_grading_type
+      : !declared && taskId ? fetchDeclaredGradingType(trialId) : null,
   ]);
   // `null`, not `{}`: an empty map is a graded trial whose every dimension
   // errored, and the panel prints "—" for one and a zero bar for the other.

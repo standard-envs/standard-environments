@@ -35,7 +35,6 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     ValidityGateRun,
 )
-from ge_api.services.app_selection import APP_SELECTION_BASE_MARKER
 from ge_api.services.benchmark_access import lock_task_benchmark_grants
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.bundles import (
@@ -1423,14 +1422,6 @@ async def patch_draft_config(
     table (the form owns it), everything else merges per key.
     """
     file = await read_draft_file(session, storage, principal, draft_id, "task.toml")
-    if APP_SELECTION_BASE_MARKER in file.content:
-        # Same rule as the raw write path: while an app selection is active,
-        # task.toml is machine-generated content carrying a snapshot of the
-        # pre-selection base. Editing over it would be silently discarded
-        # when apps are deselected and the stale base is restored.
-        raise AuthoringValidationError(
-            "task.toml contains reserved app-selection metadata; deselect apps first"
-        )
     _bounded_task_toml(file.content.encode("utf-8"))
     try:
         doc = tomlkit.parse(file.content)
@@ -1624,10 +1615,6 @@ async def compile_draft(
     entries = list(await _manifest_entries(storage, current))
     task_data = await _read_entry(storage, tuple(entries), "task.toml")
     _bounded_task_toml(task_data)
-    if APP_SELECTION_BASE_MARKER in task_data.decode("utf-8"):
-        raise AuthoringValidationError(
-            "task.toml contains reserved app-selection metadata; deselect apps first"
-        )
     try:
         compiled = await asyncio.to_thread(
             compile_task_toml,

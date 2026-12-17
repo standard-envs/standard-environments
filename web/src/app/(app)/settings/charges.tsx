@@ -1,18 +1,23 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { PersonName, UNNAMED } from "@/components/person-name";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { confirmStripeCheckout } from "@/data/billing-client";
+import { invalidateOrganizationBalance } from "@/data/billing-hooks";
 import { CHARGE_PAGE_SIZE, type ChargeTotal } from "@/data/charges-client";
-import { useChargeRuns, useChargeTotals } from "@/data/charges-hooks";
+import { useChargeRuns, useChargeTotals, useInFlightCharges } from "@/data/charges-hooks";
 import { formatCents } from "@/data/compute-usage-client";
 import { useBillingOrganizations } from "@/data/organizations-hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { computeFeatureLabel } from "@/lib/compute-feature-label";
 import { useIdentity } from "@/lib/identity";
 import { useMarkContent } from "@/lib/page-reads";
+import { BalanceCard, type CheckoutNotice } from "./balance-card";
 
 /** Each account's own charges, with shared organization scopes for current owners. */
 export function Charges() {
@@ -23,11 +28,89 @@ export function Charges() {
 /** Keep the chosen scope only while the account owns it. */
 function AccountCharges({ viewer, email }: { viewer: string; email?: string | null }) {
   const organizations = useBillingOrganizations(viewer, email);
-  const owners = (organizations.error ? [] : organizations.data?.organizations ?? []).filter((org) => org.kind === "shared" && org.role === "owner");
+  const allOrganizations = organizations.error ? [] : organizations.data?.organizations ?? [];
+  const owners = allOrganizations.filter(/** Shared organizations the viewer currently owns. */ (org) => org.kind === "shared" && org.role === "owner");
+  const personal = allOrganizations.find(/** The viewer's own personal organization. */ (org) => org.kind === "personal" && org.role === "owner");
   const [selected, setSelected] = useState("");
-  const organizationId = owners.some((org) => org.organizationId === selected) ? selected : undefined;
+  const [notice, setNotice] = useState<(CheckoutNotice & { organizationId: string }) | null>(null);
+  const [handledReturn, setHandledReturn] = useState<string | null>(null);
+  const params = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const confirmedSessions = useRef(new Set<string>());
+  const mounted = useRef(true);
+  useEffect(/** Track component unmount so async confirmation never updates unmounted state. */ () => {
+    mounted.current = true;
+    return /** Mark component unmounted on teardown. */ () => { mounted.current = false; };
+  }, []);
+
+  const checkoutParam = params.get("checkout");
+  const orgParam = params.get("org");
+  const sessionIdParam = params.get("session_id");
+  const paramsText = params.toString();
+  const orgsSettled = organizations.data !== undefined && !organizations.error;
+  const ownedBillable = [...(personal ? [personal] : []), ...owners];
+  const matchedReturnOrg = orgParam
+    ? ownedBillable.find(/** Confirm the return org is a personal or shared org owned by this viewer. */ (org) => org.organizationId === orgParam)
+    : undefined;
+  const matchedReturnOrgId = matchedReturnOrg?.organizationId;
+  const returnKey = checkoutParam && orgsSettled ? JSON.stringify([checkoutParam, orgParam ?? "", sessionIdParam ?? ""]) : null;
+  if (!checkoutParam && handledReturn !== null) setHandledReturn(null);
+  if (returnKey && returnKey !== handledReturn) {
+    setHandledReturn(returnKey);
+    if (matchedReturnOrg?.kind === "shared") setSelected(matchedReturnOrg.organizationId);
+    if (checkoutParam === "cancelled" && matchedReturnOrg) {
+      setNotice({ organizationId: matchedReturnOrg.organizationId, tone: "warn", message: "Checkout cancelled." });
+    } else if (checkoutParam === "success" && matchedReturnOrg && sessionIdParam) {
+      setNotice({ organizationId: matchedReturnOrg.organizationId, tone: "accent", message: "Confirming checkout…" });
+    }
+  }
+
+  const organizationId = owners.some(/** Keep the selected shared organization only while owned. */ (org) => org.organizationId === selected)
+    ? selected
+    : undefined;
   // The choice is dropped only once the list settles without it; while pending or failed the viewer sees their own charges.
   if (selected && !organizationId && organizations.data && !organizations.error) setSelected("");
+
+  const balanceOrg = organizationId
+    ? owners.find(/** Match the active shared organization scope. */ (org) => org.organizationId === organizationId)
+    : personal;
+
+  useEffect(/** Confirm a validated Stripe Checkout return once per session and strip return query params. */ () => {
+    if (!checkoutParam || !orgsSettled) return;
+    const next = new URLSearchParams(paramsText);
+    next.delete("org");
+    next.delete("checkout");
+    next.delete("session_id");
+    const query = next.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+
+    if (checkoutParam !== "success" || !matchedReturnOrgId || !sessionIdParam) return;
+    if (confirmedSessions.current.has(sessionIdParam)) return;
+    confirmedSessions.current.add(sessionIdParam);
+    void confirmStripeCheckout(matchedReturnOrgId, sessionIdParam).then(
+      /** Show the settled status and refresh REST balance fallback when completed. */ (result) => {
+        if (!mounted.current) return;
+        if (result.status === "completed") {
+          setNotice({ organizationId: matchedReturnOrgId, tone: "ok", message: "Credit added." });
+          void invalidateOrganizationBalance(queryClient, viewer, matchedReturnOrgId);
+        } else if (result.status === "expired") {
+          setNotice({ organizationId: matchedReturnOrgId, tone: "warn", message: "Checkout session expired." });
+        } else {
+          setNotice({ organizationId: matchedReturnOrgId, tone: "accent", message: "Payment is still processing." });
+        }
+      },
+      /** Surface confirmation errors without retrying or polling. */ (error: unknown) => {
+        if (!mounted.current) return;
+        setNotice({
+          organizationId: matchedReturnOrgId,
+          tone: "err",
+          message: error instanceof Error ? error.message : "Checkout confirmation failed.",
+        });
+      },
+    );
+  }, [checkoutParam, matchedReturnOrgId, orgsSettled, paramsText, pathname, queryClient, router, sessionIdParam, viewer]);
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
@@ -41,6 +124,17 @@ function AccountCharges({ viewer, email }: { viewer: string; email?: string | nu
         </label>
       ) : <h2 className="text-[14px] font-medium">My charges</h2>}
       {organizations.error ? <p role="alert" className="text-[12px] text-err">{organizations.error.message}</p> : null}
+      {balanceOrg ? (
+        <BalanceCard
+          key={`balance:${balanceOrg.organizationId}`}
+          viewer={viewer}
+          organizationId={balanceOrg.organizationId}
+          organizationName={balanceOrg.name}
+          kind={balanceOrg.kind}
+          notice={notice?.organizationId === balanceOrg.organizationId ? notice : null}
+          onClearNotice={/** Clear any prior checkout status banner before starting a new top-up. */ () => setNotice(null)}
+        />
+      ) : null}
       <ScopeCharges key={organizationId ?? "mine"} viewer={viewer} organizationId={organizationId} />
     </div>
   );
@@ -73,11 +167,24 @@ function ScopeCharges({ viewer, organizationId }: { viewer: string; organization
   );
 }
 
-type Sum = { chargeCents: number; runs: number; running: number };
+type Sum = { chargeCents: number; inFlightCents: number; runs: number; running: number };
+
+/** Stable composite key identifying one run row across settled and in-flight reads. */
+function runKey(run: { organizationId: string; userId: string; feature: string; subjectKind: string; subjectId: string }): string {
+  return JSON.stringify([run.organizationId, run.userId, run.feature, run.subjectKind, run.subjectId]);
+}
 
 /** Add stored charges and counts, in integer cents. */
 function sum(rows: readonly ChargeTotal[]): Sum {
-  return rows.reduce((total, row) => ({ chargeCents: total.chargeCents + row.chargeCents, runs: total.runs + row.runs, running: total.running + row.running }), { chargeCents: 0, runs: 0, running: 0 });
+  return rows.reduce(
+    (total, row) => ({
+      chargeCents: total.chargeCents + row.chargeCents,
+      inFlightCents: total.inFlightCents + (row.inFlightCents ?? 0),
+      runs: total.runs + row.runs,
+      running: total.running + row.running,
+    }),
+    { chargeCents: 0, inFlightCents: 0, runs: 0, running: 0 },
+  );
 }
 
 /** Group the current month's rows by person or kind of work. */
@@ -97,6 +204,11 @@ function MonthCharges({ viewer, organizationId, month, rows }: { viewer: string;
   const people = organizationId ? grouped(rows, "userId") : [];
   const features = grouped(rows, "feature");
   const names = usePersonNames(people.map((person) => person.id));
+  const inFlight = useInFlightCharges(viewer, organizationId, month, total.running, `${total.runs}:${total.chargeCents}`);
+  const inFlightTotal = total.running > 0 ? (inFlight.data?.totalInFlightCents ?? total.inFlightCents) : 0;
+  const inFlightByRun = inFlight.data
+    ? new Map(inFlight.data.byRun.map((item) => [runKey(item), item.inFlightCents]))
+    : undefined;
   const [user, setUser] = useState("");
   const [feature, setFeature] = useState("");
   const userId = people.some((person) => person.id === user) ? user : undefined;
@@ -109,11 +221,23 @@ function MonthCharges({ viewer, organizationId, month, rows }: { viewer: string;
           <p className="text-[11px] text-faint">Total charged</p>
           <p className="text-2xl font-semibold tabular-nums text-cost">{formatCents(total.chargeCents)}</p>
         </div>
+        {total.running > 0 ? (
+          <div>
+            <p className="text-[11px] text-faint">In flight</p>
+            <p className="text-2xl font-semibold tabular-nums text-accent">{formatCents(inFlightTotal)}</p>
+          </div>
+        ) : null}
         <div><p className="text-[11px] text-faint">Runs</p><p className="text-lg tabular-nums">{total.runs}</p></div>
         <div><p className="text-[11px] text-faint">Running</p><p className="text-lg tabular-nums">{total.running}</p></div>
+        {total.running > 0 ? (
+          <Button size="sm" variant="ghost" disabled={inFlight.isFetching} onClick={() => void inFlight.refetch()}>
+            Refresh
+          </Button>
+        ) : null}
       </section>
-      <TotalsTable title="Kinds of work" first="Kind of work" rows={features} label={computeFeatureLabel} />
-      {organizationId ? <TotalsTable title="People" first="Person" rows={people} label={(id) => <PersonName person={names.data?.get(id)} settled={names.isSuccess} />} /> : null}
+      {inFlight.error ? <p role="alert" className="text-[12px] text-err">{inFlight.error.message}</p> : null}
+      <TotalsTable title="Kinds of work" first="Kind of work" rows={features} label={computeFeatureLabel} showInFlight={total.running > 0} inFlightByKey={inFlight.data?.byFeatureCents} />
+      {organizationId ? <TotalsTable title="People" first="Person" rows={people} label={(id) => <PersonName person={names.data?.get(id)} settled={names.isSuccess} />} showInFlight={total.running > 0} inFlightByKey={inFlight.data?.byPersonCents} /> : null}
       <section className="space-y-2">
         <h2 className="text-[14px] font-medium">Runs</h2>
         <div className="flex flex-wrap gap-3 text-[12px]">
@@ -132,14 +256,14 @@ function MonthCharges({ viewer, organizationId, month, rows }: { viewer: string;
             </select>
           </label>
         </div>
-        <RunTable key={JSON.stringify([userId, kind])} viewer={viewer} month={month} organizationId={organizationId} userId={userId} feature={kind} total={sum(matched).runs} names={names} />
+        <RunTable key={JSON.stringify([userId, kind])} viewer={viewer} month={month} organizationId={organizationId} userId={userId} feature={kind} total={sum(matched).runs} names={names} showInFlight={total.running > 0} inFlightByRun={inFlightByRun} />
       </section>
     </>
   );
 }
 
 /** One month's rollup by kind of work or person. */
-function TotalsTable({ title, first, rows, label }: { title: string; first: string; rows: readonly (Sum & { id: string })[]; label: (id: string) => React.ReactNode }) {
+function TotalsTable({ title, first, rows, label, showInFlight, inFlightByKey }: { title: string; first: string; rows: readonly (Sum & { id: string })[]; label: (id: string) => React.ReactNode; showInFlight: boolean; inFlightByKey?: Readonly<Record<string, number>> }) {
   return (
     <section className="space-y-2">
       <h2 className="text-[14px] font-medium">{title}</h2>
@@ -149,6 +273,7 @@ function TotalsTable({ title, first, rows, label }: { title: string; first: stri
             <th className="px-3 py-2 font-medium">{first}</th>
             <th className="px-3 py-2 text-right font-medium">Runs</th>
             <th className="px-3 py-2 text-right font-medium">Running</th>
+            {showInFlight ? <th className="px-3 py-2 text-right font-medium">In flight</th> : null}
             <th className="px-3 py-2 text-right font-medium">Charged</th>
           </tr></thead>
           <tbody>{rows.map((row) => (
@@ -156,6 +281,11 @@ function TotalsTable({ title, first, rows, label }: { title: string; first: stri
               <td className="px-3 py-2">{label(row.id)}</td>
               <td className="px-3 py-2 text-right tabular-nums">{row.runs}</td>
               <td className="px-3 py-2 text-right tabular-nums">{row.running}</td>
+              {showInFlight ? (
+                <td className="px-3 py-2 text-right tabular-nums text-accent">
+                  {row.running > 0 ? formatCents(inFlightByKey !== undefined ? (inFlightByKey[row.id] ?? 0) : row.inFlightCents) : "—"}
+                </td>
+              ) : null}
               <td className="px-3 py-2 text-right tabular-nums text-cost">{formatCents(row.chargeCents)}</td>
             </tr>
           ))}</tbody>
@@ -173,7 +303,7 @@ function ChargeState({ state }: { state: string }) {
 }
 
 /** A page of individual runs, reset on filter changes and clamped when totals shrink. */
-function RunTable({ viewer, month, organizationId, userId, feature, total, names }: { viewer: string; month: string; organizationId?: string; userId?: string; feature?: string; total: number; names: ReturnType<typeof usePersonNames> }) {
+function RunTable({ viewer, month, organizationId, userId, feature, total, names, showInFlight, inFlightByRun }: { viewer: string; month: string; organizationId?: string; userId?: string; feature?: string; total: number; names: ReturnType<typeof usePersonNames>; showInFlight: boolean; inFlightByRun?: ReadonlyMap<string, number> }) {
   const [selected, setPage] = useState(1);
   const page = selected;
   const result = useChargeRuns(viewer, { month, organizationId, userId, feature, page }, total);
@@ -198,15 +328,21 @@ function RunTable({ viewer, month, organizationId, userId, feature, total, names
           {organizationId ? <th className="px-3 py-2 font-medium">Person</th> : null}
           <th className="px-3 py-2 font-medium">Kind of work</th>
           <th className="px-3 py-2 font-medium">Status</th>
+          {showInFlight ? <th className="px-3 py-2 text-right font-medium">In flight</th> : null}
           <th className="px-3 py-2 text-right font-medium">Charged</th>
         </tr></thead>
         <tbody>{data?.runs.map((run) => (
-          <tr key={JSON.stringify([run.organizationId, run.userId, run.feature, run.subjectKind, run.subjectId])} className="border-t border-border">
+          <tr key={runKey(run)} className="border-t border-border">
             <td className="max-w-64 break-all px-3 py-2"><div className="font-mono text-[11px]">{run.subjectId}</div><div className="text-faint">{run.subjectKind}</div></td>
             <td className="px-3 py-2 whitespace-nowrap text-muted">{new Date(run.launchedAt).toLocaleString()}</td>
             {organizationId ? <td className="px-3 py-2"><PersonName person={names.data?.get(run.userId)} settled={names.isSuccess} /></td> : null}
             <td className="px-3 py-2">{computeFeatureLabel(run.feature)}</td>
             <td className="px-3 py-2"><ChargeState state={run.state} /></td>
+            {showInFlight ? (
+              <td className="px-3 py-2 text-right tabular-nums text-accent">
+                {run.state === "running" ? formatCents(inFlightByRun !== undefined ? (inFlightByRun.get(runKey(run)) ?? 0) : (run.inFlightCents ?? 0)) : "—"}
+              </td>
+            ) : null}
             <td className="px-3 py-2 text-right tabular-nums text-cost">{formatCents(run.chargeCents)}</td>
           </tr>
         ))}</tbody>

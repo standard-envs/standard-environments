@@ -1,9 +1,11 @@
 """MCP catalogue routes: who may call them and the shapes M3 builds against."""
 
+import asyncio
 import io
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from uuid import UUID
 
 import httpx
 import pytest
@@ -12,9 +14,10 @@ from fastapi import FastAPI, HTTPException, Request
 from ge_api import deps
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.main import _apply_private_cache_boundary
-from ge_api.routers import harnesses, mcp_catalog, source_admission
+from ge_api.routers import harnesses, mcp_catalog
+from ge_api.services import launch_gate, local_transfer, transfer_metering
 from ge_cli_core.harness_package import pack
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import BillingPlan, Principal, Role
 
 FILES = {"README.md": b"A server.\n", "docs/README.md": b"nested\n", "s.py": b"x\n"}
 ARCHIVE = pack(FILES)
@@ -54,6 +57,10 @@ def session():
         )
     )
     session.scalars = AsyncMock(return_value=[row])
+    session.execute = AsyncMock(return_value=Mock())
+    session.execute.return_value.one_or_none.return_value = None
+    session.close = AsyncMock()
+    session.commit = AsyncMock()
     return session
 
 
@@ -67,10 +74,11 @@ def storage():
 
 
 @pytest.fixture
-def client(session, storage):
+def client(session, storage, monkeypatch):
     """The router alone, with the caller's role read from a test header."""
     app = FastAPI()
     app.include_router(mcp_catalog.router)
+    monkeypatch.setattr(transfer_metering, "_record_best_effort", AsyncMock())
 
     async def principal(request: Request) -> Principal:
         """Sign in as the header's role, or refuse when it is absent."""
@@ -111,27 +119,47 @@ async def test_reads_need_a_signed_in_caller(client, storage):
     storage.open_reader.assert_not_called()
 
 
-@pytest.fixture
-def busy_sources():
-    """Both shared source slots held, as two archive reads in flight would hold them."""
-    for _ in range(2):
-        assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
-    yield
-    for _ in range(2):
-        source_admission._SOURCE_SLOTS.release()
-
-
 @pytest.mark.parametrize(("method", "path"), SOURCE_READS)
-async def test_source_reads_share_the_harness_source_slots(
-    client, storage, busy_sources, method, path
+async def test_source_reads_finish_while_another_read_is_busy(
+    client, session, storage, method, path
 ):
-    """With the shared slots busy, a source read answers 429 before opening CAS."""
+    """A signed-in caller can complete a source read while its first read waits."""
+    started = asyncio.Event()
+    find_row = session.get.side_effect
+    open_reader = storage.open_reader.return_value
+
+    async def lookup(*args, **kwargs):
+        """Hold the first lookup and let the overlapping request read its row."""
+        if not started.is_set():
+            started.set()
+            await asyncio.Event().wait()
+        return find_row(*args, **kwargs)
+
+    session.get.side_effect = lookup
+    # Archive downloads meter first, then close; tree and file reads commit.
+    release = session.close if path.endswith("/archive") else session.commit
+
+    def open_after_release(*args, **kwargs):
+        """Require the overlapping request to give its connection back before CAS."""
+        release.assert_awaited_once()
+        return open_reader
+
+    storage.open_reader.side_effect = open_after_release
     async with client:
-        response = await client.request(
-            method, f"/mcp-catalog{path}", headers=SIGNED_IN
+        pending = asyncio.create_task(
+            client.get("/mcp-catalog/archipelago-calendar/tree", headers=SIGNED_IN)
         )
-    assert response.status_code == 429
-    storage.open_reader.assert_not_called()
+        try:
+            await asyncio.wait_for(started.wait(), 0.5)
+            response = await client.request(
+                method, f"/mcp-catalog{path}", headers=SIGNED_IN
+            )
+            assert response.status_code == 200, response.text
+            storage.open_reader.assert_called_once()
+            assert not pending.done()
+        finally:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
 
 
 async def test_the_list_is_bare_and_names_the_group_field_group(client):
@@ -196,12 +224,24 @@ async def test_a_file_at_an_unknown_revision_is_not_found(client):
 async def test_a_file_at_a_held_revision_reads_that_archive(client, session, storage):
     """An older digest in the versions table opens its own archive."""
     older = McpCatalogVersion(
-        slug="archipelago-calendar", digest="sha256:" + "b" * 64, size_bytes=9
+        slug="archipelago-calendar",
+        digest="sha256:" + "b" * 64,
+        size_bytes=len(ARCHIVE),
     )
     current = _server()
-    session.get.side_effect = lambda table, key, **_: (
-        current if table is McpCatalogServer else older
-    )
+
+    def lookup(table, key, **_):
+        """End the read transaction after both catalogue lookups finish."""
+        session.commit.assert_not_awaited()
+        return current if table is McpCatalogServer else older
+
+    def open_after_commit(*args, **kwargs):
+        """Require the historical archive read to start after the commit."""
+        session.commit.assert_awaited_once()
+        return io.BytesIO(ARCHIVE)
+
+    session.get.side_effect = lookup
+    storage.open_reader.side_effect = open_after_commit
     async with client:
         response = await client.get(
             "/mcp-catalog/archipelago-calendar/file",
@@ -209,7 +249,9 @@ async def test_a_file_at_a_held_revision_reads_that_archive(client, session, sto
             headers=SIGNED_IN,
         )
     assert response.text == "A server.\n"
-    storage.open_reader.assert_called_once_with(older.digest, expected_size=9)
+    storage.open_reader.assert_called_once_with(
+        older.digest, expected_size=len(ARCHIVE)
+    )
 
 
 async def test_a_raw_file_downloads_its_exact_bytes_as_an_attachment(
@@ -301,6 +343,44 @@ async def test_the_archive_head_matches_get_without_a_body(client):
         )
     assert got.content == ARCHIVE and head.content == b""
     assert head.headers["content-disposition"] == got.headers["content-disposition"]
+
+
+async def test_prepaid_mcp_source_gate_applies_only_to_get_downloads(
+    client, session, monkeypatch
+):
+    """An empty prepaid balance leaves source previews and HEAD available."""
+    session.execute.return_value.one_or_none.return_value = SimpleNamespace(
+        organization_id=UUID("f834127f-bfff-4def-a8ca-6da66931c3b9"),
+        charges_from=datetime(2026, 1, 1, tzinfo=UTC),
+        plan=BillingPlan.PREPAID,
+        balance_cents=0,
+    )
+    monkeypatch.setattr(
+        launch_gate,
+        "in_flight_charges",
+        AsyncMock(return_value=SimpleNamespace(total_in_flight_cents=0)),
+    )
+    monkeypatch.setattr(
+        local_transfer,
+        "require_prepaid_launch_balance",
+        launch_gate.require_prepaid_launch_balance,
+    )
+    url = "/mcp-catalog/archipelago-calendar"
+    async with client:
+        archive = await client.get(f"{url}/archive", headers=SIGNED_IN)
+        raw = await client.get(f"{url}/file?path=README.md&raw=true", headers=SIGNED_IN)
+        head = await client.head(f"{url}/archive", headers=SIGNED_IN)
+        preview = await client.get(f"{url}/file?path=README.md", headers=SIGNED_IN)
+    assert (
+        archive.status_code,
+        raw.status_code,
+        head.status_code,
+        preview.status_code,
+    ) == (402, 402, 200, 200)
+    assert not head.content
+    assert preview.content == b"A server.\n"
+    assert session.execute.await_count == 2
+    transfer_metering._record_best_effort.assert_not_awaited()
 
 
 def _push_params(**changed):

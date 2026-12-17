@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0055-pending-human-review-selection.md"
+  by: "claude/sta-859e-pending-review-idle-probe"
+  at: "2026-12-17T06:34:21.677381Z"
+  kind: reread
+  status: pass
+  method: "Read section 1 bullet (lines 67-69), the Slice E bullet in section 6 (315-317), section 7 (324-361), the Slice E verification section (505-547) and the last two Consequences bullets of okf/adrs/adr-0055-pending-human-review-selection.md against _pending, _is_idle and _claim_reviews in services/worker/src/ge_worker/human_reviews.py (lines 188-203 and 322-345) and the recorded run log STA-859E-20261217T062511269884Z.log. Not re-read in this command: sections 2-5 and the Slice A-D verification text, which this PR did not change."
+  details: "Adds section 7 and the Slice E verification for the idle probe; a probe error takes the plain due pick."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-859e-pending-review-idle-probe"
+  at: "2026-12-17T06:34:30.506832Z"
+  kind: reread
+  status: pass
+  method: "Read lines 564-578 and 647-653 of okf/architectures/repository-human-review.md (the idle-probe sentences) against _pending, _is_idle and _claim_reviews in services/worker/src/ge_worker/human_reviews.py (188-203, 322-345). Not re-read: the rest of the note, which this PR did not change."
+  details: "Idle pass sends one probe; a probe error takes the plain due pick."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-859e-pending-review-idle-probe"
+  at: "2026-12-17T06:34:32.847280Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1714-1728 of okf/runbooks/worker-loop.md (Human-review display repair, the idle-probe sentences) against _is_idle and _claim_reviews in services/worker/src/ge_worker/human_reviews.py (188-203, 322-345). Not re-read: the rest of the 1700-line note, which this PR did not change."
+  details: "Idle pass sends one probe and logs human review idle; a probe error takes the plain due pick."
+- note: "okf/adrs/adr-0055-pending-human-review-selection.md"
+  by: "claude/sta-859e-pending-review-idle-probe"
+  at: "2026-12-17T06:39:18.190278Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 7 lines 344-364 and the Slice E verification opening (507-515) of okf/adrs/adr-0055-pending-human-review-selection.md after the local-review fix, against the trigger registry services/api/src/ge_api/services/human_review_capture.py (watched columns for job_submissions, run_group_attempt_executions, run_group_tasks, human_review_collections; no ENABLE clause in it or in migration 20261216_human_review_capture.py, searched with grep) and the new compiled-SQL test. Not re-read: sections 2-5 and the Slice A-D verification text."
+  details: "Adds what an idle pass no longer repairs and the compiled-SQL test."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-859e-pending-review-idle-probe"
+  at: "2026-12-17T06:39:26.655552Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 566-580 of okf/architectures/repository-human-review.md after the local-review fix, against the same capture registry (human_review_capture.py) and _is_idle/_claim_reviews in human_reviews.py. Not re-read: the rest of the note, which this PR did not change."
+  details: "Adds that due work with no capture row is not found by an idle pass."

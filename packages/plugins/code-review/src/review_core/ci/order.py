@@ -99,7 +99,7 @@ def lay_out(order: dict, home: Path, env_file: Path, key: str) -> list[str]:
     # Every value is one line: the platform builds them from tokens, model names and its own
     # gateway address (`plugin_runs.external_order`), so none is escaped here or in the workflow.
     variables = dict(order["env"])
-    if secret:
+    if secret or not order.get("key_env"):
         masked += [value for value in variables.values() if value]
     # Review (PR 1816), shown not to apply: the SE key is not masked here. It reaches the job as a
     # repository secret, whose value GitHub blanks in every step's log whatever variable holds it.

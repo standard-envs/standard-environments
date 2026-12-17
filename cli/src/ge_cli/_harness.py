@@ -167,7 +167,7 @@ def download_archive(
     """Download one authenticated archive and restore its source files."""
     response = client.get(url, headers=login.headers, params=params)
     if not response.is_success:
-        raise ValueError(_push._detail(response))
+        raise ValueError(_push.archive_error_detail(response))
     write_archive(destination, response.content)
 
 

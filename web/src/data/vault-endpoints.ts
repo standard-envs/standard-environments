@@ -6,6 +6,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ModelEndpoint } from "@/contracts";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { isZeroRevoked } from "@/lib/zero-reads";
+import { clearZeroFeedAnswered, isKeyAccessRefused, useZeroFallbackBoundary, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import * as api from "./client";
 import type { useVaultReplica } from "./vault-zero";
@@ -25,42 +27,58 @@ interface EndpointAnswer {
 export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
   const queryClient = useQueryClient();
   const endpointKey = useMemo(() => endpointQueryKey(userId), [userId]);
-  const endpointRevokedAt = replica && typeof replica === "object" && "zeroReadRevokedAt" in replica
-    ? replica.zeroReadRevokedAt : undefined;
-  const restEndpoints = replica === undefined || endpointRevokedAt !== undefined;
+  const endpointRevokedAt = isZeroRevoked(replica) ? replica.zeroReadRevokedAt : undefined;
+  const endpointRefused = isKeyAccessRefused(queryClient, endpointKey);
+  const restEndpoints = endpointRefused || replica === undefined || endpointRevokedAt !== undefined;
 
   const [endpointAnswer, setEndpointAnswer] = useState<EndpointAnswer>();
   const sameOwnerAnswer = endpointAnswer?.key === endpointKey ? endpointAnswer : undefined;
-  const endpointBoundary = endpointRevokedAt
-    ?? (replica === undefined && sameOwnerAnswer?.source === "zero" ? sameOwnerAnswer : undefined);
-  const [clearedEndpointCache, setClearedEndpointCache] = useState<{ key: typeof endpointKey; boundary: typeof endpointBoundary }>();
-  const endpointResetting = endpointBoundary !== undefined
-    && (clearedEndpointCache?.key !== endpointKey || clearedEndpointCache.boundary !== endpointBoundary);
+  const fallbackBoundary = useZeroFallbackBoundary(endpointKey, !endpointRefused && Array.isArray(replica), replica === undefined && sameOwnerAnswer?.source !== "zero");
+  const disconnectBoundary = replica === undefined && sameOwnerAnswer?.source === "zero" ? sameOwnerAnswer : undefined;
+  const [clearedDisconnectCache, setClearedDisconnectCache] = useState<{ key: typeof endpointKey; boundary: typeof disconnectBoundary }>();
+  const disconnectResetting = disconnectBoundary !== undefined
+    && (clearedDisconnectCache?.key !== endpointKey || clearedDisconnectCache.boundary !== disconnectBoundary);
+  const effectiveRevokedAt = endpointRevokedAt !== undefined && fallbackBoundary !== undefined
+    ? Math.max(endpointRevokedAt, fallbackBoundary)
+    : endpointRevokedAt ?? fallbackBoundary;
+  const revocationResetting = useZeroRevocationReset(endpointKey, effectiveRevokedAt);
+  const endpointResetting = revocationResetting || disconnectResetting;
   // REST listens to endpoint changes only while Zero cannot answer this owner.
   useLiveSubjects([restEndpoints && liveSubject.endpoints(userId)], endpointKey);
   const endpoints = useQuery({
     queryKey: endpointKey,
     queryFn: /** Read the owner's live list; history is its own click-only read. */ ({ signal }) => api.fetchEndpoints(signal),
     enabled: restEndpoints && !endpointResetting,
+    ...(endpointRefused || effectiveRevokedAt !== undefined ? { staleTime: 0 } : {}),
   });
-  if (endpointAnswer && (!sameOwnerAnswer || (endpointRevokedAt !== undefined && endpointResetting))) {
+  const gate = useZeroRevocationGate({
+    queryKey: endpointKey,
+    revokedAt: effectiveRevokedAt,
+    resetting: revocationResetting,
+    enabled: restEndpoints,
+    rest: endpoints,
+  });
+  const accessRefused = gate.refusalError !== undefined;
+  const replicaRows = !accessRefused && Array.isArray(replica) ? replica : undefined;
+  if (endpointAnswer && (!sameOwnerAnswer || accessRefused || (endpointRevokedAt !== undefined && revocationResetting))) {
     setEndpointAnswer(undefined);
-  } else if (Array.isArray(replica) && (sameOwnerAnswer?.rows !== replica || sameOwnerAnswer.source !== "zero")) {
-    setEndpointAnswer({ key: endpointKey, rows: replica, source: "zero" });
+  } else if (replicaRows && (!sameOwnerAnswer || sameOwnerAnswer.rows !== replicaRows || sameOwnerAnswer.source !== "zero")) {
+    setEndpointAnswer({ key: endpointKey, rows: replicaRows, source: "zero" });
   // A held REST list keeps following the REST cache while Zero is pending; a held Zero list does not.
-  } else if ((restEndpoints || sameOwnerAnswer?.source === "rest") && !endpointResetting && endpoints.isSuccess && endpoints.data
+  } else if ((restEndpoints || sameOwnerAnswer?.source === "rest") && !endpointResetting && !gate.maskCachedData && endpoints.isSuccess && endpoints.data
     && (sameOwnerAnswer?.rows !== endpoints.data || sameOwnerAnswer.source !== "rest")) {
     setEndpointAnswer({ key: endpointKey, rows: endpoints.data, source: "rest" });
   }
-  const visibleEndpoints = endpointResetting ? undefined : endpoints.data;
-  useEffect(/** Discard pre-Zero REST data and requests before fallback or explicit reauthorization. */ () => {
-    if (endpointBoundary === undefined || !endpointResetting) return;
+  const visibleEndpoints = endpointResetting || gate.maskCachedData ? undefined : endpoints.data;
+  useEffect(/** Discard pre-Zero REST data and requests before disconnect fallback. */ () => {
+    if (disconnectBoundary === undefined || !disconnectResetting) return;
     let active = true;
+    clearZeroFeedAnswered(queryClient, endpointKey);
     void queryClient.resetQueries({ queryKey: endpointKey, exact: true }).then(/** Open a fresh read after cancelling the older request. */ () => {
-      if (active) setClearedEndpointCache({ key: endpointKey, boundary: endpointBoundary });
+      if (active) setClearedDisconnectCache({ key: endpointKey, boundary: disconnectBoundary });
     });
     return () => { active = false; };
-  }, [endpointKey, endpointResetting, endpointBoundary, queryClient]);
+  }, [endpointKey, disconnectResetting, disconnectBoundary, queryClient]);
 
   const historyScope = useMemo(
     /** A new viewer or authority gets an independent group of optional history requests. */ () => ({ requests: new Set<AbortController>() }),
@@ -87,15 +105,21 @@ export function useVaultEndpoints(userId: string, replica: EndpointReplica) {
     }
   }, [historyScope]);
 
-  const heldEndpointData = endpointRevokedAt === undefined || !endpointResetting ? sameOwnerAnswer?.rows : undefined;
+  const heldEndpointData = accessRefused || (endpointRevokedAt !== undefined && gate.maskCachedData) ? undefined : sameOwnerAnswer?.rows;
   const restEndpointData = restEndpoints ? visibleEndpoints ?? heldEndpointData : heldEndpointData;
-  const data = Array.isArray(replica) ? replica : restEndpointData;
+  const data = replicaRows ?? restEndpointData;
+  let error: Error | null = null;
+  if (accessRefused) {
+    error = endpoints.error ?? (gate.refusalError instanceof Error ? gate.refusalError : null);
+  } else if (restEndpoints && !endpointResetting) {
+    error = endpoints.error;
+  }
   return {
     queryKey: endpointKey,
     data,
-    isLoading: data === undefined && (replica === ZERO_PENDING || endpointResetting
+    isLoading: data === undefined && (replica === ZERO_PENDING || endpointResetting || gate.awaitingFreshRest
       || (restEndpoints && endpoints.isPending && endpoints.fetchStatus !== "idle")),
-    error: restEndpoints && !endpointResetting ? endpoints.error : null,
+    error,
     listRevoked,
   };
 }

@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1008-wait-docs"
+  at: "2026-12-16T00:52:22.628639Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1008. Searched campaigns.md for analyze-board, useZeroBoardParts, ZERO_WAIT_DEADLINE_MS, viaRest, analyzeBoards.parts, pending deadline, board parts and replica. Its Analyze reference concerns round completion. The campaign board uses useZeroCampaign. Did not reread the full note or verify campaign code."

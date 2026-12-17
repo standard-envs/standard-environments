@@ -1,11 +1,11 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Row, Zero } from "@rocicorp/zero";
+import type { QueryResultType, Row, Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
-import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold } from "./zero-connection";
+import { retainZeroHistory, ZERO_PENDING, ZERO_QUERY_TTL, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold, watchConnection } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
 import { queries, REPO_IMPORTS_WINDOW, type UsageAttemptsArgs, type ChargeRunsArgs } from "../../../services/zero/src/queries";
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
@@ -20,9 +20,9 @@ import type { DatasetPipelineDefinition, DatasetPipelineRun, DatasetPipelinePage
 import type { RunReadiness } from "@/data/dataset-client";
 import type { TaskFacetGroup } from "@/data/task-facets-zero";
 import type { Role } from "@/contracts";
-import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
+import { announceAccountChange, mintedScope, renewIn, SYNC_TOKEN_PATH, takeEarlyMint, TOKEN_DEADLINE_MS, tokenSubject, viewerScope, type EarlyHandoff } from "./early-mint";
 import {
   openCountedKeysetPage,
   openCustomMemberList,
@@ -65,8 +65,10 @@ export type {
 /** A hidden tab keeps its replica, so showing it costs nothing: as long as Zero's timer can wait. */
 export const HIDDEN_TAB_DISCONNECT_MS = MAX_TIMEOUT_MS;
 
-// Zero's own connect deadline (CONNECT_TIMEOUT_MS, 10 s), applied to the token mint that comes before the connect.
-const TOKEN_DEADLINE_MS = 10_000;
+/** The Zero package, loaded on its own so the first creation overlaps it with the mint. */
+export const zeroPackage = { load: (): Promise<typeof import("@rocicorp/zero")> => import("@rocicorp/zero") };
+/** A usable mint answer: its token, when its request started, its list generation and key prefix. */
+type Minted = { token: string; startedAt: number; listGeneration?: number; keyPrefix?: string };
 /** An overlay read beside REST: a pending replica changes nothing REST already shows. */
 const settled = <T,>(read: T | typeof ZERO_PENDING): T | undefined => (read === ZERO_PENDING ? undefined : read);
 /** The reason a revoked client sends a read to REST: only a read that names a resource has one to report. */
@@ -80,8 +82,10 @@ const ZeroListChangedContext = createContext<number | undefined>(undefined);
 
 /** Mount an optional, memory-only metadata replica bound to the current verified identity. */
 export function ZeroReadProvider({ children }: { children: ReactNode }) {
-  const { identity } = useIdentity();
+  const { identity, isDevelopment } = useIdentity();
   const userId = identity.userId;
+  // The viewer a mint must name: the server's scope fields, compared with the verified page's.
+  const scope = viewerScope(identity);
   // Invitations store their email in lower case.
   // Review findings left as is. It cannot arrive late and restart the client: the server sends it with `userId`. Dropping the match
   // because `users.email` may differ would list other people's invitations, which `billingOrganizations.detail` syncs.
@@ -129,28 +133,63 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       skews += 1;
       refresh = setTimeout(() => void connect(), Math.min(30_000 * 2 ** (skews - 1), MAX_TIMEOUT_MS));
     };
+    /** A mint answer this viewer may use; outside development, one naming another account blocks the page through the session. */
+    const accept = (payload: unknown, startedAt: number, jsonAt?: number): Minted => {
+      if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
+      const minted = mintedScope(payload);
+      if (minted === "malformed") throw new Error("Invalid metadata sync credential.");
+      // In development X-Dev-User carries only the id, so the API's fixture can differ from the page's switched role or review toggle.
+      if (!isDevelopment) {
+        // An API older than STA-463 names no scope fields, so its answer is held to its token's subject instead.
+        const subject = minted === "legacy" ? tokenSubject(payload.token) : undefined;
+        if (minted === "legacy" && subject === undefined) throw new Error("Invalid metadata sync credential.");
+        if (minted === "legacy" ? subject !== userId : minted !== scope) { announceAccountChange(scope); throw new Error("Metadata sync credential names another account."); }
+      }
+      markToken(jsonAt);
+      return { token: payload.token, startedAt, listGeneration: "permissions_generation" in payload && typeof payload.permissions_generation === "number" ? payload.permissions_generation : undefined,
+        keyPrefix: "api_key_prefix" in payload && typeof payload.api_key_prefix === "string" ? payload.api_key_prefix : undefined };
+    };
     /** A sync credential from the server-owned bridge, the list generation it was minted under and the deployment's key prefix; a mint still pending at the deadline fails like a refused one. */
-    const mint = async (): Promise<{ token: string; listGeneration?: number; keyPrefix?: string }> => {
+    const mint = async (): Promise<Minted> => {
       const deadline = new AbortController();
       const abandon = () => deadline.abort();
       const timer = setTimeout(abandon, TOKEN_DEADLINE_MS);
       controller.signal.addEventListener("abort", abandon);
+      const startedAt = performance.now();
       try {
-        const response = await fetch(`${API_BASE_URL}/sync/token`, { method: "POST", cache: "no-store", signal: deadline.signal });
+        const response = await fetch(SYNC_TOKEN_PATH, { method: "POST", cache: "no-store", signal: deadline.signal });
         if (!response.ok) throw new Error("Metadata sync unavailable.");
-        const payload: unknown = await response.json();
-        if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
-        markToken();
-        return { token: payload.token, listGeneration: "permissions_generation" in payload && typeof payload.permissions_generation === "number" ? payload.permissions_generation : undefined,
-          keyPrefix: "api_key_prefix" in payload && typeof payload.api_key_prefix === "string" ? payload.api_key_prefix : undefined };
+        return accept(await response.json(), startedAt);
       } finally {
         clearTimeout(timer);
         controller.signal.removeEventListener("abort", abandon);
       }
     };
+    /** The document's own mint, used when it names this viewer and is still fresh; an older API's answer or a stale one gets one ordinary mint instead. */
+    const adopt = async (handoff: EarlyHandoff): Promise<Minted> => {
+      const abandon = () => handoff.abort();
+      // Leaving for the back/forward cache drops this attempt; a restored page starts an ordinary one.
+      const hide = () => {
+        attempt += 1;
+        handoff.abort();
+        window.addEventListener("pageshow", (event) => { if (event.persisted && active) void connect(); }, { once: true });
+      };
+      controller.signal.addEventListener("abort", abandon);
+      window.addEventListener("pagehide", hide, { once: true });
+      try {
+        const answer = await handoff.settled;
+        if (!answer.ok) throw new Error("Metadata sync unavailable.");
+        const payload = answer.payload && typeof answer.payload === "object" ? answer.payload : undefined;
+        if (payload && (mintedScope(payload) === "legacy" || renewIn(handoff.startedAt) <= 0)) return await mint();
+        return accept(answer.payload, handoff.startedAt, answer.jsonAt);
+      } finally {
+        controller.signal.removeEventListener("abort", abandon);
+        window.removeEventListener("pagehide", hide);
+      }
+    };
     /** Watch the viewer's own row: a list generation past the token's takes over any mint in flight with a fresh one, and the new token makes Zero re-run every query. */
     const watch = (client: Zero<Schema>) => {
-      const view = client.materialize(queries.viewer.generation({}), { ttl: 60 });
+      const view = client.materialize(queries.viewer.generation({}), { ttl: ZERO_QUERY_TTL });
       // Review finding (a failed mint here sends a tab whose old token is still good to REST for 30 s), shown invalid: that is the one rule for a
       // failed mint, the refresh's too, and after a list change REST is the read that checks access now; once the 5 s timers go, a kept client would hold the old answer.
       // Review finding (a mint naming a generation below the row's would mint again on every delivery), shown invalid: the mint reads the primary
@@ -165,8 +204,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       /** Stop the watch and drop its view. */
       unwatch = () => { unwatch = undefined; unsubscribe(); view.destroy(); };
     };
-    /** Refresh a dedicated sync credential through the server-owned authenticated bridge. */
-    const connect = async () => {
+    /** Refresh a dedicated sync credential through the server-owned authenticated bridge, the first time from the document's own mint when it has one. */
+    const connect = async (early?: EarlyHandoff) => {
       const mine = attempt;
       /** False once this effect ends or a skew has started a newer attempt. */
       const current = () => active && mine === attempt;
@@ -174,8 +213,11 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       let failure: FallbackReason = "mint-failed";
       // The prefix a mint answered with, kept for the failure and creation paths below.
       let keyPrefix: string | undefined;
+      // The first creation loads the package while the mint is in flight; a refresh already holds its client.
+      // The catch is attached where the import is created, so a rejection before the await is not unhandled.
+      const loading = zero ? undefined : zeroPackage.load().then((loaded) => ({ loaded }), (error: unknown) => ({ error }));
       try {
-        const answer = await mint();
+        const answer = early ? await adopt(early) : await mint();
         const token = answer.token;
         const listGeneration = answer.listGeneration;
         keyPrefix = answer.keyPrefix;
@@ -193,7 +235,9 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         if (keyPrefix !== undefined) setConnection((current) => current.userId === userId ? { ...current, keyPrefix } : current);
         if (zero) await zero.connection.connect({ auth: token });
         else {
-          const { Zero } = await import("@rocicorp/zero");
+          const loaded = await loading;
+          if (loaded && "error" in loaded) throw loaded.error;
+          const { Zero } = loaded!.loaded;
           if (!current()) return;
           const created: Zero<Schema> = new Zero<Schema>({ schema, userID: userId, context: { userId, email }, auth: token, cacheURL, kvStore: "mem",
             hiddenTabDisconnectDelay: HIDDEN_TAB_DISCONNECT_MS, onUpdateNeeded: () => skewed(created) });
@@ -203,7 +247,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         if (!current()) return;
         if (zero && minted !== undefined && !unwatch) watch(zero);
         // A client that ran the whole interval unskewed is healthy, so the next skew starts again at 30 s.
-        refresh = setTimeout(() => { skews = 0; void connect(); }, 4 * 60_000);
+        refresh = setTimeout(() => { skews = 0; void connect(); }, Math.max(0, renewIn(answer.startedAt)));
       } catch {
         if (!current()) return;
         setConnection({ generation, userId, revokedAt, failed: true, cause: failure, keyPrefix });
@@ -213,16 +257,28 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         refresh = setTimeout(() => void connect(), 30_000);
       }
     };
+    /** Start one microtask later, so a Strict Mode replay retires first; a hosted viewer's first start takes the document's mint. */
+    const start = () => queueMicrotask(() => {
+      if (!active) return;
+      const early = isDevelopment ? undefined : takeEarlyMint(scope);
+      // Another account was announced before this mounted: the session blocks the page, so nothing starts.
+      if (early !== "changed") void connect(early);
+    });
+    const prerendering = (document as Document & { prerendering?: boolean }).prerendering;
     if (revokedAt !== undefined) refresh = setTimeout(() => void connect(), 30_000);
-    else void connect();
+    else if (prerendering) document.addEventListener("prerenderingchange", start, { once: true });
+    else start();
     return () => {
       active = false;
+      document.removeEventListener("prerenderingchange", start);
       controller.abort();
       if (refresh) clearTimeout(refresh);
       unwatch?.();
       if (zero) void zero.close();
     };
-  }, [cacheURL, userId, email, generation, revokedAt]);
+  }, [cacheURL, userId, email, generation, revokedAt, scope, isDevelopment]);
+  // A failure no mounted read saw still keeps the next read on REST, as one a read saw does (STA-890).
+  useEffect(() => (connection.zero ? watchConnection(connection.zero) : undefined), [connection.zero]);
   const mine = connection.userId === userId;
   const starting = !!cacheURL && !!userId && revokedAt === undefined && !(mine && (connection.zero || connection.failed));
   // Why there is no client, beside `starting`: the build has no URL, the client was revoked, or its last start or refresh failed.
@@ -275,13 +331,13 @@ function useRestUntilZero<Answer>(key: string, { answer, reason }: { answer: Ans
 }
 
 /** A display read that REST answers once its replica has been silent past the deadline. */
-function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false) {
+function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, scopeToListener = false, seenScope?: string) {
   const key = useDeadlineKey(resourceKey);
-  return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read, fallbackOnDisconnect), key, false, read);
+  return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read, fallbackOnDisconnect, scopeToListener, seenScope), key, false, read);
 }
 
 /** Bind display snapshots and revocation markers to one viewer-and-resource key and replica lifecycle. */
-function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false) {
+function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, scopeToListener = false, seenScope?: string) {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch, hidden } = useZeroConnectionWait(zero);
@@ -289,37 +345,55 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
   // An event-backed fallback subscribes per connection, as a list's does, so no earlier connection's row reads as current.
   const resync = fallbackOnDisconnect ? epoch : 0;
   const open = !fallbackOnDisconnect || connected;
-  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; epoch: number; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
+  const seenKey = JSON.stringify(["display", seenScope ?? read ?? "", key]);
+  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; epoch: number; scopeToListener: boolean; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
+  const current = snapshot !== undefined && snapshot.zero === zero && snapshot.key === key && snapshot.scopeToListener === scopeToListener;
+  const keyChanged = snapshot !== undefined && (snapshot.key !== key || snapshot.scopeToListener !== scopeToListener);
+  const retireListener = snapshot !== undefined && (scopeToListener || snapshot.scopeToListener)
+    && (!enabled || !current || snapshot.providerRevokedAt !== providerRevokedAt);
+  // Retire an unrevoked snapshot when its key or listener scope changes; a listener-scoped read also
+  // retires on disable, client swap or provider grant change, keeping withdrawals.
+  if (snapshot && snapshot.revokedAt === undefined && (keyChanged || retireListener)) setSnapshot(undefined);
   useEffect(() => {
     if (!zero || !enabled || !resourceKey || !open) return;
     const view = materialize(zero);
     let active = true;
-    let hadRow = false;
+    const history = retainZeroHistory(zero, seenKey);
+    let hadRow = history.entry.seen;
     let revokedAt: number | undefined;
     const unsubscribe = view.addListener((row, resultType) => {
       if (!active) return;
       const complete = resultType === "complete";
-      if (row) { hadRow = true; revokedAt = undefined; markFirstRows(); }
-      else if (hadRow && complete && revokedAt === undefined) revokedAt = Date.now();
+      // Review findings (a cached row sets `hadRow`; the rule reaches reads that are not disconnect-aware), shown invalid: a cached row a complete
+      // empty answer then removes masks REST, as a list's `seen` does, and on every display read only a complete row ends a withdrawal (STA-890).
+      // Only a complete row ends a withdrawal: a cached one may be the row the withdrawal took away.
+      if (row) {
+        hadRow = true;
+        if (complete) revokedAt = undefined;
+        if (complete || !fallbackOnDisconnect) { history.entry.seen = true; markFirstRows(); }
+      } else if (hadRow && complete && revokedAt === undefined) revokedAt = nextListenerRevocation();
       setSnapshot((previous) => {
         // A re-sync's partial answer keeps the row already shown, as list reads keep theirs.
         if (!row && !complete && previous?.zero === zero && previous.key === key && previous.row) return previous;
-        // A new connection's partial answer leaves the earlier connection's row, which REST outranks, until its complete one.
-        if (!complete && previous?.zero === zero && previous.key === key && previous.row && previous.epoch !== resync) return previous;
-        return { zero, key, row, epoch: resync, complete, providerRevokedAt, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };
+        // Review finding (a view made after a reconnect reports `complete` from the last session's cache), shown invalid: Zero 1.12 clears its
+        // got-query trust on disconnect and restores it after the new socket's first poke (`zero.js`), so until then a new view gets `cached`.
+        // An event-backed fallback takes only complete answers, so a row cached before a disconnect or by another client never shows (STA-890).
+        if (!complete && fallbackOnDisconnect) return previous;
+        return { zero, key, row, epoch: resync, scopeToListener, complete, providerRevokedAt, revokedAt: row && complete ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };
       });
     });
-    return () => { active = false; unsubscribe(); view.destroy(); };
-  }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt, open, resync]);
+    return /** Detach this display and release its share of the history. */ () => {
+      active = false; unsubscribe(); view.destroy(); history.release();
+    };
+  }, [zero, enabled, resourceKey, materialize, key, seenKey, providerRevokedAt, open, resync, scopeToListener, fallbackOnDisconnect]);
   /** The answer, and why REST is to give it when it is. */
   const settle = (): { answer: unknown; reason?: FallbackReason } => {
-    if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(resourceKey) };
+    if (enabled && providerRevokedAt !== undefined && (!zero || !current || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(resourceKey) };
     if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: snapshot.revokedAt }, reason: "withdrawn" };
     if (!enabled || !resourceKey) return { answer: undefined };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: hidden ? "hidden" : noClient };
-    const current = snapshot?.zero === zero && snapshot.key === key;
-    // An event-backed fallback reads REST while disconnected and through the new connection's re-sync, as a list's does.
-    if (fallbackOnDisconnect && current && snapshot.row && (!connected || snapshot.epoch !== resync)) return { answer: undefined, reason: "not-answering" };
+    // An event-backed fallback answers from REST, not a row it showed, while disconnected and until this client's connection answers in full.
+    if (fallbackOnDisconnect && snapshot?.key === key && snapshot.row && (snapshot.zero !== zero || !connected || snapshot.epoch !== resync)) return { answer: undefined, reason: "not-answering" };
     // A row shown stays through a reconnect; with none yet, a replica that will answer is awaited.
     if (current && (snapshot.row || snapshot.complete)) return { answer: snapshot.row, reason: snapshot.row ? undefined : "no-row" };
     return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: hidden ? "hidden" : "not-answering" };
@@ -331,7 +405,7 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
 
 /** Keep a narrow metadata subscription live while allowing an absent replica to use REST. */
 export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: string, enabled: boolean) {
-  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.trials.display({ trialId: trialId as string, artifactPath }), { ttl: 60 }), [trialId, artifactPath]);
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.trials.display({ trialId: trialId as string, artifactPath }), { ttl: ZERO_QUERY_TTL }), [trialId, artifactPath]);
   return useZeroDisplay(trialId ? JSON.stringify([trialId, artifactPath]) : undefined, materialize, enabled, "trials.display");
 }
 
@@ -371,7 +445,7 @@ export function isZeroRevoked(value: unknown): value is { zeroReadRevokedAt: num
 
 /** Open the live current canonical publication list in the replica. */
 const openDatasetPublications = (zero: Zero<Schema>) =>
-  zero.materialize(queries.datasets.list({}), { ttl: 60 }) as FileView;
+  zero.materialize(queries.datasets.list({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Read current Library publications from Zero; an empty list is a completed answer. */
 export function useZeroDatasets(
   enabled: boolean,
@@ -412,8 +486,8 @@ export function useZeroDatasetFacetCounts(
   return Array.isArray(result) ? result[0] : result;
 }
 
-/** Most words one search asks Zero for: one transform request holds at most 100 queries (`handler.ts`),
- * and 20 word views beside the app's 75 named queries stay under it. A longer search goes to REST. */
+/** Most words one search asks Zero for: 20 word views stay under the 100 a handler deployed before STA-888
+ * still refuses; kept until every handler runs that release (STA-889 retires it), and a longer search reads REST. */
 export const ZERO_SEARCH_WORDS = 20;
 
 /** Read, per search word, the current publications whose stored word set holds it; pending until every
@@ -441,7 +515,7 @@ export function useZeroDataset(
   const valid = datasetId && UUID_PATTERN.test(datasetId) ? datasetId.toLowerCase() : undefined;
   const materialize = useCallback(
     /** Open one canonical publication header query in Zero. */
-    (zero: Zero<Schema>) => zero.materialize(queries.datasets.get({ datasetId: valid as string }), { ttl: 60 }) as DisplayView,
+    (zero: Zero<Schema>) => zero.materialize(queries.datasets.get({ datasetId: valid as string }), { ttl: ZERO_QUERY_TTL }) as DisplayView,
     [valid],
   );
   return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "datasets.get") as
@@ -451,18 +525,80 @@ export function useZeroDataset(
     | undefined;
 }
 
+/** The published header with its complete and incomplete rows in server order. */
+export type ZeroDatasetRounds = NonNullable<QueryResultType<typeof queries.datasets.rounds>>;
+
+/** Present the singleton to the complete-list reader as one header or an empty answer. */
+function openDatasetRounds(zero: Zero<Schema>, datasetId: string): FileView {
+  const view = zero.materialize(queries.datasets.rounds({ datasetId }), { ttl: ZERO_QUERY_TTL });
+  return {
+    /** A published board with zero related rows still has a header. */
+    addListener: (listener) => view.addListener((row, type) => listener(row ? [row] : [], type)),
+    /** Close the header and its relations together. */
+    destroy: () => view.destroy(),
+  };
+}
+
+/** Keep the published rows in the order Zero supplies. */
+const pickDatasetRounds = (header: ZeroDatasetRounds) => header;
+
+/** Read the published Standard board for this viewer and dataset. */
+export function useZeroDatasetRounds(datasetId: string | undefined, enabled: boolean) {
+  const valid = datasetId && UUID_PATTERN.test(datasetId) ? datasetId.toLowerCase() : undefined;
+  const rows = useZeroRows(valid, openDatasetRounds, pickDatasetRounds, enabled, {
+    scopeToListener: true, fallbackOnDisconnect: true, read: "datasets.rounds",
+  });
+  return Array.isArray(rows) ? rows[0] : rows;
+}
+
+/** Request only the selected ordinals. The round id distinguishes local windows of the same tasks. */
+function openDatasetRoundMembers(zero: Zero<Schema>, key: string): FileView {
+  const { datasetId, ordinals } = JSON.parse(key) as { datasetId: string; ordinals: number[] };
+  return zero.materialize(queries.canonicalBenchmarks.membersByOrdinals({ datasetId, ordinals }), { ttl: ZERO_QUERY_TTL }) as FileView;
+}
+
+/** Copy the fields the missing-task page displays. */
+const pickRoundMember = ({ ordinal, taskId, org, name, version }: Pick<ZeroCanonicalMember, "ordinal" | "taskId" | "org" | "name" | "version">) =>
+  ({ ordinal, taskId, org, name, version });
+
+/** Resolve the selected incomplete round's visible gap without retaining the previous window. */
+export function useZeroDatasetRoundMembers(datasetId: string | undefined, rowId: string | undefined, ordinals: readonly number[], enabled: boolean) {
+  const valid = datasetId && UUID_PATTERN.test(datasetId) ? datasetId.toLowerCase() : undefined;
+  const key = valid && rowId && ordinals.length ? JSON.stringify({ datasetId: valid, rowId, ordinals }) : undefined;
+  const rows = useZeroRows(key, openDatasetRoundMembers, pickRoundMember, enabled, {
+    scopeToListener: true, fallbackOnDisconnect: true, read: "canonicalBenchmarks.membersByOrdinals",
+  });
+  return enabled && valid && rowId && !ordinals.length ? [] : rows;
+}
+
 /** Read a custom benchmark header from the Zero replica; returns `ZERO_PENDING`, row, revocation, or `undefined` for REST. */
 export function useZeroCustomBenchmark(
   benchmarkId: string | undefined,
   enabled: boolean,
+  consumer: "header" | "behind-forks" = "header",
 ): ZeroCustomBenchmark | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const valid = benchmarkId && UUID_PATTERN.test(benchmarkId) ? benchmarkId.toLowerCase() : undefined;
   const materialize = useCallback(
     /** Open the keyed custom benchmark header query in Zero. */
-    (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.get({ benchmarkId: valid as string }), { ttl: 60 }) as DisplayView,
-    [valid],
+    (zero: Zero<Schema>): DisplayView => {
+      const view = zero.materialize(queries.customBenchmarks.get({ benchmarkId: valid as string }), { ttl: ZERO_QUERY_TTL });
+      if (consumer === "header") return view;
+      return {
+        /** Community can supply the parent before the owner's relation arrives. Wait for this view's first complete answer. */
+        addListener(listener) {
+          let completed = false;
+          return view.addListener((row, resultType) => {
+            if (resultType === "complete") completed = true;
+            listener(completed || resultType === "error" ? row : undefined, resultType);
+          });
+        },
+        /** Release the owner's header view. */
+        destroy: () => view.destroy(),
+      };
+    },
+    [valid, consumer],
   );
-  return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "customBenchmarks.get") as
+  return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "customBenchmarks.get", false, consumer === "behind-forks") as
     | ZeroCustomBenchmark
     | { zeroReadRevokedAt: number }
     | typeof ZERO_PENDING
@@ -471,8 +607,8 @@ export function useZeroCustomBenchmark(
 
 /** Observe immutable task revisions while fresh workspace capabilities continue to come from REST. */
 export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean) {
-  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.tasks.display({ taskId: taskId as string }), { ttl: 60 }), [taskId]);
-  return settled(useZeroDisplay(taskId, materialize, enabled));
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.tasks.display({ taskId: taskId as string }), { ttl: ZERO_QUERY_TTL }), [taskId]);
+  return settled(useZeroDisplay(taskId, materialize, enabled, undefined, false, false, "tasks.display"));
 }
 
 /** One account's own profile row and call-record switch, as the replica holds it. */
@@ -481,15 +617,15 @@ export type ZeroViewerProfile = { userId: string; firstName: string | null; last
   profileComplete: boolean; recordGatewayCalls: boolean };
 /** The viewer's own profile row; nothing names another account, so the read takes no id. */
 export function useZeroViewerProfile(enabled: boolean, read?: string): ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  const materialize = useCallback(/** The viewer's own profile view. */ (zero: Zero<Schema>) => zero.materialize(queries.viewer.profile({}), { ttl: 60 }), []);
-  return useZeroDisplay("viewer-profile", materialize, enabled, read) as ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
+  const materialize = useCallback(/** The viewer's own profile view. */ (zero: Zero<Schema>) => zero.materialize(queries.viewer.profile({}), { ttl: ZERO_QUERY_TTL }), []);
+  return useZeroDisplay("viewer-profile", materialize, enabled, read, false, false, "viewer.profile") as ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** One of the viewer's own API keys: the public half, its name and dates, never its salt or hash. */
 export type ZeroApiKey = { prefix: string; userId: string; label: string | null; createdAt: number;
   lastUsedAt: number | null; expiresAt: number | null; revokedAt: number | null };
 /** The viewer's own key rows, live. */
-const openApiKeys = (zero: Zero<Schema>) => zero.materialize(queries.apiKeys.own({}), { ttl: 60 }) as FileView;
+const openApiKeys = (zero: Zero<Schema>) => zero.materialize(queries.apiKeys.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A key row unchanged; the page decides at each date which rows stay listed. */
 const pickApiKey = (row: ZeroApiKey): ZeroApiKey => row;
 /** The viewer's own API keys, newest first; an empty list is an answer, not a withdrawal. */
@@ -500,12 +636,24 @@ export function useZeroApiKeys(enabled: boolean): ZeroApiKey[] | { zeroReadRevok
 /** The token owner's durable call-record deletion status. */
 export type ZeroGatewayCallDeletion = { userId: string; pending: boolean; generation: number };
 /** Open only the token owner's request. */
-const openGatewayCallDeletion = (zero: Zero<Schema>) => zero.materialize(queries.gatewayCallDeletions.own({}), { ttl: 60 }) as FileView;
+const openGatewayCallDeletion = (zero: Zero<Schema>) => zero.materialize(queries.gatewayCallDeletions.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The status row as published. */
 const pickGatewayCallDeletion = (row: ZeroGatewayCallDeletion): ZeroGatewayCallDeletion => row;
 /** Read the caller's request, including a complete empty answer, with REST fallback on disconnect. */
 export function useZeroGatewayCallDeletion(userId: string): ZeroGatewayCallDeletion[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows(userId, openGatewayCallDeletion, pickGatewayCallDeletion, !!userId, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "gatewayCallDeletions.own" });
+}
+
+/** A stored gateway run's usage totals and the number of calls measured for each total. */
+export type ZeroApiKeyRun = Row<typeof schema.tables.gatewayKeyRuns>;
+/** An owned active key anchors its run list, including an empty list. */
+export type ZeroApiKeyRuns = ZeroApiKey & { readonly runs: readonly ZeroApiKeyRun[] };
+/** Read an expanded key's stored run summaries from its live replica only. */
+export function useZeroApiKeyRuns(prefix: string, enabled: boolean): ZeroApiKeyRuns | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const connected = useZeroConnected();
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.apiKeys.runs({ prefix }), { ttl: ZERO_QUERY_TTL }), [prefix]);
+  const answer = useZeroDisplay(prefix ? JSON.stringify(["api-key-runs", prefix]) : undefined, materialize, enabled && !!prefix, undefined, false, false, "apiKeys.runs");
+  return (answer === ZERO_PENDING || connected ? answer : undefined) as ZeroApiKeyRuns | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** One named member of an org, with the published account name and role the page shows. */
@@ -518,7 +666,7 @@ export type ZeroOrg = { name: string; displayName?: string | null; githubLogin?:
   members?: ZeroOrgMember[]; githubGrants?: ZeroGithubGrant[] };
 
 /** The orgs the viewer belongs to by a named row, live. */
-const openNamedOrgs = (zero: Zero<Schema>) => zero.materialize(queries.organizations.named({}), { ttl: 60 }) as FileView;
+const openNamedOrgs = (zero: Zero<Schema>) => zero.materialize(queries.organizations.named({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** An org row unchanged; the page decides which members are fresh. */
 const pickOrg = (row: ZeroOrg) => row;
 /** The viewer's named-member orgs; an empty list is an answer. */
@@ -527,14 +675,14 @@ export function useZeroNamedOrgs(enabled: boolean): ZeroOrg[] | { zeroReadRevoke
 }
 
 /** The orgs the viewer reaches through a fresh GitHub grant, live. */
-const openGithubOrgs = (zero: Zero<Schema>) => zero.materialize(queries.organizations.github({}), { ttl: 60 }) as FileView;
+const openGithubOrgs = (zero: Zero<Schema>) => zero.materialize(queries.organizations.github({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The viewer's GitHub-only orgs; an empty list is an answer. */
 export function useZeroGithubOrgs(enabled: boolean): ZeroOrg[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows<ZeroOrg>("organizations-github", openGithubOrgs, pickOrg, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "organizations.github" });
 }
 
 /** The viewer's fresh Organization grants, the logins an org may link. */
-const openGithubOrganizations = (zero: Zero<Schema>) => zero.materialize(queries.githubOrganizations.own({}), { ttl: 60 }) as FileView;
+const openGithubOrganizations = (zero: Zero<Schema>) => zero.materialize(queries.githubOrganizations.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A grant row unchanged; the hook drops the ones past their 30-day freshness. */
 const pickGithubGrant = (row: ZeroGithubGrant) => row;
 /** The viewer's own fresh Organization grants; an empty list is an answer. */
@@ -554,7 +702,7 @@ export type ZeroBillingDetail = ZeroBillingOrganization & { invitations?: ZeroBi
 export type ZeroReceivedInvitation = ZeroBillingInvitation & { organization?: ZeroBillingOrganization | null; inviter?: { displayName?: string | null } | null };
 
 /** The billing organizations the viewer may use, live. */
-const openUsableOrganizations = (zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.usable({}), { ttl: 60 }) as FileView;
+const openUsableOrganizations = (zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.usable({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A billing organization row unchanged; the page maps it to its shape. */
 const pickBillingOrganization = (row: ZeroBillingOrganization) => row;
 /** The viewer's usable billing organizations; an empty list is an answer. */
@@ -563,7 +711,7 @@ export function useZeroUsableOrganizations(enabled: boolean): ZeroBillingOrganiz
 }
 
 /** The invitations sent to the viewer's own email, live. */
-const openReceivedInvitations = (zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.received({}), { ttl: 60 }) as FileView;
+const openReceivedInvitations = (zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.received({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** An invitation row unchanged; the page maps it to its shape. */
 const pickReceivedInvitation = (row: ZeroReceivedInvitation) => row;
 /** The invitations the viewer can accept; an empty list is an answer. */
@@ -573,7 +721,7 @@ export function useZeroReceivedInvitations(enabled: boolean): ZeroReceivedInvita
 
 /** One billing organization's members and pending invitations, live; REST answers when the replica cannot. */
 export function useZeroOrganizationDetail(organizationId: string | undefined, enabled: boolean): ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.detail({ organizationId: organizationId as string }), { ttl: 60 }), [organizationId]);
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.detail({ organizationId: organizationId as string }), { ttl: ZERO_QUERY_TTL }), [organizationId]);
   return useZeroDisplay(organizationId, materialize, enabled, "billingOrganizations.detail", true) as ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
@@ -588,11 +736,11 @@ export type ZeroPersonInvitation = { invitationId: string; email: string; state:
 export type ZeroPeopleState = { stateId: string; checkedAt: number | null; intervalSeconds: number;
   configured: boolean; invitationsAt: number | null; ownerKey: string };
 /** Open the owner's account view. */
-const openPeopleAccounts = (zero: Zero<Schema>) => zero.materialize(queries.people.accounts({}), { ttl: 60 }) as FileView;
+const openPeopleAccounts = (zero: Zero<Schema>) => zero.materialize(queries.people.accounts({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the owner's pending-invitation view. */
-const openPeopleInvitations = (zero: Zero<Schema>) => zero.materialize(queries.people.invitations({}), { ttl: 60 }) as FileView;
+const openPeopleInvitations = (zero: Zero<Schema>) => zero.materialize(queries.people.invitations({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the owner's directory-state view. */
-const openPeopleState = (zero: Zero<Schema>) => zero.materialize(queries.people.state({}), { ttl: 60 }) as FileView;
+const openPeopleState = (zero: Zero<Schema>) => zero.materialize(queries.people.state({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** An account row unchanged. A new function each render would reopen the view. */
 const pickPersonAccount = (row: ZeroPersonAccount): ZeroPersonAccount => row;
 /** An invitation row unchanged. A new function each render would reopen the view. */
@@ -643,11 +791,11 @@ export type ZeroActivityLaunchBucket = {
 };
 
 /** Open the owner's folded Activity in-flight counts view. */
-const openActivityInFlight = (zero: Zero<Schema>) => zero.materialize(queries.activity.inFlight({}), { ttl: 60 }) as FileView;
+const openActivityInFlight = (zero: Zero<Schema>) => zero.materialize(queries.activity.inFlight({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the owner's unfolded Activity in-flight deltas view. */
-const openActivityInFlightDeltas = (zero: Zero<Schema>) => zero.materialize(queries.activity.inFlightDeltas({}), { ttl: 60 }) as FileView;
+const openActivityInFlightDeltas = (zero: Zero<Schema>) => zero.materialize(queries.activity.inFlightDeltas({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the owner's 30-day plugin-launch bucket view. */
-const openActivityLaunches = (zero: Zero<Schema>) => zero.materialize(queries.activity.launches({}), { ttl: 60 }) as FileView;
+const openActivityLaunches = (zero: Zero<Schema>) => zero.materialize(queries.activity.launches({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Activity in-flight count row unchanged. */
 const pickActivityInFlight = (row: ZeroActivityInFlightCount): ZeroActivityInFlightCount => row;
 /** Activity in-flight delta row unchanged. */
@@ -683,15 +831,15 @@ const usageId = (read: string, month: string | null) => (month === null ? undefi
 /** The month an id from `usageId` names. */
 const usageMonth = (id: string) => id.slice(id.indexOf(":") + 1);
 /** Open the owner's month index view. */
-const openUsageIndex = (zero: Zero<Schema>) => zero.materialize(queries.computeUsage.index({}), { ttl: 60 }) as FileView;
+const openUsageIndex = (zero: Zero<Schema>) => zero.materialize(queries.computeUsage.index({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open one month's stored books. */
-const openUsageMonth = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.month({ month: usageMonth(id) }), { ttl: 60 }) as FileView;
+const openUsageMonth = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.month({ month: usageMonth(id) }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the owner's markup rows. */
-const openUsageMarkups = (zero: Zero<Schema>) => zero.materialize(queries.computeUsage.markups({}), { ttl: 60 }) as FileView;
+const openUsageMarkups = (zero: Zero<Schema>) => zero.materialize(queries.computeUsage.markups({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the probe for a waiting rewrite of one month's lines. */
-const openUsagePendingMonths = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.pendingMonths({ month: usageMonth(id) }), { ttl: 60 }) as FileView;
+const openUsagePendingMonths = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.pendingMonths({ month: usageMonth(id) }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open the probe for a waiting rebuild of one month's view. */
-const openUsagePendingViews = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.pendingViews({ month: usageMonth(id) }), { ttl: 60 }) as FileView;
+const openUsagePendingViews = (zero: Zero<Schema>, id: string) => zero.materialize(queries.computeUsage.pendingViews({ month: usageMonth(id) }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** An index row unchanged. */
 const pickUsageState = (row: ZeroComputeUsageState): ZeroComputeUsageState => row;
 /** A month row unchanged. */
@@ -726,7 +874,7 @@ export type ZeroComputeUsageAttemptsArgs = UsageAttemptsArgs;
 export type ZeroComputeUsageAttempt = { attemptId: string; document: StoredAttemptDocument; ownerKey: string };
 /** Open one sorted window of a person's stored attempts, keyed by its serialised args. */
 const openUsageAttempts = (zero: Zero<Schema>, key: string) =>
-  zero.materialize(queries.computeUsage.attempts(JSON.parse(key) as ZeroComputeUsageAttemptsArgs), { ttl: 60 }) as FileView;
+  zero.materialize(queries.computeUsage.attempts(JSON.parse(key) as ZeroComputeUsageAttemptsArgs), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** An attempt view row copied to the fields the drill-down needs. */
 const pickUsageAttempt = ({ attemptId, document, ownerKey }: ZeroComputeUsageAttempt): ZeroComputeUsageAttempt => ({ attemptId, document, ownerKey });
 /** One user-month's stored attempts in REST's sort order, bounded to *args.limit*. */
@@ -741,9 +889,9 @@ export function useZeroComputeUsageAttempts(
 }
 
 /** Own charge totals, live. */
-const openMineCharges = (zero: Zero<Schema>) => zero.materialize(queries.charges.mine({}), { ttl: 60 }) as FileView;
+const openMineCharges = (zero: Zero<Schema>) => zero.materialize(queries.charges.mine({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** One shared organization's owner-only totals. */
-const openOrganizationCharges = (zero: Zero<Schema>, organizationId: string) => zero.materialize(queries.charges.organization({ organizationId }), { ttl: 60 }) as FileView;
+const openOrganizationCharges = (zero: Zero<Schema>, organizationId: string) => zero.materialize(queries.charges.organization({ organizationId }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Pass through the charge-only total row. */
 const pickChargeTotal = (row: ChargeTotal) => row;
 /** Totals for the account or the selected organization; an empty result is an answer. */
@@ -753,7 +901,7 @@ export function useZeroChargeTotals(organizationId: string | undefined, enabled:
   });
 }
 /** A window of the selected month's newest runs. */
-const openChargeRuns = (zero: Zero<Schema>, key: string) => zero.materialize(queries.charges.runs(JSON.parse(key) as ChargeRunsArgs), { ttl: 60 }) as FileView;
+const openChargeRuns = (zero: Zero<Schema>, key: string) => zero.materialize(queries.charges.runs(JSON.parse(key) as ChargeRunsArgs), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Pass through the charge-only run row. */
 const pickChargeRun = (row: ChargeRun) => row;
 /** The live window, keyed by all query arguments. */
@@ -763,6 +911,26 @@ export function useZeroChargeRuns(args: ChargeRunsArgs | undefined, enabled: boo
   });
 }
 
+/** One personal or shared organization's plan and ledger-kept balance, for its owners. */
+export type ZeroOrganizationBalance = { organizationId: string; plan: string; balanceCents: number };
+/** One personal or shared organization's live balance; non-UUIDs and disconnects fall back to REST. */
+export function useZeroOrganizationBalance(
+  organizationId: string | undefined,
+  enabled: boolean,
+): ZeroOrganizationBalance | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const valid = organizationId && UUID_PATTERN.test(organizationId) ? organizationId.toLowerCase() : undefined;
+  const materialize = useCallback(
+    /** Open the owner-scoped organization balance view in Zero. */
+    (zero: Zero<Schema>) => zero.materialize(queries.charges.balance({ organizationId: valid as string }), { ttl: ZERO_QUERY_TTL }) as DisplayView,
+    [valid],
+  );
+  return useZeroDisplay(valid, materialize, enabled && valid !== undefined, "charges.balance", true) as
+    | ZeroOrganizationBalance
+    | { zeroReadRevokedAt: number }
+    | typeof ZERO_PENDING
+    | undefined;
+}
+
 /** One eval set a connected repository keeps as a benchmark. */
 export type ZeroRepoBenchmark = { benchmarkId: string; sourceId: string; manifestPath: string | null; importId: string | null };
 /** One repository the viewer connected, with its eval-set links. */
@@ -770,7 +938,7 @@ export type ZeroRepoSource = { sourceId: string; ownerId: string; installationId
   fullName: string; defaultBranch: string; manifestPath: string; createdAt: number; benchmarks?: ZeroRepoBenchmark[];
   snapshot?: RepoSnapshot | null; snapshotStaleAt?: number | null };
 /** The viewer's connected repositories with their links, live. */
-const openRepoSources = (zero: Zero<Schema>) => zero.materialize(queries.repoSources.own({}), { ttl: 60 }) as FileView;
+const openRepoSources = (zero: Zero<Schema>) => zero.materialize(queries.repoSources.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A repository row with its links unchanged; the page lists both. */
 const pickRepoSource = (row: ZeroRepoSource): ZeroRepoSource => row;
 /** The viewer's connected repositories, newest first with no cap; an empty list is an answer. */
@@ -792,7 +960,7 @@ export { REPO_IMPORTS_WINDOW };
 /** Open one repository's newest imports with their folders, live. */
 const openRepoImports = (zero: Zero<Schema>, key: string): FileView => {
   const [sourceId, manifestPath] = JSON.parse(key) as [string, string | null];
-  return zero.materialize(queries.repoSources.imports({ sourceId, manifestPath, limit: REPO_IMPORTS_WINDOW }), { ttl: 60 }) as FileView;
+  return zero.materialize(queries.repoSources.imports({ sourceId, manifestPath, limit: REPO_IMPORTS_WINDOW }), { ttl: ZERO_QUERY_TTL }) as FileView;
 };
 /** Copy each import's related task folders while the replica view is live. */
 const pickRepoImport = (row: ZeroRepoImport): ZeroRepoImport => ({ ...row, tasks: [...(row.tasks ?? [])] });
@@ -819,16 +987,16 @@ export type ZeroAgentVerdictViewer = Row<typeof schema.tables.agentVerdictViewer
 
 /** Open a marker with its trial verdicts as one replica view. */
 const openTrialVerdicts = (zero: Zero<Schema>) =>
-  zero.materialize(queries.agentVerdicts.list({ plugin: false }), { ttl: 60 }) as FileView;
+  zero.materialize(queries.agentVerdicts.list({ plugin: false }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Open a marker with its plugin verdicts as one replica view. */
 const openPluginVerdicts = (zero: Zero<Schema>) =>
-  zero.materialize(queries.agentVerdicts.list({ plugin: true }), { ttl: 60 }) as FileView;
+  zero.materialize(queries.agentVerdicts.list({ plugin: true }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Copy the related rows while the view is live. */
 const pickAgentVerdictViewer = (row: ZeroAgentVerdictViewer): ZeroAgentVerdictViewer => ({ ...row, verdicts: [...(row.verdicts ?? [])] });
 /** Wait for the first committed build, even if its roster is empty. */
 export function useZeroAgentVerdicts(userId: string, plugin: boolean, enabled = true) {
   const rows = useZeroRows(userId, plugin ? openPluginVerdicts : openTrialVerdicts, pickAgentVerdictViewer, !!userId && enabled,
-    { emptyIsPending: true, fallbackOnDisconnect: true, read: "agentVerdicts.list" });
+    { emptyIsPending: true, fallbackOnDisconnect: true, read: "agentVerdicts.list", seenScope: plugin ? "agentVerdicts.list:plugin" : "agentVerdicts.list:trial" });
   const waiting = Array.isArray(rows) && rows.some(/** A dirty marker is still awaiting its first build. */ (row) => row.dirtyVersion !== null);
   const pending = useZeroPendingDeadline(waiting ? ZERO_PENDING : undefined,
     `agent-verdict-build:${userId}:${plugin}`, false, "agentVerdicts.list");
@@ -840,7 +1008,7 @@ export type ZeroAgentPickCards = Row<typeof schema.tables.agentVerdictViewers> &
   readonly cards: readonly Row<typeof schema.tables.agentPickCards>[]; readonly arrivedAt: number };
 
 /** Open the account's clean marker with its plugin-pick cards as one replica view. */
-const openPickCards = (zero: Zero<Schema>) => zero.materialize(queries.agentPickCards.own({}), { ttl: 60 }) as FileView;
+const openPickCards = (zero: Zero<Schema>) => zero.materialize(queries.agentPickCards.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Copy the cards while the view is live, dated as they land. */
 const pickPickCards = (row: ZeroAgentPickCards): ZeroAgentPickCards => ({ ...row, cards: [...(row.cards ?? [])], arrivedAt: Date.now() });
 /** The account's plugin-pick cards. A mark hides them until its rebuild, so an empty answer is pending until the deadline, never a revocation. */
@@ -854,7 +1022,7 @@ export function useZeroAgentPickCards(userId: string, enabled: boolean) {
 
 /** Open the signed-in account's live credential rows. */
 const openVaultCredentials = (zero: Zero<Schema>) =>
-  zero.materialize(queries.vault.credentials({}), { ttl: 60 }) as FileView;
+  zero.materialize(queries.vault.credentials({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The credential row already holds the fields the vault reads. */
 const pickVaultCredential = (row: ZeroVaultCredential): ZeroVaultCredential => row;
 
@@ -870,7 +1038,7 @@ export function useZeroVaultCredentials(userId: string) {
 
 /** Open the token owner's live endpoint display rows. */
 const openVaultEndpoints = (zero: Zero<Schema>) =>
-  zero.materialize(queries.vault.endpoints({}), { ttl: 60 }) as FileView;
+  zero.materialize(queries.vault.endpoints({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The authoritative columns and display payload are decoded together by the Vault. */
 const pickVaultEndpoint = (row: ZeroVaultEndpoint): ZeroVaultEndpoint => row;
 
@@ -897,22 +1065,22 @@ export function useZeroVaultEndpoints(userId: string) {
   return initial ? display : builtRows;
 }
 
-/** Read the deployment's credential options and display facts through Zero. */
+/** Read the deployment's credential options and display facts through Zero; disconnects fall back to REST. */
 export function useZeroVaultOptions(enabled: boolean) {
   const materialize = useCallback(/** There is one option set per deployment. */ (zero: Zero<Schema>) =>
-    zero.materialize(queries.vault.options({}), { ttl: 60 }), []);
-  return useZeroDisplay("vault-options", materialize, enabled, "vault.options") as
+    zero.materialize(queries.vault.options({}), { ttl: ZERO_QUERY_TTL }), []);
+  return useZeroDisplay("vault-options", materialize, enabled, "vault.options", true) as
     ZeroVaultOptions | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** The stored plugin cards the viewer is listed, live. */
-const openPluginCards = (zero: Zero<Schema>) => zero.materialize(queries.plugins.cards({}), { ttl: 60 }) as FileView;
+const openPluginCards = (zero: Zero<Schema>) => zero.materialize(queries.plugins.cards({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The viewer's own plugin picks, live. */
-const openPluginPicks = (zero: Zero<Schema>) => zero.materialize(queries.plugins.picks({}), { ttl: 60 }) as FileView;
+const openPluginPicks = (zero: Zero<Schema>) => zero.materialize(queries.plugins.picks({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The shared plugin picks an admin reads, live. */
-const openPluginSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.settings({}), { ttl: 60 }) as FileView;
+const openPluginSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.settings({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The shared role picks an admin reads, live. */
-const openPluginRoleSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.roleSettings({}), { ttl: 60 }) as FileView;
+const openPluginRoleSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.roleSettings({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A plugin row unchanged; `plugin-cards-zero` joins them. Shown rows stay through a disconnect, which would else drop an open form. */
 const pickPluginRow = <Stored,>(row: Stored): Stored => row;
 
@@ -937,7 +1105,7 @@ export function useZeroPluginRoleSettings(enabled: boolean) {
 }
 
 /** The stored harness catalog in REST order. */
-const openHarnessCatalog = (zero: Zero<Schema>) => zero.materialize(queries.harnesses.catalog({}), { ttl: 60 }) as FileView;
+const openHarnessCatalog = (zero: Zero<Schema>) => zero.materialize(queries.harnesses.catalog({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A catalog row unchanged; `agent-catalog-client` decodes its entry. */
 const pickHarnessCatalogRow = (row: ZeroHarnessCatalogRow) => row;
 
@@ -952,7 +1120,7 @@ export type ZeroPluginSources = { plugin: string; revision: number; view: Source
 /** Read stored provider checks with the shared pending and unavailable states. */
 export function useZeroPluginSources(plugin: string, enabled: boolean) {
   const materialize = useCallback(/** Subscribe to this plugin's published source display. */ (zero: Zero<Schema>): DisplayView => {
-    const view = zero.materialize(queries.plugins.sources({ plugin }), { ttl: 60 });
+    const view = zero.materialize(queries.plugins.sources({ plugin }), { ttl: ZERO_QUERY_TTL });
     return {
       /** Decode published JSON and leave empty results to the shared reader. */
       addListener(listener) {
@@ -964,7 +1132,7 @@ export function useZeroPluginSources(plugin: string, enabled: boolean) {
       destroy: () => view.destroy(),
     };
   }, [plugin]);
-  return useZeroDisplay(plugin, materialize, enabled) as
+  return useZeroDisplay(plugin, materialize, enabled, undefined, false, false, "plugins.sources") as
     ZeroPluginSources | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
@@ -986,7 +1154,7 @@ export interface ZeroPluginRun {
 /** Materialize one exclusive keyset page of plugin runs without reducing its timestamp precision. */
 const openPluginRuns = (zero: Zero<Schema>, id: string) => {
   const [plugin, after] = JSON.parse(id) as [string, PluginHistoryAfter | undefined];
-  return zero.materialize(queries.plugins.runs({ plugin, ...(after ? { after } : {}) }), { ttl: 60 }) as FileView;
+  return zero.materialize(queries.plugins.runs({ plugin, ...(after ? { after } : {}) }), { ttl: ZERO_QUERY_TTL }) as FileView;
 };
 
 /** An admin's live plugin run index; a complete empty page is an answer. */
@@ -1010,7 +1178,7 @@ export interface ZeroPluginConversation {
 /** Materialize one exclusive keyset page without reducing its timestamp precision. */
 const openPluginConversations = (zero: Zero<Schema>, id: string) => {
   const [plugin, after] = JSON.parse(id) as [string, PluginHistoryAfter | undefined];
-  return zero.materialize(queries.plugins.conversations({ plugin, ...(after ? { after } : {}) }), { ttl: 60 }) as FileView;
+  return zero.materialize(queries.plugins.conversations({ plugin, ...(after ? { after } : {}) }), { ttl: ZERO_QUERY_TTL }) as FileView;
 };
 
 /** An admin's live conversation index; a complete empty page is an answer. */
@@ -1036,14 +1204,17 @@ export function useZeroReplica(): boolean {
  *  `read` names a read whose REST fallback is reported; an overlay that REST always answers beside leaves it out.
  *  Review finding shown invalid: names are free strings declared beside their query (ticket 02), so a lane adding a read edits no shared list. */
 type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string, toId: string) => boolean); readonly read?: string;
+  /** Stable per-query scope for client-level seen tracking when `read` is absent or shared across variants. */ readonly seenScope?: string;
   /** A list with an event-backed fallback must re-read after its replica disconnects. */ readonly fallbackOnDisconnect?: boolean;
+  /** Accept only the current listener's rows and mark even a first complete absence for a fresh REST read. */ readonly scopeToListener?: boolean;
   /** Held rows run the deadline too, for a read whose caller cannot show them as the asked id's answer. */ readonly heldExpires?: boolean } & (
   | { readonly emptyIsPending?: boolean; readonly emptyIsAnswer?: false }
-  | { readonly emptyIsPending?: false; readonly emptyIsAnswer: true }
+  /** `true` always accepts `[]`; `"initial"` accepts `[]` only before rows are shown, then treats empty as revoked. */
+  | { readonly emptyIsPending?: false; readonly emptyIsAnswer: true | "initial" }
 );
 
-/** The replica's rows once complete, kept through a reconnect. Pending while a replica will answer, up to the deadline (the id before's rows with `keepWhilePending`); undefined, so REST answers,
- *  when none will, it answers none (pending with `emptyIsPending`) or it has shown no rows for the deadline. With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
+/** The replica's rows once complete, kept through a reconnect; undefined when REST answers.
+ *  With `emptyIsAnswer` `true`, `[]` is an answer; with `"initial"`, only before rows are shown; otherwise empty after rows is revoked. */
 export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRowsHeld(id, open, pick, enabled, options).rows;
 }
@@ -1102,8 +1273,8 @@ function openPipelinePage<Row, Item, Cursor>(page: PipelinePageRequest, countVie
       stopCount = countView.addListener(/** Apply the scalar count event. */ (value, resultType) => { total = resultType === "complete" && typeof value === "number" ? value : undefined; emit(); });
       if (page.offset === 0) openPage();
       else {
-        // Splitting into bounded windows keeps the same live prefix and can exceed the transform query limit;
-        // the prefix grows with the offset, and a different paging design is tracked in STA-299.
+        // Splitting into bounded windows keeps the same live prefix, and the prefix grows with the offset;
+        // a different paging design is tracked in STA-299.
         const held: Held = { view: window(page.offset), complete: false };
         prefix = held;
         held.stop = held.view.addListener(/** Replace the page when its preceding boundary changes. */ (value, resultType) => {
@@ -1193,8 +1364,8 @@ export type ZeroCanonicalMemberQuery = { datasetId: string; after?: number; limi
 /** Open the member count and one keyset window as one composed replica answer. */
 function openCanonicalMemberPage(zero: Zero<Schema>, key: string): FileView {
   const query = JSON.parse(key) as ZeroCanonicalMemberQuery;
-  const countView = zero.materialize(queries.canonicalBenchmarks.taskCount(query), { ttl: 60 }) as FileView;
-  const rowsView = zero.materialize(queries.canonicalBenchmarks.tasks(query), { ttl: 60 }) as FileView;
+  const countView = zero.materialize(queries.canonicalBenchmarks.taskCount(query), { ttl: ZERO_QUERY_TTL }) as FileView;
+  const rowsView = zero.materialize(queries.canonicalBenchmarks.tasks(query), { ttl: ZERO_QUERY_TTL }) as FileView;
   return openCountedKeysetPage<ZeroCanonicalMember>(countView, rowsView, query.limit);
 }
 /** Copy related viewer counts and nested fork facts into plain objects before the composed replica page is torn down. */
@@ -1231,7 +1402,7 @@ export function useZeroCanonicalMemberPage(query: ZeroCanonicalMemberQuery | und
 /** Open the grouped domain or category counts for one benchmark. */
 const openTaskFacets = (zero: Zero<Schema>, key: string): FileView => {
   const query = JSON.parse(key) as { datasetId: string; field: "domain" | "category"; domain?: string; category?: string };
-  return zero.materialize(queries.canonicalBenchmarks.taskFacets(query), { ttl: 60 }) as FileView;
+  return zero.materialize(queries.canonicalBenchmarks.taskFacets(query), { ttl: ZERO_QUERY_TTL }) as FileView;
 };
 /** Copy one group so the next replica event cannot change a count already shown. */
 const pickTaskFacetGroup = (row: TaskFacetGroup): TaskFacetGroup => ({
@@ -1280,12 +1451,24 @@ export function useZeroCustomMemberList(
     emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.members",
   });
   const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
-  // A first page still waits for the rest, so the deadline that hands the list to REST keeps running.
+  // A first page still waits for the rest; the first wait under a key restarts its deadline once at that page,
+  // unless the deadline fired first or the wait ended without a page. Later pages and same-key waits keep the running deadline.
   const partial = typeof result === "object" && "partial" in result && result.partial;
-  return useZeroPendingDeadline(result, deadlineKey, partial, "customBenchmarks.members");
+  const [first, setFirst] = useState<{ key: string; restarted: boolean }>();
+  const decided = first?.key === deadlineKey ? first : undefined;
+  const clockKey = decided?.restarted ? JSON.stringify([deadlineKey, "first page"]) : deadlineKey;
+  const shown = useZeroPendingDeadline(result, clockKey, partial, "customBenchmarks.members");
+  const firstWaitEnded = result !== undefined && (shown === undefined || result !== ZERO_PENDING); // Zero answered or the deadline fired
+  const pageInTime = partial && shown !== undefined;
+  // Review finding (a same-key disable and enable keeps the decision) stands as the contract: only the first wait under a viewer and
+  // benchmark restarts, so Tasks reopened after that wait timed out keeps the enable's clock and a page 2 s in goes to REST 1 s later (T15).
+  // Review finding (other deadline reads lack the restart) stands invalid: no other read sends a partial window.
+  if (!decided && firstWaitEnded) setFirst({ key: deadlineKey, restarted: pageInTime });
+  else if (first && !decided) setFirst(undefined); // a switch to another key discards the last key's decision
+  return shown;
 }
 /** Open the shared published benchmark list in the replica. */
-const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;
+const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Copy the related viewer rows while the replica view is live. */
 const pickCommunityBenchmark = (row: ZeroCustomBenchmark): ZeroCustomBenchmark => ({
   ...row, viewerShare: [...(row.viewerShare ?? [])], keys: [...(row.keys ?? [])], unapprovedCounts: [...(row.unapprovedCounts ?? [])],
@@ -1320,40 +1503,78 @@ function heldRowsFor<Row>(read: { zero: Zero<Schema>; id: string; rows?: Row[]; 
   return holds(keep, read.id, id) ? read.rows ?? read.held : undefined;
 }
 
+// The REST cache outlives a listener. Keep its clock across remounts without storing any rows or viewer ids.
+let lastListenerRevocation = 0;
+/** Give separate losses in one millisecond distinct boundaries for the REST reset. */
+function nextListenerRevocation() {
+  lastListenerRevocation = Math.max(Date.now(), lastListenerRevocation + 1);
+  return lastListenerRevocation;
+}
+
 /** The rows' answer before the deadline ends a pending one (rows, a revocation marker, pending or undefined), and whether its rows are held; *deadlineKey* (viewer and id) keys REST's hold. */
-function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, fallbackOnDisconnect = false, read: readName }: ZeroRowsOptions): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
+function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, fallbackOnDisconnect = false, scopeToListener = false, read: readName, seenScope }: ZeroRowsOptions): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch, hidden } = useZeroConnectionWait(zero);
   const noClient = useZeroNoClientReason();
-  const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; held?: Row[]; complete?: boolean; revokedAt?: number }>();
+  const seenKey = JSON.stringify(["rows", seenScope ?? readName ?? "", deadlineKey]);
+  const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; held?: Row[]; complete?: boolean; revokedAt?: number; seenNonEmpty?: boolean }>();
+  // Retire a prior listener's answer when its id changes or disappears unless withdrawn or held across pending ids;
+  // a listener-scoped read also retires on disable, client swap or any id change.
+  const retiringUnheld = !scopeToListener && read !== undefined && read.zero === zero && read.revokedAt === undefined
+    && ((id === undefined && !keepWhilePending) || (id !== undefined && read.id !== id && !holds(keepWhilePending, read.id, id)));
+  const retiringListener = scopeToListener && read !== undefined && (!enabled || read.zero !== zero || read.id !== id);
+  if (retiringUnheld || retiringListener) setRead(undefined);
   useEffect(() => {
     if (!zero || !enabled || !id || !connected) return;
     let active = true;
-    let seen = false;
     const view = open(zero, id);
+    const history = emptyIsAnswer === true ? undefined : retainZeroHistory(zero, seenKey);
+    let seen = history?.entry.seen ?? false;
     view.addListener((rows, resultType) => {
       if (!active) return;
       const picked = [...(rows as Iterable<Row>)].map(pick);
-      if (picked.length) { seen = true; markFirstRows(); }
-      const complete = resultType === "complete";
+      if (picked.length) seen = true;
+      if (scopeToListener && resultType !== "complete") return;
+      if (picked.length) markFirstRows();
+      const incomplete = resultType === "incomplete";
+      const complete = resultType === "complete" || incomplete;
+      if (history && resultType === "complete" && picked.length) history.entry.seen = true;
+      const revokedAt = scopeToListener && !picked.length ? nextListenerRevocation() : undefined;
+      const hadRows = seen;
       setRead((previous) => {
-        const shown = previous?.zero === zero && previous.id === id && !!previous.rows;
+        const sameRead = previous?.zero === zero && previous.id === id;
+        const shown = sameRead && !!previous.rows;
+        const priorNonEmpty = sameRead && (Boolean(previous.seenNonEmpty) || (previous.rows?.length ?? 0) > 0);
+        const seenNonEmpty = priorNonEmpty || picked.length > 0;
+        if (revokedAt !== undefined) {
+          if (sameRead && previous.revokedAt !== undefined && previous.epoch === epoch) return previous;
+          return { zero, id, epoch, complete, seenNonEmpty: hadRows || priorNonEmpty, revokedAt };
+        }
         // A re-sync's partial answer keeps the rows already shown (Open questions Q1, 2026-11-06).
         if (!complete && shown) return previous;
         // With `keepWhilePending`, the id before's rows are kept until this id's first complete answer.
         // Review finding (#1932), shown invalid: holding follows the last id read, so a quick second Only mine change can show loading
         // where the first would hold; each path shows only the new submitter's rows or loading, never the other setting's.
         const held = heldRowsFor(previous, zero, id, keepWhilePending);
-        if (!emptyIsAnswer && (seen || shown) && !picked.length && complete) return { zero, id, epoch, complete, held, revokedAt: Date.now() };
-        return { zero, id, epoch, complete, held, rows: complete && (emptyIsAnswer || picked.length) ? picked : undefined };
+        // An incomplete combined view has listed ids without rows; drop to REST immediately without flagging revoked.
+        if (incomplete) return { zero, id, epoch, complete, held, seenNonEmpty: priorNonEmpty, rows: undefined };
+        if (emptyIsAnswer !== true && (seen || priorNonEmpty) && !picked.length && complete) {
+          return { zero, id, epoch, complete, held, seenNonEmpty: true, revokedAt: nextListenerRevocation() };
+        }
+        return { zero, id, epoch, complete, held, seenNonEmpty, rows: complete && (Boolean(emptyIsAnswer) || picked.length) ? picked : undefined };
       });
     });
-    return () => { active = false; view.destroy(); };
-  }, [zero, enabled, id, open, pick, connected, epoch, keepWhilePending, emptyIsAnswer]);
+    return /** Release the list after its view stops delivering. */ () => {
+      active = false; view.destroy(); history?.release();
+    };
+  }, [zero, enabled, id, open, pick, connected, epoch, keepWhilePending, emptyIsAnswer, scopeToListener, seenKey]);
   /** The answer, and why REST is to give it when it is. */
   const settle = (): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; reason?: FallbackReason; held?: boolean } => {
     if (!enabled || !id) return { answer: undefined };
+    if (scopeToListener && read?.zero === zero && read?.id === id && read.revokedAt !== undefined) {
+      return { answer: { zeroReadRevokedAt: read.revokedAt }, reason: read.seenNonEmpty ? "withdrawn" : "no-row" };
+    }
     if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.rows)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: "revoked" };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: hidden ? "hidden" : noClient };
     const mine = read?.zero === zero && read.id === id;
@@ -1379,7 +1600,7 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
 
 /** The replica view of one stored board's parts, which arrive under one of the board's key rows. */
 const openBoardParts = (zero: Zero<Schema>, boardId: string): FileView => {
-  const view = zero.materialize(queries.analyzeBoards.parts({ boardId }), { ttl: 60 });
+  const view = zero.materialize(queries.analyzeBoards.parts({ boardId }), { ttl: ZERO_QUERY_TTL });
   return {
     /** Hand the shared reader the key row's parts; no key row is no parts. */
     // Review finding, shown invalid: a missing key row and one whose parts are unsynced both give [], as a withheld board
@@ -1417,14 +1638,28 @@ export type ZeroCampaignListRow = ZeroCampaign & {
 /** One replicated tile of a campaign's board. */
 export type ZeroCampaignTask = CampaignTask;
 
-/** A campaign's live row; a missing or revoked replica leaves REST to answer. */
-export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaignDetail | { zeroReadRevokedAt: number } | undefined {
-  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: 60 }), [campaignId]);
-  return settled(useZeroDisplay(campaignId, materialize, enabled)) as ZeroCampaignDetail | { zeroReadRevokedAt: number } | undefined;
+/** A campaign's live row; waits for its first complete replica answer before leaving pending, and a missing or revoked replica leaves REST to answer. */
+export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaignDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const materialize = useCallback(/** Suppress pre-complete cache emissions until this detail view delivers its first complete answer. */ (zero: Zero<Schema>): DisplayView => {
+    const view = zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: ZERO_QUERY_TTL });
+    return {
+      /** Pass rows through once the view has answered complete; before then, treat partial cache rows as pending. */
+      addListener(listener) {
+        let completed = false;
+        return view.addListener((row, resultType) => {
+          if (resultType === "complete") completed = true;
+          listener(completed ? row : undefined, resultType);
+        });
+      },
+      /** Release the underlying materialized query. */
+      destroy: () => view.destroy(),
+    };
+  }, [campaignId]);
+  return useZeroDisplay(campaignId, materialize, enabled, undefined, false, false, "campaigns.get") as ZeroCampaignDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** Every campaign the viewer's keys open, with the benchmark its card names; an empty list is an answer. */
-const openCampaignList = (zero: Zero<Schema>) => zero.materialize(queries.campaigns.list({}), { ttl: 60 }) as FileView;
+const openCampaignList = (zero: Zero<Schema>) => zero.materialize(queries.campaigns.list({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A list row unchanged; the page maps it to its `Campaign` shape. */
 const pickCampaignList = (row: ZeroCampaignListRow) => row;
 /** Every readable campaign, newest first; an empty list is an answer. */
@@ -1433,20 +1668,20 @@ export function useZeroCampaignList(enabled: boolean): ZeroCampaignListRow[] | {
 }
 
 /** The replica view of the cards on screen, keyed by their joined ids. */
-const openCampaignCards = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.campaigns.viewport({ campaignIds: ids.split(",") }), { ttl: 60 }) as FileView;
+const openCampaignCards = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.campaigns.viewport({ campaignIds: ids.split(",") }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A campaign copied off the live row. */
 const pickCampaign = (row: ZeroCampaign): ZeroCampaign => ({ ...row });
 
 /** The live rows of the cards on screen, one page at most. */
 export function useZeroCampaignCards(campaignIds: readonly string[], enabled: boolean): ZeroCampaign[] | { zeroReadRevokedAt: number } | undefined {
-  return settled(useZeroRows(campaignIds.join(",") || undefined, openCampaignCards, pickCampaign, enabled));
+  return settled(useZeroRows(campaignIds.join(",") || undefined, openCampaignCards, pickCampaign, enabled, { seenScope: "campaigns.viewport" }));
 }
 
 /** The shared standings snapshot, whose payload is null until it is built. */
 type ZeroCampaignComparison = { payload: unknown };
 /** Open the live view of a campaign's stored comparison. */
 const openCampaignComparison = (zero: Zero<Schema>, campaignId: string) =>
-  zero.materialize(queries.campaigns.comparison({ campaignId }), { ttl: 60 }) as FileView;
+  zero.materialize(queries.campaigns.comparison({ campaignId }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Pick only what the standings use. */
 const pickCampaignComparison = ({ payload }: ZeroCampaignComparison): ZeroCampaignComparison => ({ payload });
 
@@ -1458,7 +1693,7 @@ export function useZeroCampaignComparison(campaignId: string, enabled: boolean) 
 }
 
 /** The replica view of every tile of one campaign. */
-const openCampaignTasks = (zero: Zero<Schema>, campaignId: string) => zero.materialize(queries.campaigns.tasks({ campaignId }), { ttl: 60 }) as FileView;
+const openCampaignTasks = (zero: Zero<Schema>, campaignId: string) => zero.materialize(queries.campaigns.tasks({ campaignId }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A tile copied off the live row. */
 const pickCampaignTask = (row: ZeroCampaignTask): ZeroCampaignTask => ({ ...row });
 
@@ -1470,13 +1705,13 @@ export function useZeroCampaignTasks(campaignId: string | undefined, enabled: bo
 /** One replicated run's status, the field a run list shows that moves most. */
 export type ZeroJob = { jobId: string; status: string; startedAt?: number | null };
 /** The replica view of the runs on screen, keyed by their joined ids. */
-const openJobs = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.jobs.viewport({ jobIds: ids.split(",") }), { ttl: 60 }) as FileView;
+const openJobs = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.jobs.viewport({ jobIds: ids.split(",") }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A run's status and start time (epoch ms) copied off the live row. */
 const pickJob = ({ jobId, status, startedAt }: ZeroJob): ZeroJob => ({ jobId, status, startedAt: startedAt ?? null });
 
 /** The live status of the runs on screen, up to the query's 100; REST answers while the replica has none. */
 export function useZeroJobs(jobIds: readonly string[], enabled: boolean): ZeroJob[] | { zeroReadRevokedAt: number } | undefined {
-  return settled(useZeroRows(jobIds.slice(0, 100).join(",") || undefined, openJobs, pickJob, enabled));
+  return settled(useZeroRows(jobIds.slice(0, 100).join(",") || undefined, openJobs, pickJob, enabled, { seenScope: "jobs.viewport" }));
 }
 
 /** One source's stored run group row: its id and the summary REST rebuilds a group from. */
@@ -1488,29 +1723,37 @@ type ZeroRunGroupIdRow = { groupId: string };
 const openRunGroupList = (zero: Zero<Schema>, key: string): FileView => {
   const [kind, id] = JSON.parse(key) as [string, string];
   const args = kind === "dataset" ? { datasetId: id } : { customBenchmarkId: id };
-  const rowsView = zero.materialize(queries.runGroups.forSource(args), { ttl: 60 }) as FileView;
-  const idsView = zero.materialize(queries.runGroups.idsForSource(args), { ttl: 60 }) as FileView;
+  const rowsView = zero.materialize(queries.runGroups.forSource(args), { ttl: ZERO_QUERY_TTL }) as FileView;
+  const idsView = zero.materialize(queries.runGroups.idsForSource(args), { ttl: ZERO_QUERY_TTL }) as FileView;
   let destroyed = false;
   return {
     /** Reconcile both views so rows synced by another query never satisfy completeness. */
     addListener(listener) {
       let rowsSnap: { rows: ZeroRunGroupRow[]; complete: boolean } | undefined;
       let idsSnap: { ids: string[]; complete: boolean } | undefined;
-      /** Emit filtered rows with `"complete"` only when both views are complete and every listed id has a row. */
+      /** Emit filtered rows when complete, `[]` when both empty, or `"incomplete"` when the views disagree. */
       const emit = () => {
         if (destroyed) return;
         if (!rowsSnap?.complete || !idsSnap?.complete) {
           listener([], "unknown");
           return;
         }
+        if (idsSnap.ids.length === 0 && rowsSnap.rows.length > 0) {
+          listener([], "incomplete");
+          return;
+        }
+        if (idsSnap.ids.length === 0) {
+          listener([], "complete");
+          return;
+        }
         const idSet = new Set(idsSnap.ids);
         const byId = new Set(rowsSnap.rows.map((row) => row.groupId));
-        const allPresent = idsSnap.ids.length > 0 && idsSnap.ids.every((groupId) => byId.has(groupId));
+        const allPresent = idsSnap.ids.every((groupId) => byId.has(groupId));
         // Reviewed 2026-11-28 (PR 2934): asymmetric updates between the two views fail safe:
-        // a new id without a row or a dropped row emits [] -> REST; a dropped id is filtered out
+        // a new id without a row or a dropped row emits "incomplete" -> REST; a dropped id is filtered out
         // by `idSet`; a new row before its id keeps the prior complete list until `idsView` fires
         // in the same synchronous `applyDiffs` poke (or next poke), never exposing unlisted rows.
-        listener(allPresent ? rowsSnap.rows.filter((row) => idSet.has(row.groupId)) : [], "complete");
+        listener(allPresent ? rowsSnap.rows.filter((row) => idSet.has(row.groupId)) : [], allPresent ? "complete" : "incomplete");
       };
       const stopRows = rowsView.addListener(/** Track `forSource` summary rows and readiness. */ (rows, resultType) => {
         rowsSnap = { rows: [...(rows as Iterable<ZeroRunGroupRow>)].map(pickRunGroupRow), complete: resultType === "complete" };
@@ -1534,32 +1777,33 @@ const openRunGroupList = (zero: Zero<Schema>, key: string): FileView => {
 const pickRunGroupRow = ({ groupId, summary }: ZeroRunGroupRow): ZeroRunGroupRow => ({ groupId, summary });
 
 /** Every stored group row of a source once both `forSource` and `idsForSource` are server-complete
- *  and every listed group id has a summary row; REST answers otherwise. */
+ *  and every listed group id has a summary row; an initial empty list is `[]`, and an incomplete one falls back to REST. */
 export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  // Reviewed 2026-11-28 (PR 2934): `emptyIsAnswer` stays off as on main so an empty source
-  // or incomplete summary list (emitted as [] complete) falls back to REST.
-  return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled, { read: "runGroups.forSource" });
+  // Review note (STA-1022): `run_group_keys` are written in the launch commit, so an initial complete
+  // empty `idsForSource` with empty `forSource` means 0 groups with 0 REST; an empty `idsForSource` with
+  // nonempty `forSource` or `ids.length > 0 && !allPresent` falls back via `"incomplete"`, and an empty list after rows were shown triggers `withdrawn`.
+  return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled, { emptyIsAnswer: "initial", read: "runGroups.forSource" });
 }
 
 /** The replica view of the viewer's own group rows of one source, keyed by the source's kind and id. */
 const openOwnRunGroupList = (zero: Zero<Schema>, key: string) => {
   const [kind, id] = JSON.parse(key) as [string, string];
-  return zero.materialize(queries.runGroups.ownForSource(kind === "dataset" ? { datasetId: id } : { customBenchmarkId: id }), { ttl: 60 }) as FileView;
+  return zero.materialize(queries.runGroups.ownForSource(kind === "dataset" ? { datasetId: id } : { customBenchmarkId: id }), { ttl: ZERO_QUERY_TTL }) as FileView;
 };
 
 /** The viewer's own stored group rows of a source; the server syncs no other person's group. */
 export function useZeroOwnRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows(JSON.stringify([source.kind, source.id]), openOwnRunGroupList, pickRunGroupRow, enabled);
+  return useZeroRows(JSON.stringify([source.kind, source.id]), openOwnRunGroupList, pickRunGroupRow, enabled, { seenScope: "runGroups.ownForSource" });
 }
 
 /** The replica view of one runs list window, keyed by its serialised args. */
-const openRunList = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.list(JSON.parse(key) as ZeroRunListArgs), { ttl: 60 }) as FileView;
+const openRunList = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.list(JSON.parse(key) as ZeroRunListArgs), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The replica view of the runs in flight, keyed by their serialised args. */
-const openRunActive = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.active(JSON.parse(key) as ZeroRunActiveArgs), { ttl: 60 }) as FileView;
+const openRunActive = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.active(JSON.parse(key) as ZeroRunActiveArgs), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The replica view of the runs a search named, keyed by their joined ids. */
-const openRunsByIds = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.byIds({ jobIds: key.split(",") }), { ttl: 60 }) as FileView;
+const openRunsByIds = (zero: Zero<Schema>, key: string) => zero.materialize(queries.runs.byIds({ jobIds: key.split(",") }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The replica view of one task family's runs, keyed by its `org/name`. */
-const openRunsByFamily = (zero: Zero<Schema>, family: string) => zero.materialize(queries.runs.byFamily({ family }), { ttl: 60 }) as FileView;
+const openRunsByFamily = (zero: Zero<Schema>, family: string) => zero.materialize(queries.runs.byFamily({ family }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A stored run row copied off the live row, with the parts whose key this reader holds. */
 const pickRunRow = ({ jobId, row, submittedAt, statusRank, hasReward, bestReward, graded, preferenceParts, outcomeParts }: ZeroRunRow): ZeroRunRow => ({ jobId, row, submittedAt, statusRank, hasReward, bestReward: bestReward ?? null, graded, preferenceParts: preferenceParts?.map(({ preference }) => ({ preference })), outcomeParts: outcomeParts?.map(({ outcomes }) => ({ outcomes })) });
 
@@ -1591,7 +1835,7 @@ export type ZeroPersonRow = { userId: string; displayName?: string | null; role:
 // Review finding (send these ids in chunks), shown invalid: zero-cache transforms every new query in one request, so chunks
 // share its 256 KiB body, which only about 7,000 ids fill; REST answers past that, and no incident calls for more (Code rule 12).
 /** The replica view of the accounts a page names, keyed by their serialised ids. */
-const openPersonNames = (zero: Zero<Schema>, key: string) => zero.materialize(queries.people.names({ userIds: JSON.parse(key) as string[] }), { ttl: 60 }) as FileView;
+const openPersonNames = (zero: Zero<Schema>, key: string) => zero.materialize(queries.people.names({ userIds: JSON.parse(key) as string[] }), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A named account's three columns copied off the live row. */
 const pickPersonRow = ({ userId, displayName, role }: ZeroPersonRow): ZeroPersonRow => ({ userId, displayName, role });
 

@@ -31,6 +31,7 @@ from ge_api.services.se_key_access import (
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_cli_core.scrubber import scrub
 from ge_worker.call_record_config import bucket_name_for_subscription
+from ge_worker.gateway_key_runs import COUNTED_COLUMNS, apply_call_changes
 
 logger = logging.getLogger(__name__)
 
@@ -112,9 +113,14 @@ def _delete_objects(bucket: Any, user_id: str, cutoff: datetime | None) -> None:
 
 def missing_rows_delete(user_id: str, names: list[str]) -> Any:
     """Drop absent index rows using one array parameter for any history size."""
-    return sa.delete(GatewayCallRecord).where(
-        GatewayCallRecord.user_id == user_id,
-        GatewayCallRecord.object_name == sa.any_(sa.literal(names, sa.ARRAY(sa.Text))),
+    return (
+        sa.delete(GatewayCallRecord)
+        .where(
+            GatewayCallRecord.user_id == user_id,
+            GatewayCallRecord.object_name
+            == sa.any_(sa.literal(names, sa.ARRAY(sa.Text))),
+        )
+        .returning(*COUNTED_COLUMNS)
     )
 
 
@@ -155,7 +161,12 @@ async def settle_deletion(session: AsyncSession, user_id: str, bucket: Any) -> N
     if missing:
         # An index row whose object is gone is stale under any request, so a newer
         # request arriving mid-pass does not undo this pass's cleanup.
-        await session.execute(missing_rows_delete(user_id, missing))
+        removed = await session.execute(missing_rows_delete(user_id, missing))
+        # Review (#4014), shown invalid: batching is a cap no measured incident needs
+        # (Code rule 12); the rows carry only the counted columns, for this pass only.
+        await apply_call_changes(
+            session, [dict(row) for row in removed.mappings().all()], []
+        )
         await session.commit()
     if refused is not None:
         raise refused
@@ -257,7 +268,14 @@ async def backfill_creation_times(session: AsyncSession, bucket: Any) -> None:
                 GatewayCallRecord.object_created_at.is_(None),
             )
             if blob is None:
-                await session.execute(sa.delete(GatewayCallRecord).where(predicate))
+                removed = await session.execute(
+                    sa.delete(GatewayCallRecord)
+                    .where(predicate)
+                    .returning(*COUNTED_COLUMNS)
+                )
+                await apply_call_changes(
+                    session, [dict(row) for row in removed.mappings().all()], []
+                )
             elif (blob.metadata or {}).get("user_id") != owner:
                 raise ValueError("object owner does not match its index row")
             elif blob.time_created is None or blob.time_created.tzinfo is None:
@@ -301,11 +319,16 @@ async def settle_expiry(
             raise RuntimeError("call-record object has no generation")
         with suppress(NotFound):
             await asyncio.to_thread(blob.delete, if_generation_match=blob.generation)
-    await session.execute(
-        sa.delete(GatewayCallRecord).where(
+    removed = await session.execute(
+        sa.delete(GatewayCallRecord)
+        .where(
             GatewayCallRecord.object_name == name,
             GatewayCallRecord.object_created_at == created,
         )
+        .returning(*COUNTED_COLUMNS)
+    )
+    await apply_call_changes(
+        session, [dict(row) for row in removed.mappings().all()], []
     )
 
 

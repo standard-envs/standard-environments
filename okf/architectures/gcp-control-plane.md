@@ -27,6 +27,7 @@ covers:
   - "infra/control-plane/**"
   - "services/api/src/ge_api/performance.py"
   - "services/api/src/ge_api/main.py"
+  - "services/api/src/ge_api/serve.py"
   - "services/api/src/ge_api/deps.py"
   - "services/api/src/ge_api/db/tables/tasks.py"
   - "services/api/migrations/versions/20261011_task_listing_indexes.py"
@@ -168,7 +169,7 @@ resolved before impersonation, so no database identity can read the remote state
 the in-process connector; the operator's proxy tasks expose
 only a mode-700 per-user Unix socket, not a host-wide loopback TCP listener. New contributors follow
 [Contributing](../../CONTRIBUTING.md) for WorkOS and approved access to the shared database, GCS and KMS vault.
-Each row of `developers` in `dev.auto.tfvars` gets its own `ge-dev-<name>` account from `developers.tf`, which only that
+Each entry of `developers` (`TF_VAR_developers`, from the owner's root `.env` and Deploy's secret) gets its own `ge-dev-<name>` account from `developers.tf`, which only that
 contributor's Google login may impersonate. The account holds Cloud SQL IAM login and the runtime's CAS and vault access, and
 `grant_developer.sql`, run as the migrator with that account as `developer_user`, gives its database user application DML.
 
@@ -209,6 +210,10 @@ advances exactly once; and table counts, content fingerprints, sequence
 positions, constraints, and index validity are verified. Runtime access remains
 fenced until copy verification completes, and only then are its grants applied.
 
+Cutover and rollback start a transaction before replacing the public schema.
+`pg_restore --single-transaction` keeps large objects and later index creation
+in that transaction and emits the final commit.
+
 The pre-cutover target snapshot is the rollback artifact. A failed transactional
 restore leaves the old target intact; a later verification failure can restore
 the snapshot before any writers are admitted. Verification compares table
@@ -218,12 +223,12 @@ until that write is reconciled.
 LiteLLM's Prisma migrations are never run against GE, and GE Alembic is never
 run against LiteLLM.
 
-After the initial cutover, the migration workflow runs on the four-hourly tick or after a
+After the initial cutover, the migration workflow runs on the hourly tick or after a
 published release's `Release` run (ADR-0028), not on a merge, migrating when its `pending`
 job finds something to apply (the
 [migrations runbook](../runbooks/approved-database-migrations.md#release-sequence) lists
 the triggers), or on an owner-only dispatch that makes the same decision. The protected
-environment has a branch policy and no required reviewers; the owner actor and
+environment has a branch policy and one required reviewer (davidbzyk); the owner actor and
 workflow restrictions provide the authorization boundary. GitHub OIDC is restricted to the
 repository, migration workflow on `main`, the dispatch, `workflow_run` or `schedule`
 event, and migration environment, and to the immutable owner actor for every event, a
@@ -327,7 +332,10 @@ Jobs wait for events, not timers (`temporal-orchestration.md`, Waking and timers
 topics carry them. The third, `ge-plugin-batch-events` (`infra/control-plane/dev/plugin_batch.tf`,
 2026-11-11), receives the `JOB_STATE_CHANGED` notices of plugin runs on the Batch lane (jobs
 `ge-plugin-batch-<32 hex>`), kept apart from `ge-batch-events` because that route wakes job rows by
-a UUID key and the consumer takes one route per subscription. It has the same per-deployment
+a UUID key and the consumer takes one route per subscription. Its route (`PLUGIN_BATCH_EVENTS`)
+wakes the queued analysis whose stored `execution` ends in the notice's `/jobs/<id>`, matching on the
+job id alone, since Batch's `JobName` names the project by number and the stored run names it by ID
+(until 2026-12-13 it compared whole names and woke no run). It has the same per-deployment
 subscriptions and grants as the other two; `plugin_batch.tf` also gives `ge-dev-plugin-run`
 `batch.agentReporter`, `logging.logWriter` and `artifactregistry.reader`, so it can be a Batch VM's
 account, and lets the worker act as it (`iam.serviceAccountUser`). `ge-batch-events` (`infra/gcpbatch/batch_events.tf`) receives each Batch
@@ -343,7 +351,10 @@ reconcile's `batch event missed` and `cloud run event missed` lines: one per Bat
 no longer matches its handle's, or Cloud Run execution that ended, with no event marked and its
 last event (a Batch job's latest status event, or its creation when it has none; an
 execution's completion) over
-`EVENT_DELIVERY_SECONDS` (120 s) old, logged only where that subscription is configured. Several
+`EVENT_DELIVERY_SECONDS` (120 s) old, logged only where that subscription is configured. A Batch-lane plugin run that
+`mark_cloud_run_looks` finds ended with no look logs `batch event missed: plugin run <name> ended
+at <time>`, counted only where `ge-plugin-batch-events` is read, so the metric's `source` label is
+`batch`; until 2026-12-13 it logged as `cloud run event missed`. Several
 missed Batch transitions log as one line. A worker more than that far behind on a wake it was sent logs the same line. The alert
 policy "GE missed job events" fires on any such line in a 5-minute window, which also covers a
 consumer that stopped.
@@ -430,6 +441,16 @@ and the vault-read count `scrubber_secrets`.
   GETs after the manifest are not timed. Neither is the live relay's first GET
   (`phase_named_store`), so a live read's mint and connection are not in `bucket_ms`.
 
+Since 2026-12-16 the four completion preview GETs also log `completion_outcome` and four
+stage times, only when the handler reached `completion_preview`: `completion_outcome` is
+`ready`, `cancelled`, `error`, or `refused_` plus a fixed refusal class (`launch`,
+`configuration`, `hold`, `regrade`, `judge`, `round`, `task`, `source`, `credential`,
+`revision`, `unavailable`, `deadline` or `http_<status>`), never a message, id, query
+value or secret; `completion_stored_page_ms` is the stored page read and acceptance
+check, `completion_gap_ms` the fold/live fallback read, `completion_source_job_ms`
+`_source_job` and `completion_agent_credential_ms` each `_agent_credential` call. Other
+requests omit those five keys.
+
 Stages run by concurrent tasks of one request add up, so a stage can exceed
 `duration_ms`.
 
@@ -499,6 +520,15 @@ When wall time is close to user plus system time, the heap's size is the cost. V
 switches or block reads point to blocking, major faults to paging, and involuntary switches
 to CPU contention inside the VM. Wall time far above CPU time with few switches suggests
 the hypervisor took the CPU. The record measures and changes no behaviour.
+
+To remove the startup object graph from those full collections, `_GracefulServer.startup` in
+`services/api/src/ge_api/serve.py` calls `gc.collect()` and `gc.freeze()` after
+`uvicorn.Server.startup` finishes lifespan initialization ([ADR-0060](../adrs/adr-0060-api-startup-gc-freeze.md)).
+No `gc.unfreeze()` runs on shutdown because the container process exits, and keeping the freeze
+in `serve.py` avoids undoing `conftest.py`'s test-collection freeze during `lifespan` tests.
+Workers (`ge_worker`, `ge_orchestrator`) and `ge_gateway_runtime` are not changed because they
+do not run `time_loop_steps` or serve the API's HTTP and SSE loop, and have no measured
+worker GC baseline.
 
 Revision `8c12e7d4a690` adds partial indexes for current task pages, ordered by
 `created_at DESC, task_id DESC`, with a second index led by `contributor_id` for

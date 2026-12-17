@@ -54,6 +54,7 @@ export function modelGroupKey(ownerKind: GroupOwnerKind, userId: string, ownerId
 
 /** What one refusal hides of a model setup: its saved groups, or its page at every order and offset. */
 export const modelGroupScopes = {
+  settings: (ownerKey: readonly unknown[]) => [...ownerKey, "settings"],
   summary: (ownerKey: readonly unknown[]) => [...ownerKey, "summary"],
   page: (ownerKey: readonly unknown[]) => [...ownerKey, "page"],
 };

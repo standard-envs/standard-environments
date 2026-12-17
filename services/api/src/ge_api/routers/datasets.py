@@ -21,17 +21,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from ge_api.db.tables import CanonicalDatasetPublication
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
+from ge_api.routers.analyze_status_http import analyze_status_read
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
-    completion_read,
+    completion_preview,
     judge_override,
-    round_read,
 )
 from ge_api.schemas import (
     AnalyzeBoardQuery,
     AnalyzeBoardRead,
     AnalyzeBoardStatus,
+    AnalyzeBoardStatusQuery,
     AnalyzeNewTrials,
+    AnalyzeSetupRefusalRead,
     BenchmarkLeaderboardPage,
     DatasetComponentRead,
     DatasetDetail,
@@ -48,6 +50,7 @@ from ge_api.schemas import (
     DatasetTaskRead,
     Page,
     RoundCompletionRead,
+    RoundCompletionRefusalRead,
 )
 from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
@@ -169,7 +172,7 @@ def publication_filters(
             if value.strip()
         )
     )
-    return PublicationFilters(q.strip(), domains, capabilities, search_tasks)
+    return PublicationFilters(q, domains, capabilities, search_tasks)
 
 
 Filters = Annotated[PublicationFilters, Depends(publication_filters)]
@@ -416,7 +419,7 @@ async def read_dataset_analyze_board(
 
 @router.get(
     "/{dataset_id}/analyze/status",
-    response_model=AnalyzeBoardStatus,
+    response_model=AnalyzeBoardStatus | AnalyzeSetupRefusalRead,
     responses={
         404: {"description": "Unknown dataset or group, or no board stored yet"}
     },
@@ -425,24 +428,23 @@ async def read_dataset_analyze_status(
     dataset_id: UUID,
     principal: CurrentUser,
     session: DbSession,
-    board: Annotated[AnalyzeBoardQuery, Query()],
-) -> AnalyzeBoardStatus:
+    board: Annotated[AnalyzeBoardStatusQuery, Query()],
+) -> AnalyzeBoardStatus | AnalyzeSetupRefusalRead:
     """A dataset group's or model setup's board ids, score flags and regrade counts,
     under the board read's rule, for a page that has the board from elsewhere."""
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
         raise HTTPException(404, detail="dataset not found")
-    try:
-        result = await read_dataset_status(
+    return await analyze_status_read(
+        read_dataset_status(
             session,
             principal,
             dataset_id,
             board.group_id,
             board.partition_id,
             board.settings_id,
-        )
-    except AnalyzeStatsUnavailable as exc:
-        raise HTTPException(404, detail=str(exc)) from exc
-    return AnalyzeBoardStatus.model_validate(result)
+        ),
+        include_refusal=board.include_refusal,
+    )
 
 
 @router.get(
@@ -478,7 +480,7 @@ async def read_dataset_analyze_new_trials(
 
 @router.get(
     "/{dataset_id}/leaderboard/completion",
-    response_model=RoundCompletionRead,
+    response_model=RoundCompletionRead | RoundCompletionRefusalRead,
     responses=ROUND_COMPLETION_ERRORS,
     summary="Run-group requests that complete one incomplete round exactly",
 )
@@ -495,9 +497,9 @@ async def get_round_completion(
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
     judge_credential_id: UUID | None = None,
     agent_credential_id: UUID | None = None,
-) -> RoundCompletionRead:
-    """The round at this panel position replayed on the caller's credentials,
-    under another judge or agent credential when given; 409 says why not."""
+    include_refusal: bool = False,
+) -> RoundCompletionRead | RoundCompletionRefusalRead:
+    """Plan the round on the caller's credentials; opt in to a normal refusal result."""
     override = judge_override(judge, judge_credential_id)
     round_key = _round_key(config_digest, round_pool, round_number, digest_alone=True)
 
@@ -522,7 +524,7 @@ async def get_round_completion(
             round_key=round_key,
         )
 
-    return completion_read(await round_read(plan))
+    return await completion_preview(plan, include_refusal=include_refusal)
 
 
 @router.post(

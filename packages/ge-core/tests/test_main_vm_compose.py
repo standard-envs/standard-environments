@@ -57,6 +57,30 @@ def test_temporal_clients_use_the_provisioned_namespace_and_their_own_pair() -> 
         )
 
 
+def test_only_the_api_receives_checkout_stripe_credentials() -> None:
+    """Mask both Stripe secrets in every non-API service with the shared env file."""
+    services = _services()
+    shared = services["api"]["env_file"]
+    assert shared == "/etc/ge/control-plane.env"
+    for secret in ("GE_API_STRIPE_SECRET_KEY", "GE_API_STRIPE_WEBHOOK_SECRET"):
+        assert secret not in services["api"]["environment"]
+        for name, service in services.items():
+            if name != "api" and service.get("env_file") == shared:
+                assert service.get("environment", {}).get(secret) == "", (name, secret)
+
+
+def test_only_the_main_worker_receives_the_stripe_meter_key() -> None:
+    """Mask the worker's restricted meter key in other shared-env services."""
+    services = _services()
+    secret = "GE_WORKER_STRIPE_METER_SECRET_KEY"
+    worker = services["worker"]
+    assert worker["env_file"] == "/etc/ge/control-plane.env"
+    assert secret not in worker["environment"]
+    for name, service in services.items():
+        if name != "worker" and service.get("env_file") == worker["env_file"]:
+            assert service.get("environment", {}).get(secret) == "", name
+
+
 def test_the_vm_runs_no_temporal_server_orchestrator_or_caddy() -> None:
     """Only the app's own containers run; Cloud SQL is opened in-process (#583)."""
     assert set(_services()) == {
@@ -240,6 +264,167 @@ def test_the_public_web_container_cannot_fetch_the_vm_token() -> None:
     unit = _startup_heredoc("/etc/systemd/system/ge-web-egress.service")
     assert "Before=docker.service" in unit
     assert "ExecStart=/usr/sbin/nft -f /etc/ge/web-egress.nft" in unit
+
+
+def _boot_files(
+    tmp_path: Path, *, fault: str = "", pair: str = "valid"
+) -> subprocess.CompletedProcess[str]:
+    """Run the egress, credentials and release setup against local boot inputs."""
+    text = (ROOT / "infra/main-vm/startup.sh").read_text()
+    parts = [
+        text[: text.index("if ! command -v docker")],
+        text[text.index("# web (uid") : text.index("# Cloudflare's own")],
+        text[text.index("# One client pair") : text.index("# The tunnel's ingress")],
+        text[text.index("# What a release trusts") :],
+    ]
+    for name in ("run", "etc/systemd/system", "usr/local/bin", "opt/ge"):
+        (tmp_path / name).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "etc/ge").mkdir(exist_ok=True)
+    (tmp_path / "etc/ge/release.conf").write_text("GE_RELEASE_BUCKET=old\n")
+    (tmp_path / "run/ge-startup-ready").touch()
+    for client in ("main-api", "main-worker"):
+        directory = tmp_path / "etc/ge/temporal" / client
+        directory.mkdir(parents=True)
+        for name in ("ca.pem", "client.pem", "client-key.pem"):
+            (directory / name).write_text("original")
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-nodes",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-subj",
+            "/CN=test",
+            "-keyout",
+            "key",
+            "-out",
+            "cert",
+        ],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    if pair == "unrelated":
+        subprocess.run(
+            [
+                "openssl",
+                "genpkey",
+                "-algorithm",
+                "EC",
+                "-pkeyopt",
+                "ec_paramgen_curve:P-256",
+                "-out",
+                "key",
+            ],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+    elif pair == "missing":
+        (tmp_path / "key").write_text("")
+    elif pair == "malformed":
+        key = tmp_path / "key"
+        lines = key.read_text().splitlines()
+        key.write_text(f"{lines[0]}\ninvalid\n{lines[-1]}\n")
+    stubs = """
+tunnel=0
+install() { mkdir -p "${!#}"; }
+chown() { :; }
+systemctl() { [[ "$*" != "restart ge-web-egress" || "$FAULT" != nft ]]; }
+curl() {
+  local key="${!#}"
+  key="${key##*/}"
+  [[ "$key" != "$FAULT" && "$key" != ge-plugin-run-* ]] || return 1
+  [[ "$FAULT" != "empty-$key" ]] || return 0
+  printf '%s' "$key"
+}
+gcloud() {
+  case "${!#}" in
+    *-ca-cert) cat cert ;;
+    *-client-*) cat cert key ;;
+  esac
+}
+"""
+    script = "\n".join(parts)
+    for prefix in ("/etc/", "/run/", "/opt/", "/usr/local/"):
+        script = script.replace(prefix, f"{tmp_path}{prefix}")
+    return subprocess.run(
+        ["bash", "-c", stubs + script],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        env={**os.environ, "FAULT": fault},
+    )
+
+
+@pytest.mark.parametrize("fault", ["nft", ""])
+def test_web_restart_requires_successful_boot(tmp_path: Path, fault: str) -> None:
+    """Web can restart after a good boot and lacks its config if nft fails."""
+    done = _boot_files(tmp_path, fault=fault)
+    assert done.returncode == (1 if fault else 0), done.stderr
+    compose = yaml.safe_load(COMPOSE.read_text())
+    services = compose["services"]
+    web = services["web"]
+    assert web["restart"] == "unless-stopped"
+    assert web.get("configs"), "web can restart before egress is installed"
+    (marker,) = web["configs"]
+    source = compose["configs"][marker["source"]]["file"]
+    assert source == "/run/ge-startup-ready"
+    assert (tmp_path / source.removeprefix("/")).is_file() == (not fault)
+    for name in CONTROL_PLANE_SERVICES:
+        assert marker not in services[name].get("configs", [])
+    if not fault:
+        conf = (tmp_path / "etc/ge/release.conf").read_text().splitlines()
+        assert "GE_RELEASE_BUCKET=ge-release-bucket" in conf
+        assert "GE_PLUGIN_RUN_JOB=" in conf
+        for client in ("main-api", "main-worker"):
+            directory = tmp_path / "etc/ge/temporal" / client
+            assert (directory / "client.pem").read_bytes() == (
+                tmp_path / "cert"
+            ).read_bytes()
+            assert (directory / "client-key.pem").read_bytes() == (
+                tmp_path / "key"
+            ).read_bytes()
+
+
+@pytest.mark.parametrize("pair", ["missing", "malformed", "unrelated"])
+def test_invalid_temporal_pair_preserves_installed_credentials(
+    tmp_path: Path, pair: str
+) -> None:
+    """A broken client secret must leave both installed halves intact."""
+    done = _boot_files(tmp_path, pair=pair)
+    for client in ("main-api", "main-worker"):
+        directory = tmp_path / "etc/ge/temporal" / client
+        for name in ("ca.pem", "client.pem", "client-key.pem"):
+            assert (directory / name).read_text() == "original"
+        assert not list(directory.glob("*.new"))
+    assert done.returncode != 0
+    assert not (tmp_path / "run/ge-startup-ready").exists()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "ge-release-bucket",
+        "empty-ge-release-bucket",
+        "ge-cloud-sql-instance",
+        "ge-temporal-endpoint",
+        "ge-registry-host",
+        "project-id",
+    ],
+)
+def test_required_metadata_failure_preserves_release_conf(
+    tmp_path: Path, fault: str
+) -> None:
+    """A failed required read cannot activate a watcher with incomplete settings."""
+    done = _boot_files(tmp_path, fault=fault)
+    assert (tmp_path / "etc/ge/release.conf").read_text() == "GE_RELEASE_BUCKET=old\n"
+    assert done.returncode != 0
+    assert not (tmp_path / "run/ge-startup-ready").exists()
 
 
 def test_only_web_runs_as_the_blocked_uid() -> None:
@@ -491,8 +676,7 @@ def test_worker_settings_are_in_environment_files_mounted_by_worker() -> None:
 
 
 def test_the_temporal_workers_get_the_grace_they_ask_for() -> None:
-    """A release's stop gives each Temporal worker the drain `main.py` asks for (its
-    heartbeat seconds) plus 30 s of shutdown; the other services keep Docker's 10 s."""
+    """Workers and api get their shutdown grace; web keeps Docker's default."""
     from ge_worker.settings import WorkerSettings
 
     # Review (a raised GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS outgrows 150 s, PR 1409): no
@@ -508,7 +692,9 @@ def test_the_temporal_workers_get_the_grace_they_ask_for() -> None:
     for name in workers:
         grace = re.fullmatch(r"(\d+)s", str(services[name].get("stop_grace_period")))
         assert grace and int(grace.group(1)) >= asked + 30, name
-    for name in set(CONTROL_PLANE_SERVICES) - workers:
+    assert services["api"]["stop_grace_period"] == "150s"
+    assert "stop_grace_period" not in services["web"]
+    for name in set(CONTROL_PLANE_SERVICES) - workers - {"api"}:
         assert "stop_grace_period" not in services[name], name
 
 

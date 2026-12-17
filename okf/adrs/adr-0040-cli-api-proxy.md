@@ -1,13 +1,14 @@
 ---
 type: adr
 title: "ADR-0040: Run CLIs through a user’s API proxy"
-description: "Each provider login binds its proxy URL and client key. The platform gateway issues a scoped key to each run."
+description: "Each provider login binds its proxy URL and client key. The selected CLI uses that connection directly."
 resource: "services/api/src/ge_api/services/api_proxy.py"
 tags: [adr, credentials, gateway, plugins]
 timestamp: "2026-12-12"
 status: stable
 sources:
   - "services/api/src/ge_api/services/api_proxy.py"
+  - "services/api/src/ge_api/routers/cli_proxy.py"
   - "services/api/src/ge_api/services/jobs.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
   - "services/worker/src/ge_worker/plugin_runs.py"
@@ -38,24 +39,35 @@ OpenAI-compatible endpoint.
 The user can also save a reusable, ephemeral Tailscale auth key once and link it
 to several proxy credentials. The control plane needs a separate userspace node
 for each saved network and destination so two owners can use overlapping addresses.
-A host-wide Tailscale connection cannot enforce that separation. The gateway uses
-the existing authenticated callback path to reach the API. The API reads the two
-secrets and opens TLS through the selected node. A linked route never falls back
-to host DNS. Public proxies still use the existing IP-pinned HTTPS path.
+A host-wide Tailscale connection cannot enforce that separation. The API uses
+the selected node for discovery and private CLI requests. Public discovery
+checks the destination and pins its address for the request.
 
 ## Consequences
 
-A trial or plugin role selects a specific credential and model. GE registers
-that pair on the existing gateway. The sandbox receives the gateway address
-and a scoped key, limiting access even if the proxy key serves many providers.
-For public URLs the private LiteLLM callback connects to the IP the worker checked. Passing
-the origin directly to LiteLLM would allow a later DNS answer to select a
-private address. The existing gateway hook token authenticates this route.
-A proxy can assert a vendor model ID without proving which model actually
-answered. Evaluation configurations separate proxy agent and judge results
-from vendor rounds under the `api-proxy` provider, including on regrade.
-External plugin orders cannot issue that key. The existing trial requirement
-for a verified harness transport still applies.
+The proxy already manages the provider login. A task, CLI judge or plugin role
+selects it in place of the CLI login. Its model calls bypass LiteLLM. For a
+public proxy, the CLI receives the saved base and client key. The proxy sets
+the scope of that key, so use a dedicated key on trusted runners. A private
+connection uses the app's streaming route with a key bound to the credential,
+network, URL and vault version. Only the API opens the private connection.
+Its signed grant covers the selected models while the task workflow, plugin
+run or chat generation is active. External orders have no GE run row and
+expire after the review workflow's hour. The public proxy accepts static client
+keys, so the app cannot enforce this lifetime on a direct public connection.
+
+An SE key authorizes the external reviewer to retrieve its order. The CLI uses
+the connection in that order. A backend with network access can call the
+proxy with the same base and client key. There is no named GE gateway route.
+
+A proxy can report a model name without proving which model answered. Evaluation
+configurations group proxy agent and judge results under the `api-proxy` provider,
+including on regrade.
+
+Proxy discovery asks for the pinned Codex version. GE saves the visible
+models' supported effort levels, default, context and modalities. The picker
+and task admission use that same snapshot. Older ID-only listings use the
+matching CLI's vocabulary until the owner refreshes them.
 
 Model prices describe usage. The compute ledger is independent of those
 estimates. BYOK runs can proceed with expired or absent model rates. Keep

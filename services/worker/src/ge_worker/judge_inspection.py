@@ -7,15 +7,22 @@ from collections.abc import Mapping
 from typing import Any
 
 from ge_api.db.tables import UserCredential
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.bundle import open_bundle, task_reference_digest
-from ge_core.models.credential import CredentialNotMaterialisable, env_for
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialNotMaterialisable,
+    env_for,
+)
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import TooLarge
 from ge_core.task_judge import (
     GRADER_GLOBS,
+    JUDGE_SELECTOR,
     RUBRIC_GLOBS,
     UnroutableTaskJudge,
     grader_script_key_read,
+    pick_judge_env,
     rubric_judge_names,
     task_default_judge_selector,
 )
@@ -54,11 +61,40 @@ async def _read(
         ) from exc
 
 
+def proxy_judge(
+    names: list[str | None], credential: UserCredential, effort: str | None = None
+) -> dict[str, str]:
+    """Select the matching CLI for a queued or rubric judge on one listed model."""
+    named = {name for name in names if name}
+    if not named:
+        return {}
+    if len(named) == 1 and None not in names:
+        (judge,) = named
+        for row in MODEL_PROVIDERS.values():
+            if not row.harness or row.credential_provider != credential.provider:
+                continue
+            model = judge.removeprefix(f"{credential.provider.value}/").removeprefix(
+                f"{row.harness}/"
+            )
+            if model not in (credential.proxy_models or ()):
+                continue
+            env = pick_judge_env(
+                row.harness,
+                model,
+                effort,
+                credential_kind=credential.kind,
+                credential_provider=credential.provider.value,
+                through_gateway=False,
+            )
+            if env:
+                return env
+    raise UnroutableTaskJudge(_CANNOT + "select a CLI judge and model from this proxy")
+
+
 async def task_default_judge_for(
     storage: ObjectStorage, job_config: Mapping[str, Any], credential: UserCredential
-) -> str | None:
-    """The own-key route the tasks' rubrics give a saved key (None when no rubric names
-    a judge); `UnroutableTaskJudge` when none serves it or a grader reads the key."""
+) -> dict[str, str]:
+    """Resolve a rubric's judge to native CLI settings or an own-key selector."""
     tasks = [
         raw
         for entry in job_config.get("tasks") or []
@@ -74,6 +110,8 @@ async def task_default_judge_for(
         held[raw] = sum(map(len, files.values()))
         names.extend(await asyncio.to_thread(rubric_judge_names, files))
         del files  # a view is freed before the next read starts, so two never overlap
+    if credential.kind is CredentialKind.API_PROXY:
+        return proxy_judge(names, credential)
     selector = task_default_judge_selector(names, credential.provider.value)
     try:
         key_names = env_for(credential.provider, credential.kind, "-").env
@@ -101,4 +139,4 @@ async def task_default_judge_for(
                 "graded on a saved judge key"
             )
         del files
-    return selector
+    return {JUDGE_SELECTOR: selector} if selector else {}

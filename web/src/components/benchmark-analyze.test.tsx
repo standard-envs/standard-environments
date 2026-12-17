@@ -1,4 +1,4 @@
-import { BOARD_READ, CANCELLED, clickWhenEnabled, DATASET_GROUPS, FIRST, groupsResponse, LOW_ROW, mount, openAnalyze, PUBLIC_GROUP_MODELS, SECOND, XHIGH_ROW } from "./benchmark-analyze.test-support";
+import { BOARD_READ, CANCELLED, clickWhenEnabled, DATASET_GROUPS, FIRST, groupsResponse, LOW_ROW, mount, openAnalyze, OWNED_GROUPS_PATH, PUBLIC_GROUP_MODELS, RECORDED_RUN_GROUPS, SECOND, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -8,42 +8,48 @@ import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { deleteAnalysis, fetchAnalyses, fetchAnalysisFile, fetchAnalysis, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, launchOptionsKey, previewAnalysisDeletion, type Analysis } from "@/data/analyses-client";
 import { buildExport } from "@/data/analysis-export";
 import { fetchRunGroup, fetchRunGroups } from "@/data/run-groups-client";
-import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
+import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard } from "@/data/analyze-board";
-import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
+import { fetchAllDatasetLeaderboard, fetchDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchTrialSetObservability, loadRunTraces } from "@/data/run-observability";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import { labelFor } from "@/components/analyze-board/board-model";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { liveSubject } from "@/lib/live-events";
-import { emitChange, installFakeEventSource, markReady } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 
-/** Metrics does not need the selected row's run submitters. */
-it("defers Standard row ownership reads until SE Analyze", async () => {
+/** Standard Metrics needs no ownership, and SE Analyze can authorize without detail reads. */
+it("resolves Standard row ownership without detail reads", async () => {
   window.history.replaceState(null, "", "/?view=analyze");
   const user = userEvent.setup();
   mount("custom");
   expect(await screen.findByRole("button", { name: /Export CSV/ })).toBeEnabled();
   expect(fetchRunGroup).not.toHaveBeenCalled();
+  expect(ownReads()).toHaveLength(0);
   await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
-  await waitFor(() => expect(fetchRunGroup).toHaveBeenCalled());
+  await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
+  expect(fetchRunGroup).not.toHaveBeenCalled();
+  expect(ownReads()).toHaveLength(1);
 });
 
-/** Loaded parent submitters authorize model rows without extra ownership reads. */
-it("uses the parent run list for model-row ownership without fetching each full run", async () => {
+/** Calls for the compact run ownership projection. */
+function ownReads() {
+  return vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => path === OWNED_GROUPS_PATH);
+}
+
+/** A complete source list can include other viewers' run groups. */
+it("uses complete Zero rows and checks the submitter without an ownership GET", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const ids = [...new Set([...groupPage.items, ...groupPage.incomplete].flatMap((row) => row.evidence.map((item) => item.group_id)))];
-  client.setQueryData(["run-groups", "dev-contributor", `custom:${FIRST}`, 50, 0], {
-    total: ids.length, items: ids.map((groupId) => ({ groupId, submittedBy: "dev-contributor" })),
-  });
-  const user = userEvent.setup();
-  mount("custom", client);
-  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
-  await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
+  synced.runGroups = RECORDED_RUN_GROUPS.map((groupId, index) => ({
+    groupId, summary: { group_id: groupId, submitted_by: index === 0 ? "foreign-owner" : "dev-contributor" },
+  }));
+  mount("custom");
+  await openAnalyze();
+  await waitFor(() => expect(screen.getAllByText("Analyze control").map((control) => control.getAttribute("data-launchable"))).toEqual(["false", "true", "true"]));
+  expect(ownReads()).toHaveLength(0);
   expect(fetchRunGroup).not.toHaveBeenCalled();
   expect(fetchRunGroups).not.toHaveBeenCalled();
 });
@@ -52,43 +58,49 @@ it("uses the parent run list for model-row ownership without fetching each full 
 it("allows admins to launch model-row analyses without fetching run ownership", async () => {
   identityStore.setIdentity(identityStore.PRESETS.admin);
   window.history.replaceState(null, "", "/?view=analyze&compare=");
-  const user = userEvent.setup();
   mount("custom");
-  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
+  await openAnalyze();
   await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
   expect(fetchRunGroup).not.toHaveBeenCalled();
+  expect(ownReads()).toHaveLength(0);
 });
 
-/** Cached immutable submitters stay reusable beyond live run-detail freshness. */
-it("keeps immutable off-page ownership cached after other run details become stale", async () => {
+/** Warm tab revisits can use the same ownership answer across group-detail changes. */
+it("reuses the source ownership read on a warm SE Analyze tab revisit", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const ids = [...new Set([...groupPage.items, ...groupPage.incomplete].flatMap((row) => row.evidence.map((item) => item.group_id)))];
-  for (const groupId of ids) client.setQueryData(["run-group", "dev-contributor", groupId], {
-    groupId, submittedBy: "dev-contributor",
-  }, { updatedAt: Date.now() - 60_000 });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   const user = userEvent.setup();
   mount("custom", client);
-  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
+  await openAnalyze();
   await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  await openAnalyze();
+  expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true);
+  expect(ownReads()).toHaveLength(1);
   expect(fetchRunGroup).not.toHaveBeenCalled();
 });
 
-/** Foreign submitters stay blocked while only missing owners require a read. */
-it("keeps foreign cached owners blocked and reads only missing owners", async () => {
+/** A recipient's grant notice rechecks ownership and removes launch permission after refusal. */
+it("rechecks ownership when a benchmark grant changes", async () => {
+  installFakeEventSource();
   window.history.replaceState(null, "", "/?view=analyze&compare=");
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const ids = [...new Set([...groupPage.items, ...groupPage.incomplete].flatMap((row) => row.evidence.map((item) => item.group_id)))];
-  const missing = ids[0];
-  client.setQueryData(["run-groups", "dev-contributor", `custom:${FIRST}`, 50, 0], {
-    total: ids.length, items: ids.slice(1).map((groupId) => ({ groupId, submittedBy: "foreign-owner" })),
+  let revoked = false;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    if (revoked && path === OWNED_GROUPS_PATH) throw new CustomBenchmarkRequestError("Benchmark read refused", 404);
+    return groupsResponse(path);
   });
-  const user = userEvent.setup();
-  mount("custom", client);
-  await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
-  await waitFor(() => expect(screen.getAllByText("Analyze control").some((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
-  expect(screen.getAllByText("Analyze control").filter((control) => control.getAttribute("data-launchable") === "true")).toHaveLength(1);
-  expect(fetchRunGroup).toHaveBeenCalledExactlyOnceWith(missing, expect.anything());
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  mount("custom", client, undefined, true);
+  await openAnalyze();
+  const grant = liveSubject.comparisonDefinition(FIRST, "dev-contributor")!;
+  await waitFor(() => expect(streamSubjects()).toContain(grant));
+  await act(async () => { markReady(); });
+  await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
+  revoked = true;
+  await act(async () => { emitChange([grant]); });
+  expect(await screen.findByText(/Could not check run ownership. Benchmark read refused/)).toBeVisible();
+  expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "false")).toBe(true);
+  expect(screen.getAllByRole("button", { name: "View analysis" })).toHaveLength(3);
 });
 
 /** Report selection and rendered results share one ready detail read. */
@@ -544,19 +556,20 @@ it("puts SE analyze and a row's report on every row, with nothing to select or b
 it("analyzes a row pooled from several runs by its jobs, launchable only when the viewer submitted every run", async () => {
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   const other = { group_id: "c2b1d0e4-8d7a-4b5f-9e2c-1a3b4c5d6e7f", job_id: "d3c2b1a0-9e8d-4c7b-8a6f-5e4d3c2b1a09" };
-  const page = { ...groupPage, items: groupPage.items.map((row) => row !== xhigh ? row : { ...row, evidence: row.evidence.map((item, index) => index === 2 ? { ...item, ...other } : item) }) };
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  const page = { ...groupPage, items: groupPage.items.map((row) => row !== xhigh ? row : { ...row, evidence: row.evidence.map((item, index) => index === 2 ? { ...item, ...other, included: false } : item) }) };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.includes("/leaderboard?") ? page : groupsResponse(path));
   onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
-  vi.mocked(fetchRunGroup).mockImplementation(async (groupId: string) => ({ groupId, submittedBy: groupId === other.group_id ? "someone-else" : "dev-contributor" }) as never);
-  onTestFinished(() => { vi.mocked(fetchRunGroup).mockImplementation(async (groupId: string) => ({ groupId, submittedBy: "dev-contributor" }) as never); });
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
   mount("custom");
   await user.click(await screen.findByRole("tab", { name: "SE Analyze" }));
   const target = JSON.stringify({ kind: "jobs", jobIds: [xhigh.evidence[0].job_id, other.job_id], trialIds: xhigh.evidence.map((item) => item.trial_id).sort() });
   const pooled = await waitFor(() => screen.getAllByText("Analyze control").find((control) => control.getAttribute("data-target") === target)!);
-  await waitFor(() => expect(fetchRunGroup).toHaveBeenCalledWith(other.group_id, expect.anything()));
+  await waitFor(() => expect(screen.getAllByText("Analyze control").some((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
+  expect(ownReads()).toHaveLength(1);
+  expect(fetchRunGroup).not.toHaveBeenCalled();
   expect(pooled).toHaveAttribute("data-launchable", "false");
+  expect(within(pooled.closest("tr")!).getByRole("button", { name: "View analysis" })).toBeVisible();
 });
 
 it("analyzes a run that feeds several rows by each row's own trials, not the whole run or its jobs", async () => {
@@ -564,7 +577,7 @@ it("analyzes a run that feeds several rows by each row's own trials, not the who
   const shared = xhigh.evidence[0].group_id;
   // One run group that launched both targets pools into both model rows.
   const page = { ...groupPage, items: groupPage.items.map((row) => row === xhigh ? row : { ...row, evidence: row.evidence.map((item) => ({ ...item, group_id: shared })) }) };
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.includes("/leaderboard?") ? page : groupsResponse(path));
   onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
@@ -621,7 +634,7 @@ it("closes a viewed report when the workspace tab changes", async () => {
 
 it("lets no row claim a whole run when the group spans more than one leaderboard page", async () => {
   const page = { ...groupPage, total: groupPage.items.length + 50, limit: 50 };
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.includes("/leaderboard?") ? page : groupsResponse(path));
   onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
@@ -891,7 +904,7 @@ it("caps the board's lineup at 20 configurations, and SE Analyze has no selectio
   const items = Array.from({ length: 9 }, (_, index) => ({ ...base, configuration_id: `sha256:cap-${index}`,
     configuration: { ...base.configuration, reasoning_effort: `effort-${index}` } }));
   const page = { ...groupPage, items, total: items.length };
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.includes("/leaderboard?") ? page : groupsResponse(path));
   onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
   window.history.replaceState(null, "", `/?view=analyze&${items.slice(0, 8).map((item) => `compare=row:${item.configuration_id}`).join("&")}`);
   mount("custom");
@@ -1388,4 +1401,249 @@ it("reads the launch options under the key its Analyze controls share", async ()
   mount("custom", client, identityStore.PRESETS.admin);
   await screen.findByRole("button", { name: "+ Add run group" });
   expect(fetchAnalysisLaunchOptions).not.toHaveBeenCalled();
+});
+
+/** Build one wire-shaped Zero completed round row for dataset Analyze tests. */
+function zeroAnalyzeRound(roundId: string | null, modelName: string, completedAt = "2026-10-15T12:00:00Z", roundNumber = 3) {
+  return {
+    rowId: `row-${modelName}-${roundNumber}`,
+    roundId,
+    completedRound: { latestAnalysisId: null },
+    publicRow: {
+      configuration: {
+        digest: `sha256:${"a".repeat(64)}`,
+        model_provider: "openai",
+        model_name: modelName,
+        model_quantization: null,
+        model_parameters: null,
+        model_load_settings: null,
+        harness: "codex",
+        harness_version: "0.100.0",
+        reasoning_effort: "high",
+        effective_reasoning_effort: "high",
+        agent_options: {},
+        judges: [{ backend: "openai", model: "gpt-5", effort: "high", model_quantization: null, trial_count: 6 }],
+      },
+      contributor_shares: [{ user_id: "55555555-5555-4555-8555-555555555555", attributed: true, task_count: 6 }],
+      round_number: roundNumber,
+      score: 0.85,
+      completed_at: completedAt,
+      task_count: 6,
+      retained_metrics: null,
+      cost_usd: 0.4,
+      cost_covered_tasks: 6,
+      runtime_seconds: 12,
+      runtime_covered_tasks: 6,
+      attempt_count: 6,
+      imported_task_count: 0,
+      older_version_task_count: 0,
+    },
+  };
+}
+
+/** Build one published Zero `datasets.rounds` header for dataset Analyze tests. */
+function zeroAnalyzeHeader(rows: ReturnType<typeof zeroAnalyzeRound>[], datasetId = FIRST) {
+  return {
+    datasetId,
+    published: true,
+    publicRows: true,
+    storedAt: 1_790_000_000_000,
+    taskCount: 6,
+    completeRoundCount: rows.length,
+    scoresUpdating: false,
+    scoresStale: false,
+    completedRows: rows,
+    incompleteRows: [],
+  };
+}
+
+it("drops a withdrawn replicated round across a pending run-group refetch while keeping eligible groups", async () => {
+  const roundId = "66666666-6666-4666-8666-666666666666";
+  const roundLabel = "zero-round-model · codex@0.100.0 · high · Round 3";
+  synced.publishDatasetRounds(FIRST, zeroAnalyzeHeader([zeroAnalyzeRound(roundId, "zero-round-model")]) as never);
+  const originalGroups = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const originalLeaderboard = vi.mocked(fetchAllDatasetLeaderboard).getMockImplementation()!;
+  const pendingGroups = Promise.withResolvers<Awaited<ReturnType<typeof fetchRunGroups>>>();
+  let groupCalls = 0;
+  vi.mocked(fetchRunGroups).mockImplementation((...args) => {
+    groupCalls += 1;
+    return groupCalls === 1 ? originalGroups(...args) : pendingGroups.promise;
+  });
+  vi.mocked(fetchAllDatasetLeaderboard).mockResolvedValue({
+    items: [], total: 0, limit: 200, offset: 0, taskCount: 6,
+    nearestIncompleteRound: null, incompleteRoundTotal: 0, incompleteRoundOffset: 0, building: true,
+  });
+  vi.mocked(fetchAnalyses).mockImplementation(async (target) => [{
+    analysisId: target.kind === "round" ? target.roundId : target.kind === "run_group" ? target.groupId : FIRST,
+    status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-15T12:00:00Z",
+  } as never]);
+  onTestFinished(() => {
+    vi.mocked(fetchRunGroups).mockImplementation(originalGroups);
+    vi.mocked(fetchAllDatasetLeaderboard).mockImplementation(originalLeaderboard);
+  });
+
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${roundId}&baseline=${FIRST}`);
+  const user = userEvent.setup();
+  mount("dataset");
+  await openAnalyze();
+
+  expect(await screen.findByRole("heading", { name: roundLabel })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Run SE Analyze (2)" })).toBeEnabled();
+  expect(fetchAllDatasetLeaderboard).not.toHaveBeenCalled();
+  expect(fetchDatasetLeaderboard).not.toHaveBeenCalled();
+  expect(synced.membersCalls).toBe(0);
+  expect(synced.personNamesIds).toEqual([]);
+
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(groupCalls).toBe(2));
+
+  act(() => { synced.publishDatasetRounds(FIRST, { zeroReadRevokedAt: 100 }); });
+  await waitFor(() => expect(screen.queryByRole("heading", { name: roundLabel })).not.toBeInTheDocument());
+  expect(screen.queryByRole("checkbox", { name: new RegExp(roundId) })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Run SE Analyze (1)" })).toBeEnabled();
+
+  pendingGroups.resolve(await originalGroups({ kind: "dataset", id: FIRST }, { limit: 200, offset: 0 }));
+  await waitFor(() => expect(fetchAllDatasetLeaderboard).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("heading", { name: roundLabel })).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: new RegExp(roundId) })).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: new RegExp(FIRST) })).toBeChecked();
+  expect(screen.getByRole("button", { name: "Run SE Analyze (1)" })).toBeEnabled();
+
+  await user.click(screen.getByRole("button", { name: "Run SE Analyze (1)" }));
+  await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(1));
+  expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
+  expect(fetchDatasetLeaderboard).not.toHaveBeenCalled();
+});
+
+it("keeps Building off screen when eligible groups remain, filters null roundIds, and preserves saved picks while rounds are pending", async () => {
+  const validRoundId = "77777777-7777-4777-8777-777777777777";
+  const originalLeaderboard = vi.mocked(fetchAllDatasetLeaderboard).getMockImplementation()!;
+  const originalGroups = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  vi.mocked(fetchAllDatasetLeaderboard).mockResolvedValue({
+    items: [], total: 0, limit: 200, offset: 0, taskCount: 6,
+    nearestIncompleteRound: null, incompleteRoundTotal: 0, incompleteRoundOffset: 0, building: true,
+  });
+  onTestFinished(() => {
+    vi.mocked(fetchAllDatasetLeaderboard).mockImplementation(originalLeaderboard);
+    vi.mocked(fetchRunGroups).mockImplementation(originalGroups);
+  });
+
+  // While rounds are ZERO_PENDING, eligible run groups stay visible and the saved round pick stays in the URL.
+  const { ZERO_PENDING } = await import("@/lib/zero-connection");
+  synced.publishDatasetRounds(FIRST, ZERO_PENDING);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${validRoundId}&baseline=${validRoundId}`);
+  mount("dataset");
+  await openAnalyze();
+  expect(await screen.findByRole("checkbox", { name: new RegExp(FIRST) })).toBeInTheDocument();
+  expect(screen.getByText("Loading runs…")).toBeInTheDocument();
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([validRoundId]);
+  expect(new URLSearchParams(window.location.search).get("baseline")).toBe(validRoundId);
+
+  // Deliver a header with one null-id row and one valid row; only the valid row is listed, sorted newest first.
+  act(() => {
+    synced.publishDatasetRounds(FIRST, zeroAnalyzeHeader([
+      zeroAnalyzeRound(null, "unregistered-model", "2026-10-16T12:00:00Z", 1),
+      zeroAnalyzeRound(validRoundId, "registered-model", "2026-10-15T12:00:00Z", 2),
+    ]) as never);
+  });
+  expect(await screen.findByRole("checkbox", { name: new RegExp(validRoundId) })).toBeChecked();
+  expect(screen.queryByText(/unregistered-model/)).not.toBeInTheDocument();
+
+  // Falling back to REST Building while eligible groups exist hides Building message and keeps the saved URL pick.
+  act(() => { synced.publishDatasetRounds(FIRST, { zeroReadRevokedAt: 200 }); });
+  await waitFor(() => expect(fetchAllDatasetLeaderboard).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText(BUILDING_PAGE)).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: new RegExp(FIRST) })).toBeInTheDocument();
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([validRoundId]);
+});
+
+it("keeps snapshot reads off Metrics and custom benchmarks, and handles Refresh, normalized 404, and 403", async () => {
+  const originalLeaderboard = vi.mocked(fetchAllDatasetLeaderboard).getMockImplementation()!;
+  const originalGroups = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  onTestFinished(() => {
+    vi.mocked(fetchAllDatasetLeaderboard).mockImplementation(originalLeaderboard);
+    vi.mocked(fetchRunGroups).mockImplementation(originalGroups);
+  });
+
+  // Custom benchmark never enables dataset rounds snapshot reads even on SE Analyze.
+  const customView = mount("custom");
+  await openAnalyze();
+  expect(synced.datasetRoundsEnabled.size).toBe(0);
+  expect(fetchAllDatasetLeaderboard).not.toHaveBeenCalled();
+  customView.unmount();
+
+  // Dataset Metrics stays disabled and does not leak a cached leaderboard 403 alert.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const refused = Object.assign(new Error("Leaderboard access denied"), { status: 403 });
+  vi.mocked(fetchAllDatasetLeaderboard).mockRejectedValueOnce(refused);
+  const user = userEvent.setup();
+  const datasetView = mount("dataset", client);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  expect(synced.datasetRoundsEnabled.size).toBe(0);
+  expect(fetchAllDatasetLeaderboard).not.toHaveBeenCalled();
+
+  // Opening SE Analyze hits REST fallback, surfaces the 403 alert while keeping eligible run groups, and Refresh retries both.
+  await openAnalyze();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Leaderboard access denied");
+  expect(screen.getByRole("checkbox", { name: new RegExp(FIRST) })).toBeInTheDocument();
+  expect(fetchAllDatasetLeaderboard).toHaveBeenCalledTimes(1);
+
+  // Switching back to Metrics hides the dataset snapshot error alert.
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Returning to SE Analyze rechecks after the 403 (returning normalized 404 null), and Refresh retries again.
+  vi.mocked(fetchRunGroups).mockResolvedValue({ items: [], total: 0, limit: 200, offset: 0 });
+  vi.mocked(fetchAllDatasetLeaderboard).mockResolvedValue(null as never);
+  await openAnalyze();
+  expect(await screen.findByText("No fully completed, graded runs available to compare yet.")).toBeInTheDocument();
+  expect(screen.queryByText(BUILDING_PAGE)).not.toBeInTheDocument();
+  expect(fetchAllDatasetLeaderboard).toHaveBeenCalledTimes(2);
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(fetchAllDatasetLeaderboard).toHaveBeenCalledTimes(3));
+  datasetView.unmount();
+});
+
+it("waits to auto-select a default candidate until both Analyze sources settle", async () => {
+  const roundId = "88888888-8888-4888-8888-888888888888";
+  const originalGroups = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const pendingGroups = Promise.withResolvers<Awaited<ReturnType<typeof fetchRunGroups>>>();
+  vi.mocked(fetchRunGroups).mockImplementationOnce(() => pendingGroups.promise);
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(originalGroups); });
+
+  synced.publishDatasetRounds(FIRST, zeroAnalyzeHeader([zeroAnalyzeRound(roundId, "older-round", "2026-10-10T12:00:00Z", 1)]) as never);
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("dataset");
+  await openAnalyze();
+
+  expect(await screen.findByRole("checkbox", { name: new RegExp(roundId) })).not.toBeChecked();
+  expect(fetchAnalyses).not.toHaveBeenCalled();
+
+  pendingGroups.resolve(await originalGroups({ kind: "dataset", id: FIRST }, { limit: 200, offset: 0 }));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: new RegExp(FIRST) })).toBeChecked());
+  expect(screen.getByRole("checkbox", { name: new RegExp(roundId) })).not.toBeChecked();
+  expect(vi.mocked(fetchAnalyses).mock.calls.some(([target]) => target.kind === "round")).toBe(false);
+});
+
+it("preserves a selected Zero round in URL and storage when switching to Metrics and back to SE Analyze", async () => {
+  const roundId = "99999999-9999-4999-8999-999999999999";
+  synced.publishDatasetRounds(FIRST, zeroAnalyzeHeader([zeroAnalyzeRound(roundId, "metrics-switch-round")]) as never);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${roundId}&baseline=${roundId}`);
+  const user = userEvent.setup();
+  mount("dataset");
+  await openAnalyze();
+
+  expect(await screen.findByRole("checkbox", { name: new RegExp(roundId) })).toBeChecked();
+  expect(screen.getByRole("radio", { name: new RegExp(roundId) })).toBeChecked();
+
+  // Switch to Standard Metrics: datasetRounds disables while runList remains cached; round selection must not be pruned.
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([roundId]);
+  expect(new URLSearchParams(window.location.search).get("baseline")).toBe(roundId);
+
+  // Returning to SE Analyze keeps the round checked and selected as baseline.
+  await openAnalyze();
+  expect(await screen.findByRole("checkbox", { name: new RegExp(roundId) })).toBeChecked();
+  expect(screen.getByRole("radio", { name: new RegExp(roundId) })).toBeChecked();
 });

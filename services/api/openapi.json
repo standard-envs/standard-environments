@@ -1449,6 +1449,54 @@
         "title": "AnalysisFilesPage",
         "type": "object"
       },
+      "AnalysisJobsRead": {
+        "additionalProperties": false,
+        "description": "The jobs whose analyses a row lists, the target `GET /analyses?job_id=` names.",
+        "properties": {
+          "comparisons": {
+            "default": false,
+            "title": "Comparisons",
+            "type": "boolean"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          }
+        },
+        "required": [
+          "job_ids"
+        ],
+        "title": "AnalysisJobsRead",
+        "type": "object"
+      },
       "AnalysisRead": {
         "description": "A published analysis of a round, a run group or chosen jobs; a round analysis\nis `stale` once the round has moved past the revision it read.",
         "properties": {
@@ -1916,6 +1964,26 @@
         "title": "AnalyzeNewTrials",
         "type": "object"
       },
+      "AnalyzeSetupRefusalRead": {
+        "description": "A visible setup's covered trials or runs cannot all be read.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "const": "refused",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "detail"
+        ],
+        "title": "AnalyzeSetupRefusalRead",
+        "type": "object"
+      },
       "ApiKeyCreate": {
         "description": "A key the caller makes for themselves; the name is how they tell keys apart.",
         "properties": {
@@ -2052,107 +2120,6 @@
           "revoked_at"
         ],
         "title": "ApiKeyRead",
-        "type": "object"
-      },
-      "AppSelectionBaseImageRead": {
-        "properties": {
-          "image_id": {
-            "format": "uuid",
-            "title": "Image Id",
-            "type": "string"
-          },
-          "origin": {
-            "$ref": "#/components/schemas/ImageOrigin"
-          },
-          "reference": {
-            "title": "Reference",
-            "type": "string"
-          }
-        },
-        "required": [
-          "image_id",
-          "reference",
-          "origin"
-        ],
-        "title": "AppSelectionBaseImageRead",
-        "type": "object"
-      },
-      "AppSelectionBaseImagesRead": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/AppSelectionBaseImageRead"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "AppSelectionBaseImagesRead",
-        "type": "object"
-      },
-      "AppSelectionBuildRead": {
-        "properties": {
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "image": {
-            "title": "Image",
-            "type": "string"
-          },
-          "spec_digest": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spec Digest"
-          },
-          "status": {
-            "enum": [
-              "ready",
-              "pending",
-              "failed"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "spec_digest",
-          "image"
-        ],
-        "title": "AppSelectionBuildRead",
-        "type": "object"
-      },
-      "AppSelectionRead": {
-        "properties": {
-          "app_slugs": {
-            "items": {
-              "type": "string"
-            },
-            "title": "App Slugs",
-            "type": "array"
-          }
-        },
-        "required": [
-          "app_slugs"
-        ],
-        "title": "AppSelectionRead",
         "type": "object"
       },
       "AppendInstructions": {
@@ -3970,6 +3937,14 @@
         "title": "BenchmarkShareWrite",
         "type": "object"
       },
+      "BillingPlan": {
+        "description": "How a billing organization pays: prepaid credit in USD; invoice comes later.",
+        "enum": [
+          "prepaid"
+        ],
+        "title": "BillingPlan",
+        "type": "string"
+      },
       "BlockIn": {
         "description": "One commentable block as the draft page renders it.",
         "properties": {
@@ -5013,430 +4988,6 @@
         "title": "CapabilityReportRead",
         "type": "object"
       },
-      "CatalogAppCreate": {
-        "description": "A curated application (SPEC 5.3).\n\n`source_repo_url` + `source_commit` are required because we rebuild from\nsource and never promote a contributor-supplied binary. A catalog entry\nthat cannot be reproduced from a pin is not a catalog entry.",
-        "properties": {
-          "args": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Args",
-            "type": "array"
-          },
-          "command": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Command"
-          },
-          "credentials": {
-            "items": {
-              "$ref": "#/components/schemas/CredentialIn"
-            },
-            "title": "Credentials",
-            "type": "array"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "domains": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Domains",
-            "type": "array"
-          },
-          "image_ref": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Image Ref"
-          },
-          "install_lines": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Install Lines",
-            "type": "array"
-          },
-          "is_stateful": {
-            "default": false,
-            "title": "Is Stateful",
-            "type": "boolean"
-          },
-          "license": {
-            "title": "License",
-            "type": "string"
-          },
-          "license_allows_commercial_redistribution": {
-            "default": false,
-            "title": "License Allows Commercial Redistribution",
-            "type": "boolean"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "seed_data_digest": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Seed Data Digest"
-          },
-          "slug": {
-            "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9._-]*$",
-            "title": "Slug",
-            "type": "string"
-          },
-          "source_commit": {
-            "title": "Source Commit",
-            "type": "string"
-          },
-          "source_repo_url": {
-            "title": "Source Repo Url",
-            "type": "string"
-          },
-          "state_dump_command": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "State Dump Command"
-          },
-          "state_dump_path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "State Dump Path"
-          },
-          "tools": {
-            "items": {
-              "$ref": "#/components/schemas/McpToolIn"
-            },
-            "title": "Tools",
-            "type": "array"
-          },
-          "transport": {
-            "$ref": "#/components/schemas/McpTransport",
-            "default": "stdio"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          },
-          "version": {
-            "title": "Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "slug",
-          "name",
-          "version",
-          "source_repo_url",
-          "source_commit",
-          "license"
-        ],
-        "title": "CatalogAppCreate",
-        "type": "object"
-      },
-      "CatalogAppCredentialRead": {
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "env_var": {
-            "title": "Env Var",
-            "type": "string"
-          },
-          "required": {
-            "title": "Required",
-            "type": "boolean"
-          },
-          "third_party_api": {
-            "title": "Third Party Api",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "env_var",
-          "description",
-          "required",
-          "third_party_api"
-        ],
-        "title": "CatalogAppCredentialRead",
-        "type": "object"
-      },
-      "CatalogAppRead": {
-        "properties": {
-          "app_id": {
-            "format": "uuid",
-            "title": "App Id",
-            "type": "string"
-          },
-          "args": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Args",
-            "type": "array"
-          },
-          "command": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Command"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "credentials": {
-            "items": {
-              "$ref": "#/components/schemas/CatalogAppCredentialRead"
-            },
-            "title": "Credentials",
-            "type": "array"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "domains": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Domains",
-            "type": "array"
-          },
-          "image_ref": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Image Ref"
-          },
-          "install_lines": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Install Lines",
-            "type": "array"
-          },
-          "is_stateful": {
-            "title": "Is Stateful",
-            "type": "boolean"
-          },
-          "license": {
-            "title": "License",
-            "type": "string"
-          },
-          "license_allows_commercial_redistribution": {
-            "title": "License Allows Commercial Redistribution",
-            "type": "boolean"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "review_state": {
-            "$ref": "#/components/schemas/SecurityReviewState"
-          },
-          "seed_data_digest": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Seed Data Digest"
-          },
-          "slug": {
-            "title": "Slug",
-            "type": "string"
-          },
-          "source_commit": {
-            "title": "Source Commit",
-            "type": "string"
-          },
-          "source_repo_url": {
-            "title": "Source Repo Url",
-            "type": "string"
-          },
-          "state_dump_command": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "State Dump Command"
-          },
-          "state_dump_path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "State Dump Path"
-          },
-          "tools": {
-            "items": {
-              "$ref": "#/components/schemas/CatalogAppToolRead"
-            },
-            "title": "Tools",
-            "type": "array"
-          },
-          "transport": {
-            "$ref": "#/components/schemas/McpTransport"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          },
-          "version": {
-            "title": "Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "app_id",
-          "slug",
-          "name",
-          "description",
-          "version",
-          "source_repo_url",
-          "source_commit",
-          "license",
-          "license_allows_commercial_redistribution",
-          "transport",
-          "command",
-          "args",
-          "url",
-          "image_ref",
-          "install_lines",
-          "domains",
-          "tools",
-          "credentials",
-          "is_stateful",
-          "seed_data_digest",
-          "state_dump_command",
-          "state_dump_path",
-          "review_state",
-          "created_at"
-        ],
-        "title": "CatalogAppRead",
-        "type": "object"
-      },
-      "CatalogAppToolRead": {
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "is_destructive": {
-            "title": "Is Destructive",
-            "type": "boolean"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "description",
-          "is_destructive"
-        ],
-        "title": "CatalogAppToolRead",
-        "type": "object"
-      },
       "CatalogFreshness": {
         "enum": [
           "fresh",
@@ -5494,6 +5045,11 @@
           "feature": {
             "title": "Feature",
             "type": "string"
+          },
+          "in_flight_cents": {
+            "default": 0,
+            "title": "In Flight Cents",
+            "type": "integer"
           },
           "launched_at": {
             "format": "date-time",
@@ -5587,6 +5143,11 @@
             "title": "Feature",
             "type": "string"
           },
+          "in_flight_cents": {
+            "default": 0,
+            "title": "In Flight Cents",
+            "type": "integer"
+          },
           "month": {
             "title": "Month",
             "type": "string"
@@ -5635,6 +5196,64 @@
           "totals"
         ],
         "title": "ChargesRead",
+        "type": "object"
+      },
+      "CheckoutConfirmed": {
+        "description": "The local checkout state after checking for a settled Stripe payment.",
+        "properties": {
+          "checkout_session_id": {
+            "title": "Checkout Session Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "completed",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkout_session_id",
+          "status"
+        ],
+        "title": "CheckoutConfirmed",
+        "type": "object"
+      },
+      "CheckoutCreated": {
+        "description": "The hosted Stripe session for the requested top-up.",
+        "properties": {
+          "checkout_session_id": {
+            "title": "Checkout Session Id",
+            "type": "string"
+          },
+          "checkout_url": {
+            "title": "Checkout Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkout_session_id",
+          "checkout_url"
+        ],
+        "title": "CheckoutCreated",
+        "type": "object"
+      },
+      "CheckoutRequest": {
+        "description": "A prepaid amount in whole USD cents.",
+        "properties": {
+          "amount_usd_cents": {
+            "minimum": 500.0,
+            "title": "Amount Usd Cents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "amount_usd_cents"
+        ],
+        "title": "CheckoutRequest",
         "type": "object"
       },
       "ClaudeJobEnvSelectors": {
@@ -7596,40 +7215,6 @@
         ],
         "title": "CredentialHealth",
         "type": "string"
-      },
-      "CredentialIn": {
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "env_var": {
-            "title": "Env Var",
-            "type": "string"
-          },
-          "required": {
-            "default": true,
-            "title": "Required",
-            "type": "boolean"
-          },
-          "third_party_api": {
-            "default": false,
-            "title": "Third Party Api",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "env_var"
-        ],
-        "title": "CredentialIn",
-        "type": "object"
       },
       "CredentialKind": {
         "description": "A subscription credential, provider API key or organization admin key.",
@@ -11187,61 +10772,6 @@
         "title": "DocsResolveIn",
         "type": "object"
       },
-      "DraftAppSelectionRead": {
-        "properties": {
-          "build": {
-            "$ref": "#/components/schemas/AppSelectionBuildRead"
-          },
-          "draft": {
-            "$ref": "#/components/schemas/AuthoringDraftRead"
-          },
-          "selection": {
-            "$ref": "#/components/schemas/AppSelectionRead"
-          }
-        },
-        "required": [
-          "draft",
-          "selection",
-          "build"
-        ],
-        "title": "DraftAppSelectionRead",
-        "type": "object"
-      },
-      "DraftAppSelectionRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "app_ids": {
-            "items": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "title": "App Ids",
-            "type": "array"
-          },
-          "base_image_id": {
-            "format": "uuid",
-            "title": "Base Image Id",
-            "type": "string"
-          },
-          "expected_revision_id": {
-            "format": "uuid",
-            "title": "Expected Revision Id",
-            "type": "string"
-          },
-          "wire_state_dumps": {
-            "default": true,
-            "title": "Wire State Dumps",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "expected_revision_id",
-          "base_image_id",
-          "app_ids"
-        ],
-        "title": "DraftAppSelectionRequest",
-        "type": "object"
-      },
       "DraftConfigPatch": {
         "additionalProperties": false,
         "description": "One structured edit to the draft's task.toml.\n\nAbsent fields are left untouched; the write lands as a normal file\nrevision through the same path as a raw task.toml edit, so identity\nenforcement and optimistic concurrency apply identically.",
@@ -12145,18 +11675,6 @@
             "title": "App Slugs",
             "type": "array"
           },
-          "base_image_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Base Image Id"
-          },
           "config": {
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
@@ -12259,7 +11777,6 @@
           "instruction",
           "task_toml",
           "app_slugs",
-          "base_image_id",
           "criteria",
           "estimated_usd",
           "active_live_trial_ids",
@@ -16124,16 +15641,6 @@
         "title": "HumanReviewSave",
         "type": "object"
       },
-      "ImageOrigin": {
-        "description": "Where an environment image came from, and therefore whose it is to fix.\n\nTwo questions have no answer without this field, and both are operational\nrather than academic: *which images must I ship to run this suite*, and\n*which images are ours to patch when a CVE lands*. `digest_source` answers\nneither -- it says whether bytes are pullable, not whether we can rebuild\nthem.\n\n**The axis is rebuildability, not authorship of the bytes.** `imported` and\n`platform` divide on one test: is there a build context in *this repo* that\nproduces the image. That is why an upstream base like `python:3.12-slim` is\n`imported` even though no corpus brought it -- we did not build it and we\ncannot rebuild it, which is exactly what a patch decision needs to know.\nThe corpus attribution is therefore nullable\n(`EnvironmentImage.imported_from_dataset_id`): *most* imported images\narrive with a converted corpus, not all of them do.\n\n**No default, in Python or in the database.** A defaulted origin is a wrong\nanswer that looks like an answer -- it would read as a recorded fact and be\na guess, and the guess is silently load-bearing the first time someone\nfilters \"ours to patch\" and ships the result to a security reviewer.",
-        "enum": [
-          "imported",
-          "platform",
-          "composed"
-        ],
-        "title": "ImageOrigin",
-        "type": "string"
-      },
       "ImprovementIssueRead": {
         "description": "A durable issue with the verdicts its reader may read, oldest first.",
         "properties": {
@@ -16283,6 +15790,94 @@
           "verdicts"
         ],
         "title": "ImprovementIssueRead",
+        "type": "object"
+      },
+      "InFlightChargesRead": {
+        "description": "Server-computed live in-flight integer cents for active runs (ADR-0020).",
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "by_feature_cents": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Feature Cents",
+            "type": "object"
+          },
+          "by_person_cents": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Person Cents",
+            "type": "object"
+          },
+          "by_run": {
+            "items": {
+              "$ref": "#/components/schemas/InFlightRunChargeRead"
+            },
+            "title": "By Run",
+            "type": "array"
+          },
+          "total_in_flight_cents": {
+            "title": "Total In Flight Cents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "as_of",
+          "total_in_flight_cents",
+          "by_feature_cents",
+          "by_person_cents",
+          "by_run"
+        ],
+        "title": "InFlightChargesRead",
+        "type": "object"
+      },
+      "InFlightRunChargeRead": {
+        "description": "Live in-flight charge in whole cents for one active run (ADR-0020).",
+        "properties": {
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "in_flight_cents": {
+            "title": "In Flight Cents",
+            "type": "integer"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "organization_id": {
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "subject_id": {
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_kind": {
+            "title": "Subject Kind",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "organization_id",
+          "user_id",
+          "feature",
+          "subject_kind",
+          "subject_id",
+          "in_flight_cents"
+        ],
+        "title": "InFlightRunChargeRead",
         "type": "object"
       },
       "InstructionOutcome": {
@@ -16812,6 +16407,18 @@
               }
             ],
             "title": "Model Sampling"
+          },
+          "navigation_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Navigation Task Id"
           },
           "refused_env_count": {
             "default": 0,
@@ -18698,45 +18305,6 @@
         "title": "McpServerRead",
         "type": "object"
       },
-      "McpToolIn": {
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "is_destructive": {
-            "default": false,
-            "title": "Is Destructive",
-            "type": "boolean"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "McpToolIn",
-        "type": "object"
-      },
-      "McpTransport": {
-        "description": "Harbor's `[[environment.mcp_servers]]` transports.",
-        "enum": [
-          "stdio",
-          "sse",
-          "streamable-http"
-        ],
-        "title": "McpTransport",
-        "type": "string"
-      },
       "MeasuredCalibration": {
         "properties": {
           "points": {
@@ -19764,6 +19332,30 @@
         "title": "OrgRead",
         "type": "object"
       },
+      "OrganizationBalanceRead": {
+        "description": "An organization's plan and balance in cents, credits less charges (ADR-0043).",
+        "properties": {
+          "balance_cents": {
+            "title": "Balance Cents",
+            "type": "integer"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/BillingPlan"
+          }
+        },
+        "required": [
+          "organization_id",
+          "plan",
+          "balance_cents"
+        ],
+        "title": "OrganizationBalanceRead",
+        "type": "object"
+      },
       "OrganizationCreate": {
         "additionalProperties": false,
         "description": "Name a new shared organization.",
@@ -20589,37 +20181,6 @@
           "offset"
         ],
         "title": "Page[CampaignTaskRead]",
-        "type": "object"
-      },
-      "Page_CatalogAppRead_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/CatalogAppRead"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "limit": {
-            "title": "Limit",
-            "type": "integer"
-          },
-          "offset": {
-            "title": "Offset",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "total",
-          "limit",
-          "offset"
-        ],
-        "title": "Page[CatalogAppRead]",
         "type": "object"
       },
       "Page_ComponentRead_": {
@@ -25811,6 +25372,43 @@
         "title": "RoundCompletionRead",
         "type": "object"
       },
+      "RoundCompletionRefusalRead": {
+        "description": "An expected completion refusal, with the same detail as the default 409.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ],
+            "title": "Detail"
+          },
+          "kind": {
+            "const": "refused",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "detail"
+        ],
+        "title": "RoundCompletionRefusalRead",
+        "type": "object"
+      },
       "RoundDetailOut": {
         "description": "One round by id: its pin, pinned text, reviewers and comments.",
         "properties": {
@@ -27613,10 +27211,14 @@
             "minimum": 0.0,
             "title": "Total",
             "type": "integer"
+          },
+          "workbench_targets": {
+            "$ref": "#/components/schemas/WorkbenchTargets"
           }
         },
         "required": [
           "items",
+          "workbench_targets",
           "total",
           "limit",
           "next_cursor"
@@ -28382,6 +27984,16 @@
           "trial_data_visible": {
             "title": "Trial Data Visible",
             "type": "boolean"
+          },
+          "workbench_targets": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkbenchTargets"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -34292,10 +33904,34 @@
             ],
             "title": "N Reasoning Tokens"
           },
+          "navigation_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Navigation Task Id"
+          },
           "no_answer_counts": {
             "default": false,
             "title": "No Answer Counts",
             "type": "boolean"
+          },
+          "readable_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable Job Id"
           },
           "reasoning_effort": {
             "anyOf": [
@@ -34880,6 +34516,18 @@
             },
             "title": "Leaders",
             "type": "array"
+          },
+          "readable_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readable Job Id"
           },
           "trial_id": {
             "format": "uuid",
@@ -35571,6 +35219,34 @@
         "title": "TrialRewardRead",
         "type": "object"
       },
+      "TrialRewardsRead": {
+        "description": "A trial's rewards with the grading method its task declares, when requested.",
+        "properties": {
+          "declared_grading_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared Grading Type"
+          },
+          "rewards": {
+            "items": {
+              "$ref": "#/components/schemas/TrialRewardRead"
+            },
+            "title": "Rewards",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rewards"
+        ],
+        "title": "TrialRewardsRead",
+        "type": "object"
+      },
       "TrialScoreRead": {
         "properties": {
           "score": {
@@ -35986,7 +35662,7 @@
         "type": "object"
       },
       "UserCredentialCreate": {
-        "description": "Register one provider credential.\n\nNamed `UserCredential*` rather than `Credential*` because `CredentialIn`\nabove is a catalog app's *declaration* that it needs an env var -- a\ndifferent thing entirely, and the one collision worth spelling out.\n\n`secret` is write-only and appears in no response model in this file. That\nis checkable rather than promised: nothing named `secret` exists on\n`UserCredentialRead`, and a test asserts the registered value does not\nappear as a substring of any response body.",
+        "description": "Register one provider credential. The secret is write-only.",
         "properties": {
           "admin_credential_id": {
             "anyOf": [
@@ -36820,6 +36496,36 @@
           "outcome"
         ],
         "title": "VoidTrialRead",
+        "type": "object"
+      },
+      "WorkbenchTargets": {
+        "description": "Exact task IDs the viewer may open directly or with a readable job.",
+        "properties": {
+          "jobs": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Jobs",
+            "type": "object"
+          },
+          "tasks": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tasks",
+          "jobs"
+        ],
+        "title": "WorkbenchTargets",
         "type": "object"
       }
     }
@@ -38364,6 +38070,52 @@
         ]
       }
     },
+    "/analyses/by-jobs": {
+      "post": {
+        "description": "The jobs analyses the caller may read, the same list `GET /analyses?job_id=`\ngives, with the jobs named in the body so a long target still arrives.",
+        "operationId": "listJobAnalyses",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisJobsRead"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AnalysisRead"
+                  },
+                  "title": "Response Listjobanalyses",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A jobs target's analyses, read from the request body",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/analyses/launch": {
       "post": {
         "description": "Queue the analysis for a plugin run on the launcher's own pick, or the card's on\nan Admins-only plugin; the same target still queued returns that launch.",
@@ -38422,6 +38174,16 @@
               "title": "Plugin",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "empty_if_absent",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Empty If Absent",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -38434,6 +38196,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "204": {
+            "description": "No such plugin, when empty_if_absent is set"
           },
           "422": {
             "content": {
@@ -38808,92 +38573,6 @@
         "summary": "Operator Cancel Analysis",
         "tags": [
           "datasets"
-        ]
-      }
-    },
-    "/app-catalog/base-images": {
-      "get": {
-        "operationId": "listAppSelectionBaseImages",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "origin",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/ImageOrigin"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Origin"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppSelectionBaseImagesRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthenticationErrorRead"
-                }
-              }
-            },
-            "description": "Authentication required",
-            "headers": {
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Resource not visible"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Invalid authoring input"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Layered authoring storage unavailable"
-          }
-        },
-        "summary": "List certified base images for the authoring app catalog",
-        "tags": [
-          "authoring"
         ]
       }
     },
@@ -40500,219 +40179,6 @@
         ]
       }
     },
-    "/catalog/apps": {
-      "get": {
-        "operationId": "listApps",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "domain",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Domain"
-            }
-          },
-          {
-            "in": "query",
-            "name": "is_stateful",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Is Stateful"
-            }
-          },
-          {
-            "in": "query",
-            "name": "review_state",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/SecurityReviewState"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Review State"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_CatalogAppRead_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List catalog apps",
-        "tags": [
-          "catalog"
-        ]
-      },
-      "post": {
-        "description": "Submit an app for security review.\n\nIt lands in `submitted`, not `approved`. Approval is an admin action after\nthe SPEC 5.4 checklist -- dependency and CVE scan, secrets scan, license\ncheck, declared-vs-actual egress, and a manual read of the tool surface.",
-        "operationId": "createApp",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CatalogAppCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogAppRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Propose a catalog app",
-        "tags": [
-          "catalog"
-        ]
-      }
-    },
-    "/catalog/apps/{app_id}/review": {
-      "post": {
-        "description": "Approve, reject, or revoke.\n\nApproval requires an `image_ref` because we never promote a\ncontributor-supplied binary -- an approved app must point at something we\nrebuilt from the pin ourselves.",
-        "operationId": "reviewApp",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "app_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "App Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "review_state",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/SecurityReviewState"
-            }
-          },
-          {
-            "description": "Image WE built from the pinned commit",
-            "in": "query",
-            "name": "image_ref",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Image WE built from the pinned commit",
-              "title": "Image Ref"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogAppRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Record a security-review decision on an app",
-        "tags": [
-          "catalog"
-        ]
-      }
-    },
     "/catalog/components": {
       "get": {
         "operationId": "listComponents",
@@ -40867,6 +40333,80 @@
           }
         },
         "summary": "Read Charges",
+        "tags": [
+          "charges"
+        ]
+      }
+    },
+    "/charges/in-flight": {
+      "get": {
+        "description": "Live in-flight cents for the caller's or owned organization's active runs.",
+        "operationId": "readInFlightCharges",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "organization_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InFlightChargesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller does not own that shared organization"
+          },
+          "404": {
+            "description": "The caller is not in that organization, or it does not exist"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read In Flight Charges",
         "tags": [
           "charges"
         ]
@@ -41507,6 +41047,58 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/analyze/owned-run-groups": {
+      "get": {
+        "description": "List the caller's own run group IDs for SE Analyze on a readable benchmark.",
+        "operationId": "readAnalyzeOwnedRunGroups",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "title": "Response Readanalyzeownedrungroups",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such readable custom benchmark"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Analyze Owned Run Groups",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/analyze/status": {
       "get": {
         "description": "A group partition's or a model setup's board ids, score flags and regrade\ncounts under the board read's rule, for a page with the board from elsewhere.",
@@ -41571,6 +41163,16 @@
               ],
               "title": "Settings Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_refusal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Refusal",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -41578,7 +41180,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnalyzeBoardStatus"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AnalyzeBoardStatus"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnalyzeSetupRefusalRead"
+                    }
+                  ],
+                  "title": "Response Readanalyzeboardstatus"
                 }
               }
             },
@@ -42051,7 +41661,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/leaderboard/completion": {
       "get": {
-        "description": "The row's round replayed on the caller's credentials, model locked, under another\njudge, agent credential or admitted CLI version when given; 409 says why not.",
+        "description": "Plan the row's round on the caller's credentials; opt in to a normal refusal.",
         "operationId": "readPrivateRoundCompletion",
         "parameters": [
           {
@@ -42188,6 +41798,16 @@
               ],
               "title": "Agent Credential Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_refusal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Refusal",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -42195,7 +41815,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoundCompletionRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRefusalRead"
+                    }
+                  ],
+                  "title": "Response Readprivateroundcompletion"
                 }
               }
             },
@@ -44244,6 +43872,16 @@
               ],
               "title": "Agent Credential Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_refusal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Refusal",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -44251,7 +43889,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoundCompletionRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRefusalRead"
+                    }
+                  ],
+                  "title": "Response Benchmarkroundcompletion"
                 }
               }
             },
@@ -45413,6 +45059,16 @@
               ],
               "title": "Settings Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_refusal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Refusal",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -45420,7 +45076,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnalyzeBoardStatus"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AnalyzeBoardStatus"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnalyzeSetupRefusalRead"
+                    }
+                  ],
+                  "title": "Response Readdatasetanalyzestatus"
                 }
               }
             },
@@ -45613,7 +45277,7 @@
     },
     "/datasets/{dataset_id}/leaderboard/completion": {
       "get": {
-        "description": "The round at this panel position replayed on the caller's credentials,\nunder another judge or agent credential when given; 409 says why not.",
+        "description": "Plan the round on the caller's credentials; opt in to a normal refusal result.",
         "operationId": "getRoundCompletion",
         "parameters": [
           {
@@ -45734,6 +45398,16 @@
               ],
               "title": "Agent Credential Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_refusal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Refusal",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -45741,7 +45415,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoundCompletionRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRefusalRead"
+                    }
+                  ],
+                  "title": "Response Getroundcompletion"
                 }
               }
             },
@@ -46522,6 +46204,16 @@
               ],
               "title": "Agent Credential Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_refusal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Refusal",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -46529,7 +46221,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoundCompletionRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RoundCompletionRefusalRead"
+                    }
+                  ],
+                  "title": "Response Datasetroundcompletion"
                 }
               }
             },
@@ -48614,106 +48314,6 @@
         ]
       }
     },
-    "/drafts/{draft_id}/apps": {
-      "put": {
-        "operationId": "replaceDraftAppSelection",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "draft_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Draft Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DraftAppSelectionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DraftAppSelectionRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthenticationErrorRead"
-                }
-              }
-            },
-            "description": "Authentication required",
-            "headers": {
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Resource not visible"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Authoring conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Invalid authoring input"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Layered authoring storage unavailable"
-          }
-        },
-        "summary": "Replace a draft's catalog app selection atomically",
-        "tags": [
-          "authoring"
-        ]
-      }
-    },
     "/drafts/{draft_id}/compile": {
       "post": {
         "operationId": "saveAuthoringCompile",
@@ -50746,6 +50346,9 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -50849,6 +50452,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization cannot pull raw files"
           },
           "422": {
             "content": {
@@ -50960,6 +50566,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
           },
           "422": {
             "content": {
@@ -51108,6 +50717,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization cannot pull raw files"
           },
           "422": {
             "content": {
@@ -51656,7 +51268,7 @@
     },
     "/jobs/{job_id}": {
       "get": {
-        "description": "Poll readable job evidence, keeping operational fields with its owner/admin.",
+        "description": "Read job evidence and, on request, the viewer's exact task target.",
         "operationId": "getJob",
         "parameters": [
           {
@@ -51667,6 +51279,16 @@
               "format": "uuid",
               "title": "Job Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_navigation_task",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Navigation Task",
+              "type": "boolean"
             }
           }
         ],
@@ -52274,6 +51896,9 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -52391,6 +52016,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization cannot pull raw files"
           },
           "422": {
             "content": {
@@ -52757,6 +52385,184 @@
           }
         },
         "summary": "Decline Organization Invitation",
+        "tags": [
+          "organizations"
+        ]
+      }
+    },
+    "/organizations/{organization_id}/balance": {
+      "get": {
+        "description": "A personal or shared organization's plan and balance, for its owners.",
+        "operationId": "readOrganizationBalance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationBalanceRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "A plain member, or the internal organization"
+          },
+          "404": {
+            "description": "The caller is not in that organization, or it does not exist"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Organization Balance",
+        "tags": [
+          "charges"
+        ]
+      }
+    },
+    "/organizations/{organization_id}/billing/checkout": {
+      "post": {
+        "description": "Start a Stripe top-up for a personal or shared organization its caller owns.",
+        "operationId": "createStripeCheckout",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller is not a billing owner or used an API key"
+          },
+          "404": {
+            "description": "The organization is not visible to the caller"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Stripe Checkout is unavailable or unconfigured"
+          }
+        },
+        "summary": "Create Stripe Checkout",
+        "tags": [
+          "organizations"
+        ]
+      }
+    },
+    "/organizations/{organization_id}/billing/checkout/{session_id}/confirm": {
+      "post": {
+        "description": "Apply a matching paid Checkout once, including on return from Stripe.",
+        "operationId": "confirmStripeCheckout",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutConfirmed"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller is not a billing owner or used an API key"
+          },
+          "404": {
+            "description": "The organization or checkout is not visible to the caller"
+          },
+          "409": {
+            "description": "Stripe's payment details do not match the stored checkout"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Stripe Checkout is unavailable or unconfigured"
+          }
+        },
+        "summary": "Confirm Stripe Checkout",
         "tags": [
           "organizations"
         ]
@@ -54972,6 +54778,7 @@
     },
     "/run-groups/{group_id}": {
       "get": {
+        "description": "Read group evidence and the exact workbenches this viewer may open.",
         "operationId": "getRunGroup",
         "parameters": [
           {
@@ -58195,6 +58002,22 @@
           },
           {
             "in": "query",
+            "name": "run_summary_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run Summary Id"
+            }
+          },
+          {
+            "in": "query",
             "name": "saved_key",
             "required": false,
             "schema": {
@@ -59550,7 +59373,7 @@
     },
     "/sync/token": {
       "post": {
-        "description": "Exchange a signed-in session for a five-minute replica token, the permission list\ngeneration it was minted under, and the key prefix the owner's page shows.",
+        "description": "Exchange a session for a five-minute replica token, the scope it was minted for,\nthe permission list generation it was minted under, and the owner's key prefix.",
         "operationId": "token",
         "responses": {
           "200": {
@@ -59564,6 +59387,9 @@
                       },
                       {
                         "type": "integer"
+                      },
+                      {
+                        "type": "boolean"
                       }
                     ]
                   },
@@ -60195,6 +60021,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
           },
           "422": {
             "content": {
@@ -61829,7 +61658,7 @@
     },
     "/tasks/{task_id}": {
       "get": {
-        "description": "One task version, with its gate result and a bundle download URL.",
+        "description": "One task version with its gate result and provenance.",
         "operationId": "getTask",
         "parameters": [
           {
@@ -61898,6 +61727,9 @@
               }
             },
             "description": "A storage or integrity failure after headers interrupts the body. Complete the download and verify the gzip trailer before using it."
+          },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
           },
           "404": {
             "description": "No visible task at this ID"
@@ -63641,7 +63473,7 @@
     },
     "/trials/{trial_id}": {
       "get": {
-        "description": "Return the shared authorized trial projection.",
+        "description": "Return shared trial evidence and its readable task and job targets.",
         "operationId": "getTrial",
         "parameters": [
           {
@@ -63840,6 +63672,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
           },
           "422": {
             "content": {
@@ -64128,6 +63963,18 @@
               "title": "Name",
               "type": "string"
             }
+          },
+          {
+            "description": "For the combined, root or per-step trajectory of a trial you may read, answer 204 with no body instead of 404 when no preview is readable",
+            "in": "query",
+            "name": "empty_if_unavailable",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "For the combined, root or per-step trajectory of a trial you may read, answer 204 with no body instead of 404 when no preview is readable",
+              "title": "Empty If Unavailable",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -64140,6 +63987,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "204": {
+            "description": "A trajectory scope this viewer may read has no readable preview; sent only when `empty_if_unavailable` is true"
           },
           "422": {
             "content": {
@@ -64186,6 +64036,9 @@
         "responses": {
           "200": {
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
           },
           "422": {
             "content": {
@@ -64518,6 +64371,9 @@
           "200": {
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -64698,6 +64554,9 @@
         "responses": {
           "200": {
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
           },
           "422": {
             "content": {
@@ -64956,6 +64815,9 @@
           "200": {
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -65048,6 +64910,18 @@
               "title": "Trial Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Wrap the rows with the declared grading method of a task the viewer may read; without it the response is the plain array.",
+            "in": "query",
+            "name": "include_declared_grading_type",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Wrap the rows with the declared grading method of a task the viewer may read; without it the response is the plain array.",
+              "title": "Include Declared Grading Type",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -65055,11 +64929,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/TrialRewardRead"
-                  },
-                  "title": "Response Gettrialrewards",
-                  "type": "array"
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/TrialRewardRead"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TrialRewardsRead"
+                    }
+                  ],
+                  "title": "Response Gettrialrewards"
                 }
               }
             },
@@ -65448,6 +65329,24 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The trace folder owner's organization has no prepaid credit left"
           },
           "403": {
             "content": {

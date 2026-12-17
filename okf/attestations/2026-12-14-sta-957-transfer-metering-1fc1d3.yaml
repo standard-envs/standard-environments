@@ -1,0 +1,54 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-957-transfer-metering"
+  at: "2026-12-14T01:57:26.327071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with grep for VIEWS_VERSION, transfer_usage_events, transfer_ledger_watermarks, transfer_charge, and compute_usage_month_views (no matches); neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-957-transfer-metering"
+  at: "2026-12-14T01:57:26.327071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with grep for VIEWS_VERSION, transfer_usage_events, transfer_ledger_watermarks, transfer_charge, and compute_usage_month_views (no matches); neither note was re-read."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/sta-957-transfer-metering"
+  at: "2026-12-14T01:57:28.643324Z"
+  kind: reread
+  status: pass
+  method: "Read and updated each note against the STA-957 migration, pricing, transfer_metering, compute_charges, compute_usage_stored, and web feature label changes."
+  details: "Added ADR-0048 and updated ADR-0019, ADR-0020, ADR-0039, compute-usage-metering.md, and zero-display-sync.md for Transfer Metering PR 1 (VIEWS_VERSION=5)."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "agent9/sta-957-transfer-metering"
+  at: "2026-12-14T01:57:28.643324Z"
+  kind: reread
+  status: pass
+  method: "Read and updated each note against the STA-957 migration, pricing, transfer_metering, compute_charges, compute_usage_stored, and web feature label changes."
+  details: "Added ADR-0048 and updated ADR-0019, ADR-0020, ADR-0039, compute-usage-metering.md, and zero-display-sync.md for Transfer Metering PR 1 (VIEWS_VERSION=5)."
+- note: "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  by: "agent9/sta-957-transfer-metering"
+  at: "2026-12-14T01:57:28.643324Z"
+  kind: reread
+  status: pass
+  method: "Read and updated each note against the STA-957 migration, pricing, transfer_metering, compute_charges, compute_usage_stored, and web feature label changes."
+  details: "Added ADR-0048 and updated ADR-0019, ADR-0020, ADR-0039, compute-usage-metering.md, and zero-display-sync.md for Transfer Metering PR 1 (VIEWS_VERSION=5)."
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "agent9/sta-957-transfer-metering"
+  at: "2026-12-14T01:57:28.643324Z"
+  kind: reread
+  status: pass
+  method: "Read and updated each note against the STA-957 migration, pricing, transfer_metering, compute_charges, compute_usage_stored, and web feature label changes."
+  details: "Added ADR-0048 and updated ADR-0019, ADR-0020, ADR-0039, compute-usage-metering.md, and zero-display-sync.md for Transfer Metering PR 1 (VIEWS_VERSION=5)."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-957-transfer-metering"
+  at: "2026-12-14T01:57:28.643324Z"
+  kind: reread
+  status: pass
+  method: "Read and updated each note against the STA-957 migration, pricing, transfer_metering, compute_charges, compute_usage_stored, and web feature label changes."
+  details: "Added ADR-0048 and updated ADR-0019, ADR-0020, ADR-0039, compute-usage-metering.md, and zero-display-sync.md for Transfer Metering PR 1 (VIEWS_VERSION=5)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-957-transfer-metering"
+  at: "2026-12-14T01:57:28.643324Z"
+  kind: reread
+  status: pass
+  method: "Read and updated each note against the STA-957 migration, pricing, transfer_metering, compute_charges, compute_usage_stored, and web feature label changes."
+  details: "Added ADR-0048 and updated ADR-0019, ADR-0020, ADR-0039, compute-usage-metering.md, and zero-display-sync.md for Transfer Metering PR 1 (VIEWS_VERSION=5)."

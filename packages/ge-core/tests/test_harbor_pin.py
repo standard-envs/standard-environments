@@ -38,7 +38,7 @@ from ge_cli_core.harbor.pin import (
 )
 
 _SHA = "a0d8bd286d9541694fec0fb1e5e5da8969ace0c2"
-_FORK = "https://github.com/davidbzyk/harbor-patches"
+_FORK = "https://github.com/standard-envs/harbor-patches"
 
 
 def _declaring(requirement: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -91,7 +91,7 @@ def test_a_git_pin_reads_as_a_url_and_an_exact_commit(
         f"harbor  @  git+{_FORK}@{_SHA}",
         f"harbor @ git+{_FORK}.git@{_SHA}",
         f"harbor @ git+{_FORK}@{_SHA}#subdirectory=src",
-        f"harbor @ git+ssh://git@github.com/davidbzyk/harbor-patches@{_SHA}",
+        f"harbor @ git+ssh://git@github.com/standard-envs/harbor-patches@{_SHA}",
         f"HARBOR @ GIT+{_FORK}@{_SHA.upper()}",
     ],
 )

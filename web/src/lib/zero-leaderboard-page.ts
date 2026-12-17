@@ -9,11 +9,11 @@ import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-b
 import { storedModelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { isPurged } from "@/lib/benchmark-query";
 import { useIdentity } from "@/lib/identity";
-import { afterCurrentQueryReads } from "@/lib/live-events";
+import { afterCurrentQueryReads, useLiveEvents } from "@/lib/live-events";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
-import { markFirstRows, useReportFallback, type FallbackReason } from "@/lib/page-reads";
+import { markFirstRows, useReportFallback, ViewShown, type FallbackReason } from "@/lib/page-reads";
 import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
-import { useRestHold, useZeroConnectionWait, useZeroNoClientReason, useZeroSlow } from "@/lib/zero-connection";
+import { retainZeroHistory, ZERO_QUERY_TTL, useRestHold, useZeroConnectionWait, useZeroNoClientReason, useZeroSlow } from "@/lib/zero-connection";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
@@ -54,11 +54,11 @@ function pageScope(input: ZeroPageInput, userId: string) {
 /** The named query holding this page: the name a fallback reports it by, and the call that opens it on a client. */
 function pageRead(args: Selection) {
   type Client = NonNullable<ReturnType<typeof useZeroReadClient>>;
-  if ("datasetId" in args) return { name: "leaderboards.datasetPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.datasetPage(args), { ttl: 60 }) };
-  if (!("settingsId" in args)) return { name: "leaderboards.page", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.page(args), { ttl: 60 }) };
+  if ("datasetId" in args) return { name: "leaderboards.datasetPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.datasetPage(args), { ttl: ZERO_QUERY_TTL }) };
+  if (!("settingsId" in args)) return { name: "leaderboards.page", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.page(args), { ttl: ZERO_QUERY_TTL }) };
   const { settingsId } = args;
-  return args.owner === "benchmark" ? { name: "leaderboards.modelPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.modelPage({ settingsId }), { ttl: 60 }) }
-    : { name: "leaderboards.datasetModelPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.datasetModelPage({ settingsId }), { ttl: 60 }) };
+  return args.owner === "benchmark" ? { name: "leaderboards.modelPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.modelPage({ settingsId }), { ttl: ZERO_QUERY_TTL }) }
+    : { name: "leaderboards.datasetModelPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.datasetModelPage({ settingsId }), { ttl: ZERO_QUERY_TTL }) };
 }
 
 /** The replicated row when it is the page this read names, else undefined. */
@@ -77,9 +77,12 @@ function rowFor(args: Selection, value: unknown): PageRow | undefined {
     && (args.partitionId === null || parsed.data.partitionId === args.partitionId) ? parsed.data : undefined;
 }
 
-/** Give each new revocation a fresh REST cache key even when the clock repeats or moves backward. */
+let lastLeaderboardRevocation = 0;
+
+/** Give each new revocation a fresh REST cache key even across remounts or same-millisecond clock ticks. */
 function nextRevocationBoundary(previous: number) {
-  return Math.max(Date.now(), previous + 1);
+  lastLeaderboardRevocation = Math.max(Date.now(), previous + 1, lastLeaderboardRevocation + 1);
+  return lastLeaderboardRevocation;
 }
 
 /** The stored page cut for one read: the viewer's single-column order and offset applied to the stored rows;
@@ -132,7 +135,7 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
   // A row Zero holds but cannot cut for this sort or revision is REST's to answer.
   const uncut = enabled && !!read.row && !page;
   useReportFallback(selection && uncut ? pageRead(selection).name : undefined, uncut ? "uncut" : undefined);
-  return { ...read, page, fallbackReady: read.fallbackReady || uncut };
+  return { ...read, page, coldNoRow: enabled && read.coldNoRow, fallbackReady: read.fallbackReady || uncut };
 }
 
 /** Render only the current viewer's stored page; a cold, revoked or unconnected replica requires fresh REST. */
@@ -145,7 +148,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const args = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
   const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
-  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number }>();
+  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number; completeNoRow?: boolean }>();
   const [fallbackKey, setFallbackKey] = useState("");
   if (!enabled && snapshot?.row) setSnapshot({ ...snapshot, row: undefined });
   if (!enabled && fallbackKey) setFallbackKey("");
@@ -173,25 +176,31 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   useEffect(() => {
     if (!enabled || !zero || !connected || !args) return;
     let active = true;
-    const view = pageRead(args).open(zero);
+    const readSpec = pageRead(args);
+    const view = readSpec.open(zero);
+    const history = retainZeroHistory(zero, JSON.stringify(["leaderboard", readSpec.name, key]));
     const unsubscribe = (view.addListener as (listener: (value: unknown, resultType?: string) => void) => () => void)((value, resultType) => {
       if (!active) return;
       const row = rowFor(args, value);
       // First rows time the page view, not a view shown: the only views kept mounted behind `hidden` (Prompts, Task QA)
       // read no Zero, and a kept-mounted Zero reader would need the `ViewShown` check that `useMarkContent` makes.
-      if (row) markFirstRows();
+      if (row) { history.entry.seen = true; markFirstRows(); }
+      const seen = history.entry.seen;
       // Zero answered that no stored row exists: REST answers (Building or a live read), with no fixed delay.
       if (!row && resultType === "complete") setFallbackKey(key);
       setSnapshot((previous) => {
         // A partial answer while the replica re-syncs is not the row going away.
         if (previous?.key === key && !row && previous.row && resultType !== "complete") return previous;
-        // A row that was shown and is gone was revoked or deleted, as a rebuild keys its new page in the commit
-        // that stores it: REST may show only a read made after this.
-        if (previous?.key === key && !row && previous.row) return { ...previous, row: undefined, removedAt: nextRevocationBoundary(previous.removedAt) };
-        return { key, zero, row, removedAt: previous?.key === key ? previous.removedAt : 0 };
+        // A row that was shown (in this mount or earlier on this client) and is gone was revoked or deleted:
+        // REST may show only a read made after this.
+        const wasSeen = (previous?.key === key && Boolean(previous.row)) || seen;
+        if (!row && resultType === "complete" && wasSeen) return { key, zero, row: undefined, completeNoRow: false, removedAt: nextRevocationBoundary(previous?.key === key ? previous.removedAt : 0) };
+        return { key, zero, row, completeNoRow: value == null && resultType === "complete", removedAt: previous?.key === key ? previous.removedAt : 0 };
       });
     });
-    return () => { active = false; unsubscribe(); view.destroy(); };
+    return /** Release the page after detaching the listener. */ () => {
+      active = false; unsubscribe(); view.destroy(); history.release();
+    };
   }, [zero, connected, enabled, args, key]);
   // Review finding (PR 1260, stale access while authorization is down) stands as decided: while Zero cannot read
   // a viewer's stored keys it keeps what that viewer was already given (PR rules box, approved 2026-10-28);
@@ -219,11 +228,70 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   else if (!wait) reason = hidden ? "hidden" : zero ? "not-answering" : noClient;
   else if (held) reason = held;
   else reason = freshAfter > 0 ? "withdrawn" : slow?.reason ?? "no-row";
+  const [priorFallback, setPriorFallback] = useState<{ key: string; zero: typeof zero }>();
+  const usedFallback = priorFallback?.key === key && priorFallback.zero === zero;
+  if (reason && reason !== "no-row" && !usedFallback) setPriorFallback({ key, zero });
   // Review (pre-push: a `no-url` hold is dead state) stands as decided: a build without the URL never waits, so that hold never shows,
   // and the list and display reads hold it the same way.
   record(!wait && !zeroAnswered ? reason : undefined);
   useReportFallback(args ? pageRead(args).name : undefined, reason);
-  return { row, updatedAt: row?.computedAt, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
+  const coldNoRow = reason === "no-row" && !usedFallback && connected && snapshot?.key === key && snapshot.zero === zero && snapshot.completeNoRow === true;
+  return { row, updatedAt: row?.computedAt, coldNoRow, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
+}
+
+// 2026-12-13, STA-901: a second startup GET followed 13–16 s leaderboard reads.
+const LEADERBOARD_READY_DEADLINE_MS = 1_000;
+
+type FirstPageRead = { scope: string; key: string; selection: string | null; waiting: boolean };
+
+/** Keep a cold query (a leaderboard page, or a summary or model-rows read with no stored row) disabled
+ *  until its normal live subscription can cover the first read. */
+export function useLeaderboardRestEnabled({ key, subject, scope, selection = null, enabled, eligible, hasRow }: {
+  key: string; subject: string | null; scope: string; selection?: string | null;
+  enabled: boolean; eligible: boolean; hasRow: boolean;
+}): boolean {
+  const client = useQueryClient();
+  const live = useLiveEvents();
+  const shown = useContext(ViewShown);
+  const cache = client.getQueryCache();
+  const query = cache.get(key);
+  const cold = !query || (!query.isFetched() && query.state.data === undefined && query.state.fetchStatus === "idle" && !query.isActive());
+  const canWait = enabled && eligible && subject && cold && live && !live.hasStartedRead(key) && shown
+    && typeof document !== "undefined" && document.visibilityState !== "hidden";
+  const [opening, setOpening] = useState<FirstPageRead>();
+  const current = opening?.scope === scope ? opening : undefined;
+  const waiting = !!canWait && (!current || current.waiting && current.key === key && current.selection === selection);
+  if (!current && (enabled || hasRow)) setOpening({ scope, key, selection, waiting });
+  else if (current?.waiting && !waiting) setOpening({ ...current, waiting: false });
+
+  const budget = useRef<{ opening: FirstPageRead; deadline: number } | undefined>(undefined);
+  useEffect(/** End the same opening wait on a stream event, another read or its one deadline. */ () => {
+    if (!waiting || !current || !live || !subject) return;
+    if (budget.current?.opening !== current) budget.current = { opening: current, deadline: performance.now() + LEADERBOARD_READY_DEADLINE_MS };
+    /** A release from a replaced page cannot change the new opening. */
+    const release = () => setOpening((value) => value === current ? { ...value, waiting: false } : value);
+    const timer = setTimeout(release, Math.max(0, budget.current.deadline - performance.now()));
+    const stopCache = cache.subscribe(/** A second observer can start this query while the page waits. */ (event) => {
+      if (event.query.queryHash === key && event.type === "updated" && event.action.type === "fetch") release();
+    });
+    let active = true;
+    let stopLive: (() => void) | undefined;
+    queueMicrotask(/** Register after the component's ordinary live subscription effect. */ () => {
+      if (!active) return;
+      const latest = cache.get(key);
+      if (!latest || latest.isActive() || latest.isFetched() || latest.state.data !== undefined
+        || latest.state.fetchStatus !== "idle" || live.hasStartedRead(key)) release();
+      else stopLive = live.whenSubjectSettles(subject, release);
+    });
+    return /** Remove the one-shot deadline and listeners when the page moves on. */ () => {
+      active = false;
+      clearTimeout(timer);
+      stopCache();
+      stopLive?.();
+    };
+  }, [waiting, current, live, cache, key, subject]);
+
+  return enabled && !waiting;
 }
 
 /** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut
@@ -305,8 +373,8 @@ export function groupChangedAt(zeroUpdatedAt: number | undefined, restUpdatedAt:
   return zeroUpdatedAt ?? restUpdatedAt;
 }
 
-/** Read the exact comparison metadata keys after a completed page changes. */
-export function useRefreshComparisonMetadata(changedAt: number, summaryKey: QueryKey, settingsKey?: QueryKey): void {
+/** Read the exact comparison metadata keys after a completed page changes; a string signal also names its group. */
+export function useRefreshComparisonMetadata(changedAt: number | string, summaryKey: QueryKey, settingsKey?: QueryKey): void {
   const client = useQueryClient();
   const keys = JSON.stringify([summaryKey, settingsKey]);
   useEffect(/** Refresh only while this effect still owns the displayed scope. */ () => {

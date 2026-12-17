@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Run } from "@/data/runs-client";
 
-import { isOwnRun, runHref, runLogsHref } from "./run-link";
+import { isOwnRun, runDestination, runLogsDestination } from "./run-link";
 
 const VIEWER = "dev-contributor";
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
@@ -39,20 +39,20 @@ function run(overrides: Partial<Run> = {}): Run {
   };
 }
 
-describe("runHref", () => {
+describe("runDestination", () => {
   it("sends an own live run back to its workbench, not to a half-written trial", () => {
     // The exact job identity is required because grouped executions are not
     // part of the task-level `/jobs/active` uniqueness contract.
-    expect(runHref(run({ status: "running" }), VIEWER)).toBe(
-      `/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`,
+    expect(runDestination(run({ status: "running" }), VIEWER)).toEqual(
+      { taskId: TASK_ID, jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" },
     );
-    expect(runHref(run({ status: "pending" }), VIEWER)).toBe(
-      `/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`,
+    expect(runDestination(run({ status: "pending" }), VIEWER)).toEqual(
+      { taskId: TASK_ID, jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" },
     );
   });
 
   it("opens the ingested trial for a finished run", () => {
-    expect(runHref(run(), VIEWER)).toBe(`/trials/${TRIAL_ID}`);
+    expect(runDestination(run(), VIEWER)).toBe(`/trials/${TRIAL_ID}`);
   });
 
   /**
@@ -61,7 +61,7 @@ describe("runHref", () => {
    * finished trial is readable — the client does not second-guess it.
    */
   it("opens a stranger's finished run on a public task", () => {
-    expect(runHref(run({ submittedBy: "someone-else" }), VIEWER)).toBe(
+    expect(runDestination(run({ submittedBy: "someone-else" }), VIEWER)).toBe(
       `/trials/${TRIAL_ID}`,
     );
   });
@@ -70,7 +70,7 @@ describe("runHref", () => {
      record is already public-task readable (Devin, PR 102). */
   it("opens a stranger's already-ingested trial while the run is still active", () => {
     expect(
-      runHref(run({ submittedBy: "someone-else", status: "running" }), VIEWER),
+      runDestination(run({ submittedBy: "someone-else", status: "running" }), VIEWER),
     ).toBe(`/trials/${TRIAL_ID}`);
   });
 
@@ -81,7 +81,7 @@ describe("runHref", () => {
    */
   it("leaves a stranger's running run unlinked", () => {
     expect(
-      runHref(
+      runDestination(
         run({ submittedBy: "someone-else", status: "running", trialIds: [] }),
         VIEWER,
       ),
@@ -90,30 +90,30 @@ describe("runHref", () => {
 
   it("still re-enters an own errored run, which is the row that has to be re-enterable", () => {
     expect(
-      runHref(
+      runDestination(
         run({ status: "failed", trialIds: [], lastError: "boom" }),
         VIEWER,
       ),
-    ).toBe(
-      `/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`,
+    ).toEqual(
+      { taskId: TASK_ID, jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" },
     );
   });
 
   it("goes nowhere rather than to a broken route when the task is unknown", () => {
-    expect(runHref(run({ taskId: null, trialIds: [] }), VIEWER)).toBeNull();
+    expect(runDestination(run({ taskId: null, trialIds: [] }), VIEWER)).toBeNull();
   });
 
   it("never treats an unattributed run as the viewer's own", () => {
     expect(isOwnRun(run({ submittedBy: null }), VIEWER)).toBe(false);
     expect(
-      runHref(run({ submittedBy: null, status: "running", trialIds: [] }), VIEWER),
+      runDestination(run({ submittedBy: null, status: "running", trialIds: [] }), VIEWER),
     ).toBeNull();
   });
 });
 
 it("keeps successful run logs reachable only for their owner", () => {
-  expect(runLogsHref(run(), VIEWER)).toBe(`/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`);
-  expect(runLogsHref(run({ submittedBy: "other" }), VIEWER)).toBeNull();
-  expect(runLogsHref(run({ submittedBy: null }), VIEWER)).toBeNull();
-  expect(runLogsHref(run({ taskId: null }), VIEWER)).toBeNull();
+  expect(runLogsDestination(run(), VIEWER)).toEqual({ taskId: TASK_ID, jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" });
+  expect(runLogsDestination(run({ submittedBy: "other" }), VIEWER)).toBeNull();
+  expect(runLogsDestination(run({ submittedBy: null }), VIEWER)).toBeNull();
+  expect(runLogsDestination(run({ taskId: null }), VIEWER)).toBeNull();
 });

@@ -192,7 +192,9 @@ Changing the harness or credential applies to new conversations; existing sessio
 keep their frozen credential while it remains healthy and its owner active.
 Off, clearing the configured credential, and credential revocation still stop them.
 On Everyone a session runs on its starter's own pick, so clearing the card's credential stops no session.
-A session on an API key or CLI API proxy always goes through the platform gateway like a plugin run
+A session on a CLI API proxy receives the selected endpoint and client key
+for each generation. It uses no platform gateway route.
+A session on an ordinary API key goes through the platform gateway like a plugin run
 (2026-11-07), the key being any provider's the gateway can call: where the deployment has no
 gateway or user-funded routing is off, `create_session` refuses it (409), and a generation whose
 session has no route (created before the rule) fails with "start it again". `create_session` freezes a `plugin_run_gateway_routes` row keyed on the
@@ -388,7 +390,11 @@ is back. A LISTEN connection that stays open but stops delivering is dropped by 
 listener's own probe (`SELECT 1` every 30 s, terminated after 5 s with no answer) and
 then handled as a drop, for this stream, the live stream and the runtime stream alike.
 Runtime commands use capability-authenticated `GET /runtime/{session}/{generation}/events`;
-`POST` on that path still ingests transcript events. The runtime sends `X-QA-Capability`
+`POST` on that path still ingests transcript events. Both the transcript stream
+(`routers/task_qa_sessions.py`) and the runtime command stream (`services/task_qa_commands.py`)
+watch `app.state.stream_shutdown` and exit cleanly (with `event: reconnect` on the runtime
+command stream) when the API server shuts down so rolling swaps finish HTTP chunked framing
+before exit. The runtime sends `X-QA-Capability`
 and subscribes before the authoritative ready snapshot. A command snapshot checks the
 current generation, owner, role, credential, plugin setting and historical evidence.
 The short idempotent `/next` claim runs only after an actionable command snapshot.
@@ -741,9 +747,10 @@ starting, never reading: a caller with no pick keeps their conversations, and th
 shows Set up where Start conversation would be. A caller the switch keeps out is asked once
 whether they have conversations in that workspace (`GET /task-qa/sessions`); with any, the
 entry point stays and the start panel says the plugin is off or limited to admins, and with
-none it is hidden. A 404 from launch-options (`unknown_plugin`: this deployment ships no
-plugin of that name) is an answer that hides every entry point without an error (2026-12-04,
-STA-284); any other failed read sets `failed`, and the entry point says the check failed.
+none it is hidden. Chat reads opt in to `empty_if_absent`, which answers 204 when the plugin
+is unknown; older servers answer 404. Both hide every entry point without an error, while
+other failed reads set `failed` and the entry point says the check failed. Without the flag,
+the launch-options API keeps its 404 for an unknown plugin.
 The two trace views do not follow the saved-conversation rules. They read the switch's own
 answer (`ChatAccess.keptOut` through `traceAccess`, `trace-data.md`), so saved conversations
 never open them. A caller the switch keeps out gets no section and the group page's
@@ -795,6 +802,12 @@ and hide what its plugin does not show. Approval and experiment routes serve pro
 The order a worker issues names `plugin` only when it is not the default: `SessionOrder` forbids
 unknown fields, and a job started between the VM release and the plugin job's image update still
 runs the previous model.
+
+The conversation's saved trace download checks prepaid credit after the owner and
+scope checks. It returns HTTP 402 for an enrolled prepaid launch organization with
+no available credit and records sent bytes as `artifact_download` under the checked
+organization. Admin-only downloads from Settings stay outside the user charge path.
+[Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)
 
 ## Runtime and storage
 
@@ -1621,3 +1634,11 @@ returns to task-only context; the picker height is capped to leave the transcrip
 ## Compute usage metering (2026-10-18)
 
 Each conversation generation is one compute usage attempt (`task_qa:<session>:<generation>`) under its plugin's feature (`task_qa` for Task QA, `conversation_feature` for the rest), recorded with the plugin job's template shape before `:run` and closed from the execution's own times; Settings gains the owner-only Compute usage section beside People (`compute-usage-metering.md`).
+
+Since STA-950 ([ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)) a conversation reads the
+prepaid launch gate whenever it would start a runtime: creating a session, opening an idle or
+failed one, and a message to an idle or failed one. A message to a queued, starting or running
+session is not gated, since its runtime was admitted. An enrolled prepaid organization with no
+credit left gets 402 and the session stays as it was. Otherwise the session stores the owner's
+organization the gate read (`task_qa_sessions.organization_id`), and the worker files the
+generation's attempt there ([organizations](organizations.md#prepaid-launch-gate-sta-950)).

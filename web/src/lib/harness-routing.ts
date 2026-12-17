@@ -52,6 +52,68 @@ export function catalogModelMatchesId(model: AgentCatalogModel, id: string): boo
   return model.providerModelId === id || model.harborModelName === id;
 }
 
+/** A stored listing predating this roster observation cannot replace it. */
+export function currentListing(route: AgentModelRoute, listing?: CredentialModelListing) {
+  return listing && !listing.liveAccountCatalog && rosterReadAfter(route.catalog.observedAt, listing)
+    ? undefined : listing;
+}
+
+/** Project one key on one harness release. A Harbor name always owns its literal, even when disabled. */
+export function ownKeyModels(
+  agent: AgentRosterEntry,
+  route: AgentModelRoute,
+  items: readonly AgentCatalogModel[],
+) {
+  const offered = new Set<string>();
+  for (const sibling of agent.modelRoutes ?? []) {
+    if (sibling.credentialId !== route.credentialId) continue;
+    for (const id of sibling.catalog.choices) offered.add(id);
+    // Embedded rows already carry selection IDs, including disabled rows omitted from choices.
+    for (const model of sibling.catalog.models ?? []) offered.add(model.providerModelId);
+  }
+  // When a provider repeats an ID, admit_own_key_price checks the first row, even if disabled.
+  const exact = new Map<string, AgentCatalogModel>();
+  for (const item of items) {
+    if (!exact.has(item.harborModelName)) exact.set(item.harborModelName, item);
+  }
+  const alternates = new Map<string, string | null>();
+  for (const [name, item] of exact) {
+    const id = item.gatewaySelectionId ?? item.providerModelId;
+    // gateway_selection_id admits bare OpenRouter IDs independently of the platform owner's provider.
+    if (exact.has(id) || (!offered.has(id) && route.provider !== "openrouter")) continue;
+    alternates.set(id, alternates.has(id) ? null : name);
+  }
+  const models: AgentCatalogModel[] = [];
+  const byId = new Map<string, AgentCatalogModel>();
+  for (const [name, item] of exact) {
+    const id = item.gatewaySelectionId ?? item.providerModelId;
+    const accepted = alternates.get(id) === name;
+    const preferred = accepted && offered.has(id) ? id : name;
+    const alternate = accepted && preferred !== id ? id : undefined;
+    const model = item.providerModelId === preferred && item.gatewaySelectionId === alternate
+      ? item
+      : { ...item, providerModelId: preferred, gatewaySelectionId: alternate };
+    models.push(model);
+    byId.set(name, model);
+    if (accepted) byId.set(id, model);
+  }
+  return { models, byId };
+}
+
+/** The selected row on this credential, including its supported off-page selection ID. */
+export function ownKeyCatalogModel(route: AgentModelRoute, id: string) {
+  const models = route.catalog.models;
+  const exact = models?.find((model) => model.harborModelName === id);
+  if (exact) return exact;
+  let match: AgentCatalogModel | undefined;
+  for (const model of models ?? []) {
+    if (model.providerModelId !== id && model.gatewaySelectionId !== id) continue;
+    if (match && match.harborModelName !== model.harborModelName) return undefined;
+    match ??= model;
+  }
+  return match;
+}
+
 /** The roster with each BYOK route's catalog replaced by its credential's
  *  live listing (ticket 424, Codex r6): a fresh listing is the account's
  *  whole catalog and an unavailable one its verdict, so every route check,
@@ -67,9 +129,8 @@ export function rosterWithListings(
     let changed = false;
     const modelRoutes = agent.modelRoutes.map((route) => {
       if (!isByokRoute(route)) return route;
-      const listing = listings.get(route.credentialId);
+      const listing = currentListing(route, listings.get(route.credentialId));
       if (listing?.freshness !== "fresh" && listing?.freshness !== "unavailable") return route;
-      if (listing.liveAccountCatalog !== true && rosterReadAfter(route.catalog.observedAt, listing)) return route;
       changed = true;
       if (listing.freshness === "unavailable") {
         return {
@@ -83,12 +144,7 @@ export function rosterWithListings(
           },
         };
       }
-      // Keep an id already offered by the roster when it names this model.
-      const rosterChoices = new Set(route.catalog.choices);
-      const models = listing.items.map((model) => ({
-        ...model,
-        providerModelId: rosterChoices.has(model.providerModelId) ? model.providerModelId : model.harborModelName,
-      }));
+      const { models } = ownKeyModels(agent, route, listing.items);
       return {
         ...route,
         catalog: {
@@ -108,6 +164,38 @@ export function rosterWithListings(
     });
     return changed ? { ...agent, modelRoutes } : agent;
   });
+}
+
+/** Each own key the targets' stored card rows list whole (fresh, every model, STA-872) as its
+ *  listing; a key a REST-read row names (no listing event re-reads it) or an id-only route names is left out. */
+export function storedListings(
+  rows: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+): ReadonlyMap<string, CredentialModelListing> {
+  const listings = new Map<string, CredentialModelListing>();
+  const partial = new Set<string>();
+  for (const target of targets) {
+    const row = cardRow(rows, target);
+    for (const route of row?.modelRoutes ?? []) {
+      if (!isByokRoute(route)) continue;
+      const { catalog } = route;
+      const read = row?.clientReadSequence !== undefined;
+      if (read || catalog.freshness !== "fresh" || catalog.truncated || !catalog.models?.length) {
+        partial.add(route.credentialId);
+        continue;
+      }
+      // The API stores only a list with no deadline, so it changes only with a rebuilt card.
+      listings.set(route.credentialId, {
+        items: catalog.models,
+        total: catalog.models.length,
+        freshness: "fresh",
+        ...(catalog.reason ? { reason: catalog.reason } : {}),
+        ...(catalog.observedAt ? { observedAt: catalog.observedAt } : {}),
+      });
+    }
+  }
+  for (const id of partial) listings.delete(id);
+  return listings;
 }
 
 /** True when the roster observed a credential's models at `seen`, after a fresh
@@ -172,9 +260,11 @@ export function credentialListingRefusal(
     // A fresh listing is the whole account (Codex r3): the selected model
     // must still be in it and available.
     if (listing.freshness === "fresh" && target.providerModelId) {
-      // A byok gateway target stores the Harbor name; a native target the
-      // provider's own id (Codex, 488). Either names the same listed model.
-      const listed = listing.items.find((model) => target.providerModelId !== undefined && catalogModelMatchesId(model, target.providerModelId));
+      const id = target.providerModelId;
+      if (target.gateway && route && !currentListing(route, listing)) continue;
+      const listed = target.gateway && row && route
+        ? ownKeyModels(row, route, listing.items).byId.get(id)
+        : listing.items.find((model) => catalogModelMatchesId(model, id));
       if (!listed) {
         return `${label}: ${target.providerModelId} is no longer in this account's catalog`;
       }
@@ -415,7 +505,7 @@ export function agentOffersByokModel(
       candidate.credentialId === credentialId &&
       candidate.catalog.freshness !== "unavailable",
   );
-  return route !== undefined && routeListsModel(route, providerModelId);
+  return route !== undefined && namedRouteListsModel(route, providerModelId);
 }
 
 /** True when Run refuses a keyless platform-gateway pick because no gateway list offers it, by
@@ -468,8 +558,15 @@ export function ownKeyRouteLacksModel(
     route !== undefined &&
     route.catalog.freshness !== "unavailable" &&
     !ownKeyRouteUnread(route) &&
-    !routeListsModel(route, providerModelId)
+    !namedRouteListsModel(route, providerModelId)
   );
+}
+
+/** Off-page alternates belong to a named key only, never to keyless provider discovery. */
+function namedRouteListsModel(route: AgentModelRoute, id: string): boolean {
+  return route.catalog.freshness === "fresh" && route.catalog.models
+    ? ownKeyCatalogModel(route, id)?.available === true
+    : routeListsModel(route, id);
 }
 
 /** Whether an own-key route's catalog lists this model as available. */
@@ -625,6 +722,7 @@ export function nativeRouteLabel(agent?: AgentRosterEntry): string {
   if (!agent?.credentialProvider) return "Native credential";
   const provider = providerLabel(agent.credentialProvider);
   const kind =
+    agent.credentialChoices?.find((choice) => choice.credentialId === agent.satisfyingCredentialId)?.kind ??
     SOURCE_KIND[agent.satisfyingCredentialSource ?? "unknown"] ??
     agent.credentialKinds[0];
   return kind ? `${provider} ${KIND_LABEL[kind]}` : `${provider} credential`;

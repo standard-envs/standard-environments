@@ -92,7 +92,7 @@ class HttpxEndpointTransport:
         parsed = urlsplit(url)
         address = f"[{resolved_ip}]" if ":" in resolved_ip else resolved_ip
         netloc = f"{address}:{parsed.port}" if parsed.port else address
-        pinned = urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
+        pinned = urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, ""))
         request_headers = dict(headers) | {"Host": parsed.netloc}
         config = httpx.Timeout(self.timeout, connect=2.0)
         if self.uds:

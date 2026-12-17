@@ -37,6 +37,7 @@ from ge_api.db.tables.jobs import HARBOR_RUN_KIND as HARBOR_RUN_KIND
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.benchmark_access import (
+    CandidateJobIds,
     _shared_job_ids,
     lineage_parent,
     organization_run,
@@ -156,7 +157,10 @@ def viewer_audience(principal: Principal | None) -> Audience:
 
 
 def job_visible_to(
-    principal: QueryViewer | None, *, benchmark_id: Any | None = None
+    principal: QueryViewer | None,
+    *,
+    benchmark_id: Any | None = None,
+    candidate_job_ids: CandidateJobIds | None = None,
 ) -> sa.ColumnElement[bool]:
     """Jobs their audience reaches (`AUDIENCES`), their own, or shared by a benchmark or
     organization, in the statement shape the hot count and list reads were tuned on."""
@@ -165,7 +169,12 @@ def job_visible_to(
     evidence = job_evidence_allowed(principal)
     if principal is not None and principal.is_admin:
         return evidence
-    shared = shared_job(principal, JobSubmission.job_id, benchmark_id=benchmark_id)
+    shared = shared_job(
+        principal,
+        JobSubmission.job_id,
+        benchmark_id=benchmark_id,
+        candidate_job_ids=candidate_job_ids,
+    )
     if principal is None:
         # An identity-free benchmark reader opens shared or public-task jobs,
         # as `trial_readable_to` does for trials.
@@ -481,10 +490,14 @@ async def viewer_run_grants(
     )
 
 
-def counted_trials(builder: Principal | None) -> sa.ColumnElement[bool]:
-    """The trials a board built as *builder* counts: those it may read, or the community
-    pool's (`public_task_trial_clause`) for a public board (None)."""
+def counted_trials(
+    builder: Principal | None, *, benchmark_id: UUID | None = None
+) -> sa.ColumnElement[bool]:
+    """The trials a board built as *builder* counts; None uses the public pool or
+    *benchmark_id*'s live published shared-reader scope."""
     if builder is None:
+        if benchmark_id is not None:
+            return trial_visible_to(None, benchmark_id=benchmark_id)
         return public_task_trial_clause()
     return trial_visible_to(builder)
 

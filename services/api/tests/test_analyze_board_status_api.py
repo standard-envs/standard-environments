@@ -11,12 +11,12 @@ from uuid import uuid4
 import httpx
 import pytest
 import sqlalchemy as sa
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
 from ge_api.deps import get_current_user, get_session
 from ge_api.routers import custom_benchmarks, datasets
 from ge_api.schemas import AnalyzeBoardStatus
-from ge_api.services import analyze_stats
+from ge_api.services import analyze_stats, observability
 from ge_core.ports.identity import Principal, Role
 
 ADMIN = Principal(user_id="user-admin", role=Role.ADMIN)
@@ -79,6 +79,238 @@ def _make_app(principal: Principal, session: Any) -> FastAPI:
     app.dependency_overrides[get_current_user] = _user
     app.dependency_overrides[get_session] = _db
     return app
+
+
+@pytest.fixture(params=["custom-benchmarks", "datasets"])
+def saved_setup(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> SimpleNamespace:
+    """Mount a visible saved setup with mocked rows and SQL visibility."""
+    source = request.param
+    owner_id, setup_id, trial_id, run_id = uuid4(), uuid4(), uuid4(), uuid4()
+    dataset = source == "datasets"
+    settings = SimpleNamespace(
+        custom_benchmark_id=None if dataset else owner_id,
+        dataset_id=owner_id if dataset else None,
+        kind="public" if dataset else "custom",
+        created_by=ADMIN.user_id,
+    )
+    stored = SimpleNamespace(trial_ids=[trial_id], run_group_ids=[run_id], task_ids=[])
+    rows = {
+        datasets.CanonicalDatasetPublication: SimpleNamespace(),
+        analyze_stats.LeaderboardModelSettings: settings,
+        analyze_stats.SETUP_KINDS["dataset" if dataset else "benchmark"].table: stored,
+    }
+
+    def get(table: type, key: object) -> object:
+        """Return only the publication, this setup and its matching board."""
+        expected = (
+            owner_id if table is datasets.CanonicalDatasetPublication else setup_id
+        )
+        return rows.get(table) if key == expected else None
+
+    session = SimpleNamespace(
+        get=AsyncMock(side_effect=get), scalars=AsyncMock(return_value=[run_id])
+    )
+    benchmark = SimpleNamespace(
+        benchmark_id=owner_id,
+        visibility="private",
+        archived_at=None,
+        deletion_started_at=None,
+    )
+    monkeypatch.setattr(
+        custom_benchmarks,
+        "owned_detail",
+        AsyncMock(return_value=SimpleNamespace(benchmark=benchmark)),
+    )
+    invisible = AsyncMock(return_value=True)
+    monkeypatch.setattr(observability, "_any_inaccessible", invisible)
+    read_status = AsyncMock(
+        return_value={**_status_payload(replicated=False), "judge_board_id": None}
+    )
+    monkeypatch.setattr(analyze_stats, "_status", read_status)
+    monkeypatch.setattr(
+        analyze_stats,
+        "_replication",
+        AsyncMock(side_effect=lambda _session, _principal, status: status),
+    )
+    return SimpleNamespace(
+        app=_make_app(USER, session),
+        source=source,
+        path=f"/{source}/{owner_id}/analyze",
+        params={"settings_id": str(setup_id)},
+        session=session,
+        invisible=invisible,
+        trial_id=trial_id,
+        settings=settings,
+        read_status=read_status,
+    )
+
+
+@pytest.mark.asyncio
+async def test_visible_setup_trial_denial_can_be_read_as_a_refusal(
+    saved_setup: SimpleNamespace,
+) -> None:
+    """Only opt-in status reads can carry the existing trial refusal in HTTP 200."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=saved_setup.app), base_url="http://test"
+    ) as client:
+        legacy = await client.get(
+            f"{saved_setup.path}/status", params=saved_setup.params
+        )
+        opt_in = await client.get(
+            f"{saved_setup.path}/status",
+            params={**saved_setup.params, "include_refusal": "true"},
+        )
+    assert legacy.status_code == 404
+    assert legacy.json() == {"detail": "Trials unavailable"}
+    assert opt_in.status_code == 200
+    assert opt_in.json() == {"kind": "refused", "detail": "Trials unavailable"}
+    assert saved_setup.invisible.await_count == 2
+    for check in saved_setup.invisible.await_args_list:
+        session, principal, members = check.args
+        assert session is saved_setup.session
+        assert principal == USER
+        assert [saved_setup.trial_id] in members.select().compile().params.values()
+    saved_setup.read_status.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_saved_setup_board_and_new_trials_keep_the_legacy_refusal(
+    saved_setup: SimpleNamespace,
+) -> None:
+    """The other setup reads keep their 404 even if given the status flag."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=saved_setup.app), base_url="http://test"
+    ) as client:
+        for suffix in ("", "/new-trials"):
+            response = await client.get(
+                f"{saved_setup.path}{suffix}",
+                params={**saved_setup.params, "include_refusal": "true"},
+            )
+            assert response.status_code == 404
+            assert response.json() == {"detail": "Trials unavailable"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved_setup", ["custom-benchmarks"], indirect=True)
+async def test_visible_custom_setup_can_report_a_hidden_covered_run(
+    saved_setup: SimpleNamespace,
+) -> None:
+    """A readable trial still leaves the setup refused if its run is hidden."""
+    saved_setup.invisible.return_value = False
+    saved_setup.session.scalars.return_value = []
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=saved_setup.app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            f"{saved_setup.path}/status",
+            params={**saved_setup.params, "include_refusal": "true"},
+        )
+    assert response.status_code == 200
+    assert response.json() == {"kind": "refused", "detail": "Trials unavailable"}
+    saved_setup.session.scalars.assert_awaited_once()
+    saved_setup.read_status.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_status_opt_in_does_not_change_a_readable_setup_status(
+    saved_setup: SimpleNamespace,
+) -> None:
+    """Allowed setup statuses carry the same board fields with either query."""
+    saved_setup.invisible.return_value = False
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=saved_setup.app), base_url="http://test"
+    ) as client:
+        default = await client.get(
+            f"{saved_setup.path}/status", params=saved_setup.params
+        )
+        opted_in = await client.get(
+            f"{saved_setup.path}/status",
+            params={**saved_setup.params, "include_refusal": "true"},
+        )
+    assert default.status_code == opted_in.status_code == 200
+    assert default.json() == opted_in.json()
+    assert (
+        opted_in.json()["board_id"] == saved_setup.read_status.return_value["board_id"]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [403, 404, 503])
+async def test_saved_setup_status_leaves_independent_http_errors_alone(
+    saved_setup: SimpleNamespace, status_code: int
+) -> None:
+    """An independent error keeps its status even if it has the same detail."""
+    saved_setup.invisible.return_value = False
+    saved_setup.read_status.side_effect = HTTPException(
+        status_code, "Trials unavailable"
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=saved_setup.app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            f"{saved_setup.path}/status",
+            params={**saved_setup.params, "include_refusal": "true"},
+        )
+    assert response.status_code == status_code
+    assert response.json() == {"detail": "Trials unavailable"}
+
+
+@pytest.mark.asyncio
+async def test_opt_in_cannot_disclose_hidden_or_missing_setup(
+    saved_setup: SimpleNamespace,
+) -> None:
+    """The setup read rule still runs before a stored board enters authorization."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=saved_setup.app), base_url="http://test"
+    ) as client:
+        missing = await client.get(
+            f"{saved_setup.path}/status",
+            params={"settings_id": str(uuid4()), "include_refusal": "true"},
+        )
+        if saved_setup.source == "datasets":
+            saved_setup.settings.kind = "custom"
+        else:
+            saved_setup.settings.custom_benchmark_id = uuid4()
+        hidden = await client.get(
+            f"{saved_setup.path}/status",
+            params={**saved_setup.params, "include_refusal": "true"},
+        )
+    for response in (missing, hidden):
+        assert response.status_code == 404
+        assert response.json() == {"detail": "no such model setup"}
+    saved_setup.invisible.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_analyze_status_opt_in_leaves_an_ordinary_group_error(
+    saved_setup: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Group statistics keep their legacy error even with the same reason."""
+    if saved_setup.source == "datasets":
+        monkeypatch.setattr(
+            datasets,
+            "read_dataset_status",
+            AsyncMock(side_effect=HTTPException(404, "Trials unavailable")),
+        )
+    else:
+        monkeypatch.setattr(
+            custom_benchmarks,
+            "read_group_status",
+            AsyncMock(
+                side_effect=analyze_stats.AnalyzeStatsUnavailable("Trials unavailable")
+            ),
+        )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=saved_setup.app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            f"{saved_setup.path}/status",
+            params={"group_id": str(uuid4()), "include_refusal": "true"},
+        )
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Trials unavailable"}
 
 
 @pytest.mark.asyncio

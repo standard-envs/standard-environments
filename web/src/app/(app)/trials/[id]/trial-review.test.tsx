@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -10,6 +10,7 @@ import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import { fetchTrialTraces, retryTrialGrading, type TrialTrace } from "@/data/trial-stream";
 
 import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+import { appears, outsideAct } from "@/test/events";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import {
@@ -20,6 +21,12 @@ import {
   TrialAnalysisControl,
   TrialGradingRetryControl,
 } from "./trial-review";
+
+const { push } = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", async (original) => ({
+  ...await original<typeof import("next/navigation")>(),
+  useRouter: () => ({ push }),
+}));
 
 const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
 const TRIAL_DETAIL = {
@@ -65,6 +72,7 @@ const initialUrl = window.location.href;
 const initialHistoryState = window.history.state;
 
 afterEach(() => {
+  push.mockReset();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   window.history.replaceState(initialHistoryState, "", initialUrl);
@@ -462,6 +470,7 @@ function jobRow(jobId: string, status: string) {
   return {
     job_id: jobId,
     task_id: REPLACEMENT_TASK,
+    navigation_task_id: REPLACEMENT_TASK,
     submitted_at: "2026-09-15T16:00:00+00:00",
     kind: "grading-retry",
     status,
@@ -513,7 +522,7 @@ it("follows an active replacement to its terminal state on its job's changes, wi
   );
 
   expect(
-    await screen.findByRole("link", { name: "retrying grading" }),
+    await appears(/** Observe the protected grading action. */ () => screen.queryByRole("button", { name: "retrying grading" })),
   ).toBeInTheDocument();
   await vi.waitFor(() => expect(jobReads).toBe(1));
   await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
@@ -521,7 +530,7 @@ it("follows an active replacement to its terminal state on its job's changes, wi
   expect(streamSubjects()).toEqual([`job:${REPLACEMENT_JOB}`]);
   await act(async () => { emitChange([`job:${REPLACEMENT_JOB}`]); });
   expect(
-    await screen.findByRole("link", { name: "grading retry succeeded" }),
+    await appears(/** Observe the protected grading action. */ () => screen.queryByRole("button", { name: "grading retry succeeded" })),
   ).toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["trial", TRIAL] });
   await screen.findByRole("button", { name: "Retry grading" });
@@ -704,7 +713,7 @@ it("refreshes the trial when the first state seen after a retry is already termi
   );
 
   expect(
-    await screen.findByRole("link", { name: "grading retry succeeded" }),
+    await appears(/** Observe the protected grading action. */ () => screen.queryByRole("button", { name: "grading retry succeeded" })),
   ).toBeInTheDocument();
   await waitFor(() =>
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["trial", TRIAL] }),
@@ -770,7 +779,7 @@ it("offers another regrade beside a finished replacement", async () => {
   );
 
   expect(
-    await screen.findByRole("link", { name: "grading retry failed" }),
+    await appears(/** Observe the protected grading action. */ () => screen.queryByRole("button", { name: "grading retry failed" })),
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Retry grading" })).toBeEnabled();
 });
@@ -800,7 +809,7 @@ it.each([REPLACEMENT_TASK, null])("shows a terminal replacement with its actual 
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) =>
-      String(input).includes("/jobs/") ? Response.json({ ...jobRow(REPLACEMENT_JOB, "failed"), task_id: taskId }) : Response.json({
+      String(input).includes("/jobs/") ? Response.json({ ...jobRow(REPLACEMENT_JOB, "failed"), task_id: taskId, navigation_task_id: taskId }) : Response.json({
         ...TRIAL_DETAIL,
         grading_retryable: false,
         grading_retry_reason: "grading replacement failed",
@@ -820,11 +829,29 @@ it.each([REPLACEMENT_TASK, null])("shows a terminal replacement with its actual 
   );
 
   if (taskId) {
-    expect(await screen.findByRole("link", { name: "grading retry failed" })).toHaveAttribute("href", `/tasks/${taskId}?job=${REPLACEMENT_JOB}`);
+    const action = await appears(/** Observe the authorized replacement. */ () =>
+      screen.queryByRole("button", { name: "grading retry failed" }));
+    const navigated = Promise.withResolvers<string>();
+    push.mockImplementationOnce(navigated.resolve);
+    await act(async () => {
+      fireEvent.click(action);
+      await navigated.promise;
+    });
+    expect(push).toHaveBeenCalledExactlyOnceWith(`/tasks/${taskId}?job=${REPLACEMENT_JOB}`);
   } else {
-    await waitFor(() => expect(queryClient.getQueryState(["job", REPLACEMENT_JOB, "dev-contributor"])?.status).toBe("success"));
-    expect(await screen.findByText(`grading retry failed · ${REPLACEMENT_JOB}`)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /grading retry failed/ })).not.toBeInTheDocument();
+    const settled = Promise.withResolvers<void>();
+    const stop = queryClient.getQueryCache().subscribe(/** Track the job response rather than the unchanged status label. */ (event) => {
+      if (event.query.queryKey[0] === "job" && event.query.queryKey[1] === REPLACEMENT_JOB && event.query.state.status === "success") {
+        settled.resolve();
+      }
+    });
+    try {
+      await outsideAct(settled.promise);
+    } finally {
+      stop();
+    }
+    expect(screen.getByText(`grading retry failed · ${REPLACEMENT_JOB}`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /grading retry failed/ })).not.toBeInTheDocument();
   }
 });
 
@@ -1055,6 +1082,28 @@ it("cancels an open trace's read when the list unmounts", async () => {
   await waitFor(() => expect(signals).toHaveLength(1));
   view.unmount();
   await waitFor(() => expect(signals[0]?.aborted).toBe(true));
+});
+
+it("reads an opted-in 204 trajectory preview as a file no longer on disk, never as a failure", async () => {
+  const previews: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (!url.includes("/artifacts/")) return new Response(null, { status: 404 });
+    previews.push(url);
+    return new Response(null, { status: 204 });
+  }));
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Traces trialId={TRIAL} devUserId="dev-contributor" rows={[ROW]} isPending={false} transcript={BASE_TRANSCRIPT} capabilities={CAPS} />
+    </QueryClientProvider>,
+  );
+
+  await user.click(screen.getByRole("button", { name: /trajectory\.json/ }));
+
+  expect(await screen.findByText("This file is no longer on disk.")).toBeInTheDocument();
+  expect(screen.queryByText(/Failed to read/)).not.toBeInTheDocument();
+  expect(previews).toEqual([expect.stringMatching(/\/artifacts\/agent\/trajectory\.json\?empty_if_unavailable=true$/)]);
 });
 
 it("labels a cut row by what the view shows: a log's tail, an output's head, an agent trace whole", () => {

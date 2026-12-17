@@ -25,7 +25,7 @@ from ge_api.db.tables import (
 )
 from ge_api.routers import uploads as uploads_router
 from ge_api.routers.traces import TraceGroupRead
-from ge_api.services import upload_sessions
+from ge_api.services import trace_upload_finalize, upload_sessions
 from ge_api.services.upload_secrets import SecretsRefused
 from ge_api.services.upload_sessions import UploadRefused, finalize
 from ge_cli_core.trace_layout import MAX_CODEX_META_LINE_BYTES
@@ -35,6 +35,7 @@ from ge_core.layer_manifest import (
     digest_bytes,
 )
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import CorruptObject
 
@@ -44,6 +45,14 @@ FOLDER_ID = UUID(int=10)
 GROUP_ID = UUID(int=20)
 SESSION_ID = UUID(int=30)
 NOW = datetime(2026, 12, 4, 15, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def ingress(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Capture the telemetry write separately from the trace finalize queries."""
+    record = AsyncMock()
+    monkeypatch.setattr(trace_upload_finalize, "record_upload", record)
+    return record
 
 
 class _OpenedStaged:
@@ -676,3 +685,77 @@ async def test_finalize_tracks_earlier_batch_digests_on_later_failure() -> None:
     assert len(storage.published) == 8
     assert remembered == [set(storage.published.keys())]
     assert storage.cleared == [f"{SESSION_ID.hex}-"]
+
+
+@pytest.mark.parametrize("credit_left", [True, False])
+async def test_finalize_bills_the_conversion_to_the_organization_the_gate_read(
+    credit_left: bool, monkeypatch: pytest.MonkeyPatch, ingress: AsyncMock
+) -> None:
+    """The group records the owner's launch organization; a spent one is refused
+    before any staged file is read or published."""
+    organization = UUID(int=40)
+    gate = AsyncMock(
+        return_value=organization,
+        side_effect=None
+        if credit_left
+        else SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0)),
+    )
+    monkeypatch.setattr(trace_upload_finalize, "require_prepaid_launch_balance", gate)
+    body = b'{"type": "user"}\n'
+    storage = _MemoryStorage({upload_sessions.staged_name(SESSION_ID, 0): body})
+    row = _trace_session_row(owner=OWNER, folder_name="My Traces")
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="My Traces", created_at=NOW
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [row, folder, row]
+    session.scalars.return_value = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path="lead-session.jsonl",
+            digest=digest_bytes(body),
+            size=len(body),
+            executable=False,
+            needed=True,
+        )
+    ]
+
+    def assign_defaults(obj: object) -> None:
+        """Populate server defaults normally assigned on DB flush."""
+        if isinstance(obj, TraceGroup):
+            obj.group_id, obj.uploaded_at = GROUP_ID, NOW
+
+    session.add.side_effect = assign_defaults
+    call = finalize(
+        session, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
+    )
+    if not credit_left:
+        with pytest.raises(SpendRefused):
+            await call
+        assert storage.published == {}
+        session.add.assert_not_called()
+        ingress.assert_not_awaited()
+    else:
+        result = await call
+        assert isinstance(result, upload_sessions.TraceUploadResult)
+        assert result.group.organization_id == organization
+        ingress.assert_awaited_once_with(
+            session,
+            OWNER.user_id,
+            trace_upload_finalize.LocalTransfer.TRACE_PUSH,
+            SESSION_ID,
+            len(body),
+            upload_id=SESSION_ID,
+            organization_id=organization,
+        )
+    gate.assert_awaited_once_with(session, user_id=OWNER.user_id)
+
+
+def test_a_spent_organization_answers_the_upload_402() -> None:
+    """The upload routes answer the prepaid gate's refusal 402 with its reason."""
+    decision = CeilingDecision(allowed=False, estimated_usd=0.0, reason="no credit")
+    with pytest.raises(HTTPException) as answer, uploads_router._session_errors():
+        raise SpendRefused(decision)
+    assert answer.value.status_code == 402
+    assert "no credit" in answer.value.detail

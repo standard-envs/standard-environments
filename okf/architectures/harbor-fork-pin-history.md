@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Harbor Fork Pin Move History"
-description: "Dated changelog of davidbzyk/harbor-patches pin bumps moved out of harbor-fork-chain.md."
+description: "Dated changelog of standard-envs/harbor-patches pin bumps moved out of harbor-fork-chain.md."
 resource: "packages/ge-core/pyproject.toml"
 tags:
   - architecture

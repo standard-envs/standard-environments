@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-949-visible-grades-plan"
+  at: "2026-12-13T23:09:30.484684Z"
+  kind: reread
+  status: pass
+  method: "Read stats.judging/visible_grades (lines 1325-1388) and REST read (lines 1547-1580) against services/api/src/ge_api/services/analyze_judging.py (lines 1-529), services/api/tests/test_analyze_visible_grades.py (31 targeted tests passed with -W error), and read-only beast PG 18.7 experiments. Unchanged sections of analyze-board.md were not re-read."
+  details: "STA-949: visible_grades now short-circuits empty trial_ids, joins a DISTINCT grade_roots subquery on trial_grades.run_trial_id, and fences Trial (trial_visible_to) and JobSubmission (job_visible_to) lookups in correlated OFFSET 0 LATERAL subqueries."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "agent9/sta-949-visible-grades-plan"
+  at: "2026-12-13T23:09:32.849654Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0034-analytics-label-sources.md lines 1-202 in full against rewritten analyze_judging.visible_grades: Judge metrics option B and Delivery and access still read all counted and additional grades (null rewards included) with both job_visible_to and trial_visible_to enforced and identical row shape/order."
+  details: "STA-949: query-plan rewrite inside analyze_judging.visible_grades preserves ADR-0034 option B semantics and access checks unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-949-visible-grades-plan"
+  at: "2026-12-13T23:09:35.210806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: rg -n -i for visible_grades, analyze_judging, board_judging, trial_grades, regrades, and analyze/status over all 249 lines found two hits (line 138: carried regrades in follow_queued_jobs; line 196: task grants admitting regrades on newer versions). Neither calls analyze_judging.visible_grades. The rest of the note was not read."
+  details: "STA-949: analyze_judging.visible_grades query-plan rewrite only; campaign follow and admission paths untouched."

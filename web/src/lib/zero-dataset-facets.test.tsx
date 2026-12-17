@@ -1,9 +1,11 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { splitSearchWords } from "@/data/dataset-facets-zero";
+
 import { ZERO_PENDING } from "./zero-connection";
 import { ZERO_SEARCH_WORDS, ZeroReadProvider, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasetSearchWords } from "./zero-reads";
-import { resetSync, sync } from "./zero-reads.test-support";
+import { resetSync, sync, syncJwt } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", /** Reuse shared Zero read test identity mock. */ async () =>
   (await import("./zero-reads.test-support")).identityModule);
@@ -54,7 +56,7 @@ const BASE_COUNT_PUBLICATION = {
 
 it("composes the compact facet summary snapshot only once all three views complete and unpacks tuples, nulls, and stale flags", /** Verify `useZeroDatasetFacets` subscribes to `datasets.facetSummaries`, unpacks JSONB pairs, flags malformed payloads, and cleans up. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Render the current facet summary snapshot state. */
   function Probe() {
     const snapshot = useZeroDatasetFacets(true);
@@ -135,7 +137,7 @@ it("composes the compact facet summary snapshot only once all three views comple
 
 it("shares one set of Library facet summary views across concurrent consumers and releases them only when the last unmounts", /** Verify concurrent `useZeroDatasetFacets` callers share 3 materialized views total, including late joiners. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Render one consumer's snapshot readout. */
   function Consumer({ label, enabled }: { label: string; enabled: boolean }) {
     const snapshot = useZeroDatasetFacets(enabled);
@@ -197,7 +199,7 @@ it("shares one set of Library facet summary views across concurrent consumers an
 
 it("clears cached facet summary state on an unknown transition so late joiners and peer updates cannot see a torn snapshot", /** Verify dropping summariesView to unknown clears publications/pairs/stale marks until summariesView completes again. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Render one consumer's snapshot readout. */
   function Consumer({ label, enabled }: { label: string; enabled: boolean }) {
     const snapshot = useZeroDatasetFacets(enabled);
@@ -258,7 +260,7 @@ it("clears cached facet summary state on an unknown transition so late joiners a
 
 it("opens narrowed datasets.facetCounts only when a single-taxonomy filter is active and releases views on filter clear", /** Verify `useZeroDatasetFacetCounts` stays idle when unfiltered and queries the active `(domainKey, capabilityKey)`. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Render the narrowed facet counts snapshot readout. */
   function Probe({ domainKey, capabilityKey, enabled }: { domainKey: string | null; capabilityKey: string | null; enabled: boolean }) {
     const snapshot = useZeroDatasetFacetCounts(domainKey, capabilityKey, enabled);
@@ -309,7 +311,7 @@ it("opens narrowed datasets.facetCounts only when a single-taxonomy filter is ac
 
 it("composes one stored word-set read per search word and answers only once every word is complete", /** Verify `useZeroDatasetSearchWords` opens one `datasets.searchWord` per word and maps each to its publication ids. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   /** Render the composed matches as word=ids pairs. */
   function Probe() {
     const matches = useZeroDatasetSearchWords(["gair", "playwright"], true);
@@ -335,9 +337,9 @@ it("composes one stored word-set read per search word and answers only once ever
   }
 });
 
-it("reads a search past ZERO_SEARCH_WORDS words from REST, opening no word views", /** Verify an over-long search leaves `useZeroDatasetSearchWords` off, so the transform request stays within its query limit. */ async () => {
+it("reads a search past ZERO_SEARCH_WORDS words from REST, opening no word views", /** Verify an over-long search leaves `useZeroDatasetSearchWords` off, so its caller reads REST instead of opening views past the word limit. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   const words = Array.from({ length: ZERO_SEARCH_WORDS + 1 }, /** One distinct word. */ (_, i) => `w${i}`);
   /** Render whether the read answered. */
   function Probe({ n }: { n: number }) {
@@ -351,6 +353,26 @@ it("reads a search past ZERO_SEARCH_WORDS words from REST, opening no word views
     expect(screen.getByTestId("words")).toHaveTextContent("off");
     view.rerender(<ZeroReadProvider><Probe n={ZERO_SEARCH_WORDS} /></ZeroReadProvider>);
     await waitFor(/** At the limit, every word opens its view. */ () => expect(sync.listeners).toHaveLength(ZERO_SEARCH_WORDS));
+  } finally {
+    view.unmount();
+  }
+});
+
+it("reads the decimal words 0-18 with both A7 forms from REST: Python 3.13 splits them into 21 words", /** The page's splitter keeps U+A7CE and U+A7CF apart, so the search passes `ZERO_SEARCH_WORDS` and opens no word view. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return a sync token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
+  const words = splitSearchWords(`${Array.from({ length: 19 }, /** One decimal word. */ (_, i) => i).join(" ")} \ua7ce \ua7cf`);
+  /** Render whether the read answered. */
+  function Probe() {
+    const matches = useZeroDatasetSearchWords(words, true);
+    return <span data-testid="words">{matches === undefined ? "off" : matches === ZERO_PENDING ? "pending" : "answered"}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  try {
+    await waitFor(/** The Zero client mounts. */ () => expect(sync.options).toHaveLength(1));
+    expect(words).toHaveLength(ZERO_SEARCH_WORDS + 1);
+    expect(sync.listeners).toHaveLength(0);
+    expect(screen.getByTestId("words")).toHaveTextContent("off");
   } finally {
     view.unmount();
   }

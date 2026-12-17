@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1020-x1"
+  at: "2026-12-16T17:37:11.776604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the Zero sync guide, dataset rounds queries, hooks and list listeners. Checked the campaign effort reference and comparison sources against the added paragraph. Did not read the full notes."
+  details: "The new web subscriptions leave the campaign follow worker and the comparison experiment unchanged."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1020-x1"
+  at: "2026-12-16T17:37:11.776604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the Zero sync guide, dataset rounds queries, hooks and list listeners. Checked the campaign effort reference and comparison sources against the added paragraph. Did not read the full notes."
+  details: "The new web subscriptions leave the campaign follow worker and the comparison experiment unchanged."

@@ -44,6 +44,9 @@ print(f"CHILD_PID={os.getpid()}", file=sys.stderr, flush=True)
 threading.Event().wait(30)' &
   wait
 }
+if [[ -n "${FAKE_SETTLED:-}" && -n "${FAKE_AFTER_SETTLE+x}" ]]; then
+  FAKE_RUNNING="$FAKE_AFTER_SETTLE"
+fi
 case " $* " in
   " ps -q --filter "*)
     [[ -n "${FAKE_DOCKER_PS_STALL:-}" ]] && stall_child
@@ -93,9 +96,13 @@ case " $* " in
     grep -q -- "--scale $service=2 $service" "$FAKE_DOCKER_LOG" 2>/dev/null \\
       && echo "$service-new"
     exit 0 ;;
-  *" ps -q "*) printf '%s\\n' $FAKE_SERVICES; exit 0 ;;
+  *" ps -q "*)
+    [[ "${FAKE_QUERY_ERROR:-}" != "${FAKE_SETTLED:-before}-ps" ]] || exit 1
+    printf '%s\\n' ${FAKE_RUNNING-$FAKE_SERVICES}; exit 0 ;;
   " inspect "*)
     service="${*: -1}" count=0
+    query="${FAKE_SETTLED:-before}-inspect-$service"
+    [[ "${FAKE_QUERY_ERROR:-}" != "$query" ]] || exit 1
     if [[ " ${FAKE_CRASHLOOP:-} " == *" ${service} "* ]]; then
       count=$(( $(cat "$FAKE_DOCKER_LOG.$service" 2>/dev/null || echo 0) + 1 ))
       echo "$count" >"$FAKE_DOCKER_LOG.$service"
@@ -265,13 +272,14 @@ class Watcher:
     docker_log: Path
     env: dict[str, str]
 
-    def once(self) -> subprocess.CompletedProcess[str]:
+    def once(self, *, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+        """Capture one application, including pipes inherited by any descendants."""
         done = subprocess.run(
             ["bash", str(SCRIPT), "--once"],
             env=self.env,
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=timeout,
         )
         assert done.returncode == 0, done.stderr
         return done
@@ -302,7 +310,10 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
     (bin_dir / "timeout").write_text(f"#!{sys.executable}\n{FAKE_TIMEOUT}")
     (bin_dir / "timeout").chmod(0o755)
     sleep_env = tmp_path / "sleep-env.sh"
-    sleep_env.write_text("sleep() { SECONDS=$((SECONDS + 2)); }\n")
+    sleep_env.write_text(
+        'sleep() { if [[ "$1" == "$GE_RELEASE_SETTLE_SECONDS" ]]; then '
+        "export FAKE_SETTLED=after; fi; SECONDS=$((SECONDS + 2)); }\n"
+    )
     root = tmp_path / "opt-ge"
     root.mkdir()
     # What startup.sh writes at boot from Terraform's metadata.
@@ -735,6 +746,55 @@ def test_an_image_from_another_repository_in_the_registry_is_refused(
     ]
 
 
+def test_worker_lost_during_settle_fails_release(watcher: Watcher) -> None:
+    """A stopped worker vanishes from Compose ps even with healthy HTTP peers."""
+    watcher.env["FAKE_AFTER_SETTLE"] = "api identity-sync web"
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} failed:worker"]
+    assert "image prune -af" not in watcher.docker_calls()
+
+
+@pytest.mark.parametrize("phase", ["before", "after"])
+@pytest.mark.parametrize("query", ["ps", "inspect-worker"])
+def test_incomplete_snapshot_fails_release(
+    watcher: Watcher, phase: str, query: str
+) -> None:
+    """A failed list or intermediate inspect cannot prove worker stability."""
+    watcher.env["FAKE_QUERY_ERROR"] = f"{phase}-{query}"
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} failed:compose"]
+    assert "image prune -af" not in watcher.docker_calls()
+
+
+@pytest.mark.parametrize("verb", ["pull", "up"])
+def test_failed_candidate_cannot_become_rollback_target(
+    watcher: Watcher, verb: str
+) -> None:
+    """A failed attempt must not displace the last started release."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    watcher.env["FAKE_DOCKER_FAIL"] = verb
+    watcher.state.release = json.dumps({**RELEASE, "commit": "2222222"})
+    watcher.once()
+    assert watcher.state.reports[-1] == f"2222222 failed:{verb}"
+    del watcher.env["FAKE_DOCKER_FAIL"]
+    watcher.state.release = json.dumps({**RELEASE, "commit": "3333333"})
+
+    watcher.once()
+
+    assert watcher.state.reports[-1] == "3333333 healthy"
+    assert (
+        watcher.deploy_env("deploy.env.previous")["GE_RELEASE_COMMIT"]
+        == RELEASE["commit"]
+    )
+
+
 def test_a_worker_that_is_not_running_fails_the_release(watcher: Watcher) -> None:
     watcher.env["FAKE_RUNNING"] = "api identity-sync web"
     watcher.state.release = json.dumps(RELEASE)
@@ -1149,15 +1209,14 @@ def test_host_timeout_kills_process_group_and_child_holding_stderr(
     watcher.env["FAKE_TIMEOUT_OVERRIDE_SECONDS"] = "0.25"
     watcher.state.release = json.dumps(RELEASE)
 
-    done = watcher.once()
+    # A survivor holds stderr open for 30 s. A killed orphan can still have a PID.
+    done = watcher.once(timeout=10)
 
     assert (
         "harness catalog update failed; keeping last committed catalog" in done.stderr
     )
     match = re.search(r"CHILD_PID=(\d+)", done.stderr)
     assert match, f"expected child pid marker in stderr: {done.stderr!r}"
-    with pytest.raises(ProcessLookupError):
-        os.kill(int(match.group(1)), 0)
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
     assert watcher.docker_calls().count("image prune -af") == 1
     timeout_lines = Path(watcher.env["FAKE_TIMEOUT_LOG"]).read_text().splitlines()

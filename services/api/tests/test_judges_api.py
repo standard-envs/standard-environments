@@ -677,3 +677,41 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
 async def _judge_async(value):
     """Awaitable helper returning *value* for judges router monkeypatches."""
     return value
+
+
+async def test_claude_cli_judge_selects_proxy_snapshot_with_gateway_off(monkeypatch):
+    """The judge dropdown and its model list follow the credential the caller chose."""
+    from unittest.mock import AsyncMock
+
+    cli = MODEL_PROVIDERS["claude-code"]
+    key = _cred_row(cli.credential_provider, CredentialKind.API_PROXY)
+    key.proxy_url = "https://proxy.example"
+    key.proxy_models = ["claude-haiku-5-5"]
+    monkeypatch.setattr(judges, "list_credentials", AsyncMock(return_value=[key]))
+    monkeypatch.setattr(judges, "reprobe_after_response", AsyncMock())
+    monkeypatch.setattr(
+        judges,
+        "surface_catalogs",
+        AsyncMock(return_value=({cli.id: _model_catalog(cli)}, set())),
+    )
+    monkeypatch.setattr(judges, "endpoint_catalog", AsyncMock())
+    monkeypatch.setattr(judges, "may_spend_owner_keys", lambda *args: False)
+    sources = await judges.judge_model_catalogs(
+        _judge_principal(),
+        AsyncMock(),
+        SimpleNamespace(providers={cli.id: cli}, providers_for=lambda _: (cli,)),
+        SimpleNamespace(
+            settings=SimpleNamespace(cheaperinference_byok_enabled=False),
+            gateway_route_lifecycle=None,
+        ),
+        _judge_request(),
+        BackgroundTasks(),
+        key.credential_id,
+    )
+    (source,) = sources.sources
+    assert (
+        CredentialKind.API_PROXY in source.credential_kinds
+        and source.own_key_route_prefix is None
+    )
+    assert source.id == "claude-code" and source.models[0].slug == "claude-haiku-5-5"
+    assert "medium" in source.models[0].efforts

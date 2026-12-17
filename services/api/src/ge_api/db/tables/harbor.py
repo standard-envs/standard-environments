@@ -455,6 +455,13 @@ class TrialReward(Base):
     kind: Mapped[str | None] = mapped_column(sa.Text)
 
 
+#: A dataset's name, organization and description in the pinned Python 3.13 lowercase
+#: of its migration's `search_lower_v1`, spaced so no term spans two fields.
+DATASET_SEARCH_TEXT = (
+    "search_lower_v1(name || ' ' || org || ' ' || coalesce(description, ''))"
+)
+
+
 class Dataset(Base):
     """A `DatasetManifest`: a pinned collection of task versions.
 
@@ -508,3 +515,7 @@ class Dataset(Base):
         JSONB, nullable=False, default=dict
     )
     created_at: Mapped[datetime] = created_at()
+    #: What `GET /datasets` matches keywords in; deferred, and Zero does not publish it.
+    search_text: Mapped[str] = mapped_column(
+        sa.Text, sa.Computed(DATASET_SEARCH_TEXT, persisted=True), deferred=True
+    )

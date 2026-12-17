@@ -8,6 +8,8 @@ related:
   - "okf/architectures/compute-usage-metering.md"
   - "okf/adrs/adr-0014-private-means-organization.md"
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  - "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  - "okf/adrs/adr-0046-prepaid-launch-gate.md"
   - "okf/architectures/task-orgs.md"
   - "okf/runbooks/workos-auth-foundation.md"
 depends_on: []
@@ -19,17 +21,25 @@ covers:
   - "services/api/migrations/versions/20261207_organization_invitations.py"
   - "services/api/migrations/versions/20261208_one_shared_organization.py"
   - "services/api/migrations/versions/20261212_ledger_compute_charge.py"
+  - "services/api/migrations/versions/20261213_organization_billing.py"
+  - "services/api/migrations/versions/20261213_launch_gate_attribution.py"
   - "services/api/migrations/versions/20261208_task_organization.py"
   - "services/api/migrations/versions/20261208_member_access_keys.py"
   - "services/api/migrations/versions/20261208_organization_runs.py"
   - "services/api/src/ge_api/routers/organizations.py"
+  - "services/api/src/ge_api/services/launch_gate.py"
   - "services/api/src/ge_api/services/launch_organization.py"
   - "services/api/src/ge_api/services/organization_access.py"
   - "services/api/src/ge_api/services/organizations.py"
   - "services/api/tests/test_drop_last_launch_organization_migration.py"
+  - "services/api/tests/test_additional_gradings.py"
+  - "services/api/tests/test_launch_gate.py"
+  - "services/api/tests/test_launch_gate_attribution_migration.py"
   - "services/api/tests/test_launch_organization.py"
   - "services/api/tests/test_member_access_keys_migration.py"
   - "services/api/tests/test_organization_access.py"
+  - "services/api/tests/test_organization_balance.py"
+  - "services/api/tests/test_organization_billing_migration.py"
   - "services/api/tests/test_organization_members.py"
   - "services/api/tests/test_organization_runs.py"
   - "services/api/tests/test_organizations_automatic_filing.py"
@@ -41,6 +51,10 @@ covers:
   - "services/zero/tests/billing-organizations.test.ts"
   - "web/src/app/(app)/settings/organizations.tsx"
   - "web/src/app/(app)/settings/organizations.test.tsx"
+  - "web/src/app/(app)/settings/balance-card.tsx"
+  - "web/src/data/billing-client.ts"
+  - "web/src/data/billing-hooks.ts"
+  - "web/src/data/billing-hooks.test.tsx"
   - "web/src/app/(app)/tasks/organization-work.tsx"
   - "web/src/app/(app)/tasks/organization-work.test.tsx"
   - "web/src/data/access-reset.tsx"
@@ -141,12 +155,15 @@ can itemize by user name.
   or their `personal` one (`created_by = p_user_id`) when they are in none. The
   `shared` branch came with `20261208_one_shared_organization.py` (STA-598), which
   moved no existing row. `attempt_organization` first copies the
-  saved `organization_id` from the parent `job_submissions` (`subject_kind = 'job'`)
-  or `analyses` (`subject_kind = 'analysis'`) row when `subject_id` is a valid
-  UUID, falling back to `launch_organization(p_user_id)` only when no saved
-  launch organization applies (e.g. `task_qa_session` or a deleted launch), so a
-  post-submission role change never splits a job and its attempts across
-  different organizations.
+  saved `organization_id` from the parent `job_submissions` (`subject_kind = 'job'`),
+  `analyses` (`'analysis'`), `task_qa_sessions` (`'task_qa_session'`) or `trace_groups`
+  (`'trace_group'`) row when `subject_id` is a valid UUID, falling back to
+  `launch_organization(p_user_id)` only when no saved launch organization applies (a
+  row from before it was saved, or a deleted launch), so a post-submission role change
+  never splits a launch and its attempts across different organizations. The last two
+  kinds came with revision `200c049c7344` (STA-950), which adds a nullable
+  `organization_id` (`FOREIGN KEY` `ON DELETE RESTRICT`, not indexed) to both tables;
+  the [launch gate](#prepaid-launch-gate-sta-950) writes it, and nothing backfills it.
 - **Fill-on-insert triggers:** `BEFORE INSERT` triggers on all four tables
   (`trg_run_groups_fill_organization`, `trg_job_submissions_fill_organization`,
   `trg_analyses_fill_organization`, `trg_compute_usage_attempts_fill_organization`)
@@ -154,15 +171,22 @@ can itemize by user name.
   launcher column (`submitted_by` / `user_id`) is non-null, covering every
   existing and future writer while preserving explicit `organization_id` values
   passed by a retry, a rerun or PR C.
-- **Retries and reruns:** Agent retries, regrades, run-group retries and the
-  oracle's quality check copy their source job's organization when the new
-  job has the same submitter and that person may still launch under it. The
+- **Retries and reruns:** Agent retries, regrades and run-group retries copy
+  their source job's organization when the new job has the same submitter and
+  that person may still launch under it. The
   source organization qualifies if it is the submitter's current default, or
   if it is not internal and the submitter is a member. Internal membership
   alone is insufficient: the current role must make it the default. Run-group
   reruns, comparison reruns and campaign rejoins apply the same rule to the
   source group and pass it to both the new group and its child jobs. Otherwise
-  the insert trigger selects the new submitter's default organization. A
+  `retry_organization` reads the new submitter's launch organization in the
+  same statement (`coalesce(..., launch_organization(user))`), and the row
+  stores it rather than leaving it to the insert trigger (STA-950).
+- **Accepted follow-on work keeps its admitted organization (STA-950):** an
+  oracle rung takes its nop's `organization_id`, the oracle's quality check
+  takes the oracle's, and an automatic run-group retry the platform pays for
+  takes the failed attempt's, even when the submitter has switched or left
+  since. None of them is gated, so none may be filed somewhere not checked. A
   submitter's personal organization always qualifies, so a retry or rerun of a
   run from before they joined a shared one stays personal.
 - **No launch names its organization:** nothing in a request, from a browser or an
@@ -328,6 +352,133 @@ its submitter every value.
   it, or an update that leaves it unchanged, passes. Zero does not publish it, since the
   publication lists the other four columns by name.
 
+## Plans, balances and starting grants (STA-920)
+
+[ADR-0043](../adrs/adr-0043-organization-balance-and-grants.md) gives each organization one
+`organization_billing` row (`organization_id`, `plan`, `balance_cents`), published to Zero
+for live owner balance reads since `STA-951`:
+
+| Column | Holds |
+| --- | --- |
+| `plan` | `prepaid` (`organization_billing_plan`); invoice plans come later as their own value |
+| `balance_cents` | Credits less debits on `organization:<id>` in `ledger_entries`; work already running can take it below zero |
+
+- **Provisioning.** `trg_organizations_billing` adds the row when an organization is inserted,
+  whoever inserts it, and revision `4ae6095e95ee` added one for every organization then, with
+  its balance summed from the ledger.
+- **Only the ledger moves it.** `trg_ledger_entries_balance`, a constraint trigger deferred to
+  commit, adds each entry's amount to the organization it credits and takes it from the one it
+  debits. An entry naming an organization with no row fails its commit. A statement no trigger
+  issued may not insert a balance other than 0 or change one (`refuse_balance_write`).
+- **Starter grant.** `starter_grant` holds one amount (no row: no grant). Enrolling a
+  `personal` organization, with `charges_from` going from NULL to a time, posts one
+  `starter_grant` entry of that amount from `platform:grants`, unless it had one before.
+  Shared organizations get none; joining, leaving and moving a boundary post nothing.
+- **Pilots** get a `credit_grant` entry posted on purpose, as SQL ([ADR-0043](../adrs/adr-0043-organization-balance-and-grants.md) decision 4).
+- **Reversals.** `uq_ledger_entries_reverses_entry_id` lets an entry be reversed once, and
+  `trg_ledger_entries_reversal` refuses one that is not its mirror (same kind and amount,
+  accounts swapped) or that reverses a reversal.
+- **Who reads it.** `GET /organizations/{organization_id}/balance` (`routers/charges.py`,
+  browser session) and Zero's `charges.balance` (`billingOwnedBy`: `kind IN ('personal', 'shared')`
+  and `role = 'owner'`) answer an owner of a personal or shared organization with its plan and
+  balance (`require_billing_owner`, `services/organizations.py`). A plain member and anyone
+  asking about the internal organization get 403 over REST and no row over Zero; someone outside
+  gets 404 over REST and no row over Zero. Settings → Charges (`balance-card.tsx`) reads Zero
+  first with REST fallback (`billing-hooks.ts`, zero polling).
+
+## Stripe Checkout (STA-937)
+
+[ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md) adds two owner-only browser
+session calls for personal and shared organizations. Create a Checkout with
+`POST /organizations/{organization_id}/billing/checkout` and `amount_usd_cents`
+as an integer of at least 500. Follow the returned Stripe URL. A caller can
+confirm payment using `POST /organizations/{organization_id}/billing/checkout/{session_id}/confirm`.
+A plain member gets 403. Unknown organizations and Checkouts
+outside the requested organization get 404. Checkout needs the Stripe API key
+and a configured return origin. A payment with mismatched Stripe details gets 409.
+
+In PR 3b (`STA-951`), Settings → Charges renders the **Balance** card (`balance-card.tsx`,
+`data-docs-target="settings-charges-balance"`) targeting the viewer's owned `personal`
+organization under My charges and the selected owned `shared` organization under Scope.
+Owners choose `$25` / `$100` / `$500` presets or enter a whole-dollar USD amount of at least `$5`,
+select **Add credit** to redirect to Stripe Checkout, and handle HTTP 503 inline when Stripe is
+unconfigured. Returning with `?section=charges&org=<id>&checkout=success&session_id=<cs_...>`
+or `&checkout=cancelled` validates `org` against the viewer's owned personal/shared organizations,
+selects that shared scope when owned, fires at most one `confirm` call per `session_id` (ref-guarded,
+zero polling), shows a distinct-colored status notice, and strips `org`, `checkout`, and `session_id`
+via `router.replace`.
+
+The signed `/api/stripe/webhook` relay applies Stripe payment, expiry, refund and
+dispute events. An open Checkout can expire and a paid Checkout is credited once.
+Each succeeded refund or dispute withdrawal debits the balance once. A failed or
+canceled refund restores any posted debit once. A dispute inquiry moves no money and a
+dispute win is handled manually. The Stripe payment records stay private to the API.
+
+[Stripe usage delivery](../adrs/adr-0047-stripe-usage-meter-delivery.md) has its
+own organization enrollment, `stripe_usage_from`. Billable organizations can
+enroll from a future date. The worker sends the ledger cents for launches
+covered by both charge and Stripe enrollment. Enrollment and the delivery log
+stay outside Zero.
+
+## Prepaid launch gate (STA-950)
+
+[ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md): `require_prepaid_launch_balance`
+(`services/launch_gate.py`) reads the payer organization's `charges_from`, plan and balance
+in one statement (`organizations` left-joined to `organization_billing`, no lock), keyed by
+the organization the caller names or else `launch_organization(user_id)`, and returns that
+organization, or the named one when it finds none. Every caller stores the returned
+organization on the row it writes, or passes it to the children of a fan-out, so a member
+who switches organizations mid-request is billed to the organization that was checked. An
+added judge maps each organization it read to the gate's answer (`checked_organizations` on
+`retry_grading_job`); the operator retry gates the organizations its replacements stored,
+which `retry_organization` resolved explicitly. Work that skips the gate keeps the
+organization it was admitted under (see Retries and reruns above).
+It refuses new work with `SpendRefused` when all three hold:
+
+- `charges_from` is set and not after now (the organization is enrolled);
+- its plan is `prepaid`;
+- `balance_cents` less the organization's running work is 0 or less.
+
+Running work is `in_flight_charges(organization_id=..., launched_from=charges_from)` from
+[compute usage metering](compute-usage-metering.md): the charge so far of its open attempts
+in `compute_usage_active` launched at or after `charges_from`, since the ledger debits no
+earlier one. Only an enrolled prepaid organization makes that second read.
+
+Anything else is allowed: no organization, no billing row, a later `charges_from`, any other
+plan, or 1 cent left after running work. The refusal says the organization has no prepaid credit left and that an
+owner must add some; it names no amount, because a plain member may not read the balance.
+
+| Entry point | Where the gate runs | Answer |
+| --- | --- | --- |
+| `POST /jobs`, `ge ingest` | `submit_task_job` | 402 |
+| Run groups, comparisons, campaign launch and join, reruns | once in `submit_group` / `submit_comparison`, before any child | 402 |
+| Agent retry, grading retry | `retry_agent_job`, `retry_grading_job`, on the retry's organization | 402 |
+| Operator run-group retry | once per (submitter, organization) of the replacements | 402 |
+| Add a judge to a run group | once per organization the gradings are filed under | 402 |
+| Automatic run-group retry the customer pays for | `_create_run_group_attempt_replacement` | `replacement_refused` |
+| Validity gate, first rung | `enqueue_gate_run_idempotent` without a predecessor | 402 |
+| Harbor checks | `enqueue_harbor_checks`, on the pick's owner | 402 |
+| Trial analysis | `enqueue_trial_analysis` | 402 |
+| Plugin runs: Analyze, refinements, triggers, Slack | `launch_plugin_run`, after its replay | `balance_exhausted`, 402 on the routes |
+| Task QA and Benchmark Builder | creating a session, opening one, or a message to an idle or failed one | 402 |
+| Trace upload | finalizing a trace group, on the folder owner | 402 |
+| Paid downloads | once per authorized attachment GET, on the caller's launch organization | 402 |
+
+Not gated, as work already accepted: an oracle rung chained behind its nop, the quality
+check, Spot and placement replacements, an automatic retry the platform pays for
+(`payer_for(FAILED, failure_reason)` of the failed attempt is `Payer.PLATFORM`, read before
+a local regrade's retry switches to the agent run it clones), a message to a Task QA session
+already queued, starting or running, and the conversion of a trace group already
+finalized. A retry or rerun someone presses is gated whatever caused the failure, since it
+is new work. `JobService.submit` in the worker has no production caller and is not gated.
+
+A Task QA session stores the organization the gate returned each time its runtime starts;
+a trace group stores it once, at finalize. The worker passes it to `cloud_run_recorder`.
+On paid downloads, the response meter uses the organization the gate checked. An
+authorized HEAD, text preview or direct GitHub redirect skips the download credit check.
+An owner can add prepaid credit from Settings → Charges before the caller retries.
+Since no organization is enrolled, nothing is refused yet.
+
 ## Members and invitations (step 3, STA-65)
 
 `services/api/src/ge_api/routers/organizations.py` answers a browser session only;
@@ -439,7 +590,7 @@ a 409 "that person is already a member". The platform owner's invite of an email
 account asks WorkOS, so its 400 or 503 comes only for such an email; the platform owner
 sees every account in People anyway.
 
-Accounts remain invite-only in Staging; Production open sign-up is planned in [ADR-0036](../adrs/adr-0036-open-self-signup.md).
+Accounts remain invite-only in Staging; Production open sign-up is planned in [ADR-0051](../adrs/adr-0051-open-self-signup.md).
 When the platform owner invites an email with no account, to an organization they own,
 the route also sends the WorkOS invitation People sends, unless one is still open.
 Any other owner's invitation to such an email is stored with no email sent. Once an
@@ -498,11 +649,18 @@ target keys are `settings-organizations`, `-create`, `-invitations` and `-member
 **Reads.** Zero answers first: `useBillingOrganizations` merges `billingOrganizations.usable`
 (the viewer's role is their own member row) with `.received`, and each shared card's
 `useBillingMembers` reads `.detail` for that organization. REST (`GET /organizations`,
-`GET /organizations/{id}/members`) answers only when no replica does, and again once, a
-single `PENDING_WRITE_MS` after a write the replica has not shown. A card's members read
-also goes to REST while the replica is disconnected and through the reconnect's re-sync, as
-the list reads do, and takes the replica's row back once the new connection answers
-completely. Nothing re-reads on a timer. The browser opens `usable` and `received` only when the identity carries an email.
+`GET /organizations/{id}/members`) answers when no replica does, including through a
+disconnect and re-sync. A write that the replica has not shown after `PENDING_WRITE_MS`
+also triggers one REST read.
+
+If Zero withdraws the detail while the card is open or on a return within the one-minute
+TTL, `useZeroRevocationReset` cancels the old read and clears the saved members.
+`useZeroRevocationGate` hides cached members until a fresh REST answer. A 401, 403 or
+404 hides the replica's members too. When the detail returns for the same enabled card,
+`useZeroRestQuery` rechecks that refusal once after reset, sharing any pending request.
+Members stay hidden until REST succeeds.
+
+The browser opens `usable` and `received` only when the identity carries an email.
 Local `dev_header` sign-in has none, so there the list (organizations and invitations) reads
 `GET /organizations`, and each card's members still read Zero.
 

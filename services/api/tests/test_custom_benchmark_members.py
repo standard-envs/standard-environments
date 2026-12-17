@@ -9,7 +9,9 @@ from unittest.mock import AsyncMock, call
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from custom_benchmarks_unit_support import (
+    ADMIN,
     EARLIER,
     LATER,
     OWNER,
@@ -21,15 +23,21 @@ from custom_benchmarks_unit_support import (
 from custom_benchmarks_unit_support import member_locks as member_locks
 from custom_benchmarks_unit_support import notices as notices
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import elements, operators, selectable
 
 import ge_api.services.custom_benchmarks as cb
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.db.tables.tasks import (
+    GENERATED_ORIGIN_APPROVED,
+    GENERATED_ORIGIN_UNAPPROVED,
+)
 from ge_api.services import (
     analyze_stats,
     benchmark_sharing,
     campaign_cells,
     comparison_verdicts,
+    fork_updates,
     lock_order,
     score_projection,
 )
@@ -639,3 +647,248 @@ async def test_a_replace_appends_the_new_versions_drops_the_rest_and_marks_both(
     ]
     (followed,) = follows.follow_queued_jobs.await_args_list
     assert followed.kwargs["withdrawing"] is False
+
+
+def _clause_value(
+    node: Any,
+    *,
+    bench: CustomBenchmark,
+    member_row: CustomBenchmarkTask,
+    task_row: Task | None,
+) -> Any:
+    """Resolve one SQLAlchemy operand against fake benchmark, member and task rows."""
+    if isinstance(node, elements.BindParameter):
+        return node.value
+    if isinstance(node, elements.Null):
+        return None
+    if isinstance(node, elements.True_):
+        return True
+    if isinstance(node, elements.False_):
+        return False
+    if isinstance(node, sa.Column):
+        table = getattr(node.table, "original", node.table).name
+        if table == "custom_benchmarks":
+            return getattr(bench, node.name)
+        if table == "custom_benchmark_tasks":
+            return getattr(member_row, node.name)
+        if table == "tasks" and task_row is not None:
+            return getattr(task_row, node.name)
+    raise AssertionError(f"unexpected SQL operand: {node!r}")
+
+
+def _eval_clause(
+    clause: Any,
+    *,
+    bench: CustomBenchmark,
+    member_row: CustomBenchmarkTask,
+    tasks: tuple[Task, ...],
+    task_row: Task | None = None,
+) -> bool:
+    """Evaluate a SQLAlchemy WHERE clause tree over fake rows to verify query wiring."""
+    if isinstance(clause, elements.Grouping):
+        return _eval_clause(
+            clause.element,
+            bench=bench,
+            member_row=member_row,
+            tasks=tasks,
+            task_row=task_row,
+        )
+    if isinstance(clause, elements.True_):
+        return True
+    if isinstance(clause, elements.False_):
+        return False
+    if isinstance(clause, elements.BooleanClauseList):
+        values = (
+            _eval_clause(
+                part,
+                bench=bench,
+                member_row=member_row,
+                tasks=tasks,
+                task_row=task_row,
+            )
+            for part in clause.clauses
+        )
+        if clause.operator is operators.and_:
+            return all(values)
+        if clause.operator is operators.or_:
+            return any(values)
+        raise AssertionError(f"unexpected boolean operator: {clause.operator!r}")
+    if isinstance(clause, selectable.Exists):
+        sub = clause.element
+        tables = {
+            getattr(col.table, "original", col.table).name
+            for crit in sub._where_criteria
+            for col in sa.sql.visitors.iterate(crit)
+            if isinstance(col, sa.Column)
+        }
+        if "tasks" in tables:
+            return any(
+                all(
+                    _eval_clause(
+                        crit,
+                        bench=bench,
+                        member_row=member_row,
+                        tasks=tasks,
+                        task_row=candidate,
+                    )
+                    for crit in sub._where_criteria
+                )
+                for candidate in tasks
+            )
+        if "custom_benchmark_shares" in tables:
+            return False
+        raise AssertionError(f"unexpected EXISTS tables: {tables!r}")
+    if isinstance(clause, elements.UnaryExpression):
+        if clause.operator is operators.inv or clause.modifier is operators.inv:
+            return not _eval_clause(
+                clause.element,
+                bench=bench,
+                member_row=member_row,
+                tasks=tasks,
+                task_row=task_row,
+            )
+        raise AssertionError(f"unexpected unary expression: {clause!r}")
+    if isinstance(clause, elements.BinaryExpression):
+        left = _clause_value(
+            clause.left, bench=bench, member_row=member_row, task_row=task_row
+        )
+        right = _clause_value(
+            clause.right, bench=bench, member_row=member_row, task_row=task_row
+        )
+        if clause.operator is operators.eq:
+            return bool(left == right)
+        if clause.operator is operators.is_:
+            return left is right
+        if clause.operator is operators.is_not:
+            return left is not right
+        if clause.operator is operators.notin_op:
+            return left not in right
+        if clause.operator is operators.in_op:
+            return left in right
+        raise AssertionError(f"unexpected binary operator: {clause.operator!r}")
+    raise AssertionError(f"unexpected SQL clause: {clause!r}")
+
+
+@pytest.mark.parametrize(
+    ("principal", "old_origin", "new_origin", "moves_public"),
+    [
+        (ADMIN, None, None, True),
+        (ADMIN, GENERATED_ORIGIN_UNAPPROVED, GENERATED_ORIGIN_APPROVED, True),
+        (ADMIN, GENERATED_ORIGIN_APPROVED, GENERATED_ORIGIN_UNAPPROVED, False),
+        (OWNER, None, None, False),
+        (OWNER, GENERATED_ORIGIN_APPROVED, GENERATED_ORIGIN_APPROVED, False),
+        (OWNER, GENERATED_ORIGIN_APPROVED, GENERATED_ORIGIN_UNAPPROVED, False),
+    ],
+)
+async def test_repoint_members_wires_sql_unapproved_check_for_published_benchmarks(
+    follows: SimpleNamespace,
+    notices: AsyncMock,
+    principal: Any,
+    old_origin: str | None,
+    new_origin: str | None,
+    moves_public: bool,
+) -> None:
+    """Repoint passes `new.task_id` to `moves_on_save` as a SQL EXISTS on
+    `tasks.generated_origin`, not Python `new.generated_origin`."""
+    # Leave Python `new.generated_origin` unset (`None`) to model an unrefreshed insert.
+    old = task("ledger", generated_origin=old_origin)
+    new = task("ledger", version=2, generated_origin=None)
+    db_tasks = (
+        old,
+        task(
+            "ledger",
+            task_id=new.task_id,
+            version=2,
+            digest=new.digest,
+            generated_origin=new_origin,
+        ),
+    )
+    captured: list[Any] = []
+    session = Session(scalars=[[]])
+    real_scalars = session.scalars
+
+    async def capture(statement: Any) -> Any:
+        """Keep the benchmark-selection query passed to `session.scalars`."""
+        captured.append(statement)
+        return await real_scalars(statement)
+
+    session.scalars = capture  # type: ignore[method-assign]
+    await cb.repoint_members(session, principal, old, new)
+
+    (select_stmt,) = captured
+    candidates = {
+        "private_live": benchmark(visibility="private"),
+        "public_live": benchmark(visibility="public"),
+        "public_archived": benchmark(visibility="public", archived_at=LATER),
+        "public_deleting": benchmark(visibility="public", deletion_started_at=LATER),
+    }
+    matched = {
+        label
+        for label, candidate in candidates.items()
+        if all(
+            _eval_clause(
+                crit,
+                bench=candidate,
+                member_row=member(candidate, 0, old),
+                tasks=db_tasks,
+            )
+            for crit in select_stmt._where_criteria
+        )
+    }
+    expected = {"private_live", "public_live"} if moves_public else {"private_live"}
+    assert matched == expected
+
+
+@pytest.mark.parametrize(
+    ("fork_origin", "public_kept"),
+    [
+        (None, False),
+        (GENERATED_ORIGIN_APPROVED, False),
+        (GENERATED_ORIGIN_UNAPPROVED, True),
+    ],
+)
+async def test_refuse_kept_wires_fork_task_id_into_moves_on_save(
+    fork_origin: str | None, public_kept: bool
+) -> None:
+    """`_refuse_kept` passes `fork.task_id` to `moves_on_save`, so an unapproved
+    generated fork in a published benchmark is treated as kept even for an admin."""
+    fork = task("fork", generated_origin=None)
+    db_tasks = (
+        task(
+            "fork",
+            task_id=fork.task_id,
+            digest=fork.digest,
+            generated_origin=fork_origin,
+        ),
+    )
+    captured: list[Any] = []
+    session = Session(executes=[Result()])
+    real_execute = session.execute
+
+    async def capture(statement: Any, *args: Any) -> Any:
+        """Keep the pinning-benchmark query passed to `session.execute`."""
+        captured.append(statement)
+        return await real_execute(statement, *args)
+
+    session.execute = capture  # type: ignore[method-assign]
+    await fork_updates._refuse_kept(session, ADMIN, fork)
+
+    (select_stmt,) = captured
+    candidates = {
+        "private_live": benchmark(visibility="private"),
+        "public_live": benchmark(visibility="public"),
+    }
+    kept = {
+        label
+        for label, candidate in candidates.items()
+        if all(
+            _eval_clause(
+                crit,
+                bench=candidate,
+                member_row=member(candidate, 0, fork),
+                tasks=db_tasks,
+            )
+            for crit in select_stmt._where_criteria
+        )
+    }
+    assert kept == ({"public_live"} if public_kept else set())

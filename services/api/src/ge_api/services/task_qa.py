@@ -35,6 +35,7 @@ from ge_api.services.authoring import AuthoringNotFound, get_draft
 from ge_api.services.credentials import credential_health
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.jobs import JobSubmissionRefused
+from ge_api.services.launch_gate import require_prepaid_launch_balance
 from ge_api.services.plugin_runs import (
     PluginRunRefused,
     freeze_gateway_route,
@@ -53,6 +54,7 @@ from ge_api.services.run_groups import can_read_run_group, read_run_group
 from ge_api.services.runs import skill_overlay_read, viewer_owns
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL
+from ge_api.services.transfer_metering import MeteredStreamingResponse, TransferMeta
 from ge_api.services.visibility import (
     job_evidence_allowed,
     trial_visible_to,
@@ -73,6 +75,7 @@ from ge_core.conversation import conversation_clis
 from ge_core.conversation_tools import OPERATIONS, Operation
 from ge_core.models.credential import RUNNABLE_HEALTH
 from ge_core.ports.identity import Principal
+from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import DEFAULT_ROLE, Plugin
@@ -636,7 +639,12 @@ async def runtime_allowed(
 
 
 def artifact_download(
-    storage: ObjectStorage, session_id: UUID, index: int, item: dict[str, Any]
+    storage: ObjectStorage,
+    session_id: UUID,
+    index: int,
+    item: dict[str, Any],
+    *,
+    transfer: TransferMeta | None = None,
 ) -> StreamingResponse:
     """One retained trace of a conversation as an attachment, streamed from the CAS
     64 KiB at a time and closed when the caller leaves."""
@@ -651,16 +659,17 @@ def artifact_download(
             reader.close()
 
     suffix = "json" if item["format"] == "atif" else "jsonl"
-    return StreamingResponse(
-        chunks(),
-        media_type="application/json" if suffix == "json" else "application/x-ndjson",
-        headers={
-            "Content-Disposition": (
-                f'attachment; filename="task-qa-{session_id}-{index}.{suffix}"'
-            ),
-            "Cache-Control": "private, no-store",
-        },
-    )
+    media_type = "application/json" if suffix == "json" else "application/x-ndjson"
+    filename = f"task-qa-{session_id}-{index}.{suffix}"
+    headers = {
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "Cache-Control": "private, no-store",
+    }
+    if transfer is not None:
+        return MeteredStreamingResponse(
+            chunks(), media_type=media_type, headers=headers, transfer=transfer
+        )
+    return StreamingResponse(chunks(), media_type=media_type, headers=headers)
 
 
 async def owned_session(
@@ -737,6 +746,17 @@ async def append_event(
     return event
 
 
+async def admit_execution(db: AsyncSession, row: TaskQaSession) -> None:
+    """Charge *row*'s next execution to its owner's organization as of now, refused
+    with 402 while that organization's prepaid credit is spent (ADR-0046)."""
+    try:
+        row.organization_id = await require_prepaid_launch_balance(
+            db, user_id=row.owner_id
+        )
+    except SpendRefused as exc:
+        raise HTTPException(402, str(exc)) from exc
+
+
 async def open_session(
     db: AsyncSession, principal: Principal, row: TaskQaSession
 ) -> TaskQaSession:
@@ -756,6 +776,7 @@ async def open_session(
     if row.status not in ("idle", "failed"):
         return row
     await runtime_allowed(db, row, principal)
+    await admit_execution(db, row)
     row.status, row.error = "queued", None
     return row
 
@@ -816,6 +837,7 @@ async def create_session(
         status="queued",
     )
     await runtime_allowed(db, row, principal)
+    await admit_execution(db, row)
     db.add(row)
     await db.flush()
     if credential is not None:
@@ -891,6 +913,9 @@ async def submit_message(
         raise HTTPException(409, "Wait for the current turn or stop it before sending")
     context = await authorize_context(db, principal, row.benchmark_id, context)
     await validate_execution_capacity(db, context, principal)
+    # A message to a queued or live runtime is accepted work; one that starts it is not.
+    if row.status not in ("queued", "starting", "running"):
+        await admit_execution(db, row)
     if not await db.scalar(
         sa.select(TaskQaTurn.turn_id)
         .where(TaskQaTurn.session_id == row.session_id)

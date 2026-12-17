@@ -735,3 +735,23 @@ def test_a_trial_folder_without_a_trajectory_reports_it_absent(tmp_path: Path) -
     state = _resolved(trial_dir=trial_dir).authoritative_trajectory_state()
 
     assert state == (TrajectoryAvailability.ABSENT, None)
+
+
+async def test_trial_stream_wakes_unblocks_and_reports_shutdown() -> None:
+    """Trial SSE wakes unblock promptly when server shutdown starts."""
+    import asyncio
+
+    shutdown = asyncio.Event()
+    state = SimpleNamespace(
+        trial_stream_authorization_listener=SimpleNamespace(connected=True),
+        stream_shutdown=shutdown,
+    )
+    request = cast(Request, SimpleNamespace(app=SimpleNamespace(state=state)))
+    with open_trial_stream_wakes(request, ("job:1",)) as wakes:
+        assert not wakes.shutting_down()
+        waiting = asyncio.create_task(wakes.until_woken())
+        await asyncio.sleep(0)
+        assert not waiting.done()
+        shutdown.set()
+        await asyncio.wait_for(waiting, 0.5)
+        assert wakes.shutting_down()

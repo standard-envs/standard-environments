@@ -79,6 +79,7 @@ from ge_api.services.jobs import (
     require_stored_archive,
     submit_task_job,
 )
+from ge_api.services.launch_gate import require_prepaid_launch_balance
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.run_group_keys import store_group_keys
 from ge_api.services.run_group_lanes import (
@@ -133,6 +134,7 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
+from ge_api.services.visibility import workbench_targets
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -503,6 +505,8 @@ async def _fan_out_group(
             n_attempts=launch.n_attempts,
             submitted_by=principal.user_id,
             organization_id=organization_id,
+            # Its group read the balance once for every child.
+            balance_checked=True,
             may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
             estimated_usd=launch.estimated_usd,
             estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
@@ -615,6 +619,10 @@ async def submit_group(
     )
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
+    # Filed under the organization read, so a switch mid-request cannot move the bill.
+    organization_id = await require_prepaid_launch_balance(
+        session, user_id=principal.user_id, organization_id=organization_id
+    )
     from ge_api.services.skill_refinement import benchmark_skill_default
 
     body = await benchmark_skill_default(session, principal, body)
@@ -824,6 +832,10 @@ async def submit_comparison(
         return RunGroupComparisonRead(comparison_id=replayed_id, groups=replayed)
     if any(entry.replayed for entry in prepared):
         raise RunGroupRefused("idempotency key belongs to another run intent")
+    # Filed under the organization read, so a switch mid-request cannot move the bill.
+    organization_id = await require_prepaid_launch_balance(
+        session, user_id=principal.user_id, organization_id=organization_id
+    )
     from ge_api.services.skill_refinement import benchmark_skill_default
 
     siblings = [
@@ -1030,8 +1042,18 @@ async def submit_comparison(
 async def get_run_group(
     principal: CurrentUser, session: DbSession, group_id: UUID
 ) -> RunGroupRead:
+    """Read group evidence and the exact workbenches this viewer may open."""
     try:
-        return await read_stored_run_group(session, group_id, principal)
+        read = await read_stored_run_group(session, group_id, principal)
+        children = read.children if read.trial_data_visible else ()
+        aggregates = read.harbor_aggregates if read.trial_data_visible else ()
+        targets = await workbench_targets(
+            session,
+            principal,
+            {row.task_id for row in (*children, *aggregates)},
+            {row.current_job_id for row in children if row.current_job_id is not None},
+        )
+        return read.model_copy(update={"workbench_targets": targets})
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -1115,6 +1137,12 @@ async def list_run_group_lineage(
         ]
         return RunGroupLineagePage(
             items=items,
+            workbench_targets=await workbench_targets(
+                session,
+                principal,
+                {row.task_id for row in items},
+                {row.job_id for row in items},
+            ),
             total=total,
             limit=limit,
             next_cursor=_encode_lineage_cursor(next_cursor),

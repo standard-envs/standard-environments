@@ -407,6 +407,13 @@
       ]
     },
     {
+      "table": "completed_rounds",
+      "columns": [
+        "latest_analysis_id",
+        "round_id"
+      ]
+    },
+    {
       "table": "compute_charge_totals",
       "columns": [
         "charge_cents",
@@ -651,6 +658,28 @@
       ]
     },
     {
+      "table": "gateway_key_runs",
+      "columns": [
+        "cache_read_tokens",
+        "cache_read_tokens_known",
+        "cache_write_tokens",
+        "cache_write_tokens_known",
+        "call_count",
+        "completion_tokens",
+        "completion_tokens_known",
+        "cost_usd",
+        "cost_usd_known",
+        "ended_at",
+        "has_session",
+        "prompt_tokens",
+        "prompt_tokens_known",
+        "run_id",
+        "se_key_prefix",
+        "started_at",
+        "user_id"
+      ]
+    },
+    {
       "table": "github_installation_grants",
       "columns": [
         "account_login",
@@ -688,6 +717,14 @@
         "org",
         "role",
         "user_id"
+      ]
+    },
+    {
+      "table": "organization_billing",
+      "columns": [
+        "balance_cents",
+        "organization_id",
+        "plan"
       ]
     },
     {
@@ -980,6 +1017,36 @@
         "facets_taxonomy_version",
         "id",
         "viewer_only_facet_counts_ready"
+      ]
+    },
+    {
+      "table": "stored_dataset_round_rows",
+      "columns": [
+        "complete",
+        "completed_at",
+        "covered_tasks",
+        "dataset_id",
+        "has_public_gap",
+        "missing_ordinals",
+        "public_row",
+        "round_id",
+        "round_number",
+        "row_id",
+        "score",
+        "tie_rank"
+      ]
+    },
+    {
+      "table": "stored_dataset_rounds",
+      "columns": [
+        "complete_round_count",
+        "dataset_id",
+        "public_rows",
+        "published",
+        "scores_stale",
+        "scores_updating",
+        "stored_at",
+        "task_count"
       ]
     },
     {

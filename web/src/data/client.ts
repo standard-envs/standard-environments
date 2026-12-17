@@ -87,6 +87,7 @@ export interface PlatformJob {
   readonly submittedBy?: string | null;
   readonly id: string;
   readonly taskId?: string;
+  readonly navigationTaskId?: string | null;
   readonly draftRevisionId?: string;
   readonly submittedAt: string;
   readonly kind: string;
@@ -213,6 +214,7 @@ const jobWireSchema = z.object({
   submitted_by: z.string().nullable().optional(),
   job_id: z.string().uuid(),
   task_id: z.string().uuid().nullable().default(null),
+  navigation_task_id: z.string().uuid().nullable().optional().catch(undefined),
   submitted_at: z.string().datetime({ offset: true }),
   kind: z.string().min(1),
   status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
@@ -253,6 +255,8 @@ export const trialWireSchema = z.object({
   /* The run (job) the trial belongs to; GE analyze on the trial page analyzes it. */
   job_id: z.string().uuid().nullable().optional().default(null),
   task_id: z.string().uuid().nullable(),
+  navigation_task_id: z.string().uuid().nullable().optional(),
+  readable_job_id: z.string().uuid().nullable().optional(),
   /* The task version the trial ran on; the trial list fills it and the single-trial read leaves it null. */
   task_version: z.number().int().positive().nullable().optional().default(null),
   agent_name: z.string().min(1),
@@ -742,6 +746,7 @@ async function parsedJobResponse(response: Response): Promise<PlatformJob> {
   return {
     id: wire.job_id,
     ...(wire.task_id ? { taskId: wire.task_id } : {}),
+    ...(wire.navigation_task_id !== undefined ? { navigationTaskId: wire.navigation_task_id } : {}),
     ...(wire.draft_revision_id
       ? { draftRevisionId: wire.draft_revision_id }
       : {}),
@@ -851,8 +856,11 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
 }
 
 /** Read durable state; TanStack Query owns how often this is called. */
-export function fetchJob(jobId: string): Promise<PlatformJob> {
-  return jobRequest(`/jobs/${jobId}`, {
+export function fetchJob(jobId: string, options?: { includeNavigationTask?: boolean }): Promise<PlatformJob> {
+  const path = options?.includeNavigationTask
+    ? `/jobs/${jobId}?include_navigation_task=true`
+    : `/jobs/${jobId}`;
+  return jobRequest(path, {
     method: "GET",
   });
 }
@@ -1720,10 +1728,10 @@ export async function fetchTrialLinks(
   trialId: string,
   devUserId: string,
   detail?: Awaited<ReturnType<typeof fetchApiTrial>>,
-): Promise<{ taskId: string | null; jobId: string | null }> {
-  if (!isApiTrialId(trialId)) return { taskId: fixtures.TASK_ID, jobId: null };
+): Promise<{ taskId: string | null; jobId: string | null; readableJobId: string | null }> {
+  if (!isApiTrialId(trialId)) return { taskId: fixtures.TASK_ID, jobId: null, readableJobId: null };
   const trial = detail ?? await fetchApiTrial(trialId, devUserId);
-  return { taskId: trial.task_id, jobId: trial.job_id };
+  return { taskId: trial.task_id, jobId: trial.job_id, readableJobId: trial.readable_job_id ?? null };
 }
 
 /* ── mutations ────────────────────────────────────────────────────────── */

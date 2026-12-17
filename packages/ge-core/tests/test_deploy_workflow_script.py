@@ -220,14 +220,14 @@ RELEASE_CHAIN = ("release.yml", "migrate-database.yml", "deploy.yml")
 CHAIN = (*MERGE_CHAIN, *RELEASE_CHAIN)
 
 
-def test_only_the_four_hourly_tick_starts_a_release() -> None:
+def test_only_the_hourly_tick_starts_a_release() -> None:
     """ADR-0028 with the owner's 12-11 decision: a merge starts no release, no window
-    workflow exists, and the one clock is Migrate's four-hourly schedule (STA-582)."""
+    workflow exists, and the one clock is Migrate's hourly schedule (STA-582)."""
     assert not (WORKFLOWS / "release-window.yml").exists()
     for name in CHAIN:
         triggers = _workflow(WORKFLOWS / name)["on"]
         if name == "migrate-database.yml":
-            assert triggers["schedule"] == [{"cron": "23 */4 * * *"}]
+            assert triggers["schedule"] == [{"cron": "23 * * * *"}]
         else:
             assert "schedule" not in triggers, name
         assert "Release window" not in triggers.get("workflow_run", {}).get(

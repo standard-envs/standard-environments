@@ -265,3 +265,97 @@ def test_overlapping_snapshots_keep_every_retained_evidence_subscription():
         wakes.receive(None, 0, commands.COMMAND_CHANNEL, "job:current")
         assert older.is_set() and newer.is_set()
     assert not wakes.subjects and not wakes.streams
+
+
+async def test_command_frames_sends_reconnect_and_closes_on_server_shutdown(
+    monkeypatch,
+):
+    """Runtime command stream exits cleanly when server shutdown begins."""
+    import asyncio
+
+    session_id = uuid4()
+    shutdown = asyncio.Event()
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(stream_shutdown=shutdown)),
+        is_disconnected=AsyncMock(return_value=False),
+    )
+
+    @asynccontextmanager
+    async def factory():
+        """Supply an unused mock session."""
+        yield None
+
+    async def snapshot(*args):
+        """Return an idle command snapshot."""
+        return {"revision": 1, "command": "idle"}, None
+
+    monkeypatch.setattr(commands, "command_snapshot", snapshot)
+    iterator = commands.command_frames(request, factory, session_id, 1, "capability")
+    try:
+        assert '"command": "idle"' in await asyncio.wait_for(anext(iterator), 0.5)
+        pending = asyncio.create_task(anext(iterator))
+        await asyncio.sleep(0)
+        assert not pending.done()
+        shutdown.set()
+        assert await asyncio.wait_for(pending, 0.5) == "event: reconnect\ndata: {}\n\n"
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(anext(iterator), 0.5)
+    finally:
+        await iterator.aclose()
+
+
+async def test_task_qa_session_stream_closes_on_server_shutdown(monkeypatch):
+    """Task QA transcript stream exits cleanly when server shutdown begins."""
+    import asyncio
+
+    from ge_api.routers import task_qa_sessions as sessions_router
+    from ge_core.ports.identity import Principal, Role
+
+    session_id = uuid4()
+    shutdown = asyncio.Event()
+
+    class _FakeDb:
+        """Minimal session returning no pending events."""
+
+        async def scalars(self, _stmt):
+            """Return an empty event list."""
+            return []
+
+    @asynccontextmanager
+    async def factory():
+        """Supply a fake database session."""
+        yield _FakeDb()
+
+    principal = Principal(user_id="owner", role=Role.ADMIN)
+    monkeypatch.setattr(
+        sessions_router.DatabasePrincipalRepository,
+        "read_principal",
+        AsyncMock(return_value=principal),
+    )
+    monkeypatch.setattr(
+        sessions_router,
+        "session_for",
+        AsyncMock(return_value=SimpleNamespace(benchmark_id=None)),
+    )
+    monkeypatch.setattr(sessions_router, "command_listener_available", lambda _r: True)
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(sessionmaker=factory, stream_shutdown=shutdown)
+        ),
+        headers={},
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    response = await sessions_router.stream(
+        session_id, request, principal, after=0, last_event_id=None
+    )
+    iterator = aiter(response.body_iterator)
+    try:
+        assert await asyncio.wait_for(anext(iterator), 0.5) == ": heartbeat\n\n"
+        pending = asyncio.create_task(anext(iterator))
+        await asyncio.sleep(0)
+        assert not pending.done()
+        shutdown.set()
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(pending, 0.5)
+    finally:
+        await iterator.aclose()

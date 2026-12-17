@@ -28,6 +28,7 @@ from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
+    MISSING,
     AfterValidator,
     AliasChoices,
     BaseModel,
@@ -39,6 +40,7 @@ from pydantic import (
     StrictInt,
     StrictStr,
     StringConstraints,
+    WithJsonSchema,
     computed_field,
     field_serializer,
     field_validator,
@@ -112,7 +114,7 @@ from ge_core.models.agent_roster import (
     HarnessRoutingMechanism,
     ModelCatalogState,
 )
-from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
+from ge_core.models.catalog import ComponentKind, SecurityReviewState
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
@@ -148,6 +150,7 @@ from ge_core.models.trial import (
     validate_reward_outcome,
 )
 from ge_core.ports.identity import (
+    BillingPlan,
     Capability,
     OrganizationKind,
     OrganizationRole,
@@ -452,9 +455,7 @@ class TaskDetail(TaskRead):
     credential_provenance: CredentialProvenanceRead = Field(
         default_factory=CredentialProvenanceRead
     )
-    #: Presigned (or file://) URL for the bundle archive. Always generated
-    #: through the storage port, never assembled from a bucket name, so the
-    #: bucket can stop being public without touching this response.
+    #: Legacy field. Use the authenticated task archive endpoint.
     bundle_url: str | None = None
 
 
@@ -2071,6 +2072,13 @@ class RetainedMetricsRead(BaseModel):
     pricing_basis: str | None = None
 
 
+class WorkbenchTargets(BaseModel):
+    """Exact task IDs the viewer may open directly or with a readable job."""
+
+    tasks: list[UUID]
+    jobs: dict[UUID, UUID]
+
+
 class RunGroupRead(BaseModel):
     """Run-group configuration, execution progress and retained usage coverage."""
 
@@ -2125,6 +2133,10 @@ class RunGroupRead(BaseModel):
     #: Null unless the decided region has recent stock-outs for the decided shape
     #: and the group still has queued or running work.
     stockout: RunGroupStockoutRead | None = None
+    #: Group detail only. Keep viewer-specific targets out of the stored row schema.
+    workbench_targets: Annotated[
+        WorkbenchTargets | None, WithJsonSchema(None, mode="validation")
+    ] = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RunGroupComparisonRead(BaseModel):
@@ -2303,6 +2315,7 @@ class RunGroupAttemptExecutionRead(BaseModel):
 
 class RunGroupLineagePage(BaseModel):
     items: list[RunGroupAttemptExecutionRead]
+    workbench_targets: WorkbenchTargets
     total: int = Field(ge=0)
     limit: int = Field(ge=1)
     next_cursor: str | None
@@ -2427,6 +2440,8 @@ class JobSubmissionRead(BaseModel):
     submitted_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    #: Job detail only when requested. Null means the viewer has no task target.
+    navigation_task_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
 
 
 class VisibilityUpdate(BaseModel):
@@ -3272,6 +3287,14 @@ class TrialRewardRead(ORMModel):
         return self
 
 
+class TrialRewardsRead(BaseModel):
+    """A trial's rewards with the grading method its task declares, when requested."""
+
+    rewards: list[TrialRewardRead]
+    #: Null when the viewer cannot read the task or it declares no simple method.
+    declared_grading_type: str | None = None
+
+
 class TrialCriterionResultRead(ORMModel):
     """RewardKit's scrubbed evidence for one criterion, transcribed verbatim."""
 
@@ -3409,6 +3432,8 @@ class TrialHumanReviewRead(BaseModel):
     #: The run the task's review opens from (`/runs/{job_id}/human-review`); for a
     #: regrade, the run it grades.
     job_id: UUID | None = None
+    #: Null when the viewer cannot read `GET /jobs/{job_id}`.
+    readable_job_id: UUID | None = None
     #: The counts `TrialRead.human_preference` carries; null when no run group
     #: launched the trial's run.
     human_preference: HumanPreferenceRead | None = None
@@ -3559,6 +3584,10 @@ class TrialDetail(TrialRead):
     latest_version_rerun: TrialLatestVersionRerunRead | None = None
     criterion_results: list[TrialCriterionResultRead] = Field(default_factory=list)
     harbor_payload: dict = Field(default_factory=dict)
+    #: Standalone trial detail only. Null means the viewer cannot open the task.
+    navigation_task_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
+    #: Standalone trial detail only. Null means the viewer cannot read job detail.
+    readable_job_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
 
 
 # --------------------------------------------------------------------------
@@ -3661,90 +3690,6 @@ class DecisionCreate(BaseModel):
 # --------------------------------------------------------------------------
 # catalog (category B)
 # --------------------------------------------------------------------------
-
-
-class McpToolIn(BaseModel):
-    name: str
-    description: str | None = None
-    is_destructive: bool = False
-
-
-class CredentialIn(BaseModel):
-    env_var: str
-    description: str | None = None
-    required: bool = True
-    third_party_api: bool = False
-
-
-class CatalogAppToolRead(ORMModel):
-    name: str
-    description: str | None
-    is_destructive: bool
-
-
-class CatalogAppCredentialRead(ORMModel):
-    env_var: str
-    description: str | None
-    required: bool
-    third_party_api: bool
-
-
-class CatalogAppCreate(BaseModel):
-    """A curated application (SPEC 5.3).
-
-    `source_repo_url` + `source_commit` are required because we rebuild from
-    source and never promote a contributor-supplied binary. A catalog entry
-    that cannot be reproduced from a pin is not a catalog entry.
-    """
-
-    slug: str = Field(min_length=1, pattern=r"^[a-z0-9][a-z0-9._-]*$")
-    name: str
-    version: str
-    description: str | None = None
-    domains: list[str] = Field(default_factory=list)
-    source_repo_url: str
-    source_commit: str
-    license: str
-    license_allows_commercial_redistribution: bool = False
-    transport: McpTransport = McpTransport.STDIO
-    command: str | None = None
-    args: list[str] = Field(default_factory=list)
-    url: str | None = None
-    image_ref: str | None = None
-    install_lines: list[str] = Field(default_factory=list)
-    tools: list[McpToolIn] = Field(default_factory=list)
-    credentials: list[CredentialIn] = Field(default_factory=list)
-    is_stateful: bool = False
-    seed_data_digest: str | None = None
-    state_dump_command: str | None = None
-    state_dump_path: str | None = None
-
-
-class CatalogAppRead(ORMModel):
-    app_id: UUID
-    slug: str
-    name: str
-    description: str | None
-    version: str
-    source_repo_url: str
-    source_commit: str
-    license: str
-    license_allows_commercial_redistribution: bool
-    transport: McpTransport
-    command: str | None
-    args: list[str]
-    url: str | None
-    image_ref: str | None
-    install_lines: list[str]
-    domains: list[str]
-    tools: list[CatalogAppToolRead]
-    credentials: list[CatalogAppCredentialRead]
-    is_stateful: bool
-    seed_data_digest: str | None
-    state_dump_command: str | None
-    state_dump_path: str | None
-    review_state: SecurityReviewState
-    created_at: datetime
 
 
 class ComponentCreate(BaseModel):
@@ -4098,17 +4043,7 @@ class TailnetRead(BaseModel):
 
 
 class UserCredentialCreate(BaseModel):
-    """Register one provider credential.
-
-    Named `UserCredential*` rather than `Credential*` because `CredentialIn`
-    above is a catalog app's *declaration* that it needs an env var -- a
-    different thing entirely, and the one collision worth spelling out.
-
-    `secret` is write-only and appears in no response model in this file. That
-    is checkable rather than promised: nothing named `secret` exists on
-    `UserCredentialRead`, and a test asserts the registered value does not
-    appear as a substring of any response body.
-    """
+    """Register one provider credential. The secret is write-only."""
 
     provider: CredentialProvider
     kind: CredentialKind
@@ -4853,6 +4788,12 @@ class AnalyzeBoardQuery(BaseModel):
         return self
 
 
+class AnalyzeBoardStatusQuery(AnalyzeBoardQuery):
+    """A status read can opt in to the refusal of an otherwise visible setup."""
+
+    include_refusal: bool = False
+
+
 class AnalyzeBoardRead(BaseModel):
     """A group's or model setup's stored Analyze board and a group's judge pairing; its
     documents are keyed by the metric registry, so they stay open mappings."""
@@ -4888,6 +4829,13 @@ class AnalyzeBoardStatus(BaseModel):
     replicated: bool
     #: A group saved or published whose first board is not built yet.
     building: bool = False
+
+
+class AnalyzeSetupRefusalRead(BaseModel):
+    """A visible setup's covered trials or runs cannot all be read."""
+
+    kind: Literal["refused"]
+    detail: str
 
 
 class AnalyzeNewTrials(BaseModel):
@@ -5109,6 +5057,18 @@ class BenchmarkLeaderboardRow(BaseModel):
     evidence: list[BenchmarkLeaderboardEvidence]
     original_configurations: list[dict[str, Any]] = Field(default_factory=list)
     usage: BenchmarkLeaderboardUsage = Field(default_factory=BenchmarkLeaderboardUsage)
+    #: Build-only display effort across included digests; never serialized or stored.
+    _included_effort_label: str | None = PrivateAttr(default=None)
+
+    def with_included_effort(self, label: str | None) -> Self:
+        """Record the build-only display effort across included digests."""
+        self._included_effort_label = label
+        return self
+
+    @property
+    def included_effort_label(self) -> str | None:
+        """Build-only display effort across included digests, or None if unset."""
+        return self._included_effort_label
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -5250,6 +5210,13 @@ class RoundAgentCredentialRead(BaseModel):
     label: str
     provider: CredentialProvider
     kind: CredentialKind
+
+
+class RoundCompletionRefusalRead(BaseModel):
+    """An expected completion refusal, with the same detail as the default 409."""
+
+    kind: Literal["refused"]
+    detail: str | dict[str, str | bool]
 
 
 class RoundCompletionRead(BaseModel):
@@ -5821,12 +5788,23 @@ class ChargeTotalRead(BaseModel):
     charge_cents: int
     runs: int
     running: int
+    in_flight_cents: int = 0
 
 
 class ChargesRead(BaseModel):
     """An account's or an organization's totals, newest month first."""
 
     totals: list[ChargeTotalRead]
+
+
+class OrganizationBalanceRead(BaseModel):
+    """An organization's plan and balance in cents, credits less charges (ADR-0043)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    organization_id: UUID
+    plan: BillingPlan
+    balance_cents: int
 
 
 class ChargeRunRead(BaseModel):
@@ -5843,6 +5821,7 @@ class ChargeRunRead(BaseModel):
     launched_at: datetime
     charge_cents: int
     state: Literal["running", "charged", "not_charged"]
+    in_flight_cents: int = 0
 
 
 class ChargeRunsRead(BaseModel):
@@ -5852,6 +5831,28 @@ class ChargeRunsRead(BaseModel):
     page: int
     page_size: int
     total: int
+
+
+class InFlightRunChargeRead(BaseModel):
+    """Live in-flight charge in whole cents for one active run (ADR-0020)."""
+
+    month: str
+    organization_id: str
+    user_id: str
+    feature: str
+    subject_kind: str
+    subject_id: str
+    in_flight_cents: int
+
+
+class InFlightChargesRead(BaseModel):
+    """Server-computed live in-flight integer cents for active runs (ADR-0020)."""
+
+    as_of: datetime
+    total_in_flight_cents: int
+    by_feature_cents: dict[str, int]
+    by_person_cents: dict[str, int]
+    by_run: list[InFlightRunChargeRead]
 
 
 class ComputeAccuracyRead(BaseModel):
@@ -6394,6 +6395,20 @@ class ObservabilityTrialSetWrite(BaseModel):
     """An explicit set of trials to observe, such as one leaderboard row's evidence."""
 
     trial_ids: list[UUID] = Field(min_length=1)
+
+
+class AnalysisJobsRead(BaseModel):
+    """The jobs whose analyses a row lists, the target `GET /analyses?job_id=` names."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Review (PR 4058), shown invalid: a cap on how many jobs one read names.
+    # No measured incident needs one (CLAUDE.md Code rule 12, 2026-12-16). The jobs
+    # lookups compile to a fixed parameter count for 1 job and for 362.
+    job_ids: list[UUID] = Field(min_length=1)
+    limit: int | None = Field(default=None, ge=1)
+    cursor: str | None = None
+    comparisons: bool = False
 
 
 class ObservabilitySnapshotRead(BaseModel):

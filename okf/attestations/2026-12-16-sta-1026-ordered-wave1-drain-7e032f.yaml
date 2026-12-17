@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-1026-ordered-wave1-drain"
+  at: "2026-12-16T11:01:58.730898Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md and zero-display-sync.md changed (wave-1 campaign keys ordered before stored-page flags in revision c4f8a1d7e2b9). Searched both notes with rg for campaign_keys_settle, campaign_key_pending, stored_page_flags, stored_page_mark_flag, refresh_stored_page, settle_campaign_keys, and ADR-0054 (0 matches); neither note was re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-1026-ordered-wave1-drain"
+  at: "2026-12-16T11:01:58.730898Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md and zero-display-sync.md changed (wave-1 campaign keys ordered before stored-page flags in revision c4f8a1d7e2b9). Searched both notes with rg for campaign_keys_settle, campaign_key_pending, stored_page_flags, stored_page_mark_flag, refresh_stored_page, settle_campaign_keys, and ADR-0054 (0 matches); neither note was re-read in full."

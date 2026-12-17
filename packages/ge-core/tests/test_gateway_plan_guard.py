@@ -13,6 +13,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from scripts.repo_scans import scanned_files
 
@@ -333,8 +334,8 @@ def test_the_runtime_proxys_new_image_is_applied_with_the_gateway(
 
 
 def test_deploy_reads_from_state_exactly_the_variables_with_no_value() -> None:
-    """The plan needs every variable that has no default and no tfvars value; Deploy
-    supplies those, and only those, from the state's provider-key versions."""
+    """The plan needs every variable with no default or tfvars value; Deploy supplies
+    them via the gateway job's TF_VAR_* env and the state provider-key script."""
     tf = ROOT / "infra" / "litellm" / "gcp"
     declared = re.findall(
         r'variable "(\w+)" \{(.*?)\n\}', (tf / "variables.tf").read_text(), re.S
@@ -346,7 +347,17 @@ def test_deploy_reads_from_state_exactly_the_variables_with_no_value() -> None:
         for line in path.read_text().splitlines()
         if "=" in line and not line.lstrip().startswith("#")
     }
+    workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "deploy.yml").read_text()
+    )
+    gateway_env = workflow["jobs"]["gateway"]["env"]
+    workflow_vars = {
+        key.removeprefix("TF_VAR_") for key in gateway_env if key.startswith("TF_VAR_")
+    }
+    assert workflow_vars <= no_default - given
     keys = (ROOT / "scripts" / "gateway_provider_keys.sh").read_text()
     loop = re.search(r"for name in ([\w ]+); do", keys)
     assert loop is not None
-    assert set(loop.group(1).split()) == no_default - given
+    state_vars = set(loop.group(1).split())
+    assert state_vars.isdisjoint(workflow_vars)
+    assert state_vars == no_default - given - workflow_vars

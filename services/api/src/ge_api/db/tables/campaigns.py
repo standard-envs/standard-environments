@@ -8,8 +8,20 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import UserDefinedType
 
 from ge_api.db.base import Base, created_at, digest_check
+
+
+class _Xid8(UserDefinedType[int]):
+    """PostgreSQL 64-bit transaction id (`xid8`), matching `pg_current_xact_id()`."""
+
+    cache_ok = True
+
+    def get_col_spec(self, **kw: Any) -> str:
+        """Render the native PostgreSQL `xid8` type name."""
+        del kw
+        return "xid8"
 
 
 class Campaign(Base):
@@ -120,18 +132,16 @@ class CampaignComparison(Base):
 
 
 class CampaignViewer(Base):
-    """One viewer's board facts on one campaign: the ref that marks their tasks, the
-    run groups they can give back through, and whether they started it."""
+    """One participant's board facts on one campaign: the ref that marks their tasks,
+    the run groups they can give back through, and whether they started it."""
 
     __tablename__ = "campaign_viewers"
     __table_args__ = (sa.Index("ix_campaign_viewers_user", "user_id"),)
 
-    campaign_id: Mapped[UUID] = mapped_column(
-        sa.ForeignKey("campaigns.campaign_id", ondelete="CASCADE"), primary_key=True
-    )
-    user_id: Mapped[str] = mapped_column(
-        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
-    )
+    # No foreign keys: parent KEY SHARE checks behind viewer advisory locks invert
+    # deleter order; pass-4 triggers prune rows on source and parent deletes.
+    campaign_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    user_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     #: The same hash REST's `_read` returns; it tells contributors apart on this board.
     contributor_ref: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: This viewer's run groups on the campaign; REST promises no order, so none is
@@ -142,6 +152,40 @@ class CampaignViewer(Base):
     #: Whether this viewer started the campaign; a participant is not one.
     is_starter: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
+    )
+
+
+class CampaignViewerPending(Base):
+    """One `(campaign_id, user_id)` pair queued in a transaction for pass-4 viewer
+    settlement; drained before commit so none remains once the transaction ends."""
+
+    __tablename__ = "campaign_viewer_pending"
+
+    txid: Mapped[int] = mapped_column(
+        _Xid8(),
+        primary_key=True,
+        autoincrement=False,
+        server_default=sa.text("pg_current_xact_id()"),
+    )
+    campaign_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    user_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+
+
+class CampaignViewerMarker(Base):
+    """Transactional ADR-0054 pass-4 stepper for `campaign_viewers`; hops stages 1..3
+    before draining `campaign_viewer_pending` at stage 4."""
+
+    __tablename__ = "campaign_viewer_markers"
+    __table_args__ = (sa.CheckConstraint("stage IN (1, 2, 3, 4)", name="stage_valid"),)
+
+    txid: Mapped[int] = mapped_column(
+        _Xid8(),
+        primary_key=True,
+        autoincrement=False,
+        server_default=sa.text("pg_current_xact_id()"),
+    )
+    stage: Mapped[int] = mapped_column(
+        sa.SmallInteger, primary_key=True, autoincrement=False
     )
 
 

@@ -16,6 +16,9 @@ related:
   - "okf/architectures/compute-usage-metering.md"
   - "okf/architectures/organizations.md"
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  - "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  - "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  - "okf/adrs/adr-0048-per-user-transfer-metering.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-831"
   - "https://linear.app/standard-environments/issue/STA-741"
@@ -64,8 +67,15 @@ each organization owes, written once per close.
    so no charge already shown and no backfilled history becomes a debt. A
    backfill that recovers a close missed after enrollment does post it,
    because that attempt launched after the boundary.
-4. Nobody is charged yet: no balance, grant, gate or Stripe call reads the
-   entries, and nothing a user sees changes.
+4. Since ADR-0043 each entry moves its organization's stored balance, which
+   only that organization's owners read. ADR-0047 adds a separate Stripe
+   enrollment. When it covers the launch, the same close also queues the
+   entry's cents for delivery to Stripe's meter. Since
+   [ADR-0048](adr-0048-per-user-transfer-metering.md), per-user transfer
+   charges share this same `organizations.charges_from` enrollment boundary and
+   post whole-cent `transfer_charge` entries (`debit_account='organization:<id>'`,
+   `credit_account='platform:transfer'`) whenever an enrolled organization's
+   `transfer_ledger_watermarks.unposted_micros` reaches 1 cent.
 
 ## Options not taken
 
