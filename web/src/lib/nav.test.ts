@@ -65,6 +65,14 @@ describe("NAV", /** Group the Registry removal and MCP navigation checks on the 
     const duplicate = {...CORE_NAV[0]!, label: "Conflicting link"};
     expect(composeNav([duplicate])).toEqual(CORE_NAV);
     expect(composeNav([composed.at(-1)!, composed.at(-1)!])).toEqual(composed);
+    const restricted = composed.at(-1)!;
+    const unrestricted = {...restricted, visible: /** Available to every viewer. */ () => true};
+    for (const entries of [[unrestricted, restricted], [restricted, unrestricted]]) {
+      const links = composeNav(entries).filter(/** Select the conflicting extension route. */ item => item.href === restricted.href);
+      expect(links).toHaveLength(1);
+      expect(links[0]!.visible(identities[3]!, capabilitiesFor(identities[3]!))).toBe(false);
+      expect(links[0]!.visible(identities[0]!, capabilitiesFor(identities[0]!))).toBe(true);
+    }
     const ownerNav = visibleNav(identities[0]!, capabilitiesFor(identities[0]!), composed).map(/** Read owner nav hrefs. */ (item) => item.href);
     const labNav = visibleNav(identities[3]!, capabilitiesFor(identities[3]!), composed).map(/** Read lab nav hrefs. */ (item) => item.href);
     expect(ownerNav).toContain("/private-probe");

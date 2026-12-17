@@ -978,7 +978,8 @@ build time without editing public table or query declarations for each new featu
   `coreSchemaTables`, and `composeSchema`, and imports empty `extraTables` and
   `createExtraRelationships` from `services/zero/src/schema-extensions.ts` so every build
   produces one `createSchema`, `Schema`, `zql` builder, and `@rocicorp/zero` `DefaultTypes`.
-- **Queries and handler:** `services/zero/src/queries.ts` exports `CORE_KEYED_QUERIES`,
+- **Queries and handler:** Each core query in `coreQueryDefinitions` supplies its own Zod
+  validator to both Zero and the request handler. `services/zero/src/queries.ts` exports `CORE_KEYED_QUERIES`,
   `coreQueries`, `defineValidatedQuery`, `composeQueries`, and shared predicates
   (`viewerArgs`, `lowerUuid`, `ownedBy`, `billingOwnedBy`), deriving both `queries` and
   `KEYED_QUERIES` together from `services/zero/src/queries-extensions.ts`

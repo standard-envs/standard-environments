@@ -5,7 +5,7 @@ import {z} from 'zod';
 import {zeroEnvironment} from '../src/config.ts';
 import {createQueryRegistry, handleRequest, type QueryRegistry} from '../src/handler.ts';
 import {PUBLICATION_NAME, SERVER_READS, ZERO_SERVER_DB_LOGIN, publicationDocument} from '../src/publication.ts';
-import {CORE_KEYED_QUERIES, KEYED_QUERIES, composeQueries, defineValidatedQuery, queries} from '../src/queries.ts';
+import {CORE_KEYED_QUERIES, KEYED_QUERIES, coreQueryDefinitions, composeQueries, defineValidatedQuery, queries} from '../src/queries.ts';
 import {composeSchema, coreRelationships, coreSchemaTables, coreTables, schema, type SyncContext} from '../src/schema.ts';
 import {KEYS, SECRET, TOKEN, access, signedToken} from './access.ts';
 
@@ -37,6 +37,13 @@ test('core schema tables, relationships and keyed queries have unique names and 
     .sort();
   assert.deepEqual(Object.keys(CORE_KEYED_QUERIES).sort(), treeNames);
   assert.deepEqual(Object.keys(KEYED_QUERIES).sort(), treeNames);
+  for (const [namespace, definitions] of Object.entries(coreQueryDefinitions)) {
+    for (const [name, definition] of Object.entries(definitions)) {
+      const key = `${namespace}.${name}`;
+      assert.ok(definition.validator instanceof z.ZodType, key);
+      assert.equal(KEYED_QUERIES[key], definition.validator, key);
+    }
+  }
 });
 
 test('composes a private table, relationship, query, handler registry and publication without changing public defaults', /** Exercise end-to-end Zero composition including authorization, denial, revocation and publication output. */ async () => {

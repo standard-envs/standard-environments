@@ -65,8 +65,19 @@ export function composeNav(
   base: readonly NavItem[] = CORE_NAV,
 ): readonly NavItem[] {
   const items = new Map<string, NavItem>();
-  for (const item of [...base, ...extra]) {
-    if (!items.has(item.href)) items.set(item.href, item);
+  for (const item of base) items.set(item.href, item);
+  const core = new Set(items.keys());
+  for (const item of extra) {
+    if (core.has(item.href)) continue;
+    const prior = items.get(item.href);
+    if (!prior) items.set(item.href, item);
+    else if (prior.visible !== item.visible) {
+      items.set(item.href, {
+        ...prior,
+        /** A repeated extension route must satisfy every visibility predicate. */
+        visible: (identity, capabilities) => prior.visible(identity, capabilities) && item.visible(identity, capabilities),
+      });
+    }
   }
   return [...items.values()];
 }

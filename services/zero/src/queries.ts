@@ -295,41 +295,6 @@ export const ownedBy = (userId: string) => /** Never a personal or the internal 
 export const billingOwnedBy = (userId: string) => /** Allow only billable organization kinds with a current owner row. */ (organization: Query<'billingOrganizations', Schema>) => organization
   .where('kind', 'IN', ['personal', 'shared']).whereExists('members', /** Their own owner row. */ member => member.where('userId', userId).where('role', 'owner'));
 
-/** Public core query argument validators; composed with private validators by `composeQueries`. */
-export const CORE_KEYED_QUERIES: Record<string, z.ZodType> = {
-  'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
-  'datasetPipelines.runs': pipelineRunsArgs, 'datasetPipelines.runCount': viewerArgs,
-  'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'runs.byFamily': runFamilyArgs,
-  'jobs.viewport': jobViewportArgs,
-  'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
-  'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
-  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'apiKeys.runs': apiKeyRunsArgs, 'gatewayCallDeletions.own': viewerArgs, 'repoSources.own': viewerArgs, 'repoSources.imports': repoImportsArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
-  'billingOrganizations.usable': viewerArgs, 'billingOrganizations.detail': billingOrganizationArgs, 'billingOrganizations.received': viewerArgs,
-  'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
-  'agentVerdicts.list': agentVerdictArgs, 'agentPickCards.own': viewerArgs,
-  'plugins.sources': pluginSourcesArgs, 'plugins.cards': viewerArgs, 'plugins.picks': viewerArgs, 'plugins.settings': viewerArgs, 'plugins.roleSettings': viewerArgs,
-  'plugins.runs': pluginHistoryArgs, 'plugins.conversations': pluginHistoryArgs,
-  'harnesses.catalog': viewerArgs,
-  'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
-  'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
-  'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
-  'people.accounts': viewerArgs, 'people.invitations': viewerArgs, 'people.state': viewerArgs,
-  'activity.inFlight': viewerArgs, 'activity.inFlightDeltas': viewerArgs, 'activity.launches': viewerArgs,
-  'computeUsage.index': viewerArgs, 'computeUsage.month': usageMonthArgs, 'computeUsage.markups': viewerArgs,
-  'computeUsage.pendingMonths': usageMonthArgs, 'computeUsage.pendingViews': usageMonthArgs,
-  'computeUsage.attempts': usageAttemptsArgs,
-  'charges.mine': viewerArgs, 'charges.organization': billingOrganizationArgs, 'charges.runs': chargeRunsArgs, 'charges.balance': billingOrganizationArgs,
-  'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
-  'customBenchmarks.members': customMemberArgs, 'customBenchmarks.memberCount': customMemberArgs,
-  'customBenchmarks.memberDocuments': customMemberDocumentsArgs,
-  'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
-  'datasets.facets': viewerArgs, 'datasets.facetSummaries': viewerArgs,
-  'datasets.facetCounts': datasetFacetCountsArgs, 'datasets.facetState': viewerArgs,
-  'datasets.viewerOnlyFacetMemberCount': viewerArgs, 'datasets.searchWord': searchWordArgs, 'datasets.rounds': datasetArgs,
-  'canonicalBenchmarks.tasks': canonicalTaskArgs, 'canonicalBenchmarks.taskCount': canonicalTaskArgs,
-  'canonicalBenchmarks.membersByOrdinals': memberOrdinalArgs,
-  'canonicalBenchmarks.taskFacets': taskFacetArgs,
-};
 // Review note (STA-220): mirrors `ACTIVITY_WINDOW_DAYS = 30` in `ge_api/services/activity.py`
 // and `WINDOWS = [7, 30]` in `activity.tsx`; Node cannot share Python constants without a generated JSON artifact.
 /** Widest rolling plugin-launch window served to the owner's Activity section (30 days). */
@@ -506,7 +471,7 @@ function keyJoins(driver: string | null | undefined): (key?: string) => KeyJoin 
 }
 // Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names`, `datasetPipelines` and
 // `datasets.rounds`, open to any signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
-export const coreQueries = defineQueries({
+export const coreQueryDefinitions = {
   datasetPipelines: {
     definitions: defineQuery(pipelineDefinitionsArgs, /** Active catalog rows, available to every signed-in account as REST is. */ ({args}) => {
       const rows = zql.datasetPipelineDefinitions.where('active', true).orderBy('catalogDatasetId', 'asc')
@@ -1087,7 +1052,16 @@ export const coreQueries = defineQueries({
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
     }),
   },
-});
+};
+export const coreQueries = defineQueries(coreQueryDefinitions);
+
+/** The handler checks the same Zod instances Zero uses when it runs each query. */
+export const CORE_KEYED_QUERIES: Record<string, z.ZodType> = {};
+for (const [namespace, definitions] of Object.entries(coreQueryDefinitions)) {
+  for (const [name, definition] of Object.entries(definitions)) {
+    CORE_KEYED_QUERIES[`${namespace}.${name}`] = definition.validator as z.ZodType;
+  }
+}
 
 const scopedQuery = Symbol('viewer-scoped query');
 
