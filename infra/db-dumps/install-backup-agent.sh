@@ -22,7 +22,8 @@ initial="${plist}.initial"
 # Undo an interrupted or rejected proposal before reading settings or reloading the agent.
 restore_accepted_plist() {
   if [[ -f "${previous}" ]]; then
-    mv -f "${previous}" "${plist}"
+    cp -p "${previous}" "${plist}.new"
+    mv -f "${plist}.new" "${plist}"
   elif [[ -f "${initial}" ]]; then
     rm -f "${plist}"
     rm -f "${initial}"
@@ -36,13 +37,10 @@ if [[ -f "${previous}" || -f "${initial}" ]]; then
     echo "could not unload the interrupted backup agent" >&2
     exit 1
   fi
+  restore_accepted_plist
   if [[ -f "${previous}" ]]; then
-    cp -p "${previous}" "${plist}.new"
-    mv -f "${plist}.new" "${plist}"
     launchctl bootstrap "${domain}" "${plist}"
     rm -f "${previous}"
-  else
-    restore_accepted_plist
   fi
 fi
 
@@ -199,6 +197,7 @@ if ! launchctl bootstrap "${domain}" "${plist}"; then
   restore_accepted_plist
   if [[ -f "${plist}" ]]; then
     if launchctl bootstrap "${domain}" "${plist}"; then
+      rm -f "${previous}"
       echo "replacement failed; restored the previous agent ${plist}" >&2
     else
       echo "replacement failed; restored ${plist}, but could not reload the previous agent" >&2

@@ -208,8 +208,9 @@ It keeps the accepted plist beside the proposal with a `.previous` suffix, or wr
 that file after `launchctl bootstrap` succeeds.
 If the file remains, the next install unloads the proposal before checking new settings.
 It reloads the previous agent or removes the proposal if this was the first install.
-If reloading fails, the installer keeps the recovery file for the next attempt. If launchd rejects a replacement, the installer restores
-the previous plist and tries to reload it. An interruption can still leave the agent unloaded.
+If launchd rejects a replacement, the installer restores the previous plist and tries to reload it.
+In both cases it keeps `.previous` until the reload succeeds. A failed or interrupted reload can
+leave the agent unloaded until the next attempt.
 
 These commands remove the agent and its recovery files so it stays unloaded at the next login.
 

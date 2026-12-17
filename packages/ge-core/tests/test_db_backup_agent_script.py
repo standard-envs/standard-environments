@@ -1558,7 +1558,7 @@ if [[ "$1" == bootstrap && "$STOP_AT" == rollback ]]; then exit 1; fi
         mac.root / "bin",
         "mv",
         """#!/bin/sh
-if [ "$STOP_AT" = rollback ] && [ "$2" = "$3.previous" ]; then
+if [ "$STOP_AT" = rollback ] && [ "$2" = "$3.new" ] && [ -f "$3.previous" ]; then
   kill -KILL "$PPID"
 else
   exec /bin/mv "$@"
@@ -1598,6 +1598,32 @@ fi
     assert plistlib.loads((mac.root / "recovered").read_bytes()) == accepted
     assert plistlib.loads((mac.root / "proposal").read_bytes()) == accepted
     assert plistlib.loads((mac.root / "reload").read_bytes()) == accepted
+
+
+def test_failed_rollback_retries_before_new_settings(mac: Mac) -> None:
+    """A second bootstrap failure must leave the accepted schedule recoverable."""
+    plist = Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
+    plist.parent.mkdir(parents=True)
+    accepted = plistlib.dumps({"StartCalendarInterval": {"Hour": 6}})
+    plist.write_bytes(accepted)
+    mac.env["GE_BACKUP_HOUR"] = "7"
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER + 'if [[ "$1" == bootstrap ]]; then exit 1; fi\n',
+    )
+    rejected = mac.run(INSTALL)
+    assert rejected.returncode == 1
+    assert "could not reload" in rejected.stderr
+    mac.env["GE_BACKUP_HOUR"] = "invalid"
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER + 'if [[ "$1" == bootstrap ]]; then cp "$3" "$FAKE_ROOT/loaded"; fi\n',
+    )
+    assert mac.run(INSTALL).returncode == 2
+    assert (mac.root / "loaded").read_bytes() == accepted
+    assert not Path(f"{plist}.previous").exists()
 
 
 @pytest.mark.parametrize("replacement", [True, False])
