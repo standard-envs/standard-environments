@@ -129,3 +129,16 @@ async def test_graceful_server_freezes_startup_objects_after_super_startup(
         ("freeze", before),
     ]
     assert after > before
+
+
+def test_serve_loads_the_callers_application(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The composed app uses the same graceful server as the default."""
+    from unittest.mock import Mock
+
+    server = Mock()
+    monkeypatch.setattr(serve, "_GracefulServer", server)
+    monkeypatch.setattr(serve, "bind_shared", Mock())
+    monkeypatch.setattr(serve.uvicorn.Config, "load", Mock())
+    serve.main([], app="example.api:app")
+    assert server.call_args.args[0].app == "example.api:app"
+    server.return_value.run.assert_called_once()

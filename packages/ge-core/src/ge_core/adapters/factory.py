@@ -101,19 +101,25 @@ def build_identity_provider(
     settings: Settings,
     repository: PrincipalRepository | None = None,
     api_keys: ApiKeyAuthenticator | None = None,
+    *,
+    oidc_provider: IdentityProvider | None = None,
 ) -> IdentityProvider:
+    """Keep durable keys in front of the deployment's OIDC provider."""
     match settings.identity.backend:
         case IdentityBackend.DEV_HEADER:
             # `dev_identity.py` owns its own guessable local key scheme
             # (SPEC D2); durable keys are an OIDC-backend concern (402).
             return DevHeaderIdentity(settings.identity)
         case IdentityBackend.OIDC:
-            if repository is None:
-                raise ValueError("OIDC requires a durable principal repository")
-            base = OidcIdentity(settings.identity, repository)
+            if oidc_provider is None:
+                if repository is None:
+                    raise ValueError("OIDC requires a durable principal repository")
+                oidc_provider = OidcIdentity(settings.identity, repository)
             if api_keys is None:
-                return base
-            return ApiKeyIdentity(base, api_keys, settings.identity.api_key_prefix)
+                return oidc_provider
+            return ApiKeyIdentity(
+                oidc_provider, api_keys, settings.identity.api_key_prefix
+            )
 
 
 def build_job_runner(settings: Settings) -> JobRunner:
@@ -373,6 +379,7 @@ def build_services(
     *,
     principal_repository: PrincipalRepository | None = None,
     api_key_authenticator: ApiKeyAuthenticator | None = None,
+    oidc_provider: IdentityProvider | None = None,
     handle_store: HandleStore | None = None,
 ) -> Services:
     """The adapters *settings* select; remote runner handles go to *handle_store*."""
@@ -428,7 +435,10 @@ def build_services(
         settings=resolved,
         storage=storage,
         identity=build_identity_provider(
-            resolved, principal_repository, api_key_authenticator
+            resolved,
+            principal_repository,
+            api_key_authenticator,
+            oidc_provider=oidc_provider,
         ),
         runner=build_job_runner(resolved),
         queue=build_job_queue(resolved),

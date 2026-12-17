@@ -484,3 +484,26 @@ async def test_a_default_settings_vault_file_lands_under_tmp_not_the_checkout() 
 
     assert written.is_file()
     assert (Path.cwd() / ".ge-data").resolve() not in written.resolve().parents
+
+
+async def test_supplied_oidc_still_checks_durable_keys_first(
+    local_settings: Settings,
+) -> None:
+    """The wrapped delegate sees session tokens but cannot accept a refused key."""
+    from unittest.mock import AsyncMock
+
+    delegate = AsyncMock(spec=IdentityProvider)
+    local = build_services(local_settings, oidc_provider=delegate)
+    assert isinstance(local.identity, DevHeaderIdentity)
+    local_settings.identity.backend = IdentityBackend.OIDC
+    service = build_services(
+        local_settings, oidc_provider=delegate, api_key_authenticator=_FakeApiKeys()
+    )
+    key = local_settings.identity.api_key_prefix + "unknown"
+    assert (
+        await service.identity.authenticate({"authorization": f"Bearer {key}"}) is None
+    )
+    delegate.authenticate.assert_not_awaited()
+    token = {"authorization": "Bearer session"}
+    await service.identity.authenticate(token)
+    delegate.authenticate.assert_awaited_once_with(token)

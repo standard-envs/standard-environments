@@ -18,7 +18,7 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request, status
@@ -26,6 +26,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import Response
 
 from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
@@ -193,7 +194,8 @@ from ge_api.settings import (
 from ge_core.adapters.factory import build_object_storage, build_services
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.adapters.oidc_identity import workos_provider
-from ge_core.config import get_settings
+from ge_core.config import IdentityBackend, Settings, get_settings
+from ge_core.ports.identity import IdentityProvider
 from ge_core.process_logging import configure_process_logging, start_cpu_line
 
 logger = logging.getLogger(__name__)
@@ -215,20 +217,30 @@ def _receive_live_change(connection: Any, pid: int, channel: str, payload: str) 
     )
 
 
+type OidcFactory = Callable[
+    [Settings, ApiSettings, async_sessionmaker[AsyncSession]],
+    AbstractAsyncContextManager[IdentityProvider],
+]
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Run start-up and shutdown with every task step timed, removing the timer however
     either ends."""
     stop_timing_steps = time_loop_steps(asyncio.get_running_loop())
     try:
-        async with _ports_lifespan(app):
-            yield
+        async with AsyncExitStack() as resources:
+            resources.push_async_callback(dispose_engine)
+            async with _ports_lifespan(app, resources):
+                yield
     finally:
         stop_timing_steps()
 
 
 @asynccontextmanager
-async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def _ports_lifespan(
+    app: FastAPI, resources: AsyncExitStack
+) -> AsyncIterator[None]:
     """Build the ports once, log what this deployment cannot do, close them on exit."""
     api_settings: ApiSettings = (
         getattr(app.state, "api_settings", None) or get_api_settings()
@@ -238,19 +250,28 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.api_settings = api_settings
     app.state.stream_shutdown = asyncio.Event()
     app.state.sessionmaker = get_sessionmaker(api_settings)
-    workos_users = None
-    if core_settings.identity.backend == "oidc" and api_settings.workos_api_key:
-        workos_users = WorkOSUsers(
-            api_settings.workos_api_key.get_secret_value(),
-            workos_provider(core_settings.identity),
-        )
-    app.state.workos_users = workos_users
-    principal_repository = DatabasePrincipalRepository(
-        app.state.sessionmaker, workos_users=workos_users
-    )
+    app.state.workos_users = None
+    oidc_factory: OidcFactory | None = getattr(app.state, "oidc_factory", None)
+    provider = None
+    principal_repository = None
+    if core_settings.identity.backend is IdentityBackend.OIDC:
+        if oidc_factory is not None:
+            provider = await resources.enter_async_context(
+                oidc_factory(core_settings, api_settings, app.state.sessionmaker)
+            )
+        else:
+            if api_settings.workos_api_key:
+                app.state.workos_users = WorkOSUsers(
+                    api_settings.workos_api_key.get_secret_value(),
+                    workos_provider(core_settings.identity),
+                )
+            principal_repository = DatabasePrincipalRepository(
+                app.state.sessionmaker, workos_users=app.state.workos_users
+            )
     app.state.services = build_services(
         core_settings,
         principal_repository=principal_repository,
+        oidc_provider=provider,
         api_key_authenticator=ApiKeyRepository(
             app.state.sessionmaker,
             key_prefix=core_settings.identity.api_key_prefix,
@@ -423,7 +444,6 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
                     raise first_error
             finally:
                 await cancel_inflight_harness_syncs()
-                await dispose_engine()
 
 
 async def _validation_error_without_echo(
@@ -685,8 +705,10 @@ def _redact(value: object) -> object:
 _RELAY_PLUGIN_PATH = re.compile(r"(/relay/plugin/)[^\s/?\"]+")
 
 
-def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
-    """Build the API application and its routes."""
+def create_app(
+    api_settings: ApiSettings | None = None, *, oidc_factory: OidcFactory | None = None
+) -> FastAPI:
+    """Build the API. Include additional routers before the first OpenAPI read."""
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
     settings = api_settings or get_api_settings()
     app = TimedFastAPI(
@@ -701,6 +723,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         ),
     )
     app.state.api_settings = settings
+    app.state.oidc_factory = oidc_factory
     app.state.stream_shutdown = asyncio.Event()
 
     app.add_middleware(
