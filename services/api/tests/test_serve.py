@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import socket
 
 import pytest
@@ -76,3 +77,29 @@ async def test_graceful_server_sets_stream_shutdown_before_super_shutdown(
     await server.shutdown()
 
     assert saw_set == [True]
+
+
+@pytest.mark.asyncio
+async def test_graceful_server_freezes_startup_objects_after_super_startup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Startup freezes tracked objects only after uvicorn finishes lifespan startup."""
+    config = serve.uvicorn.Config(lambda *_args: None)
+    events: list[tuple[str, int]] = []
+    tracked_during_startup: list[object] = [[], {}]
+
+    async def fake_super_startup(self, sockets=None) -> None:
+        """Record freeze count before returning from parent startup."""
+        del sockets
+        events.append(("super_startup", gc.get_freeze_count()))
+        assert len(tracked_during_startup) == 2
+
+    monkeypatch.setattr(serve.uvicorn.Server, "startup", fake_super_startup)
+
+    server = serve._GracefulServer(config)
+    before = gc.get_freeze_count()
+    await server.startup()
+    after = gc.get_freeze_count()
+
+    assert events == [("super_startup", before)]
+    assert after > before

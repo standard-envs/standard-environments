@@ -1,0 +1,28 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "agy/12-16-26-mac-gc-freeze"
+  at: "2026-12-17T00:58:09.347868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for serve.py, _GracefulServer, gc.freeze, gc_full_pass, and time_loop_steps: 0 matches; only frontmatter references gcp-control-plane.md. Bodies were not read."
+  details: "Dependency-only: gcp-control-plane.md added _GracefulServer.startup gc.freeze() and ADR-0060; neither dependent note describes API GC or serve.py."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agy/12-16-26-mac-gc-freeze"
+  at: "2026-12-17T00:58:09.347868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for serve.py, _GracefulServer, gc.freeze, gc_full_pass, and time_loop_steps: 0 matches; only frontmatter references gcp-control-plane.md. Bodies were not read."
+  details: "Dependency-only: gcp-control-plane.md added _GracefulServer.startup gc.freeze() and ADR-0060; neither dependent note describes API GC or serve.py."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "agy/12-16-26-mac-gc-freeze"
+  at: "2026-12-17T01:05:58.614637Z"
+  kind: reread
+  status: unknown
+  method: "Read okf/adrs/adr-0060-api-startup-gc-freeze.md lines 1-62 in full against services/api/src/ge_api/serve.py, services/api/src/ge_api/main.py, services/api/src/ge_api/performance.py, conftest.py:91-95, services/api/tests/test_serve.py (4 passed), uvicorn==0.52.3 Server._serve:83-104 and Server.startup:106-196, local baseline.py (1,961,449 blocks, 687,122 objects, 257.803->0.141 ms), 24h prod gc_full_pass_24h.json (n=357), and real_run.py (freeze 0->688,782)."
+  details: "Added ADR-0060 for API startup gc.freeze() in _GracefulServer.startup.\nRetraction: Retracted: adr-0060-api-startup-gc-freeze.md has 64 lines, not 62; re-attesting with exact line range 1-64."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "agy/12-16-26-mac-gc-freeze"
+  at: "2026-12-17T01:06:23.684142Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0060-api-startup-gc-freeze.md lines 1-64 in full against services/api/src/ge_api/serve.py, services/api/src/ge_api/main.py, services/api/src/ge_api/performance.py, conftest.py:91-95, services/api/tests/test_serve.py (4 passed), uvicorn==0.52.3 Server._serve:83-104 and Server.startup:106-196, local baseline.py (1,961,449 blocks, 687,122 objects, 257.803->0.141 ms), 24h prod gc_full_pass_24h.json (n=357), and real_run.py (freeze 0->688,782)."
+  details: "Added ADR-0060 for API startup gc.freeze() in _GracefulServer.startup."
