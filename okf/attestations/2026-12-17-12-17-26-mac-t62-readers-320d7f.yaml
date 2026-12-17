@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/12-17-26-mac-t62-readers"
+  at: "2026-12-17T13:08:14.027982Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for changed reader timing functions and fields; did not read campaign conversion code or the rest of the note."
+  details: "Dependency-only impact from analyze-board.md; no claim about campaign behavior."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/12-17-26-mac-t62-readers"
+  at: "2026-12-17T13:08:24.674346Z"
+  kind: reread
+  status: pass
+  method: "Read the timing section and corresponding pass tally, totals query and writes, and debt transaction code; did not reread other Analyze board sections."
+  details: "Document reader timing counters, nested steps, query maximum, and successful context exit."

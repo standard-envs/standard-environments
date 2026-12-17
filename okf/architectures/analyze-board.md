@@ -2593,13 +2593,15 @@ does or writes. The score startup pass has separate completion-only timing; see
 
 The line opens `analyze rebuild kind=` and `owner=` (the kind and the owner's id), then the
 counts `again`, `groups`, `partitions`, `held`, `setups`, `mark_score`, `mark_data`,
-`mark_definition`, `listing_hold_analysis` and `listing_hold_measures`, then `groups_ms`, `judge_ms`,
+`mark_definition`, `listing_hold_analysis`, `listing_hold_measures`, `reader_query_count`,
+`reader_query_rows`, `reader_whole`, `reader_families` and `reader_committed`, then `groups_ms`, `judge_ms`,
 `setups_ms`, `listing_ms`, `rounds_ms`, `totals_ms` (a dataset pass's creator totals step,
 0 on a benchmark pass), `readers_ms` (a benchmark pass's reader debt step, STA-878c, 0 on a
 dataset pass), `reader_pages_ms` (a benchmark pass's readers' Model page step, 0 on a dataset
 pass), `other_ms` and `total_ms`, then `lock_ms`,
 `leaderboard_ms`, `selection_ms`, `descriptive_ms`, `statistics_ms`, `sectors_ms`,
-`clean_ms`, `page_ms`, `parts_ms`, `inputs_ms`, `keys_ms` and `setup_wait_ms`, each as `name=value`.
+`clean_ms`, `page_ms`, `parts_ms`, `inputs_ms`, `keys_ms`, `setup_wait_ms`, `reader_lock_ms`,
+`reader_query_ms`, `reader_writes_ms` and `reader_query_max_ms`, each as `name=value`.
 
 The mark counts come from the initial snapshots of Standard, Model, judge and dataset
 rounds header boards.
@@ -2612,6 +2614,15 @@ arrivals on the held-score path once per affected owner and family.
 `analyze rebuild recovery` logs the attempts the start pass makes from its usual scan.
 For the 24-hour recount, aggregate by owner kind, owner ID and UTC hour. A worker may
 coalesce asks or repeat a pass, so the counts support comparison at the hourly grain.
+
+The reader fields count totals queries and their returned rows, whole rewrites and narrowed
+families. `reader_committed` is 1 when the debt transaction and session exited successfully;
+0 also covers a failure after commit. `reader_lock_ms`
+times the owner lock; `reader_query_ms` sums totals SELECTs and mapping fetches, with
+`reader_query_max_ms` the longest one. `reader_writes_ms` sums reader totals, manifest and
+debt writes. These steps sit inside `readers_ms` when the debt step runs; the remainder is
+unclassified. A failed or cancelled pass can log partial timings, and query time includes
+database, network and result transfer. The totals writer can also run in another timed pass.
 
 The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where in the pass
 the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
@@ -2626,7 +2637,7 @@ rounded to a millisecond on its own, so `total_ms` is logged as the sum of the s
 phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time
 by a few ms. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A standard group
 and a model setup run the same code, so a step is summed across both. Before rounding, the
-steps sum to no more than `groups_ms + judge_ms + setups_ms`; once each is rounded, they can
+non-reader steps sum to no more than `groups_ms + judge_ms + setups_ms`; once rounded, they can
 differ from it by a millisecond or two. The judge step stores its board through the same
 `_store_board`, so its `parts_ms` and `inputs_ms` are in those steps too:
 

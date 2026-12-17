@@ -37,6 +37,7 @@ from ge_api.services.benchmark_reader_totals import (
 )
 from ge_api.services.leaderboard_totals import WRITER_VERSION, family_key
 from ge_api.services.lock_order import lock_owners
+from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.worker_wakes import QUEUE_CHANNEL
 
 logger = logging.getLogger(__name__)
@@ -446,7 +447,8 @@ async def store_reader_debt(
     debt = ReaderChangeDebt
     try:
         async with sessions() as session, session.begin():
-            await lock_owners(session, [benchmark_id])
+            with pass_lap("reader_lock"):
+                await lock_owners(session, [benchmark_id])
             owed = (
                 await session.execute(
                     sa.select(debt.ask_id, debt.family_orgs, debt.family_names).where(
@@ -454,19 +456,23 @@ async def store_reader_debt(
                     )
                 )
             ).all()
-            if not owed:
-                return RebuildPass()
-            families = await _narrowed(session, benchmark_id, owed)
-            # A gone benchmark's rows and manifest are deleted, never built again.
-            await store_reader_totals(session, benchmark_id, families)
-            observed = sa.literal(
-                sorted(row[0] for row in owed), sa.ARRAY(sa.BigInteger)
-            )
-            await session.execute(
-                sa.delete(debt).where(
-                    debt.benchmark_id == benchmark_id, debt.ask_id == sa.any_(observed)
+            if owed:
+                families = await _narrowed(session, benchmark_id, owed)
+                pass_count("reader_whole", int(families is None))
+                pass_count("reader_families", len(families or ()))
+                # A gone benchmark's rows and manifest are deleted, never built again.
+                await store_reader_totals(session, benchmark_id, families)
+                observed = sa.literal(
+                    sorted(row[0] for row in owed), sa.ARRAY(sa.BigInteger)
                 )
-            )
+                with pass_lap("reader_writes"):
+                    await session.execute(
+                        sa.delete(debt).where(
+                            debt.benchmark_id == benchmark_id,
+                            debt.ask_id == sa.any_(observed),
+                        )
+                    )
+        pass_count("reader_committed")
     except Exception as exc:
         # The debt stays; the workflow's failed pass retries it.
         logger.warning(

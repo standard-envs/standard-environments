@@ -23,6 +23,7 @@ from ge_api.db.tables import (
 from ge_api.services import (
     analyze_stats,
     benchmark_reader_totals,
+    pass_timing,
     public_benchmarks,
     reader_changes,
 )
@@ -198,6 +199,53 @@ async def test_a_membership_move_dirties_both_ends(
     [(delete, _)] = done.statements(sa.Delete)
     assert _target(delete) == "reader_change_debts"
     assert sorted(map(str, _binds(delete).values())) == sorted([str(B), "[1]"])
+
+
+@pytest.mark.parametrize(
+    ("owed", "families", "whole", "family_count"),
+    [
+        ([], None, 0, 0),
+        ([(1, None, None)], None, 1, 0),
+        ([(1, ["org"], ["f"])], {("org", "f")}, 0, 1),
+    ],
+)
+async def test_reader_timing_reports_scope_after_commit(
+    monkeypatch, owed, families, whole, family_count
+):
+    """A committed empty, whole or narrowed debt step reports its actual scope."""
+    session = Recording({"reader_change_debts": owed})
+    monkeypatch.setattr(reader_changes, "lock_owners", AsyncMock())
+    monkeypatch.setattr(reader_changes, "_narrowed", AsyncMock(return_value=families))
+    monkeypatch.setattr(reader_changes, "store_reader_totals", AsyncMock())
+    with pass_timing.timed_pass("benchmark", B) as tally:
+        result = await store_reader_debt(_factory(session), B)
+    assert result == RebuildPass()
+    assert [
+        tally.counts["reader_whole"],
+        tally.counts["reader_families"],
+        tally.counts["reader_committed"],
+    ] == [whole, family_count, 1]
+
+
+async def test_reader_timing_does_not_claim_a_failed_commit(monkeypatch):
+    """A transaction that fails while committing is never reported committed."""
+
+    class FailedCommit(Recording):
+        """A session whose transaction fails after the body completes."""
+
+        @asynccontextmanager
+        async def begin(self):
+            """Raise at transaction exit."""
+            yield self
+            raise RuntimeError("commit failed")
+
+    session = FailedCommit({"reader_change_debts": [(1, None, None)]})
+    monkeypatch.setattr(reader_changes, "lock_owners", AsyncMock())
+    monkeypatch.setattr(reader_changes, "store_reader_totals", AsyncMock())
+    with pass_timing.timed_pass("benchmark", B) as tally:
+        result = await store_reader_debt(_factory(session), B)
+    assert result == RebuildPass(failed=True)
+    assert tally.counts["reader_committed"] == 0
 
 
 async def _routed(session: Recording) -> list[tuple[Any, ...]]:

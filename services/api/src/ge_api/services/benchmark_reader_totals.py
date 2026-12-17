@@ -35,6 +35,7 @@ from ge_api.services.leaderboard_totals import (
     scope_totals,
 )
 from ge_api.services.lock_order import LockOrderError
+from ge_api.services.pass_timing import pass_count, pass_lap
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +118,11 @@ async def reader_totals(
     owner = ("benchmark", benchmark_id, ORDINARY_AUDIENCE)
     rows: list[Row] = []
     for totals in scope_totals(reader_group_scope(benchmark_id), owner, families):
-        rows.extend((await session.execute(totals)).mappings())
+        pass_count("reader_query_count")
+        with pass_lap("reader_query"):
+            found = list((await session.execute(totals)).mappings())
+        pass_count("reader_query_rows", len(found))
+        rows.extend(found)
     return rows
 
 
@@ -252,6 +257,12 @@ async def reader_dependencies(
     return sorted(set(groups)), sorted({family_key(*f) for f in families})
 
 
+async def _reader_write(session: AsyncSession, statement: Any, *args: Any) -> None:
+    """Time one reader totals or manifest write."""
+    with pass_lap("reader_writes"):
+        await session.execute(statement, *args)
+
+
 async def store_reader_totals(
     session: AsyncSession, benchmark_id: UUID, families: Collection[Family] | None
 ) -> None:
@@ -264,9 +275,9 @@ async def store_reader_totals(
         totals.creator == ORDINARY_AUDIENCE,
     ]
     if await session.get(CustomBenchmark, benchmark_id) is None:
-        await session.execute(sa.delete(totals).where(*mine))
-        await session.execute(
-            sa.delete(audiences).where(audiences.benchmark_id == benchmark_id)
+        await _reader_write(session, sa.delete(totals).where(*mine))
+        await _reader_write(
+            session, sa.delete(audiences).where(audiences.benchmark_id == benchmark_id)
         )
         return
     stamps = {
@@ -283,11 +294,11 @@ async def store_reader_totals(
     found = await reader_replacement(session, benchmark_id, families)
     if families is not None:
         mine.append(totals.task_key == sa.any_(text_array(sorted(found.compared))))
-    await session.execute(sa.delete(totals).where(*mine))
+    await _reader_write(session, sa.delete(totals).where(*mine))
     if rows := [
         dict(row) for _, held in sorted(found.families.items()) for row in held
     ]:
-        await session.execute(sa.insert(totals), rows)
+        await _reader_write(session, sa.insert(totals), rows)
     old = stamps.get(ORDINARY_AUDIENCE)
     kept: dict[str, int] = {}
     inventory = set(found.held)
@@ -310,14 +321,15 @@ async def store_reader_totals(
         "held_families": sorted({*held_families, *inventory}),
     }
     statement = pg_insert(audiences).values(values)
-    await session.execute(
+    await _reader_write(
+        session,
         statement.on_conflict_do_update(
             index_elements=["benchmark_id", "audience"],
             set_={
                 **{name: statement.excluded[name] for name in list(values)[2:]},
                 "updated_at": sa.func.now(),
             },
-        )
+        ),
     )
 
 
