@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched for _deletable, benchmark_deletion and delete_benchmark; the note was not read in full."
   details: "The changed benchmark deletion source only adds a return annotation."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/t54"
+  at: "2026-12-17T11:15:45.733131Z"
+  kind: reread
+  status: pass
+  method: "Read the writer-guard paragraph lines 2460-2472 against the mapped-class scanner and deletion sites; the rest of the note was not re-read."
+  details: "Documents mapped-class delete type resolution and unknown-name fallback."

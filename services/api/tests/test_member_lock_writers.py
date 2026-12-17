@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from ge_api.db.tables import Base
 from scripts.repo_scans import scanned_files, walked_files
 
 REPO = Path(__file__).resolve().parents[3]
@@ -41,6 +42,7 @@ WATCHED = {
     "CustomBenchmark": {"visibility", "archived_at", "deletion_started_at"},
 }
 _TABLES = {"tasks": "Task", "custom_benchmarks": "CustomBenchmark"}
+_MAPPED = {mapper.class_.__name__ for mapper in Base.registry.mappers}
 #: The names services give a task or benchmark row they write through the ORM.
 RECEIVERS = {
     **dict.fromkeys(("task", "fork", "new", "old", "parent"), "Task"),
@@ -287,7 +289,10 @@ def _fetched(function: ast.AST, tree: ast.AST | None = None) -> dict[str, set[st
     def bind(target: ast.AST, models: set[str]) -> None:
         """Record a resolved type for a name or the elements of a tuple target."""
         if isinstance(target, ast.Name):
-            names.setdefault(target.id, set()).update(models or {""})
+            resolved = models & _MAPPED
+            if not models or models - _MAPPED:
+                resolved.add("")
+            names.setdefault(target.id, set()).update(resolved)
         elif isinstance(target, ast.Tuple):
             for item in target.elts:
                 bind(item, models)
@@ -896,8 +901,26 @@ def test_the_writer_scan_finds_each_write_shape(source: str, writes: bool) -> No
 def test_task_deletion_scans_the_cleared_model_loop() -> None:
     """The removal's loop deletes a member-trigger source table."""
     tree = ast.parse((SERVICES / "task_deletion.py").read_text())
-    writes, _ = _scan(tree, "task_deletion")
-    assert 460 in writes["task_deletion.remove_version"]
+    writes, functions = _scan(tree, "task_deletion")
+    function = functions["task_deletion.remove_version"]
+    loop = next(
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.For)
+        and isinstance(node.iter, ast.Name)
+        and node.iter.id == "CLEARED"
+    )
+    assert isinstance(loop.target, ast.Name)
+    line = next(
+        node.lineno
+        for node in ast.walk(loop)
+        if isinstance(node, ast.Call)
+        and _called(node) == "delete"
+        and node.args
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == loop.target.id
+    )
+    assert line in writes["task_deletion.remove_version"]
 
 
 @pytest.mark.parametrize(
@@ -949,6 +972,12 @@ def test_task_deletion_scans_the_cleared_model_loop() -> None:
             "    old = unknown()\n    await s.delete(old)",
             True,
         ),
+        (
+            "async def f():\n    task = pending.get(task_id)\n    await s.delete(task)",
+            True,
+        ),
+        ("async def f(task: Any):\n    await s.delete(task)", True),
+        ("async def f(task: Any | Submission):\n    await s.delete(task)", True),
         ("async def f():\n    await s.delete(old)", True),
         ("async def f():\n    await s.delete(row)", False),
     ],

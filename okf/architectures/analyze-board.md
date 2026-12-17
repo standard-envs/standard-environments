@@ -2464,7 +2464,8 @@ call inside a branch covers only later writes in that branch, or in a later bran
 the same parameter the function never rebinds (`if apply:`). It reads a row a service
 fetched with `session.get` from such a table, then deletes, as a write. For deletes it
 also resolves annotated parameters and local helper returns, scalar selects, and model
-tuple or scalar-select loops; an unknown type falls back to the existing receiver names.
+tuple or scalar-select loops against the ORM's mapped classes; an unknown type falls
+back to the existing receiver names.
 The unknown loop or collection bindings on main are `task_deletion.py:540`,
 `campaign_follow_asks.py:147,215`, `leaderboard_model_groups.py:569`,
 `human_review_requests.py:703` and `leaderboard_groups.py:825`.
