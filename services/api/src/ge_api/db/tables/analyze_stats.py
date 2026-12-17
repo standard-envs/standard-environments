@@ -135,6 +135,9 @@ class AnalyzeModelStats(StoredModelPage, Base):
     )
 
 
+# Review finding shown invalid (no request path reads this row, so its build is wasted):
+# this PR only stores the readers' page (ADR-0056 decision 10); STA-880-M, stacked on
+# it, serves the page, and a pass whose stamp still matches skips the build.
 class AnalyzeReaderModelStats(StoredModelPage, Base):
     """A benchmark model setup's page as its ordinary readers see it (ADR-0056); Zero
     does not publish it, so its evidence parts stay in the row, not in board parts."""
