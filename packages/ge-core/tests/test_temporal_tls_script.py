@@ -46,11 +46,13 @@ def run(tmp_path: Path):
     }
 
     def _raw(*args: str) -> subprocess.CompletedProcess[str]:
+        """Run tls.sh with `args` and return the finished process."""
         return subprocess.run(
             ["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True
         )
 
     def _run(*args: str, ok: bool = True) -> str:
+        """Run tls.sh, check it exits as `ok` says, and return its stdout."""
         done = _raw(*args)
         assert (done.returncode == 0) is ok, done.stderr
         return done.stdout
@@ -213,16 +215,18 @@ def test_client_secret_puts_a_ca_signed_pair_in_secret_manager_only(
 
 
 @pytest.mark.parametrize("command", ["client", "client-secret"])
+@pytest.mark.parametrize("name", ["ca", "CA", "./ca", "sub/../ca"])
 def test_a_client_named_ca_is_refused_before_it_can_overwrite_the_ca(
-    run, tmp_path: Path, command: str
+    run, tmp_path: Path, command: str, name: str
 ) -> None:
     """`client ca <dir>` wrote the leaf over <dir>/ca.pem, so the trust anchor and the
     client certificate were one file; `client-secret ca` overwrote ca-key.pem and
-    then failed."""
+    then failed. `CA` is the same file on a Mac's filesystem, and so are `./ca` and
+    `sub/../ca` anywhere."""
     run("init")
     stored = {path.name: path.read_bytes() for path in run.store.iterdir()}
     target = tmp_path / "client"
-    args = ["ca", str(target)] if command == "client" else ["ca"]
+    args = [name, str(target)] if command == "client" else [name]
 
     done = run.raw(command, *args)
 
@@ -230,3 +234,20 @@ def test_a_client_named_ca_is_refused_before_it_can_overwrite_the_ca(
     assert "named ca" in done.stderr
     assert not target.exists()
     assert {path.name: path.read_bytes() for path in run.store.iterdir()} == stored
+
+
+@pytest.mark.parametrize("name", ["cab", "ca2"])
+def test_a_name_that_only_resembles_ca_still_mints_a_client(
+    run, tmp_path: Path, name: str
+) -> None:
+    """The refusal is the exact name `ca`: `cab` and `ca2` write their own files and
+    leave the CA certificate copy in the folder as the CA's."""
+    run("init")
+    target = tmp_path / "client"
+
+    run("client", name, str(target))
+
+    assert (target / f"{name}.pem").exists()
+    assert (target / "ca.pem").read_bytes() == (
+        run.store / f"{PREFIX}-ca-cert"
+    ).read_bytes()

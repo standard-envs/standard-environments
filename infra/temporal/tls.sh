@@ -8,8 +8,10 @@ set -euo pipefail
 SERVER_NAME="${SERVER_NAME:-ge-temporal}"
 p="${TLS_SECRET_PREFIX}"
 
-# A client named ca would write its pair over the CA files it is signed with.
-if [[ "${1:-}" =~ ^client(-secret)?$ && "${2:-}" == ca ]]; then
+# A client named ca, in any case or path spelling, would write its pair over the CA files
+# it is signed with (a Mac's filesystem reads CA.pem as ca.pem).
+named="${2:-}"
+if [[ "${1:-}" =~ ^client(-secret)?$ && "${named##*/}" == [Cc][Aa] ]]; then
   echo "tls: a client cannot be named ca, because its files would overwrite the CA files" >&2
   exit 2
 fi

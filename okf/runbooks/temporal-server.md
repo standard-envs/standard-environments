@@ -149,7 +149,8 @@ PROJECT=general-envs-poc-20260824 TLS_SECRET_PREFIX=ge-dev-temporal-tls \
 
 `tls.sh client` and `client-secret` refuse the name `ca` with exit 2, before any secret
 is read, because the new pair would overwrite the CA certificate copy in `<dir>` or the
-CA key in the work folder.
+CA key in the work folder. The refusal ignores case and any directory part (`CA`,
+`./ca`), since a Mac's filesystem reads `CA.pem` as `ca.pem`.
 
 A deployed host reads its pair from Secret Manager instead. `tls.sh client-secret
 <name>` adds one `ge-dev-temporal-tls-client-<name>` version holding certificate then key,

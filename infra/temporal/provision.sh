@@ -144,7 +144,8 @@ wait_for_port() {
 }
 
 systemctl enable --now cloud-sql-proxy >/dev/null
-# temporal-server Requires= the proxy, so restarting it restarts the server too.
+# temporal-server Requires= the proxy, so restarting it restarts the server too. One group on
+# purpose: any counted change has always restarted the proxy, then the server and UI.
 if (( changes > 0 )) || unapplied temporal || ! systemctl is-active --quiet cloud-sql-proxy; then
   systemctl restart cloud-sql-proxy
 fi
@@ -205,6 +206,8 @@ if key="$(gcloud secrets versions access latest --secret "${TAILSCALE_SECRET}" 2
   # A running daemon keeps its old binary and unit until restarted. Restart it after the
   # calls above, which need it up.
   if unapplied tailscaled; then
+    # The run comes over IAP and tailnet.nft admits only 7233 from the tailnet, so this cannot
+    # cut its session; applied follows, so a failed restart is retried by the next run.
     systemctl restart tailscaled
   fi
   applied tailscaled
