@@ -255,13 +255,21 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 - The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections; and
   `useDatasetLeaderboardSnapshot` for `BenchmarkAnalyze` SE Analyze, while `analyze-candidates` keeps its run-group wake)
   reads signed-in Zero first (`datasets.rounds` and `canonicalBenchmarks.membersByOrdinals`) and,
-  during REST fallback (signed-out, derived corpus, disconnect, withdrawal, or missing members),
+  during REST fallback (signed-out, derived corpus, non-UUID or disconnected client, withdrawal,
+  unpublished header, or missing or incomplete members),
   re-reads on `leaderboard:<dataset id>` and, while either unmasked REST section says scores are updating,
   on `scores`, which re-reads both because a drain can add a completed round. The two
   sections share one subscription on the `leaderboard` key prefix, so one event re-reads
   both once; a subscription per section would purge and message the account's other tabs
   twice. Each read records a start order, so a progress response that started before the
-  completed response cannot make a stale Building state win. They no
+  completed response cannot make a stale Building state win. Status comes from the header's
+  `scores_updating` and `scores_stale` flags; a withdrawal or a disconnect after Zero answered
+  clears every cached snapshot and offset under `["datasets", viewer, datasetId, "leaderboard"]`,
+  aborts in-flight REST reads and masks until a fresh REST answer, and shows Building while the
+  board is unpublished, then live rows resume on republish. `useDatasetLeaderboardSnapshot` reads
+  completed rounds only, with no member, name or progress read; the live Standard and Analyze
+  boards omit the client limit and offset, listing every completed round while REST's snapshot
+  still returns at most 1,000 and reports the real total. They no
   longer re-read on window focus (2026-11-27). Only the progress section's first load keeps
   the client default of two tries (`firstLoadRetries` in `web/src/data/hooks.ts`). Every read
   after its first success or final failure tries once, so a failing refresh does not delay the
