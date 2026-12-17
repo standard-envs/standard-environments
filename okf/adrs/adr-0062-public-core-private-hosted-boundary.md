@@ -2,7 +2,6 @@
 type: adr
 title: "ADR-0062: The public core and the private hosted platform"
 description: "Which parts of Standard Environments stay in this Apache 2.0 repository and which move to a private hosted repository that pins a reviewed public commit and registers its own routes, activities, settings, queries and UI, with one extraction ticket owning each area."
-resource: "packages/ge-core/pyproject.toml"
 tags:
   - adr
   - ownership
