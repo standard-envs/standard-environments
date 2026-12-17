@@ -1,42 +1,42 @@
 - note: "okf/architectures/campaigns.md"
   by: "agent9/sta-1046-web-zero-composition"
-  at: "2026-12-17T06:01:49.358903Z"
+  at: "2026-12-17T06:18:51.596499Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes with rg for composeSchema, schema-extensions, queries-extensions, publication-extensions, QueryRegistry, and useZeroDisplay (0 hits); neither note was re-read in full."
   details: "STA-1046 adds empty build-time Zero composition seams in zero-display-sync.md without changing public schema, queries, or runtime behavior."
 - note: "okf/research/zero-comparison-2026-10-20.md"
   by: "agent9/sta-1046-web-zero-composition"
-  at: "2026-12-17T06:01:49.358903Z"
+  at: "2026-12-17T06:18:51.596499Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes with rg for composeSchema, schema-extensions, queries-extensions, publication-extensions, QueryRegistry, and useZeroDisplay (0 hits); neither note was re-read in full."
   details: "STA-1046 adds empty build-time Zero composition seams in zero-display-sync.md without changing public schema, queries, or runtime behavior."
 - note: "okf/architectures/task-qa.md"
   by: "agent9/sta-1046-web-zero-composition"
-  at: "2026-12-17T06:01:51.835899Z"
-  kind: reread
-  status: pass
-  method: "Ran git diff origin/main on settings-sections.ts and settings-surface.tsx and searched okf/architectures/task-qa.md body with awk for settings-sections, settings-surface, SETTINGS_SECTIONS, SECTION_BODY, and pluginSettingsHref (0 body hits); rest of note not re-read."
+  at: "2026-12-17T06:18:54.041445Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked settings-sections.ts and settings-surface.tsx against origin/main and searched okf/architectures/task-qa.md body with awk for settings-sections, settings-surface, SETTINGS_SECTIONS, SECTION_BODY, and pluginSettingsHref (0 body hits); note not re-read in full."
   details: "STA-1046 adds empty build-time settings extension seams; public SETTINGS_SECTIONS, SECTION_BODY, and pluginSettingsHref behavior is unchanged."
 - note: "okf/architectures/in-app-docs.md"
   by: "agent9/sta-1046-web-zero-composition"
-  at: "2026-12-17T06:01:54.275917Z"
-  kind: reread
-  status: pass
-  method: "Ran git diff origin/main -- web/src/proxy.test.ts and searched okf/architectures/in-app-docs.md body with awk for proxy (0 body hits); rest of note not re-read."
+  at: "2026-12-17T06:18:56.404559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked web/src/proxy.test.ts against origin/main and searched okf/architectures/in-app-docs.md body with awk for proxy (0 body hits); note not re-read in full."
   details: "STA-1046 adds a proxy-matcher parity test in web/src/proxy.test.ts without changing proxy exemptions or in-app docs routes."
 - note: "okf/architectures/security-threat-model.md"
   by: "agent9/sta-1046-web-zero-composition"
-  at: "2026-12-17T06:01:56.788417Z"
-  kind: reread
-  status: pass
-  method: "Ran git diff origin/main -- web/src/proxy.ts (comment-only change, static matcher string unchanged) and searched okf/architectures/security-threat-model.md body with awk for proxy.ts and matcher; rest of note not re-read."
+  at: "2026-12-17T06:18:58.798430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ran git diff origin/main -- web/src/proxy.ts (comment-only change, static matcher unchanged) and searched okf/architectures/security-threat-model.md body with awk for proxy.ts and matcher; note not re-read in full."
   details: "STA-1046 updates only a 2-line comment in web/src/proxy.ts and pins its unchanged static matcher string in web/src/lib/proxy-matcher.ts and web/src/proxy.test.ts."
 - note: "okf/runbooks/workos-auth-foundation.md"
   by: "agent9/sta-1046-web-zero-composition"
-  at: "2026-12-17T06:01:59.231337Z"
-  kind: reread
-  status: pass
-  method: "Ran git diff origin/main -- web/src/proxy.ts and read matching proxy lines in okf/runbooks/workos-auth-foundation.md body with awk; rest of note not re-read."
+  at: "2026-12-17T06:19:01.184557Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ran git diff origin/main -- web/src/proxy.ts and searched matching proxy lines in okf/runbooks/workos-auth-foundation.md body with awk; note not re-read in full."
   details: "STA-1046 keeps web/src/proxy.ts handler and static config.matcher unchanged, adding only web/src/lib/proxy-matcher.ts parity."
