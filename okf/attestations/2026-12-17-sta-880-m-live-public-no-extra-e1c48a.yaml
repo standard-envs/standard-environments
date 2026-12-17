@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "agent2/sta-880-m-live-public-no-extra"
+  at: "2026-12-17T10:53:21.989429Z"
+  kind: reread
+  status: pass
+  method: "Read all of decision 11 (lines 209-244) at 4a69fc854 against ordinary_reader.py:43-191, leaderboard_groups.py:123-129,143-144,233-245,322-331,471-475, benchmark_access.py:191-226, task_access.py:60-67,274-286 and visibility.py:68-130, each printed with line numbers in this session; checked every cited line with sed -n and rg -n. After the rebase the cited code files are byte-identical before and after the rebase onto origin/main (git diff --quiet fc9a8100b 71274b700 over ordinary_reader, leaderboard_groups, benchmark_access, task_access, visibility, leaderboard_model_groups) and the notes at HEAD equal 4a69fc854 (git diff --quiet). Did not re-read decisions 1-10 or the Consequences section."
+  details: "Decision 11 now says a published and live benchmark skips the extra check: the admission read selects live, the check runs only when it is false; the cited lines follow the module."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent2/sta-880-m-live-public-no-extra"
+  at: "2026-12-17T10:53:24.444652Z"
+  kind: reread
+  status: pass
+  method: "Read the Served bullet (lines 1424-1447) at 4a69fc854 against ordinary_reader.py:43-191, leaderboard_groups.py:143-144,233-245,322-331,471-475 and task_access.py:60-67, printed with line numbers in this session; checked each cited line with sed -n and rg -n. After the rebase the cited code files are byte-identical before and after the rebase onto origin/main (git diff --quiet fc9a8100b 71274b700 over ordinary_reader, leaderboard_groups, benchmark_access, task_access, visibility, leaderboard_model_groups) and the notes at HEAD equal 4a69fc854 (git diff --quiet). Did not re-read the rest of the 2,000-line note."
+  details: "Served bullet now says a published and live benchmark skips extra, from the admission read's live column; cited lines follow the module."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent2/sta-880-m-live-public-no-extra"
+  at: "2026-12-17T10:53:26.791975Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph (lines 2005-2018) at 4a69fc854 against ordinary_reader.py:63-126,160-169 and leaderboard_model_groups.py:622-639, printed with line numbers in this session; checked each cited line with sed -n and rg -n. After the rebase the cited code files are byte-identical before and after the rebase onto origin/main (git diff --quiet fc9a8100b 71274b700 over ordinary_reader, leaderboard_groups, benchmark_access, task_access, visibility, leaderboard_model_groups) and the notes at HEAD equal 4a69fc854 (git diff --quiet). Did not re-read the rest of the 2,000-line note."
+  details: "Model groups for ordinary readers paragraph now says a published and live benchmark skips the check on a reader's own rows."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent2/sta-880-m-live-public-no-extra"
+  at: "2026-12-17T10:53:43.661528Z"
+  kind: reread
+  status: pass
+  method: "Read lines 189-194 at 4a69fc854 and the guide paragraph custom-benchmarks-model-groups-stored in services/api/src/ge_api/docs_seed/custom-benchmarks.json (printed in full earlier in this session; it lists the checks and the skip the sentence names). Searched the note for model-groups, Model groups, ordinary reader, reader_stored and custom-benchmarks.json (one match, line 191). After the rebase the notes at HEAD equal 4a69fc854 (git diff --quiet) and the guide JSON is unchanged by the five upstream commits. Did not re-read the rest of the note."
+  details: "The sentence on the Custom benchmarks guide's model-groups paragraph now says it names the check a published, live benchmark skips."
+- note: "okf/architectures/campaigns.md"
+  by: "agent2/sta-880-m-live-public-no-extra"
+  at: "2026-12-17T10:53:46.116808Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md at 4a69fc854 for extra, ordinary reader, reader page, stored page, reader_stored, leaderboard_reader_miss and analyze_reader. The extra hits (lines 60, 61, 138) are a parameter of follow_queued_jobs. Line 63, read in full, says round conversion reads a stored page as a completion does, a read this change does not touch. After the rebase campaigns.md is unchanged upstream (git diff --quiet fc9a8100b 71274b700). Did not read the converter code (round_completion.py, campaigns.py) or the rest of the note."
+  details: "Named by the impact check because analyze-board.md changed; not edited."
