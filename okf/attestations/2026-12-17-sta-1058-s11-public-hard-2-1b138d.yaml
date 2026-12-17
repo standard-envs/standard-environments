@@ -32,3 +32,10 @@
   status: pass
   method: "Compared the deferred release and force passage with infra/beast/release.sh lines 109-213 and the early and late failure cases in test_beast_release_decisions.py. No other sections or live units checked."
   details: "Keep the older pending commit until the replacement passes the restart and settle check, before linking the healer."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent4/sta-1058-s11-public-hard-2"
+  at: "2026-12-17T13:38:25.131038Z"
+  kind: reread
+  status: pass
+  method: "Compared the signer rollback passage at lines 85-96 with provision.sh lines 117-190 and README step 6. No other sections or live host checked."
+  details: "Document restart on uncertain activity and the possibility of starting a stopped signer after a query error."

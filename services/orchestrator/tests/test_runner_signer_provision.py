@@ -294,6 +294,7 @@ def provision_activation_host(tmp_path):
         "#!/bin/sh\n"
         f'echo "$*" >> "{calls}"\n'
         'if [ "$1" = is-active ]; then\n'
+        '  if [ "${FAIL_ACTIVITY_QUERY:-0}" = 1 ]; then exit 1; fi\n'
         f'  [ -f "{active}" ] || exit 4\n'
         f'  if grep -qx stopped "{active}"; then exit 3; fi\n'
         "  exit 0\n"
@@ -609,6 +610,65 @@ def test_interrupted_restart_restores_signer_activity(
         assert unit.read_text() == previous
     assert not marker.exists()
     assert not (cache / "uv-calls").exists()
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+def test_successful_retry_reports_recovery_without_failure(provision_activation_host):
+    """After a killed install, report recovery without declaring the retry failed."""
+    executable, env, current, _, installed, active, _, cache = provision_activation_host
+    env["FAIL_CANDIDATE"] = "0"
+    killed = subprocess.run(
+        ["bash", str(executable)],
+        env={**env, "AFTER_RESTART": "KILL"},
+        capture_output=True,
+        text=True,
+    )
+    assert killed.returncode == -9, killed.stderr
+    assert (cache / "signer-rollback").exists()
+
+    retry = subprocess.run(
+        ["bash", str(executable)], env=env, capture_output=True, text=True
+    )
+
+    assert retry.returncode == 0, retry.stderr
+    assert current.resolve() == Path(env["RELEASE"])
+    assert (
+        active.read_text()
+        == (installed / "ge-runner-image-builder.service").read_text()
+    )
+    assert not (cache / "signer-rollback").exists()
+    assert "restored previous configuration" in retry.stderr
+    assert "failed" not in retry.stderr
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize("status", [1, 3, 4])
+def test_rollback_distinguishes_query_error_from_inactivity(
+    provision_activation_host, status
+):
+    """A query error must not stop a running signer when the candidate fails."""
+    executable, env, current, old, _, active, calls, cache = provision_activation_host
+    previous = active.read_text()
+    if status == 1:
+        env["FAIL_ACTIVITY_QUERY"] = "1"
+    elif status == 3:
+        active.write_text("stopped\n")
+    else:
+        active.unlink()
+
+    result = subprocess.run(
+        ["bash", str(executable)],
+        env={**env, "FAIL_CANDIDATE": "1"},
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 1, result.stderr
+    assert current.resolve() == old
+    assert active.read_text() == (previous if status == 1 else "stopped\n")
+    action = "restart" if status == 1 else "stop"
+    assert calls.read_text().splitlines()[-1] == f"{action} ge-runner-image-builder"
+    assert not (cache / "signer-rollback").exists()
 
 
 @pytest.mark.parametrize("failed", [False, True])

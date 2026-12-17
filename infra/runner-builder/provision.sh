@@ -155,7 +155,7 @@ restore_signer() {
     return 1
   fi
   finish_activation
-  echo "runner signer provision failed; restored previous configuration" >&2
+  echo "runner signer restored previous configuration" >&2
 }
 
 restore_signer
@@ -168,10 +168,13 @@ if [[ -f "${unit}" ]]; then
 else
   rm -f "${backup}"
 fi
-if systemctl is-active --quiet ge-runner-image-builder; then
-  : >"${snapshot}.active"
-else
+status=0
+systemctl is-active --quiet ge-runner-image-builder || status=$?
+if (( status == 3 || status == 4 )); then
   rm -f "${snapshot}.active"
+else
+  # A failed query can hide a running signer. Prefer restarting the prior release.
+  : >"${snapshot}.active"
 fi
 # Publish the snapshot under provision.lock before the first live change.
 : >"${snapshot}"

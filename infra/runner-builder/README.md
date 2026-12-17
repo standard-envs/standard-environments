@@ -117,14 +117,16 @@ second create. Duplicate hints cannot authorize or identify a build.
    release link and restarts the signer. Systemd waits for the Temporal worker
    to start, with a 120-second deadline.
    Before switching the link, the installer saves the prior target, service unit
-   and whether the signer was active in `/var/cache/ge-runner-release`. It then
-   creates the `signer-rollback` marker.
+   and rollback action in `/var/cache/ge-runner-release`. It then creates the
+   `signer-rollback` marker.
    If switching the link, installing the unit, reloading systemd, enabling the
    signer or starting it fails, the installer restores the prior link and unit.
    HUP, INT and TERM trigger the same recovery during activation. Recovery removes
    a link or unit that was absent before installation and reloads systemd.
-   It restarts a previously active release. On a first install or if the signer
-   was stopped, it stops the candidate if still loaded.
+   On a first install or when `systemctl is-active` returned 3 (inactive) or
+   4 (unit unknown), recovery stops the candidate if still loaded. Otherwise
+   it restarts the prior release. This keeps a query error from stopping a
+   running signer, but can start a stopped signer if the query failed.
    If the installer was killed or the rollback stop or restart failed, leave
    the cache intact, address any service error and rerun step 6. The next install
    replays the marked recovery before taking a new snapshot.

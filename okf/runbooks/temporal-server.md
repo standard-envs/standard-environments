@@ -87,11 +87,13 @@ since the signer cannot write it into its release; uncompiled, its imports took 
 seconds on 2026-10-07 and the builder looped on that deadline while runs waited. The signer imports none of the API's services: the Temporal helpers it shares with the API live in the leaf module `ge_api.temporal_client`. Importing `ge_api.services` pulled in litellm and held 336 MB of this 2 GB VM at idle (measured 2026-10-18); the signer now imports in 95 MB, and `test_runner_main_does_not_import_the_api` keeps it there. Its source archive streams each Git bundle and hashes in chunks (`ge_core.file_digest`), so a build no longer holds the 144 MB repository bundle in memory. Host-file updates explicitly restart it and restore the prior checkout
 and unit if switching the release link, installing the unit, reloading systemd, enabling it or starting it fails.
 HUP, INT and TERM also trigger rollback during activation. After reloading systemd,
-rollback restarts a previously active release. On a first install or if the signer
-was stopped, it stops the candidate if still loaded. A failed stop or restart
+rollback stops the candidate if still loaded on a first install or when the
+pre-install `systemctl is-active` returned 3 (inactive) or 4 (unit unknown).
+Otherwise it restarts the prior release. This protects a running signer when
+the query fails, but can start a stopped signer. A failed stop or restart
 leaves `/var/cache/ge-runner-release/signer-rollback` in place. Whenever this marker
 survives, including after a kill, the next install restores the saved checkout
-link, unit and running state before recording its own rollback target.
+link and unit and performs the saved action before recording its own rollback target.
 Successful activation of a different revision keeps
 current and preceding managed checkouts and removes older registered revisions.
 Reinstalling the active revision skips worktree removal, so older registered
