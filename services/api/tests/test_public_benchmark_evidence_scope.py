@@ -389,8 +389,9 @@ async def test_queue_published_nonpublic_benchmarks_queues_only_affected(
     dirty_id = uuid4()
     events: list[tuple[str, UUID | None]] = []
 
-    async def fake_queue(_session: object, benchmark_id: UUID) -> int:
+    async def fake_queue(session: Any, benchmark_id: UUID) -> int:
         """Record queued benchmark ids."""
+        assert session.info["score_defer_startup"] is True
         events.append(("queue", benchmark_id))
         return 1
 
@@ -398,8 +399,15 @@ async def test_queue_published_nonpublic_benchmarks_queues_only_affected(
         """Record marked benchmark ids."""
         events.append(("mark", benchmark_id))
 
+    async def fake_drain(_sessions: object, *, retry_failed: bool) -> int:
+        """Record the per-family drain between queue and mark commits."""
+        assert retry_failed
+        events.append(("drain", None))
+        return 1
+
     monkeypatch.setattr(canonical_task_counts, "queue_benchmark_families", fake_queue)
     monkeypatch.setattr(analyze_stats, "mark_publication_scope_boards", fake_mark)
+    monkeypatch.setattr(score_projection, "_project_families", fake_drain)
     stale_batches: list[list[UUID]] = [[dirty_id], []]
     scan_sql: list[str] = []
     sessions_opened = 0
@@ -418,6 +426,10 @@ async def test_queue_published_nonpublic_benchmarks_queues_only_affected(
     class _Session:
         """Serve one set-wise scan per startup call and forbid per-benchmark scalars."""
 
+        def __init__(self) -> None:
+            """Keep transaction-local state for this session."""
+            self.info: dict[str, Any] = {}
+
         async def __aenter__(self) -> _Session:
             """Enter async session context."""
             nonlocal sessions_opened
@@ -426,6 +438,7 @@ async def test_queue_published_nonpublic_benchmarks_queues_only_affected(
 
         async def __aexit__(self, *_args: object) -> None:
             """Exit async session context."""
+            assert "score_defer_startup" not in self.info
             return None
 
         def begin(self) -> _Tx:
@@ -469,6 +482,7 @@ async def test_queue_published_nonpublic_benchmarks_queues_only_affected(
     assert events == [
         ("begin", None),
         ("queue", dirty_id),
+        ("drain", None),
         ("begin", None),
         ("mark", dirty_id),
     ]
@@ -476,6 +490,29 @@ async def test_queue_published_nonpublic_benchmarks_queues_only_affected(
     messages = [record.getMessage() for record in caplog.records]
     assert "queued published non-public benchmarks benchmarks=1" in messages
     assert "queued published non-public benchmarks benchmarks=0" in messages
+
+
+async def test_startup_queue_failure_clears_deferral_and_does_not_mark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed queue transaction clears its deferral without draining or marking."""
+    session = AsyncMock()
+    session.info = {}
+    session.scalars.return_value = [BENCHMARK_ID]
+    session.begin = lambda: session
+    session.__aenter__.return_value = session
+    queue = AsyncMock(side_effect=RuntimeError("queue failed"))
+    drain, mark = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(canonical_task_counts, "queue_benchmark_families", queue)
+    monkeypatch.setattr(score_projection, "_project_families", drain)
+    monkeypatch.setattr(analyze_stats, "mark_publication_scope_boards", mark)
+
+    with pytest.raises(RuntimeError, match="queue failed"):
+        await score_projection.queue_published_nonpublic_benchmarks(lambda: session)
+
+    assert "score_defer_startup" not in session.info
+    drain.assert_not_awaited()
+    mark.assert_not_awaited()
 
 
 async def test_benchmark_leaderboard_revision_list_uses_public_scope(

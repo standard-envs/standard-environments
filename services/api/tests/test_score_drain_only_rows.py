@@ -190,3 +190,52 @@ async def test_a_refused_set_role_command_leaves_no_starter_behind() -> None:
     assert code == 2
     assert steps == [("set_role", True)]
     assert not score_drain.can_drain()
+
+
+async def test_startup_queue_commit_leaves_drain_only_rows_for_family_drain() -> None:
+    """A startup queue commit without a starter does not project its families inline."""
+    rows = [Row(1, "org", "task", None, True, True, True)]
+    session = MagicMock(info={"score_defer_startup": True})
+    session.flush = AsyncMock()
+    session.execute = AsyncMock(return_value=MagicMock(all=lambda: rows))
+    drain = AsyncMock()
+    with (
+        patch.object(score_projection, "can_drain", lambda: False),
+        patch.object(score_projection, "drain", drain),
+    ):
+        await score_projection.project_pending(session)
+    drain.assert_not_awaited()
+    assert "score_defer_startup" not in session.info
+
+
+async def test_startup_deferral_does_not_defer_a_mixed_removal() -> None:
+    """A startup transaction with its own removal still projects inline."""
+    rows = [
+        Row(1, "org", "a", None, True, True, True),
+        Row(2, "org", "b", None, False, False, True),
+    ]
+    session = MagicMock(info={"score_defer_startup": True})
+    session.flush = AsyncMock()
+    session.execute = AsyncMock(return_value=MagicMock(all=lambda: rows))
+    drain = AsyncMock()
+    with (
+        patch.object(score_projection, "can_drain", lambda: False),
+        patch.object(score_projection, "drain", drain),
+    ):
+        await score_projection.project_pending(session)
+    drain.assert_awaited_once_with(session, rows)
+
+
+async def test_startup_deferral_does_not_defer_an_ordinary_writer() -> None:
+    """An ordinary writer row still projects inline even with startup deferral."""
+    rows = [Row(1, "org", "task", None, True, False, True)]
+    session = MagicMock(info={"score_defer_startup": True})
+    session.flush = AsyncMock()
+    session.execute = AsyncMock(return_value=MagicMock(all=lambda: rows))
+    drain = AsyncMock()
+    with (
+        patch.object(score_projection, "can_drain", lambda: False),
+        patch.object(score_projection, "drain", drain),
+    ):
+        await score_projection.project_pending(session)
+    drain.assert_awaited_once_with(session, rows)
