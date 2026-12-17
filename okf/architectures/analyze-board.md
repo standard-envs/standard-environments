@@ -870,6 +870,7 @@ A dataset group's board is calculated again when:
 The reader takes generated approval from `tasks.generated_origin`. D1 mirrors the
 existing decision without changing which trials can count. The retained origin
 triggers still provide the score queue's notification during this rollout.
+On a live published custom benchmark (`is_live_public`), stored boards, pages, rounds, `counted_trials` and folded totals use the signed-in stranger's scope (`shared_group(None)` / `shared_group_scope` plus anchored `shared_job_exists` on non-direct trials, STA-1036..1039) so owner, admin, submitter and ordinary readers share one count. Direct-slot trials on a superseded older version remain counted (`ran_in_slot`). `_compared_task_ids` and model-setup `_families` resolve superseded private task UUIDs to the current public member UUID, `_page_runs` omits excluded legacy `leaderboard_source_group_id`, `stored_benchmark_rounds` `slot_ids` filter to `public_task()`, and `queue_published_nonpublic_benchmarks` re-queues and marks affected already-published benchmarks once at worker start.
 
 Migration `20261027_public_analyze_boards` queued every scored family, so the first
 start-up pass after it stores every public board and rebuilds each custom board with the

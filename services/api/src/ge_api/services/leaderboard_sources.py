@@ -22,6 +22,7 @@ from ge_api.services.benchmark_access import (
     shared_group,
 )
 from ge_api.services.run_groups import snapshot_digest
+from ge_api.services.task_access import is_live_public
 from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
 
@@ -38,8 +39,10 @@ async def fetch_rows(
 def source_group_access(
     benchmark: CustomBenchmark, principal: Principal
 ) -> sa.ColumnElement[bool]:
-    """Owners/operators retain private sources; recipient choices must be shared, or
-    their organization's."""
+    """Owners/operators retain private sources; live published benchmarks use
+    `shared_group(None)` for everyone, and recipients use shared or org access."""
+    if is_live_public(benchmark):
+        return shared_group(None)
     if principal.is_admin or benchmark.owner_id == principal.user_id:
         return benchmark_evaluation_access(principal)
     return sa.or_(shared_group(principal), organization_group(principal))

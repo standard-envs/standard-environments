@@ -1728,7 +1728,13 @@ async def test_public_positional_alignment_and_stored_measures_parity(
         "_group_windows",
         lambda *_a, **_kw: _async_val({GROUP_ID_2: (1, 2)}),
     )
-    benchmark = SimpleNamespace(benchmark_id=BENCHMARK_ID, owner_id=OWNER.user_id)
+    benchmark = SimpleNamespace(
+        benchmark_id=BENCHMARK_ID,
+        owner_id=OWNER.user_id,
+        visibility="private",
+        archived_at=None,
+        deletion_started_at=None,
+    )
     stranger_chosen = await page_selection(
         cast(Any, _CompiledCapture([])),
         cast(Any, benchmark),

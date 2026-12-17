@@ -635,17 +635,19 @@ async def archive_custom_benchmark(
     await lock_benchmark_writes(session, benchmark_id)
     benchmark.archived_at = datetime.now(UTC)
     benchmark.updated_at = benchmark.archived_at
-    if is_published(benchmark):
-        from ge_api.services.campaigns import end_benchmark_campaigns
-
-        await end_benchmark_campaigns(session, benchmark_id)
-        await publication_changed(session)
-        await close_benchmark_pages(session, benchmark_id)
     await close_listing(session, benchmark_id)
     from ge_api.services.canonical_task_counts import queue_benchmark_families
 
     await queue_benchmark_families(session, benchmark_id)
-    await session.flush()
+    if is_published(benchmark):
+        from ge_api.services.campaigns import end_benchmark_campaigns
+
+        await publication_changed(session)
+        await close_benchmark_pages(session, benchmark_id)
+        await session.flush()
+        await end_benchmark_campaigns(session, benchmark_id, mark_boards=True)
+    else:
+        await session.flush()
     return benchmark
 
 
@@ -749,6 +751,8 @@ async def _follow_dropped(
     benchmark_id: UUID,
     dropped: Collection[UUID],
     extra: Collection[UUID] = (),
+    *,
+    mark_boards: bool = False,
 ) -> None:
     """Follow the carries a dropped member's publication kept counting, as a task change
     does; the rows the member and publish triggers queued project first."""
@@ -762,6 +766,10 @@ async def _follow_dropped(
     # A close with no queued scores still needs the owner's lock before its outside
     # score read. The benchmark row allows the regrade's board FK key share.
     await lock_owners(session, [benchmark_id])
+    if mark_boards:
+        from ge_api.services.analyze_stats import mark_publication_scope_boards
+
+        await mark_publication_scope_boards(session, benchmark_id)
     families = changed | set((await _member_families(session, dropped)).values())
     await follow_queued_jobs(
         session, projected, extra, families=families, withdrawing=True
@@ -773,6 +781,8 @@ async def follow_closed(
     session: AsyncSession,
     benchmark_id: UUID,
     extra: Collection[UUID] = (),
+    *,
+    mark_boards: bool = False,
 ) -> None:
     """Follow the carries a closing benchmark's members held; its own live campaigns
     (*extra*) lock FOR UPDATE with the touched ones in one id-sorted pass."""
@@ -782,7 +792,9 @@ async def follow_closed(
             CustomBenchmarkTask.benchmark_id == benchmark_id
         )
     )
-    await _follow_dropped(session, benchmark_id, set(members), extra)
+    await _follow_dropped(
+        session, benchmark_id, set(members), extra, mark_boards=mark_boards
+    )
 
 
 async def append_forks(

@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T00:18:50.952272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for touched symbols with rg; read lines 75-115 (capture_rounds_coverage and rounds_candidates still read all run_groups and visible_run_scope unchanged); rest of note not read."
+  details: "STA-1036..1039 changed visible_run_scope and _stored_coverage slot_ids only; freshness capture and probe contract unchanged."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T00:18:53.290174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes with rg for all symbols modified in STA-1036..1039 (0 matches; run-submission.md matches only unrelated run_list counted_trials column at lines 365,4316,4630-4636). Full notes not read."
+  details: "Flagged only because score_projection.py, analyze_stats.py, leaderboard_groups.py, leaderboard_model_groups.py, and run_visibility.py were modified; analytics labels, TTFT, dataset rounds, live events, and dataset taxonomy are untouched."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T00:18:53.290174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes with rg for all symbols modified in STA-1036..1039 (0 matches; run-submission.md matches only unrelated run_list counted_trials column at lines 365,4316,4630-4636). Full notes not read."
+  details: "Flagged only because score_projection.py, analyze_stats.py, leaderboard_groups.py, leaderboard_model_groups.py, and run_visibility.py were modified; analytics labels, TTFT, dataset rounds, live events, and dataset taxonomy are untouched."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T00:18:53.290174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes with rg for all symbols modified in STA-1036..1039 (0 matches; run-submission.md matches only unrelated run_list counted_trials column at lines 365,4316,4630-4636). Full notes not read."
+  details: "Flagged only because score_projection.py, analyze_stats.py, leaderboard_groups.py, leaderboard_model_groups.py, and run_visibility.py were modified; analytics labels, TTFT, dataset rounds, live events, and dataset taxonomy are untouched."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T00:18:53.290174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes with rg for all symbols modified in STA-1036..1039 (0 matches; run-submission.md matches only unrelated run_list counted_trials column at lines 365,4316,4630-4636). Full notes not read."
+  details: "Flagged only because score_projection.py, analyze_stats.py, leaderboard_groups.py, leaderboard_model_groups.py, and run_visibility.py were modified; analytics labels, TTFT, dataset rounds, live events, and dataset taxonomy are untouched."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T00:18:53.290174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes with rg for all symbols modified in STA-1036..1039 (0 matches; run-submission.md matches only unrelated run_list counted_trials column at lines 365,4316,4630-4636). Full notes not read."
+  details: "Flagged only because score_projection.py, analyze_stats.py, leaderboard_groups.py, leaderboard_model_groups.py, and run_visibility.py were modified; analytics labels, TTFT, dataset rounds, live events, and dataset taxonomy are untouched."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T00:18:53.290174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes with rg for all symbols modified in STA-1036..1039 (0 matches; run-submission.md matches only unrelated run_list counted_trials column at lines 365,4316,4630-4636). Full notes not read."
+  details: "Flagged only because score_projection.py, analyze_stats.py, leaderboard_groups.py, leaderboard_model_groups.py, and run_visibility.py were modified; analytics labels, TTFT, dataset rounds, live events, and dataset taxonomy are untouched."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T00:20:12.821274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched with rg for touched symbols; read line 63 (community carry uses ~unapproved_group and carried_trial_clause unchanged). Rest of note not read."
+  details: "Transitively flagged via analyze-board.md and zero-display-sync.md; campaign carry contract unchanged."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T00:20:15.126574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with rg for touched symbols and custom-benchmarks.json (0 matches). Full notes not read."
+  details: "Transitively flagged via zero-display-sync.md and docs_seed/custom-benchmarks.json; neither contract changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T00:20:15.126574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with rg for touched symbols and custom-benchmarks.json (0 matches). Full notes not read."
+  details: "Transitively flagged via zero-display-sync.md and docs_seed/custom-benchmarks.json; neither contract changed."

@@ -112,7 +112,12 @@ def saved_setup(
     session = SimpleNamespace(
         get=AsyncMock(side_effect=get), scalars=AsyncMock(return_value=[run_id])
     )
-    benchmark = SimpleNamespace(benchmark_id=owner_id)
+    benchmark = SimpleNamespace(
+        benchmark_id=owner_id,
+        visibility="private",
+        archived_at=None,
+        deletion_started_at=None,
+    )
     monkeypatch.setattr(
         custom_benchmarks,
         "owned_detail",

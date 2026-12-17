@@ -2007,7 +2007,9 @@ version each missing task still needs, and a stored round's members carry `task_
 pinned one, and the catalog `scored_run_count` counts them; regrades (`_regradable`) stay
 on the exact bytes. `private_group_scope` in
 `custom_benchmark_run_scores.py` serves `GET /custom-benchmarks/{id}/rounds` with the
-owner's run groups of one custom benchmark and the group id as the pool, so a private
+owner's run groups of one custom benchmark (or the signed-in stranger's scope,
+`shared_group(None)` plus anchored non-direct trial lineage checks, when the benchmark
+is live and published, STA-1036..1039) and the group id as the pool, so a private
 round is one group's attempt at one target and is computed on read, never registered.
 `eligible_round_trials(scope, ungraded=True)` returns the same scope's errored trials
 for the error rate. The aggregate columns shared by both consumers live in

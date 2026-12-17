@@ -207,7 +207,9 @@ def _benchmark(*, archived: bool = False) -> object:
     return SimpleNamespace(
         archived_at=SimpleNamespace() if archived else None,
         benchmark_id=BENCHMARK,
+        deletion_started_at=None,
         owner_id=USER,
+        visibility="private",
     )
 
 

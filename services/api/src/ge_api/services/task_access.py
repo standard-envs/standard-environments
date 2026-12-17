@@ -68,6 +68,15 @@ def is_published(benchmark: CustomBenchmark) -> bool:
     return benchmark.visibility == "public"
 
 
+def is_live_public(benchmark: CustomBenchmark) -> bool:
+    """Whether *benchmark* is published, unarchived, and not being deleted."""
+    return (
+        is_published(benchmark)
+        and benchmark.archived_at is None
+        and benchmark.deletion_started_at is None
+    )
+
+
 def unapproved_origin(task_id: Any) -> sa.ColumnElement[bool]:
     """Whether the task is a generated task whose security review has not passed."""
     generated = aliased(Task)

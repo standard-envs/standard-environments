@@ -436,7 +436,12 @@ async def test_a_comparison_group_scores_the_evidence_it_is_handed(monkeypatch):
     monkeypatch.setattr(leaderboard_groups, "benchmark_owner", lambda _: listed)
     page = AsyncMock(side_effect=_Stop)
     monkeypatch.setattr(leaderboard_groups, "group_page", page)
-    benchmark = SimpleNamespace(benchmark_id=uuid4())
+    benchmark = SimpleNamespace(
+        benchmark_id=uuid4(),
+        visibility="private",
+        archived_at=None,
+        deletion_started_at=None,
+    )
 
     for evidence, expected in ((given, given), (None, live)):
         with pytest.raises(_Stop):
@@ -491,7 +496,12 @@ async def test_a_setup_context_carries_the_evidence_it_is_handed(monkeypatch):
         MagicMock(side_effect=AssertionError("read live")),
     )
     session = SimpleNamespace(execute=AsyncMock(return_value=MagicMock(all=lambda: [])))
-    benchmark = SimpleNamespace(benchmark_id=uuid4())
+    benchmark = SimpleNamespace(
+        benchmark_id=uuid4(),
+        visibility="private",
+        archived_at=None,
+        deletion_started_at=None,
+    )
     owner = ModelGroupOwner(benchmark.benchmark_id, OWNER, benchmark)
 
     context = await leaderboard_model_groups.model_group_context(session, owner, given)

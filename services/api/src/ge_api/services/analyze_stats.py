@@ -105,6 +105,7 @@ from ge_api.services.analyze_statistics import (
     judge_agreement,
     mean_interval,
 )
+from ge_api.services.benchmark_access import shared_group
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmark_run_scores import (
     StoredRoundsWrite,
@@ -189,6 +190,7 @@ from ge_api.services.stored_leaderboard import (
     viewer_reads_all,
     viewer_sees_every_task,
 )
+from ge_api.services.task_access import is_live_public, public_task
 from ge_api.services.trace_tool_metrics import tool_class
 from ge_api.services.visibility import (
     visible_to,
@@ -339,7 +341,32 @@ async def _compared_task_ids(
     rows = await _group_tasks(session, [group])
     members = await benchmark_member_families(session, benchmark)
     chosen = selected_families(saved_definitions(stored), group, rows)
-    return without_removed_members(group, chosen, members).task_ids
+    kept = without_removed_members(group, chosen, members).task_ids
+    if not kept or not is_live_public(benchmark):
+        return kept
+    readable = set(
+        await session.scalars(
+            sa.select(Task.task_id).where(
+                Task.task_id == sa.any_(uuid_array(kept)), public_task()
+            )
+        )
+    )
+    if all(task_id in readable for task_id in kept):
+        return kept
+    by_family: dict[Family, UUID] = {}
+    for org, name, task_id in await session.execute(
+        sa.select(Task.org, Task.name, CustomBenchmarkTask.task_id)
+        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+        .order_by(CustomBenchmarkTask.ordinal)
+    ):
+        by_family.setdefault((org, name), task_id)
+    return [
+        task_id
+        if task_id in readable
+        else by_family.get(chosen.get(task_id, ("", "")), task_id)
+        for task_id in kept
+    ]
 
 
 def _row_group(row: BenchmarkLeaderboardRow) -> UUID | None:
@@ -973,7 +1000,9 @@ async def page_selection(
     source = BoardSource(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, viewer),
         runs=True,
-        counted=counted_trials(viewer),
+        counted=counted_trials(None, benchmark_id=benchmark.benchmark_id)
+        if is_live_public(benchmark)
+        else counted_trials(viewer),
     )
     chosen = _selection(items, await _group_windows(session, settings_id))
     for key, trial, _ in await _failed_attempts(session, source, chosen):
@@ -1380,8 +1409,27 @@ async def _refresh_group(
     source = BoardSource(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, owner),
         runs=True,
-        counted=counted_trials(owner),
+        counted=counted_trials(None, benchmark_id=benchmark.benchmark_id)
+        if is_live_public(benchmark)
+        else counted_trials(owner),
     )
+    include_source = True
+    if (
+        pages
+        and group.legacy
+        and benchmark.leaderboard_source_group_id is not None
+        and is_live_public(benchmark)
+    ):
+        include_source = bool(
+            await session.scalar(
+                sa.select(
+                    sa.exists().where(
+                        RunGroup.group_id == benchmark.leaderboard_source_group_id,
+                        shared_group(None),
+                    )
+                )
+            )
+        )
     built = []
     for current in pages:
         partition = current.partition_id or ""
@@ -1404,7 +1452,7 @@ async def _refresh_group(
         tasks = {*compared, *await _trial_tasks(session, covered)}
         if group.legacy:
             tasks |= set(await _listed_task_ids(session, benchmark))
-        run_ids = _page_runs(benchmark, group, runs)
+        run_ids = _page_runs(benchmark, group, runs, include_source=include_source)
         built.append(
             (current, partition, document, inputs, trials, run_ids, covered, tasks)
         )
@@ -1539,12 +1587,18 @@ async def _named_runs(
 
 
 def _page_runs(
-    benchmark: CustomBenchmark, group: LeaderboardComparisonGroup, runs: list[UUID]
+    benchmark: CustomBenchmark,
+    group: LeaderboardComparisonGroup,
+    runs: list[UUID],
+    *,
+    include_source: bool = True,
 ) -> list[UUID]:
     """The runs the stored page covers: the counted ones, and a legacy group's source
-    run, whose visibility the page's availability flag reads."""
+    run when visible, whose visibility the page's availability flag reads."""
     source = benchmark.leaderboard_source_group_id
-    return sorted({*runs, *([source] if group.legacy and source else [])})
+    return sorted(
+        {*runs, *([source] if include_source and group.legacy and source else [])}
+    )
 
 
 def _judge_values(
@@ -1929,7 +1983,9 @@ async def build_model_setup(
             source = BoardSource(
                 private_group_scope(owner_id, benchmark.owner_id, viewer),
                 runs=True,
-                counted=counted_trials(viewer),
+                counted=counted_trials(None, benchmark_id=benchmark.benchmark_id)
+                if is_live_public(benchmark)
+                else counted_trials(viewer),
             )
         else:
             scope = (
@@ -2511,6 +2567,38 @@ async def mark_saved_groups(
     request_rebuilds(
         session, [("benchmark", benchmark.benchmark_id)], cause="definition"
     )
+
+
+async def mark_publication_scope_boards(
+    session: AsyncSession, benchmark_id: UUID
+) -> None:
+    """Mark every stored board and setup of *benchmark_id* after a publication flip
+    and request its rebuild so boards and rounds recompute in the new scope."""
+    await lock_owners(session, [benchmark_id])
+    settings_ids = list(
+        await session.scalars(
+            sa.select(LeaderboardModelSettings.id).where(
+                LeaderboardModelSettings.custom_benchmark_id == benchmark_id
+            )
+        )
+    )
+    if settings_ids:
+        await mark_setups(session, "benchmark", settings_ids, DATA)
+    boards = list(
+        await session.scalars(
+            sa.union(
+                sa.select(AnalyzeGroupStats.board_id).where(
+                    AnalyzeGroupStats.benchmark_id == benchmark_id
+                ),
+                sa.select(AnalyzeJudgeStats.board_id).where(
+                    AnalyzeJudgeStats.benchmark_id == benchmark_id
+                ),
+            )
+        )
+    )
+    if boards:
+        await mark_boards(session, boards, DATA)
+    request_rebuilds(session, [("benchmark", benchmark_id)], cause="publication")
 
 
 async def mark_member_boards(

@@ -1970,6 +1970,163 @@ async def queue_missing_ttft(sessions: async_sessionmaker[AsyncSession]) -> int:
         return len(scopes)
 
 
+def _has_nonpublic_stored(benchmark_id: UUID) -> sa.ColumnElement[bool]:
+    """Whether *benchmark_id*'s stored rows still hold a non-public group, trial, or
+    non-trial task (3b keeps direct-slot trial tasks)."""
+    from ge_api.db.tables import (
+        AnalyzeGroupStats,
+        AnalyzeJudgeStats,
+        AnalyzeModelStats,
+        LeaderboardTaskTotals,
+        RunGroup,
+        StoredBenchmarkRounds,
+    )
+    from ge_api.services.benchmark_access import (
+        private_group,
+        ran_a_draft,
+        shared_job_exists,
+        unapproved_group,
+    )
+    from ge_api.services.task_access import public_task
+    from ge_api.services.visibility import (
+        public_task_trial_clause,
+        trial_evidence_allowed,
+    )
+
+    page_tables = (AnalyzeGroupStats, AnalyzeModelStats, StoredBenchmarkRounds)
+    group_id = sa.cast(RunGroup.group_id, sa.Text)
+    group_sources = [
+        sa.select(LeaderboardTaskTotals.round_pool.label("gid")).where(
+            LeaderboardTaskTotals.owner_kind == "benchmark",
+            LeaderboardTaskTotals.owner_id == benchmark_id,
+            LeaderboardTaskTotals.creator == "",
+        ),
+        sa.select(
+            sa.cast(sa.func.unnest(AnalyzeJudgeStats.run_group_ids), sa.Text)
+        ).where(AnalyzeJudgeStats.benchmark_id == benchmark_id),
+        *(
+            sa.select(
+                sa.cast(
+                    sa.func.unnest(
+                        sa.func.array_cat(
+                            table.run_group_ids,
+                            sa.func.coalesce(table.named_run_group_ids, uuid_array(())),
+                        )
+                    ),
+                    sa.Text,
+                )
+            ).where(table.benchmark_id == benchmark_id)
+            for table in page_tables
+        ),
+    ]
+    bad_group = sa.exists().where(
+        group_id.in_(sa.union(*group_sources)),
+        sa.or_(private_group(), unapproved_group()),
+    )
+    stored_trials = sa.union(
+        sa.select(sa.func.unnest(LeaderboardTaskTotals.trial_ids).label("tid")).where(
+            LeaderboardTaskTotals.owner_kind == "benchmark",
+            LeaderboardTaskTotals.owner_id == benchmark_id,
+            LeaderboardTaskTotals.creator == "",
+        ),
+        sa.select(sa.func.unnest(AnalyzeJudgeStats.trial_ids)).where(
+            AnalyzeJudgeStats.benchmark_id == benchmark_id
+        ),
+        *(
+            sa.select(
+                sa.func.unnest(
+                    sa.func.array_cat(
+                        table.trial_ids,
+                        sa.func.coalesce(table.page_trial_ids, uuid_array(())),
+                    )
+                )
+            ).where(table.benchmark_id == benchmark_id)
+            for table in page_tables
+        ),
+    ).cte("stored_pub_trials")
+    cand = sa.orm.aliased(Trial, name="stored_pub_cand")
+    candidates = (
+        sa.select(cand.job_id)
+        .where(
+            cand.trial_id.in_(sa.select(stored_trials.c.tid)), cand.job_id.is_not(None)
+        )
+        .distinct()
+    )
+    readable = sa.and_(
+        trial_evidence_allowed(None),
+        ~ran_a_draft(Trial.job_id),
+        sa.or_(
+            public_task_trial_clause(),
+            shared_job_exists(
+                None, Trial.job_id, candidates, benchmark_id=benchmark_id
+            ),
+        ),
+    )
+    bad_trial = sa.exists().where(
+        Trial.trial_id.in_(sa.select(stored_trials.c.tid)), ~readable
+    )
+    tr = sa.orm.aliased(Trial, name="kept_pub_trial")
+    bad_task = sa.or_(
+        *(
+            sa.exists()
+            .where(
+                table.benchmark_id == benchmark_id,
+                table.task_ids.is_not(None),
+                sa.exists()
+                .where(
+                    Task.task_id == sa.any_(table.task_ids),
+                    ~public_task(),
+                    ~sa.exists()
+                    .where(
+                        tr.trial_id
+                        == sa.any_(
+                            sa.func.coalesce(table.page_trial_ids, table.trial_ids)
+                        ),
+                        tr.task_id == Task.task_id,
+                    )
+                    .correlate(table, Task),
+                )
+                .correlate(table),
+            )
+            .correlate(None)
+            for table in page_tables
+        )
+    )
+    return sa.or_(bad_group, bad_trial, bad_task)
+
+
+async def queue_published_nonpublic_benchmarks(
+    sessions: async_sessionmaker[AsyncSession],
+) -> int:
+    """Queue and mark live published benchmarks whose stored rows still hold
+    non-public evidence so they rebuild once in the signed-in stranger's scope."""
+    from ge_api.db.tables import CustomBenchmark
+    from ge_api.services.analyze_stats import mark_publication_scope_boards
+    from ge_api.services.canonical_task_counts import queue_benchmark_families
+    from ge_api.services.task_access import public_benchmark
+
+    async with sessions() as session:
+        live_ids = list(
+            await session.scalars(
+                sa.select(CustomBenchmark.benchmark_id)
+                .where(public_benchmark())
+                .order_by(CustomBenchmark.benchmark_id)
+            )
+        )
+    queued = 0
+    for benchmark_id in live_ids:
+        async with sessions() as session, session.begin():
+            if not await session.scalar(sa.select(_has_nonpublic_stored(benchmark_id))):
+                continue
+            await queue_benchmark_families(session, benchmark_id)
+        # Mark in a second commit so inline drain never takes `rows` after `marks`.
+        async with sessions() as session, session.begin():
+            await mark_publication_scope_boards(session, benchmark_id)
+        queued += 1
+    _drain_line.info("queued published non-public benchmarks benchmarks=%d", queued)
+    return queued
+
+
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     """`_project_queued`, raising a failure after arming one retry of it: no read marks
     what its later backfills mark, so a step failing before them must not skip them."""
@@ -2001,6 +2158,8 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     logger.info("queued lineage retained families families=%d", retained)
     with startup_pass(_drain_line, "queue_missing_ttft"):
         await queue_missing_ttft(sessions)
+    with startup_pass(_drain_line, "queue_published_nonpublic_benchmarks"):
+        await queue_published_nonpublic_benchmarks(sessions)
     with startup_pass(_drain_line, "_project_families"):
         done = await _project_families(sessions, retry_failed=True)
     # Every dataset with tasks is marked once for the round registry: a change an older

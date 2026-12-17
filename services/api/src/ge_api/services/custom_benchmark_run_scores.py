@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     RunGroupTask,
     StoredBenchmarkRoundRow,
     StoredBenchmarkRounds,
+    Task,
     Trial,
 )
 from ge_api.leaderboard_serialization import public_configuration
@@ -36,7 +37,6 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
 )
 from ge_api.services.analyze_parts import marks_of
-from ge_api.services.benchmark_access import benchmark_evaluation_access
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
     _scoped_stored_trials,
@@ -45,7 +45,11 @@ from ge_api.services.dataset_leaderboard import (
 )
 from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.group_owners import benchmark_owner
-from ge_api.services.leaderboard_groups import private_group_scope, saved_groups
+from ge_api.services.leaderboard_groups import (
+    private_group_scope,
+    saved_groups,
+    visible_benchmark_runs,
+)
 from ge_api.services.retained_metrics import retained_metrics_from_row
 from ge_api.services.run_group_freshness import (
     capture_rounds_coverage,
@@ -53,7 +57,7 @@ from ge_api.services.run_group_freshness import (
 )
 from ge_api.services.run_group_settlement import _unsettled
 from ge_api.services.score_state import scores_state
-from ge_api.services.visibility import run_group_evidence_allowed
+from ge_api.services.task_access import is_live_public, public_benchmark, public_task
 from ge_core.ports.identity import Principal
 
 
@@ -153,12 +157,16 @@ async def _ranked_rounds(
             sa.select(RunGroupTask.task_id)
             .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
             .where(
-                RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-                benchmark_evaluation_access(principal),
-                run_group_evidence_allowed(principal),
+                *visible_benchmark_runs(
+                    benchmark.benchmark_id, principal, benchmark=benchmark
+                ),
                 *([RunGroup.group_id == group_id] if group_id is not None else []),
             )
         )
+        if is_live_public(benchmark):
+            tasks = tasks.join(Task, Task.task_id == RunGroupTask.task_id).where(
+                public_task()
+            )
         updating, stale = await scores_state(
             session, list(await session.scalars(tasks))
         )
@@ -400,18 +408,24 @@ async def _stored_coverage(
     run_group_ids = _sorted_ids(
         await session.scalars(
             sa.select(RunGroup.group_id).where(
-                RunGroup.custom_benchmark_id == benchmark_id,
-                benchmark_evaluation_access(principal),
-                run_group_evidence_allowed(principal),
+                *visible_benchmark_runs(benchmark_id, principal)
             )
         )
     )
     slot_ids: list[UUID] = []
     if run_group_ids:
+        live = (
+            sa.exists()
+            .where(CustomBenchmark.benchmark_id == benchmark_id, public_benchmark())
+            .correlate_except(CustomBenchmark)
+        )
         slot_ids = list(
             await session.scalars(
-                sa.select(RunGroupTask.task_id).where(
-                    RunGroupTask.group_id == sa.any_(uuid_array(run_group_ids))
+                sa.select(RunGroupTask.task_id)
+                .join(Task, Task.task_id == RunGroupTask.task_id)
+                .where(
+                    RunGroupTask.group_id == sa.any_(uuid_array(run_group_ids)),
+                    sa.or_(~live, public_task()),
                 )
             )
         )
@@ -631,26 +645,29 @@ async def _stored_flag_scope(
         return [], []
     visible = await session.scalar(
         sa.select(RunGroup.group_id).where(
-            RunGroup.custom_benchmark_id == header.benchmark_id,
+            *visible_benchmark_runs(
+                header.benchmark_id, principal, benchmark=benchmark
+            ),
             RunGroup.group_id == group_id,
-            benchmark_evaluation_access(principal),
-            run_group_evidence_allowed(principal),
         )
     )
     if visible is None:
         return [], []
-    tasks = list(
-        await session.scalars(
-            sa.select(RunGroupTask.task_id)
-            .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
-            .where(
-                RunGroup.custom_benchmark_id == header.benchmark_id,
-                RunGroup.group_id == group_id,
-                benchmark_evaluation_access(principal),
-                run_group_evidence_allowed(principal),
-            )
+    slot_query = (
+        sa.select(RunGroupTask.task_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .where(
+            *visible_benchmark_runs(
+                header.benchmark_id, principal, benchmark=benchmark
+            ),
+            RunGroup.group_id == group_id,
         )
     )
+    if is_live_public(benchmark):
+        slot_query = slot_query.join(Task, Task.task_id == RunGroupTask.task_id).where(
+            public_task()
+        )
+    tasks = list(await session.scalars(slot_query))
     covering = [
         group.group_id
         for group in saved_groups(await benchmark_owner(benchmark).definitions(session))

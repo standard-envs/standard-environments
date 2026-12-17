@@ -49,32 +49,38 @@ async def set_published(
 
     # Its trigger rewrites the members' keys, so member rows lock first (`lock_order`).
     await lock_benchmark_writes(session, benchmark_id)
+    from ge_api.services.analyze_stats import mark_publication_scope_boards
+    from ge_api.services.canonical_task_counts import queue_benchmark_families
+    from ge_api.services.score_projection import project_before_locks
+
     if published:
         require_live(benchmark)
         await require_approved_members(session, benchmark_id)
         benchmark.visibility = "public"
         benchmark.published_at = datetime.now(UTC)
         benchmark.published_by = principal.user_id
+        await publication_changed(session)
+        await queue_benchmark_families(session, benchmark_id)
+        await session.flush()
+        from ge_api.services.campaign_comparison import mark_campaign_comparisons
+
+        await project_before_locks(session, [benchmark_id])
+        await mark_publication_scope_boards(session, benchmark_id)
+        await mark_campaign_comparisons(
+            session, benchmarks={benchmark_id}, withdrawing=True
+        )
     else:
         from ge_api.services.campaigns import end_benchmark_campaigns
 
         benchmark.visibility = "private"
         benchmark.published_at = None
         benchmark.published_by = None
-        await end_benchmark_campaigns(session, benchmark_id)
         await close_listing(session, benchmark_id)
         await close_benchmark_pages(session, benchmark_id)
-    from ge_api.services.canonical_task_counts import queue_benchmark_families
-
-    await publication_changed(session)
-    await queue_benchmark_families(session, benchmark_id)
-    await session.flush()
-    if published:
-        from ge_api.services.campaign_comparison import mark_campaign_comparisons
-
-        await mark_campaign_comparisons(
-            session, benchmarks={benchmark_id}, withdrawing=True
-        )
+        await publication_changed(session)
+        await queue_benchmark_families(session, benchmark_id)
+        await session.flush()
+        await end_benchmark_campaigns(session, benchmark_id, mark_boards=True)
     return benchmark
 
 
