@@ -464,7 +464,7 @@ def test_only_the_copier_holds_the_cas_lock(mac: Mac) -> None:
 def test_shutdown_before_copy_pid_capture(
     mac: Mac, stage: str, number: str, stop: str
 ) -> None:
-    """A signal between launch and PID capture must stop the child before Bash exits."""
+    """Reset SIGINT before exec because Bash cannot trap it if ignored on entry."""
     _bucket(mac, GOOD, GOOD[:4])
     mac.env.update(
         GE_BACKUP_MIRRORS="batch/jobs", FAKE_STOP_AT=stage, NUMBER=number, STOP=stop
@@ -488,7 +488,15 @@ fi' DEBUG
 """
     )
     result = subprocess.run(
-        ["bash", str(mac.root / "scripts" / "nightly.sh")],
+        [
+            sys.executable,
+            "-c",
+            "import os, signal, sys\n"
+            "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+            "os.execvp('bash', sys.argv[1:])",
+            "bash",
+            str(mac.root / "scripts" / "nightly.sh"),
+        ],
         env=mac.env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
