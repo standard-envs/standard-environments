@@ -92,7 +92,7 @@ def _model_page() -> LeaderboardModelPage:
 async def test_rebuild_builds_reader_model_pages_after_the_reader_step(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The readers' model pages are built last, and a failed build fails the pass."""
+    """Model and Standard follow reader debt. A failed Model build fails the pass."""
     calls: list[str] = []
 
     def step(name: str, outcome: RebuildPass | None = None) -> AsyncMock:

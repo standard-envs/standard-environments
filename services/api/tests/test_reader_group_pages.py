@@ -4,6 +4,7 @@ import json
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -12,6 +13,7 @@ from test_analyze_full_round import (
     ALT_DIGEST,
     BENCHMARK_ID,
     GROUP_ID_1,
+    GROUP_ID_2,
     POOL_R1,
     POOL_R2,
     STD_DIGEST,
@@ -19,21 +21,49 @@ from test_analyze_full_round import (
     _sample,
     _scored,
 )
+from test_reader_model_pages import _sql
 
 from ge_api.db.tables import AnalyzeReaderGroupStats, CustomBenchmark
-from ge_api.schemas import BenchmarkLeaderboardPage, LeaderboardGroupPartition
+from ge_api.schemas import (
+    BenchmarkLeaderboardPage,
+    LeaderboardComparisonGroup,
+    LeaderboardGroupPartition,
+    LeaderboardGroupTaskChoice,
+)
 from ge_api.services import analyze_stats, leaderboard_totals, reader_changes
 from ge_api.services import reader_group_pages as pages
 from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.group_owners import GroupOwner
 from ge_api.services.leaderboard_evidence_parts import restore_evidence
-from ge_api.services.leaderboard_groups import saved_groups
+from ge_api.services.leaderboard_groups import (
+    GroupEvidence,
+    group_page,
+    saved_groups,
+    stored_definition,
+)
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
     leaderboard_row,
 )
+from ge_api.services.leaderboard_sources import task_sources
 
 PUBLICATION = Path(__file__).parents[2] / "zero" / "publication.json"
+
+
+def _definition() -> dict[str, Any]:
+    """A saved comparison over two versions of one family."""
+    group = LeaderboardComparisonGroup(
+        group_id=GROUP_ID_1,
+        name="Variants",
+        task_ids=[T1],
+        task_versions="separate",
+        task_version_to=2,
+        harness_versions={"codex": ["1.0.0"]},
+    )
+    task = LeaderboardGroupTaskChoice(
+        task_id=T1, org="acme", task_name="one", versions=[1, 2]
+    )
+    return stored_definition(group, [task])
 
 
 def _page(number: int) -> BenchmarkLeaderboardPage:
@@ -76,15 +106,7 @@ async def test_rebuild_replaces_reader_partitions_without_owner_marks(
     benchmark = CustomBenchmark(
         benchmark_id=BENCHMARK_ID, leaderboard_ignore_task_versions=False
     )
-    definitions = [
-        {
-            "group_id": str(GROUP_ID_1),
-            "name": "Variants",
-            "task_ids": [str(T1)],
-            "task_versions": "separate",
-            "task_version_to": 2,
-        }
-    ]
+    definitions = [_definition()]
     obsolete = SimpleNamespace(
         group_id=GROUP_ID_1,
         partition_id="gone",
@@ -179,7 +201,7 @@ def test_reader_groups_are_outside_the_publication() -> None:
 
 def test_skip_requires_all_partitions_of_this_definition_and_manifest() -> None:
     """A missing partition or either generation moving requires scoring again."""
-    groups = saved_groups([])
+    groups = saved_groups([_definition()])
     stamp = pages.Stamp(2, 1, STD_DIGEST)
     rows = [
         AnalyzeReaderGroupStats(
@@ -202,7 +224,7 @@ def test_skip_requires_all_partitions_of_this_definition_and_manifest() -> None:
     assert not pages._current(rows, pages.Stamp(3, 1, STD_DIGEST), groups)
     assert not pages._current(rows, pages.Stamp(2, 2, STD_DIGEST), groups)
     assert not pages._current(rows, pages.Stamp(2, 1, ALT_DIGEST), groups)
-    rows[0].group_id = GROUP_ID_1
+    rows[0].group_id = GROUP_ID_2
     assert not pages._current(rows, stamp, groups)
 
 
@@ -270,7 +292,7 @@ async def test_empty_legacy_page_and_unavailable_group_drop_prior_evidence(
 ) -> None:
     """A genuine empty result keeps a page, an unavailable group just a stamp."""
     benchmark = CustomBenchmark(benchmark_id=BENCHMARK_ID)
-    groups = saved_groups([])
+    groups = saved_groups([_definition()] if unavailable else [])
     old = AnalyzeReaderGroupStats(
         benchmark_id=BENCHMARK_ID,
         group_id=groups[0].group_id,
@@ -329,3 +351,67 @@ async def test_empty_legacy_page_and_unavailable_group_drop_prior_evidence(
         assert old.page is not None and old.page["items"] == []
         assert old.page_id is not None and old.evidence_parts == {}
         assert old.is_default
+
+
+@pytest.mark.parametrize("run_pools", [True, False])
+async def test_saved_alias_uses_benchmark_scope_only_for_run_pools(
+    run_pools: bool,
+) -> None:
+    """A private member is visible in its benchmark, absent from a dataset."""
+    session = Mock(execute=AsyncMock(return_value=Mock(all=Mock(return_value=[]))))
+    source = GroupEvidence(
+        owner_id=BENCHMARK_ID,
+        evidence=Mock(),
+        runs=[],
+        visible_tasks=[],
+        stored=[_definition()],
+        partitions=AsyncMock(),
+        run_pools=run_pools,
+    )
+    with pytest.raises(BenchmarkRevisionNotFound):
+        await group_page(
+            session, None, saved_groups(source.stored)[0], source, None, 1, 0
+        )
+    sql = _sql(session.execute.call_args.args[0])
+    if run_pools:
+        assert f"custom_benchmarks.benchmark_id = '{BENCHMARK_ID}'" in sql
+        assert "custom_benchmark_tasks.task_id = tasks.task_id" in sql
+        assert "generated_origin = 'unapproved'" in sql
+    else:
+        assert "custom_benchmark_tasks" not in sql
+        assert "tasks.visibility = 'benchmark'" in sql
+
+
+async def test_legacy_source_uses_shared_runs_and_no_submitter_exception() -> None:
+    """A selected legacy source excludes draft, owner-only and unapproved runs."""
+    session = Mock(execute=AsyncMock(return_value=Mock(all=Mock(return_value=[]))))
+    benchmark = CustomBenchmark(benchmark_id=BENCHMARK_ID)
+    await task_sources(session, benchmark, None, POOL_R1)
+    sql = _sql(session.execute.call_args.args[0])
+    assert f"run_groups.group_id = '{POOL_R1}'" in sql
+    assert f"run_groups.custom_benchmark_id = '{BENCHMARK_ID}'" in sql
+    assert f"custom_benchmarks.benchmark_id = '{BENCHMARK_ID}'" in sql
+    assert "run_groups.owner_only IS true" in sql
+    assert "FROM run_group_task_revisions" in sql
+    assert "generated_origin = 'unapproved'" in sql
+    assert "submitted_by =" not in sql
+
+
+def test_startup_counts_current_partitions_per_benchmark_including_legacy() -> None:
+    """Recovery compares complete groups to this benchmark's expected group count."""
+    sql = _sql(pages.unbuilt_reader_groups())
+    assert sql.count("FROM leaderboard_totals_audiences") == 1
+    assert "leaderboard_totals_audiences.audience = 'audience:ordinary'" in sql
+    assert (
+        "analyze_reader_group_stats.benchmark_id = "
+        "leaderboard_totals_audiences.benchmark_id" in sql
+    )
+    assert "reader_generation = leaderboard_totals_audiences.generation" in sql
+    assert "base_generation = leaderboard_totals_audiences.base_generation" in sql
+    assert "GROUP BY analyze_reader_group_stats.group_id" in sql
+    assert "HAVING count(*) = max(analyze_reader_group_stats.partition_count)" in sql
+    assert "greatest(1," in sql
+    assert (
+        "leaderboard_groups.custom_benchmark_id = "
+        "leaderboard_totals_audiences.benchmark_id" in sql
+    )
