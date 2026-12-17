@@ -76,11 +76,16 @@ from ge_core.ports.identity import Principal
 
 
 def _snapshot_visible(
-    principal: Principal, *, public: bool = False
+    principal: Principal | None, *, public: bool = False
 ) -> sa.ColumnElement[bool]:
     """Hide snapshots referenced exclusively by private groups; on live published
     benchmarks, unpinned snapshots also require `public_task()` members."""
-    group_rule = shared_group(None) if public else run_group_evidence_allowed(principal)
+    if public:
+        group_rule = shared_group(None)
+    elif principal is None:
+        group_rule = RunGroup.owner_only.is_(False)
+    else:
+        group_rule = run_group_evidence_allowed(principal)
     referenced = (
         sa.exists()
         .where(
@@ -110,7 +115,7 @@ def _snapshot_visible(
     )
     owner_comparison = (
         sa.false()
-        if public
+        if public or principal is None
         else sa.and_(
             source_ids.is_not(None),
             sa.exists()
@@ -143,7 +148,7 @@ async def _snapshot_evidence(
     benchmark_id: UUID,
     groups: Sequence[RunGroup],
     revision: str | None,
-    principal: Principal,
+    principal: Principal | None,
     *,
     public: bool = False,
 ) -> tuple[
@@ -206,7 +211,7 @@ async def leaderboard_snapshots(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     revision: str | None,
-    principal: Principal,
+    principal: Principal | None,
 ) -> tuple[str, dict[str, dict[str, str]], dict[str, str], list[UUID], bool]:
     """Resolve full membership using snapshots or matching historical digests."""
     members: list[CustomBenchmarkTask] = [
@@ -296,7 +301,7 @@ async def leaderboard_snapshots(
 async def _matching_samples(
     session: AsyncSession,
     benchmark: CustomBenchmark,
-    principal: Principal,
+    principal: Principal | None,
     members: dict[str, str],
     pools: dict[str, str],
     evidence: sa.CTE | None = None,
@@ -306,9 +311,10 @@ async def _matching_samples(
     selected_pools = list(pools)
     if not selected_pools or not members:
         return None
-    eligible = (
-        evidence if evidence is not None else _live_evidence(benchmark, principal)
-    )
+    if evidence is None:
+        assert principal is not None
+        evidence = _live_evidence(benchmark, principal)
+    eligible = evidence
     exact = {
         key: value
         for key, value in members.items()
@@ -442,7 +448,7 @@ async def read_leaderboard(
 async def benchmark_leaderboard(
     session: AsyncSession,
     benchmark: CustomBenchmark,
-    principal: Principal,
+    principal: Principal | None,
     *,
     revision: str | None,
     limit: int,

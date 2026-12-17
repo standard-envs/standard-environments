@@ -51,10 +51,18 @@ def source_group_access(
 async def task_sources(
     session: AsyncSession,
     benchmark: CustomBenchmark,
-    principal: Principal,
+    principal: Principal | None,
     group_id: UUID | None = None,
 ) -> list[BenchmarkLeaderboardTaskSource]:
     """Read bounded launched slots with executed draft overrides."""
+    access = (
+        (shared_group(None, benchmark_id=benchmark.benchmark_id),)
+        if principal is None
+        else (
+            source_group_access(benchmark, principal),
+            run_group_evidence_allowed(principal),
+        )
+    )
     if group_id is None:
         records = await fetch_rows(
             session,
@@ -65,8 +73,7 @@ async def task_sources(
             )
             .where(
                 RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-                source_group_access(benchmark, principal),
-                run_group_evidence_allowed(principal),
+                *access,
             )
             .order_by(RunGroup.created_at.desc(), RunGroup.group_id),
         )
@@ -103,8 +110,7 @@ async def task_sources(
         )
         .where(
             RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-            source_group_access(benchmark, principal),
-            run_group_evidence_allowed(principal),
+            *access,
             RunGroup.group_id == group_id,
         )
         .order_by(RunGroup.created_at.desc(), RunGroup.group_id, RunGroupTask.ordinal)

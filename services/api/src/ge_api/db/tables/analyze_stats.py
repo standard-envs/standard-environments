@@ -135,10 +135,37 @@ class AnalyzeModelStats(StoredModelPage, Base):
     )
 
 
+class ReaderPage:
+    """Private evidence and the ordinary audience manifest used to score a page."""
+
+    #: `{part: {digest, content}}`, the shape `restore_evidence` reads board parts in.
+    evidence_parts: Mapped[dict[str, Any] | None] = mapped_column(JSONB, deferred=True)
+    #: The readers' answer (manifest generation, base generation) the page was built on.
+    reader_generation: Mapped[int | None] = mapped_column(sa.BigInteger)
+    base_generation: Mapped[int | None] = mapped_column(sa.BigInteger)
+
+
+class AnalyzeReaderGroupStats(ReaderPage, StoredPage, Base):
+    """One partition of a benchmark's Standard group for its ordinary readers."""
+
+    __tablename__ = "analyze_reader_group_stats"
+    benchmark_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    partition_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    revision: Mapped[str | None] = mapped_column(sa.Text)
+    group_position: Mapped[int] = mapped_column(sa.Integer)
+    is_default: Mapped[bool] = mapped_column(sa.Boolean)
+    partition_count: Mapped[int] = mapped_column(sa.Integer)
+    definition_digest: Mapped[str] = mapped_column(sa.Text)
+
+
 # Review finding shown invalid (no request path reads this row, so its build is wasted):
 # this PR only stores the readers' page (ADR-0056 decision 10); STA-880-M, stacked on
 # it, serves the page, and a pass whose stamp still matches skips the build.
-class AnalyzeReaderModelStats(StoredModelPage, Base):
+class AnalyzeReaderModelStats(ReaderPage, StoredModelPage, Base):
     """A benchmark model setup's page as its ordinary readers see it (ADR-0056); Zero
     does not publish it, so its evidence parts stay in the row, not in board parts."""
 
@@ -146,11 +173,6 @@ class AnalyzeReaderModelStats(StoredModelPage, Base):
     benchmark_id: Mapped[UUID] = mapped_column(
         sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"), index=True
     )
-    #: `{part: {digest, content}}`, the shape `restore_evidence` reads board parts in.
-    evidence_parts: Mapped[dict[str, Any] | None] = mapped_column(JSONB, deferred=True)
-    #: The readers' answer (manifest generation, base generation) the page was built on.
-    reader_generation: Mapped[int | None] = mapped_column(sa.BigInteger)
-    base_generation: Mapped[int | None] = mapped_column(sa.BigInteger)
     #: The owner's setup page build it follows: a save or member change rebuilds it.
     owner_computed_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)

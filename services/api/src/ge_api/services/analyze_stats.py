@@ -34,6 +34,7 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
     AnalyzeModelStats,
+    AnalyzeReaderGroupStats,
     AnalyzeReaderModelStats,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -53,7 +54,7 @@ from ge_api.db.tables import (
     Trial,
     TrialOutcome,
 )
-from ge_api.db.tables.analyze_stats import StoredBoard, StoredPage
+from ge_api.db.tables.analyze_stats import ReaderPage, StoredBoard, StoredPage
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRow,
@@ -1183,7 +1184,7 @@ async def _keep_page(
         if row.board_id is None:
             row.board_id = uuid4()
         # Only round completion reads `task_keys`, and it reads a group page.
-        group = isinstance(row, AnalyzeGroupStats)
+        group = isinstance(row, (AnalyzeGroupStats, AnalyzeReaderGroupStats))
         if group:
             # Zero syncs `page` whole, so its grant (`task_ids`) covers each key.
             tasks = sorted({*tasks, *map(UUID, page.task_keys)})
@@ -1198,7 +1199,7 @@ async def _keep_page(
         if group:
             row.page["task_keys"] = page.task_keys
         parts = split_evidence(row.page, row.page_id)
-        if isinstance(row, AnalyzeReaderModelStats):
+        if isinstance(row, ReaderPage):
             # Zero publishes board parts, so a reader page's stay in its row (ADR-0056).
             row.evidence_parts = {
                 part.part: {"digest": part.digest, "content": part.content}
@@ -1315,6 +1316,41 @@ async def _blank_board(session: AsyncSession, row: AnalyzeGroupStats) -> None:
     await prune_inputs(session, row.board_id, ())
 
 
+async def _group_pages(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal | None,
+    group_id: UUID,
+    folded: sa.CTE | None,
+) -> list[BenchmarkLeaderboardPage]:
+    """Score the default partition first, then each other partition in page order."""
+
+    async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
+        """The whole group's leaderboard for one partition, as the page shows it."""
+        with pass_lap("leaderboard"):
+            return await benchmark_leaderboard(
+                session,
+                benchmark,
+                principal,
+                revision=None,
+                group_id=group_id,
+                partition_id=partition_id,
+                limit=ALL_ROWS,
+                offset=0,
+                evidence=folded,
+            )
+
+    try:
+        first = await page(None)
+        return [first] + [
+            await page(p.partition_id)
+            for p in first.partitions
+            if p.partition_id != first.partition_id
+        ]
+    except BenchmarkRevisionNotFound:
+        return []
+
+
 async def _refresh_group(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -1366,30 +1402,7 @@ async def _refresh_group(
             session, ("benchmark", benchmark.benchmark_id, "")
         )
 
-        async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
-            """The whole group's leaderboard for one partition, as the page shows it."""
-            with pass_lap("leaderboard"):
-                return await benchmark_leaderboard(
-                    session,
-                    benchmark,
-                    owner,
-                    revision=None,
-                    group_id=group.group_id,
-                    partition_id=partition_id,
-                    limit=ALL_ROWS,
-                    offset=0,
-                    evidence=folded,
-                )
-
-        try:
-            first = await page(None)
-            pages = [first] + [
-                await page(p.partition_id)
-                for p in first.partitions
-                if p.partition_id != first.partition_id
-            ]
-        except BenchmarkRevisionNotFound:
-            pages = []
+        pages = await _group_pages(session, benchmark, owner, group.group_id, folded)
     compared = await _compared_task_ids(session, benchmark, listed, group)
     if pages:
         summary = await read_saved_groups(session, benchmark, owner, summary_only=True)
@@ -1548,12 +1561,12 @@ async def _listed_task_ids(
 async def _named_runs(
     session: AsyncSession,
     benchmark: CustomBenchmark,
-    owner: Principal,
+    owner: Principal | None,
     group: LeaderboardComparisonGroup,
     pages: Sequence[BenchmarkLeaderboardPage],
 ) -> list[UUID]:
-    """The owner's runs the group's pages name (counted, unresolved or selected); an
-    all-runs group names every run the owner sees, as its exclusions count them all."""
+    """The viewer's runs the group's pages name (counted, unresolved or selected); an
+    all-runs group names every run they see, as its exclusions count them all."""
     if group.run_group_ids is None:
         return sorted(
             await session.scalars(
@@ -3103,12 +3116,14 @@ async def rebuild_benchmark(
         stored = await _store_benchmark_rounds(sessions, benchmark_id)
     # The readers' answer owes a rebuild for each routed change, with a board or none.
     from ge_api.services.reader_changes import store_reader_debt
+    from ge_api.services.reader_group_pages import store_reader_group_pages
 
     with pass_lap("readers"):
         readers = await store_reader_debt(sessions, benchmark_id)
     # Built from the answer the reader step just left, as ordinary readers see it.
     with pass_lap("reader_pages"):
         pages = await store_reader_model_pages(sessions, benchmark_id)
+        pages |= await store_reader_group_pages(sessions, benchmark_id)
     return remarked | setups | stored | readers | pages
 
 
