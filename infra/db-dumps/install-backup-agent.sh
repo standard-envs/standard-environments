@@ -11,7 +11,8 @@ plist="${agents}/${label}.plist"
 python_path="$(command -v python3)" || { echo "python3 is not on PATH" >&2; exit 2; }
 support="${HOME}/Library/Application Support/ge-backup"
 mkdir -p "${support}"
-# Serialize recovery, reading the accepted settings and committing the replacement.
+# Review: flock belongs to the open file description shared with Bash. On macOS a second
+# opener still got EWOULDBLOCK after Python exited, until Bash closed fd 9.
 exec 9>>"${support}/install.lock"
 python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
 
