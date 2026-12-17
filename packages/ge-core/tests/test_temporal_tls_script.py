@@ -15,23 +15,56 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[3] / "infra" / "temporal" / "tls.sh"
 PREFIX = "ge-dev-temporal-tls"
 
-# `gcloud secrets versions {list,add,access}` as tls.sh calls them.
+# `gcloud secrets versions {list,add,access}`, `describe` and `update` as tls.sh
+# calls them; each secret's etag and tls_init annotation live in FAKE_META.
 FAKE_GCLOUD = """#!/usr/bin/env bash
 set -euo pipefail
-store="$FAKE_SECRETS"
-case "$3" in
-  list) [[ -f "$store/.denied" ]] && exit 1
+store="$FAKE_SECRETS" meta="$FAKE_META"
+case "$2 $3" in
+  "versions list") [[ -f "$store/.denied" ]] && exit 1
     [[ -f "$store/$4" ]] && echo 1 || true ;;
-  add) last="${*: -1}"; cp "${last#--data-file=}" "$store/$4" ;;
-  access) cat "$store/$6" ;;
+  "versions add") if [[ "$4" == "${FAKE_FAIL_ADD:-}" ]]; then exit 1; fi
+    # A whole second init runs while this one is about to write $4.
+    if [[ "$4" == "${FAKE_INTERLEAVE_AT:-}" ]]; then
+      code=0
+      FAKE_INTERLEAVE_AT= FAKE_RUN=second bash "$FAKE_SCRIPT" init \\
+        >"$meta/second.out" 2>"$meta/second.err" || code=$?
+      echo "$code" >"$meta/second.code"
+    fi
+    echo "${FAKE_RUN:-first} $4" >>"$meta/adds"
+    last="${*: -1}"; cp "${last#--data-file=}" "$store/$4" ;;
+  "versions access") cat "$store/$6" ;;
+  "describe "*) etag="$(cat "$meta/$3.etag" 2>/dev/null || echo 0)"
+    printf '"%s"\\t%s\\n' "$etag" "$(cat "$meta/$3.holder" 2>/dev/null || true)"
+    # Another run takes the lock right after this run read it free.
+    if [[ -n "${FAKE_TAKEN_BY:-}" && ! -f "$meta/$3.holder" ]]; then
+      printf '%s' "$FAKE_TAKEN_BY" >"$meta/$3.holder"
+      echo $((etag + 1)) >"$meta/$3.etag"
+    fi ;;
+  "update "*) etag="$(cat "$meta/$3.etag" 2>/dev/null || echo 0)"
+    for arg in "$@"; do
+      if [[ "$arg" == --etag=* && "${arg#--etag=}" != "\\"$etag\\"" ]]; then
+        echo "FAILED_PRECONDITION: etag mismatch" >&2
+        exit 1
+      fi
+    done
+    for arg in "$@"; do
+      case "$arg" in
+        --update-annotations=tls_init=*) value="${arg#--update-annotations=tls_init=}"
+          printf '%s' "$value" >"$meta/$3.holder"; echo "$value" >>"$meta/taken" ;;
+        --remove-annotations=tls_init) rm -f "$meta/$3.holder" ;;
+      esac
+    done
+    echo $((etag + 1)) >"$meta/$3.etag" ;;
 esac
 """
 
 
 @pytest.fixture
 def run(tmp_path: Path):
-    store = tmp_path / "secrets"
+    store, meta = tmp_path / "secrets", tmp_path / "meta"
     store.mkdir()
+    meta.mkdir()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "gcloud").write_text(FAKE_GCLOUD)
@@ -41,24 +74,30 @@ def run(tmp_path: Path):
         "HOME": str(tmp_path / "home"),
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_SECRETS": str(store),
+        "FAKE_META": str(meta),
+        "FAKE_SCRIPT": str(SCRIPT),
         "PROJECT": "p",
         "TLS_SECRET_PREFIX": PREFIX,
     }
 
-    def _raw(*args: str) -> subprocess.CompletedProcess[str]:
-        """Run tls.sh with `args` and return the finished process."""
+    def _raw(*args: str, **fake: str) -> subprocess.CompletedProcess[str]:
+        """Run tls.sh with `args`, and `fake` added to the fake gcloud's environment."""
         return subprocess.run(
-            ["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True
+            ["bash", str(SCRIPT), *args],
+            env={**env, **fake},
+            capture_output=True,
+            text=True,
         )
 
-    def _run(*args: str, ok: bool = True) -> str:
+    def _run(*args: str, ok: bool = True, **fake: str) -> str:
         """Run tls.sh, check it exits as `ok` says, and return its stdout."""
-        done = _raw(*args)
+        done = _raw(*args, **fake)
         assert (done.returncode == 0) is ok, done.stderr
         return done.stdout
 
     _run.raw = _raw  # type: ignore[attr-defined]
     _run.store = store  # type: ignore[attr-defined]
+    _run.meta = meta  # type: ignore[attr-defined]
     _run.work_root = tmp_path / "home" / ".cache" / "ge-ops"  # type: ignore[attr-defined]
     return _run
 
@@ -175,6 +214,63 @@ def test_a_failed_lookup_stops_init_before_it_mints_a_second_ca(run) -> None:
     assert [path.name for path in run.store.iterdir()] == [".denied"]
 
 
+def _assert_one_issuance(store: Path) -> None:
+    """Each stored key belongs to its certificate; the stored CA signed the server's."""
+    for cert, key in (("ca-cert", "ca-key"), ("server-cert", "server-key")):
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(
+            store / f"{PREFIX}-{cert}", store / f"{PREFIX}-{key}"
+        )
+    ca, server = store / f"{PREFIX}-ca-cert", store / f"{PREFIX}-server-cert"
+    verified = subprocess.run(
+        ["openssl", "verify", "-CAfile", str(ca), str(server)],
+        capture_output=True,
+        text=True,
+    )
+    assert verified.returncode == 0, verified.stdout + verified.stderr
+
+
+@pytest.mark.parametrize("second_half", ["ca-cert", "server-cert"])
+def test_two_inits_cannot_store_pairs_from_two_issuances(run, second_half: str) -> None:
+    """A second init that runs whole while the first is between the two puts of a pair
+    must write nothing, or the stored key and certificate come from two issuances."""
+    run("init", FAKE_INTERLEAVE_AT=f"{PREFIX}-{second_half}")
+
+    assert (run.meta / "second.code").read_text().strip() == "1"
+    refusal = (run.meta / "second.err").read_text()
+    assert (
+        "another init holds" in refusal and "--remove-annotations=tls_init" in refusal
+    )
+    assert "second" not in (run.meta / "adds").read_text()
+    _assert_one_issuance(run.store)
+    assert not (run.meta / f"{PREFIX}-ca-key.holder").exists()
+
+
+def test_an_init_that_loses_the_lock_race_writes_nothing(run) -> None:
+    """Another run sets the lock between this run's read and its etag-checked write;
+    this run writes nothing and leaves the other run's lock in place."""
+    done = run.raw("init", FAKE_TAKEN_BY="other-host pid 7")
+
+    assert done.returncode == 1
+    assert "took" in done.stderr
+    assert list(run.store.iterdir()) == []
+    assert (run.meta / f"{PREFIX}-ca-key.holder").read_text() == "other-host pid 7"
+
+
+@pytest.mark.parametrize("failing_put", [None, "server-cert"])
+def test_init_clears_its_lock_however_it_ends(run, failing_put: str | None) -> None:
+    """A finished run and one whose put failed each held the lock and cleared it, so
+    the next init is not refused."""
+    fake = {"FAKE_FAIL_ADD": f"{PREFIX}-{failing_put}"} if failing_put else {}
+
+    first = run.raw("init", **fake)
+
+    assert (first.returncode == 0) is (failing_put is None), first.stderr
+    assert len((run.meta / "taken").read_text().splitlines()) == 1
+    assert not (run.meta / f"{PREFIX}-ca-key.holder").exists()
+    run("init")
+    _assert_one_issuance(run.store)
+
+
 def test_client_secret_puts_a_ca_signed_pair_in_secret_manager_only(
     run, tmp_path: Path
 ) -> None:
@@ -203,12 +299,14 @@ def test_client_secret_puts_a_ca_signed_pair_in_secret_manager_only(
 
     server_dir = tmp_path / "server"
     server_dir.mkdir()
-    for name, target in (
+    for name, filename in (
         ("ca-cert", "ca.pem"),
         ("server-cert", "server.pem"),
         ("server-key", "server-key.pem"),
     ):
-        (server_dir / target).write_bytes((run.store / f"{PREFIX}-{name}").read_bytes())
+        (server_dir / filename).write_bytes(
+            (run.store / f"{PREFIX}-{name}").read_bytes()
+        )
     minted = ssl.create_default_context(cafile=server_dir / "ca.pem")
     minted.load_cert_chain(cert, key)
     _handshake(server_dir, minted)

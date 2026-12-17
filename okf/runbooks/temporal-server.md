@@ -117,6 +117,15 @@ users remain inside the metadata/controller trust boundary.
    ```bash
    PROJECT=general-envs-poc-20260824 TLS_SECRET_PREFIX=ge-dev-temporal-tls infra/temporal/tls.sh init
    ```
+   `init` runs take turns, from one machine or several, so no stored key and
+   certificate come from two runs. A run first sets the `tls_init` annotation on
+   `ge-dev-temporal-tls-ca-key`, sending the secret's etag it just read, so of two runs
+   that found the annotation unset only one can set it. On exit, Ctrl-C included, it
+   clears the annotation if it still holds its own value. A run that finds the
+   annotation set, or loses that write, writes nothing, exits 1 and names the holder
+   (host, pid, UTC time); run it again once that run has ended. A run killed with
+   `kill -9`, or on a machine that went away, leaves its value; clear it with
+   `gcloud secrets update ge-dev-temporal-tls-ca-key --project general-envs-poc-20260824 --remove-annotations=tls_init`.
 4. `mise run temporal:provision`. It verifies every artifact against
    `release.toml`, installs the units, creates or upgrades both schemas with
    `temporal-sql-tool`, places the TLS files and the tailnet firewall, joins the
