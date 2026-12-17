@@ -491,7 +491,8 @@ def test_worker_settings_are_in_environment_files_mounted_by_worker() -> None:
 
 def test_the_temporal_workers_get_the_grace_they_ask_for() -> None:
     """A release's stop gives each Temporal worker the drain `main.py` asks for (its
-    heartbeat seconds) plus 30 s of shutdown; the other services keep Docker's 10 s."""
+    heartbeat seconds) plus 30 s of shutdown, and the swapped api and web the same
+    grace so their open requests finish; the other services keep Docker's 10 s."""
     from ge_worker.settings import WorkerSettings
 
     # Review (a raised GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS outgrows 150 s, PR 1409): no
@@ -507,7 +508,12 @@ def test_the_temporal_workers_get_the_grace_they_ask_for() -> None:
     for name in workers:
         grace = re.fullmatch(r"(\d+)s", str(services[name].get("stop_grace_period")))
         assert grace and int(grace.group(1)) >= asked + 30, name
-    for name in set(CONTROL_PLANE_SERVICES) - workers:
+    # The swapped services share the workers' grace: a release stops the old api and
+    # web while their requests are still open (2026-12-16 23:52 UTC, ge-api-1714).
+    worker_grace = services["worker"]["stop_grace_period"]
+    for name in ("api", "web"):
+        assert services[name].get("stop_grace_period") == worker_grace, name
+    for name in set(CONTROL_PLANE_SERVICES) - workers - {"api"}:
         assert "stop_grace_period" not in services[name], name
 
 

@@ -178,7 +178,11 @@ resolved config need no worker recreation. Since 2026-11-02, `api` and `web` are
 replaced without a gap. Both listen with `SO_REUSEPORT`: the API through `ge_api.serve`, which binds only after the app has loaded,
 and the web through the image's `reuse-port.cjs` preload. `ge-release.sh` starts the new
 container beside the old one (`compose up --no-deps --no-recreate --scale <svc>=2`), waits until
-`ss` shows a second listener on the port, then stops and removes the old one. Each release raises
+`ss` shows a second listener on the port, then stops and removes the old one. The compose
+file gives `api` and `web` the workers' `stop_grace_period: 150s`, so the old container
+finishes its open requests and exits before Docker's 10 s default kills it (2026-12-16
+23:52:39 UTC, `ge-api-1714`). Docker sets that grace when it creates the container, so it
+takes effect from the release after the one that ships it. Each release raises
 the container number (`ge-api-2`, then `ge-api-3`). If the new container does not listen within
 `GE_HEALTH_TIMEOUT_SECONDS`, the release removes it and the plain `compose up` recreates the
 service as before. That fallback also runs once, the first time the old container predates port
