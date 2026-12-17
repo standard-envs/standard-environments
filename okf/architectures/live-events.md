@@ -518,6 +518,14 @@ account's own boards and pages again and deletes the asks it read, in one commit
 asks and is retried on `serve_asks`' backoff; no cap bounds it. Nothing on the page
 subscribes to it: the page receives the key rows through Zero.
 
+The same wake also serves `public_analyze_asks` through a separate `serve_asks`
+consumer in `page_key_asks` (STA-1034, revision `1034ad5e001a`). Pass five of
+[ADR-0054](../adrs/adr-0054-deferred-settlement-lock-order.md) records changes to
+coverage, access, marks, score queues, grades and reports. An insert or generation
+update wakes the worker. Registering a new input requests a fresh snapshot.
+A failed transaction leaves work for failure backoff, restart or reconnect.
+[ADR-0061](../adrs/adr-0061-public-analyze-boards.md) describes the publication race.
+
 A custom benchmark's ordinary readers' stored answer is asked for the same way (revision
 `0f5f56b23476`, 2026-12-16, STA-878c, `services/reader_changes.py`). Each table the readers'
 scope reads has its own trigger function (`capture_reader_change_<table>`): an update that

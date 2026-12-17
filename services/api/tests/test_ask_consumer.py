@@ -64,9 +64,17 @@ CONSUMERS: dict[str, tuple[ModuleType, Any, str, str, list[float], str]] = {
         [],
         comparison_asks.COMPARISON_SUBJECT,
     ),
+    "public Analyze asks": (
+        board_keys,
+        board_keys._public_asks,
+        "_nothing_stale",
+        "drain_public_asks",
+        [],
+        board_keys.PAGE_KEY_SUBJECT,
+    ),
     "page key asks": (
         board_keys,
-        board_keys.page_key_asks,
+        board_keys._page_key_asks,
         "_nothing_stale",
         "drain_page_key_asks",
         [],

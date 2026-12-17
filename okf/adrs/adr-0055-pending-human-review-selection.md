@@ -57,9 +57,7 @@ private, identity-keyed request rows in the source statement's transaction with:
 - No foreign key to parent application rows, no cross-transaction conflict target, no upsert by
   task family, no `UPDATE` back to `run_group_tasks`, and no advisory lock during capture.
 - **No deferred settlement trigger pass.** Review request capture takes **no pass** in
-  [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s four-pass commit settlement order
-  (campaign keys and legacy stored-page flags -> stored dataset rounds -> custom benchmark
-  run-group revisions -> terminal campaign viewers). Capture touches no shared target of those
+  [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s commit settlement order. Capture touches no shared target of those
   stages, and worker expansion runs after commit in its own transaction, reading sources without
   locking them and writing private work only.
 - Existing `#4016` review keys (`review_family_key`, `review_benchmark_key`, and scope locks in
@@ -162,7 +160,7 @@ deferred settlement trigger pass**:
    - One registry renders `capture_sql()` and exact inverse `capture_downgrade_sql()` (`14`
      PL/pgSQL functions all with `SET jit = off`, `27` triggers, `0` `DEFERRABLE` constraint
      triggers — taking **no pass** in
-     [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s four-pass commit order). Migration
+     [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s commit order). Migration
      `20261216_human_review_capture.py` carries a frozen literal SQL copy of those statements
      (importing nothing from `ge_api.services.human_review_capture`), held equal by
      `test_migration_upgrade_and_downgrade_are_exact_inverses`.
@@ -293,7 +291,7 @@ owners for credit. Credit runs in a separate transaction after the recorder comm
    `FOR KEY SHARE NOWAIT` on existing pins by group and task, including private peers
    whose last pin could disappear. Fresh reads verify routes, scope and family, and
    verify the inventory digest for a successful preparation. These source locks
-   precede [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s existing four
+   precede [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s
    commit passes. Capture adds no deferred pass.
 3. Contention or failed terminal validation rolls back the transaction. A stale
    receipt confers no credit, including for earlier refusals. Only the current

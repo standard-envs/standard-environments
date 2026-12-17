@@ -52,6 +52,11 @@ from ge_api.db.tables.analyze_stats import (
     AnalyzePageKey,
     AnalyzePageKeyAsk,
     AnalyzeReaderModelStats,
+    PublicAnalyzeAsk,
+    PublicAnalyzeBoard,
+    PublicAnalyzeInput,
+    PublicAnalyzeMarker,
+    PublicAnalyzePending,
 )
 from ge_api.db.tables.authoring import (
     DRAFT_REVISION_APPEND_ONLY_TRIGGER,
@@ -440,6 +445,11 @@ __all__ = [
     "AnalyzeReaderModelStats",
     "AnalyzePageKey",
     "AnalyzePageKeyAsk",
+    "PublicAnalyzeAsk",
+    "PublicAnalyzeBoard",
+    "PublicAnalyzeInput",
+    "PublicAnalyzeMarker",
+    "PublicAnalyzePending",
     "JobOutcome",
     "ScoreRefreshQueue",
     "TaskDisplayProjection",

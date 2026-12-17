@@ -1,0 +1,165 @@
+"""Private dependencies of a public Analyze answer, including denied selections."""
+
+from collections.abc import Collection
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.base import uuid_array
+from ge_api.db.tables import AnalyzeGroupStats, AnalyzeModelStats, CustomBenchmark
+from ge_api.services.run_group_membership import MEMBERSHIP_TABLES
+from ge_api.services.task_access import public_benchmark
+
+#: Every membership can supply shared evidence to a descendant of its job.
+_MEMBERSHIPS = " UNION ALL ".join(
+    "SELECT j.board_id, m.group_id FROM jobs j "
+    f"JOIN {table.__tablename__} m USING(job_id)"
+    for table in MEMBERSHIP_TABLES
+)
+
+#: Follow all possible evidence paths, including ones currently private. An event
+#: opening one of them must reach the same board as an event closing it.
+_INPUTS = f"""
+WITH RECURSIVE
+boards AS (
+    SELECT g.board_id, g.benchmark_id, j.board_id judge_id,
+           g.trial_ids || j.trial_ids trials, g.run_group_ids || j.run_group_ids runs,
+           g.group_id, NULL::uuid settings_id, g.task_ids
+    FROM analyze_group_stats g LEFT JOIN analyze_judge_stats j USING (benchmark_id)
+    WHERE g.board_id = ANY(:boards)
+    UNION ALL
+    SELECT board_id, benchmark_id, NULL, trial_ids, run_group_ids, NULL,
+           settings_id, task_ids
+    FROM analyze_model_stats WHERE board_id = ANY(:boards)
+),
+covered AS (SELECT board_id, unnest(trials) trial_id FROM boards),
+roots AS (
+    SELECT DISTINCT board_id, root_trial_id FROM covered
+    JOIN trial_outcomes USING(trial_id)
+),
+grades AS (
+    SELECT board_id, grade_trial_id, grading_job_id
+    FROM roots JOIN trial_grades ON run_trial_id = root_trial_id
+),
+siblings AS (
+    SELECT board_id, trial_id FROM roots JOIN trial_outcomes USING(root_trial_id)
+),
+reports AS (
+    SELECT DISTINCT board_id, analysis_id, a.group_id
+    FROM siblings JOIN analysis_attempts USING(trial_id)
+    JOIN analyses a USING(analysis_id)
+),
+executions AS (
+    SELECT board_id, job_id FROM reports
+    JOIN run_group_attempt_executions USING(group_id)
+),
+sources AS (
+    SELECT board_id, trial_id FROM executions JOIN trials USING(job_id)
+),
+replacements AS (
+    SELECT board_id, job_id FROM sources
+    JOIN job_submissions ON retry_of_trial_id = trial_id
+),
+evidence AS (
+    SELECT * FROM covered UNION SELECT * FROM siblings
+    UNION SELECT board_id, root_trial_id FROM roots
+    UNION SELECT board_id, grade_trial_id FROM grades
+    UNION SELECT * FROM sources
+    UNION SELECT board_id, trial_id FROM replacements JOIN trials USING(job_id)
+),
+initial AS (
+    SELECT board_id, job_id FROM evidence JOIN trials USING(trial_id)
+    UNION SELECT board_id, grading_job_id FROM grades
+    UNION SELECT board_id, job_id FROM reports JOIN analysis_jobs USING(analysis_id)
+    UNION SELECT * FROM executions UNION SELECT * FROM replacements
+),
+jobs(board_id, job_id) AS (
+    SELECT * FROM initial
+    UNION
+    SELECT j.board_id, p.id FROM jobs j JOIN job_submissions s USING(job_id)
+    LEFT JOIN trials t ON t.trial_id = s.retry_of_trial_id
+    CROSS JOIN LATERAL
+        unnest(ARRAY[s.source_agent_job_id,s.retry_of_job_id,t.job_id]) p(id)
+    WHERE p.id IS NOT NULL
+),
+runs AS (
+    SELECT board_id, unnest(runs) group_id FROM boards
+    UNION SELECT board_id, group_id FROM reports
+    UNION ({_MEMBERSHIPS})
+),
+named AS (
+    SELECT board_id, unnest(task_ids) task_id FROM boards
+    UNION SELECT board_id, task_id FROM evidence JOIN trials USING(trial_id)
+    UNION SELECT board_id, task_id FROM jobs JOIN job_submissions USING(job_id)
+    UNION SELECT board_id, task_id FROM runs JOIN run_group_tasks USING(group_id)
+    UNION SELECT board_id, task_id FROM boards
+        JOIN custom_benchmark_tasks USING(benchmark_id)
+    WHERE group_id IS NOT NULL
+    UNION SELECT b.board_id, jsonb_array_elements_text(g.definition->'task_ids')::uuid
+    FROM boards b JOIN leaderboard_groups g ON g.custom_benchmark_id=b.benchmark_id
+        AND g.group_id=b.group_id
+),
+origins(board_id, task_id) AS (
+    SELECT * FROM named
+    UNION
+    SELECT o.board_id, p.task_id FROM origins o JOIN tasks t USING(task_id)
+    JOIN tasks p ON p.digest = t.forked_from_digest
+),
+datasets AS (
+    SELECT board_id, dataset_id FROM origins JOIN canonical_dataset_tasks USING(task_id)
+),
+inputs(board_id, id) AS (
+    SELECT board_id, unnest(ARRAY[board_id, benchmark_id, judge_id, settings_id])
+    FROM boards
+    UNION ALL SELECT board_id, md5('judge/' || benchmark_id::text)::uuid
+        FROM boards WHERE group_id IS NOT NULL
+    UNION ALL SELECT board_id, md5(benchmark_id::text || '/' || group_id::text)::uuid
+        FROM boards WHERE group_id IS NOT NULL
+    UNION ALL SELECT board_id, md5(jsonb_build_array(t.org,t.name)::text)::uuid
+        FROM named JOIN tasks t USING(task_id)
+    UNION ALL SELECT board_id, trial_id FROM evidence
+    UNION ALL SELECT board_id, analysis_id FROM reports
+    UNION ALL SELECT board_id, job_id FROM jobs
+    UNION ALL SELECT board_id, retry_of_trial_id FROM jobs
+        JOIN job_submissions USING(job_id)
+    UNION ALL SELECT board_id, group_id FROM runs
+    UNION ALL SELECT board_id, custom_benchmark_id FROM runs
+        JOIN run_groups USING(group_id)
+    UNION ALL SELECT board_id, task_id FROM origins
+    UNION ALL SELECT board_id, parent_task_id FROM named JOIN task_run_returns
+        ON fork_task_id = task_id
+    UNION ALL SELECT board_id, benchmark_id FROM named
+        JOIN custom_benchmark_tasks USING(task_id)
+    UNION ALL SELECT board_id, dataset_id FROM datasets
+    UNION ALL SELECT board_id, definition_id FROM datasets JOIN dataset_pipeline_runs
+        ON publication_dataset_id = dataset_id
+    UNION ALL SELECT board_id, md5(t.forked_from_digest)::uuid FROM origins
+        JOIN tasks t USING(task_id)
+)
+SELECT board_id, array_agg(DISTINCT id) FROM inputs
+WHERE id IS NOT NULL GROUP BY board_id
+"""
+
+
+async def public_inputs(
+    session: AsyncSession, board_ids: Collection[UUID]
+) -> dict[UUID, set[UUID]]:
+    """List the inputs used by coverage, access, grades, reports and score flags."""
+    named = sa.any_(uuid_array(board_ids))
+    live = await session.scalars(
+        sa.union_all(
+            *(
+                sa.select(table.board_id)
+                .join(
+                    CustomBenchmark, CustomBenchmark.benchmark_id == table.benchmark_id
+                )
+                .where(table.board_id == named, public_benchmark())
+                for table in (AnalyzeGroupStats, AnalyzeModelStats)
+            )
+        )
+    )
+    query = sa.text(_INPUTS).bindparams(
+        sa.bindparam("boards", list(live), type_=sa.ARRAY(sa.Uuid))
+    )
+    return {board: set(ids) for board, ids in await session.execute(query)}
