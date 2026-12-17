@@ -218,7 +218,7 @@ record holds the parts later PRs build on.
     their own in the benchmark, and no version of a family on the page that they can see and the
     audience cannot (`:73-120`), each term an `EXISTS` from the reader's own rows; `stored`, the
     row holds a page built on the current stamp (`reader_page_stamp`, so `reader_fresh`,
-    `:41-56`) whose evidence parts restore and which validates (`:161-178`). A page that is
+    `:41-56`) whose evidence parts restore and which validates (`:163-180`). A page that is
     absent, moved or damaged is a live read, never Building, because `analyze_reader_model_stats`
     has no notify, and never an empty board. The page is cut by the read's sort, offset and limit
     and carries the read's own score flags. No new table, index, timer or cap: the checks reuse

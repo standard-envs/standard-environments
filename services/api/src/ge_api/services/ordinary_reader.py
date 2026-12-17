@@ -156,8 +156,10 @@ async def reader_stored_page(
     ):
         _miss("extra")
         return None
-    # The stamp is checked in this read, so a stale or moved page leaves no row; nothing
-    # wakes a reader of this table, so that is a live read, not Building.
+    # The stamp is checked in this read: a stale or moved page leaves no row, so a
+    # live read, not Building (nothing wakes this table's readers). Review (read the
+    # owner's marks) shown invalid: a change marking the owner's board also makes
+    # `reader_fresh` false in its own commit (scratch PG18, 2026-12-17).
     row = (
         await session.execute(stored_page_statement(benchmark_id, settings_id))
     ).one_or_none()
@@ -176,6 +178,8 @@ async def reader_stored_page(
     if row is None or page is None:
         _miss("stored")
         return None
+    # Review (add the board's marks to `updating`) shown invalid: a reader page keeps
+    # no board parts (ADR-0056), so its board holds no mark to add.
     updating, stale = flags
     rows: list[Any] = page.items
     return page.model_copy(

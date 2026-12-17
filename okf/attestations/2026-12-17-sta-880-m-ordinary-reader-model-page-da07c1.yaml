@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "agent2/sta-880-m-serve-reader-model-page"
+  at: "2026-12-17T08:21:56.853739Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 10 and 11 (lines 193-227) against ordinary_reader.py:41-193 and leaderboard_model_groups.py:610-631 at a2ed849db plus the note edits; checked each cited line with grep -n; the save case rests on the scratch PostgreSQL 18 control run, not re-read in code. Did not re-read decisions 1-9, the other sections or Consequences."
+  details: "Decision 10 now says the page is served by decision 11; decision 11 added with every check of the covered-reader read."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent2/sta-880-m-serve-reader-model-page"
+  at: "2026-12-17T08:22:07.230007Z"
+  kind: reread
+  status: pass
+  method: "Read the section's opening paragraph (1391-1396) and the Served bullet (1416-1432) against ordinary_reader.py:41-193 and leaderboard_model_groups.py:610-631 as printed in this session; checked each cited line with grep -n. Did not re-read the rest of the 1,400-line note."
+  details: "Opening paragraph says the GET serves the page to a covered reader; Served bullet added with every check."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent2/sta-880-m-serve-reader-model-page"
+  at: "2026-12-17T08:22:09.568708Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph (1996-2005) against ordinary_reader.py:59-120 and leaderboard_model_groups.py:613-630 as printed in this session. Did not re-read the rest of the 2,000-line note."
+  details: "Model groups for ordinary readers paragraph added."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent2/sta-880-m-serve-reader-model-page"
+  at: "2026-12-17T08:22:17.632280Z"
+  kind: reread
+  status: pass
+  method: "Read lines 181-196 and grepped the note for model-groups, Model groups, ordinary reader, stored page, reader_stored and custom-benchmarks.json (one earlier match, line 183, about the first-page wait); checked that the paragraph id the new sentence names exists in docs_seed/custom-benchmarks.json. Did not read the other 410 lines."
+  details: "One sentence added: the Custom benchmarks guide says which readers get the stored Model groups page and lists each check."

@@ -1428,7 +1428,7 @@ covered reader (STA-880, below); nothing else reads it yet.
   or unapproved run group, owner-only trial, private-configuration job or task version of a page
   family the audience cannot see, each an `EXISTS` from their own rows (`:73-120`); `stored`, the
   row has a page built on the current stamp, `reader_page_stamp` returning no row unless
-  `reader_fresh` (`:41-56`), and its evidence parts restore and its page validates (`:161-178`).
+  `reader_fresh` (`:41-56`), and its evidence parts restore and its page validates (`:163-180`).
   A page that is absent or no longer fresh is a live read, never Building, because the table
   wakes no reader, and never an empty board. A definition save makes `reader_fresh` false in its
   own commit, so the old page is not served between the save and its rebuild. A covered read
