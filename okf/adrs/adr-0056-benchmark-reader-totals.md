@@ -67,7 +67,7 @@ record holds the parts later PRs build on.
    campaign comparison keeps `shared_group_scope`, which opens a published benchmark's
    groups only. A grant covers the revision metadata of those committed groups alone: the
    legacy page lists a benchmark snapshot only through a group its reader counts, on the
-   stored readers' page and on every live one (T50, 2026-12-17).
+   stored readers' page and on every live one (2026-12-17).
 3. **A differing family is replaced whole.** The readers' totals are compared with the
    owner's stored rows per task family (`task_key`), over the families a caller names and
    every family either side holds (`benchmark_reader_totals.family_replacement`). Every

@@ -2353,7 +2353,7 @@ historical membership from that group. Historical selections remain available.
 Historical lists load only digests and task counts; full member documents are read
 only for run evidence or the requested revision. On a private benchmark, history and
 direct historical reads list a snapshot only through a group the viewer's leaderboard
-counts (`counted_private_group`, the run scope's rule, since T50 on 2026-12-17): a run
+counts (`counted_private_group`, the run scope's rule, since 2026-12-17): a run
 group launched on it, or one of its comparison sources. On the legacy Leaderboard, live
 and stored, a sharee or organization member gets no revision from another account's draft,
 unapproved or owner-only group, an organization member none from a closed group, and the

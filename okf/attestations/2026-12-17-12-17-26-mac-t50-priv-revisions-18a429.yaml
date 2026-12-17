@@ -40,3 +40,31 @@
   status: unknown
   method: "Dependency-only: searched campaigns.md for analyze-board, snapshot_visible, counted_private_group, run_group_evidence_allowed, revision list, Benchmark revision, reader_group_pages and leaderboard_groups; printed the matching lines only and read nothing else of the note."
   details: "This PR changes which legacy snapshots a private benchmark's revision list names; campaign pages, pledges and comparisons do not read that list."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:57:04.518848Z"
+  kind: reread
+  status: pass
+  method: "Re-read the one line changed in each note (git diff -U1 against a580e9291): the run-local ticket id T50 was dropped and the 2026-12-17 date kept. No other text changed since this PR's earlier reads."
+  details: "Dropped the board-local ticket id from the dated references."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:57:04.518848Z"
+  kind: reread
+  status: pass
+  method: "Re-read the one line changed in each note (git diff -U1 against a580e9291): the run-local ticket id T50 was dropped and the 2026-12-17 date kept. No other text changed since this PR's earlier reads."
+  details: "Dropped the board-local ticket id from the dated references."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:57:04.518848Z"
+  kind: reread
+  status: pass
+  method: "Re-read the one line changed in each note (git diff -U1 against a580e9291): the run-local ticket id T50 was dropped and the 2026-12-17 date kept. No other text changed since this PR's earlier reads."
+  details: "Dropped the board-local ticket id from the dated references."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:57:04.518848Z"
+  kind: reread
+  status: pass
+  method: "Re-read the one line changed in each note (git diff -U1 against a580e9291): the run-local ticket id T50 was dropped and the 2026-12-17 date kept. No other text changed since this PR's earlier reads."
+  details: "Dropped the board-local ticket id from the dated references."

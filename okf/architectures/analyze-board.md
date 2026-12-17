@@ -1474,7 +1474,7 @@ step leaves the stored rows alone.
 - **Inputs.** Runs, slots and legacy task sources use `shared_group` with the benchmark and no
   account. This excludes owner-only runs, draft overrides and runs with an unapproved generated
   task. Saved aliases use the same task access as the readers' family choices. Snapshot metadata
-  uses the same `shared_group` scope (T50, 2026-12-17): on a private benchmark a revision is
+  uses the same `shared_group` scope (2026-12-17): on a private benchmark a revision is
   listed only through a committed group launched on it or a committed comparison source, so
   a draft or unapproved run lists none, as on a grant reader's live page. On live published
   benchmarks a snapshot needs a shared run or an unpinned snapshot with a nonempty list of
