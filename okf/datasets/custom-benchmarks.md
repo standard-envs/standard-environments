@@ -406,7 +406,9 @@ rename, reorder, remove, append, fork into it, archive, linking a repository, a 
 current into its linked benchmark, and deleting a member task (the task delete names the published
 benchmark). A private save of a member task leaves the published benchmark pinned to the version it held.
 Admins can make every one of these changes, deleting a member task included, except that an append of a
-generated version awaiting security approval gets the publish's 422, so a published
+generated version awaiting security approval gets the publish's 422 and an admin's save, push or fork
+update whose new version is an unapproved generated task leaves published benchmarks pinned on the old
+version (`moves_on_save` checks `~unapproved_origin(new_task_id)` in SQL), so a published
 benchmark never holds a member its readers cannot see or run. Deleting the benchmark stays admin-only (`can_delete`); its
 owner's delete preview answers the same 409, and anyone else's a 404. An admin's delete removes only the runs
 of the owner, admins and Edit-grant holders: a Community reader's runs are held back, and the benchmark ends
@@ -937,8 +939,10 @@ it still uses; a fork draft's save inherits its parent's the same way, as a one-
 same draft saves again as the one after. A fork draft's lineage cannot change, so its next
 save answers 409 and the next version is edited from the saved task's own draft. Each benchmark holding the old version that `moves_on_save` selects
 moves to the new one and gets a fresh `updated_at`: the old version's owner's live benchmarks the
-saver may edit, published ones only when an admin saves. Archived ones, ones being deleted, ones the
-saver may not edit and (for a non-admin) published ones keep the version they held.
+saver may edit, and published ones only when an admin saves a version that is not an unapproved
+generated task (`~unapproved_origin(new_task_id)` checked in SQL). Archived ones, ones being
+deleted, ones the saver may not edit, and published ones (for a non-admin, or when the new
+version is an unapproved generated task) keep the version they held.
 A push of the owner's next version (`se push`: an upload session's
 `POST /uploads/{id}/finalize`, or `POST /bundles` for a packed bundle) is followed
 the same way (`private_versions.follow_pushed_version`, which the save shares): after
@@ -1357,7 +1361,7 @@ moves to the merged manifest under the row lock `_sources` already holds (the co
 index, so the update needs no stronger lock than FOR NO KEY UPDATE), and a clean draft follows it
 through `_follow_draft` as after a save. While a benchmark that a save would leave on that version holds it (not `moves_on_save`,
 the predicate `repoint_members` uses: an archived one, one being deleted, or a published one unless
-the caller is an admin), `_refuse_kept` refuses this with 409, admins included where a save would
+the caller is an admin and the version is not an unapproved generated task), `_refuse_kept` refuses this with 409, admins included where a save would
 leave the benchmark too. Members are versions their benchmark's owner contributed (`_owned_versions`,
 `append_forks`, and a save keeps the draft's contributor) and Update is owner-only, so each holder is
 the caller's own and the reason names it. The `benchmark_access` check, ordered by its label since an

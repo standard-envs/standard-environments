@@ -36,7 +36,11 @@ from ge_api.services.benchmark_access import (
 from ge_api.services.page_keys import close_benchmark_pages
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import graded_counts
-from ge_api.services.task_access import is_published, public_benchmark
+from ge_api.services.task_access import (
+    is_published,
+    public_benchmark,
+    unapproved_origin,
+)
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY, TaxonomyAxis
@@ -934,16 +938,21 @@ async def _member_families(
     )
 
 
-def moves_on_save(principal: Principal, owner_id: str) -> sa.ColumnElement[bool]:
-    """The benchmarks a save by *principal* of an *owner_id* version moves to the new
-    one: the owner's editable live ones, and published ones only for an admin."""
+def moves_on_save(
+    principal: Principal, owner_id: str, *, new_task_id: UUID
+) -> sa.ColumnElement[bool]:
+    """The benchmarks a save by *principal* moves to *new_task_id*: editable live
+    ones, and published ones only for an admin when it is not unapproved."""
     return sa.and_(
         CustomBenchmark.owner_id == owner_id,
         benchmark_access(principal, edit=True),
         CustomBenchmark.archived_at.is_(None),
         CustomBenchmark.deletion_started_at.is_(None),
-        # A published benchmark keeps the version it was published with.
-        sa.true() if principal.is_admin else ~public_benchmark(),
+        # A published benchmark keeps its version for non-admins and on any
+        # unapproved generated version (checked in SQL since inserts skip refresh).
+        sa.or_(~public_benchmark(), ~unapproved_origin(new_task_id))
+        if principal.is_admin
+        else ~public_benchmark(),
     )
 
 
@@ -956,7 +965,7 @@ async def repoint_members(
     keep: Collection[UUID] = (),
 ) -> None:
     """Move editable live benchmarks and open tiles, then mark their boards.
-    Archived, deleting and non-admin published benchmarks stay on the old version."""
+    Archived, deleting and ineligible published benchmarks stay on the old version."""
     # The member trigger queues a move on a published or shared benchmark, since the old
     # version leaves what its readers see.
     # Local: the campaign and projection modules import this one.
@@ -977,7 +986,7 @@ async def repoint_members(
                 CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
             )
             .where(
-                moves_on_save(principal, old.contributor_id),
+                moves_on_save(principal, old.contributor_id, new_task_id=new.task_id),
                 CustomBenchmarkTask.task_id == old.task_id,
                 CustomBenchmark.benchmark_id.not_in(list(keep)),
             )
