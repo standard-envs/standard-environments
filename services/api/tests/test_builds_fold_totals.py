@@ -412,7 +412,12 @@ async def test_a_legacy_board_hands_its_evidence_to_the_matcher(monkeypatch):
         with pytest.raises(_Stop):
             await module.benchmark_leaderboard(
                 SimpleNamespace(),
-                SimpleNamespace(benchmark_id=uuid4()),
+                SimpleNamespace(
+                    benchmark_id=uuid4(),
+                    visibility="private",
+                    archived_at=None,
+                    deletion_started_at=None,
+                ),
                 OWNER,
                 revision=None,
                 limit=10,
