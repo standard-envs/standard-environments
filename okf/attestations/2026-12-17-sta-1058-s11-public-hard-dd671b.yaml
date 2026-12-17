@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent4/sta-1058-s11-public-hard"
+  at: "2026-12-17T10:47:34.563146Z"
+  kind: reread
+  status: pass
+  method: "Compared the Beast deferral passage with infra/beast/release.sh:41\u201344,109\u2013156 for unit states, restart, creation and lock ordering. Did not reread the rest or exercise live systemd."
+  details: "Describe how each deferred commit gets a waiter under the release lock."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent4/sta-1058-s11-public-hard"
+  at: "2026-12-17T10:47:36.957624Z"
+  kind: reread
+  status: pass
+  method: "Compared the signer locking passage with infra/runner-builder/provision.sh:9\u201323,58\u201361,117\u2013170 for prepare, activation, rollback and cleanup. Did not reread the rest or run on the VM."
+  details: "Document the blocking lock shared by signer installs and prepare."
