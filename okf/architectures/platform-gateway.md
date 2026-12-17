@@ -1348,7 +1348,7 @@ of these hold:
   there.
 - The client's markers number 1 to 3. `_markers_in` counts a `cache_control` or
   `prompt_cache_breakpoint` on a message, on a block of its content, on a system block,
-  on a tool (or its `function`) and on a `tool_calls` or `function_call` entry's own
+  on a tool (or its `function`) and on a `tool_calls` entry's own
   `cache_control`, a marker nested in a block's own `content` included, because Anthropic
   counts those toward its limit of 4. LiteLLM counts a tool call's own `cache_control`
   (`anthropic_cache_control_hook.py`, `_tool_call_carries_cache_breakpoint`) and copies it

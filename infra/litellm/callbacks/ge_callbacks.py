@@ -203,18 +203,6 @@ def _call_marked(call: object) -> bool:
     return isinstance(call, dict) and call.get("cache_control") is not None
 
 
-#: A tool call's own marker reaches the provider; its `function` is the tool's
-#: arguments, which a walk would read as data and count a second time.
-_TOOL_CALL_FIELDS = ("tool_calls", "function_call")
-
-
-def _as_list(value: object) -> list:
-    """A tool call field as the list of calls it holds; empty for any other shape."""
-    if isinstance(value, dict):
-        return [value]
-    return value if isinstance(value, list) else []
-
-
 def _markers_in(node: object) -> int:
     """Markers on messages, blocks, tools and tool calls in *node*, `content` and
     `function` too; a schema, a tool input or a tool call's arguments are not read."""
@@ -223,11 +211,12 @@ def _markers_in(node: object) -> int:
         item = pending.pop()
         if isinstance(item, dict):
             count += _marked(item)
-            pending.append(item.get("content"))
-            for field in _TOOL_CALL_FIELDS:
-                count += sum(_call_marked(call) for call in _as_list(item.get(field)))
-            if not any(_as_list(item.get(field)) for field in _TOOL_CALL_FIELDS):
-                pending.append(item.get("function"))
+            pending.extend((item.get("content"), item.get("function")))
+            # A tool call's own marker only. Its `function` holds the tool's
+            # arguments, and `function_call` never reaches the provider.
+            calls = item.get("tool_calls")
+            if isinstance(calls, list):
+                count += sum(_call_marked(call) for call in calls)
         elif isinstance(item, list):
             pending.extend(item)
     return count
