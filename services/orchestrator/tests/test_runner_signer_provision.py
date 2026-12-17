@@ -341,6 +341,41 @@ def provision_activation_host(tmp_path):
 
 
 @pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize("fail", [False, True])
+def test_provision_owns_setup_through_cleanup_or_rollback(
+    provision_activation_host, fail
+):
+    """Another installer cannot take the lock during setup, cleanup or rollback."""
+    executable, env, current, old, _, _, calls, cache = provision_activation_host
+    script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
+    prefix = script.read_text().split("releases=/srv/ge-runner-releases\n", 1)[1]
+    setup = prefix.split("id ge-runner-builder", 1)[0]
+    probe = """
+if flock -n "$cache/provision.lock" true; then
+  echo "unlocked" >&2
+  exit 90
+fi
+"""
+    for name in ("systemctl", "uv"):
+        tool = executable.parent / "bin" / name
+        tool.write_text(tool.read_text().replace("#!/bin/sh\n", "#!/bin/sh\n" + probe))
+    result = subprocess.run(
+        ["bash", "-ec", setup + probe + executable.read_text()],
+        env={**env, "FAIL_CANDIDATE": str(int(fail))},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == int(fail), result.stderr
+    assert "unlocked" not in result.stderr
+    assert current.resolve() == (old if fail else Path(env["RELEASE"]))
+    if fail:
+        assert calls.read_text().count("restart ge-runner-image-builder") == 2
+    else:
+        assert "uv cache prune" in calls.read_text()
+    subprocess.run(["flock", "-n", cache / "provision.lock", "true"], check=True)
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
 def test_failed_provision_restores_previous_release_and_units(
     provision_activation_host,
 ):

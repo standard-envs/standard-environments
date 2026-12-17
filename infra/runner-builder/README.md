@@ -109,6 +109,8 @@ second create. Duplicate hints cannot authorize or identify a build.
    the main worker uses the same path from `ge-main-control-plane-env`.
 6. Put the reviewed seed checkout at `/srv/ge-runner-seed` and run
    `sudo RELEASE=/srv/ge-runner-seed bash infra/runner-builder/provision.sh` there.
+   If another install or `prepare` is running, the provisioner waits for it to
+   finish, including any rollback or cleanup.
    The provisioner installs the frozen Python environment and pinned registry
    clients, using the reviewed checkout's `.python-version`, and compiles their
    bytecode, since the signer cannot write it into the release; then it switches the

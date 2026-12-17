@@ -146,7 +146,9 @@ if [[ -z "${GE_RELEASE_FORCE:-}" ]]; then
     # The unit runs a copy: the runner's checkout is rewritten by its next job.
     cp "$0" "${state}/release-apply.sh.new"
     mv "${state}/release-apply.sh.new" "${state}/release-apply.sh"
-    if ! unit_alive; then
+    # An active waiter may have read an empty marker and be exiting. Its commit step
+    # takes release.lock too, so restarting it here cannot interrupt a checkout.
+    if ! unit_alive || ! systemctl --user restart "${apply_unit}"; then
       systemd-run --user --collect --unit="${apply_unit}" -p Restart=on-failure -p RestartSec=60 \
         -p RestartPreventExitStatus=2 --setenv=HOME="${HOME}" "${state}/release-apply.sh" --apply
     fi

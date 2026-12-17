@@ -14,7 +14,7 @@ COMMIT = "a" * 40
 
 MOCKS = r"""
 mkdir() { :; }
-flock() { :; }
+flock() { printf 'flock <%s>\n' "$*" >>"$TEST_LOG"; }
 sed() {
   case "$*" in
     *GE_TEMPORAL__ENDPOINT*) printf '%s\n' 'temporal.example:7233' ;;
@@ -65,6 +65,9 @@ systemctl() {
     *'is-active ge-release-apply'*)
       [[ "${TEST_UNIT_ALIVE:-}" == 1 ]] || return 1
       printf 'active\n' ;;
+    *'restart ge-release-apply'*)
+      [[ "${TEST_UNIT_UNLOADED:-}" != 1 ]] || return 1
+      cat "$GE_RELEASE_STATE/release-pending" >>"$TEST_LOG" ;;
     *'show -p NRestarts'*) printf '0\n' ;;
     *'restart ge-dataset-orchestrator'*)
       [[ "${TEST_RESTART_FAIL:-}" != 1 ]] || return 1 ;;
@@ -185,6 +188,29 @@ def test_newest_commit_replaces_pending_without_a_second_unit(release_box) -> No
     assert "systemd-run" not in log.read_text()
 
 
+@pytest.mark.parametrize("unloaded", ["0", "1"])
+def test_deferral_dispatches_after_an_active_unit_read_an_empty_marker(
+    release_box, unloaded: str
+) -> None:
+    """An exiting waiter must restart or be recreated with the new marker."""
+    state, log, run = release_box
+    result = run(
+        "DatasetImagesWorkflow", TEST_UNIT_ALIVE="1", TEST_UNIT_UNLOADED=unloaded
+    )
+    assert result.returncode == 0, result.stderr
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    calls = log.read_text()
+    restart = "systemctl <--user restart ge-release-apply>"
+    assert restart in calls
+    assert calls.index("flock <9>") < calls.index(restart)
+    if unloaded == "1":
+        assert calls.index(restart) < calls.index("systemd-run")
+        assert "--unit=ge-release-apply" in calls
+    else:
+        assert f"{restart}\n{COMMIT}\n" in calls
+        assert "systemd-run" not in calls
+
+
 def test_apply_waits_then_restarts_the_pending_commit(release_box) -> None:
     """The apply unit waits for the run before deploying its pending commit."""
     state, log, run = release_box
@@ -196,6 +222,7 @@ def test_apply_waits_then_restarts_the_pending_commit(release_box) -> None:
         f"checkout --quiet --detach {COMMIT}"
     )
     assert f"checkout --quiet --detach {COMMIT}" in calls
+    assert calls.index("flock <9>") < calls.index("git <")
     assert "systemctl <--user restart ge-dataset-orchestrator>" in calls
     assert not (state / "release-pending").exists()
 
