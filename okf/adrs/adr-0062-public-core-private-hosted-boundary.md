@@ -71,8 +71,9 @@ running product or its data.
 
    Two more are still to be made, because the public code calls the commercial policy
    directly:
-   - Each launch entry point calls the prepaid balance check by name today. STA-1051
-     gives those entry points a public admission hook and moves the policy behind it.
+   - The launch entry points the prepaid gate covers call `require_prepaid_launch_balance`
+     (`services/api/src/ge_api/services/launch_gate.py`) by name today. STA-1051 gives
+     them a public admission hook and moves the policy behind it.
    - `record_transfer_event` in `services/api/src/ge_api/services/transfer_metering.py`
      records a transfer and posts its ledger debit in one call. STA-1050 keeps the byte
      measurement public and moves transfer pricing and charges.
