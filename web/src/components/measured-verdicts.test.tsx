@@ -106,3 +106,21 @@ it("refreshes an empty comparison once for sibling verdicts and ignores ordinary
   expect(screen.getByText("Mean reward: Improved")).toBeInTheDocument();
   expect(client.getQueryState(other)?.isInvalidated).toBe(false);
 });
+
+it.each(["comparison", "group"])("re-reads only the affected verdict query when keyed by %s", async (key) => {
+  vi.useFakeTimers();
+  installFakeEventSource();
+  const { Wrapper } = liveWrapper();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([])));
+  render(<Wrapper>
+    {key === "comparison" ? <>
+      <ComparisonVerdicts groupIds={["g1"]} comparisonId="c1" />
+      <ComparisonVerdicts groupIds={["g3"]} comparisonId="c2" />
+    </> : <ComparisonVerdicts groupIds={["g1", "g3"]} />}
+  </Wrapper>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  vi.mocked(fetch).mockClear();
+  await act(async () => { emitChange(["run_group_verdicts:g1"]); await vi.advanceTimersByTimeAsync(1); });
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([expect.stringContaining("/run-groups/g1/verdicts")]);
+});

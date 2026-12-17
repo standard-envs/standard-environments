@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched for live-events.md, docs_drafts and the guide import section and checked the docs subject mappings in live_changes.py. Did not re-read the rest of the note or the authoring implementation."
   details: "The new verdict subject leaves the docs and docs_drafts rules unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-871-01-verdict-live-event"
+  at: "2026-12-17T14:34:49.333990Z"
+  kind: reread
+  status: pass
+  method: "Checked the verdict refresh paragraph against ComparisonVerdicts, groupVerdictsQuery and the useLiveReads subscription and rerun key map. Other live subjects were not rechecked."
+  details: "A verdict event refreshes the matching comparison or group key. Sibling notices in one batch share one read when the comparison id is known."

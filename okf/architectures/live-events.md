@@ -513,8 +513,10 @@ page subscribes to it.
 
 An open comparison card in Runs, Analyze or Task QA follows
 `run_group_verdicts:<group id>` for each group it displays. The API checks the group's
-evidence access at subscription. A notice makes `ComparisonVerdicts` refresh the current
-reader's active verdict queries over REST, including empty answers. REST still withholds
+evidence access at subscription. A notice makes `ComparisonVerdicts` refresh that group's
+REST query for the current reader, even if the last answer was empty. Siblings with a
+known comparison id share a query key, so one batch refreshes it once. Without that id,
+each group has its own key. Unrelated comparisons keep their answers. REST still withholds
 a measure if the reader lacks access to any contributing group or trial. An ordinary
 `run_group` notice does not refresh verdicts.
 
