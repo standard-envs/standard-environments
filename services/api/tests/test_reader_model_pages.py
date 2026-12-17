@@ -496,11 +496,13 @@ async def test_ask_owed_rebuilds_starts_benchmarks_from_unbuilt_reader_pages(
             self._owed = owed
 
         async def scalars(self, statement: Any) -> list[UUID]:
-            """Record the SQL and answer debt vs unbuilt reader page queries."""
+            """Record the SQL and answer debt vs unbuilt reader queries."""
             sql = _sql(statement)
             seen_sql.append(sql)
             if "analyze_reader_model_stats" in sql:
                 return list(self._unbuilt)
+            if "analyze_reader_group_stats" in sql:
+                return []
             return list(self._owed)
 
     started: list[tuple[str, UUID, bool]] = []
