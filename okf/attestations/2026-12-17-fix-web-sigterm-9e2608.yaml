@@ -12,3 +12,9 @@
   status: pass
   method: "Read the edited sentences in okf/runbooks/main-vm.md:174-200 and okf/adrs/adr-0011-main-vm-hosting.md:110-128 after the final edit against images/web/reuse-port.cjs:1-97, images/web/Dockerfile:50-52, infra/main-vm/compose.yaml:159-171, infra/main-vm/ge-release.sh:83-102, web/node_modules/next/dist/server/lib/start-server.js:306-380, and packages/ge-core/tests/test_web_sigterm.py; the rest of each note was not re-read."
   details: "Updated reuse-port.cjs description for single-attach per-server tracking, upgraded sockets, and pipelined response draining via destroySoon without Connection: close mutation."
+- note: "okf/runbooks/main-vm.md"
+  by: "grok/fix-web-sigterm"
+  at: "2026-12-17T09:31:37.870522Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/main-vm.md:174-204 after the edit against images/web/reuse-port.cjs shutdown log lines and infra/main-vm/ge-release.sh:100; the rest of the note was not re-read."
