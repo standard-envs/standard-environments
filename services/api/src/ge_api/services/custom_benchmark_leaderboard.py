@@ -477,7 +477,7 @@ async def benchmark_leaderboard(
             sa.func.jsonb_array_length(BenchmarkMembershipSnapshot.members),
         ).where(
             BenchmarkMembershipSnapshot.benchmark_id == benchmark.benchmark_id,
-            _snapshot_visible(principal),
+            _snapshot_visible(principal, public=is_live_public(benchmark)),
         ),
     ):
         counts[snapshot_record[0]] = snapshot_record[1]

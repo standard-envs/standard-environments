@@ -2029,6 +2029,11 @@ def _has_nonpublic_stored(benchmark_id: UUID) -> sa.ColumnElement[bool]:
             LeaderboardTaskTotals.owner_id == benchmark_id,
             LeaderboardTaskTotals.creator == "",
         ),
+        sa.select(sa.func.unnest(LeaderboardTaskTotals.root_trial_ids)).where(
+            LeaderboardTaskTotals.owner_kind == "benchmark",
+            LeaderboardTaskTotals.owner_id == benchmark_id,
+            LeaderboardTaskTotals.creator == "",
+        ),
         sa.select(sa.func.unnest(AnalyzeJudgeStats.trial_ids)).where(
             AnalyzeJudgeStats.benchmark_id == benchmark_id
         ),

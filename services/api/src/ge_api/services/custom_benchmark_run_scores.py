@@ -151,6 +151,7 @@ async def _ranked_rounds(
     """Rank one page of rounds, or every round when the store asks.
     A store build skips the live task-state read; `limit` None omits the page clause."""
     scope = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
+    eligible = eligible_round_trials(scope)
     if for_store:
         updating, stale = False, False
     else:
@@ -168,14 +169,25 @@ async def _ranked_rounds(
             tasks = tasks.join(Task, Task.task_id == RunGroupTask.task_id).where(
                 public_task()
             )
-        updating, stale = await scores_state(
-            session, list(await session.scalars(tasks))
-        )
+        task_ids = list(await session.scalars(tasks))
+        if is_live_public(benchmark):
+            for ungraded in (False, True):
+                source = (
+                    eligible
+                    if not ungraded
+                    else eligible_round_trials(scope, ungraded=True)
+                )
+                counted_tasks = sa.select(source.c.task_id).distinct()
+                if group_id is not None:
+                    counted_tasks = counted_tasks.where(
+                        source.c.round_pool == str(group_id)
+                    )
+                task_ids.extend(await session.scalars(counted_tasks))
+        updating, stale = await scores_state(session, _sorted_ids(task_ids))
     # Review finding (a never-retried failure shifts later attempts into its round)
     # stands: rounds number the trials currently eligible, as the public leaderboard
     # does (dataset_leaderboard.py ordinal note); a slot-based numbering would change
     # that shared round definition and is the principal's call.
-    eligible = eligible_round_trials(scope)
     reward_with_cost = sa.case((eligible.c.cost_usd.is_not(None), eligible.c.reward))
     both_cache = sa.and_(
         eligible.c.n_cache_tokens.is_not(None), eligible.c.n_input_tokens.is_not(None)
@@ -665,6 +677,24 @@ async def _stored_flag_scope(
             public_task()
         )
     tasks = list(await session.scalars(slot_query))
+    if is_live_public(benchmark) and header.page_trial_ids:
+        scope = private_group_scope(header.benchmark_id, benchmark.owner_id, principal)
+        for ungraded in (False, True):
+            scoped = _scoped_stored_trials(
+                scope,
+                Trial.task_id,
+                scope.round_pool.label("round_pool"),
+                ungraded=ungraded,
+                candidate_ids=header.page_trial_ids,
+            ).subquery()
+            tasks.extend(
+                await session.scalars(
+                    sa.select(scoped.c.task_id)
+                    .where(scoped.c.round_pool == str(group_id))
+                    .distinct()
+                )
+            )
+        tasks = _sorted_ids(tasks)
     covering = [
         group.group_id
         for group in saved_groups(await benchmark_owner(benchmark).definitions(session))

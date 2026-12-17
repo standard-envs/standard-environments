@@ -190,7 +190,11 @@ from ge_api.services.stored_leaderboard import (
     viewer_reads_all,
     viewer_sees_every_task,
 )
-from ge_api.services.task_access import is_live_public, public_task
+from ge_api.services.task_access import (
+    is_live_public,
+    public_benchmark_family_aliases,
+    public_task,
+)
 from ge_api.services.trace_tool_metrics import tool_class
 from ge_api.services.visibility import (
     visible_to,
@@ -353,14 +357,7 @@ async def _compared_task_ids(
     )
     if all(task_id in readable for task_id in kept):
         return kept
-    by_family: dict[Family, UUID] = {}
-    for org, name, task_id in await session.execute(
-        sa.select(Task.org, Task.name, CustomBenchmarkTask.task_id)
-        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
-        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
-        .order_by(CustomBenchmarkTask.ordinal)
-    ):
-        by_family.setdefault((org, name), task_id)
+    by_family = await public_benchmark_family_aliases(session, benchmark.benchmark_id)
     return [
         task_id
         if task_id in readable

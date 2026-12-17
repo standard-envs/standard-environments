@@ -223,16 +223,13 @@ async def test_compared_task_ids_aliases_private_v1_on_live_public(
         def __init__(self) -> None:
             """Initialize statement capture."""
             self.statements: list[str] = []
+            self.calls = 0
 
-        async def scalars(self, stmt: sa.Select) -> list[UUID]:
-            """Return no public task for `OLD_V1`."""
+        async def scalars(self, stmt: sa.Select) -> list[Any]:
+            """Return no public task for `OLD_V1`, then `NEW_V2` as public member."""
             self.statements.append(_compile(stmt))
-            return []
-
-        async def execute(self, stmt: sa.Select) -> list[tuple[str, str, UUID]]:
-            """Return `NEW_V2` as the current member of `acme/t`."""
-            self.statements.append(_compile(stmt))
-            return [("acme", "t", NEW_V2)]
+            self.calls += 1
+            return [] if self.calls == 1 else [_task(NEW_V2, version=2)]
 
     session = _Session()
     result = await analyze_stats._compared_task_ids(
@@ -415,3 +412,201 @@ async def test_queue_published_nonpublic_benchmarks_queues_only_affected(
     messages = [record.getMessage() for record in caplog.records]
     assert "queued published non-public benchmarks benchmarks=1" in messages
     assert "queued published non-public benchmarks benchmarks=0" in messages
+
+
+async def test_benchmark_leaderboard_revision_list_uses_public_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live public `benchmark_leaderboard` filters advertised revisions publicly."""
+    captured: list[str] = []
+    digest = "a" * 64
+
+    async def fake_fetch_rows(_session: object, stmt: sa.Select) -> list[Any]:
+        """Record the revision-list query SQL and return no extra snapshots."""
+        captured.append(_compile(stmt))
+        return []
+
+    monkeypatch.setattr(
+        custom_benchmark_leaderboard,
+        "leaderboard_snapshots",
+        AsyncMock(return_value=(digest, {digest: {}}, {}, [], False)),
+    )
+    monkeypatch.setattr(custom_benchmark_leaderboard, "fetch_rows", fake_fetch_rows)
+    monkeypatch.setattr(
+        custom_benchmark_leaderboard,
+        "scores_state",
+        AsyncMock(return_value=(False, False)),
+    )
+    monkeypatch.setattr(
+        custom_benchmark_leaderboard,
+        "_matching_samples",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        custom_benchmark_leaderboard,
+        "order_page",
+        AsyncMock(return_value=[]),
+    )
+    await custom_benchmark_leaderboard.benchmark_leaderboard(
+        cast(Any, SimpleNamespace()),
+        _benchmark(),
+        OWNER,
+        revision=None,
+        limit=50,
+        offset=0,
+    )
+    assert len(captured) == 1
+    assert "owner-1" not in captured[0]
+    assert "run_group_task_revisions" in captured[0]
+
+
+async def test_stored_flag_scope_and_ranked_rounds_include_counted_private_slot_tasks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live public freshness keeps counted private direct-slot trial tasks (3b)."""
+    header = custom_benchmark_run_scores.HeldRounds(
+        benchmark_id=BENCHMARK_ID,
+        computed_at=NOW,
+        generation=1,
+        page_trial_ids=(TRIAL_1,),
+        task_ids=(NEW_V2, OLD_V1),
+    )
+    monkeypatch.setattr(
+        custom_benchmark_run_scores,
+        "benchmark_owner",
+        lambda _bm: SimpleNamespace(definitions=AsyncMock(return_value=[])),
+    )
+
+    class _StoredFlagSession:
+        """Serve benchmark, visible group, public slots, and counted trial tasks."""
+
+        def __init__(self) -> None:
+            """Initialize statement capture."""
+            self.statements: list[str] = []
+
+        async def get(self, _model: object, _key: object) -> Any:
+            """Return live published benchmark."""
+            return _benchmark()
+
+        async def scalar(self, _stmt: sa.Select) -> UUID:
+            """Confirm `GROUP_ID` is visible."""
+            return GROUP_ID
+
+        async def scalars(self, stmt: sa.Select) -> list[UUID]:
+            """Return public slot task, empty boards, and private v1 on trial query."""
+            sql = _compile(stmt)
+            self.statements.append(sql)
+            if "analyze_group_stats" in sql:
+                return []
+            if "trial_outcomes" in sql:
+                return [OLD_V1]
+            return [NEW_V2]
+
+    flag_session = _StoredFlagSession()
+    tasks, boards = await custom_benchmark_run_scores._stored_flag_scope(
+        cast(Any, flag_session), header, OWNER, GROUP_ID
+    )
+    assert boards == []
+    assert set(tasks) == {NEW_V2, OLD_V1}
+
+    seen_scores_tasks: list[list[UUID]] = []
+
+    async def fake_scores_state(
+        _session: object, task_ids: list[UUID]
+    ) -> tuple[bool, bool]:
+        """Record the task ids passed to `scores_state` in `_ranked_rounds`."""
+        seen_scores_tasks.append(list(task_ids))
+        return False, True
+
+    monkeypatch.setattr(custom_benchmark_run_scores, "scores_state", fake_scores_state)
+
+    class _RankedSession:
+        """Serve slot + counted-trial task ids and empty round rows."""
+
+        def __init__(self) -> None:
+            """Initialize statement capture."""
+            self.scalar_sql: list[str] = []
+
+        async def scalars(self, stmt: sa.Select) -> list[UUID]:
+            """Return public slot task on slot query and private v1 on trial query."""
+            sql = _compile(stmt)
+            self.scalar_sql.append(sql)
+            if "trial_outcomes" in sql or "trials" in sql:
+                return [OLD_V1]
+            return [NEW_V2]
+
+        async def scalar(self, _stmt: sa.Select) -> int:
+            """Return zero total rounds for the empty aggregate page."""
+            return 0
+
+        async def execute(self, _stmt: sa.Select) -> SimpleNamespace:
+            """Return empty aggregate rows for scores and target totals."""
+            return SimpleNamespace(
+                mappings=lambda: SimpleNamespace(all=lambda: []),
+                all=lambda: [],
+            )
+
+    ranked_session = _RankedSession()
+    rounds, _sources, _ungraded = await custom_benchmark_run_scores._ranked_rounds(
+        cast(Any, ranked_session),
+        _benchmark(),
+        OWNER,
+        limit=10,
+        offset=0,
+        group_id=GROUP_ID,
+    )
+    assert rounds.stale is True
+    assert len(seen_scores_tasks) == 1
+    assert set(seen_scores_tasks[0]) == {NEW_V2, OLD_V1}
+
+
+async def test_compared_task_ids_filters_public_task_and_picks_newest_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_compared_task_ids` restricts aliases to `public_task()` and newest version."""
+    new_v3 = uuid4()
+    group = LeaderboardComparisonGroup(group_id=GROUP_ID, name="G1", task_ids=[OLD_V1])
+    stored = [
+        {"group_id": str(GROUP_ID), "task_families": {str(OLD_V1): ["acme", "t"]}}
+    ]
+    monkeypatch.setattr(analyze_stats, "_group_tasks", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        analyze_stats,
+        "benchmark_member_families",
+        AsyncMock(return_value=frozenset({("acme", "t")})),
+    )
+
+    class _Session:
+        """Serve no readable `OLD_V1` and two public versions (v2 before v3)."""
+
+        def __init__(self) -> None:
+            """Initialize SQL log and call counter."""
+            self.statements: list[str] = []
+            self.scalar_calls = 0
+
+        async def scalars(self, stmt: sa.Select) -> list[Any]:
+            """Return empty readable set first, then public Task rows for alias."""
+            self.statements.append(_compile(stmt))
+            self.scalar_calls += 1
+            if self.scalar_calls == 1:
+                return []
+            return [_task(NEW_V2, version=2), _task(new_v3, version=3)]
+
+        async def execute(self, stmt: sa.Select) -> list[tuple[str, str, UUID]]:
+            """Fallback if unpatched code calls `execute` instead of `scalars`."""
+            self.statements.append(_compile(stmt))
+            return [("acme", "t", NEW_V2), ("acme", "t", new_v3)]
+
+    session = _Session()
+    result = await analyze_stats._compared_task_ids(
+        cast(Any, session), _benchmark(), stored, group
+    )
+    assert result == [new_v3]
+    alias_sql = session.statements[1]
+    assert "generated_origin = 'unapproved'" in alias_sql
+
+
+def test_public_benchmark_needs_rebuild_checks_totals_root_trial_ids() -> None:
+    """Startup scan includes `LeaderboardTaskTotals.root_trial_ids` in stored trials."""
+    sql = _compile(score_projection._has_nonpublic_stored(BENCHMARK_ID))
+    assert "leaderboard_task_totals.root_trial_ids" in sql

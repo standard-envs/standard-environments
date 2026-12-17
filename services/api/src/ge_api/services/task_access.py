@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any, Protocol
+from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import Task, TaskRunReturn, TaskShare
@@ -284,3 +287,29 @@ def _scoped_benchmark_member(benchmark_id: Any, task_id: Any) -> sa.ColumnElemen
         .correlate_except(CustomBenchmarkTask, CustomBenchmark)
         .exists()
     )
+
+
+def newest_family_tasks(tasks: Iterable[Task]) -> dict[tuple[str, str], Task]:
+    """Select the newest task version per `(org, name)` family, tie-breaking by id."""
+    families: dict[tuple[str, str], Task] = {}
+    for task in tasks:
+        key = (task.org, task.name)
+        current = families.get(key)
+        if current is None or (task.version, str(task.task_id)) > (
+            current.version,
+            str(current.task_id),
+        ):
+            families[key] = task
+    return families
+
+
+async def public_benchmark_family_aliases(
+    session: AsyncSession, benchmark_id: UUID
+) -> dict[tuple[str, str], UUID]:
+    """Newest `public_task()` member UUID per family on *benchmark_id*."""
+    tasks = await session.scalars(
+        sa.select(Task)
+        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark_id, public_task())
+    )
+    return {family: task.task_id for family, task in newest_family_tasks(tasks).items()}

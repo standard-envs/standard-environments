@@ -85,7 +85,7 @@ from ge_api.services.stored_leaderboard import (
     viewer_may_read_stored_page,
     viewer_reads_dataset_page,
 )
-from ge_api.services.task_access import is_live_public
+from ge_api.services.task_access import is_live_public, newest_family_tasks
 from ge_api.services.visibility import public_task_clause, visible_to
 from ge_core.ports.identity import Principal
 
@@ -361,12 +361,7 @@ def _model_identity_key(identity: ModelIdentity) -> tuple[str, str, str]:
 
 def _newest_tasks(context: ModelGroupContext) -> dict[tuple[str, str], Task]:
     """Each visible task family's newest version the viewer may read."""
-    families: dict[tuple[str, str], Task] = {}
-    for task in context.tasks:
-        key = (task.org, task.name)
-        if key not in families or task.version > families[key].version:
-            families[key] = task
-    return families
+    return newest_family_tasks(context.tasks)
 
 
 def read_model_summary(context: ModelGroupContext) -> LeaderboardModelSummary:
