@@ -1389,7 +1389,7 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
 
 ### The readers' Model groups page (STA-879, Model)
 
-A benchmark pass ends with `store_reader_model_pages` (`analyze_stats.py:3077`), after the
+A benchmark pass ends with `store_reader_model_pages` (`analyze_stats.py:3080`), after the
 reader step, timed as its `reader_pages` phase. It stores the benchmark's one model setup as
 ordinary readers see it. Nothing serves it yet (STA-880).
 

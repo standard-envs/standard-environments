@@ -54,3 +54,10 @@
   status: pass
   method: "Read lines 1407-1418 (the Stamp bullet of the readers' Model groups page section) against store_reader_model_pages' no-page branch at this branch's working tree (analyze_stats.py, the lines grep printed). The rest of the note was not re-read in this record."
   details: "Local review fix: a readers' row with no page now also has empty coverage and both score flags false; the Stamp bullet says so."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/12-17-26-mac-perf-model-groups"
+  at: "2026-12-17T07:02:25.135596Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1391-1393 against analyze_stats.py, where grep puts store_reader_model_pages at line 3080 at this branch's head. The rest of the note was not re-read in this record."
+  details: "Line reference moved from 3077 to 3080 after the review fix added a note above it."
