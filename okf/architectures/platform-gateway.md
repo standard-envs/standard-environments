@@ -1814,7 +1814,13 @@ Like `settle_saved_key`, it re-reads the row after each write, so when two worke
 drain the same ask, an older value landing last is written over; a switch still changing after
 `SETTLE_ROUNDS` fails the drain, so its asks stay for the retry.
 The callback reads that credential with `read_saved_key` on every call, as the hook reads saved keys,
-so a change counts from the first call after the worker writes it. No credential means on. A deleted person's switch is written
+so a change counts from the first call after the worker writes it. A gateway database with no credential
+for the person, such as a new one after a gateway move, makes the callback ask the API once,
+`POST /internal/gateway/record-switch` with the token and web relay First use names. The API answers 503
+with no gateway configured; otherwise it runs `settle_record_switch` from the row, and the callback reads the
+credential again. Until that write lands, or when the API answers anything but 204, the call keeps no record.
+The worker writes a change only to the current gateway, so a gateway that still holds an older credential
+keeps that value. A deleted person's switch is written
 off. One switch covers SE, job and plugin keys. It is not on the key's metadata because
 `/key/update` replaces a key's whole metadata and would wipe `ge_user_id` (probe 2026-11-10).
 
