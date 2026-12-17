@@ -132,7 +132,12 @@ PY
     exit 2
   fi
 
-  TARGET_DATABASE_URL="host=${proxy_socket_dir} dbname=ge user=${GE_DB_MIGRATOR_USER}"
+  local escaped_socket_dir escaped_migrator_user libpq_bs='\' libpq_sq="'"
+  escaped_socket_dir="${proxy_socket_dir//"$libpq_bs"/"$libpq_bs$libpq_bs"}"
+  escaped_socket_dir="${escaped_socket_dir//"$libpq_sq"/"$libpq_bs$libpq_sq"}"
+  escaped_migrator_user="${GE_DB_MIGRATOR_USER//"$libpq_bs"/"$libpq_bs$libpq_bs"}"
+  escaped_migrator_user="${escaped_migrator_user//"$libpq_sq"/"$libpq_bs$libpq_sq"}"
+  TARGET_DATABASE_URL="host='${escaped_socket_dir}' dbname=ge user='${escaped_migrator_user}'"
   TARGET_API_DATABASE_URL="$(python3 - "${GE_DB_MIGRATOR_USER}" "${proxy_socket_dir}" <<'PY'
 import sys
 from urllib.parse import quote, urlencode
