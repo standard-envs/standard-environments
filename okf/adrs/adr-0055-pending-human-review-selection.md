@@ -326,9 +326,8 @@ preserves capture and outstanding IDs but suspends exact recovery and credit.
 A reconcile pass (no job ID, not the backlog pass) first sends one statement that answers
 idle when no raw request is queued, `seed_completed_at` is set and no recipient waits on
 this deployment. One statement is one snapshot, so a request cannot become a recipient
-between two checks and be missed by both. Idle rolls back, so no snapshot stays open
-between passes, logs `human review idle deployment=<name>` and reads no run or round
-history. Any other answer runs the unchanged full selector, claim and mark. A probe error
+between two checks and be missed by both. Idle rolls back, commits nothing, logs
+`human review idle deployment=<name>` and reads no run or round history. Any other answer runs the unchanged full selector, claim and mark. A probe error
 rolls back and takes the plain due pick a failed shadow read already takes, which skips the
 selector's shadow and signal arms for that pass, and logs `human review shadow read failed`.
 The deployment is a bind parameter.
@@ -338,17 +337,18 @@ that gated both selector arms on a recipient test executed in 0.166–0.307 ms, 
 plan still took 2.74–3.18 ms to plan. The probe adds no index: its recipient test leads with
 `deployment`, the first column of `ix_human_review_recipients_deployment_owner` and
 `ix_human_review_recipients_scope_family`. Recipients are a work queue, inserted by a
-transfer and deleted by a credit, so the generic plan's scan of another deployment's
-outstanding recipients (below) is bounded by that queue.
+transfer and deleted by a credit, so the generic plan's extra reads for another deployment's
+outstanding recipients (below) are bounded by that queue.
 
 Capture takes no deferred settle pass, and this slice adds none: the probe reads three
 private tables, writes nothing, takes no row lock and runs in none of
 [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s four ordered passes. Its raw-request
 test is table-wide, the predicate the selector already used, so this slice reads none of the
 three request-routing indexes that Slice B named for a Slice E probe. The `job_id` path, the
-backlog snapshot pass, the start-time retry, claim, credit, mark and recovery are unchanged. A request captured just after the probe says idle waits for the `job_id` path or
-the next reconcile, as one captured just after the full selector's read did before this
-slice; it is not a new gap.
+backlog snapshot pass, the start-time retry, claim, credit, mark and recovery are unchanged.
+A request captured just after the probe says idle waits for the `job_id` path or the next
+reconcile, as one captured just after the full selector's read did before this slice; it is
+not a new gap.
 
 Workers that predate Slice D credit no recipients (Slice C above), so recipients they leave
 standing keep the probe busy, which costs the old idle read and loses no work. Release
@@ -526,10 +526,10 @@ unchanged full selector an idle pass used to send, after is the probe):
 | 5,000 | before | 4.170–4.230 | 3.375–3.627 | 4.081–4.793 | 790 / 790 |
 | 5,000 | after | 0.007–0.009 | 0.034–0.039 | 0.325–0.363 | 3 / 83 |
 
-Before, the statement scanned run groups and collections twice, three times with 5,000
-foreign recipients; after, it scanned neither. With 5,000 foreign recipients the generic plan
-of `deployment = $1` scans the recipient table (83 hits) because it assumes a match, while the
-custom plan uses the index (3 hits); that cost follows the outstanding queue.
+Before, the statement ran two scans of run groups or collections, three with 5,000 foreign
+recipients; after, it ran none. With 5,000 foreign recipients the probe's generic plan read 83
+hits against 3 for its custom plan; that cost follows the outstanding queue. The recorded
+run shows hit counts, not plan nodes.
 
 Parity ran the unchanged full selector with the probe forced busy (old) against the real
 probe then selector (new), with the real capture triggers and the real `expand_requests`.
