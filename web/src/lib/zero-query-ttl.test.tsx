@@ -1,12 +1,20 @@
+import { useCallback } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import * as api from "@/data/client";
 import { useAgentRoster, usePickerRoster, useVault } from "@/data/hooks";
+import * as organizationsApi from "@/data/organizations-client";
+import { billingOrganizationKeys, useBillingMembers } from "@/data/organizations-hooks";
+import { pluginCardsKey, usePluginCards } from "@/data/plugin-cards-hooks";
+import * as pluginSettingsApi from "@/data/plugin-settings-client";
+import * as runGroupsApi from "@/data/run-groups-client";
+import { runGroupsQuery, useRunGroups } from "@/data/run-groups-hooks";
 import { ReadIntentPrefetch } from "@/components/read-intent-prefetch";
 import { installFakeEventSource, liveWrapper } from "./live-events.test-support";
 import { useHumanReviewEvents } from "./use-human-review-events";
 import { useZeroLeaderboardPage } from "./zero-leaderboard-page";
+import { pageRow } from "./zero-leaderboard-page.test-support";
 import * as zeroReads from "./zero-reads";
 import { syncJwt } from "./zero-reads.test-support";
 
@@ -48,7 +56,10 @@ function makeNamedQueries() {
 }
 
 vi.mock("@/lib/identity", () => ({
-  useIdentity: () => ({ identity: { userId: "alice", email: "alice@example.test", role: "admin" } }),
+  useIdentity: () => ({
+    identity: { userId: "alice", email: "alice@example.test", role: "admin" },
+    capabilities: { isAdmin: true },
+  }),
 }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
 vi.mock("../../../services/zero/src/queries", async (original) => ({
@@ -170,11 +181,11 @@ function deliverComplete(name: string, value: unknown, empty: unknown) {
 }
 
 /** A saved card in the shape written by the pick-card rebuild. */
-function savedCard(model: string) {
+function savedCard(model: string, harness = "codex", credentialIds: string[] = [UUID]) {
   const catalog = { state: "credential_derived", choices: [], models_ref: "list" };
   return {
     row: {
-      name: "codex", state: "available", credential_provider: "openai", credential_kinds: ["oauth_subscription"],
+      name: harness, state: "available", credential_provider: "openai", credential_kinds: ["oauth_subscription"],
       satisfying_credential_id: UUID, satisfying_credential_source: "byo_oauth", reason: null,
       credential_choices: [{ credential_id: UUID, kind: "oauth_subscription", source: "byo_oauth", label: "primary", preferred: false, model_catalog: catalog }],
       routing: { classification: "subscription-cli", routing_mechanism: "external_cli", accepted_providers: [],
@@ -184,7 +195,7 @@ function savedCard(model: string) {
       model_routes: [], model_catalog: catalog,
     },
     shared_models: { list: [{ provider_model_id: model, harbor_model_name: `openai/${model}`, display_name: model, is_free: false, available: true }] },
-    credential_ids: [UUID],
+    credential_ids: credentialIds,
   };
 }
 
@@ -503,6 +514,374 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
     expect(retained.length).toBeGreaterThanOrEqual(82);
     const bad = retained.filter((call) => parseZeroTtlMs(call.ttl) !== 60_000);
     expect(bad).toEqual([]);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+/** Production-shaped stored run group summary for `runGroups.forSource` withdrawal tests. */
+function storedRunGroupSummary(groupId: string) {
+  return {
+    group_id: groupId, dataset_id: null, custom_benchmark_id: UUID,
+    dataset_manifest_digest: `sha256:${"a".repeat(64)}`, task_set_digest: `sha256:${"b".repeat(64)}`,
+    comparison_fingerprint: null, selected_task_count: 1, total_task_count: 1, target_count: 1, n_attempts: 1,
+    planned_trial_count: 1, submitted_by: "alice", created_at: "2026-12-16T00:00:00Z", environment: "docker",
+    trial_data_visible: true, targets: [{ harness: "codex", model_name: "openai/gpt-6", harness_version: "2.0.0" }],
+    progress: { queued_count: 0, running_count: 0, terminal_count: 1, succeeded_count: 1, failed_count: 0, cancelled_count: 0 },
+    attempts: { complete_count: 1, scored_count: 1, void_count: 0, unscored_count: 0, total_count: 1 },
+    elapsed_seconds: null, cost_usd: null, stockout: null, has_nonterminal_child: false, has_analyzable_slots: false,
+  };
+}
+
+/** One production-shaped `GET /agents` response row for picker REST fallback tests. */
+function restPickerRow(model: string) {
+  return {
+    name: "codex", state: "available", credentialKinds: ["oauth_subscription"],
+    routing: { classification: "subscription-cli", acceptedProviders: [], credentialChannel: "undetermined", evidenceFreshness: "fresh" },
+    modelCatalog: { state: "credential_derived", choices: [], models: [{ providerModelId: model }] },
+  } as never;
+}
+
+it("drops a picker card whose credential coverage is withdrawn while unmounted, keeping a still-covered sibling card", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  stubZeroToken();
+  installFakeEventSource();
+  const get = vi.spyOn(api, "fetchAgentModels").mockImplementation(() => new Promise(() => {}));
+  const { Wrapper, client } = liveWrapper();
+  const picks = [{ harness: "codex", credentialId: UUID }, { harness: "claude", credentialId: UUID }];
+  const empty = [{ userId: "alice", dirtyVersion: null, cards: [] }];
+  /** Show both picked cards' models to verify sibling isolation on coverage withdrawal. */
+  function TwoPicks() {
+    const picker = usePickerRoster("alice", picks, true);
+    return (
+      <>
+        <span data-testid="codex-model">{picker.rows.get("codex")?.modelCatalog.models?.[0]?.providerModelId}</span>
+        <span data-testid="claude-model">{picker.rows.get("claude")?.modelCatalog.models?.[0]?.providerModelId}</span>
+      </>
+    );
+  }
+  const page = (detail: boolean) => <zeroReads.ZeroReadProvider><PickerList />{detail && <TwoPicks />}</zeroReads.ZeroReadProvider>;
+  const view = render(page(true), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
+    act(() => {
+      deliverComplete("agentVerdicts.list", [{ userId: "alice", dirtyVersion: null, verdicts: [] }], []);
+      deliverComplete("agentPickCards.own", [{
+        userId: "alice", dirtyVersion: null,
+        cards: [
+          { userId: "alice", harness: "codex", card: savedCard("old-codex", "codex", [UUID]) },
+          { userId: "alice", harness: "claude", card: savedCard("claude-model", "claude", [UUID]) },
+        ],
+      }], empty);
+    });
+    await waitFor(() => expect(screen.getByTestId("codex-model")).toHaveTextContent("old-codex"));
+    expect(screen.getByTestId("claude-model")).toHaveTextContent("claude-model");
+    view.rerender(page(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    // Codex card still offers UUID in credential_choices, but its credential_ids no longer covers UUID.
+    act(() => deliverComplete("agentPickCards.own", [{
+      userId: "alice", dirtyVersion: null,
+      cards: [
+        { userId: "alice", harness: "codex", card: savedCard("old-codex", "codex", []) },
+        { userId: "alice", harness: "claude", card: savedCard("claude-model", "claude", [UUID]) },
+      ],
+    }], empty));
+    view.rerender(page(true));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    expect(get).toHaveBeenCalledWith("codex", expect.anything(), undefined, true, [UUID]);
+    expect(screen.getByTestId("codex-model")).not.toHaveTextContent("old-codex");
+    expect(screen.getByTestId("claude-model")).toHaveTextContent("claude-model");
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("drops a shown picker card on live clean-marker withdrawal without dropping a later REST row on remount", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  stubZeroToken();
+  installFakeEventSource();
+  let resolveRest!: (row: never) => void;
+  const get = vi.spyOn(api, "fetchAgentModels").mockImplementation(() => new Promise((resolve) => { resolveRest = resolve; }));
+  const { Wrapper, client } = liveWrapper();
+  const empty = [{ userId: "alice", dirtyVersion: null, cards: [] }];
+  const page = (detail: boolean) => <zeroReads.ZeroReadProvider><PickerList />{detail && <PickerDetail />}</zeroReads.ZeroReadProvider>;
+  const view = render(page(true), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
+    act(() => {
+      deliverComplete("agentVerdicts.list", [{ userId: "alice", dirtyVersion: null, verdicts: [] }], []);
+      deliverComplete("agentPickCards.own", [{ userId: "alice", dirtyVersion: null, cards: [{ userId: "alice", harness: "codex", card: savedCard("old-model") }] }], empty);
+    });
+    await waitFor(() => expect(screen.getByTestId("picker-model")).toHaveTextContent("old-model"));
+    act(() => deliverComplete("agentPickCards.own", empty, empty));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("picker-model")).not.toHaveTextContent("old-model");
+    act(() => resolveRest(restPickerRow("rest-model")));
+    await waitFor(() => expect(screen.getByTestId("picker-model")).toHaveTextContent("rest-model"));
+    // Remounting while the clean marker still has no card keeps the REST row while refreshing.
+    get.mockImplementation(() => new Promise(() => {}));
+    view.rerender(page(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    view.rerender(page(true));
+    await waitFor(() => expect(screen.getByTestId("picker-model")).toHaveTextContent("rest-model"));
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("marks useZeroDisplay reads withdrawn when a row is removed while unmounted within the TTL", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  stubZeroToken();
+  installFakeEventSource();
+  const { Wrapper, client } = liveWrapper();
+  /** Report display-reader state for two distinct single-row Zero reads. */
+  function DisplayProbe() {
+    const trial = zeroReads.useZeroTrialDisplay(UUID, "agent/trajectory.json", true);
+    const org = zeroReads.useZeroOrganizationDetail(UUID, true);
+    const label = (value: unknown) => zeroReads.isZeroRevoked(value) ? "revoked" : value === "pending" ? "pending" : value ? "row" : "empty";
+    return <span data-testid="display-state">{`${label(trial)}:${label(org)}`}</span>;
+  }
+  const page = (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <DisplayProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
+  const view = render(page(true), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "trials.display")).toBe(true));
+    act(() => {
+      deliverComplete("trials.display", { trialId: UUID, state: "ready" }, undefined);
+      deliverComplete("billingOrganizations.detail", { organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1, members: [], invitations: [] }, undefined);
+    });
+    expect(screen.getByTestId("display-state")).toHaveTextContent("row:row");
+    view.rerender(page(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    act(() => {
+      deliverComplete("trials.display", undefined, undefined);
+      deliverComplete("billingOrganizations.detail", undefined, undefined);
+    });
+    view.rerender(page(true));
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "trials.display")).toBe(true));
+    expect(screen.getByTestId("display-state")).toHaveTextContent("revoked:revoked");
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("marks useZeroRows reads withdrawn across unmount within the TTL for initial, non-empty, pending, and inline-open readers", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  stubZeroToken();
+  installFakeEventSource();
+  const { Wrapper, client } = liveWrapper();
+  const source = { kind: "custom", id: UUID } as const;
+  const pickInline = (row: { id: string }) => row;
+  /** Report list-reader state across all non-`emptyIsAnswer: true` modes plus a per-mount inline opener. */
+  function RowsProbe() {
+    const groups = zeroReads.useZeroRunGroupList(source, true);
+    const plugins = zeroReads.useZeroPluginCards(true);
+    const verdicts = zeroReads.useZeroAgentVerdicts("alice", false, true);
+    const openInline = useCallback(
+      (zero: Parameters<Parameters<typeof zeroReads.useZeroRows<{ id: string }>>[1]>[0], id: string) =>
+        zero.materialize({ query: "inline.probe", args: { id } } as never, { ttl: "1m" }) as never,
+      [],
+    );
+    const inline = zeroReads.useZeroRows<{ id: string }>("inline-id", openInline, pickInline, true, { read: "inline.probe" });
+    const label = (value: unknown) => zeroReads.isZeroRevoked(value) ? "revoked" : value === "pending" ? "pending" : Array.isArray(value) ? `rows:${value.length}` : "empty";
+    return <span data-testid="rows-state">{`${label(groups)}|${label(plugins)}|${label(verdicts)}|${label(inline)}`}</span>;
+  }
+  const page = (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <RowsProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
+  const view = render(page(true), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "inline.probe")).toBe(true));
+    act(() => {
+      deliverComplete("runGroups.forSource", [{ groupId: UUID, summary: storedRunGroupSummary(UUID) }], []);
+      deliverComplete("runGroups.idsForSource", [{ groupId: UUID }], []);
+      deliverComplete("plugins.cards", [{ plugin: "run-analysis", launch: "everyone", card: {} }], []);
+      deliverComplete("agentVerdicts.list", [{ userId: "alice", dirtyVersion: null, verdicts: [] }], []);
+      deliverComplete("inline.probe", [{ id: "1" }], []);
+    });
+    expect(screen.getByTestId("rows-state")).toHaveTextContent("rows:1|rows:1|rows:1|rows:1");
+    view.rerender(page(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    act(() => {
+      deliverComplete("runGroups.forSource", [], []);
+      deliverComplete("runGroups.idsForSource", [], []);
+      deliverComplete("plugins.cards", [], []);
+      deliverComplete("agentVerdicts.list", [], []);
+      deliverComplete("inline.probe", [], []);
+    });
+    view.rerender(page(true));
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "inline.probe")).toBe(true));
+    expect(screen.getByTestId("rows-state")).toHaveTextContent("revoked|revoked|revoked|revoked");
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("sets freshAfter on useZeroLeaderboardPage when a stored page is withdrawn while unmounted within the TTL", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  stubZeroToken();
+  installFakeEventSource();
+  const { Wrapper, client } = liveWrapper();
+  /** Report the leaderboard page reader's revocation boundary and cold-no-row state. */
+  function BoardProbe() {
+    const live = useZeroLeaderboardPage({ benchmarkId: UUID }, true);
+    return <span data-testid="board-state">{`${live.page ? "page" : "none"}:${live.freshAfter > 0 ? "withdrawn" : "fresh0"}:${live.coldNoRow ? "cold" : "warm"}`}</span>;
+  }
+  const page = (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <BoardProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
+  const view = render(page(true), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "leaderboards.page")).toBe(true));
+    act(() => deliverComplete("leaderboards.page", pageRow({ benchmarkId: UUID, groupId: null, partitionId: null }), undefined));
+    expect(screen.getByTestId("board-state")).toHaveTextContent("page:fresh0:warm");
+    view.rerender(page(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    act(() => deliverComplete("leaderboards.page", undefined, undefined));
+    view.rerender(page(true));
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "leaderboards.page")).toBe(true));
+    expect(screen.getByTestId("board-state")).toHaveTextContent("none:withdrawn:warm");
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("masks cached REST members in useBillingMembers when billingOrganizations.detail is withdrawn while unmounted within the TTL", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  stubZeroToken();
+  installFakeEventSource();
+  let resolveMembers!: (value: organizationsApi.BillingMembers) => void;
+  const get = vi.spyOn(organizationsApi, "fetchBillingMembers").mockImplementation(() => new Promise((resolve) => { resolveMembers = resolve; }));
+  const { Wrapper, client } = liveWrapper();
+  client.setQueryData<organizationsApi.BillingMembers>(billingOrganizationKeys.members(UUID), {
+    members: [{ userId: "alice", displayName: "Cached Alice", role: "owner" }], invitations: [],
+  });
+  /** Render the first visible billing member's name. */
+  function MembersProbe() {
+    const { data } = useBillingMembers(UUID, true);
+    return <span data-testid="member-name">{data?.members[0]?.displayName ?? "empty"}</span>;
+  }
+  const page = (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <MembersProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
+  const view = render(page(true), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "billingOrganizations.detail")).toBe(true));
+    act(() => deliverComplete("billingOrganizations.detail", {
+      organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1,
+      members: [{ organizationId: UUID, userId: "alice", role: "owner", createdAt: 1, user: { displayName: "Live Alice" } }],
+      invitations: [],
+    }, undefined));
+    expect(screen.getByTestId("member-name")).toHaveTextContent("Live Alice");
+    view.rerender(page(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    act(() => deliverComplete("billingOrganizations.detail", undefined, undefined));
+    view.rerender(page(true));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1), { timeout: 250 });
+    expect(screen.getByTestId("member-name")).toHaveTextContent("empty");
+    act(() => resolveMembers({ members: [{ userId: "alice", displayName: "Fresh Alice", role: "owner" }], invitations: [] }));
+    await waitFor(() => expect(screen.getByTestId("member-name")).toHaveTextContent("Fresh Alice"));
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("masks cached REST plugin cards in usePluginCards when plugins.cards is withdrawn while unmounted within the TTL", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  stubZeroToken();
+  installFakeEventSource();
+  let resolveCards!: (value: pluginSettingsApi.PluginSettings[]) => void;
+  const get = vi.spyOn(pluginSettingsApi, "fetchPluginSettings").mockImplementation(() => new Promise((resolve) => { resolveCards = resolve; }));
+  const { Wrapper, client } = liveWrapper();
+  const cachedCard: pluginSettingsApi.PluginSettings = {
+    plugin: "run-analysis", title: "Cached Plugin", version: "1.0.0", description: "Cached.", launch: "everyone",
+    clis: ["codex"], roles: [], agent: null, model: null, credentialId: null, agentOptions: {}, pickedModel: null, updatedAt: null,
+  };
+  client.setQueryData(pluginCardsKey("alice", true), [cachedCard]);
+  /** Render the first visible plugin card title. */
+  function PluginCardsProbe() {
+    const { data } = usePluginCards(true);
+    return <span data-testid="plugin-title">{data?.[0]?.title ?? "empty"}</span>;
+  }
+  const page = (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <PluginCardsProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
+  const view = render(page(true), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "plugins.cards")).toBe(true));
+    act(() => {
+      deliverComplete("plugins.cards", [{
+        plugin: "run-analysis", launch: "everyone",
+        card: {
+          plugin: "run-analysis", title: "Live Plugin", version: "1.0.0", description: "Live.",
+          targets: ["trial"], conversational: false, external: false, launch_levels: ["everyone", "admins", "off"],
+          clis: ["codex"], sources: null, sign_ins: [], roles: [],
+        },
+      }], []);
+      deliverComplete("plugins.picks", [], []);
+      deliverComplete("plugins.settings", [], []);
+      deliverComplete("plugins.roleSettings", [], []);
+    });
+    expect(screen.getByTestId("plugin-title")).toHaveTextContent("Live Plugin");
+    view.rerender(page(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    act(() => deliverComplete("plugins.cards", [], []));
+    view.rerender(page(true));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1), { timeout: 250 });
+    expect(screen.getByTestId("plugin-title")).toHaveTextContent("empty");
+    act(() => resolveCards([{ ...cachedCard, title: "Fresh Plugin" }]));
+    await waitFor(() => expect(screen.getByTestId("plugin-title")).toHaveTextContent("Fresh Plugin"));
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("masks cached REST run groups in useRunGroups when runGroups.forSource is withdrawn while unmounted within the TTL", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  stubZeroToken();
+  installFakeEventSource();
+  const source = { kind: "custom", id: UUID } as const;
+  const pageSpec = { limit: 50, offset: 0 };
+  const groupId = "11111111-1111-4111-8111-111111111111";
+  let resolveGroups!: (value: runGroupsApi.RunGroupPage) => void;
+  const get = vi.spyOn(runGroupsApi, "fetchRunGroups").mockImplementation(() => new Promise((resolve) => { resolveGroups = resolve; }));
+  const { Wrapper, client } = liveWrapper();
+  const cachedGroup = runGroupsApi.fromStoredSummary(storedRunGroupSummary(groupId), Date.parse("2026-12-16T00:00:00Z"))!;
+  client.setQueryData<runGroupsApi.RunGroupPage>(runGroupsQuery("alice", source, pageSpec).queryKey, {
+    items: [cachedGroup], total: 1, limit: 50, offset: 0,
+  });
+  /** Render the first visible run group's id. */
+  function RunGroupsProbe() {
+    const { data } = useRunGroups("alice", source, pageSpec, true);
+    return <span data-testid="group-id">{data ? (data.items[0]?.groupId ?? "none") : "empty"}</span>;
+  }
+  const page = (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <RunGroupsProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
+  const view = render(page(true), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "runGroups.forSource")).toBe(true));
+    act(() => {
+      deliverComplete("runGroups.forSource", [{ groupId, summary: storedRunGroupSummary(groupId) }], []);
+      deliverComplete("runGroups.idsForSource", [{ groupId }], []);
+    });
+    expect(screen.getByTestId("group-id")).toHaveTextContent(groupId);
+    view.rerender(page(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    act(() => {
+      deliverComplete("runGroups.forSource", [], []);
+      deliverComplete("runGroups.idsForSource", [], []);
+    });
+    view.rerender(page(true));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1), { timeout: 250 });
+    expect(screen.getByTestId("group-id")).toHaveTextContent("empty");
+    act(() => resolveGroups({ items: [], total: 0, limit: 50, offset: 0 }));
+    await waitFor(() => expect(screen.getByTestId("group-id")).toHaveTextContent("none"));
   } finally {
     view.unmount();
     client.clear();

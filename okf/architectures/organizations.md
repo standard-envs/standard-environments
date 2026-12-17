@@ -653,7 +653,9 @@ target keys are `settings-organizations`, `-create`, `-invitations` and `-member
 single `PENDING_WRITE_MS` after a write the replica has not shown. A card's members read
 also goes to REST while the replica is disconnected and through the reconnect's re-sync, as
 the list reads do, and takes the replica's row back once the new connection answers
-completely. Nothing re-reads on a timer. The browser opens `usable` and `received` only when the identity carries an email.
+completely, and a Zero withdrawal (mounted or across remount inside the 1 m TTL) cancels,
+clears and masks cached REST members through `useZeroRevocationReset` and
+`useZeroRevocationGate` until a fresh REST read answers. Nothing re-reads on a timer. The browser opens `usable` and `received` only when the identity carries an email.
 Local `dev_header` sign-in has none, so there the list (organizations and invitations) reads
 `GET /organizations`, and each card's members still read Zero.
 

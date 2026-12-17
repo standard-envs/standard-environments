@@ -630,7 +630,10 @@ Run setup and the benchmark launcher take no stored lists.
 
 A row already on the page stays until a card or a GET replaces it, and of the two the later
 arrival shows. A card that arrives while its pick's GET is running cancels that GET, whose answer
-may be older. A revoked Zero read removes the row before the GET. The run launcher reads no card.
+may be older. A revoked Zero read removes the row before the GET, and a clean marker that no
+longer covers a cached Zero card (`clientReadSequence` unset) drops and removes that card at once
+(both while mounted and on remount inside the 1 m TTL) before `GET /agents` answers, while leaving
+dirty-marker/outage holds and REST-fetched rows intact. The run launcher reads no card.
 
 ## Credential Choices (2026-09-14)
 

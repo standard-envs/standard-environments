@@ -22,6 +22,7 @@ import { addPendingWrite, applyPending, nextWriteSequence, useExpiredWrites, use
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import {
+  isZeroRevoked,
   useZeroOrganizationDetail,
   useZeroReceivedInvitations,
   useZeroUsableOrganizations,
@@ -29,6 +30,7 @@ import {
   type ZeroBillingOrganization,
   type ZeroReceivedInvitation,
 } from "@/lib/zero-reads";
+import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 export const billingOrganizationKeys = {
   own: (userId: string) => ["billing-organizations", userId] as const,
@@ -116,19 +118,27 @@ export function useBillingMembers(organizationId: string, enabled: boolean) {
   const detail = useZeroOrganizationDetail(organizationId, enabled);
   const fromZero = isRow(detail);
   const zeroPending = enabled && detail === ZERO_PENDING;
+  const revokedAt = enabled && isZeroRevoked(detail) ? detail.zeroReadRevokedAt : undefined;
+  const queryKey = billingOrganizationKeys.members(organizationId);
+  const resetting = useZeroRevocationReset(queryKey, revokedAt);
   const replica = isRow(detail) ? membersFromZero(detail) : undefined;
   const held = useExpiredWrites<BillingMembers | undefined>(membersKey(organizationId), replica);
   const expired = held.length > 0;
   const writes = usePendingWrites<BillingMembers | undefined>(membersKey(organizationId), replica);
+  const restEnabled = enabled && ((!fromZero && !zeroPending) || expired);
   const rest = useQuery({
-    queryKey: billingOrganizationKeys.members(organizationId),
+    queryKey,
     queryFn: /** REST answers when the replica cannot or a write outlives its one shot. */ ({ signal }) => fetchBillingMembers(organizationId, signal),
-    enabled: enabled && ((!fromZero && !zeroPending) || expired),
+    enabled: restEnabled && !resetting,
+    ...(revokedAt !== undefined ? { staleTime: 0 } : {}),
   });
-  const data = shownRows(replica, rest, held, writes);
+  const gate = useZeroRevocationGate({ queryKey, revokedAt, resetting, enabled: restEnabled, rest });
+  const visibleRest = gate.maskCachedData ? { ...rest, data: undefined } : rest;
+  const data = gate.refusalError || (gate.maskCachedData && !fromZero) ? undefined : shownRows(replica, visibleRest, held, writes);
+  const pending = zeroPending || (gate.awaitingFreshRest && !fromZero);
   return expired
     ? { ...rest, data }
-    : { ...rest, ...(fromZero ? zeroQueryStatus(true, rest) : zeroQueryStatus(false, rest, zeroPending)), data };
+    : { ...rest, ...(fromZero && !gate.refusalError ? zeroQueryStatus(true, rest) : zeroQueryStatus(false, rest, pending)), data };
 }
 
 /** Keep one answered write over the rows shown until *read* gives the value it *set*, or gives another value than the first one seen after its shot ends. */
