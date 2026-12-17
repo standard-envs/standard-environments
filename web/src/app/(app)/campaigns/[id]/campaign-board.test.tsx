@@ -563,7 +563,7 @@ describe("a filling campaign", () => {
     expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1);
   });
 
-  it("reads the stored detail for an incomplete replica shape", async () => {
+  it("reads the stored detail for an incomplete replica shape", /** A missing viewer relation is not an empty list. */ async () => {
     zero.campaign = { ...campaign(), setup: WIRE_SETUP, starterMayEnd: true };
     renderBoard(campaign(), []);
 
@@ -583,7 +583,7 @@ describe("a filling campaign", () => {
     expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1);
   });
 
-  it("reads the stored detail when the replica wait deadline expires", async () => {
+  it("reads the stored detail when the replica wait deadline expires", /** A timed-out listener hands the board to REST. */ async () => {
     zero.campaign = "pending";
     const { redraw } = renderBoard(campaign(), []);
     expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
@@ -594,7 +594,7 @@ describe("a filling campaign", () => {
     expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1);
   });
 
-  it("does not read stored detail for a complete spectator row", async () => {
+  it("does not read stored detail for a complete spectator row", /** An empty viewer list is a complete answer. */ async () => {
     zero.campaign = {
       ...campaign(), setup: WIRE_SETUP, starterMayEnd: true, viewers: [],
       dataset: { datasetId: campaign().datasetId, name: "from-zero", org: "mercor" },
@@ -605,7 +605,7 @@ describe("a filling campaign", () => {
     expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
   });
 
-  it("ignores cached end permission when the complete viewer list is empty", async () => {
+  it("ignores cached end permission when the complete viewer list is empty", /** Live spectator facts replace cached REST facts. */ async () => {
     const { redraw } = renderBoard(campaign({ viewerCanEnd: true }), []);
     expect(await screen.findByRole("button", { name: "End campaign" })).toBeInTheDocument();
 
@@ -618,7 +618,7 @@ describe("a filling campaign", () => {
     expect(screen.queryByRole("button", { name: "End campaign" })).not.toBeInTheDocument();
   });
 
-  it("keeps the replica's campaign facts when the viewer row is missing", async () => {
+  it("keeps the replica's campaign facts when the viewer row is missing", /** The board takes its fields from the complete replica row. */ async () => {
     zero.campaign = {
       ...campaign({ status: "open" }),
       setup: WIRE_SETUP,
@@ -633,7 +633,7 @@ describe("a filling campaign", () => {
     expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
   });
 
-  it("hides End for a spectator when the replica says another contributor joined", async () => {
+  it("hides End for a spectator when the replica says another contributor joined", /** A spectator receives no starter permission. */ async () => {
     zero.campaign = {
       ...campaign({ status: "open" }), setup: WIRE_SETUP, starterMayEnd: false, viewers: [],
       dataset: { datasetId: campaign().datasetId, name: "from-zero", org: "mercor" },
@@ -675,7 +675,7 @@ describe("a filling campaign", () => {
     expect(campaignsApi.fetchCampaign).not.toHaveBeenCalled();
   });
 
-  it("shows an admin the end control with an empty viewer list", async () => {
+  it("shows an admin the end control with an empty viewer list", /** Admin authority does not require participation. */ async () => {
     identityStore.setIdentity(identityStore.PRESETS.admin);
     zero.campaign = {
       ...campaign(), setup: WIRE_SETUP, starterMayEnd: false, viewers: [],
