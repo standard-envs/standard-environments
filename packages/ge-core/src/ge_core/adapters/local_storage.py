@@ -333,7 +333,9 @@ class LocalFileStorage:
         )
 
     @staticmethod
-    def _pack_dir_into(source: Path, sink: IO[bytes]) -> None:
+    def _pack_dir_into(
+        source: Path, sink: IO[bytes], overrides: Mapping[str, bytes] | None = None
+    ) -> None:
         """Write a reproducible tar.gz of *source* into *sink*.
 
         Every source of nondeterminism is pinned: entry order (sorted), mtime,
@@ -389,6 +391,10 @@ class LocalFileStorage:
                     info.size = path.stat().st_size
                 if path.is_dir():
                     tar.addfile(info)
+                elif overrides and info.name in overrides:
+                    data = overrides[info.name]
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
                 else:
                     with path.open("rb") as handle:
                         tar.addfile(info, handle)
@@ -404,7 +410,9 @@ class LocalFileStorage:
         LocalFileStorage._pack_dir_into(source, raw)
         return raw.getvalue()
 
-    def _put_dir_sync(self, source: Path) -> StoredObject:
+    def _put_dir_sync(
+        self, source: Path, overrides: Mapping[str, bytes] | None = None
+    ) -> StoredObject:
         """Pack, hash, and store a directory without ever holding it in memory.
 
         The obvious implementation is `put_bytes(archive_dir(source))`, and it
@@ -434,7 +442,7 @@ class LocalFileStorage:
                 # `_HashingWriter` deliberately exposes only the write/flush
                 # surface GzipFile uses; the cast narrows a typeshed mismatch,
                 # not the runtime contract documented on the class.
-                self._pack_dir_into(source, cast("IO[bytes]", counter))
+                self._pack_dir_into(source, cast("IO[bytes]", counter), overrides)
             digest = counter.digest
             size_bytes = counter.size_bytes
 
@@ -453,8 +461,11 @@ class LocalFileStorage:
             digest=digest, size_bytes=size_bytes, content_type="application/gzip"
         )
 
-    async def put_dir(self, source: Path) -> StoredObject:
-        return await asyncio.to_thread(self._put_dir_sync, source)
+    async def put_dir(
+        self, source: Path, *, overrides: Mapping[str, bytes] | None = None
+    ) -> StoredObject:
+        """Store the archive, substituting file contents during packing."""
+        return await asyncio.to_thread(self._put_dir_sync, source, overrides)
 
     # -- reads -----------------------------------------------------------
 

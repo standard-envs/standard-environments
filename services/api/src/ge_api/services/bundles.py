@@ -50,8 +50,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-import shutil
-import tempfile
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -679,14 +677,13 @@ async def prepare_bundle(
             else await storage.put_dir(source_dir)
         )
     elif not layered:
-        with tempfile.TemporaryDirectory() as directory:
-            copy = Path(directory) / "task"
-            await asyncio.to_thread(shutil.copytree, source_dir, copy, symlinks=True)
-            task = copy / "task.toml"
-            entries = await asyncio.to_thread(tree_entries, copy)
-            task.write_bytes(version_plugins(task.read_bytes(), entries))
-            digest = harbor_content_digest(copy)
-            stored = await storage.put_dir(copy)
+        entries = await asyncio.to_thread(tree_entries, source_dir)
+        versioned = await asyncio.to_thread(
+            version_plugins, (source_dir / "task.toml").read_bytes(), entries
+        )
+        overrides = {"task.toml": versioned}
+        digest = harbor_content_digest(source_dir, captured_files=overrides)
+        stored = await storage.put_dir(source_dir, overrides=overrides)
     else:
         stored = await storage.put_dir_layered(source_dir)
         async with parse_view(storage, stored.digest) as opened:

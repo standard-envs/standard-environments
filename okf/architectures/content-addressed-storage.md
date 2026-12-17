@@ -225,6 +225,12 @@ manifest and 3 tarball task archives in the dev database;
 Harbor digest and repoints their rows; an archive it cannot read is reported as a
 failure and the rest are still restored.
 
+For legacy directory archives, `put_dir` accepts replacement bytes for named
+files. The local and GCS adapters share one streaming tar writer. It substitutes
+only files already in the tree. A team task can therefore include its plugin
+fingerprint in the archived `task.toml` without copying or editing the checkout.
+Layered imports use `derive_bundle` for the same edit.
+
 The authenticated archive endpoint streams a layered bundle from these same CAS
 objects or relays a legacy gzip tar. See [task bundle downloads](task-bundle-downloads.md).
 

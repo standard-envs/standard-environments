@@ -131,8 +131,10 @@ class ObjectStorage(Protocol):
         """
         ...
 
-    async def put_dir(self, source: Path) -> StoredObject:
-        """Archive a directory and store it. Returns the archive's digest."""
+    async def put_dir(
+        self, source: Path, *, overrides: Mapping[str, bytes] | None = None
+    ) -> StoredObject:
+        """Archive the tree, substituting bytes for named files as it streams."""
         ...
 
     async def put_dir_layered(

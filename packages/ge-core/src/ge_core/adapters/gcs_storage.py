@@ -810,7 +810,10 @@ class GcsStorage:
             raise ValueError(f"staged source changed for {digest}")
         return stored
 
-    async def put_dir(self, source: Path) -> StoredObject:
+    async def put_dir(
+        self, source: Path, *, overrides: Mapping[str, bytes] | None = None
+    ) -> StoredObject:
+        """Stage the archive with file substitutions before hashing it."""
         source = Path(source)
         if not source.is_dir():
             raise NotADirectoryError(source)
@@ -818,7 +821,7 @@ class GcsStorage:
         os.close(fd)
         staged = Path(name)
         try:
-            await asyncio.to_thread(self._pack_archive, source, staged)
+            await asyncio.to_thread(self._pack_archive, source, staged, overrides)
             digest, size = await asyncio.to_thread(_digest_file, staged)
             stored, _created = await self._put_staged_file(
                 digest, staged, size, "application/gzip"
@@ -828,10 +831,15 @@ class GcsStorage:
             staged.unlink(missing_ok=True)
 
     @staticmethod
-    def _pack_archive(source: Path, target: Path) -> None:
+    def _pack_archive(
+        source: Path, target: Path, overrides: Mapping[str, bytes] | None = None
+    ) -> None:
+        """Use the same deterministic packer as the local store."""
         with target.open("wb") as handle:
             writer = _HashingWriter(handle)
-            LocalFileStorage._pack_dir_into(source, cast("IO[bytes]", writer))
+            LocalFileStorage._pack_dir_into(
+                source, cast("IO[bytes]", writer), overrides
+            )
 
     async def _layer_one_file(
         self, relative: str, path: Path

@@ -2484,3 +2484,21 @@ async def test_a_cancelled_file_download_counts_its_bytes_and_leaves_no_file(
 
     assert storage.bytes_read == len(payload)
     assert not target.exists()
+
+
+async def test_archive_overlay_keeps_the_source_unchanged(tmp_path: Path) -> None:
+    """The streamed archive substitutes a declaration without creating a second tree."""
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "task.toml").write_bytes(b"original")
+    (source / "other").write_bytes(b"keep")
+    stored = await storage.put_dir(
+        source, overrides={"task.toml": b"stored declaration"}
+    )
+    target = tmp_path / "download"
+    await storage.extract_dir(stored.digest, target)
+    assert (target / "task.toml").read_bytes() == b"stored declaration"
+    assert (target / "other").read_bytes() == b"keep"
+    assert (source / "task.toml").read_bytes() == b"original"
