@@ -375,8 +375,38 @@ async def test_a_start_pass_asks_each_benchmark_owing_debt(
         set_rebuild_starter(None)
 
     starter.assert_awaited_once_with("benchmark", B, False)
-    [(statement,), _] = session.scalars.call_args
-    assert statement.get_final_froms()[0].name == "reader_change_debts"
+    read = [
+        call.args[0].get_final_froms()[0].name for call in session.scalars.mock_calls
+    ]
+    assert read == ["reader_change_debts", "analyze_model_stats"]
+
+
+async def test_a_start_pass_asks_each_benchmark_with_an_unbuilt_reader_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A benchmark whose readers' answer is stored but whose setup has no readers' page
+    is started at worker start, as one owing debt is (PERF-MODEL-GROUPS)."""
+    monkeypatch.setattr(analyze_stats, "marked_owners", AsyncMock(return_value=set()))
+    monkeypatch.setattr(
+        public_benchmarks, "behind_listings", AsyncMock(return_value=set())
+    )
+    session = Mock(scalars=AsyncMock(side_effect=[[], [C]]))
+    starter = AsyncMock()
+    set_rebuild_starter(starter)
+    try:
+        assert await ask_owed_rebuilds(_factory(session)) == 1
+    finally:
+        set_rebuild_starter(None)
+
+    starter.assert_awaited_once_with("benchmark", C, False)
+    sql = str(
+        session.scalars.mock_calls[1].args[0].compile(dialect=postgresql.dialect())
+    )
+    # Only a benchmark with a readers' answer and a stored owner page owes one.
+    assert "analyze_model_stats.page IS NOT NULL" in sql
+    assert "FROM leaderboard_totals_audiences" in sql
+    assert "NOT (EXISTS (SELECT *" in sql
+    assert "FROM analyze_reader_model_stats" in sql
 
 
 def test_freshness_counts_the_reader_rows_of_its_own_manifest_only() -> None:

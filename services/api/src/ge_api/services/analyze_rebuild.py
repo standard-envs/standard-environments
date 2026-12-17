@@ -309,7 +309,7 @@ def _retry_start_pass() -> None:
 async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Start each owner still owing a pass, by a board mark, a dirty model setup or a
     listing behind its board, and count them; a failed read or start raises."""
-    from ge_api.services.analyze_stats import marked_owners
+    from ge_api.services.analyze_stats import marked_owners, unbuilt_reader_pages
     from ge_api.services.public_benchmarks import behind_listings
     from ge_api.services.reader_changes import owed_benchmarks
 
@@ -324,6 +324,9 @@ async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
             # A benchmark whose readers' answer owes routed debt (STA-878c).
             owed = await session.scalars(owed_benchmarks())
             owners |= {("benchmark", benchmark_id) for benchmark_id in owed}
+            # A setup whose readers' page was never built (PERF-MODEL-GROUPS).
+            unbuilt = await session.scalars(unbuilt_reader_pages())
+            owners |= {("benchmark", benchmark_id) for benchmark_id in unbuilt}
     except Exception:
         _retry_start_pass()
         raise

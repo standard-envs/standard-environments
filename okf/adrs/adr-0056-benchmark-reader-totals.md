@@ -5,7 +5,7 @@ description: "A custom benchmark's ordinary readers share one answer built with 
 resource: "services/api/src/ge_api/services/benchmark_reader_totals.py"
 tags: [adr, leaderboard, custom-benchmarks, permissions]
 status: stable
-timestamp: "2026-12-16"
+timestamp: "2026-12-17"
 sources:
   - "services/api/src/ge_api/services/benchmark_reader_totals.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
@@ -18,6 +18,9 @@ sources:
   - "services/api/tests/test_benchmark_reader_totals.py"
   - "services/api/src/ge_api/services/reader_changes.py"
   - "services/api/migrations/versions/20261216_reader_change_asks.py"
+  - "services/api/migrations/versions/20261217_reader_model_pages.py"
+  - "services/api/src/ge_api/services/analyze_stats.py"
+  - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/tests/test_reader_changes.py"
 related:
   - "okf/architectures/analyze-board.md"
@@ -160,7 +163,7 @@ record holds the parts later PRs build on.
      dependencies, the benchmark owes no debt, no waiting ask names the benchmark, one of its
      groups or families, a digest its totals hold, or everything, and no score queue row names
      one of its families. The digest clause reaches the benchmarks routing does, so a digest
-     ask leaves every other benchmark fresh. Nothing reads it until STA-879.
+     ask leaves every other benchmark fresh. The readers' Model page step reads it (decision 10).
    - *Not captured.* Accounts, identities, organization members and shares: the scope is built
      with no account (decision 2) and reads none of their columns, and each read checks the
      reader's own grant. A run group's pause, cancel, submitter and organization:
@@ -187,6 +190,17 @@ record holds the parts later PRs build on.
    | scored evidence | `trial_outcomes`, `job_outcomes` | queue for the drain's own writes; capture of their backfills' UPDATEs | family |
    | page inputs | `benchmark_membership_snapshots`, `leaderboard_groups`, `leaderboard_model_settings`, `leaderboard_model_groups` | capture on each | benchmark B |
    | configuration efforts | `configuration_observed_efforts` | capture | digest |
+
+10. **The readers' Model groups page is stored, not yet served (STA-879, Model).**
+    `rebuild_benchmark` ends with `store_reader_model_pages`, after the reader step. It scores the
+    benchmark's one model setup with no principal, from `reader_folded_evidence`: the owner's
+    rows outside the manifest's replaced keys plus the readers' rows, read only while
+    `reader_fresh` holds. Tasks and runs use the terms `reader_group_scope` counts with. The page
+    goes to `analyze_reader_model_stats`, which Zero does not publish, so its evidence parts stay
+    in the row. Its page id is derived with audience `audience:ordinary`; owner page ids are
+    unchanged. The row is stamped with the manifest generation, base generation and owner page
+    build it used, and a build whose stamp moved before its write is dropped. Standard pages,
+    summaries and dataset setups follow in STA-879a-d, and STA-880 serves them.
 
 ## Consequences
 
@@ -257,6 +271,9 @@ record holds the parts later PRs build on.
   today's live read until personal answers exist (STA-882).
 - Comparing types strictly can replace a family that an untyped comparison would call equal.
   That costs a stored row and never shows a wrong answer.
+- STA-879 Model's migration (`2c0ad28c06cb`) creates `analyze_reader_model_stats` with foreign
+  keys to `leaderboard_model_settings` and `custom_benchmarks`, holding a SHARE ROW EXCLUSIVE
+  lock on each until it commits, so it ships in a release of its own, before STA-879a's.
 
 ## Rejected
 

@@ -20,7 +20,7 @@ REBUILD_LINE = re.compile(
     r" mark_score=\d+ mark_data=\d+ mark_definition=\d+"
     r" listing_hold_analysis=\d+ listing_hold_measures=\d+ groups_ms=\d+ judge_ms=\d+"
     r" setups_ms=\d+ listing_ms=\d+ rounds_ms=\d+ totals_ms=\d+ readers_ms=\d+"
-    r" other_ms=\d+"
+    r" reader_pages_ms=\d+ other_ms=\d+"
     r" total_ms=\d+"
     r" lock_ms=\d+ leaderboard_ms=\d+ selection_ms=\d+ descriptive_ms=\d+"
     r" statistics_ms=\d+ sectors_ms=\d+ clean_ms=\d+ page_ms=\d+ parts_ms=\d+"
@@ -102,8 +102,8 @@ async def test_passes_open_at_once_in_one_loop_keep_their_own_laps_and_counts(
 
 
 def test_the_reader_step_is_its_own_phase_of_the_line(caplog, monkeypatch) -> None:
-    """A benchmark pass's reader debt step logs as `readers_ms`, not inside `other_ms`,
-    and the phases with `other_ms` still add up to `total_ms`."""
+    """A benchmark pass's reader debt and reader page steps log as `readers_ms` and
+    `reader_pages_ms`, not in `other_ms`, and the phases still add up to `total_ms`."""
     now = _fake_clock(monkeypatch)
     caplog.clear()
     with pass_timing.timed_pass("benchmark", UUID(int=7)):
@@ -111,12 +111,15 @@ def test_the_reader_step_is_its_own_phase_of_the_line(caplog, monkeypatch) -> No
             now[0] += 1
         with pass_timing.pass_lap("readers"):
             now[0] += 3
+        with pass_timing.pass_lap("reader_pages"):
+            now[0] += 2
         now[0] += 0.5
 
     line = _the_pass(caplog)
-    assert [line["rounds_ms"], line["readers_ms"], line["other_ms"]] == [
-        1000,
-        3000,
-        500,
-    ]
-    assert line["total_ms"] == 4500
+    assert [
+        line["rounds_ms"],
+        line["readers_ms"],
+        line["reader_pages_ms"],
+        line["other_ms"],
+    ] == [1000, 3000, 2000, 500]
+    assert line["total_ms"] == 6500

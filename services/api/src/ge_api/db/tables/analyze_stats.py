@@ -135,6 +135,25 @@ class AnalyzeModelStats(StoredModelPage, Base):
     )
 
 
+class AnalyzeReaderModelStats(StoredModelPage, Base):
+    """A benchmark model setup's page as its ordinary readers see it (ADR-0056); Zero
+    does not publish it, so its evidence parts stay in the row, not in board parts."""
+
+    __tablename__ = "analyze_reader_model_stats"
+    benchmark_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"), index=True
+    )
+    #: `{part: {digest, content}}`, the shape `restore_evidence` reads board parts in.
+    evidence_parts: Mapped[dict[str, Any] | None] = mapped_column(JSONB, deferred=True)
+    #: The readers' answer (manifest generation, base generation) the page was built on.
+    reader_generation: Mapped[int | None] = mapped_column(sa.BigInteger)
+    base_generation: Mapped[int | None] = mapped_column(sa.BigInteger)
+    #: The owner's setup page build it follows: a save or member change rebuilds it.
+    owner_computed_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+
+
 class AnalyzeDatasetModelStats(StoredModelPage, Base):
     """A public dataset's model setup, shared or personal, as its preparer sees it."""
 

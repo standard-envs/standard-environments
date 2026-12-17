@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     LeaderboardGroup,
     LeaderboardModelSettings,
     LeaderboardTaskTotals,
+    LeaderboardTotalsAudience,
     LeaderboardTotalsCreator,
     ScoreRefreshQueue,
     Task,
@@ -279,6 +280,34 @@ async def folded_evidence(session: AsyncSession, owner: Owner) -> sa.CTE | None:
         )
         return stored_evidence(pool.subquery("folded_totals"))
     return stored_evidence(own.subquery("folded_totals"))
+
+
+async def reader_folded_evidence(
+    session: AsyncSession, benchmark_id: UUID
+) -> sa.CTE | None:
+    """A benchmark's ordinary readers' attempts: the owner's rows outside the families
+    their answer replaces, then their own rows; None unless that answer is fresh."""
+    from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
+    from ge_api.services.reader_changes import reader_fresh
+
+    manifest = LeaderboardTotalsAudience
+    # One statement, so the replaced families are those the freshness check saw.
+    replaced = await session.scalar(
+        sa.select(manifest.replaced_keys).where(
+            manifest.benchmark_id == benchmark_id,
+            manifest.audience == ORDINARY_AUDIENCE,
+            reader_fresh(benchmark_id),
+        )
+    )
+    if replaced is None:
+        return None
+    totals = LeaderboardTaskTotals
+    held = (totals.owner_kind == "benchmark", totals.owner_id == benchmark_id)
+    pool = sa.select(totals).where(
+        *held, totals.creator == "", totals.task_key.not_in(replaced)
+    )
+    readers = sa.select(totals).where(*held, totals.creator == ORDINARY_AUDIENCE)
+    return stored_evidence(pool.union_all(readers).subquery("reader_folded_totals"))
 
 
 async def owner_scope(session: AsyncSession, owner: Owner) -> RoundScope | None:

@@ -34,6 +34,7 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
     AnalyzeModelStats,
+    AnalyzeReaderModelStats,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CustomBenchmark,
@@ -41,6 +42,7 @@ from ge_api.db.tables import (
     LeaderboardGroup,
     LeaderboardModelGroup,
     LeaderboardModelSettings,
+    LeaderboardTotalsAudience,
     RunGroup,
     RunGroupTask,
     StoredBenchmarkRoundRow,
@@ -159,7 +161,7 @@ from ge_api.services.metric_registry import (
     MetricRow,
     metric_row,
 )
-from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
+from ge_api.services.model_setup_tables import SETUP_KINDS, lock_setup, setup_kind
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
 from ge_api.services.pass_timing import (
     DRAIN_BOARD_TIMING,
@@ -1173,9 +1175,10 @@ async def _keep_page(
     runs: Sequence[UUID],
     named: Sequence[UUID],
     tasks: list[UUID],
+    audience: str = "",
 ) -> None:
     """Keep *page* on *row* with what a viewer must see to read it and its score flags;
-    *key* is its owner, group and partition, which with its coverage derive its id."""
+    *key* (owner, group and partition) with coverage and audience derives its id."""
     with pass_lap("page"):
         if row.board_id is None:
             row.board_id = uuid4()
@@ -1187,16 +1190,22 @@ async def _keep_page(
         row.page_trial_ids = covered
         row.named_run_group_ids = list(named)
         row.task_ids = tasks
-        row.page_id = page_id_for(*key, covered, runs, named, tasks)
+        row.page_id = page_id_for(*key, covered, runs, named, tasks, audience)
         row.page = json.loads(page.model_dump_json())
         row.page["evidence_board_id"] = str(row.board_id)
         row.page[SAVED_ORDER] = True
         # `task_keys` is never dumped (no response carries it); the row keeps it here.
         if group:
             row.page["task_keys"] = page.task_keys
-        await store_evidence(
-            session, row.board_id, split_evidence(row.page, row.page_id)
-        )
+        parts = split_evidence(row.page, row.page_id)
+        if isinstance(row, AnalyzeReaderModelStats):
+            # Zero publishes board parts, so a reader page's stay in its row (ADR-0056).
+            row.evidence_parts = {
+                part.part: {"digest": part.digest, "content": part.content}
+                for part in parts
+            }
+        else:
+            await store_evidence(session, row.board_id, parts)
         row.page_orders = page_orders(page.items)
         updating, row.scores_stale = await scores_state(session, tasks)
         # A mark that outlives this rebuild (set while it ran) keeps the page updating.
@@ -3097,7 +3106,133 @@ async def rebuild_benchmark(
 
     with pass_lap("readers"):
         readers = await store_reader_debt(sessions, benchmark_id)
-    return remarked | setups | stored | readers
+    # Built from the answer the reader step just left, as ordinary readers see it.
+    with pass_lap("reader_pages"):
+        pages = await store_reader_model_pages(sessions, benchmark_id)
+    return remarked | setups | stored | readers | pages
+
+
+def reader_page_stamp(benchmark_id: UUID, settings_id: UUID) -> sa.Select[Any]:
+    """What a setup's readers' page is built on, in one read: the readers' answer
+    (generation, base generation) and the owner's page build; no row unless fresh."""
+    from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
+    from ge_api.services.reader_changes import reader_fresh
+
+    manifest = LeaderboardTotalsAudience
+    owner_build = (
+        sa.select(AnalyzeModelStats.computed_at)
+        .where(AnalyzeModelStats.settings_id == settings_id)
+        .scalar_subquery()
+    )
+    return sa.select(manifest.generation, manifest.base_generation, owner_build).where(
+        manifest.benchmark_id == benchmark_id,
+        manifest.audience == ORDINARY_AUDIENCE,
+        reader_fresh(benchmark_id),
+    )
+
+
+def unbuilt_reader_pages() -> sa.Select[tuple[UUID]]:
+    """Every benchmark with a readers' answer and an owner's setup page but no readers'
+    page, which a start pass asks to rebuild, as it does one owing reader debt."""
+    from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
+
+    manifest = LeaderboardTotalsAudience
+    return (
+        sa.select(AnalyzeModelStats.benchmark_id)
+        .where(
+            AnalyzeModelStats.page.is_not(None),
+            sa.exists().where(
+                manifest.benchmark_id == AnalyzeModelStats.benchmark_id,
+                manifest.audience == ORDINARY_AUDIENCE,
+            ),
+            ~sa.exists().where(
+                AnalyzeReaderModelStats.settings_id == AnalyzeModelStats.settings_id
+            ),
+        )
+        .distinct()
+    )
+
+
+async def store_reader_model_pages(
+    sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
+) -> RebuildPass:
+    """Build a benchmark's setup as its ordinary readers see it, unless it is built on
+    the current answer and owner build; a failure fails the pass."""
+    from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
+    from ge_api.services.leaderboard_model_groups import build_reader_model_page
+
+    built_on = (
+        AnalyzeReaderModelStats.reader_generation,
+        AnalyzeReaderModelStats.base_generation,
+        AnalyzeReaderModelStats.owner_computed_at,
+    )
+    settings_id: UUID | None = None
+    try:
+        async with reading(sessions)() as read:
+            settings_id = await read.scalar(
+                sa.select(LeaderboardModelSettings.id).where(
+                    LeaderboardModelSettings.custom_benchmark_id == benchmark_id
+                )
+            )
+            if settings_id is None:
+                return RebuildPass()
+            stamp_of = reader_page_stamp(benchmark_id, settings_id)
+            stamp = (await read.execute(stamp_of)).first()
+            kept = (
+                await read.execute(
+                    sa.select(*built_on).where(
+                        AnalyzeReaderModelStats.settings_id == settings_id
+                    )
+                )
+            ).first()
+            benchmark = await read.get(CustomBenchmark, benchmark_id)
+            if stamp is None or benchmark is None or tuple(kept or ()) == tuple(stamp):
+                return RebuildPass()
+            built = await build_reader_model_page(read, benchmark)
+            if built is None:
+                # Not fresh: the change still waiting asks for the next pass.
+                return RebuildPass()
+            covered, runs = _carried((), built.page.items if built.page else [])
+            tasks = sorted({*await _trial_tasks(read, covered), *built.compared})
+        async with sessions() as session, session.begin():
+            await lock_setup(session, settings_id)
+            if tuple((await session.execute(stamp_of)).first() or ()) != tuple(stamp):
+                # A newer answer or owner build committed; its own pass rebuilds.
+                return RebuildPass()
+            row = await session.get(AnalyzeReaderModelStats, settings_id)
+            if row is None:
+                row = AnalyzeReaderModelStats(
+                    settings_id=settings_id, benchmark_id=benchmark_id
+                )
+                session.add(row)
+            row.trial_ids, row.run_group_ids = covered, runs
+            if built.page is None:
+                # Kept with its stamp, so a start pass does not ask for it again.
+                row.page = row.page_id = row.evidence_parts = None
+            else:
+                await _keep_page(
+                    session,
+                    row,
+                    built.page,
+                    (benchmark_id, settings_id, ""),
+                    covered,
+                    runs,
+                    runs,
+                    tasks,
+                    audience=ORDINARY_AUDIENCE,
+                )
+            row.reader_generation, row.base_generation, row.owner_computed_at = stamp
+            row.computed_at = sa.func.now()
+    except Exception as exc:
+        logger.warning(
+            "reader model page failed benchmark=%s setup=%s type=%s error=%s",
+            benchmark_id,
+            settings_id,
+            type(exc).__name__,
+            exc,
+        )
+        return RebuildPass(failed=True)
+    return RebuildPass()
 
 
 async def _refresh_dataset_group_saved(

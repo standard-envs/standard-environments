@@ -150,8 +150,9 @@ async def model_group_context(
     """Load one authorized evidence source, *evidence* when given, and the independent
     saved definitions."""
     if owner.benchmark is not None:
-        assert owner.principal is not None
+        # With no principal, the caller's evidence is the ordinary readers' (ADR-0056).
         if evidence is None:
+            assert owner.principal is not None
             evidence = benchmark_evidence(owner.benchmark, owner.principal)
         tasks = await visible_benchmark_group_tasks(
             session, owner.benchmark, owner.principal
@@ -907,6 +908,40 @@ async def model_group_page(
         scores_updating=updating,
         scores_stale=stale,
     ).with_scored(aggregated, task_keys)
+
+
+@dataclass(frozen=True)
+class ReaderModelPage:
+    """A benchmark setup's page as its ordinary readers see it (None when they have
+    none) and the families it compares."""
+
+    page: LeaderboardModelPage | None
+    compared: list[UUID]
+
+
+async def build_reader_model_page(
+    session: AsyncSession, benchmark: CustomBenchmark
+) -> ReaderModelPage | None:
+    """Score a setup from its benchmark's ordinary readers' folded totals, with their
+    task and run access; None while their answer is not fresh."""
+    from ge_api.services.leaderboard_totals import reader_folded_evidence
+
+    evidence = await reader_folded_evidence(session, benchmark.benchmark_id)
+    if evidence is None:
+        return None
+    owner = ModelGroupOwner(benchmark.benchmark_id, None, benchmark)
+    context = await model_group_context(session, owner, evidence)
+    if context.row is None or not context.groups:
+        return ReaderModelPage(None, [])
+    try:
+        # `_families` raises, as the owner's build does, for a task the readers lack.
+        families = _families(context, _definition(context))
+        page = await model_group_page(
+            session, context, limit=max(1, len(context.groups)), use_prepared=False
+        )
+    except BenchmarkRevisionNotFound:
+        return ReaderModelPage(None, [])
+    return ReaderModelPage(page, [UUID(key) for key in families.values()])
 
 
 async def store_model_group_settings(

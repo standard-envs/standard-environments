@@ -64,15 +64,15 @@ def page_id_for(
     runs: Iterable[UUID],
     named: Iterable[UUID],
     tasks: Iterable[UUID],
+    audience: str = "",
 ) -> UUID:
-    """The id of a stored page, derived from its partition and coverage, so changed
-    coverage changes the id and no old allow list matches the new page."""
+    """The id of a stored page, derived from its partition, coverage and audience (none
+    for the owner's), so no allow list matches another coverage or audience."""
     digest = hashlib.sha256()
     for ids in (trials, runs, named, tasks):
         digest.update(b"|" + b",".join(sorted(str(i).encode() for i in ids)))
-    return uuid5(
-        PAGE_NAMESPACE, f"{benchmark_id}/{group_id}/{partition_id}/{digest.hexdigest()}"
-    )
+    name = f"{benchmark_id}/{group_id}/{partition_id}/{digest.hexdigest()}"
+    return uuid5(PAGE_NAMESPACE, f"{name}/{audience}" if audience else name)
 
 
 def page_orders(items: Sequence[BenchmarkLeaderboardRow]) -> dict[str, list[int]]:

@@ -1,0 +1,49 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/12-17-26-mac-perf-model-groups"
+  at: "2026-12-17T06:41:33.568811Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because its depends_on analyze-board.md changed. Searched campaigns.md for analyze-board, analyze_reader_model_stats, reader_pages, store_reader_model_pages and reader_folded_evidence: its one analyze-board use is round completion on a Standard saved group's stored page, which this change does not touch. The rest of the note was not read."
+  details: "No text change: this PR stores the ordinary readers' Model groups page in a new table that nothing reads yet; round conversion reads the owner's stored pages as before."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/12-17-26-mac-perf-model-groups"
+  at: "2026-12-17T06:41:41.365168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because each covers db/tables/__init__.py, whose only change is one AnalyzeReaderModelStats import and export. Searched each note for analyze_reader_model_stats, AnalyzeReaderModelStats, analyze_model_stats and AnalyzeModelStats: none names them (0 matches each). The notes were not otherwise read."
+  details: "No text change: db/tables/__init__.py exports the new AnalyzeReaderModelStats table; nothing these notes describe changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/12-17-26-mac-perf-model-groups"
+  at: "2026-12-17T06:41:41.365168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because each covers db/tables/__init__.py, whose only change is one AnalyzeReaderModelStats import and export. Searched each note for analyze_reader_model_stats, AnalyzeReaderModelStats, analyze_model_stats and AnalyzeModelStats: none names them (0 matches each). The notes were not otherwise read."
+  details: "No text change: db/tables/__init__.py exports the new AnalyzeReaderModelStats table; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/12-17-26-mac-perf-model-groups"
+  at: "2026-12-17T06:41:41.365168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because each covers db/tables/__init__.py, whose only change is one AnalyzeReaderModelStats import and export. Searched each note for analyze_reader_model_stats, AnalyzeReaderModelStats, analyze_model_stats and AnalyzeModelStats: none names them (0 matches each). The notes were not otherwise read."
+  details: "No text change: db/tables/__init__.py exports the new AnalyzeReaderModelStats table; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/12-17-26-mac-perf-model-groups"
+  at: "2026-12-17T06:41:41.365168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because each covers db/tables/__init__.py, whose only change is one AnalyzeReaderModelStats import and export. Searched each note for analyze_reader_model_stats, AnalyzeReaderModelStats, analyze_model_stats and AnalyzeModelStats: none names them (0 matches each). The notes were not otherwise read."
+  details: "No text change: db/tables/__init__.py exports the new AnalyzeReaderModelStats table; nothing these notes describe changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/12-17-26-mac-perf-model-groups"
+  at: "2026-12-17T06:42:08.449565Z"
+  kind: reread
+  status: unknown
+  method: "Read lines 1340-1420 (reader totals and the new readers' Model groups page section) and 2530-2552 (rebuild timing fields) against analyze_stats.store_reader_model_pages, reader_page_stamp, unbuilt_reader_pages and _keep_page, leaderboard_totals.reader_folded_evidence, leaderboard_groups.visible_run_scope and visible_benchmark_group_tasks, leaderboard_model_groups.build_reader_model_page and _families, analyze_rebuild.ask_owed_rebuilds and pass_timing.Phase at this branch's head. The rest of the note was not re-read."
+  details: "PERF-MODEL-GROUPS (STA-879 Model): added the readers' Model groups page section (evidence fold, no-principal access, private row with in-row evidence parts and audience page id, stamp and lock re-check, failure log, start-pass ask, what is not built yet), replaced 'Nothing reads the reader rows' and added reader_pages_ms to the rebuild line's fields.\nRetraction: Retracting: the reread named lines 1340-1360 and 2530-2540 before they were displayed in this session."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/12-17-26-mac-perf-model-groups"
+  at: "2026-12-17T06:42:27.070118Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1340-1420 (reader totals and the new readers' Model groups page section) and 2528-2552 (rebuild timing fields) against analyze_stats.store_reader_model_pages, reader_page_stamp, unbuilt_reader_pages and _keep_page, leaderboard_totals.reader_folded_evidence, leaderboard_groups.visible_run_scope and visible_benchmark_group_tasks, leaderboard_model_groups.build_reader_model_page and _families, analyze_rebuild.ask_owed_rebuilds and pass_timing.Phase at this branch's head. The rest of the note was not re-read."
+  details: "PERF-MODEL-GROUPS (STA-879 Model): added the readers' Model groups page section (evidence fold, no-principal access, private row with in-row evidence parts and audience page id, stamp and lock re-check, failure log, start-pass ask, what is not built yet), replaced 'Nothing reads the reader rows' and added reader_pages_ms to the rebuild line's fields."

@@ -23,6 +23,7 @@ covers:
   - "services/api/migrations/versions/20261126_heal_holed_group_boards.py"
   - "services/api/migrations/versions/20261202_benchmark_access_marks_boards.py"
   - "services/api/migrations/versions/20261208_member_access_keys.py"
+  - "services/api/migrations/versions/20261217_reader_model_pages.py"
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/leaderboard_evidence_parts.py"
@@ -1386,7 +1387,35 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
   is routed to) or everything, and no score queue row names one of its families.
 - **Deletion.** Deleting a benchmark deletes its debt with its audience rows, at both points.
 
-Nothing reads the reader rows or `reader_fresh` yet (STA-879).
+### The readers' Model groups page (STA-879, Model)
+
+A benchmark pass ends with `store_reader_model_pages` (`analyze_stats.py:3077`), after the
+reader step, timed as its `reader_pages` phase. It stores the benchmark's one model setup as
+ordinary readers see it. Nothing serves it yet (STA-880).
+
+- **Evidence.** `reader_folded_evidence` (`leaderboard_totals.py:285`) reads the manifest's
+  `replaced_keys` in the statement that checks `reader_fresh`. With a fresh answer it folds the
+  owner's `creator = ''` rows outside those keys with the `audience:ordinary` rows; with none it
+  returns None and nothing is built.
+- **Access.** `build_reader_model_page` scores the setup with no principal. Its tasks are
+  `task_visible_to(None, benchmark_id=B)` and its runs `shared_group(None, RunGroup,
+  benchmark_id=B)` (`leaderboard_groups.py:115`), the terms `reader_group_scope` counts with.
+- **Row.** `analyze_reader_model_stats` holds one row per setup. `_keep_page` derives its page
+  id with audience `audience:ordinary`, so it differs from the owner's page id for the same
+  coverage; owner page ids are unchanged. Zero does not publish the table, so the evidence parts
+  stay in the row's `evidence_parts`, not in `analyze_board_parts`.
+- **Stamp.** The row keeps the manifest generation, base generation and the owner page's
+  `computed_at` it was built on (`reader_page_stamp`, no row unless `reader_fresh` holds). A pass
+  whose stamp matches skips. Under the setup lock the stamp is read again, and a build whose
+  stamp moved is dropped for the pass that moved it. When the readers get no page (no saved
+  group, or a setup their live read refuses with `BenchmarkRevisionNotFound`), the row keeps its
+  stamp with no page.
+- **Failure and recovery.** A failure logs `reader model page failed benchmark=<id>
+  setup=<id> type=<exception> error=<message>` and fails the pass. `ask_owed_rebuilds` also starts
+  each benchmark that has a readers' manifest and a stored owner setup page but no readers' row
+  (`unbuilt_reader_pages`).
+- **Not built yet.** Standard group and partition pages, comparison summaries and dataset setups
+  (STA-879a-d).
 
 ## Tool names, judges and sectors (2026-11-04)
 
@@ -2517,7 +2546,8 @@ counts `again`, `groups`, `partitions`, `held`, `setups`, `mark_score`, `mark_da
 `mark_definition`, `listing_hold_analysis` and `listing_hold_measures`, then `groups_ms`, `judge_ms`,
 `setups_ms`, `listing_ms`, `rounds_ms`, `totals_ms` (a dataset pass's creator totals step,
 0 on a benchmark pass), `readers_ms` (a benchmark pass's reader debt step, STA-878c, 0 on a
-dataset pass), `other_ms` and `total_ms`, then `lock_ms`,
+dataset pass), `reader_pages_ms` (a benchmark pass's readers' Model page step, 0 on a dataset
+pass), `other_ms` and `total_ms`, then `lock_ms`,
 `leaderboard_ms`, `selection_ms`, `descriptive_ms`, `statistics_ms`, `sectors_ms`,
 `clean_ms`, `page_ms`, `parts_ms`, `inputs_ms`, `keys_ms` and `setup_wait_ms`, each as `name=value`.
 

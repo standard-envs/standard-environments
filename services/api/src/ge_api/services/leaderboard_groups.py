@@ -153,10 +153,15 @@ def visible_benchmark_runs(
 
 
 def visible_run_scope(
-    benchmark: CustomBenchmark, principal: Principal
+    benchmark: CustomBenchmark, principal: Principal | None
 ) -> tuple[sa.ColumnElement[bool], ...]:
     """The benchmark's runs a principal's leaderboard counts: shared-reader scope when
-    live published, else their own or shared non-private runs."""
+    live published, else their own or shared runs; with none, its ordinary readers'."""
+    if principal is None:
+        return (
+            RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+            shared_group(None, RunGroup, benchmark_id=benchmark.benchmark_id),
+        )
     return visible_benchmark_runs(
         benchmark.benchmark_id, principal, benchmark=benchmark
     )
@@ -448,10 +453,10 @@ def stored_definition(
 async def visible_benchmark_group_tasks(
     session: AsyncSession,
     benchmark: CustomBenchmark,
-    principal: Principal,
+    principal: Principal | None,
 ) -> list[Task]:
     """Read current members' task families: a member, or another version of one that
-    ran in an authorized slot; a removed member's family is no longer offered."""
+    ran in an authorized slot; with no principal, as its ordinary readers see them."""
     members = _member_families(benchmark).subquery()
     ran = (
         sa.select(RunGroupTask.task_id)
@@ -463,7 +468,11 @@ async def visible_benchmark_group_tasks(
         sa.select(Task)
         .join(members, sa.and_(Task.org == members.c.org, Task.name == members.c.name))
         .where(
-            public_task() if is_live_public(benchmark) else visible_to(principal),
+            task_visible_to(None, benchmark_id=benchmark.benchmark_id)
+            if principal is None
+            else public_task()
+            if is_live_public(benchmark)
+            else visible_to(principal),
             sa.or_(
                 Task.task_id.in_(ran),
                 Task.task_id.in_(
