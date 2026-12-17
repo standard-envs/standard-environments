@@ -248,6 +248,7 @@ def test_provision_restarts_running_signer_with_updated_unit(provision_activatio
         "ge-runner-image-builder.service"
     }
     assert calls.read_text().splitlines() == [
+        "is-active --quiet ge-runner-image-builder",
         "daemon-reload",
         "enable ge-runner-image-builder",
         "restart ge-runner-image-builder",
@@ -292,6 +293,17 @@ def provision_activation_host(tmp_path):
     control.write_text(
         "#!/bin/sh\n"
         f'echo "$*" >> "{calls}"\n'
+        'if [ "$1" = is-active ]; then\n'
+        f'  [ -f "{active}" ] || exit 4\n'
+        f'  if grep -qx stopped "{active}"; then exit 3; fi\n'
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$1" = "$FAIL_RECOVERY" ] && '
+        f'[ "$(readlink "{current}")" != "$RELEASE" ]; then exit 1; fi\n'
+        'if [ "$1" = stop ]; then\n'
+        f'  [ -f "{active}" ] || exit 5\n'
+        f'  echo stopped > "{active}"\n'
+        "fi\n"
         'if [ "$1" = "${FAIL_STEP:-}" ] && '
         f'[ "$(grep -c "^$1" "{calls}")" = 1 ]; then exit 1; fi\n'
         'if [ "$1" = restart ]; then\n'
@@ -300,6 +312,10 @@ def provision_activation_host(tmp_path):
         f'    echo stopped > "{active}"; exit 1\n'
         "  fi\n"
         f'  cp "{installed}/ge-runner-image-builder.service" "{active}"\n'
+        '  if [ -n "$AFTER_RESTART" ] && '
+        f'[ "$(readlink "{current}")" = "$RELEASE" ]; then\n'
+        '    kill -"$AFTER_RESTART" "$PPID"\n'
+        "  fi\n"
         "fi\n"
     )
     control.chmod(0o755)
@@ -398,6 +414,7 @@ def test_failed_provision_restores_previous_release_and_units(
     ).read_text() == "previous ge-runner-image-builder.service"
     assert active.read_text() == "previous ge-runner-image-builder.service"
     assert calls.read_text().splitlines() == [
+        "is-active --quiet ge-runner-image-builder",
         "daemon-reload",
         "enable ge-runner-image-builder",
         "restart ge-runner-image-builder",
@@ -451,7 +468,10 @@ def test_failed_unit_activation_restores_previous_release_and_units(
         installed / "ge-runner-image-builder.service"
     ).read_text() == "previous ge-runner-image-builder.service"
     assert active.read_text() == "previous ge-runner-image-builder.service"
-    assert calls.read_text().splitlines() == expected
+    assert calls.read_text().splitlines() == [
+        "is-active --quiet ge-runner-image-builder",
+        *expected,
+    ]
     assert not list(cache.glob("signer-unit.*"))
     assert not (cache / "uv-calls").exists()
 
@@ -511,6 +531,7 @@ def test_interrupted_activation_preserves_rollback_pair(
         )
         assert retry.returncode == 1, retry.stderr
         assert not (cache / "uv-calls").exists()
+    assert not (cache / "signer-rollback").exists()
     if first_install:
         assert not current.is_symlink()
         assert not unit.exists()
@@ -518,6 +539,76 @@ def test_interrupted_activation_preserves_rollback_pair(
         assert current.resolve() == old
         assert unit.read_text() == previous
         assert active.read_text() == previous
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize(
+    ("prior", "signal", "fail_recovery"),
+    [
+        ("absent", "TERM", False),
+        ("active", "TERM", False),
+        ("stopped", "TERM", False),
+        ("absent", "KILL", False),
+        ("active", "KILL", False),
+        ("absent", "TERM", True),
+        ("active", "TERM", True),
+    ],
+)
+def test_interrupted_restart_restores_signer_activity(
+    provision_activation_host, prior, signal, fail_recovery
+):
+    """Restore the running state even when recovery resumes on the next install."""
+    executable, env, current, old, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    unit = installed / "ge-runner-image-builder.service"
+    previous = unit.read_text()
+    if prior == "absent":
+        current.unlink()
+        unit.unlink()
+        active.unlink()
+    elif prior == "stopped":
+        active.write_text("stopped\n")
+    recovery = "restart" if prior == "active" else "stop"
+    marker = cache / "signer-rollback"
+    result = subprocess.run(
+        ["bash", str(executable)],
+        env={
+            **env,
+            "FAIL_CANDIDATE": "0",
+            "AFTER_RESTART": signal,
+            "FAIL_RECOVERY": recovery if fail_recovery else "",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == (-9 if signal == "KILL" else 1), result.stderr
+    if signal == "KILL" or fail_recovery:
+        assert marker.exists()
+        assert active.read_text() == (Path(env["here"]) / unit.name).read_text()
+        calls.write_text("")
+        # Fail the next activation after recovery has restored the prior state.
+        retry = subprocess.run(
+            ["bash", str(executable)],
+            env={**env, "FAIL_STEP": "enable"},
+            capture_output=True,
+            text=True,
+        )
+        assert retry.returncode == 1, retry.stderr
+        replay = calls.read_text().splitlines()
+        assert replay[0] == "daemon-reload"
+        assert replay.index(f"{recovery} ge-runner-image-builder") < replay.index(
+            "enable ge-runner-image-builder"
+        )
+    assert active.read_text() == (previous if prior == "active" else "stopped\n")
+    if prior == "absent":
+        assert not current.is_symlink()
+        assert not unit.exists()
+    else:
+        assert current.resolve() == old
+        assert unit.read_text() == previous
+    assert not marker.exists()
+    assert not (cache / "uv-calls").exists()
 
 
 @pytest.mark.parametrize("failed", [False, True])
@@ -531,6 +622,7 @@ def test_provision_prunes_uv_cache_only_after_success(
     )
     current.unlink()
     (installed / "ge-runner-image-builder.service").unlink()
+    active.unlink()
     env["FAIL_CANDIDATE"] = "1" if failed else "0"
     env["FAIL_PRUNE"] = "1" if prune_failed else "0"
     result = subprocess.run(
@@ -551,6 +643,7 @@ def test_provision_prunes_uv_cache_only_after_success(
         else:
             assert result.stderr == ""
         assert calls.read_text().splitlines() == [
+            "is-active --quiet ge-runner-image-builder",
             "daemon-reload",
             "enable ge-runner-image-builder",
             "restart ge-runner-image-builder",

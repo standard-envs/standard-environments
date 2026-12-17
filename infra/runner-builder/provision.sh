@@ -119,16 +119,16 @@ unit=/etc/systemd/system/ge-runner-image-builder.service
 backup="${cache}/signer-unit.previous"
 snapshot="${cache}/signer-rollback"
 
-# Retire the marker before removing either half of the saved configuration.
+# Retire the marker before removing the saved state.
 finish_activation() {
   rm -f "${snapshot}"
-  rm -f "${snapshot}.link" "${backup}"
+  rm -f "${snapshot}.link" "${snapshot}.active" "${backup}"
 }
 
 # Replay the same snapshot if an interruption also stopped a previous rollback.
 restore_signer() {
   [[ -f "${snapshot}" ]] || return 0
-  local previous
+  local previous action=stop
   previous=$(cat "${snapshot}.link")
   if [[ -n "${previous}" ]]; then
     ln -sfn "${previous}" /srv/ge-runner-release.new
@@ -142,8 +142,17 @@ restore_signer() {
     rm -f "${unit}"
   fi
   systemctl daemon-reload
-  if [[ -n "${previous}" ]] && ! systemctl restart ge-runner-image-builder; then
-    echo "runner signer rollback restart failed" >&2
+  if [[ -n "${previous}" && -f "${snapshot}.active" ]]; then
+    action=restart
+  elif [[ ! -f "${unit}" ]]; then
+    # An interrupted first install can leave no loaded unit to stop (status 4).
+    local status=0
+    systemctl is-active --quiet ge-runner-image-builder || status=$?
+    if (( status == 4 )); then action=; fi
+  fi
+  if [[ -n "${action}" ]] && ! systemctl "${action}" ge-runner-image-builder; then
+    echo "runner signer rollback ${action} failed" >&2
+    return 1
   fi
   finish_activation
   echo "runner signer provision failed; restored previous configuration" >&2
@@ -159,7 +168,12 @@ if [[ -f "${unit}" ]]; then
 else
   rm -f "${backup}"
 fi
-# Publish the pair under provision.lock before the first live change.
+if systemctl is-active --quiet ge-runner-image-builder; then
+  : >"${snapshot}.active"
+else
+  rm -f "${snapshot}.active"
+fi
+# Publish the snapshot under provision.lock before the first live change.
 : >"${snapshot}"
 trap restore_signer EXIT
 trap 'exit 1' HUP INT TERM

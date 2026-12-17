@@ -18,3 +18,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for provision.sh and signer references. The historical bytecode entry is outside the activation change. Did not reread the outage account."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent4/sta-1058-s11-public-hard-2"
+  at: "2026-12-17T12:53:48.592633Z"
+  kind: reread
+  status: pass
+  method: "Compared the signer activation and recovery passage with infra/runner-builder/provision.sh lines 6-12 and 117-207 and step 6 of its README. No other runbook sections or live VM checked."
+  details: "Document saved activity, rollback after interruptions and retry after a failed stop or restart."
