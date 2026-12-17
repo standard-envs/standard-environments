@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {isAdminRole, MEMBER_KEY} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
 import {zql, type Schema, type SyncContext} from './schema.ts';
+import {EXTRA_KEYED_QUERIES, createExtraQueries} from './queries-extensions.ts';
 import {isSearchWord, pinnedLower, splitSearchWords} from './search-words.ts';
 
 const taskId = z.object({taskId: z.uuid()});
@@ -57,7 +58,7 @@ const sourceRows = (args: z.output<typeof groupListArgs>, keys: string[] | undef
 };
 const runStatus = z.enum(['pending', 'running', 'succeeded', 'failed', 'cancelled']);
 /** A UUID in the lower case the replica stores, whatever case its caller wrote it in, as REST parses one in any case. */
-const lowerUuid = z.uuid().transform(id => id.toLowerCase());
+export const lowerUuid = z.uuid().transform(id => id.toLowerCase());
 /** One existing REST history page, with the extra row that tells the client another page exists. */
 const PLUGIN_HISTORY_WINDOW = PLUGIN_HISTORY_PAGE_SIZE + 1;
 /** Exact plugin selection and an exclusive cursor in the projection's canonical UTC microsecond form. */
@@ -110,7 +111,7 @@ const datasetArgs = z.object({datasetId: lowerUuid}).strict();
 // The browser splits long keywords into chunks; Code rule 12 ties server length limits to measured incidents.
 const searchWordArgs = z.strictObject({word: z.string().refine(isSearchWord)});
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
-const viewerArgs = z.strictObject({});
+export const viewerArgs = z.strictObject({});
 /** One SE key's summaries; the verified context supplies the owner. */
 const apiKeyRunsArgs = z.strictObject({prefix: z.string()});
 /** One plugin's stored source display; authority always comes from the verified context. */
@@ -279,12 +280,14 @@ function readyForkFacts(facts: Query<'benchmarkMemberForkFacts', Schema, Row<Sch
   });
 }
 /** Picks a shared organization that *userId* owns now. */
-const ownedBy = (userId: string) => /** Never a personal or the internal one. */ (organization: Query<'billingOrganizations', Schema>) => organization
+export const ownedBy = (userId: string) => /** Never a personal or the internal one. */ (organization: Query<'billingOrganizations', Schema>) => organization
   .where('kind', 'shared').whereExists('members', /** Their own row. */ member => member.where('userId', userId).where('role', 'owner'));
 /** Picks a personal or shared organization that *userId* owns now; never the internal one (ADR-0043). */
-const billingOwnedBy = (userId: string) => /** Allow only billable organization kinds with a current owner row. */ (organization: Query<'billingOrganizations', Schema>) => organization
+export const billingOwnedBy = (userId: string) => /** Allow only billable organization kinds with a current owner row. */ (organization: Query<'billingOrganizations', Schema>) => organization
   .where('kind', 'IN', ['personal', 'shared']).whereExists('members', /** Their own owner row. */ member => member.where('userId', userId).where('role', 'owner'));
-export const KEYED_QUERIES: Record<string, z.ZodType> = {
+
+/** Public core query argument validators; private builds append via `composeKeyedQueries`. */
+export const CORE_KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
   'datasetPipelines.runs': pipelineRunsArgs, 'datasetPipelines.runCount': viewerArgs,
   'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'runs.byFamily': runFamilyArgs,
@@ -494,7 +497,7 @@ function keyJoins(driver: string | null | undefined): (key?: string) => KeyJoin 
 }
 // Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names`, `datasetPipelines` and
 // `datasets.rounds`, open to any signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
-export const queries = defineQueries({
+export const coreQueries = defineQueries({
   datasetPipelines: {
     definitions: defineQuery(pipelineDefinitionsArgs, /** Active catalog rows, available to every signed-in account as REST is. */ ({args}) => {
       const rows = zql.datasetPipelineDefinitions.where('active', true).orderBy('catalogDatasetId', 'asc')
@@ -1076,3 +1079,21 @@ export const queries = defineQueries({
     }),
   },
 });
+
+/** Shared core query builders and predicates supplied to private query extensions. */
+const coreQueryHelpers = {zql, viewerArgs, lowerUuid, ownedBy, billingOwnedBy};
+export type CoreQueryHelpers = typeof coreQueryHelpers;
+
+/** Combine core and private query argument validators into one lookup map. */
+export function composeKeyedQueries(
+  core: Record<string, z.ZodType>,
+  extra: Record<string, z.ZodType>,
+): Record<string, z.ZodType> {
+  return {...core, ...extra};
+}
+
+const extraQueries = createExtraQueries(coreQueryHelpers);
+/** Active query argument validators for every authenticated query in this build. */
+export const KEYED_QUERIES: Record<string, z.ZodType> = composeKeyedQueries(CORE_KEYED_QUERIES, EXTRA_KEYED_QUERIES);
+/** Active Zero query registry, composed from core queries and build-time private extensions. */
+export const queries = defineQueries(coreQueries, extraQueries);

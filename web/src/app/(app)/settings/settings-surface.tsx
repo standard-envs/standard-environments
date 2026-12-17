@@ -43,13 +43,22 @@ import {
   SETTINGS_SECTIONS,
   sectionVisibleTo,
   settingsSectionHref,
+  type CoreSettingsSection,
   type SettingsSection,
+  type SettingsSectionMeta,
 } from "./settings-sections";
+import { EXTRA_SECTION_BODY } from "./settings-surface-extensions";
 
 export type { SettingsSection };
 
-/** Each section's body, keyed by its id in `settings-sections.ts`. */
-const SECTION_BODY: Record<SettingsSection, (openSignUp: boolean) => React.ReactNode> = {
+/** Render one settings section panel with the deployment's sign-up flag. */
+export type SettingsSectionBody = (openSignUp: boolean) => React.ReactNode;
+
+/** Map section ids to their client panel renderers. */
+export type SettingsSectionBodies<Id extends string = string> = Record<Id, SettingsSectionBody>;
+
+/** Core section panels, keyed by their id in `settings-sections.ts`. */
+export const CORE_SECTION_BODY: SettingsSectionBodies<CoreSettingsSection> = {
   profile: () => <Profile />,
   credentials: () => <CredentialsSettingsSection />,
   "api-keys": () => (
@@ -70,15 +79,37 @@ const SECTION_BODY: Record<SettingsSection, (openSignUp: boolean) => React.React
   activity: () => <Activity />,
 };
 
+/** Combine core and private settings panel renderers into one dispatch map. */
+export function composeSectionBodies<ExtraId extends string>(
+  extra: SettingsSectionBodies<ExtraId>,
+  core: SettingsSectionBodies<CoreSettingsSection> = CORE_SECTION_BODY,
+): SettingsSectionBodies<CoreSettingsSection | ExtraId> {
+  return { ...core, ...extra } as SettingsSectionBodies<CoreSettingsSection | ExtraId>;
+}
+
+/** Each section's body, keyed by its id in `settings-sections.ts`. */
+const SECTION_BODY: SettingsSectionBodies<SettingsSection> = composeSectionBodies(EXTRA_SECTION_BODY);
+
 /** Map a settings section to its registered documentation target key. */
-function settingsDocsTarget(section: SettingsSection): string | undefined {
+function settingsDocsTarget(section: string): string | undefined {
   const key = `settings-${section}`;
   return DOCS_TARGETS.some(/** Match a registered settings target key. */ (target) => target.key === key) ? key : undefined;
 }
 
-export function SettingsSurface({ section, openSignUp = false }: { section: SettingsSection; openSignUp?: boolean }) {
+/** Render the Settings navigation strip and the selected section panel. */
+export function SettingsSurface({
+  section,
+  openSignUp = false,
+  sections = SETTINGS_SECTIONS,
+  bodies = SECTION_BODY,
+}: {
+  section: string;
+  openSignUp?: boolean;
+  sections?: readonly SettingsSectionMeta[];
+  bodies?: SettingsSectionBodies;
+}) {
   const { identity, capabilities } = useIdentity();
-  const current = SETTINGS_SECTIONS.find((each) => each.id === section)!;
+  const current = sections.find(/** Match the active section metadata. */ (each) => each.id === section)!;
   const allowed = sectionVisibleTo(current.audience, capabilities);
   const activeTarget = settingsDocsTarget(section);
 
@@ -95,7 +126,7 @@ export function SettingsSurface({ section, openSignUp = false }: { section: Sett
         aria-label="Settings sections"
         className="flex gap-1 overflow-x-auto border-b border-border bg-panel/75 px-4 py-2 backdrop-blur"
       >
-        {SETTINGS_SECTIONS.filter((each) =>
+        {sections.filter(/** Hide sections the viewer cannot access. */ (each) =>
           sectionVisibleTo(each.audience, capabilities),
         ).map((each) => (
           <Link
@@ -122,7 +153,7 @@ export function SettingsSurface({ section, openSignUp = false }: { section: Sett
         className="min-h-0 overflow-y-auto"
       >
         {allowed ? (
-          SECTION_BODY[section](openSignUp)
+          bodies[section]?.(openSignUp)
         ) : (
           <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
             {current.label}: not available for this identity.

@@ -1,13 +1,13 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { useBehindForksSummary } from "@/data/behind-forks-hooks";
 import { zeroCustomBenchmark } from "@/data/custom-benchmarks.test-support";
 import { SYNC_TOKEN_PATH } from "./early-mint";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { zeroPackage, ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaign, useZeroCustomBenchmark, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail } from "./zero-reads";
+import { UUID_PATTERN, isZeroRevoked, zeroPackage, ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroDisplay, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaign, useZeroCustomBenchmark, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail, type DisplayView, type ZeroRowsOptions } from "./zero-reads";
 import { connectTo, heldZeroImport, openRows, pickRow, resetSync, runRow, sync, syncJwt } from "./zero-reads.test-support";
 import { useZeroNoClientReason } from "./zero-connection";
 
@@ -1573,4 +1573,29 @@ it("offers REST for an initially missing source snapshot, decodes checks, and wi
   expect(screen.getByTestId("sources")).toHaveTextContent("zeroReadRevokedAt");
   expect(screen.getByTestId("sources")).not.toHaveTextContent("sender@example.com");
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("exports useZeroDisplay, DisplayView, ZeroRowsOptions, and UUID_PATTERN for external single-row reads", /** Verify private hooks can compose single-row Zero reads with live delivery and revocation. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Serve a valid sync token. */ async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
+  const id = "00000000-0000-4000-8000-000000000010";
+  expect(UUID_PATTERN.test(id)).toBe(true);
+  expect(UUID_PATTERN.test("not-a-uuid")).toBe(false);
+  const options: ZeroRowsOptions = { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "private.probe" };
+  expect(options.read).toBe("private.probe");
+
+  /** Exercise `useZeroDisplay` through an external caller shape. */
+  function Probe() {
+    const materialize = useCallback(/** Materialize a synthetic private single-row query. */ (zero: Parameters<Parameters<typeof useZeroDisplay>[1]>[0]) =>
+      zero.materialize({ privateProbe: id } as never) as unknown as DisplayView, []);
+    const row = useZeroDisplay(id, materialize, true, "private.probe", true);
+    return <span data-testid="probe">{isZeroRevoked(row) ? "revoked" : JSON.stringify(row) ?? "rest"}</span>;
+  }
+
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(/** Wait for the materialized listener to subscribe. */ () => expect(sync.listeners).toHaveLength(1));
+  act(/** Deliver a complete private row. */ () => sync.listeners[0]({ probeId: id, label: "ok" }, "complete"));
+  expect(screen.getByTestId("probe")).toHaveTextContent('{"probeId":"00000000-0000-4000-8000-000000000010","label":"ok"}');
+  act(/** Withdraw the row to simulate revocation. */ () => sync.listeners[0](undefined, "complete"));
+  expect(screen.getByTestId("probe")).toHaveTextContent("revoked");
 });

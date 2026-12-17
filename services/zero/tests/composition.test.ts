@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createBuilder, defineQueries, defineQueryWithType, relationships, string, table} from '@rocicorp/zero';
+import {z} from 'zod';
+import {handleRequest} from '../src/handler.ts';
+import {PUBLICATION_NAME, SERVER_READS, ZERO_SERVER_DB_LOGIN, publicationDocument} from '../src/publication.ts';
+import {CORE_KEYED_QUERIES, KEYED_QUERIES, composeKeyedQueries, coreQueries, queries} from '../src/queries.ts';
+import {composeSchema, coreRelationships, coreSchemaTables, coreTables, schema, type SyncContext} from '../src/schema.ts';
+import {ACCOUNT, KEYS, SECRET, TOKEN, access, signedToken} from './access.ts';
+
+const orgId = '00000000-0000-4000-8000-000000000010';
+const probeArgs = z.strictObject({organizationId: z.uuid()});
+
+/** Build a Zero transform request targeting one query name and argument object. */
+function transformRequest(name: string, args: unknown, token = TOKEN): Request {
+  return new Request('http://localhost/query', {
+    method: 'POST',
+    headers: {Authorization: `Bearer ${token}`},
+    body: JSON.stringify(['transform', [{id: 'q1', name, args: [args]}]]),
+  });
+}
+
+test('core schema tables, relationships and keyed queries have unique names and 1:1 parity', /** Assert core uniqueness and keyed-query parity without throwing at import time. */ () => {
+  const tableNames = coreTables.map(/** Read one client table name. */ entry => entry.schema.name);
+  assert.equal(new Set(tableNames).size, tableNames.length);
+  const relNames = coreRelationships.map(/** Read one relationship source table name. */ entry => entry.name);
+  assert.equal(new Set(relNames).size, relNames.length);
+
+  const treeNames = Object.entries(queries)
+    .filter(/** Drop Zero's internal marker. */ ([key]) => key !== '~')
+    .flatMap(/** Expand namespace entries to dotted names. */ ([ns, entries]) =>
+      Object.keys(entries as Record<string, unknown>)
+        .filter(/** Drop Zero's internal marker. */ key => key !== '~')
+        .map(/** Join namespace and query name. */ key => `${ns}.${key}`),
+    )
+    .sort();
+  assert.deepEqual(Object.keys(CORE_KEYED_QUERIES).sort(), treeNames);
+  assert.deepEqual(Object.keys(KEYED_QUERIES).sort(), treeNames);
+});
+
+test('composes a private table, relationship, query, handler registry and publication without changing public defaults', /** Exercise end-to-end Zero composition including authorization, denial, revocation and publication output. */ async () => {
+  const privateProbe = table('privateProbe').from('private_probe_rows').columns({
+    probeId: string().from('probe_id'),
+    organizationId: string().from('organization_id'),
+    ownerKey: string().from('owner_key'),
+    label: string(),
+  }).primaryKey('probeId');
+  const privateProbeRelations = relationships(privateProbe, /** Link each probe row to a core billing organization. */ ({one}) => ({
+    organization: one({
+      sourceField: ['organizationId'],
+      destField: ['organizationId'],
+      destSchema: coreSchemaTables.billingOrganizations,
+    }),
+  }));
+
+  const composedSchema = composeSchema([privateProbe] as const, [privateProbeRelations] as const);
+  assert.equal('privateProbe' in schema.tables, false);
+  assert.equal('privateProbe' in composedSchema.tables, true);
+  assert.equal('organization' in composedSchema.relationships.privateProbe, true);
+
+  type ComposedSchema = typeof composedSchema;
+  const composedZql = createBuilder(composedSchema);
+  const defineComposedQuery = defineQueryWithType<ComposedSchema, SyncContext>();
+  const extraQueries = {
+    privateFeature: {
+      probe: defineComposedQuery(probeArgs, /** Return probe rows only when the viewer holds the owner key. */ ({args, ctx}) => {
+        const rows = composedZql.privateProbe.where('organizationId', args.organizationId).related('organization');
+        return ctx.keys ? rows.where('ownerKey', 'IN', ctx.keys) : rows;
+      }),
+    },
+  };
+  const composedQueries = defineQueries(coreQueries, extraQueries);
+  const composedKeyed = composeKeyedQueries(CORE_KEYED_QUERIES, {'privateFeature.probe': probeArgs});
+  const registry = {schema: composedSchema, queries: composedQueries, keyedQueries: composedKeyed};
+
+  // Public default handler refuses the private query.
+  const publicRefusal = await handleRequest(transformRequest('privateFeature.probe', {organizationId: orgId}), access(KEYS));
+  assert.equal(publicRefusal.status, 400);
+
+  // Invalid args fail validation before permission lookup.
+  const badArgs = await handleRequest(transformRequest('privateFeature.probe', {organizationId: 'not-a-uuid'}), access(KEYS), registry);
+  assert.equal(badArgs.status, 400);
+
+  // Authorized viewer receives AST constrained to their held keys.
+  const ownerKeys = [...KEYS, 'audience:owner'];
+  const allowed = await handleRequest(transformRequest('privateFeature.probe', {organizationId: orgId}), access(ownerKeys, 'admin'), registry);
+  assert.equal(allowed.status, 200);
+  const allowedBody = await allowed.json();
+  assert.equal(allowedBody.queries[0].ast.table, 'private_probe_rows');
+  const allowedWhere = JSON.stringify(allowedBody.queries[0].ast.where);
+  assert.ok(allowedWhere.includes('audience:owner'));
+
+  // Other user without owner key only receives AST constrained to their own non-owner keys; deactivated user gets 401.
+  const other = await handleRequest(transformRequest('privateFeature.probe', {organizationId: orgId}, signedToken({sub: 'other-user'})),
+    {secret: SECRET, held: /** Return non-owner keys for another account. */ async () => ({keys: ['audience:signed_in', 'user:other-user'], role: 'lab'})}, registry);
+  assert.equal(other.status, 200);
+  const otherWhere = JSON.stringify((await other.json()).queries[0].ast.where);
+  assert.equal(otherWhere.includes('audience:owner'), false);
+
+  // Revocation on a subsequent transform drops the owner key immediately.
+  let currentKeys = [...ownerKeys];
+  const revokingAccess = {secret: SECRET, held: /** Return mutable keys to simulate revocation. */ async () => ({keys: currentKeys, role: 'admin'})};
+  const beforeRevoke = await handleRequest(transformRequest('privateFeature.probe', {organizationId: orgId}), revokingAccess, registry);
+  assert.equal(beforeRevoke.status, 200);
+  assert.ok(JSON.stringify((await beforeRevoke.json()).queries[0].ast.where).includes('audience:owner'));
+  currentKeys = [];
+  const afterRevoke = await handleRequest(transformRequest('privateFeature.probe', {organizationId: orgId}), revokingAccess, registry);
+  assert.equal(afterRevoke.status, 401);
+
+  // Publication generated last reflects the composed table, custom login, and extra server reads while defaults stay unchanged.
+  const publicDoc = publicationDocument();
+  assert.equal(publicDoc.publication, PUBLICATION_NAME);
+  assert.equal(publicDoc.zero_server_db_login, ZERO_SERVER_DB_LOGIN);
+  assert.deepEqual(publicDoc.server_reads, SERVER_READS);
+  assert.equal(publicDoc.tables.some(/** Match private probe table. */ entry => entry.table === 'private_probe_rows'), false);
+
+  const hostedDoc = publicationDocument(composedSchema.tables, {
+    zeroServerDbLogin: 'ge-hosted-zero@hosted-project.iam',
+    serverReads: [...SERVER_READS, {table: 'private_grants', columns: ['user_id', 'grant_key']}],
+  });
+  assert.equal(hostedDoc.zero_server_db_login, 'ge-hosted-zero@hosted-project.iam');
+  assert.equal(hostedDoc.server_reads.length, SERVER_READS.length + 1);
+  assert.deepEqual(
+    hostedDoc.tables.find(/** Locate private probe table. */ entry => entry.table === 'private_probe_rows')?.columns,
+    ['label', 'organization_id', 'owner_key', 'probe_id'],
+  );
+  assert.equal(ACCOUNT.length > 0, true);
+});

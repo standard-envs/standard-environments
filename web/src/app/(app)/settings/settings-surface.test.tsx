@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import * as identityStore from "@/lib/identity-store";
 
-import { SettingsSurface } from "./settings-surface";
+import { CORE_SETTINGS_SECTIONS, composeSettingsSections } from "./settings-sections";
+import { CORE_SECTION_BODY, SettingsSurface, composeSectionBodies } from "./settings-surface";
 
 const routerPush = vi.fn();
 vi.mock("next/navigation", /** Mock Next.js navigation hooks for SettingsSurface. */ () => ({
@@ -255,5 +256,27 @@ describe("SettingsSurface", () => {
     await waitFor(/** Wait for the revealed credentials pane to receive focus. */ () => {
       expect(document.querySelector('[data-docs-target="settings-credentials"]')).toHaveFocus();
     });
+  });
+
+  it("keeps 1:1 parity between core sections and renderers and renders composed private sections with audience gating", /** Verify core parity, owner access, and non-owner denial for a composed private section. */ () => {
+    const coreIds = CORE_SETTINGS_SECTIONS.map(/** Read core section id. */ (section) => section.id).sort();
+    expect(Object.keys(CORE_SECTION_BODY).sort()).toEqual(coreIds);
+
+    const privateSections = composeSettingsSections([
+      { id: "private-probe", label: "Private probe", audience: "owner" },
+    ] as const);
+    const privatePanel = vi.fn(/** Render the synthetic private settings panel. */ () => <p>private probe panel</p>);
+    const privateBodies = composeSectionBodies({ "private-probe": privatePanel });
+
+    act(() => identityStore.setIdentity(identityStore.PRESETS.dev));
+    render(<SettingsSurface section="private-probe" sections={privateSections} bodies={privateBodies} />);
+    expect(screen.getByText("Private probe: not available for this identity.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Private probe" })).toBeNull();
+    expect(privatePanel).not.toHaveBeenCalled();
+
+    act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+    expect(screen.getByRole("link", { name: "Private probe" })).toHaveAttribute("href", "/settings?section=private-probe");
+    expect(screen.getByText("private probe panel")).toBeInTheDocument();
+    expect(privatePanel).toHaveBeenCalledTimes(1);
   });
 });

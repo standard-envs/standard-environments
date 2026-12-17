@@ -89,6 +89,19 @@ running product or its data.
    exists yet: STA-1044 makes the private repository and `core.lock`, and STA-1045 and
    STA-1046 add the registrations.
 
+   Web and Zero build-time seams (STA-1046) keep core definitions in place and pair each
+   surface with an empty extension module (`settings-extensions.ts`,
+   `settings-surface-extensions.tsx`, `nav-extensions.ts`, `schema-extensions.ts`,
+   `queries-extensions.ts`, `publication-extensions.ts`) and pure compose helpers
+   (`composeSettingsSections`, `composeSectionBodies`, `composeNav`, `buildProxyMatcher`,
+   `composeSchema`, `composeKeyedQueries`, `publicationDocument` options, and an optional
+   `QueryRegistry` on `handleRequest`). `web/src/proxy.ts` keeps its Next.js static
+   `config.matcher` literal pinned to `buildProxyMatcher()`, `web/src/lib/zero-reads.tsx`
+   exports `useZeroDisplay`, `DisplayView`, `ZeroRowsOptions`, and `UUID_PATTERN`, and
+   `services/zero/src/schema.ts` and `queries.ts` build one typed Zero schema, `zql`
+   builder, `DefaultTypes`, query tree, and `publication.json` per build. Uniqueness and
+   keyed-query parity are enforced by tests rather than import-time throws.
+
 4. **One database.** Production keeps one database and one assembled Alembic head. The
    existing migration lineage is carried forward in the private build. Production is never
    restamped, and customer data is never recreated: identifiers, memberships, historical

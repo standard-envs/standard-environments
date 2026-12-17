@@ -1,4 +1,5 @@
 import {schema as clientSchema} from './schema.ts';
+import {EXTRA_SERVER_READS, PUBLICATION_OVERRIDES} from './publication-extensions.ts';
 
 /** The Postgres publication zero-cache replicates from (`ZERO_APP_PUBLICATIONS`). */
 export const PUBLICATION_NAME = 'ge_zero_display';
@@ -19,8 +20,20 @@ export function publicationTables(tables: ClientTables = clientSchema.tables): P
     .sort((a, b) => a.table.localeCompare(b.table));
 }
 
-/** The committed `publication.json` document for the current client schema. */
-export function publicationDocument(tables?: ClientTables):
-  {publication: string; zero_server_db_login: string; server_reads: PublishedTable[]; tables: PublishedTable[]} {
-  return {publication: PUBLICATION_NAME, zero_server_db_login: ZERO_SERVER_DB_LOGIN, server_reads: SERVER_READS, tables: publicationTables(tables)};
+/** Optional overrides supplied by a composed build when generating `publication.json`. */
+export type PublicationDocumentOptions = {
+  publication?: string;
+  zeroServerDbLogin?: string;
+  serverReads?: readonly PublishedTable[];
+};
+
+/** The committed `publication.json` document for the current or composed client schema. */
+export function publicationDocument(
+  tables?: ClientTables,
+  options?: PublicationDocumentOptions,
+): {publication: string; zero_server_db_login: string; server_reads: PublishedTable[]; tables: PublishedTable[]} {
+  const publication = options?.publication ?? PUBLICATION_OVERRIDES.publication ?? PUBLICATION_NAME;
+  const zero_server_db_login = options?.zeroServerDbLogin ?? PUBLICATION_OVERRIDES.zeroServerDbLogin ?? ZERO_SERVER_DB_LOGIN;
+  const server_reads = options?.serverReads ? [...options.serverReads] : [...SERVER_READS, ...EXTRA_SERVER_READS];
+  return {publication, zero_server_db_login, server_reads, tables: publicationTables(tables)};
 }

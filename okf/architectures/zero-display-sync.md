@@ -12,10 +12,14 @@ timestamp: "2026-10-31T12:00:00Z"
 status: draft
 sources:
   - resource: "services/zero/src/schema.ts"
+  - resource: "services/zero/src/schema-extensions.ts"
   - resource: "services/zero/src/queries.ts"
+  - resource: "services/zero/src/queries-extensions.ts"
   - resource: "services/zero/src/search-words.ts"
   - resource: "services/zero/src/public-schema.ts"
   - resource: "services/zero/src/handler.ts"
+  - resource: "services/zero/src/publication.ts"
+  - resource: "services/zero/src/publication-extensions.ts"
   - resource: "services/zero/tests/publication-events-mocked.test.ts"
   - resource: "services/zero/src/publication-lifecycle.ts"
   - resource: "services/zero/tests/publication-lifecycle.test.ts"
@@ -952,3 +956,31 @@ not exercise. Durable demanded-owner Analyze rebuild retries remain required
 before removal, as does hosted acceptance of the implemented publication notifications
 and startup/reconnect fingerprints.
 The experiment does not verify Cloud SQL, Linux runtime images or browser delivery.
+
+## Build-time composition seams (STA-1046)
+
+Hosted builds extend the single Zero client schema, query tree, and publication list at
+build time without editing public table or query declarations for each new feature
+([ADR-0062](../adrs/adr-0062-public-core-private-hosted-boundary.md)):
+
+- **Schema:** `services/zero/src/schema.ts` exports `coreTables`, `coreRelationships`,
+  `coreSchemaTables`, and `composeSchema`, and imports empty `extraTables` and
+  `createExtraRelationships` from `services/zero/src/schema-extensions.ts` so every build
+  produces one `createSchema`, `Schema`, `zql` builder, and `@rocicorp/zero` `DefaultTypes`.
+- **Queries and handler:** `services/zero/src/queries.ts` exports `CORE_KEYED_QUERIES`,
+  `coreQueries`, `composeKeyedQueries`, and shared predicates (`viewerArgs`, `lowerUuid`,
+  `ownedBy`, `billingOwnedBy`), merging `services/zero/src/queries-extensions.ts` via
+  `defineQueries(coreQueries, extraQueries)`. `services/zero/src/handler.ts` keeps the
+  module's composed registry as its default and accepts an optional `QueryRegistry`
+  override on `handleRequest`.
+- **Publication and web hooks:** `services/zero/src/publication.ts` reads
+  `services/zero/src/publication-extensions.ts` (`EXTRA_SERVER_READS`,
+  `PUBLICATION_OVERRIDES`) and accepts `PublicationDocumentOptions` on
+  `publicationDocument(tables?, options?)` while keeping public defaults identical to
+  committed `services/zero/publication.json`. `web/src/lib/zero-reads.tsx` exports
+  `useZeroDisplay`, `DisplayView`, `ZeroRowsOptions`, and `UUID_PATTERN` beside
+  `useZeroRows` and `isZeroRevoked` so external hooks share the same display lifecycle.
+- **No import-time refusal gates:** Compose helpers perform plain merging; uniqueness of
+  table/relationship names and 1:1 parity between `queries` and `KEYED_QUERIES` are
+  checked by tests (`services/zero/tests/composition.test.ts` for core sets, and hosted
+  tests for composed sets).

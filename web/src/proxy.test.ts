@@ -124,4 +124,16 @@ describe("proxy matcher", () => {
     const { config } = await import("./proxy");
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(false);
   });
+
+  it("pins the static proxy matcher to CORE_PROXY_EXCLUSIONS and composes extra exclusions", /** Verify the static matcher matches the shared builder and extra private exclusions skip only their routes. */ async () => {
+    const { config } = await import("./proxy");
+    const { CORE_PROXY_EXCLUSIONS, buildProxyMatcher } = await import("@/lib/proxy-matcher");
+    expect(new Set(CORE_PROXY_EXCLUSIONS).size).toBe(CORE_PROXY_EXCLUSIONS.length);
+    expect(config.matcher).toEqual([buildProxyMatcher()]);
+    const composed = { matcher: [buildProxyMatcher(["api/private/probe$"])] };
+    expect(unstable_doesMiddlewareMatch({ config: composed, url: "/api/private/probe" })).toBe(false);
+    expect(unstable_doesMiddlewareMatch({ config: composed, url: "/api/private/probe/more" })).toBe(true);
+    expect(unstable_doesMiddlewareMatch({ config: composed, url: "/api/private/other" })).toBe(true);
+    expect(unstable_doesMiddlewareMatch({ config, url: "/api/private/probe" })).toBe(true);
+  });
 });

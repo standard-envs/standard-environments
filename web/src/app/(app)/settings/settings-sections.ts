@@ -1,8 +1,17 @@
+import { EXTRA_SETTINGS_SECTIONS } from "./settings-extensions";
+
 /** Who sees a section: everyone, anyone who can write, the owner and devs, or the owner alone. */
 export type SettingsAudience = "all" | "write" | "admin" | "owner";
 
-/** The settings sections, one row each. Server-safe: `page.tsx` reads it too. */
-export const SETTINGS_SECTIONS = [
+/** Server-safe metadata describing one Settings navigation tab and its audience gate. */
+export interface SettingsSectionMeta {
+  readonly id: string;
+  readonly label: string;
+  readonly audience: SettingsAudience;
+}
+
+/** Public core settings sections, one row each. Server-safe: `page.tsx` reads it too. */
+export const CORE_SETTINGS_SECTIONS = [
   { id: "profile", label: "Profile", audience: "all" },
   { id: "credentials", label: "Credentials", audience: "all" },
   { id: "api-keys", label: "API keys", audience: "all" },
@@ -16,25 +25,43 @@ export const SETTINGS_SECTIONS = [
   { id: "people", label: "People", audience: "owner" },
   { id: "compute-usage", label: "Compute usage", audience: "owner" },
   { id: "activity", label: "Activity", audience: "owner" },
-] as const satisfies readonly { id: string; label: string; audience: SettingsAudience }[];
+] as const satisfies readonly SettingsSectionMeta[];
+
+export type CoreSettingsSection = (typeof CORE_SETTINGS_SECTIONS)[number]["id"];
+
+/** Append private settings section metadata after core sections without mutating defaults. */
+export function composeSettingsSections<const Extra extends readonly SettingsSectionMeta[]>(
+  extra: Extra,
+): readonly ((typeof CORE_SETTINGS_SECTIONS)[number] | Extra[number])[] {
+  return [...CORE_SETTINGS_SECTIONS, ...extra];
+}
+
+/** The active build's settings sections, composed from core and build-time extensions. */
+export const SETTINGS_SECTIONS = composeSettingsSections(EXTRA_SETTINGS_SECTIONS);
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["id"];
 
-export const DEFAULT_SETTINGS_SECTION: SettingsSection = "credentials";
+export const DEFAULT_SETTINGS_SECTION: CoreSettingsSection = "credentials";
 
 /** Retired section ids that open a current section, one row each; drop a row when a live section takes its id. */
 const SECTION_ALIASES = new Map<string | undefined, SettingsSection>();
 
 /** The section a URL's `section` names, following a retired id to its current one. */
-export function settingsSectionFrom(requested: string | undefined): SettingsSection {
+export function settingsSectionFrom<
+  const Sections extends readonly SettingsSectionMeta[] = typeof SETTINGS_SECTIONS,
+>(
+  requested: string | undefined,
+  sections: Sections = SETTINGS_SECTIONS as unknown as Sections,
+): Sections[number]["id"] | typeof DEFAULT_SETTINGS_SECTION {
   const id = SECTION_ALIASES.get(requested) ?? requested;
   return (
-    SETTINGS_SECTIONS.find((section) => section.id === id)?.id ??
+    sections.find(/** Match a registered section id. */ (section) => section.id === id)?.id ??
     DEFAULT_SETTINGS_SECTION
   );
 }
 
-export function settingsSectionHref(section: SettingsSection): string {
+/** Build the Settings route URL for a section id, omitting the default query parameter. */
+export function settingsSectionHref(section: string): string {
   return section === DEFAULT_SETTINGS_SECTION
     ? "/settings"
     : `/settings?section=${section}`;
@@ -46,6 +73,7 @@ export function pluginSettingsHref(plugin?: string): string {
   return plugin ? `${section}&plugin=${encodeURIComponent(plugin)}` : section;
 }
 
+/** Check whether a viewer's capabilities satisfy a settings section's audience gate. */
 export function sectionVisibleTo(
   audience: SettingsAudience,
   capabilities: { readonly isAdmin: boolean; readonly isOwner: boolean; readonly canWrite: boolean },

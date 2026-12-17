@@ -1,5 +1,6 @@
 import type { ModuleCapabilities } from "@/modules/types";
 import type { Identity } from "@/contracts";
+import { EXTRA_NAV_ITEMS } from "@/lib/nav-extensions";
 
 /**
  * ONE route tree (SPEC §6.2). No role segments, no second copy of a page for
@@ -16,7 +17,7 @@ export interface NavItem {
 
 const always = () => true;
 
-export const NAV: readonly NavItem[] = [
+export const CORE_NAV: readonly NavItem[] = [
   { href: "/tasks", label: "Evaluations", visible: always },
   { href: "/harnesses", label: "Harnesses", visible: always },
   { href: "/mcp", label: "MCP", visible: always },
@@ -58,9 +59,22 @@ export const NAV: readonly NavItem[] = [
   },
 ];
 
+/** Append private top-level navigation items after core entries without mutating defaults. */
+export function composeNav(
+  extra: readonly NavItem[],
+  base: readonly NavItem[] = CORE_NAV,
+): readonly NavItem[] {
+  return [...base, ...extra];
+}
+
+/** Active build navigation list used by the shell, command palette, and route stubs. */
+export const NAV: readonly NavItem[] = composeNav(EXTRA_NAV_ITEMS);
+
+/** Filter navigation entries to those visible for the active identity and capabilities. */
 export function visibleNav(
   identity: Identity,
   capabilities: ModuleCapabilities,
+  items: readonly NavItem[] = NAV,
 ): readonly NavItem[] {
-  return NAV.filter((item) => item.visible(identity, capabilities));
+  return items.filter(/** Evaluate each nav entry's visibility predicate. */ (item) => item.visible(identity, capabilities));
 }
