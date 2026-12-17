@@ -62,6 +62,9 @@ describe("NAV", /** Group the Registry removal and MCP navigation checks on the 
         visible: /** Show the private route to owners only. */ (_identity, capabilities) => capabilities.isOwner,
       },
     ]);
+    const duplicate = {...CORE_NAV[0]!, label: "Conflicting link"};
+    expect(composeNav([duplicate])).toEqual(CORE_NAV);
+    expect(composeNav([composed.at(-1)!, composed.at(-1)!])).toEqual(composed);
     const ownerNav = visibleNav(identities[0]!, capabilitiesFor(identities[0]!), composed).map(/** Read owner nav hrefs. */ (item) => item.href);
     const labNav = visibleNav(identities[3]!, capabilitiesFor(identities[3]!), composed).map(/** Read lab nav hrefs. */ (item) => item.href);
     expect(ownerNav).toContain("/private-probe");

@@ -1089,12 +1089,15 @@ export const coreQueries = defineQueries({
   },
 });
 
+const scopedQuery = Symbol('viewer-scoped query');
+
 /** A Zero query definition paired with its required Zod validator and bound schema type. */
 export type ValidatedQueryDefinition<
   TDef extends AnyQueryDefinition = AnyQueryDefinition,
   TSchema extends ZeroSchema = ZeroSchema,
 > = TDef & {
   readonly validator: z.ZodType;
+  readonly [scopedQuery]: true;
   readonly $schema?: (schema: TSchema) => TSchema;
 };
 
@@ -1127,12 +1130,16 @@ export function defineValidatedQuery<
 >(
   args: z.ZodType<TOutput, TInput>,
   fn: (options: {args: TOutput; ctx: SyncContext}) => Query<TTable, TSchema, TReturn>,
+  authorize: (rows: Query<TTable, TSchema, TReturn>, ctx: SyncContext) => Query<TTable, TSchema, TReturn>,
 ): QueryDefinition<TTable, TInput, TOutput, TReturn, SyncContext> & {
   readonly validator: z.ZodType<TOutput, TInput>;
+  readonly [scopedQuery]: true;
   readonly $schema?: (schema: TSchema) => TSchema;
 } {
-  const definition = defineQuery(args, fn as never) as QueryDefinition<TTable, TInput, TOutput, TReturn, SyncContext>;
-  return {...definition, validator: args};
+  /** Apply the extension's viewer policy on every transform, including after revocation. */
+  const scoped = (options: {args: TOutput; ctx: SyncContext}) => authorize(fn(options), options.ctx);
+  const definition = defineQuery(args, scoped as never) as QueryDefinition<TTable, TInput, TOutput, TReturn, SyncContext>;
+  return {...definition, validator: args, [scopedQuery]: true};
 }
 
 /** Shared core query builders and predicates supplied to private query extensions. */

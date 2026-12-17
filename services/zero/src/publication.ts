@@ -37,6 +37,12 @@ export function publicationDocument(
 ): {publication: string; zero_server_db_login: string; server_reads: PublishedTable[]; tables: PublishedTable[]} {
   const publication = options?.publication ?? PUBLICATION_NAME;
   const zero_server_db_login = options?.zeroServerDbLogin ?? ZERO_SERVER_DB_LOGIN;
-  const server_reads = options?.serverReads ? [...options.serverReads] : [...SERVER_READS, ...EXTRA_SERVER_READS];
+  const grants = new Map<string, Set<string>>();
+  for (const {table, columns} of [...SERVER_READS, ...EXTRA_SERVER_READS, ...(options?.serverReads ?? [])]) {
+    const names = grants.get(table) ?? new Set<string>();
+    for (const column of columns) names.add(column);
+    grants.set(table, names);
+  }
+  const server_reads = Array.from(grants, /** Preserve grant order. */ ([table, columns]) => ({table, columns: [...columns]}));
   return {publication, zero_server_db_login, server_reads, tables: publicationTables(tables)};
 }

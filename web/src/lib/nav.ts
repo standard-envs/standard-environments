@@ -64,7 +64,11 @@ export function composeNav(
   extra: readonly NavItem[],
   base: readonly NavItem[] = CORE_NAV,
 ): readonly NavItem[] {
-  return [...base, ...extra];
+  const items = new Map<string, NavItem>();
+  for (const item of [...base, ...extra]) {
+    if (!items.has(item.href)) items.set(item.href, item);
+  }
+  return [...items.values()];
 }
 
 /** Active build navigation list used by the shell, command palette, and route stubs. */

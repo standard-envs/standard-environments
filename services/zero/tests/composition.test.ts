@@ -62,10 +62,13 @@ test('composes a private table, relationship, query, handler registry and public
   const composedZql = createBuilder(composedSchema);
   const buildExtra = /** Build validated private probe queries bound to a schema builder. */ (zql: typeof composedZql) => ({
     privateFeature: {
-      probe: defineValidatedQuery(probeArgs, /** Return probe rows only when the viewer holds the owner key. */ ({args, ctx}) => {
-        const rows = zql.privateProbe.where('organizationId', args.organizationId).related('organization');
-        return ctx.keys ? rows.where('ownerKey', 'IN', ctx.keys) : rows;
-      }),
+      probe: defineValidatedQuery(
+        probeArgs,
+        /** Select rows for the requested organization. */
+        ({args}) => zql.privateProbe.where('organizationId', args.organizationId).related('organization'),
+        /** Restrict the server query to keys held by the authenticated viewer. */
+        (rows, ctx) => ctx.keys ? rows.where('ownerKey', 'IN', ctx.keys) : rows,
+      ),
     },
   });
   const extraQueries = buildExtra(composedZql);
@@ -89,6 +92,8 @@ test('composes a private table, relationship, query, handler registry and public
     });
     const defineComposed = defineQueryWithType<typeof composedSchema, SyncContext>();
     const unvalidated = defineComposed(/** Query with no Zod validator. */ () => composedZql.privateProbe);
+    // @ts-expect-error extension queries must specify how the viewer constrains the result
+    defineValidatedQuery(probeArgs, () => composedZql.privateProbe);
     // @ts-expect-error createQueryRegistry requires a schema extending core Schema
     createQueryRegistry(standaloneSchema, () => ({}));
     // @ts-expect-error extension query built for composedSchema cannot register against core schema
@@ -147,12 +152,19 @@ test('composes a private table, relationship, query, handler registry and public
 
   const hostedDoc = publicationDocument(composedSchema.tables, {
     zeroServerDbLogin: 'ge-hosted-zero@hosted-project.iam',
-    serverReads: [...SERVER_READS, {table: 'private_grants', columns: ['user_id', 'grant_key']}],
+    serverReads: [{table: 'private_grants', columns: ['user_id', 'grant_key']}],
   });
   assert.equal(hostedDoc.zero_server_db_login, 'ge-hosted-zero@hosted-project.iam');
-  assert.equal(hostedDoc.server_reads.length, SERVER_READS.length + 1);
+  assert.deepEqual(hostedDoc.server_reads, [...SERVER_READS, {table: 'private_grants', columns: ['user_id', 'grant_key']}]);
+  assert.deepEqual(publicationDocument(undefined, {serverReads: SERVER_READS}).server_reads, SERVER_READS);
   assert.deepEqual(
     hostedDoc.tables.find(/** Locate private probe table. */ entry => entry.table === 'private_probe_rows')?.columns,
     ['label', 'organization_id', 'owner_key', 'probe_id'],
   );
+});
+
+test('extension grants keep the server columns needed to authenticate viewers', /** Check overlapping grants. */ () => {
+  const extra = {table: 'users', columns: ['email', 'grant_key']};
+  const document = publicationDocument(undefined, {serverReads: [extra]});
+  assert.deepEqual(document.server_reads, [{table: 'users', columns: ['user_id', 'permissions', 'role', 'email', 'grant_key']}]);
 });

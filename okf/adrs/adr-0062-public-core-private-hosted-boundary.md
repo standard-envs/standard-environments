@@ -100,6 +100,9 @@ running product or its data.
    exports `useZeroDisplay`, `DisplayView`, `ZeroRowsOptions`, and `UUID_PATTERN`, and
    `services/zero/src/schema.ts` and `queries.ts` build one typed Zero schema, `zql`
    builder, `DefaultTypes`, query tree, and `publication.json` per build.
+   Navigation keeps the first link for each href, so an extension cannot override a core
+   route's visibility. Each extension query supplies a viewer policy that the query builder
+   applies on every transform. Publication grants combine core and extension columns.
    `composeSettingsSections` throws on duplicate section IDs across core and extensions,
    `settings-surface.tsx` verifies 1:1 section/body parity at module load (and
    `SettingsSurface` renders only the verified module-level composition),

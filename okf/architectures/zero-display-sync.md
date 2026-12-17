@@ -986,6 +986,11 @@ build time without editing public table or query declarations for each new featu
   committed `services/zero/publication.json`. `web/src/lib/zero-reads.tsx` exports
   `useZeroDisplay`, `DisplayView`, `ZeroRowsOptions`, and `UUID_PATTERN` beside
   `useZeroRows` and `isZeroRevoked` so external hooks share the same display lifecycle.
+- **Extension permissions:** `defineValidatedQuery` requires a row policy alongside the
+  argument validator and query builder. The policy receives the selected rows and the
+  viewer context each time the query runs. The extension supplies the predicate for its
+  own tables. Publication options add columns to the core and build-specific server
+  grants. Each table and column appears once.
 - **Composition invariants:** `composeQueries` throws if an extension reuses a core
   `namespace.query` key; uniqueness of table/relationship names and 1:1 parity between
   `queries` and `KEYED_QUERIES` are checked by tests
