@@ -46,6 +46,7 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import (
+    is_public_benchmark,
     private_group_scope,
     saved_groups,
     visible_benchmark_runs,
@@ -57,7 +58,7 @@ from ge_api.services.run_group_freshness import (
 )
 from ge_api.services.run_group_settlement import _unsettled
 from ge_api.services.score_state import scores_state
-from ge_api.services.task_access import is_live_public, public_benchmark, public_task
+from ge_api.services.task_access import is_live_public, public_task
 from ge_core.ports.identity import Principal
 
 
@@ -414,11 +415,7 @@ async def _stored_coverage(
     )
     slot_ids: list[UUID] = []
     if run_group_ids:
-        live = (
-            sa.exists()
-            .where(CustomBenchmark.benchmark_id == benchmark_id, public_benchmark())
-            .correlate_except(CustomBenchmark)
-        )
+        live = is_public_benchmark(benchmark_id)
         slot_ids = list(
             await session.scalars(
                 sa.select(RunGroupTask.task_id)

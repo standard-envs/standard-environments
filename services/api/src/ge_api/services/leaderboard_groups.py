@@ -120,7 +120,7 @@ def saved_groups(stored: list[dict[str, Any]]) -> list[LeaderboardComparisonGrou
     )
 
 
-def _is_public_benchmark(benchmark_id: UUID) -> sa.Exists:
+def is_public_benchmark(benchmark_id: UUID) -> sa.Exists:
     """Whether *benchmark_id* is live and published (`public_benchmark`)."""
     return (
         sa.exists()
@@ -148,7 +148,7 @@ def visible_benchmark_runs(
     )
     if benchmark is not None:
         return (match, *private)
-    live = _is_public_benchmark(benchmark_id)
+    live = is_public_benchmark(benchmark_id)
     return (match, sa.or_(sa.and_(live, public), sa.and_(~live, *private)))
 
 
@@ -225,7 +225,7 @@ def _group_round_scope(
     *granted* audience also opens groups through the benchmark's grant."""
     shared_benchmark = benchmark_id
     group_context = benchmark_id if principal is None and granted else None
-    live = None if principal is None else _is_public_benchmark(benchmark_id)
+    live = None if principal is None else is_public_benchmark(benchmark_id)
 
     def group_access(group: Any) -> tuple[sa.ColumnElement[bool], ...]:
         """Apply the same audience to each join of a run group."""
