@@ -159,9 +159,23 @@ file alone does not reproduce the production worker.
 | `startup.sh` | every boot: Docker (its release key checked against the pinned SHA-256 before apt trusts it), jq, OpenSSL and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, environment files, runner trust and Temporal pairs from Secret Manager, then `ge-release.service` |
 | `ge-release.sh` | `/usr/local/bin/ge-release`, a systemd service that polls `gs://<project>-main-vm-release/release.json` every 30 s and applies each new generation |
 | `compose.yaml`, `release.conf` | written at boot to `/opt/ge/compose.yaml` and `/etc/ge/release.conf` (registry, Cloud SQL instance, Temporal endpoint, release bucket); a release reads only its bucket object |
-| `ge-web-egress.service` | an nftables table loaded before `docker.service`: `web` (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port at both metadata addresses (`169.254.169.254` and `fd20:ce::254`), so it can never fetch the runtime account's token. The interface is IPv4-only today, so the IPv6 rule is preventive until the subnet gains IPv6 |
+| `ge-web-egress.service` | an nftables table ordered before `docker.service`. The `web` container (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port at both metadata addresses (`169.254.169.254` and `fd20:ce::254`), blocking access to the runtime account's token. The interface is IPv4-only today, so the IPv6 rule is preventive until the subnet gains IPv6 |
 | Temporal pairs | `/etc/ge/temporal/{main-api,main-worker}/`, uid 65532, mode 0400, mounted read-only into the API and worker |
 | Logs | Cloud Logging through Docker's `gcplogs` driver, labelled `com.docker.compose.service` |
+
+On reboot, Docker can restore the API and workers while `startup.sh` runs. Web stays down
+because its read-only Compose config needs `/run/ge-startup-ready`, which disappears on
+reboot. Startup creates the file after loading the nftables rules and finishing provisioning.
+The release watcher then starts web when it applies the current release. Docker can restart
+web after a crash under `unless-stopped` while the file exists. If the nftables load fails,
+repair it and rerun the boot script.
+
+For each Temporal client, startup parses the staged certificate and private key with OpenSSL
+and compares their public keys before replacing that client's files. A missing, malformed or
+mismatched half leaves the installed pair in place. A failed or empty read of the registry
+host, project ID, Cloud SQL instance, Temporal endpoint or release bucket preserves
+`release.conf`. Either failure leaves the watcher stopped. The plugin account, job and
+region remain optional.
 
 If the Docker key check fails after a rotation, run `curl -fsSL https://download.docker.com/linux/debian/gpg | sha256sum` and `gpg --show-keys` on the downloaded key, put the digest in `DOCKER_GPG_SHA256` and the fingerprint in the comment beside it, then rerun the boot script.
 
@@ -726,14 +740,18 @@ so a Mac release and a merge's never overwrite each other (the loser exits with
 `ge/release-generation` names the generation it wrote, then prints `ge/release`:
 
 - `<commit> healthy`: within 120 s the API's `/health/ready` (Postgres and object storage) and the
-  web's `/health` answered `"status":"ok"`, every compose service is running, and none restarted
-  during the next 30 s (the worker answers no HTTP, so a startup crash shows only as restarts).
-  Unused images are then pruned from the 20 GB boot disk; a rollback pulls by digest.
-- `<commit> failed:<service>`: `pull`, `up`, `config`, `compose`, or the service whose health
-  check failed or the service that is not running. `/opt/ge/deploy.env.previous` holds the
-  release before it; only a re-apply of the identical release (same commit and digests,
-  even with new `release.conf` values after a boot rerun) leaves it alone, so a rebuilt
-  commit still records the build it replaced.
+  web's `/health` answered `"status":"ok"`. Every Compose service was running on both
+  sides of the 30 s settle window. The container names, restart counts and states matched
+  the snapshot taken after `compose up`. The watcher then prunes unused images from the
+  20 GB boot disk. A rollback pulls by digest.
+- `<commit> failed:<service>` names `pull`, `up`, `config`, `compose` or the affected service.
+  A failed Docker query for either snapshot reports `failed:compose`. Check for a stopped
+  worker even when the HTTP checks succeeded.
+  For manual rollback, use `/opt/ge/deploy.env.previous`. Before changing the commit,
+  control-plane digest or web digest, the watcher saves `deploy.env` there if those three
+  values match `/opt/ge/release.applied`. A successful `compose up` records that release
+  before health checks. A failed pull or up cannot supply the next rollback target.
+  Retrying the same build or changing boot settings alone preserves the backup.
 - `<commit> refused:<reason>`: the payload named a tag, a repository other than `control-plane`
   or `web` in this project's registry, or no commit sha; nothing ran.
 - `<commit> failed:config`: the boot-time `release.conf` or compose file is missing; rerun the boot script.
