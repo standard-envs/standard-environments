@@ -44,6 +44,9 @@ def upgrade() -> None:
         sa.Column("page_trial_ids", ARRAY(sa.Uuid()), nullable=True),
         sa.Column("page_id", sa.Uuid(), nullable=True),
         sa.Column("page_orders", JSONB(), nullable=True),
+        # Review finding shown invalid (add it to the flag triggers): they keep the
+        # flags Zero publishes current, Zero does not publish this table, and a read
+        # takes its flags from `scores_state`, so nothing reads these two columns.
         sa.Column(
             "scores_updating", sa.Boolean(), server_default=sa.false(), nullable=False
         ),
