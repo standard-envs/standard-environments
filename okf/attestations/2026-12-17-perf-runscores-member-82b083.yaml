@@ -1,0 +1,33 @@
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "codex/perf-runscores-member"
+  at: "2026-12-17T11:57:56.325166Z"
+  kind: reread
+  status: pass
+  method: "Checked the Run scores access and snapshot passages against list_benchmark_rounds, is_live_public, viewer_may_read_stored_page, HeldRounds.tasks_for_access, the coverage writer and stored flag scope. Limited to these passages."
+  details: "Live published rounds check trial tasks through the full trial set and keep the original tasks for freshness."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/perf-runscores-member"
+  at: "2026-12-17T11:57:56.325166Z"
+  kind: reread
+  status: pass
+  method: "Checked the Run scores access and snapshot passages against list_benchmark_rounds, is_live_public, viewer_may_read_stored_page, HeldRounds.tasks_for_access, the coverage writer and stored flag scope. Limited to these passages."
+  details: "Live published rounds check trial tasks through the full trial set and keep the original tasks for freshness."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/perf-runscores-member"
+  at: "2026-12-17T11:57:56.325166Z"
+  kind: reread
+  status: pass
+  method: "Checked the Run scores access and snapshot passages against list_benchmark_rounds, is_live_public, viewer_may_read_stored_page, HeldRounds.tasks_for_access, the coverage writer and stored flag scope. Limited to these passages."
+  details: "Live published rounds check trial tasks through the full trial set and keep the original tasks for freshness."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/perf-runscores-member"
+  at: "2026-12-17T11:59:04.763536Z"
+  kind: reread
+  status: pass
+  method: "Checked the Run scores guide description against custom-benchmarks-run-scores, list_benchmark_rounds and HeldRounds.tasks_for_access."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/perf-runscores-member"
+  at: "2026-12-17T11:59:07.162963Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for analyze-board.md, Run scores, the custom rounds route, viewer_may_read_stored_page and HeldRounds. The match covers campaign conversion from Standard and Model group rounds. Did not reread the rest of the campaign note or conversion code."
