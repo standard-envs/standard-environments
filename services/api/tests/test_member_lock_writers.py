@@ -359,7 +359,7 @@ def _scan(
             scope = f"{scope}.{node.name}"
             functions[scope] = node
             fetched = _fetched(node, tree)
-            setattr(node, "_member_bindings", fetched)
+            node._member_bindings = fetched  # type: ignore[union-attr]
         elif isinstance(node, ast.stmt | ast.expr) and _write_line(node, fetched):
             writes.setdefault(scope, []).append(node.lineno)
         for child in ast.iter_child_nodes(node):
