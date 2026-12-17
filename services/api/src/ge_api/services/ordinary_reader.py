@@ -1,0 +1,201 @@
+"""The Model page stored for ordinary readers, served only to a reader who is one:
+granted, outside the organization, holding nothing the audience lacks (ADR-0056, 11)."""
+
+from collections.abc import Sequence
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from ge_api.db.tables import (
+    AnalyzeReaderModelStats,
+    CustomBenchmark,
+    JobSubmission,
+    RunGroup,
+    Task,
+    Trial,
+    TrialOutcome,
+)
+from ge_api.leaderboard_model_schemas import LeaderboardModelPage
+from ge_api.services.benchmark_access import private_group, unapproved_group
+from ge_api.services.leaderboard_evidence_parts import restore_evidence
+from ge_api.services.leaderboard_sort import SortKey, sort_rows
+from ge_api.services.organization_access import own_organizations
+from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.task_access import benchmark_grant, public_benchmark, visible_to
+from ge_api.services.visibility import job_evidence_allowed
+from ge_core.ports.identity import Principal
+from ge_core.process_logging import info_line
+
+logger = info_line(__name__)
+
+
+def _miss(reason: str) -> None:
+    """Log why a reader reads as before: the reason only, no account or benchmark."""
+    # Review (log at DEBUG or count) shown invalid: `leaderboard_live_read`, a line of
+    # the same kind on this read, is INFO and counted in production (`info_line`).
+    logger.info("leaderboard_reader_miss reason=%s", reason)
+
+
+def stored_page_statement(benchmark_id: UUID, settings_id: UUID) -> sa.Select[Any]:
+    """The setup's readers' row with a page built on the current answer and owner build;
+    none otherwise, as `reader_page_stamp` returns none unless `reader_fresh`."""
+    # Local: `analyze_stats` loads `leaderboard_model_refresh`, which loads
+    # `leaderboard_model_groups` and so this module (a top-level import is circular).
+    from ge_api.services.analyze_stats import reader_page_stamp
+
+    row = AnalyzeReaderModelStats
+    built_on = sa.tuple_(
+        row.reader_generation, row.base_generation, row.owner_computed_at
+    )
+    return sa.select(
+        row.page, row.page_id, row.board_id, row.computed_at, row.evidence_parts
+    ).where(
+        row.settings_id == settings_id,
+        row.page.is_not(None),
+        built_on.in_(reader_page_stamp(benchmark_id, settings_id)),
+    )
+
+
+def audience_statement(principal: Principal, benchmark_id: UUID) -> sa.Select[Any]:
+    """One row: granted to *principal* or published, and *principal* in the benchmark's
+    organization; the stamp is left to the page read, which pays `reader_fresh` once."""
+    granted = sa.or_(
+        public_benchmark(), benchmark_grant(principal, CustomBenchmark.benchmark_id)
+    )
+    member = sa.func.coalesce(
+        CustomBenchmark.organization_id.in_(own_organizations(principal.user_id)), False
+    )
+    return sa.select(granted.label("granted"), member.label("member")).where(
+        CustomBenchmark.benchmark_id == benchmark_id
+    )
+
+
+def extra_terms(
+    principal: Principal, benchmark_id: UUID, settings_id: UUID
+) -> list[sa.ColumnElement[bool]]:
+    """Each way *principal* can hold something the ordinary audience lacks: a group, a
+    trial or a job of their own, or a task version; each starts at their own rows."""
+    uid = principal.user_id
+    launched = group_job_membership(
+        group_ids=sa.select(RunGroup.group_id).where(
+            RunGroup.custom_benchmark_id == benchmark_id
+        )
+    )
+    rooted_here = TrialOutcome.root_agent_job_id.in_(sa.select(launched.c.job_id))
+    own_group = sa.exists().where(
+        RunGroup.custom_benchmark_id == benchmark_id,
+        RunGroup.submitted_by == uid,
+        sa.or_(private_group(RunGroup), unapproved_group(RunGroup)),
+    )
+    own_trial = sa.exists().where(
+        Trial.submitted_by == uid,
+        Trial.owner_only.is_(True),
+        TrialOutcome.trial_id == Trial.trial_id,
+        rooted_here,
+    )
+    own_job = sa.exists().where(
+        JobSubmission.submitted_by == uid,
+        ~job_evidence_allowed(None),
+        Trial.job_id == JobSubmission.job_id,
+        TrialOutcome.trial_id == Trial.trial_id,
+        rooted_here,
+    )
+    covered = sa.select(sa.func.unnest(AnalyzeReaderModelStats.task_ids)).where(
+        AnalyzeReaderModelStats.settings_id == settings_id
+    )
+    page_task = aliased(Task)
+    families = (
+        sa.select(page_task.org, page_task.name)
+        .where(page_task.task_id.in_(covered))
+        .distinct()
+        .subquery("page_families")
+    )
+    # Exact by construction: the two live task rules, over every version of a family.
+    other_version = sa.exists().where(
+        Task.org == families.c.org,
+        Task.name == families.c.name,
+        ~visible_to(None, benchmark_id=benchmark_id),
+        visible_to(principal),
+    )
+    return [own_group, own_trial, own_job, other_version]
+
+
+def no_extra_statement(
+    principal: Principal, benchmark_id: UUID, settings_id: UUID
+) -> sa.Select[Any]:
+    """True when *principal* holds nothing the ordinary audience lacks."""
+    return sa.select(~sa.or_(*extra_terms(principal, benchmark_id, settings_id)))
+
+
+async def reader_stored_page(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    settings_id: UUID,
+    flags: tuple[bool, bool],
+    *,
+    sort: Sequence[SortKey],
+    offset: int,
+    limit: int,
+) -> LeaderboardModelPage | None:
+    """The page stored for the ordinary readers, cut for this read, when *principal* is
+    one; None, logged by reason, leaves the caller its own path, never Building."""
+    if principal.is_admin:
+        _miss("operator")
+        return None
+    admission = (
+        await session.execute(audience_statement(principal, benchmark_id))
+    ).one_or_none()
+    granted, member = admission or (False, False)
+    for reason, failed in (("no_grant", not granted), ("organization", member)):
+        if failed:
+            _miss(reason)
+            return None
+    # Review (read the stamp first) shown invalid: this check took 0.6 ms for an
+    # ordinary reader and 37.8 ms for the heaviest, `reader_fresh` about 124 ms at 5,800
+    # reader rows, so a refused reader never pays it (scratch PG18, 2026-12-17).
+    if not await session.scalar(
+        no_extra_statement(principal, benchmark_id, settings_id)
+    ):
+        _miss("extra")
+        return None
+    # Review (read the owner's marks here) shown invalid: a change marking the owner's
+    # board also makes `reader_fresh` false in its own commit, so a stale page leaves no
+    # row and the caller reads as before, never Building from here (scratch PG18,
+    # 2026-12-17).
+    row = (
+        await session.execute(stored_page_statement(benchmark_id, settings_id))
+    ).one_or_none()
+    page = None
+    if (
+        row is not None
+        and isinstance(row.page, dict)
+        and await restore_evidence(
+            session, row.board_id, row.page, row.page_id, parts=row.evidence_parts or {}
+        )
+    ):
+        try:
+            page = LeaderboardModelPage.model_validate(row.page)
+        except ValidationError:
+            page = None
+    if row is None or page is None:
+        _miss("stored")
+        return None
+    # Review (add the board's marks to `updating`) shown invalid: a reader page keeps
+    # no board parts (ADR-0056), so its board holds no mark to add.
+    updating, stale = flags
+    rows: list[Any] = page.items
+    return page.model_copy(
+        update={
+            "items": sort_rows(rows, sort)[offset : offset + limit],
+            "limit": limit,
+            "offset": offset,
+            "scores_updating": updating,
+            "scores_stale": stale,
+            "computed_at": row.computed_at,
+        }
+    )

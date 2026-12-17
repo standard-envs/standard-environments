@@ -72,6 +72,7 @@ from ge_api.services.leaderboard_scoring import (
 )
 from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
+from ge_api.services.ordinary_reader import reader_stored_page
 from ge_api.services.pass_timing import pass_lap
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
@@ -618,6 +619,24 @@ async def _stored_model_page(
     # The flags come first, so a rebuild that commits between the two reads shows as
     # updating beside a newer page, never as current beside an older one (as Standard).
     flags = await scores_state(session, [UUID(key) for key in task_keys])
+    benchmark, principal = context.owner.benchmark, context.owner.principal
+    if (
+        benchmark is not None
+        and principal is not None
+        and principal.user_id != benchmark.owner_id
+    ):
+        covered = await reader_stored_page(
+            session,
+            principal,
+            benchmark.benchmark_id,
+            context.row.id,
+            flags,
+            sort=sort,
+            offset=offset,
+            limit=limit,
+        )
+        if covered is not None:
+            return covered
     stored = (
         await session.execute(
             sa.select(*stored_columns(table)).where(
@@ -625,7 +644,6 @@ async def _stored_model_page(
             )
         )
     ).first()
-    principal = context.owner.principal
     if stored is None or principal is None:
         return None
     return await answer_from_store(

@@ -22,6 +22,8 @@ sources:
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/tests/test_reader_changes.py"
+  - "services/api/src/ge_api/services/ordinary_reader.py"
+  - "services/api/tests/test_ordinary_reader.py"
 related:
   - "okf/architectures/analyze-board.md"
   - "okf/adrs/adr-0049-leaderboard-first-read.md"
@@ -191,7 +193,7 @@ record holds the parts later PRs build on.
    | page inputs | `benchmark_membership_snapshots`, `leaderboard_groups`, `leaderboard_model_settings`, `leaderboard_model_groups` | capture on each | benchmark B |
    | configuration efforts | `configuration_observed_efforts` | capture | digest |
 
-10. **The readers' Model groups page is stored, not yet served (STA-879, Model).**
+10. **The readers' Model groups page is stored (STA-879, Model), and served by decision 11.**
     `rebuild_benchmark` ends with `store_reader_model_pages`, after the reader step. It scores the
     benchmark's one model setup with no principal, from `reader_folded_evidence`: the owner's
     rows outside the manifest's replaced keys plus the readers' rows, read only while
@@ -203,6 +205,34 @@ record holds the parts later PRs build on.
     (no saved group, or a setup the readers' read refuses with `BenchmarkRevisionNotFound`) means
     readers have no stored page and are scored live; it never means an empty leaderboard. Standard
     pages, summaries and dataset setups follow in STA-879a-d, and STA-880 serves them.
+
+11. **A covered ordinary reader is served that page (STA-880, Model).**
+    `_stored_model_page` asks `reader_stored_page` (`ordinary_reader.py:134`) before the owner's
+    stored page, for a signed-in reader on a benchmark who is not its owner. Every check below
+    holds or the read goes on as before (owner store, live read or Building), logging
+    `leaderboard_reader_miss reason=<reason>` through `info_line`, which production reads under
+    its WARNING root, with no account or benchmark id: `operator`, not an
+    admin (`:147`); `no_grant`, the benchmark is published and live, or shared with the reader
+    (`:66-68`); `organization`, the reader is not a member of the benchmark's organization, in
+    any benchmark state (`:69-71`), since that audience reads more than the readers' answer;
+    `extra`, no private or unapproved run group, owner-only trial or private-configuration job of
+    their own in the benchmark, and no version of a family on the page that they can see and the
+    audience cannot (`:77-124`), each term an `EXISTS` from the reader's own rows; `stored`, the
+    row holds a page built on the current stamp (`reader_page_stamp`, so `reader_fresh`,
+    `:43-60`) whose evidence parts restore and which validates (`:170-187`). A page that is
+    absent, moved or damaged returns none and the read goes on as before, so this branch never
+    answers Building or an empty board itself (`analyze_reader_model_stats` has no notify); until
+    the owner's own page is rebuilt after a definition save, that older read is Building, as it
+    was. On a live published benchmark the older read counts the shared scope for every account
+    (`is_live_public`, `task_access.py:76`; `leaderboard_groups.py:143`), so `extra` there refuses
+    a reader whose page would match; it stays as the narrowest rule, and still decides on any
+    benchmark that is not live published. The page is cut by the read's sort, offset and limit
+    and carries the read's own score flags. No new table, index, timer or cap: the checks reuse
+    `public_benchmark`, `benchmark_grant`, `own_organizations`, `visible_to` and
+    `reader_fresh`. A definition save needs no separate mark read: capture on
+    `leaderboard_model_settings` and `leaderboard_model_groups` makes `reader_fresh` false in the
+    save's own commit. Standard pages, summaries and dataset setups stay on their own paths until
+    STA-879a-d.
 
 ## Consequences
 

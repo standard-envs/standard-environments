@@ -29,6 +29,8 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_evidence_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/services/ordinary_reader.py"
+  - "services/api/tests/test_ordinary_reader.py"
   - "services/api/tests/test_leaderboard_model_refresh_decisions.py"
   - "services/api/tests/test_leaderboard_model_refresh_rebuild.py"
   - "services/api/tests/test_leaderboard_evidence_parts_decisions.py"
@@ -1391,7 +1393,8 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
 
 A benchmark pass ends with `store_reader_model_pages` (`analyze_stats.py:3159`), after the
 reader step, timed as its `reader_pages` phase. It stores the benchmark's one model setup as
-ordinary readers see it. Nothing serves it yet (STA-880).
+ordinary readers see it. `GET /custom-benchmarks/{id}/leaderboard/model-groups` serves it to a
+covered reader (STA-880, below); nothing else reads it yet.
 
 - **Evidence.** `reader_folded_evidence` (`leaderboard_totals.py:285`) reads the manifest's
   `replaced_keys` in the statement that checks `reader_fresh`. With a fresh answer it folds the
@@ -1414,6 +1417,27 @@ ordinary readers see it. Nothing serves it yet (STA-880).
   group, or a setup their live read refuses with `BenchmarkRevisionNotFound`), the row keeps its
   stamp with no page, empty coverage and both score flags false: readers are then scored live,
   never shown an empty board.
+- **Served (STA-880, Model).** `_stored_model_page` (`leaderboard_model_groups.py:622-639`) asks
+  `reader_stored_page` (`ordinary_reader.py:134`) first, for a signed-in reader who is not the
+  benchmark's owner. It serves the page cut by the read's sort, offset and limit, with the read's own
+  score flags, only while all hold, each miss logging `leaderboard_reader_miss reason=<reason>`
+  through `info_line` (production's root is WARNING), with no account or benchmark id, and
+  leaving the owner store, live read or Building as before:
+  `operator`, the reader is not an admin (`:147`); `no_grant`, the benchmark is published and
+  live or shared with the reader (`:66-68`); `organization`, the reader is not in the
+  benchmark's organization, whatever its state (`:69-71`); `extra`, the reader holds no private
+  or unapproved run group, owner-only trial, private-configuration job or task version of a page
+  family the audience cannot see, each an `EXISTS` from their own rows (`:77-124`); `stored`, the
+  row has a page built on the current stamp, `reader_page_stamp` returning no row unless
+  `reader_fresh` (`:43-60`), and its evidence parts restore and its page validates (`:170-187`).
+  A page that is absent or no longer fresh returns none and the read goes on as before, so this
+  branch never answers Building or an empty board itself (the table wakes no reader). A
+  definition save makes `reader_fresh` false in its own commit, so the old page is not served
+  between the save and its rebuild; until the owner's page is rebuilt, the older read answers
+  Building, as it did. On a live published benchmark the older read counts the shared scope for
+  every account (`is_live_public`, `task_access.py:76`; `leaderboard_groups.py:143`), so `extra`
+  there refuses a reader whose page would match. A covered read pays `reader_fresh` once, in the
+  page read.
 - **Failure and recovery.** A failure logs `reader model page failed benchmark=<id>
   setup=<id> type=<exception> error=<message>` and fails the pass. `ask_owed_rebuilds` also starts
   each benchmark that has a readers' manifest and a stored owner setup page but no readers' row

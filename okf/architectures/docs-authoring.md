@@ -188,6 +188,8 @@ through those refreshes until Cancel or Done, whatever the launch's result, and 
 another incomplete round or switching the model group audience or comparison group releases it.
 It also says a refused plan shows its reason, offers another judge when that alone is
 missing, and links to a campaign holding the round.
+The Custom benchmarks guide's `custom-benchmarks-model-groups-stored` paragraph says which
+readers are served the stored Model groups page and lists each check (STA-880, 2026-12-17).
 The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide
 describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
 Both guides explain how to retry a failed Prompts listing after an Edit-to-View downgrade.
