@@ -90,16 +90,16 @@ def _model_page() -> LeaderboardModelPage:
 async def test_rebuild_builds_reader_model_pages_after_the_reader_step(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The readers' model pages are built last, from the answer the reader step left."""
+    """The readers' model pages are built last, and a failed build fails the pass."""
     calls: list[str] = []
 
-    def step(name: str) -> AsyncMock:
+    def step(name: str, outcome: RebuildPass | None = None) -> AsyncMock:
         """A rebuild step that records its turn."""
 
         async def run(*_args: Any, **_kwargs: Any) -> RebuildPass:
-            """Record this step and report a clean pass."""
+            """Record this step and report its outcome, a clean pass by default."""
             calls.append(name)
-            return RebuildPass()
+            return outcome or RebuildPass()
 
         return AsyncMock(side_effect=run)
 
@@ -107,9 +107,11 @@ async def test_rebuild_builds_reader_model_pages_after_the_reader_step(
     monkeypatch.setattr(analyze_stats, "_rebuild_marked", step("marked"))
     monkeypatch.setattr(analyze_stats, "_store_benchmark_rounds", step("rounds"))
     monkeypatch.setattr(reader_changes, "store_reader_debt", step("readers"))
-    monkeypatch.setattr(analyze_stats, "store_reader_model_pages", step("reader_pages"))
+    failed = RebuildPass(failed=True)
+    pages = step("reader_pages", failed)
+    monkeypatch.setattr(analyze_stats, "store_reader_model_pages", pages)
 
-    assert await analyze_stats.rebuild_benchmark(AsyncMock(), uuid4()) == RebuildPass()
+    assert await analyze_stats.rebuild_benchmark(AsyncMock(), uuid4()) == failed
     assert calls == ["setups", "marked", "rounds", "readers", "reader_pages"]
 
 
