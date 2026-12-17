@@ -89,8 +89,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // First and last groups cannot rely on a stored page to refresh the list.
   const summaryWake = enabled && revision === null;
   // The first read waits for a stream that hears the definition, so its ready asks for no second read (ADR-0049).
-  // Review finding (a warm board's selector waits for the ready) shown invalid: the definition re-read this
-  // wait removes happens with or without a Zero row, and the table still paints from Zero meanwhile.
+  // Review finding (a warm board's selector waits for the ready) shown invalid: the definition re-read
+  // runs with or without a Zero row, while the table continues to paint from Zero.
   // Review finding (a Standard page with no group waits two readies) shown invalid: subscribing the page
   // earlier would reopen the stream on the warm Zero path; the extra wait has its own 1 s deadline.
   const readSummary = useLeaderboardRestEnabled({ key: hashKey(summaryKey), subject: liveSubject.comparisonDefinition(benchmarkId, devUserId),
