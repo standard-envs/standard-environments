@@ -57,6 +57,7 @@ root = os.environ["FAKE_ROOT"]
 with open(os.path.join(root, "calls"), "a") as log:
     log.write("gcloud " + " ".join(args) + "\\n")
 bucket = os.path.join(root, "bucket")
+rewrite = os.environ.get("FAKE_REWRITE")
 prefix = f"gs://{{os.environ['FAKE_BUCKET']}}/sha256/"
 # Keys nest as production writes them: sha256/ab/cd/<digest>.
 keys = sorted(
@@ -69,10 +70,40 @@ if args[:3] == ["storage", "objects", "list"]:
             free.write(os.environ["FAKE_DRYRUN_FREE_GIB"])
     for key in keys:
         size = os.path.getsize(os.path.join(bucket, key))
-        print(f"sha256/{{key}}\\t{{size}}\\t2026-08-29T04:59:12+0000")
+        size = os.environ.get("FAKE_LISTED_BYTES", size)
+        version = "\\t17" if "generation" in args[-1] else ""
+        print(f"sha256/{{key}}\\t{{size}}\\t2026-08-29T04:59:12+0000{{version}}")
+        if rewrite:
+            path = os.path.join(bucket, key)
+            if rewrite == "retained":
+                shutil.copy(path, path + "#17")
+            with open(path, "ab") as current:
+                current.write(b"larger generation")
     sys.exit(0)
+stage = "repair" if args[1] == "cp" else "cas" if "--no-clobber" in args else "mirror"
+if os.environ.get("FAKE_STOP_AT") == stage:
+    import signal
+    signal.alarm(5)
+    with open(os.path.join(root, "started"), "w") as ready:
+        print(os.getpid(), file=ready)
+    signal.pause()
 if args[:2] == ["storage", "cp"]:
-    shutil.copy(os.path.join(bucket, args[2].removeprefix(prefix)), args[3])
+    key = args[2].removeprefix(prefix)
+    if not rewrite:
+        key = key.removesuffix("#17")
+    source = os.path.join(bucket, key)
+    if not os.path.isfile(source):
+        sys.exit(1)
+    shutil.copy(source, args[3])
+    if os.environ.get("FAKE_STALL"):
+        import signal
+        signal.alarm(5)
+        print(os.getpid(), flush=True)
+    if os.environ.get("FAKE_COPY_FREE_GIB"):
+        with open(os.path.join(root, "free-gib"), "w") as free:
+            free.write(os.environ["FAKE_COPY_FREE_GIB"])
+    if os.environ.get("FAKE_STALL"):
+        signal.pause()
     sys.exit(0)
 dest = args[-1]
 mirror = args[-2].removeprefix("gs://")
@@ -195,7 +226,7 @@ def test_a_night_dumps_then_copies_only_new_cas_objects(mac: Mac) -> None:
         f"gcloud storage rsync --recursive --no-clobber {cas}",
         "gcloud holds the lock fd",
         f"gcloud storage objects list gs://{CAS}/sha256/** "
-        "--format=value(name,size,creation_time)",
+        "--format=value(name,size,creation_time,generation)",
     ]
     assert "backup complete" in done.stdout
 
@@ -440,6 +471,62 @@ def test_only_the_copier_holds_the_cas_lock(mac: Mac) -> None:
     assert len(holders) == 1 and "--no-clobber" in holders[0]
 
 
+@pytest.mark.parametrize(
+    ("stage", "number", "stop"),
+    [("cas", "1", "INT"), ("repair", "2", "TERM"), ("mirror", "3", "HUP")],
+)
+def test_shutdown_before_copy_pid_capture(
+    mac: Mac, stage: str, number: str, stop: str
+) -> None:
+    """A signal between launch and PID capture must stop the child before Bash exits.
+    SIGINT is reset first: Bash cannot trap a signal ignored on entry."""
+    _bucket(mac, GOOD, GOOD[:4])
+    mac.env.update(
+        GE_BACKUP_MIRRORS="batch/jobs", FAKE_STOP_AT=stage, NUMBER=number, STOP=stop
+    )
+    os.mkfifo(mac.root / "started")
+    # At the PID assignment, wait for the selected downloader to announce itself.
+    (mac.root / "bash_env").write_text(
+        r"""
+sleep() { :; }
+set -T
+launch=0
+trap 'if [[ $BASH_COMMAND == "copier=\$!" ]]; then
+    launch=$((launch + 1))
+    if [[ $launch == "$NUMBER" ]]; then
+        trap - DEBUG
+        read -r pid <"$FAKE_ROOT/started"
+        echo "$pid" >"$FAKE_ROOT/pid"
+        kill -s "$STOP" "$$"
+    fi
+fi' DEBUG
+"""
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os, signal, sys\n"
+            "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+            "os.execvp('bash', sys.argv[1:])",
+            "bash",
+            str(mac.root / "scripts" / "nightly.sh"),
+        ],
+        env=mac.env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=3,
+    )
+    child = int((mac.root / "pid").read_text())
+    try:
+        assert result.returncode == 143
+        with pytest.raises(ProcessLookupError):
+            os.kill(child, 0)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(child, signal.SIGTERM)
+
+
 def test_a_stopped_run_takes_its_copy_down_with_it(mac: Mac) -> None:
     """PR 703 review: SIGTERM never leaves a copy running once the run has exited."""
     read, write = os.pipe()
@@ -561,6 +648,98 @@ def test_repairs_stop_when_the_disk_falls_under_the_floor(mac: Mac) -> None:
     assert done.returncode == 1
     assert copy.read_bytes() == GOOD[:4]
     assert "free" in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("listed_bytes", [2**30, 2**30 + 1])
+def test_repair_must_fit_above_the_floor(mac: Mac, listed_bytes: int) -> None:
+    """One GiB of headroom permits exactly one GiB, never one byte more."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    mac.env.update(GE_BACKUP_MIN_FREE_GB="50", FAKE_LISTED_BYTES=str(listed_bytes))
+    _free(mac, 51)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    fits = listed_bytes == 2**30
+    assert done.returncode == (0 if fits else 1), done.stdout + done.stderr
+    assert any("storage cp" in line for line in mac.calls()) == fits
+    assert copy.read_bytes() == (GOOD if fits else GOOD[:4])
+
+
+@pytest.mark.parametrize("local", [GOOD, GOOD[:4]])
+@pytest.mark.parametrize("rewrite", ["retained", "removed"])
+def test_repair_downloads_the_generation_that_fit(
+    mac: Mac, local: bytes, rewrite: str
+) -> None:
+    """A larger rewrite after listing cannot change the bytes fetched for repair."""
+    copy = _bucket(mac, GOOD, local)
+    os.utime(copy, (CREATED - 10, CREATED - 10))
+    mac.env["FAKE_REWRITE"] = rewrite
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    if rewrite == "retained":
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert copy.read_bytes() == GOOD
+        assert copy.stat().st_mtime == CREATED
+    else:
+        assert done.returncode == 1, done.stdout + done.stderr
+        assert copy.read_bytes() == local
+        assert copy.stat().st_mtime == CREATED - 10
+    assert list(copy.parent.iterdir()) == [copy]
+    downloads = [line.split()[3] for line in mac.calls() if "storage cp" in line]
+    assert downloads == [f"gs://{CAS}/sha256/{NAME[:2]}/{NAME[2:4]}/{NAME}#17"]
+
+
+def test_final_repair_checks_free_space_before_replacing(mac: Mac) -> None:
+    """A fast last download can cross the floor between safety samples."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    mac.env.update(GE_BACKUP_MIN_FREE_GB="50", FAKE_COPY_FREE_GIB="49")
+    _free(mac, 51)
+    (mac.root / "bash_env").write_text('sleep() { wait "$!"; }\n')
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1, done.stdout
+    assert "free" in done.stdout + done.stderr
+    assert copy.read_bytes() == GOOD[:4]
+    assert list(copy.parent.iterdir()) == [copy]
+
+
+@pytest.mark.parametrize("stop", ["parent", "low", "unreadable"])
+def test_stalled_repair_stops_before_unlock(mac: Mac, stop: str) -> None:
+    """Parent TERM and an unsafe disk both stop and reap a stalled repair."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    _free(mac, 51)
+    mac.env.update(GE_BACKUP_MIN_FREE_GB="50", FAKE_STALL="1")
+    if stop != "parent":
+        mac.env["FAKE_COPY_FREE_GIB"] = "49" if stop == "low" else "?"
+    run = subprocess.Popen(
+        ["bash", str(mac.root / "scripts" / "nightly.sh")],
+        env=mac.env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    copier = None
+    try:
+        assert run.stdout is not None
+        assert b"database dump ok" in run.stdout.readline()
+        copier = int(run.stdout.readline())
+        if stop == "parent":
+            run.terminate()
+        out, err = run.communicate(timeout=3)
+        assert run.returncode == (143 if stop == "parent" else 1), (out, err)
+        with pytest.raises(ProcessLookupError):
+            os.kill(copier, 0)
+        with (mac.root / "ge-cas" / ".ge-backup.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert copy.read_bytes() == GOOD[:4]
+        assert list(copy.parent.iterdir()) == [copy]
+    finally:
+        if copier is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(copier, signal.SIGKILL)
+        run.kill()
+        run.communicate()
 
 
 def test_the_night_after_a_repair_is_quiet(mac: Mac) -> None:

@@ -34,12 +34,15 @@ free_kb() {
 
 # Stop the background copy, if one is running, and wait for it to exit.
 stop_copier() {
-  [[ -n "${copier}" ]] || return 0
-  kill "${copier}" 2>/dev/null
-  wait "${copier}" 2>/dev/null
+  trap '' TERM INT HUP
+  if [[ -n "${copier}" ]]; then
+    kill "${copier}" 2>/dev/null
+    wait "${copier}" 2>/dev/null
+  fi
+  exit 143
 }
 # A stopped run takes its copy with it, so no copy outlives the run that holds the lock.
-trap 'stop_copier; exit 143' TERM INT HUP
+trap stop_copier TERM INT HUP
 
 # Review (2026-10-05): bash has no docstrings; each function is described by the comment above it,
 # the convention every script in infra/db-dumps follows.
@@ -50,13 +53,16 @@ copy_errors() {
   sed 's/^\.*//' "$1" | grep '^ERROR'
 }
 
-# Run a copy command in the background, output to $2, stopping it when the disk holding $1 falls
-# under the floor (uploads are not size-capped); the copy keeps any lock fd this run holds.
-watched_copy() {
-  local dir="$1" out="$2" free waited=0 status=0
-  shift 2
-  "$@" >"${out}" 2>&1 &
+# Launch a copy, watch the disk holding $1 and reap the child under the lock.
+run_copy() {
+  local dir="$1" free waited=0 status=0 stop_requested=0
+  shift
+  # Remember a stop until we know which child to signal. Pass the repair heredoc through.
+  trap 'stop_requested=1' TERM INT HUP
+  "$@" <&0 &
   copier=$!
+  trap stop_copier TERM INT HUP
+  ((stop_requested == 0)) || stop_copier
   while kill -0 "${copier}" 2>/dev/null; do
     sleep 1
     waited=$((waited + 1))
@@ -65,18 +71,26 @@ watched_copy() {
       kill "${copier}" 2>/dev/null
       status=1 # even if the copy ends on its own before the signal lands
       copy_note="disk nearly full, copy stopped with ${free:-unknown} KiB free"
+      break
     fi
   done
   wait "${copier}"
   copy_exit=$?
+  copier=""
+  ((status == 0 && copy_exit == 0))
+}
+
+# Run rsync in the background with this run's lock and capture its diagnostics.
+watched_copy() {
+  local dir="$1" out="$2"
+  shift 2
+  run_copy "${dir}" "$@" </dev/null >"${out}" 2>&1 && return 0
   if ((copy_exit != 0)); then
     # gcloud prints each file's error mid-run, among later copies, so the tail alone misses it.
     copy_errors "${out}" >&2
     tail -n 20 "${out}" >&2
-    status=1
   fi
-  copier=""
-  return "${status}"
+  return 1
 }
 
 # Raise a macOS notification; best-effort, since a headless session has no Notification Center.
@@ -141,9 +155,9 @@ cas_copy() {
     rm -f "${fresh}"
     return 1
   fi
-  # Pass 2: every object's size and creation time, in gcloud's machine-readable form, written to
-  # a file (a long list in the environment would exceed macOS's exec limit).
-  if ! gcloud storage objects list "${src}/**" --format="value(name,size,creation_time)" \
+  # Pass 2: pin each repair to the generation whose size we checked. Keep the listing
+  # in a file because a long list in the environment would exceed macOS's exec limit.
+  if ! gcloud storage objects list "${src}/**" --format="value(name,size,creation_time,generation)" \
     >"${differ}" 2>"${copylog}" 8>&-; then
     tail -n 20 "${copylog}" >&2
     rm -f "${differ}"
@@ -151,8 +165,17 @@ cas_copy() {
   fi
   GE_CAS_BEFORE="${before}" GE_CAS_FRESH="${fresh}" GE_CAS_DIFFER_FILE="${differ}" \
     GE_CAS_FLOOR_KB="${floor_kb}" GE_CAS_SRC="${src}" GE_CAS_DST="${dst}" \
-    python3 - <<'PY' 8>&- ||
-import datetime, hashlib, os, subprocess, sys, tempfile
+    run_copy "${dst}" python3 - <<'PY' || status=1
+import datetime, hashlib, os, signal, subprocess, sys, tempfile
+
+def stop_repair(signum, frame):
+    """Stop the worker's own group, including gcloud helpers, and unwind subprocess.run."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    os.killpg(os.getpgrp(), signal.SIGTERM)
+    raise SystemExit(143)
+
+os.setsid()
+signal.signal(signal.SIGTERM, stop_repair)
 
 def digest(path):
     """The hex SHA-256 of the file at *path*, read in 1 MiB blocks."""
@@ -169,13 +192,14 @@ src, dst = os.environ["GE_CAS_SRC"], os.environ["GE_CAS_DST"]
 differ = []
 with open(os.environ["GE_CAS_DIFFER_FILE"]) as handle:
     for line in handle:
-        name, size, created = line.rstrip("\n").split("\t")
-        local = os.path.join(dst, name.removeprefix("sha256/"))
+        name, size, created, generation = line.rstrip("\n").split("\t")
+        key = name.removeprefix("sha256/")
+        local = os.path.join(dst, key)
         when = datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%S%z").timestamp()
         if os.path.exists(local):
             stat = os.stat(local)
             if stat.st_size != int(size) or abs(stat.st_mtime - when) > 2:
-                differ.append((f"{src}/{name.removeprefix('sha256/')}", local, (when, int(size))))
+                differ.append((f"{src}/{key}#{generation}", local, (when, int(size))))
 os.remove(os.environ["GE_CAS_DIFFER_FILE"])
 with open(os.environ["GE_CAS_FRESH"]) as handle:
     fresh = handle.read().splitlines()
@@ -187,30 +211,39 @@ for local in fresh:
 os.remove(os.environ["GE_CAS_FRESH"])
 os.remove(os.environ["GE_CAS_BEFORE"])
 
-def fetch(url, local, name):
+def check_space(directory, needed):
+    """The old copy stays in place, so the entire download must fit above the floor."""
+    free = subprocess.run(["df", "-Pk", directory], capture_output=True, text=True)
+    lines = free.stdout.splitlines()
+    fields = lines[1].split() if free.returncode == 0 and len(lines) > 1 else []
+    kb = fields[3] if len(fields) > 3 else ""
+    if not kb.isdigit() or (int(kb) - floor) * 1024 < needed:
+        sys.exit(f"ge-backup: repairs stopped, {kb or 'unknown'} KiB free, "
+                 f"need {needed} bytes above the {floor} KiB floor")
+
+def fetch(url, local, name, size):
     """Download *url* into a temporary file of this run's own; its path if it hashes to *name*."""
-    handle, part = tempfile.mkstemp(dir=os.path.dirname(local), prefix=f".{name}.")
+    directory = os.path.dirname(local)
+    check_space(directory, size)
+    handle, part = tempfile.mkstemp(dir=directory, prefix=f".{name}.")
     os.close(handle)
-    if subprocess.run(["gcloud", "storage", "cp", url, part]).returncode == 0:
-        if digest(part) == name:
-            return part
-    os.remove(part)
-    return None
+    keep = False
+    try:
+        result = subprocess.run(["gcloud", "storage", "cp", url, part])
+        check_space(directory, 0)
+        keep = result.returncode == 0 and digest(part) == name
+        return part if keep else None
+    finally:
+        if not keep:
+            os.remove(part)
 
 floor = int(os.environ["GE_CAS_FLOOR_KB"])
 for url, local, meta in differ:
-    free = subprocess.run(["df", "-Pk", os.path.dirname(local)], capture_output=True, text=True)
-    lines = free.stdout.splitlines()
-    kb = lines[1].split()[3] if free.returncode == 0 and len(lines) > 1 else ""
-    if not kb.isdigit() or int(kb) < floor:
-        print(f"ge-backup: repairs stopped, {kb or 'unknown'} KiB free is under the floor")
-        failed = True
-        break
     name = os.path.basename(local)
     good = os.path.exists(local) and digest(local) == name
     # A verified local file is compared with the cloud bytes only when the sizes match.
     same_size = meta and (not good or meta[1] == os.path.getsize(local))
-    part = fetch(url, local, name) if same_size else None
+    part = fetch(url, local, name, meta[1]) if same_size else None
     if good:
         if part:
             os.remove(part)  # the cloud bytes hash to the name too: only the time drifted
@@ -229,7 +262,6 @@ for url, local, meta in differ:
     failed = True
 sys.exit(1 if failed else 0)
 PY
-    status=1
   return "${status}"
 }
 

@@ -81,9 +81,10 @@ Every night at 04:00 local time a launchd agent on the operator's Mac runs
    depends on neither gcloud's output wording nor the drive's timestamp resolution. A fresh copy
    that does not hash to its name is removed and fails the night (a killed run leaves its list, so
    its copies are checked the next night). The baseline is published after its listing succeeds;
-   a failed listing or publication stops the CAS copy. `gcloud storage objects list --format=value(name,size,creation_time)`
-   (machine-readable, not progress prose) then gives every object's size and time, and local files
-   whose size or time differ are the only ones hashed. A local file that still hashes to its name is kept
+   a failed listing or publication stops the CAS copy. `gcloud storage objects list --format=value(name,size,creation_time,generation)`
+   then gives each object's size, creation time and generation. The repair pass checks
+   local files whose size differs or whose timestamp differs by more than two seconds.
+   A local file that still hashes to its name is kept
    (its time is restamped if only that drifted), and a changed cloud object fails the night
    with "differs from the verified local copy". A damaged local file is re-fetched, and replaced
    only when the new bytes hash to the name, through a temporary file of its own (one a killed
@@ -94,8 +95,16 @@ Every night at 04:00 local time a launchd agent on the operator's Mac runs
 The run takes the CAS lock and clears leftover repair downloads first. Before and during the run-data copy, the night checks free space on its folder (`df -Pk`): under
 50 GiB (`GE_BACKUP_MIN_FREE_GB`), or when the check itself fails, it skips or stops the copy and
 notifies you, since CAS uploads are not size-capped per user and could otherwise fill the Mac.
-Repairs check the floor before each download and are skipped once the copy has tripped it.
-Stopping a run (`launchctl kickstart -k`, logout) also stops its copy.
+Repairs require enough space above the floor for the full listed object while the old copy
+stays in place. Both repairs and checks for timestamp drift fetch the listed generation
+with `gcloud storage cp` using the object's `#<generation>` suffix. If that generation disappears
+after listing, the agent keeps the local file unchanged and reports a failed CAS copy.
+The agent samples free space during the repair pass at the copy interval
+(`GE_BACKUP_SPACE_CHECK_SECONDS`, default 10 seconds) and checks it again when each download
+ends. A failed check stops repairs and leaves the previous copy in place.
+If TERM, INT or HUP arrives while a CAS copy, repair or mirror starts, the agent remembers
+the stop until it has the child PID. It sends TERM to the child and waits for it to exit
+before releasing the lock. The repair worker forwards TERM to its download process group.
 
 3. **Mirrors:** each `bucket/prefix` in `GE_BACKUP_MIRRORS` is copied as-is with
    `gcloud storage rsync --recursive` into `~/Backups/ge-mirror/<bucket>/<prefix>`. The installer
@@ -219,6 +228,9 @@ Restore into a new local `ge_test_*` database, never into Cloud SQL directly;
 mise run db-dumps:restore ~/Backups/ge-db/current/ge.dump ge_test_restore
 ```
 
+The restore ignores `PGHOSTADDR`, `PGSERVICE` and `PGSERVICEFILE` so inherited libpq settings
+cannot redirect the connection. The server URI must use `localhost`, `127.0.0.1` or `[::1]`.
+
 It prints the restored database's Alembic head, which must equal `alembic_head` in
 `~/Backups/ge-db/current/ge.json`. Putting a restored copy back into production is a cutover, done
 with the [cutover runbook](cloud-sql-database-cutover.md)'s fences and verification.
@@ -271,6 +283,9 @@ to export those databases. Treat direct Cloud SQL export authority as
 database-read authority; the script's destination checks are not an IAM
 restriction on that operator. A future automated principal needs separate
 review of destination enforcement, not a new direct export grant here.
+Terraform compares the reader with the export operator and both instance accounts without
+regard to case. The export script also ignores case when comparing the two account emails
+for submission and verification.
 The independent reader gets bucket and object viewer access to that bucket
 plus project-number lookup on the backup project. Service-account readers
 must belong to the backup project; source-project service agents and other

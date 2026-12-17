@@ -3,6 +3,9 @@
 # Usage: restore.sh <file.dump> [database name, default ge_test_restore]
 set -euo pipefail
 
+# A libpq hostaddr can override the URI's loopback host, including via a service.
+unset PGHOSTADDR PGSERVICE PGSERVICEFILE
+
 dump="${1:?usage: restore.sh <file.dump> [ge_test_* database]}"
 name="${2:-ge_test_restore}"
 server="${GE_DB_DUMP_RESTORE_SERVER:-postgresql://ge:ge@localhost:5432}"

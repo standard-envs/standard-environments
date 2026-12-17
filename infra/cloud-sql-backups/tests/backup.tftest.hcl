@@ -84,6 +84,29 @@ run "same_principal_is_rejected" {
   expect_failures = [var.backup_reader_member]
 }
 
+run "case_does_not_distinguish_users" {
+  command = plan
+  variables {
+    backup_reader_member = "user:Export@EXAMPLE.com"
+  }
+  expect_failures = [var.backup_reader_member]
+}
+
+run "case_does_not_distinguish_instance_accounts" {
+  command = plan
+  variables {
+    backup_reader_member = "serviceAccount:GE-sql@backup-project.iam.gserviceaccount.com"
+  }
+  override_data {
+    target          = data.google_sql_database_instance.source["ge-dev-pg"]
+    override_during = plan
+    values = {
+      service_account_email_address = "ge-sql@backup-project.iam.gserviceaccount.com"
+    }
+  }
+  expect_failures = [google_storage_bucket.exports]
+}
+
 run "shared_instance_identity_gets_one_binding" {
   command = plan
 
