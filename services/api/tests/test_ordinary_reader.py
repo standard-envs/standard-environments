@@ -29,8 +29,8 @@ from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
 
 BUILT = datetime(2026, 12, 17, 6, 0, tzinfo=UTC)
 READER = SimpleNamespace(user_id="reader-1", is_admin=False)
-#: What the admission read returns: granted, organization member, page stored.
-COVERED = (True, False, True)
+#: What the admission read returns: granted, organization member.
+COVERED = (True, False)
 
 
 @pytest.fixture
@@ -166,9 +166,8 @@ async def test_a_covered_reader_is_served_the_stored_page_with_no_trial_check(
             0,
         ),
         (READER, None, True, "no_grant", 1),
-        (READER, (False, False, True), True, "no_grant", 1),
-        (READER, (True, True, True), True, "organization", 1),
-        (READER, (True, False, False), True, "stored", 1),
+        (READER, (False, False), True, "no_grant", 1),
+        (READER, (True, True), True, "organization", 1),
         (READER, COVERED, False, "extra", 1),
     ],
 )
@@ -188,7 +187,7 @@ async def test_a_reader_the_audience_does_not_cover_reads_as_before(
     assert await _read(session, principal=principal) is None
 
     assert session.execute.await_count == statements
-    # The extra-evidence check runs last but one, so only a covered reader reaches it.
+    # Only a covered reader reaches the extra-evidence check.
     assert session.scalar.await_count == (1 if reason == "extra" else 0)
     assert [r.getMessage() for r in caplog.records] == [
         f"leaderboard_reader_miss reason={reason}"
@@ -261,7 +260,7 @@ async def test_a_miss_leaves_the_reader_on_todays_path(
 def test_the_checks_correlate_every_subquery() -> None:
     """No statement joins an unrelated table (STA-878c lost a correlation once)."""
     statements = [
-        ordinary_reader.audience_statement(READER, BENCHMARK_ID, SETTINGS_ID),
+        ordinary_reader.audience_statement(READER, BENCHMARK_ID),
         ordinary_reader.no_extra_statement(READER, BENCHMARK_ID, SETTINGS_ID),
         ordinary_reader.stored_page_statement(BENCHMARK_ID, SETTINGS_ID),
     ]
@@ -273,3 +272,11 @@ def test_the_checks_correlate_every_subquery() -> None:
                 dialect=postgresql.dialect(),
                 linting=COLLECT_CARTESIAN_PRODUCTS | WARN_LINTING,
             )
+
+
+def test_the_admission_read_leaves_the_stamp_to_the_page_read() -> None:
+    """A covered read pays `reader_fresh` once, in the page read (124 ms here)."""
+    statement = ordinary_reader.audience_statement(READER, BENCHMARK_ID)
+    text = str(statement.compile(dialect=postgresql.dialect()))
+    assert "analyze_reader_model_stats" not in text
+    assert "leaderboard_totals_audiences" not in text

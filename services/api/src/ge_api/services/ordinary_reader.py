@@ -1,6 +1,5 @@
-"""The page stored for a benchmark's ordinary readers, served to a signed-in reader only
-when they are one: granted, outside its organization, and holding nothing the audience
-does not (STA-880, ADR-0056 decision 11)."""
+"""The Model page stored for ordinary readers, served only to a reader who is one:
+granted, outside the organization, holding nothing the audience lacks (ADR-0056, 11)."""
 
 import logging
 from collections.abc import Sequence
@@ -57,21 +56,18 @@ def stored_page_statement(benchmark_id: UUID, settings_id: UUID) -> sa.Select[An
     )
 
 
-def audience_statement(
-    principal: Principal, benchmark_id: UUID, settings_id: UUID
-) -> sa.Select[Any]:
-    """One row: granted to *principal* or published, *principal* in the benchmark's
-    organization, and a readers' page stored on the current answer."""
+def audience_statement(principal: Principal, benchmark_id: UUID) -> sa.Select[Any]:
+    """One row: granted to *principal* or published, and *principal* in the benchmark's
+    organization; the stamp is left to the page read, which pays `reader_fresh` once."""
     granted = sa.or_(
         public_benchmark(), benchmark_grant(principal, CustomBenchmark.benchmark_id)
     )
     member = sa.func.coalesce(
         CustomBenchmark.organization_id.in_(own_organizations(principal.user_id)), False
     )
-    stored = stored_page_statement(benchmark_id, settings_id).exists()
-    return sa.select(
-        granted.label("granted"), member.label("member"), stored.label("stored")
-    ).where(CustomBenchmark.benchmark_id == benchmark_id)
+    return sa.select(granted.label("granted"), member.label("member")).where(
+        CustomBenchmark.benchmark_id == benchmark_id
+    )
 
 
 def extra_terms(
@@ -148,14 +144,10 @@ async def reader_stored_page(
         _miss("operator")
         return None
     admission = (
-        await session.execute(audience_statement(principal, benchmark_id, settings_id))
+        await session.execute(audience_statement(principal, benchmark_id))
     ).one_or_none()
-    granted, member, stored = admission or (False, False, False)
-    for reason, failed in (
-        ("no_grant", not granted),
-        ("organization", member),
-        ("stored", not stored),
-    ):
+    granted, member = admission or (False, False)
+    for reason, failed in (("no_grant", not granted), ("organization", member)):
         if failed:
             _miss(reason)
             return None
@@ -164,8 +156,8 @@ async def reader_stored_page(
     ):
         _miss("extra")
         return None
-    # The stamp is read again with the page, so a rebuild between the reads leaves no
-    # row; nothing wakes a reader of this table, so that is a live read, not Building.
+    # The stamp is checked in this read, so a stale or moved page leaves no row; nothing
+    # wakes a reader of this table, so that is a live read, not Building.
     row = (
         await session.execute(stored_page_statement(benchmark_id, settings_id))
     ).one_or_none()
