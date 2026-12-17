@@ -144,9 +144,10 @@ async def ask_api_to_hold(user_id: str, name: str) -> int:
         )
         return 503
     try:
-        # The token goes over https: the config sets GE_GATEWAY_API_URL from
-        # `api_base_url` (infra/litellm/gcp/poc.auto.tfvars, an https origin), so this
-        # call needs no scheme check.
+        # Deployed, GE_GATEWAY_API_URL is an https URL (`api_base_url` in
+        # infra/litellm/gcp/poc.auto.tfvars). The local dev stack sets its web origin,
+        # such as http://localhost:3090/api (isolated-worktree-dev-stack.md), where the
+        # token stays on the machine, so this call needs no scheme check.
         async with httpx.AsyncClient(timeout=15.0) as client:
             response = await client.post(
                 f"{url}/internal/gateway/saved-keys",
