@@ -412,8 +412,7 @@ def test_runs_guide_names_every_get_runs_parameter():
 
 def test_benchmarks_guide_says_what_releases_a_held_round():
     """Complete this round keeps its round until Cancel or Done, whatever the launch's
-    outcome, a switch of audience or group releases it, a withdrawn held round closes and
-    the rebuilt board recovers, and SE Analyze drops a withdrawn round."""
+    outcome, and a withdrawal, Building recovery and SE Analyze round removal follow."""
     held = _inline(_block("benchmarks", "benchmarks-open-a-benchmark-p")["content"])
     assert "Its launch and missing-task pages stay on that round" in held
     assert (

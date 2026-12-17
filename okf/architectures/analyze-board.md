@@ -670,9 +670,10 @@ disconnect, withdrawal or an unpublished/pre-STA-1019 header, and composes round
 render; a withdrawn round leaves the list, saved selection and launch target even while a
 run-group refetch is pending, while eligible run groups stay. Saved selections are pruned only
 once both sources are settled and not Building or errored; Building shows only when no
-candidate remains. Both paths wake on `leaderboard:<dataset id>` only on REST fallback when the
-rebuild commits, while live Zero subscribers update directly). A `data` or held `score` mark
-whose dependencies remain public keeps
+candidate remains. The dataset-rounds snapshot wakes on `leaderboard:<dataset id>` only on REST
+fallback when the rebuild commits (live Zero subscribers update directly), while run groups
+under `analyze-candidates` keep their own `leaderboard:<dataset id>` wake on every path). A
+`data` or held `score` mark whose dependencies remain public keeps
 serving the stored rows with `scores_updating: true` until the rebuild updates them. A built
 header with neither a mark nor a queue row
 is current: each change class the tests drive (a task made private, a review state, a purge,
