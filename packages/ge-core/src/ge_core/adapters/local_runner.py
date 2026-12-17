@@ -139,6 +139,7 @@ from ge_core.harbor_runtime import (
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES
+from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
 from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.ports.gateway_route import (
     GatewayChannel,
@@ -437,6 +438,7 @@ class LocalHarborRunner:
         source_build_registry_hosts: list[str] | None = None,
         source_build_gcp_registry_host: str | None = None,
         source_build_registry_token_path: str | None = None,
+        central_repository: str = CENTRAL_REPOSITORY,
         container_cpus: int | None = None,
         container_memory_mib: int | None = None,
     ) -> None:
@@ -468,6 +470,7 @@ class LocalHarborRunner:
         self._source_build_registry_hosts = list(source_build_registry_hosts or [])
         self._source_build_gcp_registry_host = source_build_gcp_registry_host
         self._source_build_registry_token_path = source_build_registry_token_path
+        self._central_repository = central_repository
         self._bootstrap_env: dict[str, str] | None = None
         self._runtime_lock = threading.Lock()
         # ``asyncio.to_thread`` cannot stop ``_submit_sync`` when its awaiting
@@ -1629,6 +1632,7 @@ class LocalHarborRunner:
             images[sidecar_local_name(asyncio.run(default_docker_platform()))] = helper
         staged = stage_local_images(
             images,
+            repository=self._central_repository,
             registry_host=self._source_build_gcp_registry_host,
             registry_token_path=self._source_build_registry_token_path,
         )
