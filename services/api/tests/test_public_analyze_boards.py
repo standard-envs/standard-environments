@@ -3,12 +3,12 @@
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
 from selected_reads_support import selected_rows
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
     AnalyzeGroupStats,
@@ -145,7 +145,7 @@ async def test_model_board_grants_only_the_readable_public_setup(
         model.settings_id,
     )
     assert answer.group_id is answer.judge_board_id is None
-    assert answer.status == {
+    expected_status: dict[str, Any] = {
         "board_id": str(model.board_id),
         "judge_board_id": None,
         "computed_at": now.isoformat(),
@@ -157,7 +157,9 @@ async def test_model_board_grants_only_the_readable_public_setup(
         "judging": {"configs": []},
         "invented_claims": {"configs": []},
     }
+    assert answer.status == expected_status
     grades.assert_awaited_once()
+    assert grades.await_args is not None
     reader = grades.await_args.args[1]
     assert reader.role == Role.CONTRIBUTOR and reader.user_id.startswith("stand-in:")
 
@@ -311,7 +313,7 @@ async def test_drain_never_publishes_over_a_new_generation(
         key=SIGNED_IN_KEY,
         status={"building": False},
     )
-    events = []
+    events: list[str] = []
     writes = []
     snapshot = AsyncMock(spec=AsyncSession)
     publish = AsyncMock(spec=AsyncSession)
@@ -368,7 +370,7 @@ async def test_drain_never_publishes_over_a_new_generation(
     monkeypatch.setattr(
         board_keys, "public_inputs", AsyncMock(return_value={main: deps}), raising=False
     )
-    factory = SimpleNamespace(begin=begin)
+    factory = MagicMock(spec=async_sessionmaker, begin=begin)
     if case == "failure":
         with pytest.raises(RuntimeError, match="transient"):
             await board_keys.drain_public_asks(factory)

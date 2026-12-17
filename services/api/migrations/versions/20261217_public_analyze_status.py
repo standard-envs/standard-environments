@@ -281,6 +281,7 @@ def upgrade() -> None:
         sa.Column("stage", sa.SmallInteger, primary_key=True),
     )
     for ddl in triggers():
+        # bounded: only function and trigger definitions from this revision.
         op.execute(ddl)
     # bounded: one id per existing public main board, no documents or status.
     op.execute("""INSERT INTO public_analyze_asks (board_id)
@@ -296,6 +297,7 @@ def downgrade() -> None:
     """Remove only the new projection and its capture."""
     for table in _SOURCES:
         for event in (*_TRANSITIONS, "TRUNCATE"):
+            # bounded: one named trigger per source and event in this revision.
             op.execute(f"DROP TRIGGER pa_{event.lower()}_{table} ON {table}")
         op.execute(f"DROP FUNCTION pa_{table}()")
     for suffix in ("markers", "pending", "asks", "inputs", "boards"):

@@ -1,0 +1,42 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:13:14.122492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze boards, public Analyze, status, board keys, the page key consumer, table exports and zero-display-sync. Checked references only, without rereading the notes or verifying unrelated behavior."
+  details: "The private writer adds table exports and uses the page key wake. Existing Zero queries, campaign conversion, task QA, metering, in-app docs and run submission keep their current behavior."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:13:14.122492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze boards, public Analyze, status, board keys, the page key consumer, table exports and zero-display-sync. Checked references only, without rereading the notes or verifying unrelated behavior."
+  details: "The private writer adds table exports and uses the page key wake. Existing Zero queries, campaign conversion, task QA, metering, in-app docs and run submission keep their current behavior."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:13:14.122492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze boards, public Analyze, status, board keys, the page key consumer, table exports and zero-display-sync. Checked references only, without rereading the notes or verifying unrelated behavior."
+  details: "The private writer adds table exports and uses the page key wake. Existing Zero queries, campaign conversion, task QA, metering, in-app docs and run submission keep their current behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:13:14.122492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze boards, public Analyze, status, board keys, the page key consumer, table exports and zero-display-sync. Checked references only, without rereading the notes or verifying unrelated behavior."
+  details: "The private writer adds table exports and uses the page key wake. Existing Zero queries, campaign conversion, task QA, metering, in-app docs and run submission keep their current behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:13:14.122492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze boards, public Analyze, status, board keys, the page key consumer, table exports and zero-display-sync. Checked references only, without rereading the notes or verifying unrelated behavior."
+  details: "The private writer adds table exports and uses the page key wake. Existing Zero queries, campaign conversion, task QA, metering, in-app docs and run submission keep their current behavior."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:13:14.122492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze boards, public Analyze, status, board keys, the page key consumer, table exports and zero-display-sync. Checked references only, without rereading the notes or verifying unrelated behavior."
+  details: "The private writer adds table exports and uses the page key wake. Existing Zero queries, campaign conversion, task QA, metering, in-app docs and run submission keep their current behavior."

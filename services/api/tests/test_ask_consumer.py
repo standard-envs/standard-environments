@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_run_group_summary_consumer import WAKE_DEADLINE_SECONDS
 
 from ge_api.services import (
@@ -229,7 +230,9 @@ async def test_follow_notice_runs_while_a_campaign_comparison_build_is_held(
     monkeypatch.setattr(campaign_follow_asks, "drain_follow_asks", follow)
     monkeypatch.setattr(campaign_follow_asks, "drain_campaign_comparisons", compare)
     stop = asyncio.Event()
-    running = asyncio.create_task(campaign_follow_asks.campaign_follows(object(), stop))
+    running = asyncio.create_task(
+        campaign_follow_asks.campaign_follows(async_sessionmaker(), stop)
+    )
     try:
         await asyncio.wait_for(entered.wait(), 0.2)
         wakes.receive(None, 0, LIVE_CHANNEL, campaign_follow_asks.FOLLOW_SUBJECT)
