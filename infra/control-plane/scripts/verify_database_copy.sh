@@ -61,11 +61,13 @@ SET bytea_output TO 'hex';
 -- The cutover checks pg_database.datlocprovider, which requires PostgreSQL 15 or later.
 -- Keep exact float output. Rounding for pre-12 servers can hide differences between stored values.
 SET extra_float_digits TO 3;
+-- Hash each row's text as UTF-8, so a source and target in different server encodings
+-- compare characters rather than stored bytes.
 SELECT format(
   $query$SELECT %L || E'\t' || count(*) || E'\t' ||
     md5(COALESCE(string_agg(row_hash, '' ORDER BY row_hash), ''))
   FROM (
-    SELECT md5(row_to_json(source_row)::text) AS row_hash
+    SELECT md5(convert_to(row_to_json(source_row)::text, 'UTF8')) AS row_hash
     FROM %I.%I AS source_row
   ) AS row_hashes$query$,
   tablename,
