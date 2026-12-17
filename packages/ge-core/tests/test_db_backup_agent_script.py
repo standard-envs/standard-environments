@@ -1491,7 +1491,7 @@ def test_a_symlinked_custom_folder_is_kept_as_typed(mac: Mac) -> None:
 
 
 def test_a_relative_mirror_sharing_the_cas_is_still_refused(mac: Mac) -> None:
-    """Guard: resolving folders first must not hide that one folder is typed twice."""
+    """Guard: anchoring must not hide that one folder is typed twice."""
     work = _relative_folders(mac, ("db", "cas", "cas/."))
     for name in ("db", "cas"):
         (work / name).mkdir()
