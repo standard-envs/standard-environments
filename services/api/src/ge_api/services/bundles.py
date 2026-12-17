@@ -87,6 +87,7 @@ from ge_cli_core.harbor.task_instruction import (
     has_required_instruction,
 )
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
+from ge_cli_core.team import plugin_sources
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import REQUIRED_TASK_FILES
 from ge_core.file_digest import sha256_file
@@ -97,7 +98,7 @@ from ge_core.gcp_batch.shape import (
 )
 from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceError
 from ge_core.harbor.task_compose import validate_task_compose
-from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry
+from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
@@ -675,6 +676,21 @@ async def prepare_bundle(
     )
 
 
+def _version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:
+    """Bind declared plugins to task.toml, which Harbor includes in its lock digest."""
+    prefixes = tuple(f"{source}/" for source in plugin_sources(task))
+    if not prefixes:
+        return task
+    files = [
+        entry
+        for entry in entries
+        if not entry.directory and entry.path.startswith(prefixes)
+    ]
+    fingerprint = hashlib.sha256(encode_layer_manifest(files)).hexdigest()
+    original = re.sub(rb"\n# se-team-plugins-sha256=[a-f0-9]{64}\n\Z", b"", task)
+    return original + f"\n# se-team-plugins-sha256={fingerprint}\n".encode()
+
+
 async def prepare_stored_bundle(
     storage: ObjectStorage,
     manifest_digest: str,
@@ -684,11 +700,20 @@ async def prepare_stored_bundle(
 ) -> PreparedBundle:
     """Parse and hash a bundle already stored as a layer manifest, reading only
     `PARSE_FILES` (and the Dockerfiles its compose names) into memory."""
-    from ge_core.bundle import parse_view
+    from ge_core.bundle import derive_bundle, parse_view
 
     try:
         async with parse_view(storage, manifest_digest) as opened:
             metadata = await parse_bundle_off_loop(opened.root, review=review)
+            task = opened.files["task.toml"]
+            versioned = await asyncio.to_thread(_version_plugins, task, opened.entries)
+            if task != versioned:
+                (opened.root / "task.toml").write_bytes(versioned)
+                derived, _ = await derive_bundle(
+                    storage, opened.entries, opened.changes()
+                )
+                manifest_digest = derived.digest
+                unpacked_bytes += len(versioned) - len(task)
             digest = harbor_content_digest(opened.root)
     except ImageReferenceBudgetError as exc:
         raise BundleError(f"invalid task image source: {exc}") from exc

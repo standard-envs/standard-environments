@@ -47,6 +47,7 @@ from ge_api.services.trial_artifacts import (
     trajectory_parts,
 )
 from ge_cli_core import file_scrub
+from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS
 from ge_core.native_projection_registry import agent_log_name
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
@@ -64,6 +65,16 @@ RECORDED_PATHS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("trajectory", re.compile(re.escape(ATIF))),
     ("log", re.compile(rf"[^/]+\.log|exception\.txt|{IMAGE_BUILD_LOG.pattern}")),
     ("grading", re.compile(r"result\.json|verifier/.+")),
+)
+TEAM_PATHS = (
+    *RECORDED_PATHS,
+    ("trajectory", SEAT_PATH),
+    (
+        "log",
+        re.compile(
+            r"agent/(?:index|hub/(?:lifecycle|usage|catalog_status|messages|model_calls))\.json|agent/hub/events\.jsonl"
+        ),
+    ),
 )
 #: What else an agent folder with no ATIF records, at any depth: the logs, streams and
 #: stderr a failed CLI leaves (pi sessions, opencode's log folder; 2026-11-03 survey).
@@ -99,12 +110,11 @@ def locate(path: str, trial_name: str) -> tuple[str | None, str]:
     return (step[1], step[2] or "") if step else (None, inner)
 
 
-def record_kind(path: str, trial_name: str) -> str | None:
+def record_kind(path: str, trial_name: str, agent_name: str = "") -> str | None:
     """What a run file records as, or None for a file that stays in storage alone."""
     inner = locate(path, trial_name)[1]
-    return next(
-        (kind for kind, shape in RECORDED_PATHS if shape.fullmatch(inner)), None
-    )
+    paths = TEAM_PATHS if agent_name == TEAM_HARNESS else RECORDED_PATHS
+    return next((kind for kind, shape in paths if shape.fullmatch(inner)), None)
 
 
 def recorded(
@@ -123,9 +133,19 @@ def recorded(
     log = f"agent/{agent_log_name(agent_name)}"
     kinds: dict[str, str] = {}
     for path in listed:
-        kind = record_kind(path, trial_name)
+        kind = record_kind(path, trial_name, agent_name)
         inner = locate(path, trial_name)[1]
         atif = path.removesuffix(inner) + ATIF
+        if (
+            agent_name == TEAM_HARNESS
+            and inner.startswith("agent/")
+            and inner.count("/") >= 2
+        ):
+            atif = (
+                path.removesuffix(inner)
+                + "/".join(inner.split("/")[:2])
+                + "/trajectory.json"
+            )
         failed = inner == log or FAILED_RUN_LOGS.fullmatch(inner) is not None
         if kind is None and (
             (failed and atif not in present) or (inner == log and atif in unsure)
@@ -176,9 +196,11 @@ def recorded_paths(
         # directory whole from one manifest read, so no cap hides its ATIF; the largest
         # failed walk (268 directories) took 0.31 s. A dev host's local tree caps each
         # directory's files, visits and depth in `_run_directory`.
-        if locate(directory, name)[1] == "agent" and atif not in {
-            row.path for row in listing.files if row.path not in unreadable
-        }:
+        if locate(directory, name)[1] == "agent" and (
+            resolved.agent_name == TEAM_HARNESS
+            or atif
+            not in {row.path for row in listing.files if row.path not in unreadable}
+        ):
             failed.append(f"{directory}/")
         pending += [
             path

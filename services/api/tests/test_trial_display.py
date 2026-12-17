@@ -801,3 +801,35 @@ def test_a_single_step_trajectory_with_no_native_transcript_keeps_its_own(
     found = display.extract_playback(RESOLVED, display.DEFAULT_ARTIFACT, _scrub)
     assert found is not None
     assert [c["content"] for c in found[1]] == ['{"old":1}']
+
+
+def test_team_playback_uses_only_the_selected_seat(tmp_path: Path) -> None:
+    """Choose a member from the artifact list and scrub that member's own trace."""
+    import json
+
+    directory = tmp_path / "trial"
+    for member in ("lead", "peer"):
+        folder = directory / "agent" / member
+        folder.mkdir(parents=True)
+        (folder / "trajectory.json").write_text(
+            json.dumps(
+                {"agent": {"name": member}, "steps": [{"message": "private-word"}]}
+            )
+        )
+    trial = trial_artifacts.ResolvedTrialArtifacts(
+        uuid4(), directory, tmp_path, "team-harness"
+    )
+    path = "agent/peer/trajectory.json"
+    assert display.valid_artifact_path(path)
+    assert not display.valid_artifact_path("agent/../trajectory.json")
+    assert path in trial_artifacts.trajectory_paths(trial)
+    result = display.extract_playback(
+        trial, path, lambda s: s.replace("private-word", "masked")
+    )
+    assert result is not None
+    assert result[0]["agent"]["name"] == "peer"
+    assert "masked" in str(result[1])
+    assert "private-word" not in str(result[1])
+    assert (
+        display.extract_playback(trial, "agent/absent/trajectory.json", _scrub) is None
+    )

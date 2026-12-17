@@ -1,0 +1,90 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."

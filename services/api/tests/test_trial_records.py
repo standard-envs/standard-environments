@@ -1611,3 +1611,25 @@ async def test_a_run_lost_mid_copy_drops_the_copy_and_still_releases_the_bucket(
     assert session.commit.await_count == 2
     session.rollback.assert_awaited_once()
     reference.close.assert_awaited_once()
+
+
+def test_team_members_keep_distinct_trajectories_and_failed_logs():
+    """A working seat's trace replaces only its own fallback logs."""
+    first = f"{TRIAL}/agent/lead"
+    second = f"{TRIAL}/agent/peer"
+    paths = [
+        f"{first}/trajectory.json",
+        f"{first}/session.jsonl",
+        f"{second}/session.jsonl",
+    ]
+    assert recorded(paths, TRIAL, "team-harness") == {
+        paths[0]: "trajectory",
+        paths[2]: "log",
+    }
+    assert (
+        recorded(paths, TRIAL, "team-harness", unreadable={paths[0]})[paths[1]] == "log"
+    )
+    assert (
+        record_kind(f"{TRIAL}/agent/hub/lifecycle.json", TRIAL, "team-harness") == "log"
+    )
+    assert paths[0] not in recorded(paths, TRIAL, "codex")

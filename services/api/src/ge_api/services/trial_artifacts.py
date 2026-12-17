@@ -103,6 +103,7 @@ from ge_cli_core.scrubber import (
     scrub,
     scrub_structure,
 )
+from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS
 from ge_core.bundle import task_reference_digest
 from ge_core.codex_projection import Projection, TailLimitError
 from ge_core.harbor.reward_details import (
@@ -857,11 +858,48 @@ def _agent_trajectory_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     ]
 
 
+def _team_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
+    """Keep member trajectories separate from sequential steps."""
+    if resolved.agent_name != TEAM_HARNESS:
+        return []
+    paths: set[str] = set()
+    if resolved.tree is not None:
+        prefix = f"{resolved.trial_dir.as_posix()}/"
+        paths.update(
+            path[len(prefix) :]
+            for path in resolved.tree.entries
+            if path.startswith(prefix + "agent/")
+        )
+    else:
+        with (
+            suppress(OSError),
+            os.scandir(Path(resolved.trial_dir) / "agent") as members,
+        ):
+            paths.update(
+                f"agent/{entry.name}/trajectory.json"
+                for entry in members
+                if entry.is_dir(follow_symlinks=False)
+            )
+    return [
+        _Entry(
+            name=path,
+            kind="agent-trajectory",
+            root=resolved.trial_dir,
+            segments=("agent", match[1]),
+            filename="trajectory.json",
+            tree=resolved.tree,
+        )
+        for path in sorted(paths)
+        if (match := SEAT_PATH.fullmatch(path)) and _unmasked(resolved, path)
+    ]
+
+
 def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     """Every name this module will resolve, for this trial. Nothing else."""
     trajectories = _agent_trajectory_entries(resolved)
     entries = [
         *trajectories,
+        *_team_entries(resolved),
         _Entry(
             name="harbor.log",
             kind="harbor-log",
@@ -1748,11 +1786,19 @@ def read_trajectory_metrics_source(
     *,
     stream_ref: str | None = None,
     step_names: list[str] | None = None,
+    member_path: str | None = None,
     max_bytes: int | None = None,
 ) -> TrajectoryMetricsSource | None:
     """Read an unscrubbed root/live trace, or combine validated step trajectories.
     Explicit step names select steps/<name>/agent/trajectory.json; blocking."""
-    entries = _agent_trajectory_entries(resolved)
+    if member_path is not None:
+        entries = [
+            entry for entry in _team_entries(resolved) if entry.name == member_path
+        ]
+        if not entries:
+            return None
+    else:
+        entries = _agent_trajectory_entries(resolved)
     if step_names:
         if len(step_names) > 1000 or any(not is_step_name(name) for name in step_names):
             return None
@@ -1830,7 +1876,7 @@ def _read_bounded_trajectories(
                     refused |= value is None
         documents.append(("/".join(entry.segments[:-1]) or "root", value))
     terminal_refusal = refused and not retryable
-    if len(documents) == 1 and entries[0].segments == ("agent",):
+    if len(documents) == 1 and entries[0].segments[0] == "agent":
         return _trajectory_metrics_source(
             documents[0][1], documents, terminal_refusal=terminal_refusal
         )

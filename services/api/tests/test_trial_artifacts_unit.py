@@ -833,3 +833,30 @@ def test_open_run_folder_archive_streams_scrubbed_tar_with_omissions_and_guards(
     assert next(enc) == b"one"
     enc.close()
     assert closed == [True]
+
+
+def test_stored_member_playback_keeps_only_visible_team_paths():
+    """A retained phase tree can include other trials and masked names."""
+    from dataclasses import replace
+
+    path = "agent/lead/trajectory.json"
+    resolved, _ = _stored_resolved(
+        "job/trial",
+        {
+            "job/trial/" + path: b'{"steps":[{"message":"lead"}]}',
+            "job/trial/agent/private/trajectory.json": b'{"steps":[]}',
+            "job/other/agent/peer/trajectory.json": b'{"steps":[]}',
+        },
+        scrubber=lambda s: s.replace("private", "masked"),
+    )
+    assert ta.trajectory_paths(resolved) == []
+    team = replace(resolved, agent_name="team-harness")
+    assert ta.trajectory_paths(team) == [path]
+    source = ta.read_trajectory_metrics_source(team, member_path=path)
+    assert source is not None and source.document == {"steps": [{"message": "lead"}]}
+    assert (
+        ta.read_trajectory_metrics_source(
+            team, member_path="agent/private/trajectory.json"
+        )
+        is None
+    )

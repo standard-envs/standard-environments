@@ -68,8 +68,9 @@ read-time validation and come directly from the stored projection.
 Completed trajectory playback stores scrubbed metadata separately from ordered ATIF
 steps. A normal step fits one chunk; larger steps use ordered fragments, each no more
 than 128 KiB of UTF-8. The browser requests eight chunks at a time and renders complete
-steps as they arrive. The root trajectory and each retained step trajectory use the
-same contract across harnesses and lanes. Live runs keep their streaming path.
+steps as they arrive. The root trajectory, retained step trajectories and each
+`team-harness` member's `agent/<member>/trajectory.json` use the same contract.
+Members play independently, preserving the seat's ATIF metadata. Live runs keep their streaming path.
 Preparation caps each source and serialized artifact at 64 MiB and each artifact at
 4096 chunks, and retains at most 128 MiB of prepared metadata and chunk content per trial.
 It checks native source size before folding, checks complete input before scrubbing,
@@ -243,7 +244,7 @@ like any `unavailable` or `failed` display, it enables the legacy raw preview re
 is current or preserved and no preparation request is active; it reports saved rows, not
 whether a file exists, so no page skips the raw read on it. The raw preview
 `GET /trials/{id}/artifacts/{name}` takes `empty_if_unavailable=true` (default false). For
-the combined, explicit root or per-step trajectory it answers a bodyless 204 where an
+the combined, explicit root, member or per-step trajectory it answers a bodyless 204 where an
 authorized, resolved, unpurged trial's current scrubbed read returns the reader's one
 unavailable value (`read_artifact` answers not in the catalog, not on disk and refused by its
 safety checks alike, so an unreadable trajectory is a 204 too). An unresolved or denied trial,

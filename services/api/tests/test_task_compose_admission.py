@@ -507,3 +507,31 @@ async def test_import_admits_a_dataset_with_dedicated_privileged_verifier(tmp_pa
     snapshots.mkdir()
     report = await _dry_run(root, digest, snapshots)
     assert report.status == "dry_run_valid", report.diagnostics
+
+
+async def test_team_plugin_content_versions_stored_tasks(tmp_path, bundle_storage):
+    """A plugin edit alone changes the downloadable Harbor version."""
+    root = _task(tmp_path, DEALBENCH_NETWORKS)
+    task = root / "task.toml"
+    task.write_text(
+        task.read_text() + '[[metadata.team.plugins]]\nsource="team/plugins/sample"\n'
+    )
+    plugin = root / "team/plugins/sample/se.toml"
+    plugin.parent.mkdir(parents=True)
+    results = []
+    for data in ("first", "second"):
+        plugin.write_text(data)
+        stored = await bundle_storage.put_dir_layered(root)
+        results.append(
+            await prepare_stored_bundle(
+                bundle_storage, stored.digest, unpacked_bytes=stored.size_bytes
+            )
+        )
+    first, second = results
+    assert first.digest != second.digest
+    repeated = await prepare_stored_bundle(
+        bundle_storage, second.stored.digest, unpacked_bytes=second.stored.size_bytes
+    )
+    assert repeated == second
+    async with admission_view(bundle_storage, second.stored.digest) as opened:
+        assert harbor_content_digest(opened) == second.digest

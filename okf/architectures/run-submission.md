@@ -3433,6 +3433,13 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+For `team-harness` the same trial tree can hold `agent/<member>/trajectory.json`
+for every member. The artifact catalog lists each member separately for playback
+and download, with the usual permission and masking rules. The records reader
+keeps hub diagnostics and uses fallback logs per member when its trajectory is
+absent or unreadable. No parallel trace joins the sequential step timeline.
+
+
 A run's stored tree leaves out installed dependencies (2026-10-31, every lane, from the Harbor pin
 at `4402459d`). A directory artifact a task declares, such as `/app`, is collected without
 `node_modules`, `__pycache__`, `.pytest_cache`, `.mypy_cache` or `.ruff_cache`, so those folders do

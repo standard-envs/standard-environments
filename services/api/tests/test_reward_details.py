@@ -728,3 +728,23 @@ def test_incomplete_batch_grader_retains_source_agent_usage(tmp_path, monkeypatc
     assert evidence.retained_metrics["total_trajectories"] == 2
     assert evidence.retained_metrics["known_prompt_tokens"] == 200
     assert evidence.atif_final_metrics["total_cost_usd"] == 1.0
+
+
+def test_only_the_team_rubric_sets_its_aggregate():
+    """New dimensions, partial grades and legacy single-agent fallback stay distinct."""
+    from ge_api.services.reward_rules import display_reward
+    from ge_core.reward_map import DEFAULT_ROW
+
+    partial = [("quality", 0.7), ("new_dimension", 1.0), ("reward", None)]
+    assert display_reward(
+        partial, DEFAULT_ROW, worked=True, agent_name="team-harness"
+    ) == (None, None)
+    assert display_reward(
+        [("reward", 0.0), ("quality", 1.0)],
+        DEFAULT_ROW,
+        worked=True,
+        agent_name="team-harness",
+    ) == ("reward", 0.0)
+    assert display_reward(
+        partial, DEFAULT_ROW, worked=True, agent_name="team-agent"
+    ) == ("new_dimension", 1.0)

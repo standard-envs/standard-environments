@@ -41,6 +41,7 @@ def test_a_v1_manifest_reads_with_defaults_and_ignores_unknown_keys() -> None:
     """Unknown keys are ignored so a newer manifest still reads here."""
     manifest = parse_manifest(VALID)
 
+    assert manifest.generate is not None
     assert manifest.generate.command == ["python", "scripts/build_tasks.py"]
     assert manifest.images[0].context == "."
     assert [(arm.name, arm.weight) for arm in manifest.arms] == [
@@ -179,3 +180,13 @@ def test_a_requested_manifest_path_is_stored_under_the_newest_name():
     assert manifest_path("packages/x/ge.toml") == "packages/x/se.toml"
     with pytest.raises(ValueError, match="relative path"):
         manifest_path("../ge.toml")
+
+
+def test_committed_team_root_is_relative_and_has_one_source():
+    """Choose committed or generated content without accepting an escaping path."""
+    raw = b'[tasks]\nroot="evals"\nkind="team"'
+    assert parse_manifest(b"schema=1\n" + raw).tasks_root == "evals"
+    with pytest.raises(ManifestInvalid, match="tasks.root"):
+        parse_manifest(b"schema=1\n" + raw.replace(b"evals", b"../outside"))
+    with pytest.raises(ManifestInvalid, match="generate"):
+        parse_manifest(VALID + raw)

@@ -2735,7 +2735,9 @@ on every request (the round statement, which includes `completed_graded_run` and
 void, scored, then unscored, with `no_answer` kept as its own flag. `score_reward` is the
 task's score dimension when scored (the reward map's `score`, `reward` by default);
 `solved` is its pass dimension reaching 1 (the pass@k measure, `reward >= 1` by default);
-`display_reward` is `pick_reward`'s choice, the value the runs table shows. A reward map
+the runs table shows `display_reward`. For `team-harness` it shows the rubric's
+`reward`, leaving an absent or errored aggregate empty even if an individual dimension
+scored. Other harnesses use `pick_reward`. A reward map
 row (`ge_core/reward_map.py`, resolved per task by `reward_rules.py` from its dataset,
 or its fork original's) names the dimensions. A score equal to the row's sentinel
 (sldbench, repo2rlenv-scaler: -1) never enters a mean as -1. After agent output

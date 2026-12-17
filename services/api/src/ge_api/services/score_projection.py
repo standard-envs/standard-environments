@@ -601,7 +601,10 @@ async def compute_family(
             "score_reward": score,
             "solved": projected.solved,
             "display_reward": display_reward(
-                ((r.dimension, r.value) for r in trial_rewards), rule, worked=worked
+                ((r.dimension, r.value) for r in trial_rewards),
+                rule,
+                agent_name=trial.agent_name,
+                worked=worked,
             )[1],
             "evaluation_config_digest": trial.evaluation_config_digest,
             "contributor_user_id": (

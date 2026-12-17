@@ -18,6 +18,8 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.services.reward_policy import pick_reward
+from ge_cli_core.team import TEAM_HARNESS
+from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.reward_map import (
     DEFAULT_ROW,
     RewardMapRow,
@@ -117,12 +119,20 @@ async def reward_rows(
 
 
 def display_reward(
-    entries: Iterable[tuple[str, float | None]], row: RewardMapRow, *, worked: bool
+    entries: Iterable[tuple[str, float | None]],
+    row: RewardMapRow,
+    *,
+    worked: bool,
+    agent_name: str,
 ) -> tuple[str | None, float | None]:
     """The grade every trial read shows: `pick_reward` through *row*'s score dimension,
     with the row's sentinel read as projection reads it (0 if *worked*, else none)."""
     entries = list(entries)
     scored = {name: value for name, value in entries if value is not None}
+    if agent_name == TEAM_HARNESS:
+        if PREFERRED_REWARD_DIMENSION not in scored:
+            return None, None
+        return PREFERRED_REWARD_DIMENSION, scored[PREFERRED_REWARD_DIMENSION]
     projected = project_reward(scored, row, worked=worked)
     if projected.unscored:
         return None, None

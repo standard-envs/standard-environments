@@ -101,12 +101,14 @@ def _collect(directory: Path, ignores: _HarborIgnore, files: list[Path]) -> None
             _collect(path, ignores, files)
 
 
-def collect_publishable_files(root: Path) -> list[Path]:
+def collect_publishable_files(
+    root: Path, *, extra_dirs: tuple[str, ...] = ()
+) -> list[Path]:
     """The files Harbor publishes from task *root*, sorted by relative POSIX path."""
     root = root.resolve()
     ignores = _HarborIgnore(root)
     files = [root / name for name in _ROOT_FILES if (root / name).exists()]
-    for name in _CONTENT_DIRS:
+    for name in (*_CONTENT_DIRS, *extra_dirs):
         directory = root / name
         if not directory.exists():
             continue
@@ -123,4 +125,4 @@ def collect_publishable_files(root: Path) -> list[Path]:
     )
     spec = PathSpec.from_lines("gitignore", lines)
     kept = (f for f in files if not spec.match_file(f.relative_to(root).as_posix()))
-    return sorted(kept, key=lambda f: f.relative_to(root).as_posix())
+    return sorted(set(kept), key=lambda f: f.relative_to(root).as_posix())

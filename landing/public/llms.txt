@@ -113,6 +113,8 @@ A campaign lets several people finish one public benchmark on one locked setup: 
 
 Connect GitHub in **Settings → Repositories** so the platform can read the evaluations a repository commits. Nothing in your repository runs on the platform: your own CI generates and checks the tasks, and the platform reads what is committed. An `se.toml` file at the repository root says where the evaluations live, and a repository without one has its `evals/` folder read. Each import of a new commit can move a linked custom benchmark to the new versions, and an earlier import can be made current again.
 
+For committed team tasks, use schema 1 with `[tasks]`, `kind = "team"` and `root = "evals"`. Run `se task team-plan PATH` to preview a roster or add `--experiment FILE` to compare lineups and count trials locally.
+
 When `se.toml` names your prompts and skills, the benchmark's **Prompts** tab edits them. You run the edited prompts against the committed ones as one comparison, and the winner goes to your repository as a pull request. That is the only time the platform writes to your repository.
 
 ### Task QA and skill refinement

@@ -44,6 +44,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_cli_core.harbor.task_instruction import is_step_name
 from ge_cli_core.scrubber import scrub, scrub_structure
+from ge_cli_core.team import SEAT_PATH
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
@@ -82,10 +83,11 @@ def artifact_step_name(path: str) -> str | None:
 
 
 def valid_artifact_path(path: str) -> bool:
-    """Accept the existing combined, explicit root, and per-step playback scopes."""
+    """Recognize combined, root, step and team member playback paths."""
     return (
         path in {DEFAULT_ARTIFACT, "agent/root-trajectory.json"}
         or artifact_step_name(path) is not None
+        or SEAT_PATH.fullmatch(path) is not None
     )
 
 
@@ -156,6 +158,13 @@ def extract_playback(
     resolved: ResolvedTrialArtifacts, path: str, scrubber: Callable[[str], str]
 ) -> tuple[dict[str, Any], list[dict[str, Any]], int] | None:
     """Reuse the general artifact reader and its single-step native transcript fold."""
+    if SEAT_PATH.fullmatch(path):
+        member = read_trajectory_metrics_source(
+            resolved, member_path=path, max_bytes=MAX_PLAYBACK_BYTES
+        )
+        if member is None or member.document is None:
+            return None
+        return playback_chunks(member.document, scrubber)
     step_name = artifact_step_name(path)
     step_names = [step_name] if step_name else None
     if path == "agent/root-trajectory.json":

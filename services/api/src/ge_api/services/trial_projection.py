@@ -317,6 +317,7 @@ async def load_trial_detail(
     detail.reward_dimension, detail.reward = display_reward(
         ((reward.dimension, reward.value) for reward in detail.rewards),
         rule,
+        agent_name=trial.agent_name,
         worked=agent_worked(trial.harbor_payload, trial.n_output_tokens),
     )
     detail.solved = await session.scalar(
