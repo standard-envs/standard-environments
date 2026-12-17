@@ -79,6 +79,9 @@ def unbuilt_reader_groups() -> sa.Select[tuple[UUID]]:
         .subquery()
     )
     built = sa.select(sa.func.count()).select_from(complete).scalar_subquery()
+    # Review (PR 4132, same-count edits): a definition edit records a reader ask.
+    # Startup drains asks and recovers debt independently of the owner's marks.
+    # Settling debt advances the generation, so old pages drop out of this count.
     return sa.select(manifest.benchmark_id).where(
         manifest.audience == ORDINARY_AUDIENCE,
         built != sa.func.greatest(1, expected),
@@ -160,6 +163,7 @@ async def _compute(
 ) -> list[Partition]:
     """Score each partition with the reader fold and collect the page's own coverage."""
     built = []
+    listed: list[UUID] | None = None
     for position, group in enumerate(groups):
         pages = await boards._group_pages(
             session, benchmark, None, group.group_id, folded
@@ -175,6 +179,16 @@ async def _compute(
             tasks = set(map(UUID, page.task_keys)) | await boards._trial_tasks(
                 session, trials
             )
+            if group.legacy:
+                if listed is None:
+                    listed = await boards._listed_task_ids(session, benchmark)
+                tasks.update(listed)
+                runs = boards._page_runs(
+                    benchmark,
+                    group,
+                    runs,
+                    include_source=benchmark.leaderboard_source_group_id in named,
+                )
             built.append(
                 Partition(
                     group.group_id,

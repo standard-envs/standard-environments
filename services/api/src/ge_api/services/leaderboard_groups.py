@@ -1279,6 +1279,8 @@ async def comparison_leaderboard(
     """Filter *evidence* (stored eligible attempts when None) in SQL and score the
     chosen partition there, keeping each attempt's configuration as provenance."""
     if principal is None:
+        # Review (PR 4132, -O): store_reader_group_pages returns before scoring
+        # without a fold. _group_pages passes that fold to every partition.
         assert evidence is not None
         slots, runs = await _group_inputs(session, benchmark, None)
     else:

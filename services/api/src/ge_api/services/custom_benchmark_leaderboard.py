@@ -316,6 +316,8 @@ async def _matching_samples(
     if not selected_pools or not members:
         return None
     if evidence is None:
+        # Review (PR 4132, -O): the reader builder skips a missing fold before
+        # scoring, so the live path here has a principal even without assertions.
         assert principal is not None
         evidence = _live_evidence(benchmark, principal)
     eligible = evidence

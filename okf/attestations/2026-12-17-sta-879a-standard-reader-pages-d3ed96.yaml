@@ -68,3 +68,17 @@
   status: pass
   method: "Rechecked Standard revision metadata against _snapshot_visible, run_group_evidence_allowed and the private and published scratch cases on 95a346936. Checked phase order against both rebuilds, Phase and timed_pass."
   details: "Private revision counts match the live grant reader. Published snapshots use the shared scope. Reader pages are the eighth logged phase."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T10:57:26.820688Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 10 to 12 after rebasing over PR 4130 and compared rebuild_benchmark, _stored_model_page and reader_stored_page. Did not re-read the rest of the ADR for this check."
+  details: "Decision 11 covers Model serving. Decision 12 covers the separate Standard writer, which runs after Model."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T10:57:29.595452Z"
+  kind: reread
+  status: pass
+  method: "Checked the Model and Standard build order and Standard storage paragraphs against _compute, _named_runs, _page_runs, _listed_task_ids, benchmark_member_tasks_query, visible_run_scope and _keep_page after the PR 4132 coverage fix."
+  details: "Legacy coverage includes listed members and a selected source in the ordinary audience even when the page has no samples. Hidden sources stay out."

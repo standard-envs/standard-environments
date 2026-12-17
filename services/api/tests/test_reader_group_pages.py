@@ -18,6 +18,7 @@ from test_analyze_full_round import (
     POOL_R2,
     STD_DIGEST,
     T1,
+    T2,
     _sample,
     _scored,
 )
@@ -287,6 +288,49 @@ async def test_stale_or_failed_compute_never_publishes_a_partial_build(
         )
 
 
+@pytest.mark.parametrize("hidden", [False, True])
+async def test_legacy_coverage_without_samples(
+    monkeypatch: pytest.MonkeyPatch, hidden: bool
+) -> None:
+    """Legacy coverage keeps the listed tasks and the source if readers can see it."""
+    benchmark = CustomBenchmark(
+        benchmark_id=BENCHMARK_ID,
+        leaderboard_source_group_id=POOL_R1,
+        leaderboard_task_ids=[T1],
+    )
+    empty = BenchmarkLeaderboardPage(
+        benchmark_id=BENCHMARK_ID,
+        items=[],
+        total=0,
+        limit=analyze_stats.ALL_ROWS,
+        offset=0,
+        revision=STD_DIGEST,
+        revisions=[],
+        incomplete=[],
+        unresolved_group_ids=[],
+        source_unavailable=hidden,
+        task_keys=[] if hidden else [str(T1)],
+    )
+    for name, value in (
+        ("benchmark_leaderboard", empty),
+        ("_trial_tasks", set()),
+        ("_listed_task_ids", [T1, T2]),
+        ("scores_state", (False, False)),
+        ("marks_of", {}),
+    ):
+        monkeypatch.setattr(analyze_stats, name, AsyncMock(return_value=value))
+    visible = [POOL_R2] if hidden else [POOL_R1, POOL_R2]
+    read = Mock(scalars=AsyncMock(return_value=visible))
+    built = await pages._compute(read, benchmark, saved_groups([]), Mock())
+    writer = Mock(scalars=AsyncMock(return_value=[]))
+    await pages._replace(writer, BENCHMARK_ID, pages.Stamp(3, 1, STD_DIGEST), built)
+    row = writer.add.call_args.args[0]
+    assert row.run_group_ids == ([] if hidden else [POOL_R1])
+    assert row.named_run_group_ids == visible
+    assert row.task_ids == [T1, T2]
+    assert row.page["task_keys"] == ([] if hidden else [str(T1)])
+
+
 @pytest.mark.parametrize("unavailable", [True, False])
 async def test_empty_legacy_page_and_unavailable_group_drop_prior_evidence(
     monkeypatch: pytest.MonkeyPatch,
@@ -334,6 +378,7 @@ async def test_empty_legacy_page_and_unavailable_group_drop_prior_evidence(
     monkeypatch.setattr(analyze_stats, "benchmark_leaderboard", scorer)
     for name, value in (
         ("_trial_tasks", set()),
+        ("_listed_task_ids", []),
         ("_named_runs", []),
         ("scores_state", (False, False)),
         ("marks_of", {}),

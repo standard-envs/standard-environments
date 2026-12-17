@@ -1482,6 +1482,9 @@ step leaves the stored rows alone.
 - **Storage.** The key is `(benchmark_id, group_id, partition_id)`, with an empty string for
   no partition. Each surviving key keeps its board id. The row holds the saved position, default
   flag, task keys, score flags, sort orders and coverage of complete and incomplete rows.
+  Legacy coverage also includes the benchmark's listed tasks under the same publication
+  rule as the owner build, and the selected source run if the ordinary audience can see
+  it. These inputs count toward the page id even when they contribute no samples.
   `_keep_page` uses the ordinary audience for the page id and keeps evidence parts in the
   same private row as for Model. A `BenchmarkRevisionNotFound` replaces the group's partitions
   with one stamped row without a page or evidence. A scored page with no rows keeps its page
