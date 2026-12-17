@@ -23,7 +23,8 @@ mkdir -p "${support}"
 exec 9>>"${support}/install.lock"
 python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
 
-# Until bootstrap commits, .previous holds the accepted plist or .initial marks its absence.
+# Review: marker removal commits the install after bootstrap. A kill between those steps leaves
+# the previous settings in force for the next install, even if launchd loaded the proposal.
 previous="${plist}.previous"
 initial="${plist}.initial"
 # Undo an interrupted or rejected proposal before reading settings or reloading the agent.

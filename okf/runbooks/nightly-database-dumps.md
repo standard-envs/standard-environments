@@ -204,7 +204,8 @@ the hour and free-space floor before writing a replacement.
 
 If installation stops, rerun `mise run db-dumps:install`. One installer runs at a time.
 It keeps the accepted plist beside the proposal with a `.previous` suffix, or writes an
-`.initial` marker for a first install. It clears that file after `launchctl bootstrap` succeeds.
+`.initial` marker for a first install. The installer commits the new settings when it removes
+that file after `launchctl bootstrap` succeeds.
 If the file remains, the next install restores the previous plist or removes the first
 proposal before reading settings. If launchd rejects a replacement, the installer restores
 the previous plist and tries to reload it. An interruption can still leave the agent unloaded.
