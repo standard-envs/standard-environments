@@ -391,6 +391,19 @@ def test_freshness_counts_the_reader_rows_of_its_own_manifest_only() -> None:
     assert str(statement).count("AS fresh_expected(key, rows)") == 2
 
 
+def test_a_digest_ask_stales_only_a_benchmark_whose_totals_hold_that_digest() -> None:
+    """A digest reaches only the benchmarks with totals in that configuration
+    (ADR-0056), so another benchmark stays fresh while the ask waits (PR 4096)."""
+    statement = str(
+        sa.select(reader_changes.reader_fresh(B)).compile(dialect=postgresql.dialect())
+    )
+
+    assert "cardinality(fresh_ask.digests)" not in statement
+    assert "leaderboard_task_totals AS fresh_digest" in statement
+    assert "fresh_digest.owner_id = fresh_manifest.benchmark_id" in statement
+    assert "fresh_digest.config_digest = ANY (fresh_ask.digests)" in statement
+
+
 MIGRATION = (
     Path(__file__).resolve().parents[3]
     / "services/api/migrations/versions/20261216_reader_change_asks.py"

@@ -493,6 +493,7 @@ def reader_fresh(benchmark_id: Any) -> sa.ColumnElement[bool]:
     manifest = aliased(LeaderboardTotalsAudience, name="fresh_manifest")
     owner = aliased(LeaderboardTotalsAudience, name="fresh_owner")
     totals = aliased(LeaderboardTaskTotals, name="fresh_totals")
+    held = aliased(LeaderboardTaskTotals, name="fresh_digest")
     ask = aliased(ReaderChangeAsk, name="fresh_ask")
     generation = sa.func.coalesce(
         sa.select(owner.generation)
@@ -557,7 +558,14 @@ def reader_fresh(benchmark_id: Any) -> sa.ColumnElement[bool]:
                     manifest.benchmark_id == sa.any_(ask.benchmark_ids),
                     ask.group_ids.overlap(manifest.group_ids),
                     ask_keys.overlap(manifest.held_families),
-                    sa.func.cardinality(ask.digests) > 0,
+                    # As `route_asks` routes it: a digest this benchmark's totals hold.
+                    sa.exists()
+                    .where(
+                        held.owner_kind == "benchmark",
+                        held.owner_id == manifest.benchmark_id,
+                        held.config_digest == sa.any_(ask.digests),
+                    )
+                    .correlate(manifest, ask),
                 )
             ),
             ~sa.exists().where(queued_key == sa.any_(manifest.held_families)),

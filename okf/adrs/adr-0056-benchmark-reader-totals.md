@@ -155,8 +155,9 @@ record holds the parts later PRs build on.
    - *Freshness.* `reader_fresh(benchmark_id)` is one SQL expression. It holds in the reading
      statement's snapshot only when the answer is covered as in decision 7 and has its
      dependencies, the benchmark owes no debt, no waiting ask names the benchmark, one of its
-     groups or families, any digest, or everything, and no score queue row names one of its
-     families. Nothing reads it until STA-879.
+     groups or families, a digest its totals hold, or everything, and no score queue row names
+     one of its families. The digest clause reaches the benchmarks routing does, so a digest
+     ask leaves every other benchmark fresh. Nothing reads it until STA-879.
    - *Not captured.* Accounts, identities, organization members and shares: the scope is built
      with no account (decision 2) and reads none of their columns, and each read checks the
      reader's own grant. A run group's pause, cancel, submitter and organization:

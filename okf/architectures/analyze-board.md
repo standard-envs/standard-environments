@@ -1363,8 +1363,8 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
   pass rewrites each one once.
 - **Freshness.** `reader_fresh(benchmark_id)` holds, in the reading statement's snapshot, only
   when the answer is covered and has its dependencies, the benchmark owes no debt, no waiting ask
-  names it, one of its groups or families, any digest or everything, and no score queue row names
-  one of its families.
+  names it, one of its groups or families, a digest its totals hold (the benchmarks a digest ask
+  is routed to) or everything, and no score queue row names one of its families.
 - **Deletion.** Deleting a benchmark deletes its debt with its audience rows, at both points.
 
 Nothing reads the reader rows or `reader_fresh` yet (STA-879).
