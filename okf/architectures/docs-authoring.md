@@ -78,6 +78,8 @@ tab while a repository import runs, and that disconnecting the repository before
 import finishes saves nothing but still counts toward the storage limits.
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
 The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
+The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
+dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
 The Task format guide covers API downloads by version UUID and distinguishes errors before streaming
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
