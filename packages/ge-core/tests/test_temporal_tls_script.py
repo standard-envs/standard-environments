@@ -45,13 +45,17 @@ def run(tmp_path: Path):
         "TLS_SECRET_PREFIX": PREFIX,
     }
 
-    def _run(*args: str, ok: bool = True) -> str:
-        done = subprocess.run(
+    def _raw(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             ["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True
         )
+
+    def _run(*args: str, ok: bool = True) -> str:
+        done = _raw(*args)
         assert (done.returncode == 0) is ok, done.stderr
         return done.stdout
 
+    _run.raw = _raw  # type: ignore[attr-defined]
     _run.store = store  # type: ignore[attr-defined]
     _run.work_root = tmp_path / "home" / ".cache" / "ge-ops"  # type: ignore[attr-defined]
     return _run
@@ -206,3 +210,23 @@ def test_client_secret_puts_a_ca_signed_pair_in_secret_manager_only(
     minted = ssl.create_default_context(cafile=server_dir / "ca.pem")
     minted.load_cert_chain(cert, key)
     _handshake(server_dir, minted)
+
+
+@pytest.mark.parametrize("command", ["client", "client-secret"])
+def test_a_client_named_ca_is_refused_before_it_can_overwrite_the_ca(
+    run, tmp_path: Path, command: str
+) -> None:
+    """`client ca <dir>` wrote the leaf over <dir>/ca.pem, so the trust anchor and the
+    client certificate were one file; `client-secret ca` overwrote ca-key.pem and
+    then failed."""
+    run("init")
+    stored = {path.name: path.read_bytes() for path in run.store.iterdir()}
+    target = tmp_path / "client"
+    args = ["ca", str(target)] if command == "client" else ["ca"]
+
+    done = run.raw(command, *args)
+
+    assert done.returncode == 2
+    assert "named ca" in done.stderr
+    assert not target.exists()
+    assert {path.name: path.read_bytes() for path in run.store.iterdir()} == stored

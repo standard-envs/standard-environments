@@ -45,6 +45,22 @@ place() {
   fi
 }
 
+# The files each service group reads only when it starts.
+start_files() {
+  case "$1" in
+    temporal) printf '%s\n' "${bin}/cloud-sql-proxy" "${bin}/temporal-server" "${bin}/ui-server" \
+      /etc/temporal/instance.env /etc/temporal/config/production.yaml /etc/temporal/config/dynamicconfig.yaml \
+      /etc/temporal-ui/config/production.yaml "${tls}/ca.pem" "${tls}/server.pem" "${tls}/server-key.pem" \
+      /etc/systemd/system/{cloud-sql-proxy,temporal-server,temporal-ui}.service ;;
+    tailscaled) printf '%s\n' "${bin}/tailscale" "${bin}/tailscaled" /etc/systemd/system/tailscaled.service ;;
+  esac
+}
+# True when a group's start files differ from those at its last start, as after a run
+# cut short before the restart.
+unapplied() { [[ "$(start_files "$1" | xargs sha256sum | sha256sum)" != "$(cat "${cache}/$1.applied" 2>/dev/null)" ]]; }
+# Record that the group now runs what is on disk.
+applied() { start_files "$1" | xargs sha256sum | sha256sum >"${cache}/$1.applied"; }
+
 install_from_tarball() {
   local name="$1" member="$2" archive work
   archive="$(fetch "${name}")" || exit 3
@@ -129,7 +145,7 @@ wait_for_port() {
 
 systemctl enable --now cloud-sql-proxy >/dev/null
 # temporal-server Requires= the proxy, so restarting it restarts the server too.
-if (( changes > 0 )) || ! systemctl is-active --quiet cloud-sql-proxy; then
+if (( changes > 0 )) || unapplied temporal || ! systemctl is-active --quiet cloud-sql-proxy; then
   systemctl restart cloud-sql-proxy
 fi
 wait_for_port 5432
@@ -154,10 +170,14 @@ for pair in temporal:postgresql/v12/temporal temporal_visibility:postgresql/v12/
 done
 
 systemctl enable temporal-server temporal-ui >/dev/null
-if (( changes > 0 )) || ! systemctl is-active --quiet temporal-server; then
+if (( changes > 0 )) || unapplied temporal; then
   systemctl restart temporal-server temporal-ui
+else
+  # Starting a running unit does nothing, so only a stopped one comes up.
+  systemctl start temporal-server temporal-ui
 fi
 wait_for_port 7233
+applied temporal
 
 cli() {
   "${bin}/temporal" --address 127.0.0.1:7233 --tls-ca-path "${tls}/ca.pem" \
@@ -182,6 +202,12 @@ if key="$(gcloud secrets versions access latest --secret "${TAILSCALE_SECRET}" 2
   # MagicDNS must never be the VM's only resolver: a wedged tailscaled (a live
   # migration on 2026-10-03) then cut the Cloud SQL proxy off from Google's APIs.
   "${bin}/tailscale" set --accept-dns=false
+  # A running daemon keeps its old binary and unit until restarted. Restart it after the
+  # calls above, which need it up.
+  if unapplied tailscaled; then
+    systemctl restart tailscaled
+  fi
+  applied tailscaled
 else
   echo "tailnet: no key version in ${TAILSCALE_SECRET} yet; reachable through IAP only"
 fi

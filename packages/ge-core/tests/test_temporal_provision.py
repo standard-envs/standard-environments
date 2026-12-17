@@ -117,3 +117,187 @@ def test_the_heap_target_is_sized_for_the_temporal_vm() -> None:
     assert re.search(
         r'variable "machine_type" \{[^}]*default\s*=\s*"e2-standard-2"', text
     )
+
+
+FAKE_SYSTEMCTL = """#!/usr/bin/env bash
+echo "$*" >>"$HOST/calls"
+verb="$1"; shift
+units=(); now=0
+for arg in "$@"; do
+  case "$arg" in --now) now=1 ;; --*) ;; *) units+=("$arg") ;; esac
+done
+up() { for unit in "${units[@]}"; do touch "$HOST/active/$unit"; done; }
+case "$verb" in
+  is-active) [[ -e "$HOST/active/${units[0]}" ]] ;;
+  start | restart) up ;;
+  enable) if ((now)); then up; fi ;;
+esac
+"""
+# Executables the run calls; the VM's own tools are replaced by these.
+FAKE_TOOLS = {
+    "fakes/systemctl": FAKE_SYSTEMCTL,
+    "fakes/gcloud": "#!/bin/sh\necho tailnet-key\n",
+    "opt/temporal/bin/temporal-sql-tool": "#!/bin/sh\n",
+    "opt/temporal/bin/tailscale": '#!/bin/sh\necho "tailscale $*" >>"$HOST/calls"\n',
+}
+# What cloud-sql-proxy, temporal-server and temporal-ui read only when they start.
+TEMPORAL_STARTUP_FILES = [
+    "opt/temporal/bin/cloud-sql-proxy",
+    "opt/temporal/bin/temporal-server",
+    "opt/temporal/bin/ui-server",
+    "etc/temporal/instance.env",
+    "etc/temporal/config/production.yaml",
+    "etc/temporal/config/dynamicconfig.yaml",
+    "etc/temporal-ui/config/production.yaml",
+    "etc/temporal/tls/ca.pem",
+    "etc/temporal/tls/server.pem",
+    "etc/temporal/tls/server-key.pem",
+    "etc/systemd/system/cloud-sql-proxy.service",
+    "etc/systemd/system/temporal-server.service",
+    "etc/systemd/system/temporal-ui.service",
+]
+TAILSCALE_STARTUP_FILES = [
+    "opt/temporal/bin/tailscale",
+    "opt/temporal/bin/tailscaled",
+    "src/tailscaled.service",
+]
+
+
+class Host:
+    """The Temporal VM in a temp folder, with provision.sh's own text run on it."""
+
+    def __init__(self, root: Path) -> None:
+        """Lay out the files the services start from; every unit already runs."""
+        self.root = root
+        for name in TEMPORAL_STARTUP_FILES + TAILSCALE_STARTUP_FILES:
+            self._put(name, "v1\n")
+        for name, body in FAKE_TOOLS.items():
+            self._put(name, body).chmod(0o755)
+        for unit in ("cloud-sql-proxy", "temporal-server", "temporal-ui", "tailscaled"):
+            self._put(f"active/{unit}", "")
+
+    def _put(self, name: str, text: str) -> Path:
+        """Write one file under the root, making its folder."""
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def change(self, name: str) -> None:
+        """Append a line to a file, as a run placing it before being cut off would."""
+        with (self.root / name).open("a") as file:
+            file.write("# changed\n")
+
+    @property
+    def calls(self) -> list[str]:
+        """Every systemctl and tailscale call so far, in order."""
+        log = self.root / "calls"
+        return log.read_text().splitlines() if log.exists() else []
+
+    def restarts(self, since: int) -> list[str]:
+        """The restart calls made after the first `since` calls."""
+        return [c for c in self.calls[since:] if c.startswith("restart ")]
+
+    def run(self, start: str, end: str, changes: int = 0) -> None:
+        """Run the script's text from `start` to `end` as one provisioning run."""
+        script = PROVISION.read_text()
+        helpers = script[
+            script.index("changed() {") : script.index("install_from_tarball() {")
+        ]
+        steps = script[script.index(start) : script.index(end)]
+        root = self.root
+        setup = (
+            f"set -euo pipefail\nbin={root}/opt/temporal/bin\ncache={root}/cache\n"
+            f"tls={root}/etc/temporal/tls\nhere={root}/src\nchanges={changes}\n"
+            "DATABASE_USER=u\nTAILSCALE_SECRET=s\nwait_for_port() { :; }\n"
+            f"mkdir -p {root}/cache\n"
+        )
+        text = setup + (helpers + steps).replace("/etc/", f"{root}/etc/")
+        path = f"{root}/fakes:{os.environ['PATH']}"
+        done = subprocess.run(
+            ["bash", "-c", text],
+            env={**os.environ, "HOST": str(root), "PATH": path},
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode == 0, done.stderr
+
+    def activate(self, changes: int = 0) -> None:
+        """One run's proxy, schema, server and UI steps."""
+        self.run("systemctl enable --now cloud-sql-proxy", "cli() {", changes)
+
+    def join(self) -> None:
+        """One run's tailnet step."""
+        self.run('if key="$(gcloud secrets', "if (( changes == 0 ))")
+
+
+@pytest.fixture
+def host(tmp_path: Path) -> Host:
+    """A VM whose units all run."""
+    return Host(tmp_path)
+
+
+def test_the_first_run_restarts_once_and_a_clean_rerun_restarts_nothing(
+    host: Host,
+) -> None:
+    """No hash is stored before the first run, so it restarts; the hash it stores
+    lets the next run, with nothing changed, restart nothing."""
+    host.activate()
+    assert "restart cloud-sql-proxy" in host.calls
+    assert "restart temporal-server temporal-ui" in host.calls
+    first = len(host.calls)
+
+    host.activate()
+
+    assert host.restarts(first) == []
+
+
+@pytest.mark.parametrize("name", TEMPORAL_STARTUP_FILES)
+def test_a_rerun_restarts_what_a_cut_short_run_left_unapplied(
+    host: Host, name: str
+) -> None:
+    """A run killed after placing a file the services read at start counted it once; the
+    next run finds it unchanged (changes=0) and must still restart the services."""
+    host.activate()
+    before = len(host.calls)
+    host.change(name)
+
+    host.activate(changes=0)
+
+    assert host.restarts(before) == [
+        "restart cloud-sql-proxy",
+        "restart temporal-server temporal-ui",
+    ]
+
+
+def test_a_stopped_ui_starts_alone_and_nothing_restarts(host: Host) -> None:
+    """The UI does not Require the server, so a server restart never revives it; an
+    unchanged run starts it without restarting the healthy server."""
+    host.activate()
+    before = len(host.calls)
+    (host.root / "active/temporal-ui").unlink()
+
+    host.activate()
+
+    assert (host.root / "active/temporal-ui").exists()
+    assert host.restarts(before) == []
+
+
+@pytest.mark.parametrize("name", TAILSCALE_STARTUP_FILES)
+def test_tailscaled_restarts_only_when_its_binary_or_unit_changed(
+    host: Host, name: str
+) -> None:
+    """`enable --now` leaves a running daemon on its old binary and unit; the restart
+    comes after the last tailscale call, so none of them races the new daemon."""
+    host.join()
+    before = len(host.calls)
+
+    host.join()
+    assert host.restarts(before) == []
+
+    host.change(name)
+    host.join()
+    calls = host.calls
+    assert "restart tailscaled" in calls[before:]
+    last_cli = max(i for i, c in enumerate(calls) if c.startswith("tailscale "))
+    assert calls.index("restart tailscaled", before) > last_cli
