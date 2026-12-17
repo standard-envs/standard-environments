@@ -662,10 +662,20 @@ purged answers `building: true` (logged `leaderboard_building`, `reason=missing|
 with empty items on every lane serving the public dataset Standard leaderboard (both REST
 routes, the Benchmarks Library page, which renders `BUILDING_PAGE`, skips the secondary
 progress read and does not persist the Building response in the browser cache, and the SE
-Analyze tab's public dataset candidate list, which reads signed-in Zero completed rounds via
+Analyze tab's public dataset candidate list, which renders signed-in Zero completed rows via
 `useDatasetLeaderboardSnapshot` with the same scoped REST reset while keeping run groups under
-`analyze-candidates`, all waking on `leaderboard:<dataset id>` on REST fallback when
-the rebuild commits). A `data` or held `score` mark whose dependencies remain public keeps
+`analyze-candidates`. That snapshot filters the published header to its completed rows (the live
+`datasets.rounds` subscription still carries its incomplete rows) and opens no missing-member,
+contributor-name or progress read,
+falls back to REST's 1,000-row completed snapshot on sign-out, derived corpus, non-UUID dataset,
+disconnect, withdrawal or an unpublished/pre-STA-1019 header, and composes rounds with run groups during
+render; a withdrawn round leaves the list, saved selection and launch target even while a
+run-group refetch is pending, while eligible run groups stay. Saved selections are pruned only
+once both sources are settled and not Building or errored; Building shows only when no
+candidate remains. The dataset-rounds snapshot wakes on `leaderboard:<dataset id>` only on REST
+fallback when the rebuild commits (live Zero subscribers update directly), while run groups
+under `analyze-candidates` keep their own `leaderboard:<dataset id>` wake on every path). A
+`data` or held `score` mark whose dependencies remain public keeps
 serving the stored rows with `scores_updating: true` until the rebuild updates them. A built
 header with neither a mark nor a queue row
 is current: each change class the tests drive (a task made private, a review state, a purge,

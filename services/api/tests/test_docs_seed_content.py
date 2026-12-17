@@ -412,7 +412,7 @@ def test_runs_guide_names_every_get_runs_parameter():
 
 def test_benchmarks_guide_says_what_releases_a_held_round():
     """Complete this round keeps its round until Cancel or Done, whatever the launch's
-    outcome, and a switch of audience or group releases it, as the panels do."""
+    outcome, and a withdrawal, Building recovery and SE Analyze round removal follow."""
     held = _inline(_block("benchmarks", "benchmarks-open-a-benchmark-p")["content"])
     assert "Its launch and missing-task pages stay on that round" in held
     assert (
@@ -420,6 +420,46 @@ def test_benchmarks_guide_says_what_releases_a_held_round():
         "launched, was refused or failed"
     ) in held
     assert "switching the model group audience or the comparison group" in held
+    assert "Signed-in readers see the stored Standard rounds live" in held
+    assert (
+        "a fresh API read after a live disconnect clears the rows it had shown" in held
+    )
+    assert (
+        "While a dataset's first build, a publish rebuild or the rebuild after a "
+        'withdrawal is running, the leaderboard shows "Building this leaderboard; it '
+        'appears here when the build finishes." and refreshes itself with the rebuilt '
+        "rounds when the build finishes, so you don't need to reload the page."
+    ) in held
+    assert "A withdrawal clears any rows the page had shown at once" in held
+    assert "the API snapshot returns at most 1,000 completed rounds" in held
+    assert (
+        "If that held round is withdrawn, its confirm closes, its rows disappear"
+        in held
+    )
+    assert "the page shows the Building message until the rebuilt board answers" in held
+    assert "the withdrawn round does not come back" in held
+    analyze = _inline(_block("analyze", "analyze-se-analyze-p")["content"])
+    assert (
+        "finished run groups and completed stored rounds together, newest first"
+        in analyze
+    )
+    assert "Signed-in readers see the stored rounds live" in analyze
+    assert "the API snapshot returns at most 1,000 completed rounds" in analyze
+    assert (
+        "A signed-in live read filters the published board's header to its "
+        "completed rounds"
+    ) in analyze
+    assert "that live header still carries the board's incomplete rounds" in analyze
+    assert (
+        "If a round is withdrawn, it leaves the list, any saved "
+        "selection of it and any launch target"
+    ) in analyze
+    assert "even while run-group reads are still pending" in analyze
+    assert "eligible run groups stay selectable" in analyze
+    assert (
+        "Refresh rereads run groups and, when the list is reading the dataset "
+        "board from the API, the dataset snapshot too."
+    ) in analyze
 
 
 def test_analyze_guide_says_where_a_finished_report_opens():
