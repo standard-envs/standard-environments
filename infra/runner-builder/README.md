@@ -114,12 +114,18 @@ second create. Duplicate hints cannot authorize or identify a build.
    The provisioner installs the frozen Python environment and pinned registry
    clients, using the reviewed checkout's `.python-version`, and compiles their
    bytecode, since the signer cannot write it into the release; then it switches the
-   release link and restarts the signer. Systemd waits
-   for its Temporal worker to start, with a 120-second deadline. A failure to
-   switch the release link, install the unit, reload systemd, enable the signer
-   or start it restores the prior release link and service unit, then attempts
-   to restart it.
-   The operator must repair a failed rollback restart; setup reports failure.
+   release link and restarts the signer. Systemd waits for the Temporal worker
+   to start, with a 120-second deadline.
+   Before switching the link, the installer saves the prior target and service
+   unit in `/var/cache/ge-runner-release` and creates the `signer-rollback` marker.
+   If switching the link, installing the unit, reloading systemd, enabling the
+   signer or starting it fails, the installer restores the prior link and unit.
+   HUP, INT and TERM trigger the same recovery during activation. Recovery removes
+   a link or unit that was absent before installation, reloads systemd and tries
+   to restart the signer if there was a previous release.
+   If the process was killed before recovery finished, leave the cache intact and
+   rerun step 6. The next install restores the marked pair before taking a new
+   snapshot. Repair a failed rollback restart if the signer remains down.
    Activating a different revision retains the current and preceding managed
    checkouts and removes older registered revision worktrees. Reinstalling the
    active revision skips worktree removal, so older registered checkouts remain.

@@ -1,0 +1,20 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent4/sta-1058-s11-public-hard-2"
+  at: "2026-12-17T12:20:33.104270Z"
+  kind: reread
+  status: pass
+  method: "Compared the deferred release and force instructions with infra/beast/release.sh lines 109-177 and 196-213 and the recursive child and late failure cases in test_beast_release_decisions.py. No other sections or live units checked."
+  details: "Document superseding a different pending commit before checkout and testing failed recursive restarts."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent4/sta-1058-s11-public-hard-2"
+  at: "2026-12-17T12:20:35.594463Z"
+  kind: reread
+  status: pass
+  method: "Compared the signer activation and recovery passage with infra/runner-builder/provision.sh lines 6-12 and 117-193 and step 6 of its README. No other sections or live VM checked."
+  details: "Explain rollback on interruption and recovery before the next activation."
+- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
+  by: "agent4/sta-1058-s11-public-hard-2"
+  at: "2026-12-17T12:20:37.984771Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for provision.sh and signer references. The historical bytecode entry is outside the activation change. Did not reread the outage account."

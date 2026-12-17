@@ -148,6 +148,9 @@ if [[ -z "${GE_RELEASE_FORCE:-}" ]]; then
     mv "${state}/release-apply.sh.new" "${state}/release-apply.sh"
     # A stopping waiter still owns its name. Restart first under release.lock,
     # which the waiter also takes before it changes the checkout.
+    # Review note: Deploy and the deferred unit use the default paths under HOME.
+    # GE_RELEASE_STATE, GE_CHECKOUT, GE_RELEASE_WORKTREE and GE_ORCHESTRATOR_ENV
+    # isolate script tests. Restarting the shared unit does not pass those overrides.
     if ! restart_error="$(systemctl --user restart "${apply_unit}" 2>&1)" &&
       ! create_error="$(systemd-run --user --collect --unit="${apply_unit}" -p Restart=on-failure -p RestartSec=60 \
         -p RestartPreventExitStatus=2 --setenv=HOME="${HOME}" "${state}/release-apply.sh" --apply 2>&1)"; then
@@ -163,6 +166,10 @@ checkout="${GE_CHECKOUT:-${HOME}/Projects/general-environments}"
 worktree="${GE_RELEASE_WORKTREE:-${HOME}/ge-release}"
 
 git -C "${checkout}" fetch --quiet origin
+# Once this checkout starts, a late failure must not let a waiter roll it back.
+if [[ -s "${pending}" && "$(cat "${pending}")" != "${commit}" ]]; then
+  rm -f "${pending}"
+fi
 if [[ -d "${worktree}" ]]; then
   git -C "${worktree}" checkout --quiet --detach "${commit}"
 else

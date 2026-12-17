@@ -323,6 +323,8 @@ def provision_activation_host(tmp_path):
     activation = activation.replace("/srv/ge-runner-release", str(current))
     activation = activation.replace("/etc/systemd/system", str(installed))
     activation = activation.replace("/opt/ge-runner/bin/uv", str(uv))
+    if sys.platform == "darwin":
+        activation = activation.replace("mv -Tf ", "mv -fh ")
     executable = tmp_path / "activate.sh"
     executable.write_text("set -euo pipefail\n" + activation)
     source = tmp_path / "source.git"
@@ -454,6 +456,70 @@ def test_failed_unit_activation_restores_previous_release_and_units(
     assert not (cache / "uv-calls").exists()
 
 
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize(
+    ("signal", "step", "first_install"),
+    [
+        ("TERM", "install", False),
+        ("HUP", "daemon-reload", False),
+        ("INT", "daemon-reload", False),
+        ("TERM", "daemon-reload", True),
+        ("KILL", "daemon-reload", False),
+    ],
+)
+def test_interrupted_activation_preserves_rollback_pair(
+    provision_activation_host, signal, step, first_install
+):
+    """Interrupt after either swap and recover the prior pair before a retry."""
+    executable, env, current, old, installed, active, _, cache = (
+        provision_activation_host
+    )
+    unit = installed / "ge-runner-image-builder.service"
+    previous = unit.read_text()
+    if first_install:
+        current.unlink()
+        unit.unlink()
+        active.unlink()
+    tool = executable.parent / "bin" / ("install" if step == "install" else "systemctl")
+    original = (
+        tool.read_text() if tool.exists() else '#!/bin/sh\nexec /usr/bin/install "$@"\n'
+    )
+    argument = "-m" if step == "install" else step
+    interrupt = (
+        f'if [ "$(readlink "{current}")" = "$RELEASE" ] && '
+        f'[ "$1" = "{argument}" ]; then\n'
+        f'  kill -{signal} "$PPID"; exit 0\n'
+        "fi\n"
+    )
+    tool.write_text(original.replace("#!/bin/sh\n", "#!/bin/sh\n" + interrupt))
+    tool.chmod(0o755)
+    # Background test runners can ignore SIGINT. Model the attended install.
+    result = subprocess.run(
+        ["env", "--default-signal=INT", "bash", str(executable)],
+        env={**env, "FAIL_CANDIDATE": "0"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0, result.stderr
+    assert not (cache / "uv-calls").exists()
+    if signal == "KILL":
+        assert result.returncode == -9
+        assert current.resolve() == Path(env["RELEASE"])
+        tool.write_text(original)
+        retry = subprocess.run(
+            ["bash", str(executable)], env=env, capture_output=True, text=True
+        )
+        assert retry.returncode == 1, retry.stderr
+        assert not (cache / "uv-calls").exists()
+    if first_install:
+        assert not current.is_symlink()
+        assert not unit.exists()
+    else:
+        assert current.resolve() == old
+        assert unit.read_text() == previous
+        assert active.read_text() == previous
+
+
 @pytest.mark.parametrize("failed", [False, True])
 @pytest.mark.parametrize("prune_failed", [False, True])
 def test_provision_prunes_uv_cache_only_after_success(
@@ -464,18 +530,11 @@ def test_provision_prunes_uv_cache_only_after_success(
         provision_activation_host
     )
     current.unlink()
-    current.symlink_to(Path(env["RELEASE"]))
+    (installed / "ge-runner-image-builder.service").unlink()
     env["FAIL_CANDIDATE"] = "1" if failed else "0"
     env["FAIL_PRUNE"] = "1" if prune_failed else "0"
-    boundary = "systemctl restart ge-runner-image-builder; }; then"
-    tail = "if ! { " + boundary + executable.read_text().split(boundary, 1)[1]
     result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            "set -euo pipefail\nprevious_release=\nhad_unit=0\n"
-            f'unit="{installed}/ge-runner-image-builder.service"\n' + tail,
-        ],
+        ["bash", str(executable)],
         env=env,
         capture_output=True,
         text=True,
@@ -492,6 +551,8 @@ def test_provision_prunes_uv_cache_only_after_success(
         else:
             assert result.stderr == ""
         assert calls.read_text().splitlines() == [
+            "daemon-reload",
+            "enable ge-runner-image-builder",
             "restart ge-runner-image-builder",
             "uv cache prune",
         ]
@@ -614,26 +675,15 @@ def test_provision_retains_only_current_and_previous_managed_worktrees(
     oldest, previous, candidate = generations
     previous_release = candidate if failure == "repeat" else previous
     current.unlink()
-    current.symlink_to(candidate)
+    current.symlink_to(previous_release)
     env["RELEASE"] = str(candidate)
     env["FAIL_CANDIDATE"] = "1" if failure == "readiness" else "0"
     if failure == "cleanup":
         _git(source, "worktree", "lock", str(oldest))
     if failure == "registry":
         env["source"] = str(tmp_path / "missing-source")
-    backup = tmp_path / "previous-unit"
-    backup.write_text((installed / "ge-runner-image-builder.service").read_text())
-    boundary = "systemctl restart ge-runner-image-builder; }; then"
-    tail = "if ! { " + boundary + executable.read_text().split(boundary, 1)[1]
     result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            "set -euo pipefail\nhad_unit=1\n"
-            f'previous_release="{previous_release}"\n'
-            f'unit="{installed}/ge-runner-image-builder.service"\n'
-            f'backup="{backup}"\n' + tail,
-        ],
+        ["bash", str(executable)],
         env=env,
         capture_output=True,
         text=True,

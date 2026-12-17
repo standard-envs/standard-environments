@@ -73,6 +73,8 @@ systemctl() {
     *'show -p NRestarts'*) printf '0\n' ;;
     *'restart ge-dataset-orchestrator'*)
       [[ "${TEST_RESTART_FAIL:-}" != 1 ]] || return 1 ;;
+    *'--user link '*)
+      [[ "${TEST_LINK_FAIL:-}" != 1 ]] || return 1 ;;
   esac
 }
 systemd-run() {
@@ -97,7 +99,7 @@ cat() {
 tailscale() { printf 'tailscale <%s>\n' "$*" >>"$TEST_LOG"; }
 rm() { /bin/rm "$@"; }
 printf -v script_name '%q' "$TEST_SCRIPT"
-eval "function ${script_name}() { ( source \"\$TEST_SCRIPT\" \"\$@\" ); }"
+eval "function ${script_name}() { /bin/bash \"\$TEST_SCRIPT\" \"\$@\"; }"
 """
 
 
@@ -263,6 +265,45 @@ def test_apply_waits_then_restarts_the_pending_commit(release_box) -> None:
     assert calls.index("flock <9>") < calls.index("git <")
     assert "systemctl <--user restart ge-dataset-orchestrator>" in calls
     assert not (state / "release-pending").exists()
+
+
+def test_apply_child_restart_failure_preserves_pending(release_box) -> None:
+    """A failed recursive release exits the waiter without clearing its marker."""
+    state, log, run = release_box
+    pending = state / "release-pending"
+    pending.write_text(COMMIT + "\n")
+    result = run("", apply=True, TEST_RESTART_FAIL="1")
+    assert "systemctl <--user restart ge-dataset-orchestrator>" in log.read_text()
+    assert result.returncode == 2, result.stderr
+    assert pending.read_text().strip() == COMMIT
+
+
+@pytest.mark.parametrize("force", ["", "1"])
+def test_late_failure_cannot_revive_an_older_release(
+    release_box, tmp_path: Path, force: str
+) -> None:
+    """An older waiter waking after a healer failure must leave the new worker up."""
+    state, log, run = release_box
+    old = "b" * 40
+    pending = state / "release-pending"
+    pending.write_text(old + "\n")
+    healer = tmp_path / "home/infra/beast/ge-release-healer"
+    healer.parent.mkdir(parents=True)
+    healer.with_suffix(".service").touch()
+    healer.with_suffix(".timer").touch()
+    result = run(
+        "",
+        GE_RELEASE_FORCE=force,
+        TEST_UNIT_STATE="active",
+        TEST_LINK_FAIL="1",
+    )
+    assert result.returncode == 1, result.stderr
+    assert f"ge-dataset-orchestrator runs {COMMIT}" in result.stdout
+    assert "systemctl <--user link " in log.read_text()
+    waiter = run("", apply=True)
+    assert waiter.returncode == 0, waiter.stderr
+    assert f"checkout --quiet --detach {old}" not in log.read_text()
+    assert not pending.exists()
 
 
 def test_apply_listing_failure_preserves_pending_for_systemd_retry(release_box) -> None:

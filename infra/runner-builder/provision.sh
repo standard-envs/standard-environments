@@ -115,40 +115,63 @@ chmod -R a+rX,go-w "${RELEASE}"/services/*/src "${RELEASE}"/packages/*/src
 git config --system --add safe.directory "${RELEASE}"
 git config --system --add safe.directory "$(git -C "${RELEASE}" rev-parse --absolute-git-dir)"
 previous_release=
-if [[ -L /srv/ge-runner-release ]]; then
-  previous_release=$(readlink -f /srv/ge-runner-release)
-fi
 unit=/etc/systemd/system/ge-runner-image-builder.service
-backup=$(mktemp "${cache}/signer-unit.XXXXXX")
-trap 'rm -f "${backup}"' EXIT
-had_unit=0
-if [[ -f "${unit}" ]]; then
-  cp -p "${unit}" "${backup}"
-  had_unit=1
-fi
-if ! { ln -sfn "${RELEASE}" /srv/ge-runner-release.new &&
-  mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release &&
-  install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}" &&
-  systemctl daemon-reload && systemctl enable ge-runner-image-builder &&
-  systemctl restart ge-runner-image-builder; }; then
-  if [[ -n "${previous_release}" ]]; then
-    ln -sfn "${previous_release}" /srv/ge-runner-release.new
+backup="${cache}/signer-unit.previous"
+snapshot="${cache}/signer-rollback"
+
+# Retire the marker before removing either half of the saved configuration.
+finish_activation() {
+  rm -f "${snapshot}"
+  rm -f "${snapshot}.link" "${backup}"
+}
+
+# Replay the same snapshot if an interruption also stopped a previous rollback.
+restore_signer() {
+  [[ -f "${snapshot}" ]] || return 0
+  local previous
+  previous=$(cat "${snapshot}.link")
+  if [[ -n "${previous}" ]]; then
+    ln -sfn "${previous}" /srv/ge-runner-release.new
     mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
   else
-    rm -f /srv/ge-runner-release
+    rm -f /srv/ge-runner-release /srv/ge-runner-release.new
   fi
-  if [[ "${had_unit}" == 1 ]]; then
+  if [[ -f "${backup}" ]]; then
     cp -p "${backup}" "${unit}"
   else
     rm -f "${unit}"
   fi
   systemctl daemon-reload
-  if [[ -n "${previous_release}" ]] && ! systemctl restart ge-runner-image-builder; then
+  if [[ -n "${previous}" ]] && ! systemctl restart ge-runner-image-builder; then
     echo "runner signer rollback restart failed" >&2
   fi
+  finish_activation
   echo "runner signer provision failed; restored previous configuration" >&2
-  exit 1
+}
+
+restore_signer
+if [[ -L /srv/ge-runner-release ]]; then
+  previous_release=$(readlink -f /srv/ge-runner-release)
 fi
+printf '%s\n' "${previous_release}" >"${snapshot}.link"
+if [[ -f "${unit}" ]]; then
+  cp -p "${unit}" "${backup}"
+else
+  rm -f "${backup}"
+fi
+# Publish the pair under provision.lock before the first live change.
+: >"${snapshot}"
+trap restore_signer EXIT
+trap 'exit 1' HUP INT TERM
+ln -sfn "${RELEASE}" /srv/ge-runner-release.new
+mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
+install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}"
+systemctl daemon-reload
+systemctl enable ge-runner-image-builder
+systemctl restart ge-runner-image-builder
+finish_activation
+trap - EXIT HUP INT TERM
+
 if worktrees=$(git -C "${source}" worktree list --porcelain); then
   while IFS= read -r entry; do
     [[ "${entry}" == "worktree "* ]] || continue
