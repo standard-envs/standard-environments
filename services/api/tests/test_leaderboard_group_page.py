@@ -140,7 +140,14 @@ def _bench(benchmark_id: UUID = BENCH) -> CustomBenchmark:
     # Casting it is what `uv run mypy` on this file accepts. Typing the statement
     # as Any is the part of that finding that was right.
     return cast(
-        CustomBenchmark, SimpleNamespace(benchmark_id=benchmark_id, owner_id="owner")
+        CustomBenchmark,
+        SimpleNamespace(
+            benchmark_id=benchmark_id,
+            owner_id="owner",
+            visibility="private",
+            archived_at=None,
+            deletion_started_at=None,
+        ),
     )
 
 

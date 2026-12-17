@@ -727,8 +727,7 @@ def coverage(monkeypatch: pytest.MonkeyPatch) -> tuple[Coverage, dict[str, UUID]
     """A session over one graded, one ungraded, one slot and one trial-task id."""
     ids = {name: uuid4() for name in ("graded", "ungraded", "group", "slot", "task")}
     monkeypatch.setattr(rs, "eligible_round_trials", eligible_stub)
-    monkeypatch.setattr(rs, "benchmark_evaluation_access", lambda _: sa.true())
-    monkeypatch.setattr(rs, "run_group_evidence_allowed", lambda _: sa.true())
+    monkeypatch.setattr(rs, "visible_benchmark_runs", lambda *_a, **_kw: (sa.true(),))
     session = Coverage(
         {
             "FROM eligible_all": [ids["graded"]],

@@ -85,6 +85,7 @@ from ge_api.services.stored_leaderboard import (
     viewer_may_read_stored_page,
     viewer_reads_dataset_page,
 )
+from ge_api.services.task_access import is_live_public, newest_family_tasks
 from ge_api.services.visibility import public_task_clause, visible_to
 from ge_core.ports.identity import Principal
 
@@ -291,6 +292,14 @@ def _families(
     dropping one that left; a following setup also takes members added since."""
     visible = {(task.org, task.name) for task in context.tasks}
     current = {str(task.task_id): (task.org, task.name) for task in context.tasks}
+    use_public_alias = context.owner.benchmark is not None and is_live_public(
+        context.owner.benchmark
+    )
+    visible_id = (
+        {key: str(task.task_id) for key, task in _newest_tasks(context).items()}
+        if use_public_alias
+        else {}
+    )
     families = {}
     for task_id in definition["task_ids"]:
         value = definition.get("task_families", {}).get(str(task_id)) or current.get(
@@ -306,7 +315,12 @@ def _families(
             raise BenchmarkRevisionNotFound(
                 "saved model-group tasks are unavailable; choose visible tasks"
             )
-        families[tuple(value)] = str(task_id)
+        family = tuple(value)
+        families[family] = (
+            visible_id.get(family, str(task_id))
+            if use_public_alias and str(task_id) not in current
+            else str(task_id)
+        )
     if definition.get("follows_members"):
         for key, task in _newest_tasks(context).items():
             families.setdefault(key, str(task.task_id))
@@ -347,12 +361,7 @@ def _model_identity_key(identity: ModelIdentity) -> tuple[str, str, str]:
 
 def _newest_tasks(context: ModelGroupContext) -> dict[tuple[str, str], Task]:
     """Each visible task family's newest version the viewer may read."""
-    families: dict[tuple[str, str], Task] = {}
-    for task in context.tasks:
-        key = (task.org, task.name)
-        if key not in families or task.version > families[key].version:
-            families[key] = task
-    return families
+    return newest_family_tasks(context.tasks)
 
 
 def read_model_summary(context: ModelGroupContext) -> LeaderboardModelSummary:

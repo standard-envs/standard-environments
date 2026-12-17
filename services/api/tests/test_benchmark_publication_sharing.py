@@ -608,9 +608,10 @@ def publisher(monkeypatch):
         assert benchmark_id == BENCHMARK
         state.events.append("queue")
 
-    async def end(actual_session, benchmark_id):
+    async def end(actual_session, benchmark_id, *, mark_boards=False):
         """Record the campaign end request."""
         assert actual_session is session and benchmark_id == BENCHMARK
+        assert mark_boards is True
         state.events.append("end")
 
     async def close_listing(actual_session, benchmark_id):
@@ -634,6 +635,23 @@ def publisher(monkeypatch):
         assert actual_session is session
         state.events.append(("rebuild", targets, cause))
 
+    async def mark_scope(actual_session, benchmark_id):
+        """Record publication-scope board marking before campaign locks."""
+        assert actual_session is session and benchmark_id == BENCHMARK
+        state.events.append("mark-scope")
+
+    async def project_then_mark(actual_session, mark_cb, owners=()):
+        """Record pre-lock score projection, then run the publication mark callback."""
+        assert actual_session is session and list(owners) == [BENCHMARK]
+        state.events.append("project")
+        await mark_cb()
+
+    monkeypatch.setattr(
+        "ge_api.services.score_projection.project_then_mark", project_then_mark
+    )
+    monkeypatch.setattr(
+        "ge_api.services.analyze_stats.mark_publication_scope_boards", mark_scope
+    )
     monkeypatch.setattr(publishing, "PublicBenchmark", FakeListing)
     monkeypatch.setattr(publishing, "load_owned", load)
     monkeypatch.setattr(publishing, "require_approved_members", approved)
@@ -708,6 +726,8 @@ async def test_publish_checks_approval_after_lock_then_marks_changed_state(publi
         ("changed", "public"),
         "queue",
         "flush",
+        "project",
+        "mark-scope",
         ("mark", {BENCHMARK}, True),
     ]
 
@@ -730,12 +750,12 @@ async def test_unpublish_closes_campaigns_listing_and_page_keys(publisher):
     assert publisher.events == [
         ("load", "operator", False, True),
         ("lock", "public"),
-        "end",
         "close-listing",
         "close-pages",
         ("changed", "private"),
         "queue",
         "flush",
+        "end",
     ]
 
 

@@ -40,7 +40,10 @@ record holds the parts later PRs build on.
 ## Decision
 
 1. **The owner keeps its own build.** Its totals rows stay `creator = ''` and its pages stay
-   as they are.
+   as they are. For a live published benchmark, STA-1036..1039 switches `private_group_scope`
+   (which `owner_scope` uses) to the signed-in stranger's scope (`shared_group(None)` plus
+   anchored non-direct trial lineage checks), so `creator = ''` and `audience:ordinary` match
+   on live published benchmarks while private shared benchmarks keep their separate owner build.
 2. **Ordinary readers share one answer, built with no account.** An ordinary reader holds a
    current grant to the benchmark or, for a published benchmark, is any signed-in account.
    `leaderboard_groups.reader_group_scope` passes the benchmark to

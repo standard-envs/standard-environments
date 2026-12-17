@@ -1970,6 +1970,190 @@ async def queue_missing_ttft(sessions: async_sessionmaker[AsyncSession]) -> int:
         return len(scopes)
 
 
+def _nonpublic_published_benchmarks() -> sa.Select[tuple[UUID]]:
+    """Live published benchmark ids whose stored rows still hold a non-public group,
+    trial, or non-trial task (3b keeps direct-slot trial tasks)."""
+    from ge_api.db.tables import (
+        AnalyzeGroupStats,
+        AnalyzeJudgeStats,
+        AnalyzeModelStats,
+        CustomBenchmark,
+        LeaderboardTaskTotals,
+        RunGroup,
+        StoredBenchmarkRounds,
+    )
+    from ge_api.services.benchmark_access import (
+        private_group,
+        ran_a_draft,
+        shared_job_exists,
+        unapproved_group,
+    )
+    from ge_api.services.task_access import public_benchmark, public_task
+    from ge_api.services.visibility import (
+        public_task_trial_clause,
+        trial_evidence_allowed,
+    )
+
+    live = (
+        sa.select(CustomBenchmark.benchmark_id)
+        .where(public_benchmark())
+        .cte("live_pub_benchmarks")
+    )
+    page_tables = (AnalyzeGroupStats, AnalyzeModelStats, StoredBenchmarkRounds)
+    stored_groups = sa.union(
+        sa.select(
+            LeaderboardTaskTotals.owner_id.label("benchmark_id"),
+            LeaderboardTaskTotals.round_pool.label("gid"),
+        )
+        .join(live, live.c.benchmark_id == LeaderboardTaskTotals.owner_id)
+        .where(
+            LeaderboardTaskTotals.owner_kind == "benchmark",
+            LeaderboardTaskTotals.creator == "",
+        ),
+        sa.select(
+            AnalyzeJudgeStats.benchmark_id.label("benchmark_id"),
+            sa.cast(sa.func.unnest(AnalyzeJudgeStats.run_group_ids), sa.Text).label(
+                "gid"
+            ),
+        ).join(live, live.c.benchmark_id == AnalyzeJudgeStats.benchmark_id),
+        *(
+            sa.select(
+                table.benchmark_id.label("benchmark_id"),
+                sa.cast(
+                    sa.func.unnest(
+                        sa.func.array_cat(
+                            table.run_group_ids,
+                            sa.func.coalesce(table.named_run_group_ids, uuid_array(())),
+                        )
+                    ),
+                    sa.Text,
+                ).label("gid"),
+            ).join(live, live.c.benchmark_id == table.benchmark_id)
+            for table in page_tables
+        ),
+    ).cte("stored_pub_groups")
+    group_id = sa.cast(RunGroup.group_id, sa.Text)
+    bad_group_ids = (
+        sa.select(group_id.label("gid"))
+        .where(
+            group_id.in_(sa.select(stored_groups.c.gid)),
+            sa.or_(private_group(), unapproved_group()),
+        )
+        .subquery("bad_pub_groups")
+    )
+    bad_groups = sa.select(stored_groups.c.benchmark_id).join(
+        bad_group_ids, bad_group_ids.c.gid == stored_groups.c.gid
+    )
+    stored_trials = sa.union(
+        sa.select(
+            LeaderboardTaskTotals.owner_id.label("benchmark_id"),
+            sa.func.unnest(LeaderboardTaskTotals.trial_ids).label("tid"),
+        )
+        .join(live, live.c.benchmark_id == LeaderboardTaskTotals.owner_id)
+        .where(
+            LeaderboardTaskTotals.owner_kind == "benchmark",
+            LeaderboardTaskTotals.creator == "",
+        ),
+        sa.select(
+            LeaderboardTaskTotals.owner_id.label("benchmark_id"),
+            sa.func.unnest(LeaderboardTaskTotals.root_trial_ids).label("tid"),
+        )
+        .join(live, live.c.benchmark_id == LeaderboardTaskTotals.owner_id)
+        .where(
+            LeaderboardTaskTotals.owner_kind == "benchmark",
+            LeaderboardTaskTotals.creator == "",
+        ),
+        sa.select(
+            AnalyzeJudgeStats.benchmark_id.label("benchmark_id"),
+            sa.func.unnest(AnalyzeJudgeStats.trial_ids).label("tid"),
+        ).join(live, live.c.benchmark_id == AnalyzeJudgeStats.benchmark_id),
+        *(
+            sa.select(
+                table.benchmark_id.label("benchmark_id"),
+                sa.func.unnest(
+                    sa.func.array_cat(
+                        table.trial_ids,
+                        sa.func.coalesce(table.page_trial_ids, uuid_array(())),
+                    )
+                ).label("tid"),
+            ).join(live, live.c.benchmark_id == table.benchmark_id)
+            for table in page_tables
+        ),
+    ).cte("stored_pub_trials")
+    cand = sa.orm.aliased(Trial, name="stored_pub_cand")
+    candidates = (
+        sa.select(cand.job_id)
+        .where(
+            cand.trial_id.in_(sa.select(stored_trials.c.tid)), cand.job_id.is_not(None)
+        )
+        .distinct()
+    )
+    readable = sa.and_(
+        trial_evidence_allowed(None),
+        ~ran_a_draft(Trial.job_id),
+        sa.or_(
+            public_task_trial_clause(),
+            shared_job_exists(None, Trial.job_id, candidates, benchmark_id=sa.null()),
+        ),
+    )
+    bad_trial_ids = (
+        sa.select(Trial.trial_id)
+        .where(Trial.trial_id.in_(sa.select(stored_trials.c.tid)), ~readable)
+        .subquery("bad_pub_trials")
+    )
+    bad_trials = sa.select(stored_trials.c.benchmark_id).join(
+        bad_trial_ids, bad_trial_ids.c.trial_id == stored_trials.c.tid
+    )
+    tr = sa.orm.aliased(Trial, name="kept_pub_trial")
+    bad_tasks = [
+        sa.select(table.benchmark_id)
+        .join(live, live.c.benchmark_id == table.benchmark_id)
+        .where(
+            table.task_ids.is_not(None),
+            sa.exists()
+            .where(
+                Task.task_id == sa.any_(table.task_ids),
+                ~public_task(),
+                ~sa.exists()
+                .where(
+                    tr.trial_id
+                    == sa.any_(sa.func.coalesce(table.page_trial_ids, table.trial_ids)),
+                    tr.task_id == Task.task_id,
+                )
+                .correlate(table, Task),
+            )
+            .correlate(table),
+        )
+        for table in page_tables
+    ]
+    stale = sa.union(bad_groups, bad_trials, *bad_tasks).subquery(
+        "stale_pub_benchmarks"
+    )
+    return sa.select(stale.c.benchmark_id).order_by(stale.c.benchmark_id)
+
+
+async def queue_published_nonpublic_benchmarks(
+    sessions: async_sessionmaker[AsyncSession],
+) -> int:
+    """Queue and mark live published benchmarks whose stored rows still hold
+    non-public evidence so they rebuild once in the signed-in stranger's scope."""
+    from ge_api.services.analyze_stats import mark_publication_scope_boards
+    from ge_api.services.canonical_task_counts import queue_benchmark_families
+
+    async with sessions() as session:
+        stale_ids = list(await session.scalars(_nonpublic_published_benchmarks()))
+    queued = 0
+    for benchmark_id in stale_ids:
+        async with sessions() as session, session.begin():
+            await queue_benchmark_families(session, benchmark_id)
+        # Mark in a second commit so inline drain never takes `rows` after `marks`.
+        async with sessions() as session, session.begin():
+            await mark_publication_scope_boards(session, benchmark_id)
+        queued += 1
+    _drain_line.info("queued published non-public benchmarks benchmarks=%d", queued)
+    return queued
+
+
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     """`_project_queued`, raising a failure after arming one retry of it: no read marks
     what its later backfills mark, so a step failing before them must not skip them."""
@@ -2001,6 +2185,8 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     logger.info("queued lineage retained families families=%d", retained)
     with startup_pass(_drain_line, "queue_missing_ttft"):
         await queue_missing_ttft(sessions)
+    with startup_pass(_drain_line, "queue_published_nonpublic_benchmarks"):
+        await queue_published_nonpublic_benchmarks(sessions)
     with startup_pass(_drain_line, "_project_families"):
         done = await _project_families(sessions, retry_failed=True)
     # Every dataset with tasks is marked once for the round registry: a change an older

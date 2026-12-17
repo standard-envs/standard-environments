@@ -659,6 +659,8 @@ async def test_archiving_a_published_benchmark_ends_its_campaigns_and_its_pages(
     assert archived.archived_at is not None
     assert archived.updated_at == archived.archived_at
     assert (ended.await_count, closed.await_count) == (int(published), int(published))
+    if published:
+        ended.assert_awaited_once_with(session, held.benchmark_id, mark_boards=True)
     assert rebuilds.call_args_list == (
         [
             (

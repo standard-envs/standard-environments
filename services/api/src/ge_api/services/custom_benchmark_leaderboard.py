@@ -27,13 +27,17 @@ from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRevision,
 )
-from ge_api.services.benchmark_access import benchmark_evaluation_access
+from ge_api.services.benchmark_access import shared_group
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
 )
 from ge_api.services.group_owners import benchmark_owner
-from ge_api.services.leaderboard_groups import comparison_leaderboard, saved_groups
+from ge_api.services.leaderboard_groups import (
+    comparison_leaderboard,
+    saved_groups,
+    visible_run_scope,
+)
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
     incomplete_rows,
@@ -62,12 +66,21 @@ from ge_api.services.stored_leaderboard import (
     benchmark_read_evidence,
     stored_leaderboard_page,
 )
+from ge_api.services.task_access import (
+    benchmark_member_tasks_query,
+    is_live_public,
+    public_snapshot_members,
+)
 from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
 
 
-def _snapshot_visible(principal: Principal) -> sa.ColumnElement[bool]:
-    """Hide snapshots referenced exclusively by another principal's private groups."""
+def _snapshot_visible(
+    principal: Principal, *, public: bool = False
+) -> sa.ColumnElement[bool]:
+    """Hide snapshots referenced exclusively by private groups; on live published
+    benchmarks, unpinned snapshots also require `public_task()` members."""
+    group_rule = shared_group(None) if public else run_group_evidence_allowed(principal)
     referenced = (
         sa.exists()
         .where(
@@ -81,7 +94,7 @@ def _snapshot_visible(principal: Principal) -> sa.ColumnElement[bool]:
         .where(
             RunGroup.custom_benchmark_id == BenchmarkMembershipSnapshot.benchmark_id,
             RunGroup.benchmark_snapshot_digest == BenchmarkMembershipSnapshot.digest,
-            run_group_evidence_allowed(principal),
+            group_rule,
         )
         .correlate(BenchmarkMembershipSnapshot)
     )
@@ -91,23 +104,35 @@ def _snapshot_visible(principal: Principal) -> sa.ColumnElement[bool]:
         .where(
             RunGroup.group_id == sa.any_(source_ids),
             RunGroup.custom_benchmark_id == BenchmarkMembershipSnapshot.benchmark_id,
-            run_group_evidence_allowed(principal),
+            group_rule,
         )
         .correlate(BenchmarkMembershipSnapshot)
     )
-    owner_comparison = sa.and_(
-        source_ids.is_not(None),
-        sa.exists()
-        .where(
-            CustomBenchmark.benchmark_id == BenchmarkMembershipSnapshot.benchmark_id,
-            CustomBenchmark.owner_id == principal.user_id,
+    owner_comparison = (
+        sa.false()
+        if public
+        else sa.and_(
+            source_ids.is_not(None),
+            sa.exists()
+            .where(
+                CustomBenchmark.benchmark_id
+                == BenchmarkMembershipSnapshot.benchmark_id,
+                CustomBenchmark.owner_id == principal.user_id,
+            )
+            .correlate(BenchmarkMembershipSnapshot),
         )
-        .correlate(BenchmarkMembershipSnapshot),
     )
-    return sa.or_(
-        owner_comparison,
+    unpinned: sa.ColumnElement[bool] = sa.or_(
         BenchmarkMembershipSnapshot.independent_comparison.is_(True),
         sa.and_(~referenced, source_ids.is_(None)),
+    )
+    if public:
+        unpinned = sa.and_(
+            unpinned, public_snapshot_members(BenchmarkMembershipSnapshot.members)
+        )
+    return sa.or_(
+        owner_comparison,
+        unpinned,
         visible,
         comparison_visible,
     )
@@ -119,6 +144,8 @@ async def _snapshot_evidence(
     groups: Sequence[RunGroup],
     revision: str | None,
     principal: Principal,
+    *,
+    public: bool = False,
 ) -> tuple[
     dict[str, dict[str, str]],
     dict[UUID, dict[str, str]],
@@ -165,7 +192,7 @@ async def _snapshot_evidence(
             session,
             sa.select(BenchmarkMembershipSnapshot).where(
                 BenchmarkMembershipSnapshot.benchmark_id == benchmark_id,
-                _snapshot_visible(principal),
+                _snapshot_visible(principal, public=public),
                 BenchmarkMembershipSnapshot.digest.in_(
                     {revision} | {g.benchmark_snapshot_digest for g in groups}
                 ),
@@ -186,9 +213,9 @@ async def leaderboard_snapshots(
         record[0]
         for record in await fetch_rows(
             session,
-            sa.select(CustomBenchmarkTask)
-            .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
-            .order_by(CustomBenchmarkTask.ordinal),
+            benchmark_member_tasks_query(
+                benchmark.benchmark_id, public=is_live_public(benchmark)
+            ),
         )
     ]
     full_current = {str(m.task_id): m.task_digest for m in members}
@@ -219,16 +246,17 @@ async def leaderboard_snapshots(
         for record in await fetch_rows(
             session,
             sa.select(RunGroup)
-            .where(
-                RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-                benchmark_evaluation_access(principal),
-                run_group_evidence_allowed(principal),
-            )
+            .where(*visible_run_scope(benchmark, principal))
             .order_by(RunGroup.created_at, RunGroup.group_id),
         )
     ]
     proven, overrides, retained = await _snapshot_evidence(
-        session, benchmark.benchmark_id, groups, revision, principal
+        session,
+        benchmark.benchmark_id,
+        groups,
+        revision,
+        principal,
+        public=is_live_public(benchmark),
     )
     snapshots.update(
         {
@@ -460,7 +488,7 @@ async def benchmark_leaderboard(
             sa.func.jsonb_array_length(BenchmarkMembershipSnapshot.members),
         ).where(
             BenchmarkMembershipSnapshot.benchmark_id == benchmark.benchmark_id,
-            _snapshot_visible(principal),
+            _snapshot_visible(principal, public=is_live_public(benchmark)),
         ),
     ):
         counts[snapshot_record[0]] = snapshot_record[1]

@@ -61,7 +61,10 @@ def test_only_an_owner_or_admin_reads_private_sources(
         monkeypatch.setattr(subject, name, mock)
     principal = SimpleNamespace(is_admin=is_admin, user_id=FIRST)
 
-    clause = subject.source_group_access(SimpleNamespace(owner_id=owner), principal)
+    benchmark = SimpleNamespace(
+        owner_id=owner, visibility="private", archived_at=None, deletion_started_at=None
+    )
+    clause = subject.source_group_access(benchmark, principal)
 
     assert str(clause) == expected
     for mock in access.values():

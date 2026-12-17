@@ -976,6 +976,7 @@ on their own credentials, so a malicious member could try to read what the agent
 admins publish today; an owner's request will need a security scan before approval. Publishing refuses
 unapproved generated members by their task's `generated_origin` mark, and owner-only and
 draft groups stay private. Signed-out visitors get nothing.
+While a benchmark is live and published, its evaluation and board scopes use `shared_group(None)` and `shared_group_scope` (plus anchored non-direct trial lineage checks) for every principal, so owner-only, draft, unapproved-slot and private cross-version regrade trials never enter public boards while direct-slot superseded-version trials stay counted (STA-1036..1039).
 Publish and unpublish clear cached stream grants on every replica. For a repository-kept benchmark, every
 reader's Prompts reads fetch the repository's declared prompt files with the owner's GitHub App installation
 token; `read_prompt_file` serves no other path. Archiving or deleting a published benchmark closes it to

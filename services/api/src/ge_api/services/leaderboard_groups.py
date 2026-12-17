@@ -18,12 +18,14 @@ from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
     CustomBenchmark,
     CustomBenchmarkTask,
+    JobSubmission,
     LeaderboardGroup,
     RunGroup,
     RunGroupTask,
     RunGroupTaskRevision,
     Task,
     Trial,
+    TrialOutcome,
 )
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import (
@@ -39,7 +41,12 @@ from ge_api.schemas import (
     LeaderboardGroupsWrite,
     LeaderboardGroupTaskChoice,
 )
-from ge_api.services.benchmark_access import benchmark_evaluation_access, shared_group
+from ge_api.services.benchmark_access import (
+    benchmark_evaluation_access,
+    ran_a_draft,
+    shared_group,
+    shared_job_exists,
+)
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
@@ -70,8 +77,14 @@ from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.run_visibility import pinned_version_of
 from ge_api.services.score_state import scores_state
+from ge_api.services.task_access import (
+    is_live_public,
+    public_benchmark,
+    public_task,
+)
 from ge_api.services.task_access import visible_to as task_visible_to
 from ge_api.services.visibility import (
+    public_task_trial_clause,
     run_group_evidence_allowed,
     trial_evidence_allowed,
     visible_to,
@@ -107,15 +120,45 @@ def saved_groups(stored: list[dict[str, Any]]) -> list[LeaderboardComparisonGrou
     )
 
 
+def is_public_benchmark(benchmark_id: UUID) -> sa.Exists:
+    """Whether *benchmark_id* is live and published (`public_benchmark`)."""
+    return (
+        sa.exists()
+        .where(CustomBenchmark.benchmark_id == benchmark_id, public_benchmark())
+        .correlate_except(CustomBenchmark)
+    )
+
+
+def visible_benchmark_runs(
+    benchmark_id: UUID,
+    principal: Principal,
+    group: Any = RunGroup,
+    *,
+    benchmark: CustomBenchmark | None = None,
+) -> tuple[sa.ColumnElement[bool], ...]:
+    """Run groups counted for *benchmark_id*: shared-reader scope when live published,
+    else *principal*'s own or shared non-private groups."""
+    match = group.custom_benchmark_id == benchmark_id
+    public = shared_group(None, group)
+    if benchmark is not None and is_live_public(benchmark):
+        return (match, public)
+    private = (
+        benchmark_evaluation_access(principal, group),
+        run_group_evidence_allowed(principal, group),
+    )
+    if benchmark is not None:
+        return (match, *private)
+    live = is_public_benchmark(benchmark_id)
+    return (match, sa.or_(sa.and_(live, public), sa.and_(~live, *private)))
+
+
 def visible_run_scope(
     benchmark: CustomBenchmark, principal: Principal
 ) -> tuple[sa.ColumnElement[bool], ...]:
-    """The benchmark's runs a principal's leaderboard counts: their own or shared ones,
-    never another user's owner-only run."""
-    return (
-        RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-        benchmark_evaluation_access(principal),
-        run_group_evidence_allowed(principal),
+    """The benchmark's runs a principal's leaderboard counts: shared-reader scope when
+    live published, else their own or shared non-private runs."""
+    return visible_benchmark_runs(
+        benchmark.benchmark_id, principal, benchmark=benchmark
     )
 
 
@@ -180,17 +223,21 @@ def _group_round_scope(
 ) -> RoundScope:
     """Select the benchmark's slots and roots under the chosen audience's access; a
     *granted* audience also opens groups through the benchmark's grant."""
-    shared_benchmark = benchmark_id if principal is None else None
-    group_context = benchmark_id if granted else None
+    shared_benchmark = benchmark_id
+    group_context = benchmark_id if principal is None and granted else None
+    live = None if principal is None else is_public_benchmark(benchmark_id)
 
     def group_access(group: Any) -> tuple[sa.ColumnElement[bool], ...]:
         """Apply the same audience to each join of a run group."""
+        public = shared_group(None, group, benchmark_id=group_context)
         if principal is None:
-            return (shared_group(None, group, benchmark_id=group_context),)
-        return (
+            return (public,)
+        private = sa.and_(
             benchmark_evaluation_access(principal, group),
             run_group_evidence_allowed(principal, group),
         )
+        assert live is not None
+        return (sa.or_(sa.and_(live, public), sa.and_(~live, private)),)
 
     group = sa.orm.aliased(RunGroup, name="scored_group")
     member = sa.orm.aliased(RunGroupTask, name="scored_group_task")
@@ -216,7 +263,12 @@ def _group_round_scope(
             RunGroup.custom_benchmark_id == benchmark_id,
             *group_access(RunGroup),
             Task.task_id != slot_task.task_id,
-            task_visible_to(principal, benchmark_id=shared_benchmark),
+            task_visible_to(None, benchmark_id=shared_benchmark)
+            if live is None
+            else sa.or_(
+                sa.and_(live, task_visible_to(None, benchmark_id=shared_benchmark)),
+                sa.and_(~live, task_visible_to(principal)),
+            ),
         )
         .cte("newer_versions")
         .prefix_with("MATERIALIZED")
@@ -262,7 +314,16 @@ def _group_round_scope(
             .correlate(Trial)
             .exists()
         )
-        return statement.where(pinned, trial_evidence_allowed(principal))
+        public_trial = sa.and_(trial_evidence_allowed(None), ~ran_a_draft(Trial.job_id))
+        trial_access = (
+            public_trial
+            if live is None
+            else sa.or_(
+                sa.and_(live, public_trial),
+                sa.and_(~live, trial_evidence_allowed(principal)),
+            )
+        )
+        return statement.where(pinned, trial_access)
 
     def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
         """Join the group that launched the lineage root and the slot it launched in."""
@@ -278,6 +339,41 @@ def _group_round_scope(
             .correlate(member, Trial)
             .exists()
         )
+        direct_slot = sa.and_(
+            ran_in_slot(group.group_id, member),
+            Trial.job_id == root_agent_job.job_id,
+            root_agent_job.task_id.is_not_distinct_from(member.task_id),
+        )
+        cand_out = sa.orm.aliased(TrialOutcome, name="candidate_outcome")
+        cand_job = sa.orm.aliased(JobSubmission, name="candidate_job")
+        non_direct = (
+            sa.select(cand_out.job_id)
+            .select_from(cand_out)
+            .join(launched, launched.c.job_id == cand_out.root_agent_job_id)
+            .where(cand_out.job_id != cand_out.root_agent_job_id)
+        )
+        crossed_root = (
+            sa.select(cand_out.job_id)
+            .select_from(cand_out)
+            .join(launched, launched.c.job_id == cand_out.root_agent_job_id)
+            .join(cand_job, cand_job.job_id == cand_out.job_id)
+            .where(cand_job.task_id.is_distinct_from(launched.c.task_id))
+        )
+        if live is not None:
+            non_direct = non_direct.where(live)
+            crossed_root = crossed_root.where(live)
+        # Anchor lineage walk to non-direct jobs; direct slots skip it (3b).
+        shared_ok = sa.or_(
+            direct_slot,
+            public_task_trial_clause(),
+            shared_job_exists(
+                None,
+                Trial.job_id,
+                non_direct.union(crossed_root),
+                benchmark_id=shared_benchmark,
+            ),
+        )
+        lineage_ok = shared_ok if live is None else sa.or_(~live, shared_ok)
         return (
             statement.join(launched, launched.c.job_id == root_agent_job.job_id)
             .join(
@@ -295,7 +391,7 @@ def _group_round_scope(
                     member.task_id == launched.c.task_id,
                 ),
             )
-            .where(sa.or_(ran_in_slot(group.group_id, member), regraded))
+            .where(sa.or_(ran_in_slot(group.group_id, member), regraded), lineage_ok)
         )
 
     return RoundScope(
@@ -367,7 +463,7 @@ async def visible_benchmark_group_tasks(
         sa.select(Task)
         .join(members, sa.and_(Task.org == members.c.org, Task.name == members.c.name))
         .where(
-            visible_to(principal),
+            public_task() if is_live_public(benchmark) else visible_to(principal),
             sa.or_(
                 Task.task_id.in_(ran),
                 Task.task_id.in_(
@@ -541,9 +637,10 @@ async def read_groups(
     saved_rows = (
         await fetch_rows(
             session,
-            sa.select(Task, visible_to(principal)).where(
-                Task.task_id == sa.any_(uuid_array(saved_ids))
-            ),
+            sa.select(
+                Task,
+                public_task() if is_live_public(benchmark) else visible_to(principal),
+            ).where(Task.task_id == sa.any_(uuid_array(saved_ids))),
         )
         if saved_ids
         else []
@@ -1180,6 +1277,7 @@ async def comparison_leaderboard(
             stored=await benchmark_owner(benchmark).definitions(session),
             partitions=partitions,
             members=await benchmark_member_families(session, benchmark),
+            task_access=public_task() if is_live_public(benchmark) else None,
         ),
         partition_id,
         limit,
@@ -1205,6 +1303,8 @@ class GroupEvidence:
     run_pools: bool = True
     #: Member families; a saved task outside them is dropped. None for a dataset.
     members: frozenset[tuple[str, str]] | None = None
+    #: Task visibility override for live published benchmarks; None uses principal.
+    task_access: sa.ColumnElement[bool] | None = None
 
 
 async def group_page(
@@ -1224,9 +1324,12 @@ async def group_page(
     evidence, runs = source.evidence, source.runs
     chosen = await fetch_rows(
         session,
-        sa.select(Task, visible_to(principal)).where(
-            Task.task_id == sa.any_(uuid_array(group.task_ids))
-        ),
+        sa.select(
+            Task,
+            source.task_access
+            if source.task_access is not None
+            else visible_to(principal),
+        ).where(Task.task_id == sa.any_(uuid_array(group.task_ids))),
     )
     definitions = saved_definitions(source.stored)
     group = without_removed_members(
