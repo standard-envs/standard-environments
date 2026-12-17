@@ -2355,9 +2355,9 @@ only for run evidence or the requested revision. On a private benchmark, history
 direct historical reads list a snapshot only through a group the viewer's leaderboard
 counts (`counted_private_group`, the run scope's rule, since T50 on 2026-12-17): a run
 group launched on it, or one of its comparison sources. On the legacy Leaderboard, live
-and stored, a sharee or organization member gets no revision from a draft, unapproved or
-another account's owner-only group, an organization member none from a closed group, and
-the owner none from another account's draft. An admin still loses only other accounts'
+and stored, a sharee or organization member gets no revision from another account's draft,
+unapproved or owner-only group, an organization member none from a closed group, and the
+owner none from another account's draft. An admin still loses only other accounts'
 owner-only groups. The ordinary readers' stored page, built with no account, uses
 `shared_group(None, benchmark_id=...)`, the scope of its own runs.
 Comparison snapshots also retain their source group IDs, so saving a subset or
