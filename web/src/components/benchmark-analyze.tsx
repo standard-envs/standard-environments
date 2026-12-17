@@ -2,6 +2,7 @@
 
 import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
@@ -608,17 +609,22 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelBoardShown = modelMetrics && modelRows;
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
   const modelPageKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"];
+  // A summary cached by the Leaderboard tab enables this read at mount, so it too waits for the stream (ADR-0049).
+  const readModelRows = useLeaderboardRestEnabled({ key: hashKey(modelPageKey), subject: liveSubject.leaderboard(source.id),
+    scope: hashKey(modelPageKey), selection: settingsId, enabled: modelRows, eligible: true, hasRow: false });
   const modelPage = maskRefusedQueryResult(client, modelPageKey, useQuery({
     queryKey: modelPageKey,
     queryFn: ({ signal }) => fetchModelGroupPage(ownerKind, source.id, grouping.audience, 0, [], signal),
-    enabled: modelRows, refetchOnWindowFocus: false,
+    enabled: readModelRows, refetchOnWindowFocus: false,
   }));
+  // Subscribed with the summary, so the ready that releases the summary already covers this page.
+  const modelSubjects = modelView && !grouping.waiting;
   // Completion can arrive before the definition read's Building response.
   // Review finding shown invalid: AnalyzeBoard refetches status when its delivered
   // parts change or its built board first arrives while status still says Building.
   useLiveSubjects([
-    modelRows && modelDefinitionSubject(ownerKind, source.id, identity.userId ?? "", grouping.audience),
-    modelRows && liveSubject.leaderboard(source.id),
+    modelSubjects && modelDefinitionSubject(ownerKind, source.id, identity.userId ?? "", grouping.audience),
+    modelSubjects && liveSubject.leaderboard(source.id),
   ], modelPageKey);
   // Review (PR 1446, groups past the first page): this reads the first 50-row page; production's
   // only setup held 5 groups on 2026-11-03, so every saved group is on it.

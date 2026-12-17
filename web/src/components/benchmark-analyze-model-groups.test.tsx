@@ -513,6 +513,23 @@ async function openLiveModelRows(kind: "custom" | "dataset", subject: string) {
   return client;
 }
 
+it("reads a cold Analyze load's summaries and model page once each, after the stream that names them is ready", async () => {
+  const { reads } = modelRowsResponses();
+  installFakeEventSource();
+  onTestFinished(/** Restore EventSource outside these live-reader cases. */ () => { vi.unstubAllGlobals(); });
+  remember("custom", "models");
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom", new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } }), undefined, true);
+  const groupSummaries = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => path.endsWith("/leaderboard/groups/summary")).length;
+  await waitFor(/** The stream opened at mount asks for the model page's subjects too. */ () => expect(streamSubjects()).toEqual(expect.arrayContaining([RECIPIENT_DEFINITION, `leaderboard:${FIRST}`])));
+  expect([reads.summary, groupSummaries(), reads.pages.length]).toEqual([0, 0, 0]);
+  await act(/** The stream now hears every subject the three reads wait on. */ async () => markReady());
+  await waitFor(/** The model page starts once its summary answers. */ () => expect(reads.pages).toHaveLength(1));
+  await screen.findByText(/when this setup's scores last changed/);
+  await act(/** A second ready on the same stream hears nothing new. */ async () => markReady());
+  expect([reads.summary, groupSummaries(), reads.pages.length]).toEqual([1, 1, 1]);
+});
+
 /** Read a visible row label from the table, including while it is Building. */
 function shownModelRow(name: string) {
   const table = screen.queryByRole("table", { name: "Model rows" });
@@ -907,6 +924,8 @@ async function setupBoardOnTable(kind: "custom" | "dataset", client = new QueryC
   remember(kind, "models");
   window.history.replaceState(null, "", `/?view=analyze${kind === "dataset" ? "&leaderboard_models_audience=custom" : ""}`);
   mount(kind, client, undefined, true);
+  await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${FIRST}`));
+  await act(async () => markReady());
   await userEvent.setup().click(await table());
   expect(await table()).toHaveAttribute("aria-pressed", "true");
   await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${FIRST}`));

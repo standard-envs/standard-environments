@@ -1,0 +1,47 @@
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/fix-catchup-reread"
+  at: "2026-12-17T01:20:34.921561Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against useLeaderboardRestEnabled (zero-leaderboard-page.ts), the summary and page holds in leaderboard-group-bar.tsx, useModelGroupSummary (leaderboard-model-groups.tsx) and the analyze-rows hold and subscription in benchmark-analyze.tsx; checked the Standard extra ready against leaderboard-first-rest.test.tsx."
+  details: "Added the summaries and Analyze model rows section: same hold, one ready covers Analyze, a Standard tab with no named group waits one more ready."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix-catchup-reread"
+  at: "2026-12-17T01:20:37.351285Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the cold first-read paragraph (ADR-0049) against zero-leaderboard-page.ts, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx and benchmark-analyze.tsx; the rest of the note was not read."
+  details: "First-read paragraph now names the summary and Analyze rows holds."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-catchup-reread"
+  at: "2026-12-17T01:20:39.757939Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the cold first-page paragraph that cites ADR-0049 against leaderboard-group-bar.tsx; the rest of the note was not read."
+  details: "The comparison summary's cold first read now waits for live coverage too."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-catchup-reread"
+  at: "2026-12-17T01:20:42.103749Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the analyze-rows paragraph of the Metrics and SE Analyze section against benchmark-analyze.tsx; the rest of the note was not read."
+  details: "Rows and summary subscribe together and a cold first read waits for that ready."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/fix-catchup-reread"
+  at: "2026-12-17T01:20:44.462203Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it lists live-events.md as a source. Read its front matter and Live subjects section (docs_drafts and docs subjects); neither mentions leaderboard first reads. The rest was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-catchup-reread"
+  at: "2026-12-17T01:21:32.262211Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it lists analyze-board.md as a source. Searched it for analyze-rows, first read, ADR-0049 and model rows with no match, and read its front matter; the body was not read."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/fix-catchup-reread"
+  at: "2026-12-17T01:31:49.272709Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole ADR after the local review against useLeaderboardRestEnabled (one budget per opening, zero-leaderboard-page.ts), the summary hold's eligible condition (no Zero-row check) and the page's late subscription in leaderboard-group-bar.tsx."
+  details: "Each wait has its own one-second deadline (extra wait at most 1 s, up to 2 s with no ready); summaries wait whether or not Zero holds a page."

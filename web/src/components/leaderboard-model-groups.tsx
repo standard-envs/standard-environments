@@ -55,8 +55,10 @@ export function useModelGroupSummary(ownerKind: GroupOwnerKind, benchmarkId: str
   const queryKey = modelGroupScopes.summary(modelGroupKey(ownerKind, devUserId, benchmarkId, audience));
   const subject = modelDefinitionSubject(ownerKind, benchmarkId, devUserId, audience);
   useLiveSubjects([enabled && subject], queryKey);
+  // The first read waits for a stream that hears the subject, so its ready asks for no second read (ADR-0049).
+  const readNow = useLeaderboardRestEnabled({ key: hashKey(queryKey), subject, scope: hashKey(queryKey), enabled, eligible: true, hasRow: false });
   return useBenchmarkQuery({
-    queryKey, enabled,
+    queryKey, enabled: readNow,
     queryFn: /** Read the saved groups and their current optimistic token. */ ({ signal }) => fetchModelGroupSummary(ownerKind, benchmarkId, audience, signal),
     // Review finding (public Model readers lost refresh) shown invalid: the public and
     // operator fallback preserves their focus read without broadening the private audience.

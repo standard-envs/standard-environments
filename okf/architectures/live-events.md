@@ -1086,7 +1086,11 @@ current stream must have requested the exact leaderboard subject. Its ready
 frame settles coverage or omission, and failure, hiding or the one-second
 deadline also releases the page. During a covering handover the wait ends after
 the old end and the buffered invalidations. Ordinary ready, change and recovery
-invalidations still run, so a page already reading catches up. See
+invalidations still run, so a page already reading catches up. The cold Standard
+and Model group summaries wait the same way on the viewer's definition subject,
+and Analyze's model rows on the leaderboard subject. Analyze subscribes both with
+the summary, so one ready releases both. A Standard tab with no group named
+subscribes its page after the summary answers and waits for a second ready. See
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 
 A direct task-share change can leave a group or trial control visible until its next
