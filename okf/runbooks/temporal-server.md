@@ -127,6 +127,11 @@ users remain inside the metadata/controller trust boundary.
    other run has ended. A run killed with
    `kill -9`, or on a machine that went away, leaves its value; clear it with
    `gcloud secrets update ge-dev-temporal-tls-ca-key --project general-envs-poc-20260824 --remove-annotations=tls_init`.
+   Besides listing, reading and adding versions, the lock needs
+   `secretmanager.secrets.get` and `secretmanager.secrets.update` on that secret.
+   Secret Manager Admin holds all of them; Secret Version Manager with Secret Accessor
+   holds neither of the two; for such an account gcloud prints the refusal, and the
+   run exits 1 having written nothing.
 4. `mise run temporal:provision`. It verifies every artifact against
    `release.toml`, installs the units, creates or upgrades both schemas with
    `temporal-sql-tool`, places the TLS files and the tailnet firewall, joins the

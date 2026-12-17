@@ -45,7 +45,9 @@ get() { gcloud secrets versions access latest --secret "$1" --project "${PROJECT
 # CA key secret's tls_init annotation, set only while the secret's etag is the one it read.
 holder="${HOSTNAME} pid $$ at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 clear_lock="gcloud secrets update ${p}-ca-key --project ${PROJECT} --remove-annotations=tls_init"
-# Print the CA key secret's etag, a tab, and the tls_init holder if one is set.
+# Print the CA key secret's etag, a tab, and the tls_init holder if one is set. Review note:
+# gcloud 596's value() keeps the etag's quotes, which --etag needs, and prints the tab when
+# tls_init is unset (checked offline with `gcloud config list --format=value(...)`).
 describe() {
   gcloud secrets describe "${p}-ca-key" --project "${PROJECT}" --verbosity=error \
     --format='value(etag,annotations.tls_init)'
