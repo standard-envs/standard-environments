@@ -310,9 +310,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.project or not args.instance:
         parser.error("project and instance are required unless --prune")
-    where = "-".join(filter(None, (args.project, args.zone, args.instance)))
+    where = f"{args.project}.{args.instance}"
+    if args.zone:
+        where += f"@{args.zone}"
     state = LOGS / f".prod-logs-{where}.json"
+    old = "-".join(filter(None, (args.project, args.zone, args.instance)))
+    legacy = LOGS / f".prod-logs-{old}.json"
     with exclusive(state):
+        if not state.exists() and legacy.exists():
+            legacy.rename(state)
         cursor = Cursor.load(state, time.time_ns() - _nanos(args.since))
         print(
             f"streaming {args.instance} into {LOGS}/prod-<service>-<date>.log",

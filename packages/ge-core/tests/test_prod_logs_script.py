@@ -10,6 +10,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from datetime import date, timedelta
 from pathlib import Path
@@ -244,7 +245,42 @@ def test_the_zone_filters_the_query_and_keys_the_cursor(
     assert mod.main(["p", "vm", "--zone", "us-east1-b", "--once"]) == 0
 
     assert all('resource.labels.zone="us-east1-b"' in q for q in fake.queries)
-    assert (tmp_path / ".prod-logs-p-us-east1-b-vm.json").exists()
+    assert (tmp_path / ".prod-logs-p.vm@us-east1-b.json").exists()
+
+
+def test_distinct_query_tuples_do_not_share_a_state_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review: `p us-east1-b-vm` and `p vm --zone us-east1-b` shared one cursor."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    monkeypatch.setattr(mod, "gcloud", FakeLogging(mod, []))
+
+    assert mod.main(["p", "us-east1-b-vm", "--once"]) == 0
+    assert mod.main(["p", "vm", "--zone", "us-east1-b", "--once"]) == 0
+
+    assert sorted(p.name for p in tmp_path.glob(".prod-logs-*.json")) == [
+        ".prod-logs-p.us-east1-b-vm.json",
+        ".prod-logs-p.vm@us-east1-b.json",
+    ]
+
+
+def test_a_legacy_state_file_is_renamed_to_the_new_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review: an existing hyphen-joined cursor keeps resuming under the new key."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    monkeypatch.setattr(mod, "gcloud", FakeLogging(mod, []))
+    legacy = tmp_path / ".prod-logs-p-us-east1-b-vm.json"
+    at = time.time_ns()
+    mod.Cursor(at).save(legacy)
+
+    assert mod.main(["p", "vm", "--zone", "us-east1-b", "--once"]) == 0
+
+    state = tmp_path / ".prod-logs-p.vm@us-east1-b.json"
+    assert not legacy.exists()
+    assert mod.Cursor.load(state, floor=0).at == at
 
 
 def test_a_restart_resumes_without_writing_entries_twice(tmp_path: Path) -> None:
@@ -377,8 +413,8 @@ def test_each_project_keeps_its_own_cursor(
         assert mod.main([project, "vm", "--once"]) == 0
 
     assert sorted(p.name for p in tmp_path.glob(".prod-logs-*.json")) == [
-        ".prod-logs-one-vm.json",
-        ".prod-logs-two-vm.json",
+        ".prod-logs-one.vm.json",
+        ".prod-logs-two.vm.json",
     ]
 
 
@@ -390,7 +426,7 @@ def test_a_second_stream_on_the_same_cursor_is_refused(
     monkeypatch.setattr(mod, "LOGS", tmp_path)
     fake = FakeLogging(mod, [])
     monkeypatch.setattr(mod, "gcloud", fake)
-    held = (tmp_path / ".prod-logs-p-vm.json.lock").open("w")
+    held = (tmp_path / ".prod-logs-p.vm.json.lock").open("w")
     fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the first stream
 
     with pytest.raises(SystemExit, match="another stream"):
