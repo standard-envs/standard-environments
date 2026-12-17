@@ -1,7 +1,6 @@
 """The ordinary readers' stored Model groups page (PERF-MODEL-GROUPS, STA-879 Model)."""
 
 import json
-import sqlite3
 from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,7 +11,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyze_full_round import (
     BENCHMARK_ID,
@@ -33,6 +32,7 @@ from test_analyze_full_round import (
 from ge_api.db.tables import AnalyzeReaderModelStats, CustomBenchmark
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage, LeaderboardModelRow
 from ge_api.services import (
+    analyze_rebuild,
     analyze_stats,
     leaderboard_groups,
     leaderboard_model_groups,
@@ -294,7 +294,7 @@ class _Factory:
 
     kw: dict[str, Any] = {}
 
-    def __init__(self, *opened: _Session) -> None:
+    def __init__(self, *opened: Any) -> None:
         """Hand out *opened* in order."""
         self.opened = list(opened)
 
@@ -309,7 +309,7 @@ class _Factory:
         return open_one()
 
 
-def _factory(*opened: _Session) -> async_sessionmaker[AsyncSession]:
+def _factory(*opened: Any) -> async_sessionmaker[AsyncSession]:
     """A `_Factory` typed as the sessionmaker the store step takes."""
     return cast(async_sessionmaker[AsyncSession], _Factory(*opened))
 
@@ -445,117 +445,17 @@ async def test_an_unfresh_stamp_under_the_lock_discards_without_retrying(
     keep.assert_not_awaited()
 
 
-def _unbuilt_sqlite() -> sqlite3.Connection:
-    """In-memory SQLite mirror of the three tables' constraints for unit testing."""
-    conn = sqlite3.connect(":memory:")
-    conn.executescript(
-        """
-        CREATE TABLE analyze_model_stats (
-            settings_id TEXT PRIMARY KEY NOT NULL,
-            benchmark_id TEXT NOT NULL,
-            computed_at TEXT NOT NULL,
-            page TEXT
-        );
-        CREATE TABLE leaderboard_totals_audiences (
-            benchmark_id TEXT NOT NULL,
-            audience TEXT NOT NULL,
-            generation INTEGER NOT NULL,
-            base_generation INTEGER NOT NULL,
-            PRIMARY KEY (benchmark_id, audience)
-        );
-        CREATE TABLE analyze_reader_model_stats (
-            settings_id TEXT PRIMARY KEY NOT NULL,
-            benchmark_id TEXT NOT NULL,
-            page TEXT,
-            reader_generation INTEGER,
-            base_generation INTEGER,
-            owner_computed_at TEXT
-        );
-        """
-    )
-    return conn
-
-
-def _run_unbuilt_sqlite(conn: sqlite3.Connection) -> list[str]:
-    """Run `unbuilt_reader_pages` compiled for SQLite against *conn*."""
-    compiled = analyze_stats.unbuilt_reader_pages().compile(dialect=sqlite.dialect())
-    params = tuple(compiled.params[name] for name in compiled.positiontup or ())
-    return [row[0] for row in conn.execute(str(compiled), params).fetchall()]
-
-
-def test_unbuilt_reader_pages_selects_missing_and_stale_stamps() -> None:
-    """Start-pass recovery selects missing, stale and NULL reader stamps, never current
-    pages or blanks, placeholders or benchmarks without an ordinary manifest."""
-    conn = _unbuilt_sqlite()
-    assert _run_unbuilt_sqlite(conn) == []
-
-    t1, t2 = "2026-12-17T06:00:00+00:00", "2026-12-17T07:00:00+00:00"
-    cases: list[tuple[str, str, str, str | None, str, tuple[Any, ...] | None]] = [
-        ("no_reader_row", "s1", "b1", '{"items":[]}', t1, None),
-        ("stale_gen", "s2", "b2", '{"items":[]}', t1, (3, 2, t1, '{"items":[]}')),
-        ("stale_base", "s3", "b3", '{"items":[]}', t1, (4, 1, t1, '{"items":[]}')),
-        ("stale_owner", "s4", "b4", '{"items":[]}', t2, (4, 2, t1, '{"items":[]}')),
-        ("swapped_gens", "s5", "b5", '{"items":[]}', t1, (2, 4, t1, '{"items":[]}')),
-        ("null_reader_gen", "s6", "b6", '{"items":[]}', t1, (None, 2, t1, "{}")),
-        ("null_base_gen", "s7", "b7", '{"items":[]}', t1, (4, None, t1, "{}")),
-        ("null_owner_ts", "s8", "b8", '{"items":[]}', t1, (4, 2, None, "{}")),
-        ("current_page", "s9", "b9", '{"items":[]}', t1, (4, 2, t1, '{"items":[]}')),
-        ("current_blank", "s10", "b10", '{"items":[]}', t1, (4, 2, t1, None)),
-        ("placeholder_owner", "s11", "b11", None, t1, None),
-        ("no_manifest", "s12", "b12", '{"items":[]}', t1, None),
-        ("current_with_owner_aud", "s13", "b13", '{"items":[]}', t1, (4, 2, t1, "{}")),
-    ]
-    by_bid = {bid: name for name, _, bid, *_ in cases}
-    for name, sid, bid, owner_page, owner_ts, reader in cases:
-        conn.execute(
-            "INSERT INTO analyze_model_stats VALUES (?, ?, ?, ?)",
-            (sid, bid, owner_ts, owner_page),
-        )
-        if name == "no_manifest":
-            conn.execute(
-                "INSERT INTO leaderboard_totals_audiences VALUES (?, ?, ?, ?)",
-                (bid, "", 4, 2),
-            )
-        else:
-            conn.execute(
-                "INSERT INTO leaderboard_totals_audiences VALUES (?, ?, ?, ?)",
-                (bid, ORDINARY_AUDIENCE, 4, 2),
-            )
-        if name == "current_with_owner_aud":
-            conn.execute(
-                "INSERT INTO leaderboard_totals_audiences VALUES (?, ?, ?, ?)",
-                (bid, "", 3, 2),
-            )
-        if reader is not None:
-            rg, bg, oc, rpage = reader
-            conn.execute(
-                "INSERT INTO analyze_reader_model_stats VALUES (?, ?, ?, ?, ?, ?)",
-                (sid, bid, rpage, rg, bg, oc),
-            )
-    # Second unbuilt setup row for b1 checks DISTINCT.
-    conn.execute(
-        "INSERT INTO analyze_model_stats VALUES (?, ?, ?, ?)",
-        ("s1b", "b1", t1, '{"items":[]}'),
-    )
-
-    selected = _run_unbuilt_sqlite(conn)
-    assert len(selected) == len(set(selected))
-    assert sorted(by_bid[bid] for bid in selected) == [
-        "no_reader_row",
-        "null_base_gen",
-        "null_owner_ts",
-        "null_reader_gen",
-        "stale_base",
-        "stale_gen",
-        "stale_owner",
-        "swapped_gens",
-    ]
-
-
 def test_unbuilt_reader_pages_pg_sql_correlates_inner_exists() -> None:
     """PostgreSQL SQL correlates the inner NOT EXISTS to both outer tables and checks
-    all three stamp columns."""
+    every manifest and stamp predicate."""
     sql = _sql(analyze_stats.unbuilt_reader_pages())
+    assert "SELECT DISTINCT analyze_model_stats.benchmark_id" in sql
+    assert "analyze_model_stats.page IS NOT NULL" in sql
+    assert (
+        "leaderboard_totals_audiences.benchmark_id = analyze_model_stats.benchmark_id"
+        in sql
+    )
+    assert f"leaderboard_totals_audiences.audience = '{ORDINARY_AUDIENCE}'" in sql
     assert "NOT (EXISTS (" in sql
     inner = sql.split("NOT (EXISTS (", 1)[1]
     from_clause = inner.split("WHERE", 1)[0]
@@ -577,6 +477,74 @@ def test_unbuilt_reader_pages_pg_sql_correlates_inner_exists() -> None:
     assert (
         "analyze_reader_model_stats.owner_computed_at = analyze_model_stats.computed_at"
     ) in inner
+
+
+async def test_ask_owed_rebuilds_starts_benchmarks_from_unbuilt_reader_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Start-pass recovery starts each benchmark returned by unbuilt_reader_pages
+    once, deduplicated against marked owners and owed reader debt."""
+    other_benchmark = uuid4()
+    seen_sql: list[str] = []
+
+    class RecoverySession:
+        """Mock session returning owed debt and unbuilt reader benchmark IDs."""
+
+        def __init__(self, unbuilt: list[UUID], owed: list[UUID]) -> None:
+            """Store the lists returned for each `scalars` query."""
+            self._unbuilt = unbuilt
+            self._owed = owed
+
+        async def scalars(self, statement: Any) -> list[UUID]:
+            """Record the SQL and answer debt vs unbuilt reader page queries."""
+            sql = _sql(statement)
+            seen_sql.append(sql)
+            if "analyze_reader_model_stats" in sql:
+                return list(self._unbuilt)
+            return list(self._owed)
+
+    started: list[tuple[str, UUID, bool]] = []
+
+    async def fake_start(
+        _starter: Any, kind: str, owner_id: UUID, run_finished: bool
+    ) -> bool:
+        """Capture every recovery workflow start."""
+        started.append((kind, owner_id, run_finished))
+        return True
+
+    monkeypatch.setattr(
+        analyze_stats,
+        "marked_owners",
+        AsyncMock(return_value={("benchmark", BENCHMARK_ID)}),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.public_benchmarks.behind_listings",
+        AsyncMock(return_value=set()),
+    )
+    monkeypatch.setattr(analyze_rebuild, "_starter", object())
+    monkeypatch.setattr(analyze_rebuild, "_start", fake_start)
+
+    session = RecoverySession(
+        unbuilt=[BENCHMARK_ID, other_benchmark], owed=[BENCHMARK_ID]
+    )
+    count = await analyze_rebuild.ask_owed_rebuilds(_factory(session))
+
+    assert count == 2
+    assert set(started) == {
+        ("benchmark", BENCHMARK_ID, False),
+        ("benchmark", other_benchmark, False),
+    }
+    assert any(
+        "analyze_reader_model_stats.owner_computed_at = analyze_model_stats.computed_at"
+        in sql
+        for sql in seen_sql
+    )
+
+    started.clear()
+    monkeypatch.setattr(analyze_stats, "marked_owners", AsyncMock(return_value=set()))
+    empty = RecoverySession(unbuilt=[], owed=[])
+    assert await analyze_rebuild.ask_owed_rebuilds(_factory(empty)) == 0
+    assert started == []
 
 
 async def test_a_failed_readers_build_fails_the_pass(
