@@ -266,22 +266,32 @@ def test_distinct_query_tuples_do_not_share_a_state_file(
 
 
 def test_log_and_cursor_files_are_created_private(tmp_path: Path) -> None:
-    """Review F9: prod log and cursor files were created at the default umask."""
+    """The prod log and cursor files are created and reopened at mode 0600."""
     mod = _load()
     fake = FakeLogging(
         mod, [_entry("a", "api", "2026-09-29T19:59:00Z", "2026-09-29T19:59:01Z", "x")]
     )
     state = tmp_path / ".prod-logs-p.vm.json"
+    log = tmp_path / "prod-api-2026-09-29.log"
     cursor = mod.Cursor(mod.ns("2026-09-29T19:55:00Z"))
     previous = os.umask(0o022)
     try:
         mod.poll(
             fake, "p", "vm", cursor, mod.ns("2026-09-29T19:59:15Z"), tmp_path, state
         )
+        assert stat.S_IMODE(log.stat().st_mode) == 0o600
+        assert stat.S_IMODE(state.stat().st_mode) == 0o600
+        log.chmod(0o644)
+        state.chmod(0o644)
+        fake.entries.append(
+            _entry("b", "api", "2026-09-29T19:59:05Z", "2026-09-29T19:59:06Z", "y")
+        )
+        mod.poll(
+            fake, "p", "vm", cursor, mod.ns("2026-09-29T19:59:20Z"), tmp_path, state
+        )
     finally:
         os.umask(previous)
 
-    log = tmp_path / "prod-api-2026-09-29.log"
     assert stat.S_IMODE(log.stat().st_mode) == 0o600
     assert stat.S_IMODE(state.stat().st_mode) == 0o600
 
