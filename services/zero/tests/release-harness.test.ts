@@ -4,7 +4,7 @@ import {chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFi
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {NEW, hookTimeoutMs, isRunning, runBash, script, startScript, trySwapLock, unblockFifo, vm, waitStdoutHook} from './release-helpers.ts';
+import {NEW, THIRD, hookTimeoutMs, isRunning, runBash, script, startScript, trySwapLock, unblockFifo, vm, waitStdoutHook} from './release-helpers.ts';
 
 /** A FIFO directory under the cache root. System temp is not the test scratch location. */
 function fifoDir(): string {
@@ -195,6 +195,48 @@ test('start.sh and ge-zero-release.sh serialize slot selection, container start,
     const code = await new Promise<number | null>(resolve => startProc!.on('close', code => resolve(code)));
     assert.equal(code, 0);
     assert.equal(trySwapLock(lockFile), 0);
+  });
+
+test('a pass that waited for the swap lock applies the release named after the lock was free', {timeout: hookTimeoutMs},
+  /** Verify --once reads zero.json under the lock, so a release changed while it waited is the one it applies. */
+  async t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'one'}));
+    zero.installFlockSeam();
+    const hold = join(zero.directory, 'hold-gate');
+    const flockWait = join(zero.directory, 'flock-wait');
+    assert.equal(spawnSync('mkfifo', [hold]).status, 0);
+    assert.equal(spawnSync('mkfifo', [flockWait]).status, 0);
+    let holder: ReturnType<typeof spawn> | undefined;
+    let lockReached: ReturnType<typeof spawn> | undefined;
+    let once: ReturnType<typeof spawn> | undefined;
+    t.after(/** Stop the children and unblock their fifos. */ () => {
+      stopTree(holder);
+      stopTree(lockReached);
+      stopTree(once);
+      unblockFifo(hold);
+      unblockFifo(flockWait);
+    });
+    t.after(zero.clean);
+    const env = zero.spawnEnv();
+    holder = spawn('bash', ['-c', [
+      'source "$GE_ZERO_RELEASE_BIN"',
+      'set -uo pipefail',
+      'exec 9>"$lock_file"',
+      'acquire_lock',
+      'echo HELD',
+      'read -r _ <"$1"',
+    ].join('\n'), 'call', hold], {env, detached: true});
+    await waitStdoutHook(holder, 'HELD');
+    lockReached = spawn('bash', ['-c', 'read -r _ <"$1"; echo LOCKED', 'call', flockWait], {env, detached: true});
+    once = spawn('bash', [script, '--once'], {env, detached: true});
+    await waitStdoutHook(lockReached, 'LOCKED');
+    zero.release(JSON.stringify({image: THIRD, commit: 'c'.repeat(40), attempt: 'two'}));
+    writeFileSync(hold, 'go\n');
+    const code = await new Promise<number | null>(resolve => once!.on('close', c => resolve(c)));
+    assert.equal(code, 0);
+    assert.equal(zero.activeImage(), THIRD);
+    assert.match(zero.reports(), /attempt two/);
+    assert.doesNotMatch(zero.reports(), /attempt one/);
   });
 
 test('ensure_slot_dir creates a slot directory at mode 0755',

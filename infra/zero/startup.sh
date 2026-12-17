@@ -24,6 +24,9 @@ if [ "${GE_ZERO_STARTUP_LOCKED:-0}" != 1 ] && [ -w "$(dirname "$startup_lock")" 
 fi
 
 # Read one non-secret instance attribute from the GCE metadata service.
+# Review (2026-12-17), shown invalid: no request timeout, a cap with no incident on record (CLAUDE.md Code 12, as
+# in scripts/sync_vm_startup.sh). A failed read cannot empty an installed file: set -e stops before its mv, and
+# the EXIT trap deletes the .new file.
 metadata() {
   curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"
 }

@@ -351,9 +351,17 @@ exec /bin/mv "$@"
 `;
 }
 
-/** Rm stub body. Stale-marker deletion can fail once; every other removal is the host rm. */
+/** Rm stub body. Stale-marker or one recorded path's deletion can fail; every other removal is the host rm. */
 function rmStub(): string {
   return `#!/usr/bin/env bash
+if [ -f "$TEST_STATE/rm-fails-path" ]; then
+  for arg in "$@"; do
+    if [ "$arg" = "$(cat "$TEST_STATE/rm-fails-path")" ]; then
+      echo "rm failed for $arg" >&2
+      exit 1
+    fi
+  done
+fi
 if [ -f "$TEST_STATE/rm-stale-fails" ]; then
   for arg in "$@"; do
     case "$arg" in
@@ -582,6 +590,8 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     fixNftList: () => rmSync(join(directory, 'nft-list-fails'), {force: true}),
     /** Fail rm deletions targeting ge-zero-stale-standby independently of user privileges. */
     failStaleRm: () => writeFileSync(join(directory, 'rm-stale-fails'), ''),
+    /** Fail rm of a slot's working folder, leaving its files, as an I/O error or an immutable file would. */
+    failWipe: (slot: string) => writeFileSync(join(directory, 'rm-fails-path'), join(dataDir, slot)),
     /** Configure the nft stub to SIGKILL the poller immediately after updating rules. */
     killAtNft: () => writeFileSync(join(directory, 'kill-on-nft'), ''),
     /** Configure the docker stub to fail stop/rm on a specific service container. */
