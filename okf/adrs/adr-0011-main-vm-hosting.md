@@ -122,7 +122,10 @@ nightly window this ADR first set.
    while interim `ge-web-1723` stopped in 0.11 s at 05:34:22 UTC; the exact production cause
    remains unconfirmed because no live socket state was recorded, so whether held sockets
    caused those kills and why `ge-web-1723` exited in 0.11 s stay open outside local
-   reproduction. As a trade-off, destroying partial-header sockets drops a request mid-send
+   reproduction. At shutdown (`SIGTERM`/`SIGINT`) it logs `ge-web sigterm idle=<n> active=<n>
+   upgraded=<n> handles=<Type:n>` (appending `active_oldest_ms=<n> active_path=<path>` with query
+   strings stripped and UUID path segments normalized to `:id` when an active response is tracked)
+   and `ge-web sigterm closed ms=<n>` on server close. As a trade-off, destroying partial-header sockets drops a request mid-send
    if its headers have not finished when `SIGTERM` arrives.
 
 ## Alternatives considered

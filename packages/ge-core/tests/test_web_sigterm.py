@@ -526,3 +526,106 @@ def test_sigterm_logs_socket_classes_and_close() -> None:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def test_sigterm_logs_oldest_active_request_path_without_query_and_age() -> None:
+    """SIGTERM logs oldest active path and age when active, omits when idle."""
+    active_script = (
+        'const http = require("node:http");\n'
+        "let now = 1000;\n"
+        "Date.now = () => now;\n"
+        "const held = [];\n"
+        "const srv = http.createServer((_req, res) => {\n"
+        "  held.push(res);\n"
+        "  if (held.length === 1) {\n"
+        '    setImmediate(() => { now = 1250; console.log("FIRST"); });\n'
+        "  }\n"
+        "  if (held.length === 2) {\n"
+        "    setImmediate(() => {\n"
+        "      now = 2500;\n"
+        '      console.log("ACTIVE " + JSON.stringify(held.map((r) => r.geActive)));\n'
+        "    });\n"
+        "  }\n"
+        "});\n"
+        'srv.on("listening", () => {\n'
+        '  process.on("SIGTERM", () => {\n'
+        '    setTimeout(() => { for (const res of held) res.end("ok"); }, 20);\n'
+        "    srv.close(() => process.exit(143));\n"
+        "  });\n"
+        '  console.log("READY " + srv.address().port);\n'
+        "});\n"
+        'srv.listen(0, "127.0.0.1");\n'
+    )
+    proc, port, _ = _start_node_server(active_script)
+    older = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+    newer = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+    try:
+        older.sendall(
+            b"GET /api/ge/custom-benchmarks/"
+            b"123e4567-e89b-12d3-a456-426614174000/leaderboard?x=1&token=secret "
+            b"HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        )
+        _wait_for_line(proc, "FIRST")
+        newer.sendall(
+            b"GET /api/ge/runs/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE/"
+            b"items/123e4567-e89b-12d3-a456-426614174001?run=2 "
+            b"HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        )
+        active_lines = _wait_for_line(proc, "ACTIVE ")
+        active_line = next(line for line in active_lines if line.startswith("ACTIVE "))
+        assert active_line == (
+            'ACTIVE [{"path":"/api/ge/custom-benchmarks/:id/leaderboard",'
+            '"startedAt":1000},'
+            '{"path":"/api/ge/runs/:id/items/:id","startedAt":1250}]'
+        )
+        proc.send_signal(signal.SIGTERM)
+        lines = _wait_for_line(proc, "ge-web sigterm closed", timeout=2.0)
+        summary = next(
+            line for line in lines if line.startswith("ge-web sigterm idle=")
+        )
+        assert "active=2" in summary
+        assert summary.endswith(
+            " active_oldest_ms=1500"
+            " active_path=/api/ge/custom-benchmarks/:id/leaderboard"
+        )
+        assert "123e4567-e89b-12d3-a456-426614174000" not in summary
+        assert "secret" not in summary
+        assert "?" not in summary
+        assert proc.wait(timeout=2.0) == 143
+    finally:
+        older.close()
+        newer.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+    idle_script = (
+        'const http = require("node:http");\n'
+        'const srv = http.createServer((_req, res) => res.end("ok"));\n'
+        'srv.on("listening", () => {\n'
+        '  process.on("SIGTERM", () => srv.close(() => process.exit(143)));\n'
+        '  console.log("READY " + srv.address().port);\n'
+        "});\n"
+        'srv.listen(0, "127.0.0.1");\n'
+    )
+    idle_proc, idle_port, _ = _start_node_server(idle_script)
+    idle_sock = socket.create_connection(("127.0.0.1", idle_port), timeout=2.0)
+    try:
+        idle_sock.sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        _read_until(idle_sock, b"ok")
+        idle_proc.send_signal(signal.SIGTERM)
+        idle_lines = _wait_for_line(idle_proc, "ge-web sigterm closed", timeout=2.0)
+        idle_summary = next(
+            line for line in idle_lines if line.startswith("ge-web sigterm idle=")
+        )
+        assert idle_summary.startswith(
+            "ge-web sigterm idle=1 active=0 upgraded=0 handles="
+        )
+        assert "active_oldest_ms=" not in idle_summary
+        assert "active_path=" not in idle_summary
+        assert idle_proc.wait(timeout=2.0) == 143
+    finally:
+        idle_sock.close()
+        if idle_proc.poll() is None:
+            idle_proc.kill()
+            idle_proc.wait()

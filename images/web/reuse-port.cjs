@@ -4,7 +4,19 @@ const net = require("node:net");
 
 const listen = net.Server.prototype.listen;
 const trackedServers = new Set();
+const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 let signalHandlersInstalled = false;
+
+/** Return *rawUrl* without its query string and with UUID segments replaced by :id. */
+function normalizeActivePath(rawUrl) {
+  if (typeof rawUrl !== "string") return "";
+  const q = rawUrl.indexOf("?");
+  const path = q === -1 ? rawUrl : rawUrl.slice(0, q);
+  return path
+    .split("/")
+    .map((segment) => (UUID_SEGMENT.test(segment) ? ":id" : segment))
+    .join("/");
+}
 
 /** Exit with signal status once all tracked listening servers close when no other handler runs. */
 function beginAllShutdowns(signal) {
@@ -20,15 +32,25 @@ function beginAllShutdowns(signal) {
   Promise.all(pending).then(/** Exit after all listening servers close. */ () => process.exit(code));
 }
 
-/** Count tracked sockets by drain class and active handles by constructor name. */
-function shutdownCounts(activeBySocket) {
+/** Count tracked sockets by drain class, oldest active request, and active handles. */
+function shutdownCounts(activeBySocket, now) {
   let idle = 0;
   let active = 0;
   let upgraded = 0;
+  let oldest = null;
   for (const [socket, responses] of activeBySocket) {
-    if (responses.size > 0) active += 1;
-    else if (socket.parser == null) upgraded += 1;
-    else idle += 1;
+    if (responses.size > 0) {
+      active += 1;
+      for (const res of responses) {
+        if (res.geActive && (!oldest || res.geActive.startedAt < oldest.startedAt)) {
+          oldest = res.geActive;
+        }
+      }
+    } else if (socket.parser == null) {
+      upgraded += 1;
+    } else {
+      idle += 1;
+    }
   }
   const handles = new Map();
   for (const handle of process._getActiveHandles()) {
@@ -36,7 +58,14 @@ function shutdownCounts(activeBySocket) {
     handles.set(name, (handles.get(name) || 0) + 1);
   }
   const listed = [...handles.keys()].sort().map((name) => name + ":" + handles.get(name));
-  return { idle, active, upgraded, handles: listed.join(",") };
+  return {
+    idle,
+    active,
+    upgraded,
+    handles: listed.join(","),
+    oldestMs: oldest ? Math.max(0, now - oldest.startedAt) : null,
+    oldestPath: oldest ? oldest.path : null,
+  };
 }
 
 /** Register SIGTERM and SIGINT drain handlers once before listening callbacks attach. */
@@ -68,7 +97,11 @@ function trackHttpServer(server) {
         if (!state.shuttingDown) {
           state.shuttingDown = true;
           state.shutdownStartedAt = Date.now();
-          const counts = shutdownCounts(activeBySocket);
+          const counts = shutdownCounts(activeBySocket, state.shutdownStartedAt);
+          const oldestSuffix =
+            counts.oldestPath !== null
+              ? " active_oldest_ms=" + counts.oldestMs + " active_path=" + counts.oldestPath
+              : "";
           console.log(
             "ge-web sigterm idle=" +
               counts.idle +
@@ -77,7 +110,8 @@ function trackHttpServer(server) {
               " upgraded=" +
               counts.upgraded +
               " handles=" +
-              counts.handles,
+              counts.handles +
+              oldestSuffix,
           );
           for (const [socket, active] of [...activeBySocket.entries()]) {
             if (active.size === 0) socket.destroy();
@@ -105,6 +139,7 @@ function trackHttpServer(server) {
       const socket = res.socket || req.socket;
       const active = socket ? activeBySocket.get(socket) : undefined;
       if (!active) return;
+      res.geActive = { path: normalizeActivePath(req.url), startedAt: Date.now() };
       active.add(res);
       res.once("close", /** Destroy the keep-alive socket once its last active response closes. */ () => {
         active.delete(res);
