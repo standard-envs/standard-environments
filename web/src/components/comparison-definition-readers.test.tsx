@@ -174,9 +174,9 @@ async function settleChange(subjects: string[]): Promise<void> {
   });
 }
 
-/** Mark the stream ready once it asks for the viewer's definitions, which the first comparison read waits on. */
-async function readyDefinitions(): Promise<void> {
-  await waitFor(() => expect(streamSubjects()).toContain(PRIVATE_SUBJECT));
+/** Mark the stream ready once it asks for the definition subject, which the first comparison read waits on. */
+async function readyDefinitions(subject = PRIVATE_SUBJECT): Promise<void> {
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
   await act(async () => { markReady(); });
 }
 
@@ -258,6 +258,7 @@ it("hides a retained Standard page after the recipient's summary is refused", /*
   localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
   window.history.replaceState(null, "", `/?leaderboard_group=${standardGroups.groups[0].group_id}`);
   const { client } = mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
+  await readyDefinitions();
   expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.7300");
   await waitFor(() => {
     expect(client.getQueryState(summaryKey)?.status).toBe("success");
@@ -618,6 +619,7 @@ it.each([
 
 it("uses an owner-only definition subject for public dataset groups", /** Public setup events address the dataset without a recipient account suffix. */ async () => {
   const harness = mountReaders({ ownerKind: "dataset", audience: "public" });
+  await readyDefinitions(PUBLIC_SUBJECT);
   await screen.findByRole("table", { name: "Ranked configurations" });
   const summaries = modelReads(harness, "summary");
 
@@ -627,6 +629,7 @@ it("uses an owner-only definition subject for public dataset groups", /** Public
 
 it("evicts a revoked recipient's rendered and cached model-group page", /** A private read refused after revocation removes the last rendered page. */ async () => {
   const harness = mountReaders({ viewer: VIEWER });
+  await readyDefinitions();
   await screen.findByRole("table", { name: "Ranked configurations" });
   /** Find the Model group page queries in this reader's cache. */
   const pageQueries = () => harness.client.getQueryCache().findAll({ predicate: (query) => query.queryKey.includes("model-groups") && query.queryKey.includes("page") });

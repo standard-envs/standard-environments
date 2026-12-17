@@ -2473,6 +2473,7 @@ it("keeps open field and Standard drafts but disables their saves on archive", /
     items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
   });
   const { client } = renderDetail("leaderboard");
+  await readyDefinitions();
   const user = userEvent.setup();
   await chooseHeader(user, "Edit");
   const field = within(screen.getByRole("region", { name: "Edit benchmark" }));
@@ -2925,6 +2926,7 @@ it("refreshes the Model summary and page on focus for a published non-owner", /*
   render(<LiveQueryProvider client={client}>
     <CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="leaderboard" />
   </LiveQueryProvider>);
+  await readyDefinitions();
   const table = await screen.findByRole("table", { name: "Ranked configurations" });
   expect(within(table).getByText(savedModel.name)).toBeVisible();
   await waitFor(() => expect(client.isFetching()).toBe(0));
