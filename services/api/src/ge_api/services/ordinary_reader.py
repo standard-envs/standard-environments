@@ -159,6 +159,10 @@ async def reader_stored_page(
             return None
     # A live published benchmark scores every account on the shared scope
     # (`visible_benchmark_runs`), so none of a reader's own rows is in their live read.
+    # Review (lineage differs) shown invalid: on a live benchmark `~live` is false, so
+    # the live read keeps `shared_ok` as readers do (`leaderboard_groups.py:381`); a
+    # benchmark that is not live skips it, and still takes the extra check (scratch
+    # PG18, 2026-12-17).
     # Review (read the stamp first) shown invalid: this check took 0.6 ms for an
     # ordinary reader and 37.8 ms for the heaviest, `reader_fresh` about 124 ms at 5,800
     # reader rows, so a refused reader never pays it (scratch PG18, 2026-12-17).

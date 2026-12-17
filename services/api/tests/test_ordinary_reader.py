@@ -297,6 +297,20 @@ def test_the_admission_row_is_granted_member_live() -> None:
     assert [c.name for c in statement.selected_columns] == ["granted", "member", "live"]
 
 
+def test_the_live_column_is_the_published_and_live_predicate_alone() -> None:
+    """A share, archive or deletion must not satisfy `live`, which skips `extra`."""
+    statement = ordinary_reader.audience_statement(READER, BENCHMARK_ID)
+    sql = str(
+        statement.selected_columns["live"].compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "custom_benchmarks.visibility = 'public'" in sql
+    assert "custom_benchmarks.archived_at IS NULL" in sql
+    assert "custom_benchmarks.deletion_started_at IS NULL" in sql
+    assert "custom_benchmark_shares" not in sql
+
+
 def test_the_admission_read_leaves_the_stamp_to_the_page_read() -> None:
     """A covered read pays `reader_fresh` once, in the page read."""
     statement = ordinary_reader.audience_statement(READER, BENCHMARK_ID)

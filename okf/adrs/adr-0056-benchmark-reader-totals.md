@@ -220,20 +220,22 @@ record holds the parts later PRs build on.
     on the page that they can see and the audience cannot (`:79-126`), each term an `EXISTS`
     from the reader's own rows; `stored`, the row holds a page built on the current stamp
     (`reader_page_stamp`, so `reader_fresh`, `:43-60`) whose evidence parts restore and which
-    validates (`:174-191`). A page that is absent, moved or damaged returns none and the read
+    validates (`:178-195`). A page that is absent, moved or damaged returns none and the read
     goes on as before, so this branch never answers Building or an empty board itself
     (`analyze_reader_model_stats` has no notify); until the owner's own page is rebuilt after a
     definition save, that older read is Building, as it was. On a published and live benchmark
     (`public_benchmark`, `task_access.py:60-67`) the older read counts the shared scope for
     every account: groups (`visible_benchmark_runs`, `leaderboard_groups.py:143-144`, and the
     round scope's `live` branch, `:233-245`), trials and jobs (`trial_evidence_allowed(None)`
-    with no draft, `:322-331`) and tasks (`public_task()`, `:471-475`). The readers' answer
-    reads the same rows there, since `shared_group`'s benchmark grant and
+    with no draft, `:322-331`), the lineage walk (`non_direct` and `crossed_root` filtered by
+    `live`, which holds, and `lineage_ok` equal to `shared_ok`, as for the readers, `:367-381`)
+    and tasks (`public_task()`, `:471-475`). The readers' answer reads the same rows there,
+    since `shared_group`'s benchmark grant and
     `_scoped_benchmark_member` both require `~public_benchmark()`
     (`benchmark_access.py:199-221`; `task_access.py:274-286`). No reader's own rows reach the
     page, so `extra` is not run. The admission read selects `public_benchmark()` as `live`, from
     the row that gives `granted` (`:72-76`), and the check runs only when `live` is false
-    (`:160-169`). `extra` still decides on every benchmark that is not published and live, an
+    (`:160-173`). `extra` still decides on every benchmark that is not published and live, an
     archived one or one being deleted included. The page is cut by the read's sort, offset and
     limit and carries the read's own score flags. No new table, index, timer or cap: the checks
     reuse `public_benchmark`, `benchmark_grant`, `own_organizations`, `visible_to` and
