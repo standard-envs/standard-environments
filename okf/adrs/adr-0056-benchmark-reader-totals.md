@@ -207,18 +207,18 @@ record holds the parts later PRs build on.
     pages, summaries and dataset setups follow in STA-879a-d, and STA-880 serves them.
 
 11. **A covered ordinary reader is served that page (STA-880, Model).**
-    `_stored_model_page` asks `reader_stored_page` (`ordinary_reader.py:131`) before the owner's
+    `_stored_model_page` asks `reader_stored_page` (`ordinary_reader.py:130`) before the owner's
     stored page, for a signed-in reader on a benchmark who is not its owner. Every check below
     holds or the read goes on as before (owner store, live read or Building), logging
     `leaderboard_reader_miss reason=<reason>` with no account or benchmark id: `operator`, not an
-    admin (`:144`); `no_grant`, the benchmark is published and live, or shared with the reader
-    (`:63-65`); `organization`, the reader is not a member of the benchmark's organization, in
-    any benchmark state (`:66-68`), since that audience reads more than the readers' answer;
+    admin (`:143`); `no_grant`, the benchmark is published and live, or shared with the reader
+    (`:62-64`); `organization`, the reader is not a member of the benchmark's organization, in
+    any benchmark state (`:65-67`), since that audience reads more than the readers' answer;
     `extra`, no private or unapproved run group, owner-only trial or private-configuration job of
     their own in the benchmark, and no version of a family on the page that they can see and the
-    audience cannot (`:74-121`), each term an `EXISTS` from the reader's own rows; `stored`, the
+    audience cannot (`:73-120`), each term an `EXISTS` from the reader's own rows; `stored`, the
     row holds a page built on the current stamp (`reader_page_stamp`, so `reader_fresh`,
-    `:42-57`) whose evidence parts restore and which validates (`:162-179`). A page that is
+    `:41-56`) whose evidence parts restore and which validates (`:161-178`). A page that is
     absent, moved or damaged is a live read, never Building, because `analyze_reader_model_stats`
     has no notify, and never an empty board. The page is cut by the read's sort, offset and limit
     and carries the read's own score flags. No new table, index, timer or cap: the checks reuse
