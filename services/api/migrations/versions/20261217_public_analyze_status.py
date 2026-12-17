@@ -4,7 +4,7 @@ from collections.abc import Iterator
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import JSONB
 
 revision = "1034ad5e001a"
 down_revision = "2c0ad28c06cb"
@@ -185,8 +185,8 @@ BEGIN
     PERFORM pg_advisory_xact_lock(1034, 1);
     WITH affected AS (
         SELECT i.board_id, e.withdraw
-        FROM public_analyze_inputs i CROSS JOIN LATERAL unnest(i.ids) w(source_id)
-        JOIN unnest(changed, withdrawals) e(source_id,withdraw) USING(source_id)
+        FROM public_analyze_inputs i
+        JOIN unnest(changed, withdrawals) e(source_id, withdraw) USING (source_id)
         UNION ALL
         SELECT board_id, false FROM analyze_group_stats
         WHERE board_id = ANY(changed) OR benchmark_id = ANY(changed)
@@ -212,7 +212,7 @@ def triggers() -> Iterator[str]:
     yield """CREATE FUNCTION pa_truncate() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
         INSERT INTO public_analyze_pending
-            SELECT txid_current(), board_id, true FROM public_analyze_inputs
+            SELECT DISTINCT txid_current(), board_id, true FROM public_analyze_inputs
             ON CONFLICT DO NOTHING;
         INSERT INTO public_analyze_markers VALUES (txid_current(), 1)
             ON CONFLICT DO NOTHING;
@@ -277,8 +277,13 @@ def upgrade() -> None:
     )
     op.create_table(
         "public_analyze_inputs",
+        sa.Column("source_id", sa.Uuid, primary_key=True),
         sa.Column("board_id", sa.Uuid, primary_key=True),
-        sa.Column("ids", ARRAY(sa.Uuid), nullable=False),
+    )
+    op.create_index(
+        "ix_public_analyze_inputs_board",
+        "public_analyze_inputs",
+        ["board_id"],
     )
     op.create_table(
         "public_analyze_asks",

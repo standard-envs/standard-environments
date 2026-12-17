@@ -315,9 +315,13 @@ async def drain_public_asks(
             sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         )
         snapshot = await session.execute(
-            sa.select(ask.board_id, ask.generation, watch.ids).outerjoin(
-                watch, watch.board_id == ask.board_id
+            sa.select(
+                ask.board_id,
+                ask.generation,
+                sa.func.array_agg(watch.source_id).filter(watch.source_id.is_not(None)),
             )
+            .outerjoin(watch, watch.board_id == ask.board_id)
+            .group_by(ask.board_id, ask.generation)
         )
         seen = {b: (generation, set(ids or ())) for b, generation, ids in snapshot}
         if not seen:
@@ -371,13 +375,31 @@ async def drain_public_asks(
             await writer.execute(
                 sa.delete(watch).where(watch.board_id == sa.any_(uuid_array(removed)))
             )
-        updates = []
+        added: list[tuple[UUID, UUID]] = []
+        dropped: list[tuple[UUID, UUID]] = []
         for b in valid & inputs.keys():
             previous = seen[b][1]
             ids = inputs[b] | previous if b in expand else inputs[b]
-            if ids != previous:
-                updates.append({"board_id": b, "ids": sorted(ids)})
-        await _replace_public(writer, watch, updates)
+            added.extend((source_id, b) for source_id in sorted(ids - previous))
+            dropped.extend((source_id, b) for source_id in sorted(previous - ids))
+        if dropped:
+            pair = (watch.source_id, watch.board_id)
+            gone_inputs = in_arrays(
+                pair,
+                uuid_array(source_id for source_id, _ in dropped),
+                uuid_array(board_id for _, board_id in dropped),
+            )
+            await writer.execute(sa.delete(watch).where(gone_inputs))
+        if added:
+            pairs = sa.select(
+                sa.func.unnest(uuid_array(source_id for source_id, _ in added)),
+                sa.func.unnest(uuid_array(board_id for _, board_id in added)),
+            )
+            await writer.execute(
+                insert(watch)
+                .from_select(["source_id", "board_id"], pairs)
+                .on_conflict_do_nothing()
+            )
         if expand:
             await writer.execute(
                 sa.update(ask)

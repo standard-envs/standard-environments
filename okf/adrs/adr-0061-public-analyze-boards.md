@@ -93,11 +93,25 @@ publication or visitor read. The subsequent delivery change must use the same
 grant for selection and parts, including the paired judge, and invalidate
 retained data on withdrawal. Replication takes time and cannot recall bytes.
 
-The lock serializes even unrelated changes. On isolated PG 18.7, with 835 and 52
-registered ids plus 12,000 synthetic ids, the array overlap scan for 500 unrelated
-changes filtered three rows in 14.569 ms. Joining unnested ids to the events used
-a hash join over 12,887 ids in 3.501 ms. With eight simultaneous writers the
-median locked interval fell from 22.338 to 2.220 ms. An indexed relation held
-the lock for 1.007 ms but initial registration took a median 39.243 ms against
-11.488 ms for the array. The chosen join still reads every registered id.
-These measurements describe the local fixture. Production scale remains unmeasured.
+The lock serializes even unrelated changes. An earlier 2026-12-17 local fixture
+with 835 and 52 registered ids plus 12,000 synthetic ids preferred storing one
+`uuid[]` array per board with a hash join over unnested ids (3.501 ms vs 14.569 ms
+for unindexed array overlap, and 11.488 ms vs 39.243 ms for one-time initial
+registration). On 2026-12-17, a read-only production count showed a single live
+public benchmark already has 3 main boards (2,088, 3,107, and 16,044 ids: 21,239
+total, 16,425 distinct), superseding the array choice before migration
+`1034ad5e001a` shipped. Re-measuring on isolated PG 18.7 (`jit = off`) at 1x, 5x
+and 10x production sizes showed the array hash join held lock `(1034, 1)` for a
+20-sample median of 1.708 / 8.473 / 16.952 ms on 1 unrelated id (EXPLAIN
+3.546 ms at 1x, 34.699 ms at 10x) and 1.981 / 9.526 / 18.976 ms on 500 unrelated
+ids; a GIN index regressed 500-id commits 12x (23.254 / 116.188 / 232.425 ms)
+because PostgreSQL chose a sequential scan with `ids && changed` on 3-30 rows.
+Storing normalized `(source_id, board_id)` rows with `PRIMARY KEY (source_id,
+board_id)` and `ix_public_analyze_inputs_board (board_id)` uses `Index Only Scan`
+/ `Bitmap Index Scan` in `settle_public_analyze`, cutting 1-id unrelated commits
+to 0.059 / 0.107 / 0.130 ms (EXPLAIN 0.018 ms at 1x, 0.025 ms at 10x), 500-id
+commits to 0.600 / 1.085 / 1.224 ms, and incremental +1-id registration on a 16,044-id board from 3.084 ms (TOAST
+array rewrite) to 0.020 ms (delta insert, 154x faster), at the cost of slower
+one-time initial registration of a 16,044-id board under lock `(1034, 1)`
+(35.499 ms with the table vs 3.165 ms with the array). Production write
+contention under concurrency remains unmeasured.

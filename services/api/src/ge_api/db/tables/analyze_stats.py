@@ -251,11 +251,12 @@ class PublicAnalyzeAsk(Base):
 
 
 class PublicAnalyzeInput(Base):
-    """Private subscriptions for a public selection, including one refused access."""
+    """Private source-to-board watches for a public selection, including denied."""
 
     __tablename__ = "public_analyze_inputs"
+    __table_args__ = (sa.Index("ix_public_analyze_inputs_board", "board_id"),)
+    source_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
     board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
-    ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid))
 
 
 class PublicAnalyzePending(Base):

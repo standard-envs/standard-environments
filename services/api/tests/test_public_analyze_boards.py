@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     LeaderboardModelSettings,
     PublicAnalyzeBoard,
+    PublicAnalyzeInput,
     PublicAnalyzeState,
 )
 from ge_api.services import analyze_stats, board_keys
@@ -371,6 +372,7 @@ async def test_shared_standard_requires_the_whole_pair(
         "waiting",
         "not live",
         "new input",
+        "pruned input",
         "failure",
     ],
 )
@@ -383,7 +385,7 @@ async def test_drain_never_publishes_over_a_new_generation(
     import sqlalchemy as sa
 
     now = datetime.now(UTC)
-    main, judge, source, new = uuid4(), uuid4(), uuid4(), uuid4()
+    main, judge, source, new, obsolete = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
     group_id = uuid4()
     answer = PublicAnalyzeBoard(
         board_id=main,
@@ -408,7 +410,7 @@ async def test_drain_never_publishes_over_a_new_generation(
         waiting=case == "waiting",
     )
     events: list[str] = []
-    writes: list[tuple[str, str, Any]] = []
+    writes: list[tuple[str, str, Any, Any]] = []
     snapshot = AsyncMock(spec=AsyncSession)
     publish = AsyncMock(spec=AsyncSession)
 
@@ -427,7 +429,10 @@ async def test_drain_never_publishes_over_a_new_generation(
         if isinstance(statement, sa.TextClause):
             assert "REPEATABLE READ" in str(statement)
             return []
-        return [(main, 7, [source, main, judge])]
+        watched = [source, main, judge]
+        if case == "pruned input":
+            watched.append(obsolete)
+        return [(main, 7, watched)]
 
     async def write(statement, *args):
         """Observe the lock order and supply the current grant inputs after waiting."""
@@ -445,7 +450,12 @@ async def test_drain_never_publishes_over_a_new_generation(
             return [(main, now, new if case == "replaced judge" else judge, now)]
         assert events[-1] == "locked"
         writes.append(
-            (statement.__visit_name__, statement.table.name, args[0] if args else None)
+            (
+                statement.__visit_name__,
+                statement.table.name,
+                args[0] if args else None,
+                statement,
+            )
         )
         return []
 
@@ -480,10 +490,18 @@ async def test_drain_never_publishes_over_a_new_generation(
         assert not writes
         return
     await board_keys.drain_public_asks(factory)
-    ops = [(op, table) for op, table, _ in writes]
+    ops = [(op, table) for op, table, _, _ in writes]
     if case == "new input":
         assert events == ["read", "write", "locked"]
         assert ("insert", "public_analyze_inputs") in ops
+        assert ("delete", "public_analyze_inputs") not in ops
+        ins_stmt = next(
+            stmt
+            for op, table, _, stmt in writes
+            if op == "insert" and table == "public_analyze_inputs"
+        )
+        params = list(ins_stmt.compile().params.values())
+        assert params == [[new], [main]]
         assert ("update", "public_analyze_asks") in ops
         assert not any(
             table in {"public_analyze_boards", "public_analyze_states"}
@@ -492,6 +510,7 @@ async def test_drain_never_publishes_over_a_new_generation(
     elif case == "not live":
         assert events == ["read", "write", "locked"]
         assert ("delete", "public_analyze_inputs") in ops
+        assert ("insert", "public_analyze_inputs") not in ops
         assert ("delete", "public_analyze_boards") in ops
         assert ("delete", "public_analyze_states") in ops
         assert not any(
@@ -505,17 +524,32 @@ async def test_drain_never_publishes_over_a_new_generation(
         if case in {"late", "already served", "replaced judge"}:
             assert not ops
         elif case in {"denied", "waiting"}:
+            assert not any(table == "public_analyze_inputs" for _, table in ops)
             assert ("delete", "public_analyze_boards") in ops
             state_inserts = [
                 rows
-                for op, table, rows in writes
+                for op, table, rows, _ in writes
                 if op == "insert" and table == "public_analyze_states"
             ]
             assert len(state_inserts) == 1
             assert state_inserts[0][0]["waiting"] is (case == "waiting")
             assert state_inserts[0][0]["board_id"] == main
             assert ops[-1] == ("delete", "public_analyze_asks")
+        elif case == "pruned input":
+            assert ("delete", "public_analyze_inputs") in ops
+            assert ("insert", "public_analyze_inputs") not in ops
+            del_stmt = next(
+                stmt
+                for op, table, _, stmt in writes
+                if op == "delete" and table == "public_analyze_inputs"
+            )
+            params = list(del_stmt.compile().params.values())
+            assert params == [[obsolete], [main]]
+            assert ("insert", "public_analyze_boards") in ops
+            assert ("delete", "public_analyze_states") in ops
+            assert ops[-1] == ("delete", "public_analyze_asks")
         else:
+            assert not any(table == "public_analyze_inputs" for _, table in ops)
             assert ("insert", "public_analyze_boards") in ops
             assert ("delete", "public_analyze_states") in ops
             assert not any(
@@ -584,6 +618,21 @@ def test_public_capture_follows_board_access_and_status_inputs() -> None:
         "DELETE FROM public_analyze_boards"
     )
     assert "public_analyze_states" not in ddl
+    assert "unnest(i.ids)" not in ddl
+    assert (
+        "SELECT DISTINCT txid_current(), board_id, true FROM public_analyze_inputs"
+        in ddl
+    )
+    input_table = PublicAnalyzeInput.__table__
+    assert isinstance(input_table, sa.Table)
+    assert [c.name for c in input_table.columns] == ["source_id", "board_id"]
+    assert [c.name for c in input_table.primary_key.columns] == [
+        "source_id",
+        "board_id",
+    ]
+    assert {idx.name for idx in input_table.indexes} == {
+        "ix_public_analyze_inputs_board"
+    }
     state_table = PublicAnalyzeState.__table__
     assert isinstance(state_table, sa.Table)
     assert [c.name for c in state_table.columns] == [

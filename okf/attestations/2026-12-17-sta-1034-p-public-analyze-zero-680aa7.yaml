@@ -53,3 +53,17 @@
   status: pass
   method: "Read ADR-0061 lines 1-103 in full against board_keys.public_answers, drain_public_asks, PublicAnalyzeState in db/tables/analyze_stats.py, migration 20261217_public_analyze_status.py (1034ad5e001a), test_public_analyze_boards.py, and isolated PostgreSQL 18.7 proof of upgrade/downgrade/upgrade and grant/state transitions; production scale and P2 delivery remain untested."
   details: "Added public_analyze_states non-grant outcome table, worker upsert/delete rules, and unchanged pass-five trigger scope per T28 ruling."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "antigravity/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T10:48:18.108360Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0061 lines 1-116 in full against normalized PublicAnalyzeInput(source_id, board_id) in db/tables/analyze_stats.py, migration 20261217_public_analyze_status.py (1034ad5e001a), delta writes in board_keys.drain_public_asks, test_public_analyze_boards.py, read-only 2026-12-17 prod counts (3 live public boards / 21,239 ids / 16,425 distinct), and scratch PG 18.7 EXPLAIN + 20-sample medians at 1x/5x/10x prod; production write contention under concurrency and P2 delivery remain unmeasured."
+  details: "Superseded array-unnest choice in place (2026-12-17) with normalized public_analyze_inputs(source_id, board_id) PK + board_id index per PR 4106 thread r4960777870."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "antigravity/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T10:49:58.286906Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0061 lines 1-117 in full against normalized PublicAnalyzeInput(source_id, board_id) in db/tables/analyze_stats.py, migration 20261217_public_analyze_status.py (1034ad5e001a), delta writes in board_keys.drain_public_asks, test_public_analyze_boards.py, read-only 2026-12-17 prod counts (3 live public boards / 21,239 ids / 16,425 distinct), and scratch PG 18.7 EXPLAIN + 20-sample medians (including 35.499 ms vs 3.165 ms initial registration under lock (1034,1)); production write contention under concurrency and P2 delivery remain unmeasured."
+  details: "Named the 35.499 ms vs 3.165 ms one-time initial registration cost under lock (1034,1) beside the 154x +1-id gain per orchestrator ruling."
