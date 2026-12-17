@@ -73,11 +73,11 @@ async def repair_campaign_viewers(
                 return
             statement = COUNT_PAIRS if dry_run else QUEUE_PAIRS
             count = await session.scalar(statement, {"campaign_id": campaign_id})
-            emit(campaign_id, int(count or 0))
             if dry_run:
                 await session.rollback()
             else:
                 await session.commit()
+        emit(campaign_id, int(count or 0))
         after = campaign_id
 
 
