@@ -23,7 +23,6 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
-from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRevision,
@@ -67,45 +66,20 @@ from ge_api.services.stored_leaderboard import (
     benchmark_read_evidence,
     stored_leaderboard_page,
 )
-from ge_api.services.task_access import is_live_public, public_task
+from ge_api.services.task_access import (
+    benchmark_member_tasks_query,
+    is_live_public,
+    public_snapshot_members,
+)
 from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
-
-
-def _public_snapshot_members() -> sa.ColumnElement[bool]:
-    """Require a non-empty snapshot whose every member task is publicly readable
-    and not an unapproved generated task."""
-    member_entry = sa.func.jsonb_array_elements(
-        BenchmarkMembershipSnapshot.members
-    ).table_valued(sa.column("value", JSONB))
-    public_entry = (
-        sa.select(1)
-        .where(
-            Task.task_id == sa.cast(member_entry.c.value["task_id"].astext, sa.Uuid),
-            public_task(),
-            Task.generated_origin.is_distinct_from(GENERATED_ORIGIN_UNAPPROVED),
-        )
-        .correlate(member_entry)
-        .exists()
-    )
-    has_nonpublic = (
-        sa.select(1)
-        .select_from(member_entry)
-        .where(~public_entry)
-        .correlate(BenchmarkMembershipSnapshot)
-        .exists()
-    )
-    return sa.and_(
-        sa.func.jsonb_array_length(BenchmarkMembershipSnapshot.members) > 0,
-        ~has_nonpublic,
-    )
 
 
 def _snapshot_visible(
     principal: Principal, *, public: bool = False
 ) -> sa.ColumnElement[bool]:
     """Hide snapshots referenced exclusively by private groups; on live published
-    benchmarks, unpinned snapshots also require public, non-unapproved members."""
+    benchmarks, unpinned snapshots also require `public_task()` members."""
     group_rule = shared_group(None) if public else run_group_evidence_allowed(principal)
     referenced = (
         sa.exists()
@@ -153,7 +127,9 @@ def _snapshot_visible(
         sa.and_(~referenced, source_ids.is_(None)),
     )
     if public:
-        unpinned = sa.and_(unpinned, _public_snapshot_members())
+        unpinned = sa.and_(
+            unpinned, public_snapshot_members(BenchmarkMembershipSnapshot.members)
+        )
     return sa.or_(
         owner_comparison,
         unpinned,
@@ -237,9 +213,9 @@ async def leaderboard_snapshots(
         record[0]
         for record in await fetch_rows(
             session,
-            sa.select(CustomBenchmarkTask)
-            .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
-            .order_by(CustomBenchmarkTask.ordinal),
+            benchmark_member_tasks_query(
+                benchmark.benchmark_id, public=is_live_public(benchmark)
+            ),
         )
     ]
     full_current = {str(m.task_id): m.task_digest for m in members}

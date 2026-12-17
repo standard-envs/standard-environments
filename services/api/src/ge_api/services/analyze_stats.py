@@ -191,9 +191,9 @@ from ge_api.services.stored_leaderboard import (
     viewer_sees_every_task,
 )
 from ge_api.services.task_access import (
+    benchmark_member_tasks_query,
     is_live_public,
-    public_benchmark_family_aliases,
-    public_task,
+    normalize_public_task_ids,
 )
 from ge_api.services.trace_tool_metrics import tool_class
 from ge_api.services.visibility import (
@@ -341,29 +341,12 @@ async def _compared_task_ids(
     """A saved group's task ids without those whose family left the benchmark, which
     is what its leaderboard compares (`without_removed_members`)."""
     if group.legacy:
-        return list(group.task_ids)
+        return await normalize_public_task_ids(session, benchmark, group.task_ids)
     rows = await _group_tasks(session, [group])
     members = await benchmark_member_families(session, benchmark)
     chosen = selected_families(saved_definitions(stored), group, rows)
     kept = without_removed_members(group, chosen, members).task_ids
-    if not kept or not is_live_public(benchmark):
-        return kept
-    readable = set(
-        await session.scalars(
-            sa.select(Task.task_id).where(
-                Task.task_id == sa.any_(uuid_array(kept)), public_task()
-            )
-        )
-    )
-    if all(task_id in readable for task_id in kept):
-        return kept
-    by_family = await public_benchmark_family_aliases(session, benchmark.benchmark_id)
-    return [
-        task_id
-        if task_id in readable
-        else by_family.get(chosen.get(task_id, ("", "")), task_id)
-        for task_id in kept
-    ]
+    return await normalize_public_task_ids(session, benchmark, kept, families=chosen)
 
 
 def _row_group(row: BenchmarkLeaderboardRow) -> UUID | None:
@@ -1546,9 +1529,9 @@ async def _listed_task_ids(
     """The task versions of the benchmark list, which its legacy group uses."""
     return list(
         await session.scalars(
-            sa.select(CustomBenchmarkTask.task_id).where(
-                CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
-            )
+            benchmark_member_tasks_query(
+                benchmark.benchmark_id, public=is_live_public(benchmark)
+            ).with_only_columns(CustomBenchmarkTask.task_id)
         )
     )
 
@@ -1973,6 +1956,7 @@ async def build_model_setup(
         table, settings.id, options=undeferred_page(table)
     )
     if page is not None:
+        benchmark: CustomBenchmark | None = None
         if kind == "benchmark":
             assert viewer is not None
             benchmark = await session.get(CustomBenchmark, owner_id)
@@ -2008,7 +1992,12 @@ async def build_model_setup(
             kept.board_id if kept else None,
         )
         covered, named = _carried(trials, page.items)
-        tasks = sorted({*await _trial_tasks(session, covered)} | set(compared))
+        normalized = (
+            await normalize_public_task_ids(session, benchmark, compared)
+            if benchmark is not None
+            else list(compared)
+        )
+        tasks = sorted({*await _trial_tasks(session, covered)} | set(normalized))
 
     # Review (#2315, a save committing after `lock_and_verify_setup` lets the build
     # store a stale page) does not hold: saves take no `lock_setup` by design (PR 09)

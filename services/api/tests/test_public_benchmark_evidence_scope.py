@@ -345,7 +345,7 @@ def test_snapshot_visible_requires_public_members_for_unpinned_public_snapshots(
         "jsonb_array_length(benchmark_membership_snapshots.members) > 0" in public_sql
     )
     assert "jsonb_array_elements(benchmark_membership_snapshots.members)" in public_sql
-    assert "generated_origin IS DISTINCT FROM 'unapproved'" in public_sql
+    assert "generated_origin = 'unapproved'" in public_sql
     assert "jsonb_array_elements" not in private_sql
     # The unpinned arm must AND its provenance check with both unpinned branches,
     # rather than leaving `independent_comparison IS true` as a bare top-level OR arm.
@@ -674,3 +674,136 @@ def test_public_benchmark_needs_rebuild_checks_totals_root_trial_ids() -> None:
     """Startup scan includes `LeaderboardTaskTotals.root_trial_ids` in stored trials."""
     sql = _compile(score_projection._nonpublic_published_benchmarks())
     assert "leaderboard_task_totals.root_trial_ids" in sql
+
+
+async def test_compared_task_ids_filters_legacy_and_drops_unaliased_nonpublic_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Legacy groups filter `task_ids` via `public_task()` on live public benchmarks,
+    and saved groups drop unaliased non-public ids rather than keeping them."""
+    legacy = LeaderboardComparisonGroup(
+        group_id=GROUP_ID, name="Legacy", task_ids=[OLD_V1, NEW_V2], legacy=True
+    )
+    saved = LeaderboardComparisonGroup(
+        group_id=GROUP_ID, name="Saved", task_ids=[OLD_V1, NEW_V2], legacy=False
+    )
+    stored = [
+        {
+            "group_id": str(GROUP_ID),
+            "task_families": {
+                str(OLD_V1): ["acme", "unapproved"],
+                str(NEW_V2): ["acme", "approved"],
+            },
+        }
+    ]
+    monkeypatch.setattr(analyze_stats, "_group_tasks", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        analyze_stats,
+        "benchmark_member_families",
+        AsyncMock(
+            return_value=frozenset({("acme", "unapproved"), ("acme", "approved")})
+        ),
+    )
+
+    class _Session:
+        """Return only `NEW_V2` as public-readable and no public alias for `OLD_V1`."""
+
+        def __init__(self) -> None:
+            """Initialize recorded SQL statements."""
+            self.statements: list[str] = []
+
+        async def scalars(self, stmt: sa.Select) -> list[Any]:
+            """Answer `public_task()` reads with `NEW_V2` only."""
+            sql = _compile(stmt)
+            self.statements.append(sql)
+            if (
+                "custom_benchmark_tasks.benchmark_id" in sql
+                and "JOIN custom_benchmark_tasks" in sql
+            ):
+                return [_task(NEW_V2, version=2)]
+            return [NEW_V2]
+
+    legacy_session = _Session()
+    assert await analyze_stats._compared_task_ids(
+        cast(Any, legacy_session), _benchmark(), [], legacy
+    ) == [NEW_V2]
+    assert len(legacy_session.statements) == 1
+    assert "generated_origin = 'unapproved'" in legacy_session.statements[0]
+
+    saved_session = _Session()
+    assert await analyze_stats._compared_task_ids(
+        cast(Any, saved_session), _benchmark(), stored, saved
+    ) == [NEW_V2]
+
+    private_session = _Session()
+    assert await analyze_stats._compared_task_ids(
+        cast(Any, private_session), _benchmark(visibility="private"), [], legacy
+    ) == [OLD_V1, NEW_V2]
+    assert private_session.statements == []
+
+
+async def test_listed_task_ids_filters_public_task_when_live_public() -> None:
+    """`_listed_task_ids` restricts members with `public_task()` when live public."""
+    captured: list[str] = []
+
+    class _Session:
+        """Capture compiled SQL for `_listed_task_ids`."""
+
+        async def scalars(self, stmt: sa.Select) -> list[UUID]:
+            """Record SQL and return one task id."""
+            captured.append(_compile(stmt))
+            return [NEW_V2]
+
+    await analyze_stats._listed_task_ids(cast(Any, _Session()), _benchmark())
+    await analyze_stats._listed_task_ids(
+        cast(Any, _Session()), _benchmark(visibility="private")
+    )
+    assert "JOIN tasks" in captured[0]
+    assert "generated_origin = 'unapproved'" in captured[0]
+    assert "generated_origin" not in captured[1]
+
+
+async def test_leaderboard_snapshots_filters_members_with_public_task_when_live_public(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`leaderboard_snapshots` filters `CustomBenchmarkTask` with `public_task()` on
+    live published benchmarks so `current` and `task_keys` omit unapproved members."""
+    captured: list[str] = []
+
+    async def fake_fetch_rows(_session: object, stmt: sa.Select) -> list[Any]:
+        """Record the first `CustomBenchmarkTask` query and return empty rows."""
+        captured.append(_compile(stmt))
+        return []
+
+    monkeypatch.setattr(custom_benchmark_leaderboard, "fetch_rows", fake_fetch_rows)
+    monkeypatch.setattr(
+        custom_benchmark_leaderboard,
+        "comparison_members",
+        AsyncMock(return_value={}),
+    )
+    monkeypatch.setattr(
+        custom_benchmark_leaderboard,
+        "_snapshot_evidence",
+        AsyncMock(return_value=({}, {}, {})),
+    )
+
+    def _snap_bench(visibility: str = "public") -> Any:
+        """Return a benchmark double carrying the legacy settings columns."""
+        b = _benchmark(visibility=visibility)
+        b.leaderboard_task_ids = None
+        b.leaderboard_ignore_task_versions = False
+        return b
+
+    await custom_benchmark_leaderboard.leaderboard_snapshots(
+        cast(Any, SimpleNamespace()), _snap_bench("public"), None, OWNER
+    )
+    pub_member_sql = captured[0]
+    captured.clear()
+    await custom_benchmark_leaderboard.leaderboard_snapshots(
+        cast(Any, SimpleNamespace()), _snap_bench("private"), None, OWNER
+    )
+    priv_member_sql = captured[0]
+
+    assert "JOIN tasks" in pub_member_sql
+    assert "generated_origin = 'unapproved'" in pub_member_sql
+    assert "generated_origin" not in priv_member_sql

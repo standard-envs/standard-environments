@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import Task, TaskRunReturn, TaskShare
 from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmark,
@@ -313,3 +315,85 @@ async def public_benchmark_family_aliases(
         .where(CustomBenchmarkTask.benchmark_id == benchmark_id, public_task())
     )
     return {family: task.task_id for family, task in newest_family_tasks(tasks).items()}
+
+
+def benchmark_member_tasks_query(
+    benchmark_id: UUID, *, public: bool
+) -> sa.Select[tuple[CustomBenchmarkTask]]:
+    """Ordered member rows for *benchmark_id*; when *public*, only `public_task()`
+    members are admitted."""
+    stmt = sa.select(CustomBenchmarkTask).where(
+        CustomBenchmarkTask.benchmark_id == benchmark_id
+    )
+    if public:
+        stmt = stmt.join(Task, Task.task_id == CustomBenchmarkTask.task_id).where(
+            public_task()
+        )
+    return stmt.order_by(CustomBenchmarkTask.ordinal)
+
+
+async def normalize_public_task_ids(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    task_ids: Sequence[UUID],
+    *,
+    families: Mapping[UUID, tuple[str, str]] | None = None,
+) -> list[UUID]:
+    """Filter *task_ids* to `public_task()` on a live published benchmark, aliasing
+    via *families* when available and dropping any unaliased non-public id."""
+    ordered = list(task_ids)
+    if not ordered or not is_live_public(benchmark):
+        return ordered
+    readable = set(
+        await session.scalars(
+            sa.select(Task.task_id).where(
+                Task.task_id == sa.any_(uuid_array(ordered)), public_task()
+            )
+        )
+    )
+    if all(task_id in readable for task_id in ordered):
+        return ordered
+    by_family = (
+        await public_benchmark_family_aliases(session, benchmark.benchmark_id)
+        if families
+        else {}
+    )
+    result: list[UUID] = []
+    seen: set[UUID] = set()
+    for task_id in ordered:
+        resolved: UUID | None = (
+            task_id
+            if task_id in readable
+            else by_family.get(families[task_id])
+            if families and task_id in families
+            else None
+        )
+        if resolved is not None and resolved not in seen:
+            seen.add(resolved)
+            result.append(resolved)
+    return result
+
+
+def public_snapshot_members(members: Any) -> sa.ColumnElement[bool]:
+    """Require a non-empty JSONB snapshot whose every member satisfies
+    `public_task()`."""
+    member_entry = sa.func.jsonb_array_elements(members).table_valued(
+        sa.column("value", JSONB)
+    )
+    public_entry = (
+        sa.select(1)
+        .where(
+            Task.task_id == sa.cast(member_entry.c.value["task_id"].astext, sa.Uuid),
+            public_task(),
+        )
+        .correlate(member_entry)
+        .exists()
+    )
+    has_nonpublic = (
+        sa.select(1)
+        .select_from(member_entry)
+        .where(~public_entry)
+        .correlate(members.table)
+        .exists()
+    )
+    return sa.and_(sa.func.jsonb_array_length(members) > 0, ~has_nonpublic)
