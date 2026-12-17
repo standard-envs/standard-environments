@@ -97,6 +97,8 @@ PATH="${test_dir}/fake-psql:${PATH}" \
   GE_DB_LOCAL_TEST_CLUSTER_ROOT="${test_dir}" \
   GE_DB_VERIFY_SCRATCH_ROOT="${test_dir}" \
   "${verify}" >"${test_dir}/verify.stdout"
+# Review, shown invalid: no test may use a database (CLAUDE.md Tests 5), so this pins the
+# fingerprint query's text; PostgreSQL runs it only in a real copy check.
 for fingerprint_query in "${test_dir}/psql-queries/1.sql" "${test_dir}/psql-queries/2.sql"; do
   if ! grep -Fq "md5(convert_to(row_to_json(source_row)::text, 'UTF8'))" "${fingerprint_query}"; then
     echo "row fingerprints must hash UTF-8 text so source and target encodings compare equal" >&2

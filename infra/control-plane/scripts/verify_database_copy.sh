@@ -63,8 +63,9 @@ SET bytea_output TO 'hex';
 SET extra_float_digits TO 3;
 -- Hash each row's text as UTF-8, so a source and target in different server encodings
 -- compare characters rather than stored bytes.
--- Review (pre-push), shown invalid: a SQL_ASCII source is not converted, so its bytes hash as
--- stored; valid UTF-8 bytes hash as on a UTF8 server, and other bytes stop this query.
+-- Reviews, shown invalid: md5 takes bytea (pg_proc on PostgreSQL 18.7 lists md5(bytea)), so
+-- convert_to's result needs no encode(). A SQL_ASCII source is not converted, so its bytes hash
+-- as stored; valid UTF-8 bytes hash as on a UTF8 server, and other bytes stop this query.
 SELECT format(
   $query$SELECT %L || E'\t' || count(*) || E'\t' ||
     md5(COALESCE(string_agg(row_hash, '' ORDER BY row_hash), ''))
