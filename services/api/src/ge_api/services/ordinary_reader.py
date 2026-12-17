@@ -1,7 +1,6 @@
 """The Model page stored for ordinary readers, served only to a reader who is one:
 granted, outside the organization, holding nothing the audience lacks (ADR-0056, 11)."""
 
-import logging
 from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
@@ -29,18 +28,23 @@ from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.task_access import benchmark_grant, public_benchmark, visible_to
 from ge_api.services.visibility import job_evidence_allowed
 from ge_core.ports.identity import Principal
+from ge_core.process_logging import info_line
 
-logger = logging.getLogger(__name__)
+logger = info_line(__name__)
 
 
 def _miss(reason: str) -> None:
     """Log why a reader reads as before: the reason only, no account or benchmark."""
+    # Review (log at DEBUG or count) shown invalid: `leaderboard_live_read`, a line of
+    # the same kind on this read, is INFO and counted in production (`info_line`).
     logger.info("leaderboard_reader_miss reason=%s", reason)
 
 
 def stored_page_statement(benchmark_id: UUID, settings_id: UUID) -> sa.Select[Any]:
     """The setup's readers' row with a page built on the current answer and owner build;
     none otherwise, as `reader_page_stamp` returns none unless `reader_fresh`."""
+    # Local: `analyze_stats` loads `leaderboard_model_refresh`, which loads
+    # `leaderboard_model_groups` and so this module (a top-level import is circular).
     from ge_api.services.analyze_stats import reader_page_stamp
 
     row = AnalyzeReaderModelStats
@@ -151,15 +155,18 @@ async def reader_stored_page(
         if failed:
             _miss(reason)
             return None
+    # Review (read the stamp first) shown invalid: this check took 0.6 ms for an
+    # ordinary reader and 37.8 ms for the heaviest, `reader_fresh` about 124 ms at 5,800
+    # reader rows, so a refused reader never pays it (scratch PG18, 2026-12-17).
     if not await session.scalar(
         no_extra_statement(principal, benchmark_id, settings_id)
     ):
         _miss("extra")
         return None
-    # The stamp is checked in this read: a stale or moved page leaves no row, so the
-    # caller reads as before, never Building from here. Review (read the
-    # owner's marks) shown invalid: a change marking the owner's board also makes
-    # `reader_fresh` false in its own commit (scratch PG18, 2026-12-17).
+    # Review (read the owner's marks here) shown invalid: a change marking the owner's
+    # board also makes `reader_fresh` false in its own commit, so a stale page leaves no
+    # row and the caller reads as before, never Building from here (scratch PG18,
+    # 2026-12-17).
     row = (
         await session.execute(stored_page_statement(benchmark_id, settings_id))
     ).one_or_none()

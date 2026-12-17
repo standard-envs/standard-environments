@@ -280,3 +280,14 @@ def test_the_admission_read_leaves_the_stamp_to_the_page_read() -> None:
     text = str(statement.compile(dialect=postgresql.dialect()))
     assert "analyze_reader_model_stats" not in text
     assert "leaderboard_totals_audiences" not in text
+
+
+def test_the_miss_line_is_emitted_under_the_api_root_level() -> None:
+    """`main.py` runs the root at WARNING; the miss line must still be emitted."""
+    root = logging.getLogger()
+    before = root.level
+    root.setLevel(logging.WARNING)
+    try:
+        assert ordinary_reader.logger.isEnabledFor(logging.INFO)
+    finally:
+        root.setLevel(before)

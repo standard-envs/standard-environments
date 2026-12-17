@@ -1418,17 +1418,18 @@ covered reader (STA-880, below); nothing else reads it yet.
   stamp with no page, empty coverage and both score flags false: readers are then scored live,
   never shown an empty board.
 - **Served (STA-880, Model).** `_stored_model_page` (`leaderboard_model_groups.py:622-639`) asks
-  `reader_stored_page` (`ordinary_reader.py:130`) first, for a signed-in reader who is not the
+  `reader_stored_page` (`ordinary_reader.py:134`) first, for a signed-in reader who is not the
   benchmark's owner. It serves the page cut by the read's sort, offset and limit, with the read's own
   score flags, only while all hold, each miss logging `leaderboard_reader_miss reason=<reason>`
-  with no account or benchmark id and leaving the owner store, live read or Building as before:
-  `operator`, the reader is not an admin (`:143`); `no_grant`, the benchmark is published and
-  live or shared with the reader (`:62-64`); `organization`, the reader is not in the
-  benchmark's organization, whatever its state (`:65-67`); `extra`, the reader holds no private
+  through `info_line` (production's root is WARNING), with no account or benchmark id, and
+  leaving the owner store, live read or Building as before:
+  `operator`, the reader is not an admin (`:147`); `no_grant`, the benchmark is published and
+  live or shared with the reader (`:66-68`); `organization`, the reader is not in the
+  benchmark's organization, whatever its state (`:69-71`); `extra`, the reader holds no private
   or unapproved run group, owner-only trial, private-configuration job or task version of a page
-  family the audience cannot see, each an `EXISTS` from their own rows (`:73-120`); `stored`, the
+  family the audience cannot see, each an `EXISTS` from their own rows (`:77-124`); `stored`, the
   row has a page built on the current stamp, `reader_page_stamp` returning no row unless
-  `reader_fresh` (`:41-56`), and its evidence parts restore and its page validates (`:163-180`).
+  `reader_fresh` (`:43-60`), and its evidence parts restore and its page validates (`:170-187`).
   A page that is absent or no longer fresh returns none and the read goes on as before, so this
   branch never answers Building or an empty board itself (the table wakes no reader). A
   definition save makes `reader_fresh` false in its own commit, so the old page is not served

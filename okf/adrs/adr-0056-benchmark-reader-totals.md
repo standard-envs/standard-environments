@@ -207,18 +207,19 @@ record holds the parts later PRs build on.
     pages, summaries and dataset setups follow in STA-879a-d, and STA-880 serves them.
 
 11. **A covered ordinary reader is served that page (STA-880, Model).**
-    `_stored_model_page` asks `reader_stored_page` (`ordinary_reader.py:130`) before the owner's
+    `_stored_model_page` asks `reader_stored_page` (`ordinary_reader.py:134`) before the owner's
     stored page, for a signed-in reader on a benchmark who is not its owner. Every check below
     holds or the read goes on as before (owner store, live read or Building), logging
-    `leaderboard_reader_miss reason=<reason>` with no account or benchmark id: `operator`, not an
-    admin (`:143`); `no_grant`, the benchmark is published and live, or shared with the reader
-    (`:62-64`); `organization`, the reader is not a member of the benchmark's organization, in
-    any benchmark state (`:65-67`), since that audience reads more than the readers' answer;
+    `leaderboard_reader_miss reason=<reason>` through `info_line`, which production reads under
+    its WARNING root, with no account or benchmark id: `operator`, not an
+    admin (`:147`); `no_grant`, the benchmark is published and live, or shared with the reader
+    (`:66-68`); `organization`, the reader is not a member of the benchmark's organization, in
+    any benchmark state (`:69-71`), since that audience reads more than the readers' answer;
     `extra`, no private or unapproved run group, owner-only trial or private-configuration job of
     their own in the benchmark, and no version of a family on the page that they can see and the
-    audience cannot (`:73-120`), each term an `EXISTS` from the reader's own rows; `stored`, the
+    audience cannot (`:77-124`), each term an `EXISTS` from the reader's own rows; `stored`, the
     row holds a page built on the current stamp (`reader_page_stamp`, so `reader_fresh`,
-    `:41-56`) whose evidence parts restore and which validates (`:163-180`). A page that is
+    `:43-60`) whose evidence parts restore and which validates (`:170-187`). A page that is
     absent, moved or damaged returns none and the read goes on as before, so this branch never
     answers Building or an empty board itself (`analyze_reader_model_stats` has no notify); until
     the owner's own page is rebuilt after a definition save, that older read is Building, as it

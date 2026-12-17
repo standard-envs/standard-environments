@@ -54,3 +54,24 @@
   status: unknown
   method: "Dependency-only: Named by the impact check only because analyze-board.md links it. Searched the note (252 lines) with grep -i for model-groups, model group, reader_stored, ordinary reader, analyze_reader_model_stats, reader page, ordinary_reader and leaderboard_model_groups: 3 matching lines (63, 132, 236), all about Convert to Campaign on a published benchmark's model group round, which this change does not touch. Read those 3 lines (first 400 characters each); did not read the other lines."
   details: "No change: campaigns do not read the Model groups page or the readers' stored page."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "agent2/sta-880-m-serve-reader-model-page"
+  at: "2026-12-17T09:53:23.891544Z"
+  kind: reread
+  status: pass
+  method: "Head 8de1e7833 plus uncommitted edits (the line moves after the review fixes). Read decision 11 in full (the sed above prints it) and checked each cited line with grep -n and sed against ordinary_reader.py: 43 (stored_page_statement), 66 and 69 (granted, member), 77 (extra_terms), 134 (reader_stored_page), 147 (operator), 170-187 (stored read to its miss return), the info_line logger; main.py:204 configure_process_logging(WARNING) read; task_access.py:76; leaderboard_groups.py:143. Did not re-read decisions 1-10 or the Consequences."
+  details: "Decision 11 line cites moved by the review fixes; the miss line goes through info_line so it reaches the log under the API's WARNING root."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent2/sta-880-m-serve-reader-model-page"
+  at: "2026-12-17T09:53:36.588896Z"
+  kind: reread
+  status: pass
+  method: "Head 8de1e7833 plus uncommitted edits. Read the section opening and the Served bullet (printed in this command) and checked each cited line against ordinary_reader.py (grep -n: 43, 66, 69, 77, 134, 147, 170, 186, the info_line logger at 33), leaderboard_model_groups.py:622 and :639, task_access.py:76 and leaderboard_groups.py:143. Did not re-read the rest of the 1,400-line note."
+  details: "Served bullet: cites moved by the review fixes; the miss line goes through info_line (production's root is WARNING)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent2/sta-880-m-serve-reader-model-page"
+  at: "2026-12-17T09:53:45.387034Z"
+  kind: reread
+  status: pass
+  method: "Head 8de1e7833 plus uncommitted edits. Re-read the paragraph Model groups for ordinary readers (STA-880), 10 lines printed in this command, after its cite moved to ordinary_reader.py:63-124 (printed bounds: audience_statement def at 63, extra_terms return at 124). Did not re-read the rest of the 2,000-line note."
+  details: "Cite moved from :59-120 to :63-124 after the review fixes."
