@@ -1347,11 +1347,16 @@ of these hold:
   set; such a call goes as sent, and no production deployment carries the end point
   there.
 - The client's markers number 1 to 3. `_markers_in` counts a `cache_control` or
-  `prompt_cache_breakpoint` on a message, on a block of its content, on a system block
-  and on a tool (or its `function`), a marker nested in a block's own `content`
-  included, because Anthropic counts those toward its limit of 4. It reads no tool
-  schema and no `tool_use` input, so a property called `cache_control` there is the
-  client's data and counts for nothing.
+  `prompt_cache_breakpoint` on a message, on a block of its content, on a system block,
+  on a tool (or its `function`) and on a `tool_calls` entry's own
+  `cache_control`, a marker nested in a block's own `content` included, because Anthropic
+  counts those toward its limit of 4. LiteLLM counts a tool call's own `cache_control`
+  (`anthropic_cache_control_hook.py`, `_tool_call_carries_cache_breakpoint`) and copies it
+  onto the `tool_use` block (`prompt_templates/factory.py`, `convert_to_anthropic_tool_invoke`).
+  The walk reads that one key and not the entry's `function`, which holds the tool's
+  arguments. It reads no tool schema and no `tool_use`
+  input, so a property called `cache_control` there is the client's data and counts
+  for nothing.
 - The last message holds no marker anywhere: on the message, on any of its blocks, or
   inside a block's own content. Such a marker is the client's end marker; it stays as
   sent, TTL included, and the fill adds no second one.

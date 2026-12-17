@@ -197,15 +197,26 @@ def _marked(item: object) -> bool:
     )
 
 
+def _call_marked(call: object) -> bool:
+    """Whether a tool call carries its own cache_control; LiteLLM reads no other key
+    there, and a marker on its function is the tool's arguments."""
+    return isinstance(call, dict) and call.get("cache_control") is not None
+
+
 def _markers_in(node: object) -> int:
-    """Markers on messages, blocks and tools in *node*, `content` and `function` too;
-    a schema or a tool input is data, not read."""
+    """Markers on messages, blocks, tools and tool calls in *node*, `content` and
+    `function` too; a schema, a tool input or a tool call's arguments are not read."""
     count, pending = 0, [node]
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
             count += _marked(item)
             pending.extend((item.get("content"), item.get("function")))
+            # A tool call's own marker only. Its `function` holds the tool's
+            # arguments, and `function_call` never reaches the provider.
+            calls = item.get("tool_calls")
+            if isinstance(calls, list):
+                count += sum(_call_marked(call) for call in calls)
         elif isinstance(item, list):
             pending.extend(item)
     return count
