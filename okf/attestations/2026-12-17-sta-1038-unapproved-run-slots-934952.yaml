@@ -82,3 +82,10 @@
   status: pass
   method: "Read okf/datasets/custom-benchmarks.md lines 348-356 after edit against task_access (benchmark_member_tasks_query, normalize_public_task_ids, public_snapshot_members), analyze_stats (_compared_task_ids, _listed_task_ids, build_model_setup), and custom_benchmark_leaderboard (_snapshot_visible, leaderboard_snapshots); rest of note not re-read."
   details: "PR 4103 class 2 redesign (r4958524657): unified public-scope member reads, legacy/saved/model coverage task_ids, and unpinned snapshot checks in task_access.py using public_task()."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T07:30:28.553230Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/analyze-board.md lines 872-875 after edit against analyze_stats (_compared_task_ids, _listed_task_ids, build_model_setup), custom_benchmark_leaderboard (leaderboard_snapshots), and task_access (normalize_public_task_ids, benchmark_member_tasks_query); rest of note not re-read."
+  details: "PR 4103 class 2 redesign: updated line 873 for normalize_public_task_ids and benchmark_member_tasks_query."
