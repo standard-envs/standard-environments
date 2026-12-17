@@ -621,7 +621,10 @@ async def test_all_families_take_efforts_from_the_same_proxy_listing(
     assert [(m.provider_model_id, m.efforts) for m in listed.models] == [
         (model, ("high",))
     ]
-    request.assert_awaited_once()
+    assert [call.args[1] for call in request.await_args_list] == [
+        f"{URL}/v1/models?client_version={pinned_cli('codex').version}",
+        URL + "/v1/models",
+    ]
 
 
 async def test_plain_listing_retry_is_only_for_an_unsupported_query(monkeypatch):
@@ -1003,3 +1006,138 @@ async def test_concurrent_private_streams_share_only_their_peer_pool(monkeypatch
         async with tailnets.peer_transport(uuid4(), key, url) as other:
             assert other is not first
     close.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize("rich", [False, True])
+@pytest.mark.parametrize(
+    ("provider", "expected"),
+    [
+        ("anthropic", ["claude-opus-5-5"]),
+        ("antigravity", ["claude-opus-5-5-medium", "gemini-3-pro"]),
+        ("openai", ["gpt-6-luna"]),
+    ],
+)
+async def test_proxy_owner_selects_models_before_saving(
+    monkeypatch, rich, provider, expected
+):
+    """The same Claude family appears under two logins in a shared catalog."""
+    rows = [
+        {"id": "claude-opus-5-5", "owned_by": "anthropic"},
+        {"id": "claude-opus-5-5-medium", "owned_by": "antigravity"},
+        {"id": "gemini-3-pro", "owned_by": "antigravity"},
+        {"id": "gpt-6-luna", "owned_by": "openai"},
+        {"id": "gpt-image-2", "owned_by": "openai"},
+    ]
+    responses = [HttpResponse(200, json.dumps({"data": rows}).encode())]
+    if rich:
+        models = [
+            {
+                "slug": row["id"],
+                "visibility": "list",
+                "context_window": 200000,
+                "supported_reasoning_levels": [{"effort": "medium"}],
+            }
+            for row in rows
+        ]
+        models.append({"slug": "claude-hidden", "visibility": "hide"})
+        responses.insert(0, HttpResponse(200, json.dumps({"models": models}).encode()))
+    monkeypatch.setattr(api_proxy, "public_address", AsyncMock(return_value="1.1.1.1"))
+    request = AsyncMock(side_effect=responses)
+    monkeypatch.setattr(api_proxy.HttpxEndpointTransport, "request", request)
+    family = CredentialProvider(provider)
+    listing = await api_proxy.discover_proxy(family, URL, "proxy-secret")
+    credential = SimpleNamespace(credential_id=uuid4(), provider=family, proxy_url=URL)
+    api_proxy.store_proxy_catalog(credential, listing)
+    saved = api_proxy.proxy_catalog(credential)
+    assert [m.provider_model_id for m in saved.models] == expected
+    assert [m.harbor_model_name for m in saved.models] == [
+        f"{provider}/{name}" for name in expected
+    ]
+    if rich:
+        assert request.await_args_list[1].args[1] == URL + "/v1/models"
+        assert all(
+            call.kwargs["resolved_ip"] == "1.1.1.1" for call in request.await_args_list
+        )
+        assert all(
+            m.context_length == 200000 and m.efforts == ("medium",)
+            for m in saved.models
+        )
+
+
+def test_legacy_mixed_proxy_catalog():
+    """Old snapshots stored the whole proxy list under each credential."""
+    key = SimpleNamespace(
+        credential_id=uuid4(),
+        provider=CredentialProvider.ANTHROPIC,
+        proxy_url=URL,
+        proxy_listed_at=None,
+        proxy_capabilities=None,
+        proxy_models=["claude-opus-5-5", "gpt-6", "gemini-3-pro"],
+    )
+    assert [m.provider_model_id for m in api_proxy.proxy_catalog(key).models] == [
+        "claude-opus-5-5"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("harness", "allowed"),
+    [
+        ("claude-code", ["anthropic"]),
+        ("antigravity-cli", ["antigravity", "deepseek"]),
+        ("codex", ["openai", "deepseek"]),
+        ("grok-build", ["xai", "deepseek"]),
+    ],
+)
+async def test_proxy_harness_choices(monkeypatch, harness, allowed):
+    """Native proxy routes follow the harness while generic clients retain choices."""
+    from ge_api.services import credentials
+
+    native = api_proxy.provider_for_harness(harness)
+    monkeypatch.setattr(
+        credentials,
+        "credential_requirements_for_agents",
+        lambda _: [(native.credential_provider, frozenset(native.cli_kinds))],
+    )
+    monkeypatch.setattr(credentials, "supports_proxy", lambda _: True)
+    keys = [
+        SimpleNamespace(kind=CredentialKind.API_PROXY, provider=CredentialProvider(p))
+        for p, _, _ in EXAMPLES
+    ]
+    monkeypatch.setattr(credentials, "list_credentials", AsyncMock(return_value=keys))
+    _, choices = await credentials.candidate_credentials_for_agent(
+        AsyncMock(), user_id="owner", agent=harness
+    )
+    assert [c.provider.value for c in choices] == allowed
+
+
+def test_generic_proxy_client_keeps_explicit_provider_choices():
+    """Pi has no fixed upstream and can still use different proxy providers."""
+    assert api_proxy.offers_proxy("pi", CredentialProvider.ANTHROPIC)
+    assert api_proxy.offers_proxy("pi", CredentialProvider.DEEPSEEK)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        HttpResponse(401, b""),
+        HttpResponse(500, b""),
+        HttpResponse(200, b"invalid"),
+        OSError(),
+    ],
+)
+async def test_optional_owner_failure_keeps_rich_listing(monkeypatch, failure):
+    """A working versioned catalog can be the proxy's only supported format."""
+    models = [
+        {"slug": "claude-opus-5-5", "visibility": "list", "context_window": 200000},
+        {"slug": "claude-other", "owned_by": "antigravity", "visibility": "list"},
+        {"slug": "gpt-6", "visibility": "list"},
+    ]
+    rich = HttpResponse(200, json.dumps({"models": models}).encode())
+    monkeypatch.setattr(api_proxy, "public_address", AsyncMock(return_value="1.1.1.1"))
+    request = AsyncMock(side_effect=[rich, failure])
+    monkeypatch.setattr(api_proxy.HttpxEndpointTransport, "request", request)
+    catalog = await api_proxy.discover_proxy(CredentialProvider.ANTHROPIC, URL, "key")
+    assert [(m.provider_model_id, m.context_length) for m in catalog.models] == [
+        ("claude-opus-5-5", 200000)
+    ]
+    assert request.await_count == 2

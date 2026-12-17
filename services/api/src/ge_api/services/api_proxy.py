@@ -28,6 +28,7 @@ from ge_cli_core.models.model_providers import (
     PROXY_PROVIDERS,
     ModelProvider,
     litellm_byok_provider,
+    provider_for_harness,
 )
 from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_core.adapters.direct_openrouter_gateway import SystemResolver
@@ -111,19 +112,20 @@ def store_proxy_catalog(credential: UserCredential, listing: ModelCatalog) -> No
 
 
 def proxy_catalog(credential: UserCredential) -> ModelCatalog:
-    """Rebuild the model list for this credential alone."""
+    """Only legacy ID-only snapshots can contain the entire unfiltered proxy."""
+    stored = getattr(credential, "proxy_capabilities", None) or {}
     return make_catalog(
         credential.provider,
         credential.proxy_url or "",
-        credential.proxy_models or [],
+        [
+            name
+            for name in credential.proxy_models or ()
+            if name in stored
+            or name.startswith(PROXY_PROVIDERS[credential.provider][1])
+        ],
         credential.proxy_listed_at,
         credential,
-        capabilities={
-            name: model_from_json(record)
-            for name, record in (
-                getattr(credential, "proxy_capabilities", None) or {}
-            ).items()
-        },
+        capabilities={name: model_from_json(record) for name, record in stored.items()},
     )
 
 
@@ -219,6 +221,40 @@ def _listed_model(
     )
 
 
+_LIST_FAILURES = (
+    httpx.HTTPError,
+    httpx.InvalidURL,
+    EndpointFailure,
+    OSError,
+    KeyError,
+    TypeError,
+    json.JSONDecodeError,
+    UnicodeError,
+)
+
+
+def _proxy_models(response: HttpResponse) -> tuple[bool, list[dict[str, Any]]]:
+    """Read either the versioned CLI catalog or the plain ownership listing."""
+    if response.status_code in (401, 403):
+        raise CredentialShapeRejected("The API proxy rejected the client key")
+    if response.status_code != 200:
+        raise CredentialShapeRejected("The API proxy could not list models")
+    payload = json.loads(response.body)
+    rich = isinstance(payload, dict) and "data" not in payload and "models" in payload
+    data = payload["models" if rich else "data"]
+    if not isinstance(data, list):
+        raise TypeError
+    return rich, [item for item in data if isinstance(item, dict)]
+
+
+def _proxy_owner(item: dict[str, Any]) -> str | None:
+    """Only provider identifiers in the proxy registry describe a known route."""
+    owner = item.get("owned_by")
+    if isinstance(owner, str) and owner.strip().lower() in PROXY_PROVIDERS:
+        return owner.strip().lower()
+    return None
+
+
 async def discover_proxy(
     provider: CredentialProvider,
     url: str,
@@ -241,8 +277,10 @@ async def discover_proxy(
     endpoint = url + "/v1/models"
     cli = pinned_cli("codex")
 
-    async def read(transport: HttpxEndpointTransport, address: str) -> HttpResponse:
-        """Retry plain discovery only for unsupported queries."""
+    async def read(
+        transport: HttpxEndpointTransport, address: str
+    ) -> tuple[bool, list[dict[str, Any]]]:
+        """Match visible CLI models to owners on the same checked peer."""
 
         async def fetch(target: str) -> HttpResponse:
             """Dial the same checked address for both listing formats."""
@@ -254,11 +292,34 @@ async def discover_proxy(
                 server_hostname=host,
             )
 
-        if cli:
-            response = await fetch(f"{endpoint}?client_version={cli.version}")
-            if response.status_code not in (400, 422):
-                return response
-        return await fetch(endpoint)
+        if not cli:
+            return _proxy_models(await fetch(endpoint))
+        response = await fetch(f"{endpoint}?client_version={cli.version}")
+        if response.status_code in (400, 422):
+            return _proxy_models(await fetch(endpoint))
+        rich, rows = _proxy_models(response)
+        if not rich or all(
+            _proxy_owner(row) for row in rows if row.get("visibility") == "list"
+        ):
+            return rich, rows
+
+        try:
+            plain = await fetch(endpoint)
+            if plain.status_code != 200:
+                return rich, rows
+            _, ids = _proxy_models(plain)
+        except _LIST_FAILURES:
+            return rich, rows
+        owners = {
+            row["id"]: owner
+            for row in ids
+            if isinstance(row.get("id"), str) and (owner := _proxy_owner(row))
+        }
+        for row in rows:
+            slug = row.get("slug")
+            if isinstance(slug, str) and slug in owners and not _proxy_owner(row):
+                row["owned_by"] = owners[slug]
+        return rich, rows
 
     capabilities: dict[str, CatalogModel] = {}
     try:
@@ -266,44 +327,30 @@ async def discover_proxy(
             if not auth_key:
                 raise CredentialShapeRejected("The linked Tailscale key is unavailable")
             async with peer_socket(tailnet_id, auth_key, url) as socket:
-                response = await read(HttpxEndpointTransport(uds=socket), host)
+                rich, data = await read(HttpxEndpointTransport(uds=socket), host)
         else:
-            response = await read(HttpxEndpointTransport(), await public_address(url))
-        if response.status_code in (401, 403):
-            raise CredentialShapeRejected("The API proxy rejected the client key")
-        if response.status_code != 200:
-            raise CredentialShapeRejected("The API proxy could not list models")
-        payload = json.loads(response.body)
-        rich = (
-            isinstance(payload, dict) and "data" not in payload and "models" in payload
-        )
-        data = payload["models" if rich else "data"]
-        if not isinstance(data, list):
-            raise TypeError
-    except (
-        httpx.HTTPError,
-        httpx.InvalidURL,
-        EndpointFailure,
-        OSError,
-        KeyError,
-        TypeError,
-        json.JSONDecodeError,
-        UnicodeError,
-    ):
+            rich, data = await read(HttpxEndpointTransport(), await public_address(url))
+    except _LIST_FAILURES:
         raise CredentialShapeRejected(
             "Could not read the API proxy model list"
         ) from None
     families = PROXY_PROVIDERS[provider][1]
+    cli_families = tuple(
+        prefix for _, prefixes in PROXY_PROVIDERS.values() for prefix in prefixes
+    )
     # 2026-12-12: 26,886 IDs fit the response budget. Reuse the endpoint
     # catalog budget for the stored credential snapshot.
     prefix = proxy_channel(provider).harbor_provider
     matched: set[str] = set()
     for item in data:
         if (
-            isinstance(item, dict)
-            and (not rich or item.get("visibility") == "list")
+            (not rich or item.get("visibility") == "list")
             and isinstance(name := item.get("slug" if rich else "id"), str)
-            and name.startswith(families)
+            and (
+                owner == provider and name.startswith(cli_families)
+                if (owner := _proxy_owner(item))
+                else name.startswith(families)
+            )
             and _cli_model(name)
             and len(f"{prefix}/{name}") <= BYOK_MODEL_NAME_LENGTH
             and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:-]*", name)
@@ -321,6 +368,21 @@ async def discover_proxy(
         )
     return make_catalog(
         provider, url, names, datetime.now(UTC), capabilities=capabilities
+    )
+
+
+def offers_proxy(harness: str, provider: CredentialProvider) -> bool:
+    """Pair native CLIs with their own proxies and keep generic clients available."""
+    cli = provider_for_harness(harness)
+    if cli is None or cli.credential_provider not in PROXY_PROVIDERS:
+        return True
+    if cli.credential_provider == provider:
+        return True
+    if proxy_protocol(cli.credential_provider) != proxy_protocol(provider):
+        return False
+    return not any(
+        row.harness and row.credential_provider == provider
+        for row in MODEL_PROVIDERS.values()
     )
 
 

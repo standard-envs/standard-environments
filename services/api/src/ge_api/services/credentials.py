@@ -66,6 +66,7 @@ from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import live_chats, mark_access_looks, runs_spending
 from ge_api.services.api_proxy import (
     ProxyUse,
+    offers_proxy,
     proxy_material,
     store_proxy_catalog,
     supports_proxy,
@@ -1578,7 +1579,11 @@ async def candidate_credentials_for_agent(
         c
         for c in all_candidates
         if (c.provider is provider and c.kind in kinds)
-        or (c.kind is CredentialKind.API_PROXY and supports_proxy(agent))
+        or (
+            c.kind is CredentialKind.API_PROXY
+            and supports_proxy(agent)
+            and offers_proxy(agent, c.provider)
+        )
     ]
 
 

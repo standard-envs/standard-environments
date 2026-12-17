@@ -152,7 +152,14 @@ job submission through the ordinary gateway path.
 
 Each user saves an HTTPS base and a key for one provider in Settings.
 The vault keeps a secret reference and a separate list of model IDs for that login.
-Save, replacement and manual refresh read `/v1/models`. A refresh that follows a
+Save, replacement and manual refresh read `/v1/models`. When the versioned
+response omits owners, discovery requests the plain list on the same checked
+address or private socket. It matches IDs exactly and keeps visibility and
+capabilities from the versioned list. If the plain request fails, the
+versioned list still supplies its own owners and capabilities. A known `owned_by` wins over the
+model family. For example, a Claude ID owned by Antigravity appears on
+the Antigravity proxy alone. Unknown or missing owners use the registered
+family prefixes. Both formats exclude known media endpoints. A refresh that follows a
 new secret reference stops before sending it to the old destination. A saved
 listing must still match the version of the owner's Tailscale key used for
 discovery. Omitting the network on a key rotation retains the link. Explicit

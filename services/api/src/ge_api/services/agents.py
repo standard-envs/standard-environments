@@ -33,7 +33,7 @@ from ge_api.services.agent_catalog_reads import (
     _own_key_choices,
     _platform_gateway_catalog,
 )
-from ge_api.services.api_proxy import proxy_catalog, supports_proxy
+from ge_api.services.api_proxy import offers_proxy, proxy_catalog, supports_proxy
 from ge_api.services.credentials import (
     credential_health,
     list_credentials,
@@ -571,6 +571,7 @@ async def list_agent_roster(
                 for c in credentials
                 if c.kind is CredentialKind.API_PROXY
                 and c.provider is not provider
+                and offers_proxy(definition.name, c.provider)
                 and credential_health(c) in RUNNABLE_HEALTH
             )
         offered = _offered_credentials(runnable, runnable_selected)
