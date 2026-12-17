@@ -972,11 +972,13 @@ build time without editing public table or query declarations for each new featu
   (`viewerArgs`, `lowerUuid`, `ownedBy`, `billingOwnedBy`), deriving both `queries` and
   `KEYED_QUERIES` together from `services/zero/src/queries-extensions.ts`
   (`createExtraQueries`) so each extension query stays paired with its Zod validator and
-  schema type and cannot reuse a core query name at compile time. `services/zero/src/handler.ts`
-  keeps the module's composed registry as its default and accepts an optional `QueryRegistry`
-  constructed via `createQueryRegistry(targetSchema, buildExtra)`, which supplies a
-  `createBuilder(targetSchema)` builder to `buildExtra` and enforces schema parity at compile
-  time on `handleRequest`.
+  schema type and cannot reuse a core query name at compile time or runtime
+  (`composeQueries` throws on any `namespace.query` key already in `CORE_KEYED_QUERIES`).
+  `services/zero/src/handler.ts` keeps the module's composed registry as its default and
+  accepts an optional `QueryRegistry` constructed via
+  `createQueryRegistry(targetSchema, buildExtra)`, which constrains `targetSchema` to
+  extend core `Schema`, supplies a `createBuilder(targetSchema)` builder to `buildExtra`,
+  and enforces schema parity at compile time on `handleRequest`.
 - **Publication and web hooks:** `services/zero/src/publication.ts` reads
   `services/zero/src/publication-extensions.ts` (`EXTRA_SERVER_READS`,
   `PUBLICATION_OVERRIDES`) and accepts `PublicationDocumentOptions` on
@@ -984,7 +986,8 @@ build time without editing public table or query declarations for each new featu
   committed `services/zero/publication.json`. `web/src/lib/zero-reads.tsx` exports
   `useZeroDisplay`, `DisplayView`, `ZeroRowsOptions`, and `UUID_PATTERN` beside
   `useZeroRows` and `isZeroRevoked` so external hooks share the same display lifecycle.
-- **No import-time refusal gates:** Compose helpers perform plain merging; uniqueness of
-  table/relationship names and 1:1 parity between `queries` and `KEYED_QUERIES` are
-  checked by tests (`services/zero/tests/composition.test.ts` for core sets, and hosted
-  tests for composed sets).
+- **Composition invariants:** `composeQueries` throws if an extension reuses a core
+  `namespace.query` key; uniqueness of table/relationship names and 1:1 parity between
+  `queries` and `KEYED_QUERIES` are checked by tests
+  (`services/zero/tests/composition.test.ts` for core sets, and hosted tests for composed
+  sets).

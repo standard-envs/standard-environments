@@ -85,16 +85,41 @@ export type ExtraSectionBodies<ExtraId extends string> = {
   readonly [K in ExtraId]: K extends CoreSettingsSection ? never : SettingsSectionBody;
 };
 
-/** Combine core and private settings panel renderers into one dispatch map; core keys stay authoritative. */
+/** Combine core and private settings panel renderers, throwing if an extension overrides a core key. */
 export function composeSectionBodies<ExtraId extends string>(
   extra: ExtraSectionBodies<ExtraId>,
   core: SettingsSectionBodies<CoreSettingsSection> = CORE_SECTION_BODY,
 ): SettingsSectionBodies<CoreSettingsSection | ExtraId> {
+  for (const id of Object.keys(extra)) {
+    if (Object.hasOwn(core, id)) {
+      throw new Error(`Duplicate settings section body: ${id}`);
+    }
+  }
   return { ...extra, ...core } as SettingsSectionBodies<CoreSettingsSection | ExtraId>;
 }
 
-/** Each section's body, keyed by its id in `settings-sections.ts`. */
+/** Verify exact 1:1 parity between composed section metadata and section panel renderers. */
+function verifySectionBodies(
+  sections: readonly SettingsSectionMeta[],
+  bodies: SettingsSectionBodies,
+): void {
+  const sectionIds = new Set<string>();
+  for (const section of sections) {
+    sectionIds.add(section.id);
+    if (!Object.hasOwn(bodies, section.id)) {
+      throw new Error(`Missing settings section body: ${section.id}`);
+    }
+  }
+  for (const id of Object.keys(bodies)) {
+    if (!sectionIds.has(id)) {
+      throw new Error(`Unexpected settings section body: ${id}`);
+    }
+  }
+}
+
+/** Each section's body, keyed by its id in `settings-sections.ts` and verified at module load. */
 const SECTION_BODY: SettingsSectionBodies<SettingsSection> = composeSectionBodies(EXTRA_SECTION_BODY);
+verifySectionBodies(SETTINGS_SECTIONS, SECTION_BODY);
 
 /** Map a settings section to its registered documentation target key. */
 function settingsDocsTarget(section: string): string | undefined {
@@ -106,23 +131,19 @@ function settingsDocsTarget(section: string): string | undefined {
 export function SettingsSurface({
   section,
   openSignUp = false,
-  sections = SETTINGS_SECTIONS,
-  bodies = SECTION_BODY,
 }: {
   section: string;
   openSignUp?: boolean;
-  sections?: readonly SettingsSectionMeta[];
-  bodies?: SettingsSectionBodies;
 }) {
   const { identity, capabilities } = useIdentity();
-  const resolvedSection = settingsSectionFrom(section, sections);
-  const current = sections.find(/** Match the active section metadata. */ (each) => each.id === resolvedSection);
+  const resolvedSection = settingsSectionFrom(section);
+  const current = SETTINGS_SECTIONS.find(/** Match the active section metadata. */ (each) => each.id === resolvedSection);
   const allowed = current ? sectionVisibleTo(current.audience, capabilities) : false;
   const activeTarget = current ? settingsDocsTarget(current.id) : undefined;
   let panel: React.ReactNode = null;
   if (current) {
     if (allowed) {
-      panel = bodies[current.id]?.(openSignUp);
+      panel = SECTION_BODY[current.id]?.(openSignUp);
     } else {
       panel = (
         <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
@@ -145,7 +166,7 @@ export function SettingsSurface({
         aria-label="Settings sections"
         className="flex gap-1 overflow-x-auto border-b border-border bg-panel/75 px-4 py-2 backdrop-blur"
       >
-        {sections.filter(/** Hide sections the viewer cannot access. */ (each) =>
+        {SETTINGS_SECTIONS.filter(/** Hide sections the viewer cannot access. */ (each) =>
           sectionVisibleTo(each.audience, capabilities),
         ).map((each) => (
           <Link

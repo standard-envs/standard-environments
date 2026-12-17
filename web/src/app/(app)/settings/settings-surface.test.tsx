@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import * as identityStore from "@/lib/identity-store";
 
-import { CORE_SETTINGS_SECTIONS, composeSettingsSections } from "./settings-sections";
+import { CORE_SETTINGS_SECTIONS } from "./settings-sections";
 import { CORE_SECTION_BODY, SettingsSurface, composeSectionBodies } from "./settings-surface";
 
 const routerPush = vi.fn();
@@ -258,65 +258,93 @@ describe("SettingsSurface", () => {
     });
   });
 
-  it("keeps 1:1 parity between core sections and renderers and renders composed private sections with audience gating", /** Verify core parity, owner access, and non-owner denial for a composed private section. */ () => {
+  it("keeps 1:1 parity between core sections and renderers and renders mocked private extensions with audience gating", /** Verify core parity, owner access, and non-owner denial for build-time mocked extensions. */ async () => {
     const coreIds = CORE_SETTINGS_SECTIONS.map(/** Read core section id. */ (section) => section.id).sort();
     expect(Object.keys(CORE_SECTION_BODY).sort()).toEqual(coreIds);
 
-    const privateSections = composeSettingsSections([
-      { id: "private-probe", label: "Private probe", audience: "owner" },
-    ] as const);
     const privatePanel = vi.fn(/** Render the synthetic private settings panel. */ () => <p>private probe panel</p>);
-    const privateBodies = composeSectionBodies({ "private-probe": privatePanel });
+    vi.resetModules();
+    vi.doMock("./settings-extensions", /** Inject a synthetic private settings section. */ () => ({
+      EXTRA_SETTINGS_SECTIONS: [{ id: "private-probe", label: "Private probe", audience: "owner" }],
+    }));
+    vi.doMock("./settings-surface-extensions", /** Inject the matching private panel renderer. */ () => ({
+      EXTRA_SECTION_BODY: { "private-probe": privatePanel },
+    }));
+    try {
+      const mockedIdentityStore = await import("@/lib/identity-store");
+      const { SettingsSurface: MockedSettingsSurface } = await import("./settings-surface");
 
-    act(() => identityStore.setIdentity(identityStore.PRESETS.dev));
-    render(<SettingsSurface section="private-probe" sections={privateSections} bodies={privateBodies} />);
-    expect(screen.getByText("Private probe: not available for this identity.")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Private probe" })).toBeNull();
-    expect(privatePanel).not.toHaveBeenCalled();
+      mockedIdentityStore.setIdentity(mockedIdentityStore.PRESETS.dev);
+      render(<MockedSettingsSurface section="private-probe" />);
+      expect(screen.getByText("Private probe: not available for this identity.")).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Private probe" })).toBeNull();
+      expect(privatePanel).not.toHaveBeenCalled();
 
-    act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
-    expect(screen.getByRole("link", { name: "Private probe" })).toHaveAttribute("href", "/settings?section=private-probe");
-    expect(screen.getByText("private probe panel")).toBeInTheDocument();
-    expect(privatePanel).toHaveBeenCalledTimes(1);
+      act(() => mockedIdentityStore.setIdentity(mockedIdentityStore.PRESETS.admin));
+      expect(screen.getByRole("link", { name: "Private probe" })).toHaveAttribute("href", "/settings?section=private-probe");
+      expect(screen.getByText("private probe panel")).toBeInTheDocument();
+      expect(privatePanel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock("./settings-extensions");
+      vi.doUnmock("./settings-surface-extensions");
+      vi.resetModules();
+    }
   });
 
-  it("falls back safely when section is unknown or absent from a custom sections list", /** Verify SettingsSurface never crashes when section is missing from sections. */ () => {
+  it("falls back safely when section is unknown", /** Verify SettingsSurface falls back to credentials for an unrecognized section id. */ () => {
     render(<SettingsSurface section="no-such-section" />, { wrapper: DocsProvider });
     expect(screen.getByRole("link", { name: "Credentials" })).toHaveAttribute("aria-current", "page");
-
-    const customSections = [
-      { id: "custom-billing", label: "Custom billing", audience: "all" as const },
-    ] as const;
-    const customBodies = {
-      "custom-billing": /** Render the custom fallback panel. */ () => <p>custom billing panel</p>,
-    };
-    render(<SettingsSurface section="missing-id" sections={customSections} bodies={customBodies} />);
-    expect(screen.getByRole("link", { name: "Custom billing" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByText("custom billing panel")).toBeInTheDocument();
-
-    render(<SettingsSurface section="missing-id" sections={[]} bodies={{}} />);
   });
 
-  it("keeps core renderers authoritative if a cast extension collides with a core section id", /** Verify runtime precedence keeps core panel over a colliding owner-only extension renderer. */ () => {
-    const ownerOnlyPanel = vi.fn(/** Render a colliding owner-only extension panel. */ () => <p>owner-only override</p>);
-    const collidingBodies = composeSectionBodies(
-      { profile: ownerOnlyPanel } as unknown as Record<string, (openSignUp: boolean) => React.ReactNode>,
-    );
-    const collidingSections = [
-      ...CORE_SETTINGS_SECTIONS,
-      { id: "profile", label: "Owner profile", audience: "owner" as const },
-    ];
+  it("throws at module load when composed section bodies miss, add, or override a section id", /** Verify module-load parity check rejects missing, extra, and core-colliding renderers. */ async () => {
+    vi.resetModules();
+    vi.doMock("./settings-extensions", /** Inject an extra section with no renderer. */ () => ({
+      EXTRA_SETTINGS_SECTIONS: [{ id: "private-probe", label: "Private probe", audience: "owner" }],
+    }));
+    vi.doMock("./settings-surface-extensions", /** Omit the private section renderer. */ () => ({
+      EXTRA_SECTION_BODY: {},
+    }));
+    try {
+      await expect(import("./settings-surface")).rejects.toThrow("Missing settings section body: private-probe");
+    } finally {
+      vi.doUnmock("./settings-extensions");
+      vi.doUnmock("./settings-surface-extensions");
+      vi.resetModules();
+    }
 
-    render(<SettingsSurface section="profile" sections={collidingSections} bodies={collidingBodies} />);
-    expect(screen.getByText("profile controls mounted")).toBeInTheDocument();
-    expect(screen.queryByText("owner-only override")).toBeNull();
-    expect(ownerOnlyPanel).not.toHaveBeenCalled();
+    vi.doMock("./settings-extensions", /** Keep no extra sections. */ () => ({
+      EXTRA_SETTINGS_SECTIONS: [],
+    }));
+    vi.doMock("./settings-surface-extensions", /** Inject an orphan renderer with no matching section. */ () => ({
+      EXTRA_SECTION_BODY: { orphan: /** Render orphan panel. */ () => <p>orphan</p> },
+    }));
+    try {
+      await expect(import("./settings-surface")).rejects.toThrow("Unexpected settings section body: orphan");
+    } finally {
+      vi.doUnmock("./settings-extensions");
+      vi.doUnmock("./settings-surface-extensions");
+      vi.resetModules();
+    }
+
+    vi.doMock("./settings-extensions", /** Keep no extra sections. */ () => ({
+      EXTRA_SETTINGS_SECTIONS: [],
+    }));
+    vi.doMock("./settings-surface-extensions", /** Attempt to override a core section renderer. */ () => ({
+      EXTRA_SECTION_BODY: { profile: /** Render colliding owner panel. */ () => <p>owner-only override</p> },
+    }));
+    try {
+      await expect(import("./settings-surface")).rejects.toThrow("Duplicate settings section body: profile");
+    } finally {
+      vi.doUnmock("./settings-extensions");
+      vi.doUnmock("./settings-surface-extensions");
+      vi.resetModules();
+    }
 
     /** Compile-time check: reject extension renderer overriding a core section id. */
     function rejectCoreBodyOverride() {
       composeSectionBodies({
         // @ts-expect-error core section renderer cannot be overwritten by an extension
-        profile: ownerOnlyPanel,
+        profile: /** Render colliding panel. */ () => null,
       });
     }
     void rejectCoreBodyOverride;

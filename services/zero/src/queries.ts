@@ -1149,7 +1149,7 @@ export type CoreQueryHelpers = typeof coreQueryHelpers;
 
 /** Derive both the Zero query tree and argument validator map from core queries and paired extensions. */
 export function composeQueries<
-  TSchema extends ZeroSchema = Schema,
+  TSchema extends Schema = Schema,
   const Extra extends ValidatedQueryNamespaces<TSchema> = ValidatedQueryNamespaces<TSchema>,
 >(
   extra: Extra & ExtraQueryNamespaces<Extra, TSchema>,
@@ -1157,7 +1157,11 @@ export function composeQueries<
   const extraKeyed: Record<string, z.ZodType> = {};
   for (const [namespace, entries] of Object.entries(extra)) {
     for (const [name, definition] of Object.entries(entries)) {
-      extraKeyed[`${namespace}.${name}`] = definition.validator;
+      const key = `${namespace}.${name}`;
+      if (Object.hasOwn(CORE_KEYED_QUERIES, key)) {
+        throw new Error(`Duplicate Zero query name: ${key}`);
+      }
+      extraKeyed[key] = definition.validator;
     }
   }
   return {

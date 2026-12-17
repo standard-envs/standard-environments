@@ -29,32 +29,17 @@ export const CORE_SETTINGS_SECTIONS = [
 
 export type CoreSettingsSection = (typeof CORE_SETTINGS_SECTIONS)[number]["id"];
 
-/** Extension section tuples whose ids are unique and disjoint from `CORE_SETTINGS_SECTIONS`. */
-export type UniqueExtraSettingsSections<
-  Extra extends readonly SettingsSectionMeta[],
-  Seen extends string = CoreSettingsSection,
-> = Extra extends readonly [
-  infer Head extends SettingsSectionMeta,
-  ...infer Tail extends readonly SettingsSectionMeta[],
-]
-  ? readonly [
-      Head["id"] extends Seen ? never : Head,
-      ...UniqueExtraSettingsSections<Tail, Seen | Head["id"]>,
-    ]
-  : Extra extends readonly []
-    ? Extra
-    : {
-        readonly [K in keyof Extra]: Extra[K] extends SettingsSectionMeta
-          ? Extra[K]["id"] extends Seen
-            ? never
-            : Extra[K]
-          : Extra[K];
-      };
-
-/** Append private settings section metadata after core sections without mutating defaults. */
+/** Append private settings section metadata after core sections, throwing on any duplicate id. */
 export function composeSettingsSections<const Extra extends readonly SettingsSectionMeta[]>(
-  extra: Extra & UniqueExtraSettingsSections<Extra>,
+  extra: Extra,
 ): readonly ((typeof CORE_SETTINGS_SECTIONS)[number] | Extra[number])[] {
+  const seen = new Set<string>(CORE_SETTINGS_SECTIONS.map(/** Extract core section id. */ (section) => section.id));
+  for (const section of extra) {
+    if (seen.has(section.id)) {
+      throw new Error(`Duplicate settings section id: ${section.id}`);
+    }
+    seen.add(section.id);
+  }
   return [...CORE_SETTINGS_SECTIONS, ...extra];
 }
 

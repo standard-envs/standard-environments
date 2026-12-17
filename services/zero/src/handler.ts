@@ -3,7 +3,6 @@ import {
   mustGetQuery,
   type AnyCustomQuery,
   type AnyQueryRegistry,
-  type Schema as ZeroSchema,
   type SchemaQuery,
 } from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
@@ -18,7 +17,7 @@ import {
   type RunCountReader,
   type ValidatedQueryNamespaces,
 } from './queries.ts';
-import {schema, type SyncContext} from './schema.ts';
+import {schema, type Schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {tokenSubject} from './token.ts';
 
@@ -32,13 +31,13 @@ const QUERY_REGISTRY_BRAND: unique symbol = Symbol('QueryRegistry');
 /** Schema, Zero query registry, and derived argument validators built together by `createQueryRegistry`. */
 export type QueryRegistry = {
   readonly [QUERY_REGISTRY_BRAND]: true;
-  readonly schema: ZeroSchema;
+  readonly schema: Schema;
   readonly queries: AnyQueryRegistry;
   readonly keyedQueries: Readonly<Record<string, z.ZodType>>;
 };
-/** Build a QueryRegistry whose query tree and validators derive from `targetSchema`'s builder. */
+/** Build a QueryRegistry whose query tree and validators derive from a schema extending core `Schema`. */
 export function createQueryRegistry<
-  TSchema extends ZeroSchema,
+  TSchema extends Schema,
   const Extra extends ValidatedQueryNamespaces<TSchema>,
 >(
   targetSchema: TSchema,

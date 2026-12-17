@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createBuilder, defineQueryWithType, relationships, string, table} from '@rocicorp/zero';
+import {createBuilder, createSchema, defineQueryWithType, relationships, string, table} from '@rocicorp/zero';
 import {z} from 'zod';
 import {zeroEnvironment} from '../src/config.ts';
 import {createQueryRegistry, handleRequest, type QueryRegistry} from '../src/handler.ts';
@@ -73,10 +73,24 @@ test('composes a private table, relationship, query, handler registry and public
   assert.equal(composed.keyedQueries['privateFeature.probe'], probeArgs);
   const registry = createQueryRegistry(composedSchema, buildExtra);
 
-  // Compile-time checks: schema mismatches, unvalidated queries, core-name collisions, and unbranded registries fail tsc.
+  assert.throws(
+    /** Verify composeQueries rejects a runtime collision with a core query name. */ () =>
+      composeQueries({charges: {balance: extraQueries.privateFeature.probe}} as never),
+    /Duplicate Zero query name: charges\.balance/,
+  );
+
+  // Compile-time checks: non-core schemas, schema mismatches, unvalidated queries, core-name collisions, and unbranded registries fail tsc.
   const _typeChecks = /** Keep negative type assertions out of runtime execution while checked by tsc. */ () => {
+    const standaloneSchema = createSchema({
+      enableLegacyQueries: false,
+      enableLegacyMutators: false,
+      tables: [privateProbe] as const,
+      relationships: [] as const,
+    });
     const defineComposed = defineQueryWithType<typeof composedSchema, SyncContext>();
     const unvalidated = defineComposed(/** Query with no Zod validator. */ () => composedZql.privateProbe);
+    // @ts-expect-error createQueryRegistry requires a schema extending core Schema
+    createQueryRegistry(standaloneSchema, () => ({}));
     // @ts-expect-error extension query built for composedSchema cannot register against core schema
     createQueryRegistry(schema, () => extraQueries);
     // @ts-expect-error extension query without a Zod validator cannot compose
