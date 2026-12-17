@@ -80,12 +80,17 @@ export const CORE_SECTION_BODY: SettingsSectionBodies<CoreSettingsSection> = {
   activity: () => <Activity />,
 };
 
-/** Combine core and private settings panel renderers into one dispatch map. */
+/** Extension renderer map whose keys cannot collide with `CoreSettingsSection`. */
+export type ExtraSectionBodies<ExtraId extends string> = {
+  readonly [K in ExtraId]: K extends CoreSettingsSection ? never : SettingsSectionBody;
+};
+
+/** Combine core and private settings panel renderers into one dispatch map; core keys stay authoritative. */
 export function composeSectionBodies<ExtraId extends string>(
-  extra: SettingsSectionBodies<ExtraId>,
+  extra: ExtraSectionBodies<ExtraId>,
   core: SettingsSectionBodies<CoreSettingsSection> = CORE_SECTION_BODY,
 ): SettingsSectionBodies<CoreSettingsSection | ExtraId> {
-  return { ...core, ...extra } as SettingsSectionBodies<CoreSettingsSection | ExtraId>;
+  return { ...extra, ...core } as SettingsSectionBodies<CoreSettingsSection | ExtraId>;
 }
 
 /** Each section's body, keyed by its id in `settings-sections.ts`. */
@@ -114,6 +119,18 @@ export function SettingsSurface({
   const current = sections.find(/** Match the active section metadata. */ (each) => each.id === resolvedSection);
   const allowed = current ? sectionVisibleTo(current.audience, capabilities) : false;
   const activeTarget = current ? settingsDocsTarget(current.id) : undefined;
+  let panel: React.ReactNode = null;
+  if (current) {
+    if (allowed) {
+      panel = bodies[current.id]?.(openSignUp);
+    } else {
+      panel = (
+        <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
+          {current.label}: not available for this identity.
+        </p>
+      );
+    }
+  }
 
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_auto_1fr] min-h-0 min-w-0 overflow-clip">
@@ -154,15 +171,7 @@ export function SettingsSurface({
         tabIndex={activeTarget ? -1 : undefined}
         className="min-h-0 overflow-y-auto"
       >
-        {current ? (
-          allowed ? (
-            bodies[current.id]?.(openSignUp)
-          ) : (
-            <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
-              {current.label}: not available for this identity.
-            </p>
-          )
-        ) : null}
+        {panel}
       </div>
     </div>
   );

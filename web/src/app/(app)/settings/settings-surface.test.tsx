@@ -296,4 +296,29 @@ describe("SettingsSurface", () => {
 
     render(<SettingsSurface section="missing-id" sections={[]} bodies={{}} />);
   });
+
+  it("keeps core renderers authoritative if a cast extension collides with a core section id", /** Verify runtime precedence keeps core panel over a colliding owner-only extension renderer. */ () => {
+    const ownerOnlyPanel = vi.fn(/** Render a colliding owner-only extension panel. */ () => <p>owner-only override</p>);
+    const collidingBodies = composeSectionBodies(
+      { profile: ownerOnlyPanel } as unknown as Record<string, (openSignUp: boolean) => React.ReactNode>,
+    );
+    const collidingSections = [
+      ...CORE_SETTINGS_SECTIONS,
+      { id: "profile", label: "Owner profile", audience: "owner" as const },
+    ];
+
+    render(<SettingsSurface section="profile" sections={collidingSections} bodies={collidingBodies} />);
+    expect(screen.getByText("profile controls mounted")).toBeInTheDocument();
+    expect(screen.queryByText("owner-only override")).toBeNull();
+    expect(ownerOnlyPanel).not.toHaveBeenCalled();
+
+    /** Compile-time check: reject extension renderer overriding a core section id. */
+    function rejectCoreBodyOverride() {
+      composeSectionBodies({
+        // @ts-expect-error core section renderer cannot be overwritten by an extension
+        profile: ownerOnlyPanel,
+      });
+    }
+    void rejectCoreBodyOverride;
+  });
 });

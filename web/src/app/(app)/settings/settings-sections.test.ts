@@ -98,4 +98,18 @@ it("keeps unique core section ids and composes extra sections without changing p
   expect(settingsSectionFrom(encodedQuery.get("section") ?? undefined, composed)).toBe("billing&plan#1");
   expect(settingsSectionFrom("missing", [{ id: "custom-only", label: "Custom only", audience: "owner" }] as const)).toBe("custom-only");
   expect(new Set(composed.map(/** Extract composed id. */ (section) => section.id)).size).toBe(composed.length);
+
+  /** Compile-time check: reject core id collisions and duplicate extension ids. */
+  function rejectDuplicateExtensionIds() {
+    composeSettingsSections([
+      // @ts-expect-error core section id cannot be duplicated by an extension
+      { id: "profile", label: "Private profile", audience: "owner" },
+    ] as const);
+    composeSettingsSections([
+      { id: "custom-dup", label: "First", audience: "all" },
+      // @ts-expect-error duplicate extension section id is rejected at compile time
+      { id: "custom-dup", label: "Second", audience: "owner" },
+    ] as const);
+  }
+  void rejectDuplicateExtensionIds;
 });

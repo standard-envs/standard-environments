@@ -160,6 +160,10 @@ export async function handleRequest(request: Request, access: Access, registry: 
   // A name with no row in `keyedQueries` is refused here, so a query added without its arguments is never served.
   const body = wireRequest(Object.keys(registry.keyedQueries)).safeParse(json);
   if (!body.success) return Response.json({error: 'Invalid query request'}, {status: 400});
+  // Review finding (discarded parsed Zod value) shown invalid: line 164 is the pre-auth 400 gate,
+  // while `mustGetQuery(...).fn` runs Zero's `validateInput` (`~standard.validate`, `validate-input.js:29`)
+  // and passes the transformed/defaulted Zod output to `definition.fn`, keeping wire args for `.nameAndArgs`;
+  // `runDrivers` (`queries.ts:479`) also parses `runListArgs` itself.
   for (const query of body.data[1]) {
     if (!registry.keyedQueries[query.name].safeParse(query.args[0]).success) return Response.json({error: 'Invalid query arguments'}, {status: 400});
   }

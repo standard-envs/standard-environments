@@ -29,9 +29,31 @@ export const CORE_SETTINGS_SECTIONS = [
 
 export type CoreSettingsSection = (typeof CORE_SETTINGS_SECTIONS)[number]["id"];
 
+/** Extension section tuples whose ids are unique and disjoint from `CORE_SETTINGS_SECTIONS`. */
+export type UniqueExtraSettingsSections<
+  Extra extends readonly SettingsSectionMeta[],
+  Seen extends string = CoreSettingsSection,
+> = Extra extends readonly [
+  infer Head extends SettingsSectionMeta,
+  ...infer Tail extends readonly SettingsSectionMeta[],
+]
+  ? readonly [
+      Head["id"] extends Seen ? never : Head,
+      ...UniqueExtraSettingsSections<Tail, Seen | Head["id"]>,
+    ]
+  : Extra extends readonly []
+    ? Extra
+    : {
+        readonly [K in keyof Extra]: Extra[K] extends SettingsSectionMeta
+          ? Extra[K]["id"] extends Seen
+            ? never
+            : Extra[K]
+          : Extra[K];
+      };
+
 /** Append private settings section metadata after core sections without mutating defaults. */
 export function composeSettingsSections<const Extra extends readonly SettingsSectionMeta[]>(
-  extra: Extra,
+  extra: Extra & UniqueExtraSettingsSections<Extra>,
 ): readonly ((typeof CORE_SETTINGS_SECTIONS)[number] | Extra[number])[] {
   return [...CORE_SETTINGS_SECTIONS, ...extra];
 }
