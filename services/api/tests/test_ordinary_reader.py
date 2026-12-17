@@ -29,8 +29,9 @@ from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
 
 BUILT = datetime(2026, 12, 17, 6, 0, tzinfo=UTC)
 READER = SimpleNamespace(user_id="reader-1", is_admin=False)
-#: What the admission read returns: granted, organization member.
-COVERED = (True, False)
+#: What the admission read returns: granted, organization member, published and live.
+COVERED = (True, False, False)
+LIVE = (True, False, True)
 
 
 @pytest.fixture
@@ -166,8 +167,9 @@ async def test_a_covered_reader_is_served_the_stored_page_with_no_trial_check(
             0,
         ),
         (READER, None, True, "no_grant", 1),
-        (READER, (False, False), True, "no_grant", 1),
-        (READER, (True, True), True, "organization", 1),
+        (READER, (False, False, False), True, "no_grant", 1),
+        (READER, (True, True, False), True, "organization", 1),
+        (READER, (True, True, True), False, "organization", 1),
         (READER, COVERED, False, "extra", 1),
     ],
 )
@@ -193,6 +195,21 @@ async def test_a_reader_the_audience_does_not_cover_reads_as_before(
         f"leaderboard_reader_miss reason={reason}"
     ]
     assert str(BENCHMARK_ID) not in caplog.text and principal.user_id not in caplog.text
+
+
+async def test_a_reader_on_a_live_published_benchmark_is_not_checked_for_extra(
+    stored: SimpleNamespace, caplog
+) -> None:
+    """A published, live benchmark scores every account on the shared scope, so what a
+    reader holds of their own cannot differ the page: the extra check never runs."""
+    session = _Reads(LIVE, no_extra=False, row=stored)
+    caplog.set_level(logging.INFO)
+
+    page = await _read(session)
+
+    assert page is not None and len(page.items[0].evidence) == 5
+    session.scalar.assert_not_awaited()
+    assert "leaderboard_reader_miss" not in caplog.text
 
 
 async def test_a_page_replaced_after_the_checks_returns_none_not_building(
@@ -272,6 +289,12 @@ def test_the_checks_correlate_every_subquery() -> None:
                 dialect=postgresql.dialect(),
                 linting=COLLECT_CARTESIAN_PRODUCTS | WARN_LINTING,
             )
+
+
+def test_the_admission_row_is_granted_member_live() -> None:
+    """The caller unpacks the admission row by position, so the columns keep order."""
+    statement = ordinary_reader.audience_statement(READER, BENCHMARK_ID)
+    assert [c.name for c in statement.selected_columns] == ["granted", "member", "live"]
 
 
 def test_the_admission_read_leaves_the_stamp_to_the_page_read() -> None:
