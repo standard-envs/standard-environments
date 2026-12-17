@@ -508,18 +508,32 @@ def reader_fresh(benchmark_id: Any) -> sa.ColumnElement[bool]:
         totals.owner_id == manifest.benchmark_id,
         totals.creator == ORDINARY_AUDIENCE,
     )
-    # Two levels down, so only an explicit correlate keeps the outer manifest.
-    counted = (
-        sa.select(sa.func.count())
-        .select_from(totals)
-        .where(reader_rows, totals.task_key == expected.c.key)
-        .correlate(manifest, expected)
-        .scalar_subquery()
+    # Correlate to the outer manifest so reader rows are counted once per check.
+    actual = (
+        sa.select(
+            totals.task_key.label("key"),
+            sa.func.count().label("actual_rows"),
+        )
+        .where(reader_rows)
+        .group_by(totals.task_key)
+        .correlate(manifest)
+        .subquery("fresh_actual")
     )
-    wanted = (
-        sa.select(expected.c.rows)
-        .where(expected.c.key == totals.task_key)
-        .scalar_subquery()
+    mismatch = (
+        sa.exists()
+        .select_from(actual.join(expected, expected.c.key == actual.c.key, full=True))
+        .where(
+            sa.or_(
+                sa.and_(
+                    expected.c.rows > 0,
+                    sa.func.coalesce(actual.c.actual_rows, 0) != expected.c.rows,
+                ),
+                sa.and_(
+                    actual.c.actual_rows.is_not(None),
+                    sa.func.coalesce(expected.c.rows, 0) == 0,
+                ),
+            )
+        )
     )
     pairs = (
         sa.func.unnest(ask.family_orgs, ask.family_names)
@@ -547,10 +561,7 @@ def reader_fresh(benchmark_id: Any) -> sa.ColumnElement[bool]:
                 totals.creator == "",
                 totals.writer_version < WRITER_VERSION,
             ),
-            ~sa.exists()
-            .select_from(expected)
-            .where(expected.c.rows > 0, expected.c.rows != counted),
-            ~sa.exists().where(reader_rows, sa.func.coalesce(wanted, 0) == 0),
+            ~mismatch,
             ~sa.exists().where(ReaderChangeDebt.benchmark_id == manifest.benchmark_id),
             ~sa.exists().where(
                 sa.or_(

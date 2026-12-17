@@ -19,6 +19,15 @@ class LeaderboardTaskTotals(Base):
     sample order, and its kept attempts and successes; Zero does not publish it."""
 
     __tablename__ = "leaderboard_task_totals"
+    __table_args__ = (
+        sa.Index(
+            "ix_leaderboard_task_totals_writer_version",
+            "owner_kind",
+            "owner_id",
+            "creator",
+            "writer_version",
+        ),
+    )
 
     #: A `BOARD_OWNERS` kind: "benchmark" (owner scope) or "dataset" (community pool).
     owner_kind: Mapped[str] = mapped_column(sa.Text, primary_key=True)
