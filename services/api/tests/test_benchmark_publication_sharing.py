@@ -640,13 +640,14 @@ def publisher(monkeypatch):
         assert actual_session is session and benchmark_id == BENCHMARK
         state.events.append("mark-scope")
 
-    async def project(actual_session, owners):
-        """Record pre-lock score projection before board marks."""
+    async def project_then_mark(actual_session, mark_cb, owners=()):
+        """Record pre-lock score projection, then run the publication mark callback."""
         assert actual_session is session and list(owners) == [BENCHMARK]
         state.events.append("project")
+        await mark_cb()
 
     monkeypatch.setattr(
-        "ge_api.services.score_projection.project_before_locks", project
+        "ge_api.services.score_projection.project_then_mark", project_then_mark
     )
     monkeypatch.setattr(
         "ge_api.services.analyze_stats.mark_publication_scope_boards", mark_scope

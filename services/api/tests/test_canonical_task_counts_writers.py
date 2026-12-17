@@ -802,7 +802,7 @@ async def test_benchmark_publish_archive_delete_queue_families(
         "ge_api.services.campaign_comparison.mark_campaign_comparisons", AsyncMock()
     )
     monkeypatch.setattr(
-        "ge_api.services.score_projection.project_before_locks", AsyncMock()
+        "ge_api.services.score_projection.project_then_mark", AsyncMock()
     )
     monkeypatch.setattr(
         "ge_api.services.analyze_stats.mark_publication_scope_boards", AsyncMock()

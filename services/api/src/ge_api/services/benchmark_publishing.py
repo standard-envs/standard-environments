@@ -51,7 +51,7 @@ async def set_published(
     await lock_benchmark_writes(session, benchmark_id)
     from ge_api.services.analyze_stats import mark_publication_scope_boards
     from ge_api.services.canonical_task_counts import queue_benchmark_families
-    from ge_api.services.score_projection import project_before_locks
+    from ge_api.services.score_projection import project_then_mark
 
     if published:
         require_live(benchmark)
@@ -64,8 +64,11 @@ async def set_published(
         await session.flush()
         from ge_api.services.campaign_comparison import mark_campaign_comparisons
 
-        await project_before_locks(session, [benchmark_id])
-        await mark_publication_scope_boards(session, benchmark_id)
+        await project_then_mark(
+            session,
+            lambda: mark_publication_scope_boards(session, benchmark_id),
+            owners=[benchmark_id],
+        )
         await mark_campaign_comparisons(
             session, benchmarks={benchmark_id}, withdrawing=True
         )

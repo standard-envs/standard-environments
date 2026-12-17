@@ -89,3 +89,17 @@
   status: pass
   method: "Read okf/architectures/analyze-board.md lines 872-875 after edit against analyze_stats (_compared_task_ids, _listed_task_ids, build_model_setup), custom_benchmark_leaderboard (leaderboard_snapshots), and task_access (normalize_public_task_ids, benchmark_member_tasks_query); rest of note not re-read."
   details: "PR 4103 class 2 redesign: updated line 873 for normalize_public_task_ids and benchmark_member_tasks_query."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T08:15:02.913271Z"
+  kind: reread
+  status: pass
+  method: "Read okf/datasets/custom-benchmarks.md lines 348-356 and okf/architectures/analyze-board.md lines 872-875 after edit against benchmark_publishing.set_published (project_then_mark) and analyze_stats.mark_publication_scope_boards (DEFINITION marks + StoredBenchmarkRounds delete); rest of notes not re-read."
+  details: "PR 4103 round 6 (r4958807541, r4959048647): publish defers campaign/comparison follow via project_then_mark; mark_publication_scope_boards marks DEFINITION (dropping Zero keys and forcing live reads) and clears StoredBenchmarkRounds."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T08:15:02.913271Z"
+  kind: reread
+  status: pass
+  method: "Read okf/datasets/custom-benchmarks.md lines 348-356 and okf/architectures/analyze-board.md lines 872-875 after edit against benchmark_publishing.set_published (project_then_mark) and analyze_stats.mark_publication_scope_boards (DEFINITION marks + StoredBenchmarkRounds delete); rest of notes not re-read."
+  details: "PR 4103 round 6 (r4958807541, r4959048647): publish defers campaign/comparison follow via project_then_mark; mark_publication_scope_boards marks DEFINITION (dropping Zero keys and forcing live reads) and clears StoredBenchmarkRounds."

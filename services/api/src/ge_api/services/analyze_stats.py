@@ -2558,8 +2558,8 @@ async def mark_saved_groups(
 async def mark_publication_scope_boards(
     session: AsyncSession, benchmark_id: UUID
 ) -> None:
-    """Mark every stored board and setup of *benchmark_id* after a publication flip
-    and request its rebuild so boards and rounds recompute in the new scope."""
+    """Mark every board/setup `DEFINITION` (dropping Zero keys and forcing live reads)
+    and clear `StoredBenchmarkRounds` so stale pre-flip scores are never served."""
     await lock_owners(session, [benchmark_id])
     settings_ids = list(
         await session.scalars(
@@ -2569,7 +2569,7 @@ async def mark_publication_scope_boards(
         )
     )
     if settings_ids:
-        await mark_setups(session, "benchmark", settings_ids, DATA)
+        await mark_setups(session, "benchmark", settings_ids, DEFINITION)
     boards = list(
         await session.scalars(
             sa.union(
@@ -2583,7 +2583,12 @@ async def mark_publication_scope_boards(
         )
     )
     if boards:
-        await mark_boards(session, boards, DATA)
+        await mark_boards(session, boards, DEFINITION)
+    await session.execute(
+        sa.delete(StoredBenchmarkRounds).where(
+            StoredBenchmarkRounds.benchmark_id == benchmark_id
+        )
+    )
     request_rebuilds(session, [("benchmark", benchmark_id)], cause="publication")
 
 

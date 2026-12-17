@@ -807,3 +807,233 @@ async def test_leaderboard_snapshots_filters_members_with_public_task_when_live_
     assert "JOIN tasks" in pub_member_sql
     assert "generated_origin = 'unapproved'" in pub_member_sql
     assert "generated_origin" not in priv_member_sql
+
+
+async def test_set_published_defers_campaign_follow_until_after_publication_marks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Publishing uses `project_then_mark` (`defer=True`) so campaign/comparison
+    follows never run before `mark_publication_scope_boards`."""
+    from ge_api.services import (
+        benchmark_publishing,
+        campaign_cells,
+        campaign_comparison,
+        canonical_task_counts,
+        comparison_verdicts,
+    )
+
+    events: list[object] = []
+    bench = _benchmark(visibility="private")
+    bench.published_at = None
+    bench.published_by = None
+
+    async def fake_project(
+        _session: object, owners: object = (), *, defer: bool = False
+    ) -> tuple[set[UUID], set[tuple[str, str]]]:
+        """Record whether projection deferred campaign following."""
+        events.append(("project", list(cast(Any, owners)), defer))
+        return {uuid4()}, {("acme", "t")}
+
+    async def fake_mark_scope(_session: object, benchmark_id: UUID) -> None:
+        """Record publication-scope board marking."""
+        events.append(("mark_scope", benchmark_id))
+
+    async def fake_follow_jobs(
+        _session: object, _projected: object, *, families: object = ()
+    ) -> None:
+        """Record deferred campaign follow after marks."""
+        events.append(("follow_jobs", set(cast(Any, families))))
+
+    async def fake_follow_comp(_session: object, _projected: object) -> None:
+        """Record deferred comparison follow after campaigns."""
+        events.append("follow_comparisons")
+
+    async def fake_mark_camp(_session: object, **_kwargs: object) -> None:
+        """Record campaign comparison mark."""
+        events.append("mark_campaign_comparisons")
+
+    monkeypatch.setattr(
+        benchmark_publishing, "load_owned", AsyncMock(return_value=bench)
+    )
+    monkeypatch.setattr(benchmark_publishing, "require_live", lambda _b: None)
+    monkeypatch.setattr(benchmark_publishing, "require_approved_members", AsyncMock())
+    monkeypatch.setattr(benchmark_publishing, "publication_changed", AsyncMock())
+    monkeypatch.setattr(canonical_task_counts, "lock_benchmark_writes", AsyncMock())
+    monkeypatch.setattr(canonical_task_counts, "queue_benchmark_families", AsyncMock())
+    monkeypatch.setattr(score_projection, "project_before_locks", fake_project)
+    monkeypatch.setattr(analyze_stats, "mark_publication_scope_boards", fake_mark_scope)
+    monkeypatch.setattr(campaign_cells, "follow_queued_jobs", fake_follow_jobs)
+    monkeypatch.setattr(comparison_verdicts, "follow_comparisons", fake_follow_comp)
+    monkeypatch.setattr(
+        campaign_comparison, "mark_campaign_comparisons", fake_mark_camp
+    )
+
+    session = SimpleNamespace(flush=AsyncMock())
+    await benchmark_publishing.set_published(
+        cast(Any, session), ADMIN, BENCHMARK_ID, published=True
+    )
+
+    assert events == [
+        ("project", [BENCHMARK_ID], True),
+        ("mark_scope", BENCHMARK_ID),
+        ("follow_jobs", {("acme", "t")}),
+        "follow_comparisons",
+        "mark_campaign_comparisons",
+    ]
+
+
+async def test_mark_publication_scope_boards_uses_definition_and_clears_stored_rounds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Publication-scope invalidation marks setups/boards `DEFINITION` (dropping
+    Zero page keys and withholding stale pages) and deletes `StoredBenchmarkRounds`."""
+    from ge_api.services.analyze_parts import DEFINITION
+
+    setup_marks: list[tuple[str, list[UUID], str]] = []
+    board_marks: list[tuple[list[UUID], str]] = []
+    executed_sql: list[str] = []
+    rebuilds: list[tuple[object, str]] = []
+    settings_id, board_id = uuid4(), uuid4()
+
+    async def fake_mark_setups(
+        _session: object, kind: str, ids: list[UUID], why: str
+    ) -> None:
+        """Record setup mark kind and strength."""
+        setup_marks.append((kind, list(ids), why))
+
+    async def fake_mark_boards(_session: object, ids: list[UUID], why: str) -> None:
+        """Record board mark strength."""
+        board_marks.append((list(ids), why))
+
+    monkeypatch.setattr(analyze_stats, "lock_owners", AsyncMock())
+    monkeypatch.setattr(analyze_stats, "mark_setups", fake_mark_setups)
+    monkeypatch.setattr(analyze_stats, "mark_boards", fake_mark_boards)
+    monkeypatch.setattr(
+        analyze_stats,
+        "request_rebuilds",
+        lambda _s, targets, *, cause: rebuilds.append((targets, cause)),
+    )
+
+    class _Session:
+        """Serve setup/board ids and record executed statements."""
+
+        def __init__(self) -> None:
+            """Track scalar call index."""
+            self.calls = 0
+
+        async def scalars(self, _stmt: object) -> list[UUID]:
+            """Return one setup id then one board id."""
+            self.calls += 1
+            return [settings_id] if self.calls == 1 else [board_id]
+
+        async def execute(self, stmt: Any) -> None:
+            """Record compiled DELETE SQL."""
+            executed_sql.append(_compile(stmt))
+
+    await analyze_stats.mark_publication_scope_boards(
+        cast(Any, _Session()), BENCHMARK_ID
+    )
+
+    assert setup_marks == [("benchmark", [settings_id], DEFINITION)]
+    assert board_marks == [([board_id], DEFINITION)]
+    assert any("DELETE FROM stored_benchmark_rounds" in sql for sql in executed_sql)
+    assert rebuilds == [([("benchmark", BENCHMARK_ID)], "publication")]
+
+
+async def test_unpublish_marks_definition_and_clears_stored_rounds_before_campaigns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unpublishing routes through `_follow_dropped(..., mark_boards=True)` to apply
+    `DEFINITION` marks and clear `StoredBenchmarkRounds` before campaign follow."""
+    from ge_api.services import (
+        benchmark_publishing,
+        campaign_cells,
+        canonical_task_counts,
+        comparison_verdicts,
+        custom_benchmarks,
+    )
+    from ge_api.services.analyze_parts import DEFINITION
+
+    events: list[object] = []
+    bench = _benchmark(visibility="public")
+    bench.published_at = None
+    bench.published_by = None
+    settings_id, board_id = uuid4(), uuid4()
+
+    async def fake_project(
+        _session: object, owners: object = (), *, defer: bool = False
+    ) -> tuple[set[UUID], set[tuple[str, str]]]:
+        """Record deferred projection before owners/marks."""
+        events.append(("project", list(cast(Any, owners)), defer))
+        return set(), set()
+
+    async def fake_mark_setups(
+        _session: object, _kind: str, _ids: list[UUID], why: str
+    ) -> None:
+        """Record setup mark strength."""
+        events.append(("mark_setups", why))
+
+    async def fake_mark_boards(_session: object, _ids: list[UUID], why: str) -> None:
+        """Record board mark strength."""
+        events.append(("mark_boards", why))
+
+    async def fake_follow_jobs(*_args: object, **_kwargs: object) -> None:
+        """Record campaign follow after publication marks."""
+        events.append("follow_jobs")
+
+    monkeypatch.setattr(
+        benchmark_publishing, "load_owned", AsyncMock(return_value=bench)
+    )
+    monkeypatch.setattr(benchmark_publishing, "close_listing", AsyncMock())
+    monkeypatch.setattr(benchmark_publishing, "close_benchmark_pages", AsyncMock())
+    monkeypatch.setattr(benchmark_publishing, "publication_changed", AsyncMock())
+    monkeypatch.setattr(canonical_task_counts, "lock_benchmark_writes", AsyncMock())
+    monkeypatch.setattr(canonical_task_counts, "queue_benchmark_families", AsyncMock())
+    monkeypatch.setattr(score_projection, "project_before_locks", fake_project)
+    monkeypatch.setattr("ge_api.services.lock_order.lock_owners", AsyncMock())
+    monkeypatch.setattr(analyze_stats, "lock_owners", AsyncMock())
+    monkeypatch.setattr(analyze_stats, "mark_setups", fake_mark_setups)
+    monkeypatch.setattr(analyze_stats, "mark_boards", fake_mark_boards)
+    monkeypatch.setattr(analyze_stats, "request_rebuilds", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        custom_benchmarks, "_member_families", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(campaign_cells, "follow_queued_jobs", fake_follow_jobs)
+    monkeypatch.setattr(comparison_verdicts, "follow_comparisons", AsyncMock())
+
+    class _Session:
+        """Answer campaign, member, setup and board queries while logging DELETEs."""
+
+        def __init__(self) -> None:
+            """Initialize call counter and SQL log."""
+            self.calls = 0
+
+        async def flush(self) -> None:
+            """No-op flush."""
+            return None
+
+        async def scalars(self, _stmt: object) -> list[Any]:
+            """Return no live campaigns, no members, one setup, one board."""
+            self.calls += 1
+            if self.calls == 3:
+                return [settings_id]
+            if self.calls == 4:
+                return [board_id]
+            return []
+
+        async def execute(self, stmt: Any) -> None:
+            """Record StoredBenchmarkRounds deletion."""
+            if "DELETE FROM stored_benchmark_rounds" in _compile(stmt):
+                events.append("delete_stored_rounds")
+
+    await benchmark_publishing.set_published(
+        cast(Any, _Session()), ADMIN, BENCHMARK_ID, published=False
+    )
+
+    assert events == [
+        ("project", [BENCHMARK_ID], True),
+        ("mark_setups", DEFINITION),
+        ("mark_boards", DEFINITION),
+        "delete_stored_rounds",
+        "follow_jobs",
+    ]
