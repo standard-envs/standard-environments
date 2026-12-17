@@ -195,30 +195,38 @@ class LocalFileStorage:
 
     # -- writes ----------------------------------------------------------
 
-    def _put_bytes_sync(self, data: bytes, content_type: str | None) -> StoredObject:
+    def _put_bytes_sync(
+        self, data: bytes, content_type: str | None, newly_stored: bool = False
+    ) -> StoredObject:
+        """Link the complete sibling into CAS once, even across concurrent writers."""
         digest = self.digest_of(data)
         target = self._path_for(digest)
+        created = False
         if not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
-            # Write-then-rename: a reader must never see a partial blob, and a
-            # crash mid-write must not leave one addressed by a digest it does
-            # not actually have.
             fd, tmp_name = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
             try:
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(data)
-                os.replace(tmp_name, target)
-            except BaseException:
+                with suppress(FileExistsError):
+                    os.link(tmp_name, target)
+                    created = True
+            finally:
                 Path(tmp_name).unlink(missing_ok=True)
-                raise
-        return StoredObject(
-            digest=digest, size_bytes=len(data), content_type=content_type
-        )
+        size = len(data) if not newly_stored or created else 0
+        return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
 
     async def put_bytes(
-        self, data: bytes, *, content_type: str | None = None
+        self,
+        data: bytes,
+        *,
+        content_type: str | None = None,
+        newly_stored: bool = False,
     ) -> StoredObject:
-        return await asyncio.to_thread(self._put_bytes_sync, data, content_type)
+        """Report payload size or only the bytes this writer created."""
+        return await asyncio.to_thread(
+            self._put_bytes_sync, data, content_type, newly_stored
+        )
 
     def _put_file_sync(
         self, source: Path, expected_digest: str, content_type: str | None
@@ -478,7 +486,7 @@ class LocalFileStorage:
         one identity and `archive_digest` stays meaningful (it just names a
         manifest rather than a tarball).
 
-        New blobs are copied through a temporary file and atomically renamed.
+        New blobs are staged and linked into CAS only when absent.
         Materialised workspaces are copies too: they must never share an inode
         with immutable CAS, or an editor save could mutate old revisions.
         """
@@ -503,11 +511,11 @@ class LocalFileStorage:
                         shutil.copyfileobj(source_file, stage)
                     if _sha256_file(Path(tmp_name)) != digest:
                         raise ValueError(f"source changed while layering: {path}")
-                    os.replace(tmp_name, target)
-                    stored_bytes += target.stat().st_size
-                except BaseException:
+                    with suppress(FileExistsError):
+                        os.link(tmp_name, target)
+                        stored_bytes += target.stat().st_size
+                finally:
                     Path(tmp_name).unlink(missing_ok=True)
-                    raise
             mode = (
                 EXECUTABLE_MODE
                 if stat.S_IMODE(path.stat().st_mode) & 0o111

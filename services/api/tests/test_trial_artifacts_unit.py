@@ -887,3 +887,23 @@ def test_member_lookup_reads_one_key_without_discovering_other_files():
         )
         is None
     )
+
+
+def test_member_discovery_streams_without_sorting_or_buffering_other_seats():
+    """Consume the first visible member without visiting the next member."""
+    from dataclasses import replace
+
+    first = "job/trial/agent/lead/trajectory.json"
+
+    class StreamingManifest(dict):
+        """The next file cannot be read until a consumer has taken the first."""
+
+        def __iter__(self):
+            """Detect collection of the whole manifest before serving a row."""
+            yield first
+            raise AssertionError("read ahead of the first member")
+
+    resolved, _ = _stored_resolved("job/trial", {first: b"{}"})
+    tree = replace(resolved.tree, entries=StreamingManifest(resolved.tree.entries))
+    team = replace(resolved, agent_name="team-harness", tree=tree)
+    assert next(iter(ta._team_entries(team))).name == "agent/lead/trajectory.json"

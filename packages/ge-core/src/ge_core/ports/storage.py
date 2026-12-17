@@ -96,8 +96,14 @@ class ObjectStorage(Protocol):
     """
 
     async def put_bytes(
-        self, data: bytes, *, content_type: str | None = None
-    ) -> StoredObject: ...
+        self,
+        data: bytes,
+        *,
+        content_type: str | None = None,
+        newly_stored: bool = False,
+    ) -> StoredObject:
+        """With newly_stored, only the writer that created the blob reports its size."""
+        ...
 
     async def put_file(
         self,

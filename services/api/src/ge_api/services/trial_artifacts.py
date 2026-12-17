@@ -879,41 +879,40 @@ def _team_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
     return entry
 
 
-def _team_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
-    """Keep member trajectories separate from sequential steps."""
+def _team_entries(resolved: ResolvedTrialArtifacts) -> Iterator[_Entry]:
+    """Stream visible member paths from the manifest or local agent directory."""
     if resolved.agent_name != TEAM_HARNESS:
-        return []
-    entries: list[_Entry] = []
+        return
     if resolved.tree is not None:
         prefix = f"{resolved.trial_dir.as_posix()}/"
+        agents = prefix + "agent/"
         for path in resolved.tree.entries:
             if (
-                path.startswith(prefix + "agent/")
+                path.startswith(agents)
                 and path.endswith("/trajectory.json")
                 and (entry := _team_entry(resolved, path[len(prefix) :]))
             ):
-                entries.append(entry)
-    else:
-        with (
-            suppress(OSError),
-            os.scandir(Path(resolved.trial_dir) / "agent") as members,
-        ):
-            for member in members:
-                if member.is_dir(follow_symlinks=False) and (
-                    entry := _team_entry(
-                        resolved, f"agent/{member.name}/trajectory.json"
-                    )
-                ):
-                    entries.append(entry)
-    return sorted(entries, key=lambda entry: entry.name)
+                yield entry
+        return
+    with suppress(OSError), os.scandir(Path(resolved.trial_dir) / "agent") as members:
+        for member in members:
+            if member.is_dir(follow_symlinks=False) and (
+                entry := _team_entry(resolved, f"agent/{member.name}/trajectory.json")
+            ):
+                yield entry
+
+
+def _listed_entries(resolved: ResolvedTrialArtifacts) -> Iterator[_Entry]:
+    """Discover members only for listings and display preparation."""
+    yield from _catalog(resolved)
+    yield from _team_entries(resolved)
 
 
 def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
-    """Every name this module will resolve, for this trial. Nothing else."""
+    """Non-member traces and reports for this trial."""
     trajectories = _agent_trajectory_entries(resolved)
     entries = [
         *trajectories,
-        *_team_entries(resolved),
         _Entry(
             name="harbor.log",
             kind="harbor-log",
@@ -1362,7 +1361,7 @@ def list_grading_reports(resolved: ResolvedTrialArtifacts) -> dict[str, int]:
 def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
     """The trace and output entries that exist and are safe. Blocking."""
     rows: list[TrialArtifactRead] = []
-    for entry in _catalog(resolved):
+    for entry in _listed_entries(resolved):
         found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
         if found is None:
             continue
@@ -1416,7 +1415,7 @@ def trajectory_paths(resolved: ResolvedTrialArtifacts) -> list[str]:
     alone so no output archive is scanned. Blocking."""
     return [
         entry.name
-        for entry in _catalog(resolved)
+        for entry in _listed_entries(resolved)
         if entry.kind == "agent-trajectory"
         and _unmasked(resolved, entry.name)
         and _stat_entry(entry) is not None

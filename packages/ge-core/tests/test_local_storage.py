@@ -600,3 +600,28 @@ async def test_bytes_read_counts_a_read_whose_caller_was_cancelled(
 
     assert await asyncio.to_thread(counted.wait, 5)
     assert storage.bytes_read == len(b"cancelled but read")
+
+
+async def test_concurrent_layer_writers_count_one_new_file(
+    tmp_path: Path, storage: LocalFileStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two writers can each see the same file missing before either publishes it."""
+    root = tmp_path / "task"
+    root.mkdir()
+    payload = b"one file"
+    (root / "task.toml").write_bytes(payload)
+    target = storage._path_for(storage.digest_of(payload))
+    exists = Path.exists
+    ready = threading.Barrier(2, timeout=0.8)
+
+    def align(path: Path) -> bool:
+        """Let both calls see the initial miss."""
+        present = exists(path)
+        if path == target and not present:
+            ready.wait()
+        return present
+
+    monkeypatch.setattr(Path, "exists", align)
+    results = await asyncio.gather(*(storage.put_dir_layered(root) for _ in range(2)))
+    assert sorted(row.size_bytes for row in results) == [0, len(payload)]
+    assert target.read_bytes() == payload

@@ -148,3 +148,21 @@
   kind: reread
   status: pass
   method: "Read upload kind routing and retry behavior in upload_sessions.finalize against the trace finalize section and checked trace_upload_finalize.record_upload. Trace groups still return before task-only _finalize or _indexed. Did not reread the conversion sections."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:40:57.023342Z"
+  kind: reread
+  status: pass
+  method: "Checked team member discovery, catalog consumers and the one-member reader against the display and ADR passages. Compared both stores' creation outcomes with derive_bundle, tree_entries and _store_plugin_version for the CAS receipt and archive sections. Ran the controlled two-writer races, timed member discovery, and ran 505 affected tests. Did not recheck unrelated retrieval and transport paths."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:40:57.023342Z"
+  kind: reread
+  status: pass
+  method: "Checked team member discovery, catalog consumers and the one-member reader against the display and ADR passages. Compared both stores' creation outcomes with derive_bundle, tree_entries and _store_plugin_version for the CAS receipt and archive sections. Ran the controlled two-writer races, timed member discovery, and ran 505 affected tests. Did not recheck unrelated retrieval and transport paths."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:40:57.023342Z"
+  kind: reread
+  status: pass
+  method: "Checked team member discovery, catalog consumers and the one-member reader against the display and ADR passages. Compared both stores' creation outcomes with derive_bundle, tree_entries and _store_plugin_version for the CAS receipt and archive sections. Ran the controlled two-writer races, timed member discovery, and ran 505 affected tests. Did not recheck unrelated retrieval and transport paths."

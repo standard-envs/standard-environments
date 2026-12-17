@@ -2502,3 +2502,16 @@ async def test_archive_overlay_keeps_the_source_unchanged(tmp_path: Path) -> Non
     assert (target / "task.toml").read_bytes() == b"stored declaration"
     assert (target / "other").read_bytes() == b"keep"
     assert (source / "task.toml").read_bytes() == b"original"
+
+
+async def test_counted_byte_writes_charge_only_the_winner() -> None:
+    """A single-flight follower and a later duplicate both reuse the same object."""
+    client = FakeStorageClient(delay_seconds=0.01)
+    storage = gcs_storage(client, BUCKET)
+    payload = b"shared task declaration"
+    writes = await asyncio.gather(
+        *(storage.put_bytes(payload, newly_stored=True) for _ in range(2))
+    )
+    assert sorted(row.size_bytes for row in writes) == [0, len(payload)]
+    assert (await storage.put_bytes(payload, newly_stored=True)).size_bytes == 0
+    assert (await storage.put_bytes(payload)).size_bytes == len(payload)

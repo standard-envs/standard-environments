@@ -743,15 +743,19 @@ class GcsStorage:
         return True
 
     async def put_bytes(
-        self, data: bytes, *, content_type: str | None = None
+        self,
+        data: bytes,
+        *,
+        content_type: str | None = None,
+        newly_stored: bool = False,
     ) -> StoredObject:
+        """Report payload size or only the bytes this writer created."""
         digest = digest_bytes(data)
-        await self._singleflight(
+        created, leader = await self._singleflight(
             digest, lambda: self._upload_bytes(digest, data, content_type)
         )
-        return StoredObject(
-            digest=digest, size_bytes=len(data), content_type=content_type
-        )
+        size = len(data) if not newly_stored or (created and leader) else 0
+        return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
 
     async def _put_staged_file(
         self,

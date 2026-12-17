@@ -101,7 +101,6 @@ from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     LayerEntry,
-    digest_bytes,
     encode_layer_manifest,
     tree_entries,
 )
@@ -730,11 +729,10 @@ async def _store_plugin_version(
     if versioned == task:
         return stored
     (opened.root / "task.toml").write_bytes(versioned)
-    present = newly_stored and await storage.exists(digest_bytes(versioned))
-    derived, _ = await derive_bundle(storage, opened.entries, opened.changes())
-    added = derived.size_bytes - len(task)
-    if newly_stored:
-        added = 0 if present else derived.size_bytes
+    derived, _ = await derive_bundle(
+        storage, opened.entries, opened.changes(), newly_stored=newly_stored
+    )
+    added = derived.size_bytes if newly_stored else derived.size_bytes - len(task)
     return StoredObject(
         digest=derived.digest,
         size_bytes=stored.size_bytes + added,

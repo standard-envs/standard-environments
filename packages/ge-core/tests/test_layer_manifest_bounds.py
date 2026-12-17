@@ -186,3 +186,18 @@ def test_internal_symlinks_digest_a_non_utf8_link_text(tmp_path: Path) -> None:
     os.symlink(b"caf\xe9", os.fsencode(tmp_path / "link"))
 
     assert strict_tree_digest(tmp_path, internal_symlinks=True).startswith("sha256:")
+
+
+def test_archive_bounds_ignore_paths_excluded_from_tar(tmp_path: Path) -> None:
+    """Only the regular file consumes the archive fingerprint's path budget."""
+    from ge_core.layer_manifest import manifest_entry_bytes
+
+    (tmp_path / "a").write_bytes(b"data")
+    (tmp_path / "link").symlink_to("a")
+    os.mkfifo(tmp_path / "pipe")
+    for bound in (
+        {"max_manifest_bytes": manifest_entry_bytes("a")},
+        {"max_entries": 1},
+    ):
+        entries = tree_entries(tmp_path, archive_only=True, **bound)
+        assert [entry.path for entry in entries] == ["a"]

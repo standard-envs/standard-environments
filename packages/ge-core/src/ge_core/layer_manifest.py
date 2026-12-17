@@ -235,6 +235,8 @@ def tree_entries(
     # sorted; empty files bypass the byte bound, hence the entry and manifest
     # bounds (Codex PR 397 r2/r3: path metadata is unbounded by file size).
     for path in root.rglob("*"):
+        if archive_only and not is_archive_member(path.lstat().st_mode):
+            continue
         if max_entries is not None and len(paths) >= max_entries:
             raise LayerManifestError(f"tree exceeds {max_entries} entries")
         if max_manifest_bytes is not None:

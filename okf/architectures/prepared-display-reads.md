@@ -70,7 +70,9 @@ steps. A normal step fits one chunk; larger steps use ordered fragments, each no
 than 128 KiB of UTF-8. The browser requests eight chunks at a time and renders complete
 steps as they arrive. The root trajectory, retained step trajectories and each
 `team-harness` member's `agent/<member>/trajectory.json` use the same contract.
-The catalog discovers member files once per listing. Reading one seat looks up its
+Artifact listing and playback preparation stream member names from the retained
+manifest or local directory into their results. They keep no second sorted list.
+Reading a report skips member discovery. Reading one seat looks up its
 path directly with the same masking and file checks. A team-only source revision
 lets backfill discover members of older trials. A preserved root stays readable
 while a request for a missing member queues preparation. Once the root is current,

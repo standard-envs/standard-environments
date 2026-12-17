@@ -610,3 +610,34 @@ async def test_layered_team_receipt_counts_new_declaration_once(
     assert imported.stored.size_bytes == sum(
         p.stat().st_size for p in dest.rglob("*") if p.is_file()
     )
+
+
+async def test_team_receipts_race_for_one_declaration(
+    tmp_path, bundle_storage, monkeypatch
+):
+    """Two prepares sharing the authored tree pay for one declaration between them."""
+    import asyncio
+
+    root = _team_tree(tmp_path)
+    await bundle_storage.put_dir_layered(root)
+    publish = bundle_storage.put_bytes
+    ready = asyncio.Barrier(2)
+
+    async def together(data, **kwargs):
+        """Align the two preparations just before publishing the replacement."""
+        if b"\n# se-team-plugins-sha256=" in data:
+            await ready.wait()
+        return await publish(data, **kwargs)
+
+    monkeypatch.setattr(bundle_storage, "put_bytes", together)
+    async with asyncio.timeout(0.9):
+        first, second = await asyncio.gather(
+            prepare_bundle(bundle_storage, root), prepare_bundle(bundle_storage, root)
+        )
+    assert first.archive_digest == second.archive_digest
+    dest = tmp_path / "download"
+    await bundle_storage.materialise_dir(first.archive_digest, dest)
+    assert sorted([first.stored.size_bytes, second.stored.size_bytes]) == [
+        0,
+        (dest / "task.toml").stat().st_size,
+    ]
