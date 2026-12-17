@@ -255,7 +255,10 @@ def set_clone_password(
 
 
 def failure(kind: str, out: dict[str, Any]) -> str | None:
-    """Why a finished run did not prove the restore, or None when it did."""
+    """Why a finished run failed its data probes, or None when they passed."""
+    # Review, shown invalid: created_at records transaction start, and the
+    # restore point is echoed only for seconds_before_point diagnostics. Failing
+    # on negative delta or adding a provenance gate is barred by Code rule 14.
     if kind == "app" and "alembic_version" not in out:
         return "alembic_version unreadable: the app check did not finish"
     if kind == "app" and not out["alembic_version"]:
@@ -281,6 +284,9 @@ async def main(argv: list[str]) -> None:
     started = time.monotonic()
     token = gcloud("auth", "print-access-token", f"--account={account}")
     scope = (f"--project={project}", f"--account={account}")
+    # Review, shown invalid: refusal() already blocks source instances and bad
+    # dates, and runbook clones carry no extra labels. Adding a pre-write label
+    # or clone-provenance refusal before password rotation is barred by Code rule 14.
     connection_name = gcloud(
         "sql", "instances", "describe", clone, *scope, "--format=value(connectionName)"
     )
