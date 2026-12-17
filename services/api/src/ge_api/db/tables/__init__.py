@@ -284,6 +284,8 @@ from ge_api.db.tables.leaderboard_totals import (
     LeaderboardTaskTotals,
     LeaderboardTotalsAudience,
     LeaderboardTotalsCreator,
+    ReaderChangeAsk,
+    ReaderChangeDebt,
 )
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
@@ -632,6 +634,8 @@ __all__ = [
     "LeaderboardTaskTotals",
     "LeaderboardTotalsAudience",
     "LeaderboardTotalsCreator",
+    "ReaderChangeAsk",
+    "ReaderChangeDebt",
     "LeaderboardModelGroup",
     "LeaderboardModelSettings",
     "LedgerEntry",

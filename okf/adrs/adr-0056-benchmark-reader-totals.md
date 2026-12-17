@@ -16,6 +16,9 @@ sources:
   - "services/api/src/ge_api/services/benchmark_access.py"
   - "services/api/src/ge_api/services/task_access.py"
   - "services/api/tests/test_benchmark_reader_totals.py"
+  - "services/api/src/ge_api/services/reader_changes.py"
+  - "services/api/migrations/versions/20261216_reader_change_asks.py"
+  - "services/api/tests/test_reader_changes.py"
 related:
   - "okf/architectures/analyze-board.md"
   - "okf/adrs/adr-0049-leaderboard-first-read.md"
@@ -78,7 +81,7 @@ record holds the parts later PRs build on.
    or a rollback's owner write counts too, and a TRUNCATE deletes every audience row. The
    `audience:ordinary` row is the manifest: its own generation, the owner generation it was
    built on, the families compared, the replaced keys with their row counts, and its writer
-   version (`READER_WRITER_VERSION`, 1). `covered` holds only when all of these are true: the
+   version (`READER_WRITER_VERSION`, 1; 2 since decision 9). `covered` holds only when all of these are true: the
    manifest is at that writer version or newer; it was built on the owner's current generation
    (a missing owner row counts as 0); no owner row is below `WRITER_VERSION`; and each replaced
    key's nonzero row count matches its stored reader rows. The drain's `store_task_totals`
@@ -103,6 +106,84 @@ record holds the parts later PRs build on.
    each under its owner lock and in its own commit. It covers every custom benchmark and every
    id with an audience row, logs `leaderboard reader totals backfill benchmarks=<n> stored=<n>
    ms=<n>`, and fails the pass after the rest are stored, so the pass is retried.
+9. **A change the drain never sees is routed as debt (STA-878c).**
+   - *Capture.* Each table in the table below has its own `capture_reader_change_<table>()`
+     function (revision `0f5f56b23476`), rendered with no dynamic SQL from
+     `reader_changes.CAPTURE_SOURCES`, of which the migration keeps a frozen copy. Its triggers
+     run in the writer's statement. An update fires the function once per row, and only when the
+     row's compared columns are `IS DISTINCT FROM` their old values, so an update that changes
+     none calls no function. An insert or a delete fires it once per statement, and a statement
+     with no rows returns at once. Each call appends one `reader_change_asks` row naming the
+     benchmarks, run groups, task families and configuration digests of its old and new rows,
+     and sends `queue:reader-changes`; a multi-row update appends one ask per changed row. A
+     TRUNCATE appends an `everything` ask. The triggers are immediate, so ADR-0054's deferred
+     lock order gains no pass. Updates moved to row triggers after statement triggers with a
+     dynamic compare added 26 % to 325 % (median) to updates that changed nothing.
+   - *Two update triggers differ.* `score_refresh_queue` compares its whole row
+     (`OLD IS DISTINCT FROM NEW`), which is every column it has; a test pins that column set.
+     `trial_outcomes` also names its compared columns in `UPDATE OF`, so the projector's
+     projected_at-only write fires nothing. `UPDATE OF` misses a compared column that a BEFORE
+     trigger sets without the statement naming it. On 2026-12-16 an uncut
+     `git grep -n -i -E "BEFORE (INSERT|UPDATE|DELETE|TRUNCATE)" -- services/api/migrations`
+     gave 99 lines in 46 files, and none of those files mentions `trial_outcomes`; the nine
+     sites that take their table from a variable (eight of those lines and one spelled
+     `BEFORE {events}`) loop over lists without it. App code creates no BEFORE trigger on it,
+     and the scratch database at this revision has none. A BEFORE trigger later added to
+     `trial_outcomes` must set no compared column, or this trigger drops `UPDATE OF`.
+   - *Routing.* The control worker's `reader_change_asks` consumer reads every visible ask
+     `FOR UPDATE`. For each benchmark an ask can move it inserts `reader_change_debts
+     (benchmark_id, ask_id, families)`, deletes exactly the ask ids it read (no watermark) and
+     asks those benchmarks' rebuilds, all in one commit. Asks reach benchmarks through current
+     state and through each manifest's stored dependencies: a group through `run_groups` and
+     manifest `group_ids`, and a family through `_holdings` of it, the families a returned fork
+     counts under and the forks returned to it, and manifest `held_families`. A digest reaches
+     the benchmarks with totals in that configuration, and `everything` reaches every benchmark.
+     A family's debt names its families, and any other debt is whole.
+   - *The reader step.* `store_reader_debt` ends `rebuild_benchmark`. Under the owner lock it
+     rewrites the answer and deletes exactly the debt rows it read, in one commit. The rewrite is
+     narrowed when every debt names families and the answer is covered, and whole otherwise. A
+     failure keeps the debt and fails the pass, which the workflow reruns, and
+     `ask_owed_rebuilds` starts every benchmark with debt at the start pass. The step never waits
+     for a pending or failed score row: that row's own dequeue, failure or retry asks again.
+   - *Dependencies.* The manifest stores `group_ids` (the benchmark's run groups) and
+     `held_families` (families held by member or slot, every family a fork return ties to
+     one, both the forks returned to it and the parent of a held fork, and the families its
+     answer holds). `returned_pairs()` states that relation once, for routing and for these
+     dependencies, so `reader_fresh` also sees a change to a held fork's parent.
+     `READER_WRITER_VERSION` is 2, so every 878b manifest reads as uncovered and the start pass
+     rewrites each one once.
+   - *Freshness.* `reader_fresh(benchmark_id)` is one SQL expression. It holds in the reading
+     statement's snapshot only when the answer is covered as in decision 7 and has its
+     dependencies, the benchmark owes no debt, no waiting ask names the benchmark, one of its
+     groups or families, a digest its totals hold, or everything, and no score queue row names
+     one of its families. The digest clause reaches the benchmarks routing does, so a digest
+     ask leaves every other benchmark fresh. Nothing reads it until STA-879.
+   - *Not captured.* Accounts, identities, organization members and shares: the scope is built
+     with no account (decision 2) and reads none of their columns, and each read checks the
+     reader's own grant. A run group's pause, cancel, submitter and organization:
+     `_group_round_scope` (`leaderboard_groups.py:178-314`) reads none of them, and runs they
+     start or stop arrive as membership and job rows.
+
+   Every term the ordinary scope reads, with what records its change and the key that reaches
+   benchmark B. "Queue" is the existing `queue_score_refresh` trigger on that table: its row's
+   insert and dequeue ask for the family through the `score_refresh_queue` capture.
+
+   | Term | Columns read | Recorded by | Key that reaches B |
+   |---|---|---|---|
+   | `task_visible_to(None, B)`: `public_task()`, curated or listed and accepted | `tasks.visibility`, `state` | queue on `tasks` | family, held by B |
+   | `public_task()`: `public_member()`, T in a published, live P, approved | P's `visibility`, `archived_at`, `deletion_started_at`; P's `custom_benchmark_tasks`; `tasks.generated_origin` | capture on `custom_benchmarks` and `custom_benchmark_tasks` (P and its members' families); queue on both and on `tasks` | family, held by B |
+   | `public_task()`: `returned_fork()` | `task_run_returns` fork and parent; parent `tasks.visibility` | capture and queue on `task_run_returns` (parent and fork); queue on `tasks` | parent's family, held by B with its forks; a held fork's parent is held too, so a parent's change reaches and unfreshens its forks' holders |
+   | `task_visible_to(None, B)`: B's own approved member while B is unpublished | B's `custom_benchmark_tasks`; B's publication columns; `tasks.generated_origin` | capture on `custom_benchmark_tasks` and `custom_benchmarks`; queue on `tasks` | benchmark B |
+   | newer task versions (`pinned_version_of`) | `tasks.org`, `name`, `version`, `digest` | capture on `tasks` (`digest`); queue on `tasks` | family |
+   | `shared_group(None, g, B)`: the group's benchmark and its publication | `run_groups.custom_benchmark_id`; `custom_benchmarks` publication columns | capture on `run_groups` and `custom_benchmarks` | benchmark and group (old and new side) |
+   | `shared_group`: `~private_group` | `run_groups.owner_only`; `run_group_task_revisions` | capture on both | group |
+   | `shared_group`: `~unapproved_group` | `run_group_tasks`; `tasks.generated_origin` | capture on `run_group_tasks`; capture on `tasks` (`generated_origin`, keyed by each `run_group_tasks` group of the task); queue on `tasks` | group, so one member's mark rebuilds every family of each of its groups; family |
+   | slots and membership (`MEMBERSHIP_TABLES`) | `run_group_tasks`, `run_group_jobs`, `run_group_attempt_executions`, `run_group_attempt_slots`, `run_group_attempt_current_executions` | capture on each | group |
+   | `trial_evidence_allowed(None)` | `trials.owner_only` | queue on `trials` | family |
+   | `trial_evidence_allowed(None)`: `job_evidence_allowed(None)` | `job_submissions.harbor_job_config` privacy | queue on `job_submissions` | family |
+   | scored evidence | `trial_outcomes`, `job_outcomes` | queue for the drain's own writes; capture of their backfills' UPDATEs | family |
+   | page inputs | `benchmark_membership_snapshots`, `leaderboard_groups`, `leaderboard_model_settings`, `leaderboard_model_groups` | capture on each | benchmark B |
+   | configuration efforts | `configuration_observed_efforts` | capture | digest |
 
 ## Consequences
 
@@ -115,6 +196,59 @@ record holds the parts later PRs build on.
 - On a scratch PostgreSQL 18 benchmark with 3,200 owner rows (2026-12-16), the triggers added 0.5 %
   to an owner rewrite (median 4,236 against 4,217 ms), and the readers' narrowed write added 67.2 ms
   (10.3 %) to the drain's one-family totals lap (median 720.1 against 652.9 ms).
+- STA-878c's migration (`0f5f56b23476`) creates 67 capture triggers on 19 tables, holding a SHARE
+  ROW EXCLUSIVE lock on each until it commits, so it ships in a release of its own, after the
+  releases of 878b's `2af575335cb5`, STA-1024-A's `1024a7c3e9b1`, STA-983's `c4e8a91b2d70` and
+  STA-938-D's `3df9c1a670b2`, the revision it follows.
+  On scratch PostgreSQL 18 (2026-12-17, 172 trials over four benchmarks), creating one table's
+  function and triggers took 1.0 ms (`score_refresh_queue`) and 2.4 ms (`trial_outcomes`), and
+  the whole upgrade from `3df9c1a670b2` 2.24 s, alembic start-up included.
+- The start pass rewrites every 878b manifest once. On that scratch database it stored all four
+  version-1 manifests in 206.3 ms after the upgrade, and all seven (three more seeded since) in
+  274.6, 266.8 and 726.2 ms on three later rewrites. Production's benchmark count and time were not measured (no production access).
+- The same scratch run executed `reader_fresh` on PostgreSQL: each of its 14 clauses, made false
+  alone in a rolled-back transaction, turned it false, and three controls (an ask, a queue row and
+  a debt for another benchmark) left it true. The run found that the replaced-key count, two
+  subqueries deep, joined every manifest; `.correlate(manifest, expected)` fixed it.
+- On the same database, a routing pass over one family ask took a median of 6.0 ms, and the
+  reader step on a 20-task, four-configuration benchmark took 39.9 ms narrowed to one family and
+  51.7 ms whole (10 warm runs each).
+- The run also covers a benchmark holding only a returned fork: its stored dependencies name the
+  fork's parent, so it reads not fresh while a change to the parent waits, and routing owes it
+  both families.
+- It also covers an approval mark. One member of a group over two families was marked
+  unapproved: the mark's ask named the group and routing owed the benchmark whole. After the
+  step, the other family's reader rows were replaced with no rows, because the whole group is
+  hidden.
+- Write cost on that scratch database (2026-12-16): 31 timed pairs per case after 5 warm, each
+  pair run with the capture triggers on and off back to back in a shuffled order. Loads are
+  `/proc/loadavg`'s 1-minute figure, which refreshes every 5 s, so one short run reads one value.
+  A statement that changes nothing asks nothing. Before the last two trigger changes (load 2.23
+  to 2.33): `trial_outcomes` every row, projected_at only, +1.5 %; `job_outcomes` every row
+  +8.6 %, one row +8.9 %; `run_group_jobs` on-conflict re-insert +2.7 %, every row +1.4 %, one
+  row +1.8 %. On this shape (load 3.43): `trial_outcomes` one row, projected_at only, +1.0 %;
+  `score_refresh_queue` one row +2.4 %, every row (40 rows) +20.0 % (0.140 against 0.117 ms).
+  That last case sits at the floor of any row trigger: on the same statement a `WHEN (false)`
+  trigger read +12.5 % (load 2.15) and −4.3 % (load 1.72), and this whole-row WHEN +8.1 % (load
+  1.72) and +20.0 % (load 3.43). The app's own no-op queue update, the private-family bridge's
+  `xact_id` bump, touches one row per family per statement, the one-row case.
+- A real change asks once per changed row on an update and once per statement on an insert or a
+  delete, and pays for its ask (load 2.23 to 2.33, before the last two trigger changes). Every
+  row of `trial_outcomes` (172) took 7.383 against 3.505 ms (+110.6 %, 172 asks) and every row
+  of `job_outcomes` (172) 4.083 against 0.623 ms (+555.0 %, 172 asks); one row of each +49.5 %
+  and +47.4 %. `score_refresh_queue` every row (40) +2.3 %, one row +9.3 %. Deleting and
+  re-inserting `run_group_jobs` rows in one transaction +1.4 % (every row) and +11.1 % (one row),
+  two asks each.
+- The `tasks` capture finds a marked task's groups by scanning `run_group_tasks`, which has no
+  `task_id` index; no index was added (2026-12-17). Synthetic groups were loaded on scratch,
+  and the same 31 shuffled pairs were run, timing one task's `generated_origin` change (the
+  guard's mark write) and a no-op update.
+  - At 1M rows (load 3.38 to 3.83) the mark write took 207.5 against 132.7 ms (+74.8 ms).
+  - At 5M rows (load 3.09 to 4.04) it took 881.6 against 450.6 ms (+431.0 ms).
+  - Each wrote one ask naming the task's 5 groups. The write without the capture also grows
+    with the table.
+  - A no-op update read +1.3 % at 1M rows and −0.1 % at 5M. Production's row count is not
+    measured.
 - A reader whose access differs from the ordinary class, such as an organization member, an
   operator or the submitter of owner-only runs, is not covered by the shared answer. They keep
   today's live read until personal answers exist (STA-882).

@@ -1196,6 +1196,53 @@ async def test_page_key_ask_consumer_exit_stops_worker(lifecycle, monkeypatch):
 
 
 @pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+async def test_reader_change_asks_are_served_by_the_control_worker(
+    lifecycle, monkeypatch, scope, starts
+):
+    """Only a control worker routes the asks a reader-visible change leaves."""
+    lifecycle.settings.serves = [scope]
+    started = asyncio.Event()
+    startup_complete = asyncio.Event()
+
+    def started_up(*_args):
+        """Mark that the worker reached the end of its startup."""
+        startup_complete.set()
+
+    lifecycle.service.watch_supervisors.side_effect = started_up
+
+    async def consume(factory, stop):
+        """Check the consumer dependency and remain alive until worker shutdown."""
+        assert factory is lifecycle.sessionmaker
+        started.set()
+        await stop.wait()
+
+    consumer = AsyncMock(side_effect=consume)
+    monkeypatch.setattr("ge_api.services.reader_changes.reader_change_asks", consumer)
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.wait_for(startup_complete.wait(), 2)
+        if starts:
+            await asyncio.wait_for(started.wait(), 2)
+        else:
+            consumer.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_reader_change_ask_consumer_exit_stops_worker(lifecycle, monkeypatch):
+    """A dead reader change ask consumer cannot leave a healthy control worker."""
+    monkeypatch.setattr(
+        "ge_api.services.reader_changes.reader_change_asks", AsyncMock()
+    )
+    with pytest.raises(WorkerFailFast, match="reader change ask consumer stopped"):
+        await asyncio.wait_for(main.run(), 2)
+
+
+@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
 async def test_behind_fork_asks_are_served_by_the_control_worker(
     lifecycle, monkeypatch, scope, starts
 ):

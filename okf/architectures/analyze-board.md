@@ -71,6 +71,9 @@ covers:
   - "services/api/tests/test_leaderboard_totals_stored_whole.py"
   - "services/api/src/ge_api/services/benchmark_reader_totals.py"
   - "services/api/tests/test_benchmark_reader_totals.py"
+  - "services/api/src/ge_api/services/reader_changes.py"
+  - "services/api/migrations/versions/20261216_reader_change_asks.py"
+  - "services/api/tests/test_reader_changes.py"
   - "services/api/tests/test_leaderboard_store_only.py"
   - "web/src/data/leaderboard-group-owners.ts"
   - "services/api/src/ge_api/services/board_keys.py"
@@ -1342,7 +1345,47 @@ Since STA-878b (2026-12-16) the score drain and the start pass store those repla
 - **Deletion.** Deleting a benchmark deletes its audience rows right after its totals, both in
   the deletion transaction and in the post-commit re-drop.
 
-Nothing reads the reader rows yet.
+Since STA-878c (2026-12-16) a change the drain never sees still reaches the readers, as debt
+(`services/reader_changes.py`, ADR-0056 decision 9).
+
+- **Capture.** Each table the readers' scope reads has its own `capture_reader_change_<table>()`
+  trigger function, with no dynamic SQL. An update runs it per row, only when a compared column
+  changed (the score queue compares its whole row; `trial_outcomes` also lists its columns in
+  `UPDATE OF`, ADR-0056 decision 9); an insert or a delete runs it per statement and returns on
+  no rows. Each call appends one `reader_change_asks` row naming its rows' benchmarks, run
+  groups, task families and configuration digests, and sends `queue:reader-changes`. A TRUNCATE
+  appends an `everything` ask. A score queue row's insert, dequeue or failure asks for its
+  family, so the drain's own writes arrive through the queue. A task's `generated_origin` change
+  also asks by every `run_group_tasks` group the task is in, because one unapproved member hides
+  its whole group (`unapproved_group`). That lookup scans `run_group_tasks`, which has no
+  `task_id` index.
+- **Routing.** The control worker's `reader_change_asks` consumer reads every ask and inserts a
+  `reader_change_debts` row for each benchmark the ask can move. In the same commit it deletes
+  exactly the asks it read and asks those benchmarks' rebuilds. A group reaches its benchmark now
+  and every manifest whose `group_ids` hold it. A family reaches its holders (`_holdings`, with
+  the families a returned fork counts under and the forks returned to it, which every account
+  reads while it does) and every manifest whose `held_families` hold it. A digest reaches each
+  benchmark with totals in that configuration, and `everything` reaches every benchmark. A
+  family's debt names its families; any other debt is whole.
+- **The reader step.** `rebuild_benchmark` ends with `store_reader_debt`. Under the owner lock it
+  reads the benchmark's debt and rewrites the readers' answer, narrowed to the debts' families
+  when every debt names some and the answer is covered, otherwise whole. It then deletes exactly
+  the debt it read, in the same commit. A failure keeps the debt and fails the pass, which the
+  workflow reruns, and `ask_owed_rebuilds` starts every benchmark with debt at the start pass.
+- **Dependencies.** Each manifest stores `group_ids`, the benchmark's run groups, and
+  `held_families`, the families it holds by member or slot, every family a fork return ties to
+  one (the forks returned to it and a held fork's parent, both from
+  `analyze_stats.returned_pairs`), and the families its answer holds. A change whose old side no
+  longer joins still reaches the answer that read it, and `reader_fresh` sees a change to a held
+  fork's parent. `READER_WRITER_VERSION` is 2, so a version-1 manifest is uncovered and the start
+  pass rewrites each one once.
+- **Freshness.** `reader_fresh(benchmark_id)` holds, in the reading statement's snapshot, only
+  when the answer is covered and has its dependencies, the benchmark owes no debt, no waiting ask
+  names it, one of its groups or families, a digest its totals hold (the benchmarks a digest ask
+  is routed to) or everything, and no score queue row names one of its families.
+- **Deletion.** Deleting a benchmark deletes its debt with its audience rows, at both points.
+
+Nothing reads the reader rows or `reader_fresh` yet (STA-879).
 
 ## Tool names, judges and sectors (2026-11-04)
 
@@ -2472,7 +2515,8 @@ The line opens `analyze rebuild kind=` and `owner=` (the kind and the owner's id
 counts `again`, `groups`, `partitions`, `held`, `setups`, `mark_score`, `mark_data`,
 `mark_definition`, `listing_hold_analysis` and `listing_hold_measures`, then `groups_ms`, `judge_ms`,
 `setups_ms`, `listing_ms`, `rounds_ms`, `totals_ms` (a dataset pass's creator totals step,
-0 on a benchmark pass), `other_ms` and `total_ms`, then `lock_ms`,
+0 on a benchmark pass), `readers_ms` (a benchmark pass's reader debt step, STA-878c, 0 on a
+dataset pass), `other_ms` and `total_ms`, then `lock_ms`,
 `leaderboard_ms`, `selection_ms`, `descriptive_ms`, `statistics_ms`, `sectors_ms`,
 `clean_ms`, `page_ms`, `parts_ms`, `inputs_ms`, `keys_ms` and `setup_wait_ms`, each as `name=value`.
 
@@ -2494,9 +2538,10 @@ the time went and do not overlap: the group steps of `_rebuild_marked`, the judg
 the public listing refresh, which only a `kind=listing` pass has, and the rounds store,
 which `rebuild_benchmark` runs at its end and `rebuild_dataset` runs for the dataset's rounds
 header right after the creator totals step, which only `rebuild_dataset` runs, first (STA-254),
-and `other_ms`, the pass's time less
-the six phases. The listing refresh is one phase and is not split further. Each field is
-rounded to a millisecond on its own, so `total_ms` is logged as the sum of the six logged
+the reader debt step (`store_reader_debt`), which `rebuild_benchmark` runs after the rounds
+store, and `other_ms`, the pass's time less
+the seven phases. The listing refresh is one phase and is not split further. Each field is
+rounded to a millisecond on its own, so `total_ms` is logged as the sum of the seven logged
 phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time
 by a few ms. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A standard group
 and a model setup run the same code, so a step is summed across both. Before rounding, the

@@ -1,5 +1,5 @@
-"""A benchmark's totals as its ordinary readers read them, the families where those
-differ from the owner's stored rows (STA-878a), and their stored manifest (STA-878b)."""
+"""A benchmark's ordinary readers' totals, the families where they differ from the
+owner's (STA-878a), and their manifest with its routing inputs (STA-878b, 878c)."""
 
 import logging
 import time
@@ -17,11 +17,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     CustomBenchmark,
+    CustomBenchmarkTask,
     LeaderboardTaskTotals,
     LeaderboardTotalsAudience,
+    RunGroup,
+    RunGroupTask,
+    Task,
 )
 from ge_api.services import leaderboard_totals
-from ge_api.services.analyze_stats import Family
+from ge_api.services.analyze_stats import Family, returned_pairs
 from ge_api.services.leaderboard_groups import reader_group_scope
 from ge_api.services.leaderboard_totals import (
     TOTALS_COLUMNS,
@@ -42,7 +46,8 @@ ORDINARY_AUDIENCE = "audience:ordinary"
 STORAGE_COLUMNS = frozenset({"owner_kind", "owner_id", "creator", "writer_version"})
 
 #: The manifest version this code stamps; an answer stamped below it covers nothing.
-READER_WRITER_VERSION = 1
+#: 2 adds the dependencies (`group_ids`, `held_families`) a change is routed by.
+READER_WRITER_VERSION = 2
 
 Row = Mapping[Any, Any]
 
@@ -218,6 +223,35 @@ async def reader_states(
     }
 
 
+async def reader_dependencies(
+    session: AsyncSession, benchmark_id: UUID
+) -> tuple[list[UUID], list[str]]:
+    """The benchmark's run groups and every family it holds by member or slot, with each
+    family a fork return ties to one: a change routes by them once its join is gone."""
+    groups = await session.scalars(
+        sa.select(RunGroup.group_id).where(RunGroup.custom_benchmark_id == benchmark_id)
+    )
+    held = sa.union(
+        sa.select(Task.org, Task.name)
+        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark_id),
+        sa.select(Task.org, Task.name)
+        .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .where(RunGroup.custom_benchmark_id == benchmark_id),
+    ).cte("held")
+    pairs = returned_pairs(
+        lambda org, name: sa.tuple_(org, name).in_(sa.select(held.c.org, held.c.name))
+    )
+    families = await session.execute(
+        sa.union(
+            sa.select(held.c.org, held.c.name),
+            sa.select(pairs.c.related_org, pairs.c.related_name),
+        )
+    )
+    return sorted(set(groups)), sorted({family_key(*f) for f in families})
+
+
 async def store_reader_totals(
     session: AsyncSession, benchmark_id: UUID, families: Collection[Family] | None
 ) -> None:
@@ -262,6 +296,7 @@ async def store_reader_totals(
         inventory |= set(old["families"]) - found.compared
     replaced = {key: rows for key, rows in kept.items() if key not in found.compared}
     replaced |= {key: len(held) for key, held in found.families.items()}
+    group_ids, held_families = await reader_dependencies(session, benchmark_id)
     values = {
         "benchmark_id": benchmark_id,
         "audience": ORDINARY_AUDIENCE,
@@ -271,6 +306,8 @@ async def store_reader_totals(
         "replaced_keys": sorted(replaced),
         "replaced_rows": [replaced[key] for key in sorted(replaced)],
         "writer_version": READER_WRITER_VERSION,
+        "group_ids": group_ids,
+        "held_families": sorted({*held_families, *inventory}),
     }
     statement = pg_insert(audiences).values(values)
     await session.execute(

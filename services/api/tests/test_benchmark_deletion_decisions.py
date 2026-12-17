@@ -721,15 +721,18 @@ async def test_final_deletion_returns_only_active_qa_workflow_generations(
     # Each totals delete is followed by its audience rows' delete (STA-878b).
     audiences = case.session.asked[("delete", "LeaderboardTotalsAudience")]
     assert [bound(audience) for audience in audiences] == [[bid], [bid]]
-    drops = [entry.args[0] for entry in case.trace.execute.await_args_list[-4:]]
+    # Then the readers' routed debt (STA-878c).
+    drops = [entry.args[0] for entry in case.trace.execute.await_args_list[-6:]]
     assert [drop.table.name for drop in drops] == [
         "leaderboard_task_totals",
         "leaderboard_totals_audiences",
+        "reader_change_debts",
     ] * 2
-    assert [entry[0] for entry in case.trace.mock_calls][-6:] == [
+    assert [entry[0] for entry in case.trace.mock_calls][-7:] == [
         "delete",
         "commit",
         "lock_owners",
+        "execute",
         "execute",
         "execute",
         "commit",

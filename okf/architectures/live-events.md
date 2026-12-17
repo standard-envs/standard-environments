@@ -518,6 +518,17 @@ account's own boards and pages again and deletes the asks it read, in one commit
 asks and is retried on `serve_asks`' backoff; no cap bounds it. Nothing on the page
 subscribes to it: the page receives the key rows through Zero.
 
+A custom benchmark's ordinary readers' stored answer is asked for the same way (revision
+`0f5f56b23476`, 2026-12-16, STA-878c, `services/reader_changes.py`). Each table the readers'
+scope reads has its own trigger function (`capture_reader_change_<table>`): an update that
+changes a compared column appends one `reader_change_asks` row per row, an insert or delete one
+per statement with rows, in the writer's commit, and each sends `queue:reader-changes` on
+`ge_worker_queues`; a TRUNCATE appends an `everything` ask. The worker's control consumer `reader_change_asks` reads every ask, routes each to a
+`reader_change_debts` row per benchmark it can move, deletes exactly the asks it read and
+asks those benchmarks' rebuilds, in one commit; the rebuild's reader step deletes the debt
+it rewrote (`okf/architectures/analyze-board.md`). A pass that fails keeps its asks and is
+retried on `serve_asks`' backoff. Nothing on the page subscribes to it.
+
 A custom benchmark's stored behind-forks flag (`custom_benchmark_behind_forks`, revision
 `f3b9c4d8e201`, 2026-12-01, STA-139) works the same way (`services/behind_fork_state.py`).
 Statement triggers on `custom_benchmarks`, `custom_benchmark_tasks`, `tasks`, `task_shares`,

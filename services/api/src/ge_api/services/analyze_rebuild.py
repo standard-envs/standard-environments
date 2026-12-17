@@ -311,6 +311,7 @@ async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
     listing behind its board, and count them; a failed read or start raises."""
     from ge_api.services.analyze_stats import marked_owners
     from ge_api.services.public_benchmarks import behind_listings
+    from ge_api.services.reader_changes import owed_benchmarks
 
     # A going run's score leaves a setup clean and every build, held or whole, clears
     # its `dirty`, so a dirty setup owes a pass and needs no `owed` filter.
@@ -320,6 +321,9 @@ async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
             # Review (PR 07, a failed listing read stops the board starts) does not
             # hold: any failed read here raises, and the start pass's retry reruns all.
             owners |= await behind_listings(session)
+            # A benchmark whose readers' answer owes routed debt (STA-878c).
+            owed = await session.scalars(owed_benchmarks())
+            owners |= {("benchmark", benchmark_id) for benchmark_id in owed}
     except Exception:
         _retry_start_pass()
         raise
