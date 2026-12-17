@@ -1,0 +1,155 @@
+---
+type: adr
+title: "ADR-0062: The public core and the private hosted platform"
+description: "Which parts of Standard Environments stay in this Apache 2.0 repository and which move to a private hosted repository that pins a reviewed public commit and registers its own routes, activities, settings, queries and UI, with one extraction ticket owning each area."
+tags:
+  - adr
+  - ownership
+  - open-core
+  - hosting
+timestamp: "2026-12-17"
+status: stable
+related:
+  - "okf/architectures/organizations.md"
+  - "okf/architectures/compute-usage-metering.md"
+  - "okf/architectures/lane-contract.md"
+  - "okf/architectures/harbor-fork-chain.md"
+  - "okf/runbooks/main-vm.md"
+  - "okf/runbooks/workos-auth-foundation.md"
+  - "okf/adrs/adr-0014-private-means-organization.md"
+  - "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+depends_on: []
+links:
+  - "https://linear.app/standard-environments/document/sta-1042-separate-the-apache-core-from-the-private-hosted-platform-1c745372dd6e"
+  - "https://linear.app/standard-environments/issue/STA-1042"
+  - "https://linear.app/standard-environments/issue/STA-1043"
+---
+
+# ADR-0062: The public core and the private hosted platform
+
+## Status
+
+Accepted on 2026-12-17. The decision was agreed in the
+[STA-1042 plan document](https://linear.app/standard-environments/document/sta-1042-separate-the-apache-core-from-the-private-hosted-platform-1c745372dd6e)
+(issue [STA-1042](https://linear.app/standard-environments/issue/STA-1042)). This ADR is
+deliverable 01 of that plan,
+[STA-1043](https://linear.app/standard-environments/issue/STA-1043).
+
+The public starting point is `f8acdff728a9ac155f08b92dd25ce4cb58ea5470`, the tip of `main`
+on 2026-12-17 at 05:07 UTC.
+
+## Context
+
+This repository is public under Apache 2.0. It holds the evaluation engine and also the
+hosted platform's commercial code: pricing, bill reconciliation, the ledger, prepaid
+admission, Stripe, WorkOS sign-in, hosted signup, organization administration, and the
+production infrastructure and release pipeline. Future commercial work needs a private
+repository, and the hosted implementations need to leave the public tip without breaking the
+running product or its data.
+
+## Decision
+
+1. **Ownership.**
+
+   | Keep public | Keep private |
+   | --- | --- |
+   | Evaluation engine, task and benchmark formats, generic Harbor integration, CLI and SDK | The existing patched Harbor and RewardKit fork, private dependency credentials |
+   | General UI, access checks, membership and ownership contracts, task publishing namespaces | WorkOS, hosted signup, invitations and customer organization administration |
+   | Reusable GCP Batch execution, runner interfaces and resource measurements | Our production Terraform, IAM, deployment, capacity policy and managed runner publication |
+   | Generic launch and usage interfaces | Pricing, bill reconciliation, ledger, admission policy, Stripe, commercial dashboards and future paid features |
+
+2. **Split areas.** Where a public contract stays and its implementation moves, the
+   interface and every public caller stay here, and the policy or provider moves.
+   Two such interfaces exist today:
+   - The identity port, `IdentityProvider` in `packages/ge-core/src/ge_core/ports/identity.py`,
+     stays public. The WorkOS implementation, its sessions, webhooks and account lifecycle
+     move.
+   - Usage recording stays public: the `RunnerLaunchMetering` port
+     (`packages/ge-core/src/ge_core/ports/runner.py`), `LaneSpec.meters_compute`
+     (`packages/ge-core/src/ge_core/lanes.py`), and the attempt, start, close and
+     measurement records. Prices, markups, charges and ledger postings move.
+
+   Two more are still to be made, because the public code calls the commercial policy
+   directly:
+   - The launch entry points the prepaid gate covers call `require_prepaid_launch_balance`
+     (`services/api/src/ge_api/services/launch_gate.py`) by name today. STA-1051 gives
+     them a public admission hook and moves the policy behind it.
+   - `record_transfer_event` in `services/api/src/ge_api/services/transfer_metering.py`
+     records a transfer and posts its ledger debit in one call. STA-1050 keeps the byte
+     measurement public and moves transfer pricing and charges.
+
+3. **Composition.** A private hosted repository pins a reviewed public commit in
+   `core.lock`. Its build fetches that revision with the private source and the pinned
+   Harbor fork. A change to the public pin is reviewed in the private repository. The
+   private build composes the existing API, worker, Next.js and Zero application at build
+   and startup through explicit registrations for routes, activities, settings, queries
+   and UI. Each private feature owns its behavior, tests, migrations and internal docs.
+   A public interface is added only where a reusable contract is missing. There is no
+   permanent source fork, no code downloaded at runtime and no new service. None of this
+   exists yet: STA-1044 makes the private repository and `core.lock`, and STA-1045 and
+   STA-1046 add the registrations.
+
+4. **One database.** Production keeps one database and one assembled Alembic head. The
+   existing migration lineage is carried forward in the private build. Production is never
+   restamped, and customer data is never recreated: identifiers, memberships, historical
+   prices, open attempts, balances and pending deliveries are kept as they are.
+
+5. **Artifacts.** Commercial code stays out of plugin jobs, runner wheels, job images and
+   every public artifact. Browser-delivered UI can be read by anyone who loads it, so all
+   pricing and access decisions run on the server. Apache notices and the public CLI's
+   publication stay as they are.
+
+6. **Execution and Harbor.** GCP Batch execution in someone else's project stays available
+   in the public source. Access to our paid infrastructure stays under hosted control. The
+   patched Harbor and RewardKit fork stays private and pinned by commit, in
+   `packages/ge-core/pyproject.toml` and `packages/ge-criteria/pyproject.toml`. It is not
+   published or replaced with upstream, and this work does not make the public checkout
+   installable on its own.
+
+7. **No second product.** There is no community edition, no public database baseline and
+   no history rewrite. Removing a file from the tip does not recall copies already
+   released.
+
+8. **Who owns each area.** Each area moves under one extraction ticket of STA-1042. The
+   file-level inventory, with the public callers that must survive each move, is kept on
+   STA-1043 in Linear, not in this repository.
+
+   | Area | Destination | Ticket |
+   | --- | --- | --- |
+   | Private repository and its `core.lock` pin | private | STA-1044 |
+   | Registration of API routes, worker activities and settings | public interface, private registrations | STA-1045 |
+   | Registration of web routes, settings sections and Zero queries | public interface, private registrations | STA-1046 |
+   | Hosted candidate builds from both revisions | private | STA-1047 |
+   | Production migration chain | private lineage, one assembled head | STA-1048 |
+   | Compute pricing and bill reconciliation | private; usage recording stays public | STA-1049 |
+   | Transfer pricing | private; byte measurement stays public | STA-1050 |
+   | Ledger, grants and prepaid admission policy | private; a public launch admission hook is added | STA-1051 |
+   | Stripe Checkout, webhooks and reversals | private | STA-1052 |
+   | Stripe meter delivery for compute and transfer | private | STA-1053 |
+   | Compute usage, Charges and live billing views | private | STA-1054 |
+   | Owner markup scheduling | private | STA-1055 |
+   | WorkOS identity and sessions | private; the identity port stays public | STA-1056 |
+   | Hosted signup, invitations and organization administration | private; membership and ownership contracts stay public | STA-1057 |
+   | Production infrastructure and capacity policy | private; reusable GCP Batch execution stays public | STA-1058 |
+   | Job images and runner wheels | public, holding no private application code | STA-1059 |
+   | Build, migration and deployment ownership | private after one transfer | STA-1060 |
+   | Retired commercial code at the public tip | removed once its replacement is proven | STA-1061 |
+   | Contributor docs and commercial operating details | split | STA-1062 |
+   | Current public artifacts and hosted build outputs | audited | STA-1063 |
+   | Rate change through the private owner dashboard | private, operational | STA-1064 |
+   | A private feature shipped with no public change | proof | STA-1065 |
+   | Evaluation engine, formats, Harbor integration, CLI, SDK, task publishing namespaces | public | stays |
+
+## Consequences
+
+- Until STA-1060 transfers release ownership, the current release pipeline here stays
+  authoritative ([ADR-0028](adr-0028-deploys-ship-on-a-release.md)), and the old hosted
+  path keeps working until its private replacement is proven.
+- Each extraction ticket updates the ADRs, architecture notes and guides of what it moves,
+  in the repository that owns that behavior after the move. This ADR changes no other
+  note.
+- Public PRs, logs and docs carry no sensitive values and no private implementation
+  details. Several notes here still describe commercial operation in detail; STA-1062
+  separates them.
+- The public checkout keeps depending on the private Harbor fork through its commit pin,
+  so building it still needs access to that fork.
