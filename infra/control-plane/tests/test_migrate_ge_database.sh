@@ -153,7 +153,7 @@ export -f terraform
 mkdir -p "${HOME}/.cache"
 proxy_socket_root="$(mktemp -d "${HOME}/.cache/ge-pt.XXXXXX")"
 proxy_socket_dir="${proxy_socket_root}/general-envs-poc-20260824:us-east1:ge-dev-pg"
-space_socket_root="${proxy_socket_root}/a'\\ b"
+space_socket_root="$(mktemp -d "${HOME}/.cache/g' \\.XXXX")"
 space_socket_dir="${space_socket_root}/general-envs-poc-20260824:us-east1:ge-dev-pg"
 mkdir -m 700 -p "${proxy_socket_dir}" "${space_socket_dir}"
 python3 - "${proxy_socket_dir}/.s.PGSQL.5432" "${space_socket_dir}/.s.PGSQL.5432" <<'PY' &
@@ -172,7 +172,7 @@ socket_pid=$!
 cleanup() {
   kill "${socket_pid}" >/dev/null 2>&1 || true
   wait "${socket_pid}" >/dev/null 2>&1 || true
-  find "${proxy_socket_root}" -depth -delete
+  find "${proxy_socket_root}" "${space_socket_root}" -depth -delete
   find "${test_dir}" -depth -delete
 }
 trap cleanup EXIT
@@ -189,52 +189,6 @@ require_env() {
   [[ -n "${!name:-}" ]]
 }
 source "${repo_root}/infra/control-plane/scripts/database_target.sh"
-GE_DB_PROXY_IDENTITY_FILE="${test_dir}/proxy.identity" \
-GE_DB_TARGET_IDENTITY_FILE="${test_dir}/target.env" \
-  bind_ge_dev_target cutover
-[[ "${TARGET_DATABASE_URL}" == *"host='${proxy_socket_dir}' dbname=ge user='ge-dev-migrator@example.iam'" ]]
-[[ "${TARGET_API_DATABASE_URL}" == *'ge-dev-migrator%40example.iam@/ge?host='* ]]
-
-cat >"${test_dir}/bin/psql" <<'SH'
-#!/usr/bin/env python3
-import sys
-
-conninfo = sys.argv[1]
-i = 0
-n = len(conninfo)
-fields = {}
-while i < n:
-    while i < n and conninfo[i].isspace():
-        i += 1
-    if i >= n:
-        break
-    eq = conninfo.find("=", i)
-    if eq == -1 or any(ch.isspace() for ch in conninfo[i:eq]):
-        print(f'psql: error: missing "=" in connection info string: {conninfo[i:]}', file=sys.stderr)
-        raise SystemExit(2)
-    key = conninfo[i:eq]
-    i = eq + 1
-    if i < n and conninfo[i] == "'":
-        i += 1
-        val = []
-        while i < n and conninfo[i] != "'":
-            if conninfo[i] == "\\" and i + 1 < n:
-                i += 1
-            val.append(conninfo[i])
-            i += 1
-        if i >= n or conninfo[i] != "'":
-            print("psql: error: unterminated quoted string", file=sys.stderr)
-            raise SystemExit(2)
-        i += 1
-        fields[key] = "".join(val)
-    else:
-        start = i
-        while i < n and not conninfo[i].isspace():
-            i += 1
-        fields[key] = conninfo[start:i]
-print(f"{fields.get('host', '')}\t{fields.get('dbname', '')}\t{fields.get('user', '')}")
-SH
-chmod +x "${test_dir}/bin/psql"
 
 printf 'GE_CLOUD_SQL_PROXY_PID=%q\nGE_CLOUD_SQL_PROXY_INSTANCE=%q\nGE_CLOUD_SQL_PROXY_SOCKET_ROOT=%q\n' \
   4242 general-envs-poc-20260824:us-east1:ge-dev-pg "${space_socket_root}" >"${test_dir}/space-proxy.identity"
@@ -244,8 +198,16 @@ GE_DB_PROXY_IDENTITY_FILE="${test_dir}/space-proxy.identity" \
 GE_DB_TARGET_IDENTITY_FILE="${test_dir}/target.env" \
   bind_ge_dev_target cutover
 export GE_TEST_PROXY_SOCKET_ROOT="${proxy_socket_root}"
-parsed_conninfo="$(PATH="${test_dir}/bin:${PATH}" psql "${TARGET_DATABASE_URL}")"
-[[ "${parsed_conninfo}" == "${space_socket_dir}"$'\t'"ge"$'\t'"ge-dev-migrator@example.iam" ]]
+uv --project "${repo_root}" run --no-sync python - "${TARGET_DATABASE_URL}" "${space_socket_dir}" <<'PY'
+import sys
+import psycopg.conninfo
+
+conninfo, expected_socket_dir = sys.argv[1:]
+parsed = psycopg.conninfo.conninfo_to_dict(conninfo)
+assert parsed.get("host") == expected_socket_dir, parsed
+assert parsed.get("dbname") == "ge", parsed
+assert parsed.get("user") == "ge-dev-migrator@example.iam", parsed
+PY
 python3 - "${TARGET_API_DATABASE_URL}" "${space_socket_dir}" <<'PY'
 import sys
 from urllib.parse import parse_qs, urlsplit
@@ -253,6 +215,12 @@ from urllib.parse import parse_qs, urlsplit
 api_url, expected_socket_dir = sys.argv[1:]
 assert parse_qs(urlsplit(api_url).query).get("host") == [expected_socket_dir]
 PY
+
+GE_DB_PROXY_IDENTITY_FILE="${test_dir}/proxy.identity" \
+GE_DB_TARGET_IDENTITY_FILE="${test_dir}/target.env" \
+  bind_ge_dev_target cutover
+[[ "${TARGET_DATABASE_URL}" == *"host='${proxy_socket_dir}' dbname=ge user='ge-dev-migrator@example.iam'" ]]
+[[ "${TARGET_API_DATABASE_URL}" == *'ge-dev-migrator%40example.iam@/ge?host='* ]]
 
 sed 's/general-envs-poc-20260824/other-project/' "${test_dir}/target.env" >"${test_dir}/wrong-target.env"
 chmod 600 "${test_dir}/wrong-target.env"
