@@ -167,9 +167,12 @@ def _benchmark_keys(table: Any, *joined: Any) -> list[sa.Select[Any]]:
         .where(RunGroup.custom_benchmark_id == table.benchmark_id, ~_owner_sees())
         .correlate_except(RunGroup)
     )
-    # A page is built as its owner sees the benchmark, so no other reader gets it while
-    # a run is hidden from the owner, or once the owner's account holds no key.
-    whole = (sa.func.cardinality(User.permissions) > 0, ~hidden)
+    # Private pages follow the owner's view; live published pages use the public scope,
+    # so another user's hidden run cannot withhold `bench:open`.
+    whole = (
+        sa.func.cardinality(User.permissions) > 0,
+        sa.or_(public_benchmark(), ~hidden),
+    )
     live = CustomBenchmark.deletion_started_at.is_(None)
     shared = sa.literal("bench:") + sa.cast(table.benchmark_id, sa.Text)
 

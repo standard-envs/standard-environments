@@ -92,8 +92,10 @@ async def test_claim_and_launch_commits_image_build_terminalized_at_on_finish(
     assert committed_markers[-1] == result.image_build_progress_terminalized_at
 
 
-async def test_idle_prepare_reviews_executes_single_bounded_query() -> None:
-    """Idle review repair uses one bounded query with zero extra clock reads/commits."""
+@pytest.mark.usefixtures("busy_reconcile")
+async def test_busy_prepare_reviews_executes_single_bounded_query() -> None:
+    """A busy review repair's full selector is one bounded query, no clock reads or
+    commits; the idle pass is pinned in test_human_review_idle_probe.py."""
     executed: list[str] = []
     session = AsyncMock()
 
@@ -233,6 +235,7 @@ async def test_reconcile_steps_isolate_individual_recovery_failures(
     assert result == 6
 
 
+@pytest.mark.usefixtures("busy_reconcile")
 async def test_nonempty_prepare_reviews_marks_attempted_commits_and_prepares_scopes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

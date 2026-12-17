@@ -348,9 +348,12 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
   const seenKey = JSON.stringify(["display", seenScope ?? read ?? "", key]);
   const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; epoch: number; scopeToListener: boolean; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
   const current = snapshot !== undefined && snapshot.zero === zero && snapshot.key === key && snapshot.scopeToListener === scopeToListener;
-  // A silent intervening view may never replace the old answer. Drop it when the listener changes, keeping withdrawals.
-  if (snapshot && snapshot.revokedAt === undefined && (scopeToListener || snapshot.scopeToListener)
-      && (!enabled || !current || snapshot.providerRevokedAt !== providerRevokedAt)) setSnapshot(undefined);
+  const keyChanged = snapshot !== undefined && (snapshot.key !== key || snapshot.scopeToListener !== scopeToListener);
+  const retireListener = snapshot !== undefined && (scopeToListener || snapshot.scopeToListener)
+    && (!enabled || !current || snapshot.providerRevokedAt !== providerRevokedAt);
+  // Retire an unrevoked snapshot when its key or listener scope changes; a listener-scoped read also
+  // retires on disable, client swap or provider grant change, keeping withdrawals.
+  if (snapshot && snapshot.revokedAt === undefined && (keyChanged || retireListener)) setSnapshot(undefined);
   useEffect(() => {
     if (!zero || !enabled || !resourceKey || !open) return;
     const view = materialize(zero);
@@ -1516,8 +1519,12 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
   const noClient = useZeroNoClientReason();
   const seenKey = JSON.stringify(["rows", seenScope ?? readName ?? "", deadlineKey]);
   const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; held?: Row[]; complete?: boolean; revokedAt?: number; seenNonEmpty?: boolean }>();
-  // A silent intervening view must retire the previous listener's answer even if the same id returns.
-  if (scopeToListener && read && (!enabled || read.zero !== zero || read.id !== id)) setRead(undefined);
+  // Retire a prior listener's answer when its id changes or disappears unless withdrawn or held across pending ids;
+  // a listener-scoped read also retires on disable, client swap or any id change.
+  const retiringUnheld = !scopeToListener && read !== undefined && read.zero === zero && read.revokedAt === undefined
+    && ((id === undefined && !keepWhilePending) || (id !== undefined && read.id !== id && !holds(keepWhilePending, read.id, id)));
+  const retiringListener = scopeToListener && read !== undefined && (!enabled || read.zero !== zero || read.id !== id);
+  if (retiringUnheld || retiringListener) setRead(undefined);
   useEffect(() => {
     if (!zero || !enabled || !id || !connected) return;
     let active = true;

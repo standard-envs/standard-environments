@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from ge_api.services import (
+    benchmark_reader_totals,
     pass_timing,
 )
 
@@ -18,13 +19,18 @@ REBUILD_LINE = re.compile(
     r"analyze rebuild kind=(\w+) owner=([0-9a-f-]{36}) again=(\d+) groups=(\d+)"
     r" partitions=(\d+) held=(\d+) setups=(\d+)"
     r" mark_score=\d+ mark_data=\d+ mark_definition=\d+"
-    r" listing_hold_analysis=\d+ listing_hold_measures=\d+ groups_ms=\d+ judge_ms=\d+"
+    r" listing_hold_analysis=\d+ listing_hold_measures=\d+"
+    r" reader_query_count=\d+ reader_query_rows=\d+ reader_whole=\d+"
+    r" reader_families=\d+ reader_committed=\d+"
+    r" groups_ms=\d+ judge_ms=\d+"
     r" setups_ms=\d+ listing_ms=\d+ rounds_ms=\d+ totals_ms=\d+ readers_ms=\d+"
-    r" other_ms=\d+"
+    r" reader_pages_ms=\d+ other_ms=\d+"
     r" total_ms=\d+"
     r" lock_ms=\d+ leaderboard_ms=\d+ selection_ms=\d+ descriptive_ms=\d+"
     r" statistics_ms=\d+ sectors_ms=\d+ clean_ms=\d+ page_ms=\d+ parts_ms=\d+"
     r" inputs_ms=\d+ keys_ms=\d+ setup_wait_ms=\d+"
+    r" reader_lock_ms=\d+ reader_query_ms=\d+ reader_writes_ms=\d+"
+    r" reader_query_max_ms=\d+"
 )
 
 
@@ -102,8 +108,8 @@ async def test_passes_open_at_once_in_one_loop_keep_their_own_laps_and_counts(
 
 
 def test_the_reader_step_is_its_own_phase_of_the_line(caplog, monkeypatch) -> None:
-    """A benchmark pass's reader debt step logs as `readers_ms`, not inside `other_ms`,
-    and the phases with `other_ms` still add up to `total_ms`."""
+    """A benchmark pass's reader debt and reader page steps log as `readers_ms` and
+    `reader_pages_ms`, not in `other_ms`, and the phases still add up to `total_ms`."""
     now = _fake_clock(monkeypatch)
     caplog.clear()
     with pass_timing.timed_pass("benchmark", UUID(int=7)):
@@ -111,12 +117,55 @@ def test_the_reader_step_is_its_own_phase_of_the_line(caplog, monkeypatch) -> No
             now[0] += 1
         with pass_timing.pass_lap("readers"):
             now[0] += 3
+        with pass_timing.pass_lap("reader_pages"):
+            now[0] += 2
         now[0] += 0.5
 
     line = _the_pass(caplog)
-    assert [line["rounds_ms"], line["readers_ms"], line["other_ms"]] == [
-        1000,
-        3000,
-        500,
+    assert [
+        line["rounds_ms"],
+        line["readers_ms"],
+        line["reader_pages_ms"],
+        line["other_ms"],
+    ] == [1000, 3000, 2000, 500]
+    assert line["total_ms"] == 6500
+
+
+async def test_reader_query_timing_counts_rows_and_slowest_query(monkeypatch, caplog):
+    """Two queries keep their rows and report total and maximum elapsed time."""
+    from test_benchmark_reader_totals import BENCHMARK, READER, F, G, _row
+
+    now = [0.0]
+    monkeypatch.setattr(pass_timing, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(benchmark_reader_totals, "reader_group_scope", lambda _: None)
+    monkeypatch.setattr(benchmark_reader_totals, "scope_totals", lambda *args: [1, 2])
+    rows = [[_row("org/f", 1, owner=READER)], [_row("org/g", 2, owner=READER)]]
+
+    class Session:
+        """Return two result sets after independently timed reads."""
+
+        async def execute(self, statement):
+            """Advance the clock for this query and return its rows."""
+            now[0] += {1: 2.0, 2: 5.0}[statement]
+            return SimpleNamespace(mappings=lambda: iter(rows[statement - 1]))
+
+    with pass_timing.timed_pass("benchmark", BENCHMARK):
+        session: Any = Session()
+        result = await benchmark_reader_totals.reader_totals(session, BENCHMARK, {F, G})
+
+    [line] = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("analyze rebuild kind=")
     ]
-    assert line["total_ms"] == 4500
+    fields = dict(part.split("=", 1) for part in line.split()[2:])
+    assert result == [rows[0][0], rows[1][0]]
+    assert [
+        fields[k]
+        for k in (
+            "reader_query_count",
+            "reader_query_ms",
+            "reader_query_max_ms",
+            "reader_query_rows",
+        )
+    ] == ["2", "7000", "5000", "2"]

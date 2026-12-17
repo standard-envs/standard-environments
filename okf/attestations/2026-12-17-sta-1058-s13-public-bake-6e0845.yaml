@@ -1,0 +1,14 @@
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "gemini/sta-1058-s13-public-bake"
+  at: "2026-12-17T10:12:36.566713Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/cloud-sql-clone-drill.md lines 1-309 in full against scripts/cloud_sql_clone_drill_check.py and cli/tests/test_cloud_sql_clone_drill_check.py (27 mocked tests passed; 67 passed across both bake and drill test files). No live Cloud SQL drill ran, so the 2026-12-03 results table was not re-verified."
+  details: "Updated failure() docstring to describe data probes rather than restore proof and added Code rule 14 notes; runtime behavior is unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "gemini/sta-1058-s13-public-bake"
+  at: "2026-12-17T10:12:38.997213Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/live-events.md for bake|boot|docker login|cleanup_docker (hits at lines 123, 1614-1615); the 20 s VM status wait loop is unchanged. The rest of the note was not read."
+  details: "scripts/bake_batch_boot_image.py now prints boot image before VM deletion and cleans /root/.docker on failed pulls; wait loop unchanged."

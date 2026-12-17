@@ -32,8 +32,11 @@ their existing credential types.
 
 The vault stores the secret separately. When the user saves, replaces or refreshes a
 credential, GE reads the model IDs from the proxy’s `/v1/models`.
-Each credential has its own listing. The provider registry selects the family
-and the upstream protocol. Claude uses Messages. The other families use the
+Each credential has its own listing. GE matches visible CLI slugs to plain
+model IDs when the versioned listing lacks ownership. A registered
+`owned_by` provider determines the route even when another provider uses
+the same model family. Without a recognized owner, GE uses the credential's
+family prefixes. The provider registry selects the upstream protocol. Claude uses Messages. The other families use the
 OpenAI-compatible endpoint.
 
 The user can also save a reusable, ephemeral Tailscale auth key once and link it

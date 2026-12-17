@@ -350,7 +350,9 @@ code and constants built from it, for the same reason, and a moved file counts a
 
 The hook selects the changed tests, the tests that name each changed path, and the
 tests whose child Python starts the file: its `-m` target, a script it runs, or what a
-`-c` snippet imports. A child importing the file further down only passes through it,
+`-c` snippet imports. A changed shell test, a `test_*.sh` or `*_test.sh` file under a
+`tests/` folder, runs with `bash` on that file. An OKF note or attestation also selects
+the tests whose text names its path. A child importing the file further down only passes through it,
 unless the file was deleted, which crashes every child importing it. The hook prints
 the tests these rules add after the map's own selection. From the map, a file whose
 behaviour changed adds:

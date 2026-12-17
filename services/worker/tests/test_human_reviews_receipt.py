@@ -25,6 +25,8 @@ from ge_api.services.human_review_preparation import HumanReviewPreparationRecei
 from ge_worker import human_reviews
 from ge_worker.human_reviews import _Candidate
 
+pytestmark = pytest.mark.usefixtures("busy_reconcile")
+
 TOKEN = uuid4()
 STAMPED_AT = datetime(2026, 12, 16, 11, 0, tzinfo=UTC)
 FAMILY = ("acme", "review-task")

@@ -5,7 +5,7 @@ description: "A custom benchmark's ordinary readers share one answer built with 
 resource: "services/api/src/ge_api/services/benchmark_reader_totals.py"
 tags: [adr, leaderboard, custom-benchmarks, permissions]
 status: stable
-timestamp: "2026-12-16"
+timestamp: "2026-12-17"
 sources:
   - "services/api/src/ge_api/services/benchmark_reader_totals.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
@@ -18,12 +18,22 @@ sources:
   - "services/api/tests/test_benchmark_reader_totals.py"
   - "services/api/src/ge_api/services/reader_changes.py"
   - "services/api/migrations/versions/20261216_reader_change_asks.py"
+  - "services/api/migrations/versions/20261217_reader_model_pages.py"
+  - "services/api/migrations/versions/20261217_reader_group_pages.py"
+  - "services/api/src/ge_api/services/reader_group_pages.py"
+  - "services/api/tests/test_reader_group_pages.py"
+  - "services/api/src/ge_api/services/analyze_stats.py"
+  - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/migrations/versions/20261217_totals_writer_version_index.py"
   - "services/api/tests/test_reader_changes.py"
+  - "services/api/src/ge_api/services/ordinary_reader.py"
+  - "services/api/tests/test_ordinary_reader.py"
 related:
   - "okf/architectures/analyze-board.md"
   - "okf/adrs/adr-0049-leaderboard-first-read.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-878"
+  - "https://linear.app/standard-environments/issue/STA-879"
   - "https://linear.app/standard-environments/issue/STA-363"
 ---
 
@@ -40,7 +50,10 @@ record holds the parts later PRs build on.
 ## Decision
 
 1. **The owner keeps its own build.** Its totals rows stay `creator = ''` and its pages stay
-   as they are.
+   as they are. For a live published benchmark, STA-1036..1039 switches `private_group_scope`
+   (which `owner_scope` uses) to the signed-in stranger's scope (`shared_group(None)` plus
+   anchored non-direct trial lineage checks), so `creator = ''` and `audience:ordinary` match
+   on live published benchmarks while private shared benchmarks keep their separate owner build.
 2. **Ordinary readers share one answer, built with no account.** An ordinary reader holds a
    current grant to the benchmark or, for a published benchmark, is any signed-in account.
    `leaderboard_groups.reader_group_scope` passes the benchmark to
@@ -52,7 +65,10 @@ record holds the parts later PRs build on.
    unpublished benchmark, its own members with an approved origin. Building this answer
    grants no access. A read still needs the reader's own current grant or publication. The
    campaign comparison keeps `shared_group_scope`, which opens a published benchmark's
-   groups only.
+   groups only. A grant covers the revision metadata of those committed groups alone: on
+   the stored readers' page and on every live page a reader gets, the legacy page lists a
+   snapshot that a run group references or that names comparison sources only through a
+   group that reader counts (2026-12-17).
 3. **A differing family is replaced whole.** The readers' totals are compared with the
    owner's stored rows per task family (`task_key`), over the families a caller names and
    every family either side holds (`benchmark_reader_totals.family_replacement`). Every
@@ -139,7 +155,8 @@ record holds the parts later PRs build on.
      counts under and the forks returned to it, and manifest `held_families`. A digest reaches
      the benchmarks with totals in that configuration, and `everything` reaches every benchmark.
      A family's debt names its families, and any other debt is whole.
-   - *The reader step.* `store_reader_debt` ends `rebuild_benchmark`. Under the owner lock it
+   - *The reader step.* `store_reader_debt` runs after rounds and before the Model and Standard
+     reader pages in `rebuild_benchmark`. Under the owner lock it
      rewrites the answer and deletes exactly the debt rows it read, in one commit. The rewrite is
      narrowed when every debt names families and the answer is covered, and whole otherwise. A
      failure keeps the debt and fails the pass, which the workflow reruns, and
@@ -156,8 +173,13 @@ record holds the parts later PRs build on.
      statement's snapshot only when the answer is covered as in decision 7 and has its
      dependencies, the benchmark owes no debt, no waiting ask names the benchmark, one of its
      groups or families, a digest its totals hold, or everything, and no score queue row names
-     one of its families. The digest clause reaches the benchmarks routing does, so a digest
-     ask leaves every other benchmark fresh. Nothing reads it until STA-879.
+     one of its families. Its `replaced_keys`/`replaced_rows` check aggregates the benchmark's
+     `audience:ordinary` rows once by `task_key` and compares them against one `unnest` of the
+     manifest arrays via `FULL OUTER JOIN`, and `ix_leaderboard_task_totals_writer_version`
+     (`(owner_kind, owner_id, creator, writer_version)`) lets the `writer_version <
+     WRITER_VERSION` check run index-only. The digest clause reaches the benchmarks routing does,
+     so a digest ask leaves every other benchmark fresh. The readers' Model page step reads it
+     (decision 10).
    - *Not captured.* Accounts, identities, organization members and shares: the scope is built
      with no account (decision 2) and reads none of their columns, and each read checks the
      reader's own grant. A run group's pause, cancel, submitter and organization:
@@ -185,6 +207,75 @@ record holds the parts later PRs build on.
    | page inputs | `benchmark_membership_snapshots`, `leaderboard_groups`, `leaderboard_model_settings`, `leaderboard_model_groups` | capture on each | benchmark B |
    | configuration efforts | `configuration_observed_efforts` | capture | digest |
 
+10. **The readers' Model groups page is stored (STA-879, Model), and served by decision 11.**
+    After the reader step, `rebuild_benchmark` calls `store_reader_model_pages`. It scores the
+    benchmark's one model setup with no principal, from `reader_folded_evidence`: the owner's
+    rows outside the manifest's replaced keys plus the readers' rows, read only while
+    `reader_fresh` holds. Tasks and runs use the terms `reader_group_scope` counts with. The page
+    goes to `analyze_reader_model_stats`, which Zero does not publish, so its evidence parts stay
+    in the row. Its page id is derived with audience `audience:ordinary`; owner page ids are
+    unchanged. The row is stamped with the manifest generation, base generation and owner page
+    build it used; under the setup lock a build whose stamp disappeared or turned unfresh is
+    dropped (`RebuildPass()`), and one whose fresh stamp moved is dropped with
+    `RebuildPass(again=True)`. A row with no page
+    (no saved group, or a setup the readers' read refuses with `BenchmarkRevisionNotFound`) means
+    readers have no stored page and are scored live; it never means an empty leaderboard.
+
+11. **A covered ordinary reader is served that page (STA-880, Model).**
+    `_stored_model_page` asks `reader_stored_page` (`ordinary_reader.py:136`) before the owner's
+    stored page, for a signed-in reader on a benchmark who is not its owner. Every check below
+    holds or the read goes on as before (owner store, live read or Building), logging
+    `leaderboard_reader_miss reason=<reason>` through `info_line`, which production reads under
+    its WARNING root, with no account or benchmark id: `operator`, not an admin (`:149`);
+    `no_grant`, the benchmark is published and live, or shared with the reader (`:66-68`);
+    `organization`, the reader is not a member of the benchmark's organization, in any benchmark
+    state (`:69-71`), since that audience reads more than the readers' answer; `extra`, on a
+    benchmark that is not published and live, no private or unapproved run group, owner-only
+    trial or private-configuration job of their own in the benchmark, and no version of a family
+    on the page that they can see and the audience cannot (`:79-126`), each term an `EXISTS`
+    from the reader's own rows; `stored`, the row holds a page built on the current stamp
+    (`reader_page_stamp`, so `reader_fresh`, `:43-60`) whose evidence parts restore and which
+    validates (`:178-195`). A page that is absent, moved or damaged returns none and the read
+    goes on as before, so this branch never answers Building or an empty board itself
+    (`analyze_reader_model_stats` has no notify); until the owner's own page is rebuilt after a
+    definition save, that older read is Building, as it was. On a published and live benchmark
+    (`public_benchmark`, `task_access.py:60-67`) the older read counts the shared scope for
+    every account: groups (`visible_benchmark_runs`, `leaderboard_groups.py:143-144`, and the
+    round scope's `live` branch, `:233-245`), trials and jobs (`trial_evidence_allowed(None)`
+    with no draft, `:322-331`), the lineage walk (`non_direct` and `crossed_root` filtered by
+    `live`, which holds, and `lineage_ok` equal to `shared_ok`, as for the readers, `:367-381`)
+    and tasks (`public_task()`, `:471-475`). The readers' answer reads the same rows there,
+    since `shared_group`'s benchmark grant and
+    `_scoped_benchmark_member` both require `~public_benchmark()`
+    (`benchmark_access.py:199-221`; `task_access.py:274-286`). No reader's own rows reach the
+    page, so `extra` is not run. The admission read selects `public_benchmark()` as `live`, from
+    the row that gives `granted` (`:72-76`), and the check runs only when `live` is false
+    (`:160-173`). `extra` still decides on every benchmark that is not published and live, an
+    archived one or one being deleted included. The page is cut by the read's sort, offset and
+    limit and carries the read's own score flags. No new table, index, timer or cap: the checks
+    reuse `public_benchmark`, `benchmark_grant`, `own_organizations`, `visible_to` and
+    `reader_fresh`. A definition save needs no separate mark read: capture on
+    `leaderboard_model_settings` and `leaderboard_model_groups` makes `reader_fresh` false in the
+    save's own commit. This read serves Model groups. Standard pages, summaries and dataset
+    setups keep their existing read paths.
+
+12. **Standard pages share the readers' evidence and have their own partitions (STA-879a).**
+    After Model, `store_reader_group_pages` scores the current revision of each saved group,
+    including the implicit legacy group on an untouched benchmark. On a private benchmark, the
+    ordinary audience can see different runs and task versions from the owner. The scorer
+    chooses the default and other partitions from the readers' inputs. Each row in
+    `analyze_reader_group_stats` belongs to one benchmark, group and partition. It keeps the
+    audience-specific page id and evidence parts as in decision 10.
+    Zero does not publish the table. A group the scorer refuses gets a stamped
+    row without a page. A group that loses its last eligible attempt can have a real empty page.
+    Summaries and dataset setups remain separate work. STA-880 owns serving and access checks.
+
+    A benchmark's Standard pages change in one transaction. Scoring runs first, outside it.
+    The writer takes a key-share lock on the benchmark, then the owner lock. It checks
+    `reader_fresh`, both manifest generations and the digest of the ordered definitions and
+    legacy settings again. A changed stamp discards the build and asks for another pass.
+    A missing benchmark or stale answer discards the build without a retry from this step.
+
 ## Consequences
 
 - STA-878a changes no behavior: nothing in production calls the new functions. STA-878b writes
@@ -210,6 +301,10 @@ record holds the parts later PRs build on.
   alone in a rolled-back transaction, turned it false, and three controls (an ask, a queue row and
   a debt for another benchmark) left it true. The run found that the replaced-key count, two
   subqueries deep, joined every manifest; `.correlate(manifest, expected)` fixed it.
+- T42 (2026-12-17) replaced those two `O(rows x keys)` correlated subqueries with one
+  `GROUP BY task_key` + `FULL OUTER JOIN` against one `unnest` and added
+  `ix_leaderboard_task_totals_writer_version` concurrently (`20261217_totals_writer_version_index`),
+  eliminating the `Seq Scan` on `leaderboard_task_totals` when checking `writer_version < 3`.
 - On the same database, a routing pass over one family ask took a median of 6.0 ms, and the
   reader step on a 20-task, four-configuration benchmark took 39.9 ms narrowed to one family and
   51.7 ms whole (10 warm runs each).
@@ -254,6 +349,16 @@ record holds the parts later PRs build on.
   today's live read until personal answers exist (STA-882).
 - Comparing types strictly can replace a family that an untyped comparison would call equal.
   That costs a stored row and never shows a wrong answer.
+- STA-879 Model's migration (`2c0ad28c06cb`) creates `analyze_reader_model_stats` with foreign
+  keys to `leaderboard_model_settings` and `custom_benchmarks`, holding a SHARE ROW EXCLUSIVE
+  lock on each until it commits, so it ships in a release of its own, before STA-879a's.
+- STA-879a's migration (`879a6b3e4d21`) ships in its own release. Its foreign key holds a
+  SHARE ROW EXCLUSIVE lock on `custom_benchmarks` until commit, blocking writes. On scratch
+  PostgreSQL with 17 synthetic benchmarks, matching the production count on 2026-12-17,
+  a competing writer lock triggered the migrator's two-second lock timeout. After release of
+  that lock and a five-second backoff, the successful CREATE through commit acknowledgement
+  took 9.08 ms (`95a346936`). This bounds the local hold. Each lock wait has its own timeout,
+  and the migrator sets no total retry limit.
 
 ## Rejected
 

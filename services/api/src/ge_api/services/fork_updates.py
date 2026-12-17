@@ -729,7 +729,9 @@ async def _refuse_kept(session: AsyncSession, principal: Principal, fork: Task) 
             )
             .where(
                 CustomBenchmarkTask.task_id == fork.task_id,
-                ~moves_on_save(principal, fork.contributor_id),
+                ~moves_on_save(
+                    principal, fork.contributor_id, new_task_id=fork.task_id
+                ),
             )
             .order_by(readable.desc(), CustomBenchmark.benchmark_id)
             .limit(1)

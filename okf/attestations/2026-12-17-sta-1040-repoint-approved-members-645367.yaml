@@ -1,0 +1,35 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/sta-1040-repoint-approved-members"
+  at: "2026-12-17T06:41:17.460916Z"
+  kind: reread
+  status: pass
+  method: "Read okf/datasets/custom-benchmarks.md lines 405-416, 938-948, and 1358-1368 after edit against custom_benchmarks.moves_on_save, repoint_members, and fork_updates._refuse_kept; rest of note not re-read."
+  details: "STA-1040: moves_on_save requires ~unapproved_origin(new_task_id) in SQL before an admin moves a published benchmark, leaving published benchmarks pinned on the old version on an unapproved generated version."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-1040-repoint-approved-members"
+  at: "2026-12-17T06:41:19.994799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched all 3 notes with rg for moves_on_save, repoint_members, _refuse_kept, and unapproved; only analyze-board.md matched (lines 360, 448, 1359-1360, 2418: batching, lock order, and unapproved_group, none changed by narrowing moves_on_save). Full notes not read."
+  details: "Transitively flagged via custom-benchmarks.md; lock order, board marking, builder, and hardening contracts are unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent9/sta-1040-repoint-approved-members"
+  at: "2026-12-17T06:41:19.994799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched all 3 notes with rg for moves_on_save, repoint_members, _refuse_kept, and unapproved; only analyze-board.md matched (lines 360, 448, 1359-1360, 2418: batching, lock order, and unapproved_group, none changed by narrowing moves_on_save). Full notes not read."
+  details: "Transitively flagged via custom-benchmarks.md; lock order, board marking, builder, and hardening contracts are unchanged."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent9/sta-1040-repoint-approved-members"
+  at: "2026-12-17T06:41:19.994799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched all 3 notes with rg for moves_on_save, repoint_members, _refuse_kept, and unapproved; only analyze-board.md matched (lines 360, 448, 1359-1360, 2418: batching, lock order, and unapproved_group, none changed by narrowing moves_on_save). Full notes not read."
+  details: "Transitively flagged via custom-benchmarks.md; lock order, board marking, builder, and hardening contracts are unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-1040-repoint-approved-members"
+  at: "2026-12-17T06:48:03.874022Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/tasks.json changed. Searched okf/architectures/docs-authoring.md with rg for tasks.json, moves_on_save, repoint, unapproved, and fork; no hits describe the fork-update member repoint wording. Full note not read."
+  details: "Updated tasks.json lines 19-20 prose for unapproved-generated repoint exception; docs authoring architecture and seed format are unchanged."

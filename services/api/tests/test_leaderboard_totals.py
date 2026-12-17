@@ -1138,6 +1138,7 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
             "queue_refusal_labels",
             "queue_lineage_retained",
             "queue_missing_ttft",
+            "queue_published_nonpublic_benchmarks",
             "_project_families",
         ),
         completed_rounds: ("mark_every_round_registry",),

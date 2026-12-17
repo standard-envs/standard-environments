@@ -34,6 +34,8 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
     AnalyzeModelStats,
+    AnalyzeReaderGroupStats,
+    AnalyzeReaderModelStats,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CustomBenchmark,
@@ -41,6 +43,7 @@ from ge_api.db.tables import (
     LeaderboardGroup,
     LeaderboardModelGroup,
     LeaderboardModelSettings,
+    LeaderboardTotalsAudience,
     RunGroup,
     RunGroupTask,
     StoredBenchmarkRoundRow,
@@ -51,7 +54,7 @@ from ge_api.db.tables import (
     Trial,
     TrialOutcome,
 )
-from ge_api.db.tables.analyze_stats import StoredBoard, StoredPage
+from ge_api.db.tables.analyze_stats import ReaderPage, StoredBoard, StoredPage
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRow,
@@ -105,6 +108,7 @@ from ge_api.services.analyze_statistics import (
     judge_agreement,
     mean_interval,
 )
+from ge_api.services.benchmark_access import shared_group
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmark_run_scores import (
     StoredRoundsWrite,
@@ -158,7 +162,7 @@ from ge_api.services.metric_registry import (
     MetricRow,
     metric_row,
 )
-from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
+from ge_api.services.model_setup_tables import SETUP_KINDS, lock_setup, setup_kind
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
 from ge_api.services.pass_timing import (
     DRAIN_BOARD_TIMING,
@@ -188,6 +192,11 @@ from ge_api.services.stored_leaderboard import (
     page_orders,
     viewer_reads_all,
     viewer_sees_every_task,
+)
+from ge_api.services.task_access import (
+    benchmark_member_tasks_query,
+    is_live_public,
+    normalize_public_task_ids,
 )
 from ge_api.services.trace_tool_metrics import tool_class
 from ge_api.services.visibility import (
@@ -335,11 +344,12 @@ async def _compared_task_ids(
     """A saved group's task ids without those whose family left the benchmark, which
     is what its leaderboard compares (`without_removed_members`)."""
     if group.legacy:
-        return list(group.task_ids)
+        return await normalize_public_task_ids(session, benchmark, group.task_ids)
     rows = await _group_tasks(session, [group])
     members = await benchmark_member_families(session, benchmark)
     chosen = selected_families(saved_definitions(stored), group, rows)
-    return without_removed_members(group, chosen, members).task_ids
+    kept = without_removed_members(group, chosen, members).task_ids
+    return await normalize_public_task_ids(session, benchmark, kept, families=chosen)
 
 
 def _row_group(row: BenchmarkLeaderboardRow) -> UUID | None:
@@ -973,7 +983,9 @@ async def page_selection(
     source = BoardSource(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, viewer),
         runs=True,
-        counted=counted_trials(viewer),
+        counted=counted_trials(None, benchmark_id=benchmark.benchmark_id)
+        if is_live_public(benchmark)
+        else counted_trials(viewer),
     )
     chosen = _selection(items, await _group_windows(session, settings_id))
     for key, trial, _ in await _failed_attempts(session, source, chosen):
@@ -1164,30 +1176,37 @@ async def _keep_page(
     runs: Sequence[UUID],
     named: Sequence[UUID],
     tasks: list[UUID],
+    audience: str = "",
 ) -> None:
     """Keep *page* on *row* with what a viewer must see to read it and its score flags;
-    *key* is its owner, group and partition, which with its coverage derive its id."""
+    *key* (owner, group and partition) with coverage and audience derives its id."""
     with pass_lap("page"):
         if row.board_id is None:
             row.board_id = uuid4()
         # Only round completion reads `task_keys`, and it reads a group page.
-        group = isinstance(row, AnalyzeGroupStats)
+        group = isinstance(row, (AnalyzeGroupStats, AnalyzeReaderGroupStats))
         if group:
             # Zero syncs `page` whole, so its grant (`task_ids`) covers each key.
             tasks = sorted({*tasks, *map(UUID, page.task_keys)})
         row.page_trial_ids = covered
         row.named_run_group_ids = list(named)
         row.task_ids = tasks
-        row.page_id = page_id_for(*key, covered, runs, named, tasks)
+        row.page_id = page_id_for(*key, covered, runs, named, tasks, audience)
         row.page = json.loads(page.model_dump_json())
         row.page["evidence_board_id"] = str(row.board_id)
         row.page[SAVED_ORDER] = True
         # `task_keys` is never dumped (no response carries it); the row keeps it here.
         if group:
             row.page["task_keys"] = page.task_keys
-        await store_evidence(
-            session, row.board_id, split_evidence(row.page, row.page_id)
-        )
+        parts = split_evidence(row.page, row.page_id)
+        if isinstance(row, ReaderPage):
+            # Zero publishes board parts, so a reader page's stay in its row (ADR-0056).
+            row.evidence_parts = {
+                part.part: {"digest": part.digest, "content": part.content}
+                for part in parts
+            }
+        else:
+            await store_evidence(session, row.board_id, parts)
         row.page_orders = page_orders(page.items)
         updating, row.scores_stale = await scores_state(session, tasks)
         # A mark that outlives this rebuild (set while it ran) keeps the page updating.
@@ -1297,6 +1316,41 @@ async def _blank_board(session: AsyncSession, row: AnalyzeGroupStats) -> None:
     await prune_inputs(session, row.board_id, ())
 
 
+async def _group_pages(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal | None,
+    group_id: UUID,
+    folded: sa.CTE | None,
+) -> list[BenchmarkLeaderboardPage]:
+    """Score the default partition first, then each other partition in page order."""
+
+    async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
+        """The whole group's leaderboard for one partition, as the page shows it."""
+        with pass_lap("leaderboard"):
+            return await benchmark_leaderboard(
+                session,
+                benchmark,
+                principal,
+                revision=None,
+                group_id=group_id,
+                partition_id=partition_id,
+                limit=ALL_ROWS,
+                offset=0,
+                evidence=folded,
+            )
+
+    try:
+        first = await page(None)
+        return [first] + [
+            await page(p.partition_id)
+            for p in first.partitions
+            if p.partition_id != first.partition_id
+        ]
+    except BenchmarkRevisionNotFound:
+        return []
+
+
 async def _refresh_group(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -1348,30 +1402,7 @@ async def _refresh_group(
             session, ("benchmark", benchmark.benchmark_id, "")
         )
 
-        async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
-            """The whole group's leaderboard for one partition, as the page shows it."""
-            with pass_lap("leaderboard"):
-                return await benchmark_leaderboard(
-                    session,
-                    benchmark,
-                    owner,
-                    revision=None,
-                    group_id=group.group_id,
-                    partition_id=partition_id,
-                    limit=ALL_ROWS,
-                    offset=0,
-                    evidence=folded,
-                )
-
-        try:
-            first = await page(None)
-            pages = [first] + [
-                await page(p.partition_id)
-                for p in first.partitions
-                if p.partition_id != first.partition_id
-            ]
-        except BenchmarkRevisionNotFound:
-            pages = []
+        pages = await _group_pages(session, benchmark, owner, group.group_id, folded)
     compared = await _compared_task_ids(session, benchmark, listed, group)
     if pages:
         summary = await read_saved_groups(session, benchmark, owner, summary_only=True)
@@ -1380,8 +1411,27 @@ async def _refresh_group(
     source = BoardSource(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, owner),
         runs=True,
-        counted=counted_trials(owner),
+        counted=counted_trials(None, benchmark_id=benchmark.benchmark_id)
+        if is_live_public(benchmark)
+        else counted_trials(owner),
     )
+    include_source = True
+    if (
+        pages
+        and group.legacy
+        and benchmark.leaderboard_source_group_id is not None
+        and is_live_public(benchmark)
+    ):
+        include_source = bool(
+            await session.scalar(
+                sa.select(
+                    sa.exists().where(
+                        RunGroup.group_id == benchmark.leaderboard_source_group_id,
+                        shared_group(None),
+                    )
+                )
+            )
+        )
     built = []
     for current in pages:
         partition = current.partition_id or ""
@@ -1404,7 +1454,7 @@ async def _refresh_group(
         tasks = {*compared, *await _trial_tasks(session, covered)}
         if group.legacy:
             tasks |= set(await _listed_task_ids(session, benchmark))
-        run_ids = _page_runs(benchmark, group, runs)
+        run_ids = _page_runs(benchmark, group, runs, include_source=include_source)
         built.append(
             (current, partition, document, inputs, trials, run_ids, covered, tasks)
         )
@@ -1501,9 +1551,9 @@ async def _listed_task_ids(
     """The task versions of the benchmark list, which its legacy group uses."""
     return list(
         await session.scalars(
-            sa.select(CustomBenchmarkTask.task_id).where(
-                CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
-            )
+            benchmark_member_tasks_query(
+                benchmark.benchmark_id, public=is_live_public(benchmark)
+            ).with_only_columns(CustomBenchmarkTask.task_id)
         )
     )
 
@@ -1511,12 +1561,12 @@ async def _listed_task_ids(
 async def _named_runs(
     session: AsyncSession,
     benchmark: CustomBenchmark,
-    owner: Principal,
+    owner: Principal | None,
     group: LeaderboardComparisonGroup,
     pages: Sequence[BenchmarkLeaderboardPage],
 ) -> list[UUID]:
-    """The owner's runs the group's pages name (counted, unresolved or selected); an
-    all-runs group names every run the owner sees, as its exclusions count them all."""
+    """The viewer's runs the group's pages name (counted, unresolved or selected); an
+    all-runs group names every run they see, as its exclusions count them all."""
     if group.run_group_ids is None:
         return sorted(
             await session.scalars(
@@ -1539,12 +1589,18 @@ async def _named_runs(
 
 
 def _page_runs(
-    benchmark: CustomBenchmark, group: LeaderboardComparisonGroup, runs: list[UUID]
+    benchmark: CustomBenchmark,
+    group: LeaderboardComparisonGroup,
+    runs: list[UUID],
+    *,
+    include_source: bool = True,
 ) -> list[UUID]:
     """The runs the stored page covers: the counted ones, and a legacy group's source
-    run, whose visibility the page's availability flag reads."""
+    run when visible, whose visibility the page's availability flag reads."""
     source = benchmark.leaderboard_source_group_id
-    return sorted({*runs, *([source] if group.legacy and source else [])})
+    return sorted(
+        {*runs, *([source] if include_source and group.legacy and source else [])}
+    )
 
 
 def _judge_values(
@@ -1922,6 +1978,7 @@ async def build_model_setup(
         table, settings.id, options=undeferred_page(table)
     )
     if page is not None:
+        benchmark: CustomBenchmark | None = None
         if kind == "benchmark":
             assert viewer is not None
             benchmark = await session.get(CustomBenchmark, owner_id)
@@ -1929,7 +1986,9 @@ async def build_model_setup(
             source = BoardSource(
                 private_group_scope(owner_id, benchmark.owner_id, viewer),
                 runs=True,
-                counted=counted_trials(viewer),
+                counted=counted_trials(None, benchmark_id=benchmark.benchmark_id)
+                if is_live_public(benchmark)
+                else counted_trials(viewer),
             )
         else:
             scope = (
@@ -1955,7 +2014,12 @@ async def build_model_setup(
             kept.board_id if kept else None,
         )
         covered, named = _carried(trials, page.items)
-        tasks = sorted({*await _trial_tasks(session, covered)} | set(compared))
+        normalized = (
+            await normalize_public_task_ids(session, benchmark, compared)
+            if benchmark is not None
+            else list(compared)
+        )
+        tasks = sorted({*await _trial_tasks(session, covered)} | set(normalized))
 
     # Review (#2315, a save committing after `lock_and_verify_setup` lets the build
     # store a stale page) does not hold: saves take no `lock_setup` by design (PR 09)
@@ -2513,6 +2577,43 @@ async def mark_saved_groups(
     )
 
 
+async def mark_publication_scope_boards(
+    session: AsyncSession, benchmark_id: UUID
+) -> None:
+    """Mark every board/setup `DEFINITION` (dropping Zero keys and forcing live reads)
+    and clear `StoredBenchmarkRounds` so stale pre-flip scores are never served."""
+    await lock_owners(session, [benchmark_id])
+    settings_ids = list(
+        await session.scalars(
+            sa.select(LeaderboardModelSettings.id).where(
+                LeaderboardModelSettings.custom_benchmark_id == benchmark_id
+            )
+        )
+    )
+    if settings_ids:
+        await mark_setups(session, "benchmark", settings_ids, DEFINITION)
+    boards = list(
+        await session.scalars(
+            sa.union(
+                sa.select(AnalyzeGroupStats.board_id).where(
+                    AnalyzeGroupStats.benchmark_id == benchmark_id
+                ),
+                sa.select(AnalyzeJudgeStats.board_id).where(
+                    AnalyzeJudgeStats.benchmark_id == benchmark_id
+                ),
+            )
+        )
+    )
+    if boards:
+        await mark_boards(session, boards, DEFINITION)
+    await session.execute(
+        sa.delete(StoredBenchmarkRounds).where(
+            StoredBenchmarkRounds.benchmark_id == benchmark_id
+        )
+    )
+    request_rebuilds(session, [("benchmark", benchmark_id)], cause="publication")
+
+
 async def mark_member_boards(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -3015,10 +3116,157 @@ async def rebuild_benchmark(
         stored = await _store_benchmark_rounds(sessions, benchmark_id)
     # The readers' answer owes a rebuild for each routed change, with a board or none.
     from ge_api.services.reader_changes import store_reader_debt
+    from ge_api.services.reader_group_pages import store_reader_group_pages
 
     with pass_lap("readers"):
         readers = await store_reader_debt(sessions, benchmark_id)
-    return remarked | setups | stored | readers
+    # Built from the answer the reader step just left, as ordinary readers see it.
+    with pass_lap("reader_pages"):
+        pages = await store_reader_model_pages(sessions, benchmark_id)
+        pages |= await store_reader_group_pages(sessions, benchmark_id)
+    return remarked | setups | stored | readers | pages
+
+
+def reader_page_stamp(benchmark_id: UUID, settings_id: UUID) -> sa.Select[Any]:
+    """What a setup's readers' page is built on, in one read: the readers' answer
+    (generation, base generation) and the owner's page build; no row unless fresh."""
+    from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
+    from ge_api.services.reader_changes import reader_fresh
+
+    manifest = LeaderboardTotalsAudience
+    owner_build = (
+        sa.select(AnalyzeModelStats.computed_at)
+        .where(AnalyzeModelStats.settings_id == settings_id)
+        .scalar_subquery()
+    )
+    return sa.select(manifest.generation, manifest.base_generation, owner_build).where(
+        manifest.benchmark_id == benchmark_id,
+        manifest.audience == ORDINARY_AUDIENCE,
+        reader_fresh(benchmark_id),
+    )
+
+
+def unbuilt_reader_pages() -> sa.Select[tuple[UUID]]:
+    """Every benchmark with a readers' answer and an owner's setup page whose
+    readers' row is absent or stamped on another answer or owner build."""
+    # Review finding (ask only fresh answers) shown invalid: a pass started here while
+    # the answer is not fresh builds nothing and changes no page, at most once per
+    # process start, which is the start pass recovery CLAUDE.md Code rule 11 allows.
+    from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
+
+    manifest, owner, reader = (
+        LeaderboardTotalsAudience,
+        AnalyzeModelStats,
+        AnalyzeReaderModelStats,
+    )
+    return (
+        sa.select(owner.benchmark_id)
+        .where(
+            owner.page.is_not(None),
+            sa.exists().where(
+                manifest.benchmark_id == owner.benchmark_id,
+                manifest.audience == ORDINARY_AUDIENCE,
+                ~sa.exists()
+                .where(
+                    reader.settings_id == owner.settings_id,
+                    reader.reader_generation == manifest.generation,
+                    reader.base_generation == manifest.base_generation,
+                    reader.owner_computed_at == owner.computed_at,
+                )
+                .correlate(owner, manifest),
+            ),
+        )
+        .distinct()
+    )
+
+
+async def store_reader_model_pages(
+    sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
+) -> RebuildPass:
+    """Build a benchmark's setup as its ordinary readers see it, unless it is built on
+    the current answer and owner build; a failure fails the pass."""
+    from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
+    from ge_api.services.leaderboard_model_groups import build_reader_model_page
+
+    built_on = (
+        AnalyzeReaderModelStats.reader_generation,
+        AnalyzeReaderModelStats.base_generation,
+        AnalyzeReaderModelStats.owner_computed_at,
+    )
+    settings_id: UUID | None = None
+    try:
+        async with reading(sessions)() as read:
+            settings_id = await read.scalar(
+                sa.select(LeaderboardModelSettings.id).where(
+                    LeaderboardModelSettings.custom_benchmark_id == benchmark_id
+                )
+            )
+            if settings_id is None:
+                return RebuildPass()
+            stamp_of = reader_page_stamp(benchmark_id, settings_id)
+            stamp = (await read.execute(stamp_of)).first()
+            kept = (
+                await read.execute(
+                    sa.select(*built_on).where(
+                        AnalyzeReaderModelStats.settings_id == settings_id
+                    )
+                )
+            ).first()
+            benchmark = await read.get(CustomBenchmark, benchmark_id)
+            if stamp is None or benchmark is None or tuple(kept or ()) == tuple(stamp):
+                return RebuildPass()
+            built = await build_reader_model_page(read, benchmark)
+            if built is None:
+                # Not fresh: the change still waiting asks for the next pass.
+                return RebuildPass()
+            covered, runs = _carried((), built.page.items if built.page else [])
+            tasks = sorted({*await _trial_tasks(read, covered), *built.compared})
+        async with sessions() as session, session.begin():
+            await lock_setup(session, settings_id)
+            current = (await session.execute(stamp_of)).first()
+            if current is None:
+                # Benchmark gone or answer no longer fresh; waiting changes ask next.
+                return RebuildPass()
+            if tuple(current) != tuple(stamp):
+                # A newer fresh stamp committed; retry in case its writer asked no pass.
+                return RebuildPass(again=True)
+            row = await session.get(AnalyzeReaderModelStats, settings_id)
+            if row is None:
+                row = AnalyzeReaderModelStats(
+                    settings_id=settings_id, benchmark_id=benchmark_id
+                )
+                session.add(row)
+            row.trial_ids, row.run_group_ids = covered, runs
+            if built.page is None:
+                # Kept with its stamp, so a start pass does not ask for it again, and
+                # with nothing of a previous page left to grant or flag.
+                row.page = row.page_id = row.evidence_parts = row.page_orders = None
+                row.task_ids, row.page_trial_ids, row.named_run_group_ids = [], [], []
+                row.scores_updating = row.scores_stale = False
+            else:
+                await _keep_page(
+                    session,
+                    row,
+                    built.page,
+                    (benchmark_id, settings_id, ""),
+                    covered,
+                    runs,
+                    runs,
+                    tasks,
+                    audience=ORDINARY_AUDIENCE,
+                )
+            row.reader_generation, row.base_generation, row.owner_computed_at = stamp
+            row.computed_at = sa.func.now()
+    except Exception as exc:
+        logger.warning(
+            "reader model page failed benchmark=%s setup=%s type=%s error=%s",
+            benchmark_id,
+            settings_id,
+            type(exc).__name__,
+            exc,
+        )
+        return RebuildPass(failed=True)
+    return RebuildPass()
 
 
 async def _refresh_dataset_group_saved(
@@ -4120,18 +4368,13 @@ async def _partition_rows(
     return rows, True
 
 
-async def _checked_group(
+async def benchmark_partition(
     session: AsyncSession,
-    principal: Principal,
     benchmark: CustomBenchmark,
     group_id: UUID,
     partition_id: str | None,
-) -> Checked:
-    """A group partition's board and judge rows once the viewer passes the read rule."""
-    # A row can outlive its group when a refresh fails after the save removed it.
-    listed = await benchmark_owner(benchmark).definitions(session)
-    if group_id not in {g.group_id for g in saved_groups(listed)}:
-        raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
+) -> tuple[AnalyzeGroupStats, bool]:
+    """Select a built or pending partition for reads and stored defaults."""
     rows, pending = await _partition_rows(
         session,
         AnalyzeGroupStats,
@@ -4145,6 +4388,24 @@ async def _checked_group(
     )
     stored = next(
         (r for r in rows if groups.get(r.board_id, {}).get("default")), rows[0]
+    )
+    return stored, pending
+
+
+async def _checked_group(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    group_id: UUID,
+    partition_id: str | None,
+) -> Checked:
+    """A group partition's board and judge rows once the viewer passes the read rule."""
+    # A row can outlive its group when a refresh fails after the save removed it.
+    listed = await benchmark_owner(benchmark).definitions(session)
+    if group_id not in {g.group_id for g in saved_groups(listed)}:
+        raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
+    stored, pending = await benchmark_partition(
+        session, benchmark, group_id, partition_id
     )
     # Review finding (PR 1174, two reads can pair an older board with a newer judge) is
     # an edge case: both rows are complete, the checks below cover exactly the two

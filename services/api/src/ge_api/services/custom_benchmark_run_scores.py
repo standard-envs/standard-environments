@@ -6,7 +6,7 @@ A rebuild stores them for a covered reader; a live read uses the same trials.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     RunGroupTask,
     StoredBenchmarkRoundRow,
     StoredBenchmarkRounds,
+    Task,
     Trial,
 )
 from ge_api.leaderboard_serialization import public_configuration
@@ -36,7 +37,6 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
 )
 from ge_api.services.analyze_parts import marks_of
-from ge_api.services.benchmark_access import benchmark_evaluation_access
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
     _scoped_stored_trials,
@@ -45,7 +45,12 @@ from ge_api.services.dataset_leaderboard import (
 )
 from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.group_owners import benchmark_owner
-from ge_api.services.leaderboard_groups import private_group_scope, saved_groups
+from ge_api.services.leaderboard_groups import (
+    is_public_benchmark,
+    private_group_scope,
+    saved_groups,
+    visible_benchmark_runs,
+)
 from ge_api.services.retained_metrics import retained_metrics_from_row
 from ge_api.services.run_group_freshness import (
     capture_rounds_coverage,
@@ -53,7 +58,7 @@ from ge_api.services.run_group_freshness import (
 )
 from ge_api.services.run_group_settlement import _unsettled
 from ge_api.services.score_state import scores_state
-from ge_api.services.visibility import run_group_evidence_allowed
+from ge_api.services.task_access import is_live_public, public_task
 from ge_core.ports.identity import Principal
 
 
@@ -146,6 +151,7 @@ async def _ranked_rounds(
     """Rank one page of rounds, or every round when the store asks.
     A store build skips the live task-state read; `limit` None omits the page clause."""
     scope = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
+    eligible = eligible_round_trials(scope)
     if for_store:
         updating, stale = False, False
     else:
@@ -153,20 +159,35 @@ async def _ranked_rounds(
             sa.select(RunGroupTask.task_id)
             .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
             .where(
-                RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-                benchmark_evaluation_access(principal),
-                run_group_evidence_allowed(principal),
+                *visible_benchmark_runs(
+                    benchmark.benchmark_id, principal, benchmark=benchmark
+                ),
                 *([RunGroup.group_id == group_id] if group_id is not None else []),
             )
         )
-        updating, stale = await scores_state(
-            session, list(await session.scalars(tasks))
-        )
+        if is_live_public(benchmark):
+            tasks = tasks.join(Task, Task.task_id == RunGroupTask.task_id).where(
+                public_task()
+            )
+        task_ids = list(await session.scalars(tasks))
+        if is_live_public(benchmark):
+            for ungraded in (False, True):
+                source = (
+                    eligible
+                    if not ungraded
+                    else eligible_round_trials(scope, ungraded=True)
+                )
+                counted_tasks = sa.select(source.c.task_id).distinct()
+                if group_id is not None:
+                    counted_tasks = counted_tasks.where(
+                        source.c.round_pool == str(group_id)
+                    )
+                task_ids.extend(await session.scalars(counted_tasks))
+        updating, stale = await scores_state(session, _sorted_ids(task_ids))
     # Review finding (a never-retried failure shifts later attempts into its round)
     # stands: rounds number the trials currently eligible, as the public leaderboard
     # does (dataset_leaderboard.py ordinal note); a slot-based numbering would change
     # that shared round definition and is the principal's call.
-    eligible = eligible_round_trials(scope)
     reward_with_cost = sa.case((eligible.c.cost_usd.is_not(None), eligible.c.reward))
     both_cache = sa.and_(
         eligible.c.n_cache_tokens.is_not(None), eligible.c.n_input_tokens.is_not(None)
@@ -400,32 +421,40 @@ async def _stored_coverage(
     run_group_ids = _sorted_ids(
         await session.scalars(
             sa.select(RunGroup.group_id).where(
-                RunGroup.custom_benchmark_id == benchmark_id,
-                benchmark_evaluation_access(principal),
-                run_group_evidence_allowed(principal),
+                *visible_benchmark_runs(benchmark_id, principal)
             )
         )
     )
     slot_ids: list[UUID] = []
     if run_group_ids:
+        live = is_public_benchmark(benchmark_id)
         slot_ids = list(
             await session.scalars(
-                sa.select(RunGroupTask.task_id).where(
-                    RunGroupTask.group_id == sa.any_(uuid_array(run_group_ids))
+                sa.select(RunGroupTask.task_id)
+                .join(Task, Task.task_id == RunGroupTask.task_id)
+                .where(
+                    RunGroupTask.group_id == sa.any_(uuid_array(run_group_ids)),
+                    sa.or_(~live, public_task()),
                 )
             )
         )
-    trial_task_ids: list[UUID] = []
-    if page_trial_ids:
-        trial_task_ids = list(
-            await session.scalars(
-                sa.select(Trial.task_id).where(
-                    Trial.trial_id == sa.any_(uuid_array(page_trial_ids))
-                )
-            )
-        )
+    trial_task_ids = await _trial_task_ids(session, page_trial_ids)
     task_ids = _sorted_ids([*slot_ids, *trial_task_ids])
     return trial_ids, run_group_ids, task_ids, page_trial_ids
+
+
+async def _trial_task_ids(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> set[UUID]:
+    """Task versions used by the page's graded and ungraded trials."""
+    if not trial_ids:
+        return set()
+    tasks = await session.scalars(
+        sa.select(Trial.task_id)
+        .where(Trial.trial_id == sa.any_(uuid_array(trial_ids)))
+        .distinct()
+    )
+    return {task for task in tasks if task is not None}
 
 
 @dataclass(frozen=True, slots=True)
@@ -448,6 +477,16 @@ class HeldRounds:
             tuple(header.page_trial_ids),
             tuple(header.task_ids),
         )
+
+    async def tasks_for_access(
+        self, session: AsyncSession, benchmark: CustomBenchmark
+    ) -> tuple[UUID, ...]:
+        """Public rounds authorize counted versions through their trials. The full
+        task list still drives freshness, including superseded versions."""
+        if not self.page_trial_ids or not is_live_public(benchmark):
+            return self.task_ids
+        counted = await _trial_task_ids(session, self.page_trial_ids)
+        return tuple(task for task in self.task_ids if task not in counted)
 
 
 async def stored_rounds_page(
@@ -631,26 +670,47 @@ async def _stored_flag_scope(
         return [], []
     visible = await session.scalar(
         sa.select(RunGroup.group_id).where(
-            RunGroup.custom_benchmark_id == header.benchmark_id,
+            *visible_benchmark_runs(
+                header.benchmark_id, principal, benchmark=benchmark
+            ),
             RunGroup.group_id == group_id,
-            benchmark_evaluation_access(principal),
-            run_group_evidence_allowed(principal),
         )
     )
     if visible is None:
         return [], []
-    tasks = list(
-        await session.scalars(
-            sa.select(RunGroupTask.task_id)
-            .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
-            .where(
-                RunGroup.custom_benchmark_id == header.benchmark_id,
-                RunGroup.group_id == group_id,
-                benchmark_evaluation_access(principal),
-                run_group_evidence_allowed(principal),
-            )
+    slot_query = (
+        sa.select(RunGroupTask.task_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .where(
+            *visible_benchmark_runs(
+                header.benchmark_id, principal, benchmark=benchmark
+            ),
+            RunGroup.group_id == group_id,
         )
     )
+    if is_live_public(benchmark):
+        slot_query = slot_query.join(Task, Task.task_id == RunGroupTask.task_id).where(
+            public_task()
+        )
+    tasks = list(await session.scalars(slot_query))
+    if is_live_public(benchmark) and header.page_trial_ids:
+        scope = private_group_scope(header.benchmark_id, benchmark.owner_id, principal)
+        for ungraded in (False, True):
+            scoped = _scoped_stored_trials(
+                scope,
+                Trial.task_id,
+                scope.round_pool.label("round_pool"),
+                ungraded=ungraded,
+                candidate_ids=header.page_trial_ids,
+            ).subquery()
+            tasks.extend(
+                await session.scalars(
+                    sa.select(scoped.c.task_id)
+                    .where(scoped.c.round_pool == str(group_id))
+                    .distinct()
+                )
+            )
+        tasks = _sorted_ids(tasks)
     covering = [
         group.group_id
         for group in saved_groups(await benchmark_owner(benchmark).definitions(session))

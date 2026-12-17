@@ -518,6 +518,14 @@ account's own boards and pages again and deletes the asks it read, in one commit
 asks and is retried on `serve_asks`' backoff; no cap bounds it. Nothing on the page
 subscribes to it: the page receives the key rows through Zero.
 
+The same wake also serves `public_analyze_asks` through a separate `serve_asks`
+consumer in `page_key_asks` (STA-1034, revision `1034ad5e001a`). Pass five of
+[ADR-0054](../adrs/adr-0054-deferred-settlement-lock-order.md) records changes to
+coverage, access, marks, score queues, grades and reports. An insert or generation
+update wakes the worker. Registering a new input requests a fresh snapshot.
+A failed transaction leaves work for failure backoff, restart or reconnect.
+[ADR-0061](../adrs/adr-0061-public-analyze-boards.md) describes the publication race.
+
 A custom benchmark's ordinary readers' stored answer is asked for the same way (revision
 `0f5f56b23476`, 2026-12-16, STA-878c, `services/reader_changes.py`). Each table the readers'
 scope reads has its own trigger function (`capture_reader_change_<table>`): an update that
@@ -1048,12 +1056,15 @@ When the API server begins shutting down (`_GracefulServer.shutdown` in `service
 it sets `app.state.stream_shutdown` before uvicorn waits for active tasks to finish, so open SSE streams
 (`/live/stream`, `/trials/{id}/stream`, `/task-qa/sessions/{id}/stream`, and `/task-qa/runtime/{id}/{gen}/events`)
 return cleanly and finish their HTTP/1.1 chunked responses instead of blocking until Docker sends `SIGKILL`.
-On the web bridge (`web/src/lib/api-transport.ts`), a single `SIGTERM` listener installed while any SSE stream
-is open (`closeEventStreamsForShutdown`) cancels active upstream SSE readers and closes their downstream
-`ReadableStream`s so Next.js's `server.close()` drains without `SIGKILL`, and both `withLiveDeadline` and
-`withEventStreamShutdown` close the downstream stream cleanly (`controller.close()`) rather than erroring it
+On the web bridge (`web/src/lib/api-transport.ts`), a single `SIGTERM` listener installed while any proxied
+response body is open (`closeEventStreamsForShutdown`) cancels active upstream readers and ends their
+downstream `ReadableStream`s for every proxied body across the `/api/ge` bridges (JSON, artifact downloads and
+streamed responses) and the CLI proxy (`web/src/app/api/cli-proxy`), so Next.js's `server.close()` drains
+without `SIGKILL`. `withLiveDeadline` and `withShutdownClose` end SSE bodies cleanly (`controller.close()`)
 when an AuthKit expiry deadline fires or the upstream socket terminates while the client is still connected
-(client-aborted disconnects still propagate the abort error). Clean EOF lets Next.js finish chunked framing
+(client-aborted disconnects still propagate the abort error); `withShutdownClose` errors non-SSE bodies
+(`controller.error(...)`) on shutdown, for a body that starts after shutdown began, or on upstream failure,
+so a truncated transfer cannot look complete. Clean EOF lets Next.js finish chunked framing
 (`res.end()`) instead of destroying the response socket (`res.destroy()`), so Cloudflare closes HTTP/2 streams
 with `END_STREAM` rather than `RST_STREAM` (`net::ERR_HTTP2_PROTOCOL_ERROR`) and `EventSource` or
 `trial-stream.ts` reconnects cleanly.
@@ -1099,7 +1110,9 @@ deadline also releases the page. During a covering handover the wait ends after
 the old end and the buffered invalidations. Ordinary ready, change and recovery
 invalidations still run, so a page already reading catches up. The cold Standard
 and Model group summaries wait the same way on the viewer's definition subject,
-and Analyze's model rows on the leaderboard subject. Analyze subscribes both with
+and Analyze's model rows on the leaderboard subject. The stored row's first
+delivery asks for no second Standard summary; a rebuild committed before that
+delivery waits for the next change. Analyze subscribes both with
 the summary, so one ready releases both. A Standard tab with no group named
 subscribes its page after the summary answers and waits for a second ready. See
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).

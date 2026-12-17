@@ -11,7 +11,7 @@ export const CORE_PROXY_EXCLUSIONS = [
   "api/slack/interactions$",
   "api/github/review-runners$",
   "api/github/repo-sources$",
-  "api/internal/gateway/saved-keys$",
+  "api/internal/gateway/(?:saved-keys|record-switch)$",
   "api/cli-proxy/[0-9a-f-]{36}/v1/[a-z_/]+$",
   "api/ge/(?:harnesses/versions|mcp-catalog/servers|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|uploads/[^/]+/files/\\d+)$",
 ] as const;

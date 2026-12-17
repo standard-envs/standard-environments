@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0054: Shared deferred settlement lock order and narrowed early constraint checks"
-description: "Fix the commit-time trigger settlement order across campaign keys, stored-page flags, stored dataset rounds (ADR-0053), custom benchmark run-group revisions (STA-868A), and terminal campaign viewers (STA-1024-A), and prohibit runtime SET CONSTRAINTS ALL IMMEDIATE by naming only the intended validators in dataset publication and analysis deletion."
+description: "Fix the commit-time trigger settlement order across campaign keys, stored-page flags, stored dataset rounds (ADR-0053), custom benchmark run-group revisions (STA-868A), campaign viewers (STA-1024-A), and public Analyze grants (STA-1034), and prohibit runtime SET CONSTRAINTS ALL IMMEDIATE by naming only the intended validators in dataset publication and analysis deletion."
 resource: "services/api/src/ge_api/services/harbor_dataset_publish.py"
 tags: [adr, database, postgres, triggers, locking, campaigns, leaderboard]
 status: stable
@@ -15,7 +15,9 @@ sources:
   - "services/api/src/ge_api/services/stored_page_flags.py"
   - "services/api/migrations/versions/20261216_ordered_wave1_keys_before_flags.py"
   - "services/api/src/ge_api/services/stored_dataset_round_withdrawal.py"
+  - "services/api/migrations/versions/20261217_public_analyze_status.py"
 related:
+  - "okf/adrs/adr-0061-public-analyze-boards.md"
   - "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
   - "okf/architectures/zero-display-sync.md"
   - "okf/architectures/analyze-board.md"
@@ -41,9 +43,9 @@ later locks and writes, breaking the commit-end lock order.
 
 ## Decision
 
-1. **Four-pass commit settlement order.** Application transactions take their existing source locks
-   first (`lock_order.py`). Deferred commit-time settlement then runs in four ordered passes using
-   transactional marker hops (`DEFERRABLE INITIALLY DEFERRED` constraint triggers), so neither new
+1. **Five-pass commit settlement order.** Application transactions take their existing source locks
+   first (`lock_order.py`). Deferred commit-time settlement then runs in five ordered passes using
+   transactional marker hops (`DEFERRABLE INITIALLY DEFERRED` constraint triggers), so no
    projection acquires a parent lock after settling or modifies earlier sources:
    - **Pass 1 (ordered keys-before-flags and capture/queueing):** Since revision `c4f8a1d7e2b9`
      ([STA-1026](https://linear.app/standard-environments/issue/STA-1026)),
@@ -72,10 +74,16 @@ later locks and writes, breaking the commit-end lock order.
      group in ascending `group_id` order, taking no dataset, mark, or stored-page locks. If
      STA-1024-A ships before STA-868A, STA-1024-A reserves pass 3 by advancing its marker through
      pass 3 to pass 4.
-   - **Pass 4 (terminal campaign viewers, STA-1024-A):** One terminal deferred pass acquires
+   - **Pass 4 (campaign viewers, STA-1024-A):** One deferred pass acquires
      distinct transaction advisory locks for affected `(campaign_id, user_id)` pairs in numeric
      order within an independent namespace, recomputes from the three participant sources in a
      separate fresh `READ COMMITTED` statement after waiting, and updates FK-free `campaign_viewers`.
+   - **Pass 5 (public Analyze boards, STA-1034)** takes a separate transaction advisory
+     lock `(1034, 1)` after four marker hops. In a fresh READ COMMITTED statement
+     `settle_public_analyze` withdraws changed grants and records requests. The
+     worker takes this lock only for registration and publication after its source
+     reads. Neither path writes earlier sources or locks their rows. See
+     [ADR-0061](adr-0061-public-analyze-boards.md).
 2. **No runtime `SET CONSTRAINTS ALL IMMEDIATE`.** Early integrity checks name only their own
    deferrable constraints, matching `gate.py` (`trg_gate_history_complete`,
    `trg_gate_rungs_complete`, `trg_gate_trials_complete`):
@@ -151,4 +159,4 @@ later locks and writes, breaking the commit-end lock order.
   `stored_page_flags` / `stored_page_mark_flag_*` deadlock in an additive function-only migration
   release ahead of STA-868A and STA-1024-A.
 - STA-868A and STA-1024-A can land in either order once `LOCK-ORDER-PRE` and `STA-1026` roll out,
-  with `campaign_viewers` always settling last.
+  with `campaign_viewers` in pass 4. Public Analyze grants follow them in pass 5.

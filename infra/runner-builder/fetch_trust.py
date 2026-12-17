@@ -20,6 +20,8 @@ from ge_core.config import get_settings
 from ge_orchestrator.runner_cloud_build import controller_credentials
 
 
+# Tested in services/orchestrator/tests/test_runner_signer_trust.py: version pins,
+# failed and malformed fetches, non-Ed25519 keys and an interrupted pointer commit.
 def install_trust(
     session: AuthorizedSession,
     project: str,

@@ -133,32 +133,46 @@ async def read_saved_key(name: str) -> tuple[dict, dict] | None:
     return dict(item.credential_values or {}), dict(item.credential_info or {})
 
 
-async def ask_api_to_hold(user_id: str, name: str) -> int:
-    """Ask the API to copy this saved key from the vault into LiteLLM, as tasks do on
-    first use; returns its status, or 503 when it cannot be reached."""
+async def _ask_api(path: str, body: dict, what: str) -> int:
+    """POST one ask to the API's `/internal/gateway/<path>`; returns its status, or
+    503 when it cannot be reached. *what* names the ask in its log lines."""
     url = os.environ.get("GE_GATEWAY_API_URL", "").rstrip("/")
     token = os.environ.get("GE_GATEWAY_API_TOKEN", "")
     if not url or not token:
-        logger.warning(
-            "first use of saved key %r: the API's URL or token is unset", name
-        )
+        logger.warning("%s: the API's URL or token is unset", what)
         return 503
     try:
+        # Deployed, GE_GATEWAY_API_URL is an https URL (`api_base_url` in
+        # infra/litellm/gcp/poc.auto.tfvars). The local dev stack sets its web origin,
+        # such as http://localhost:3090/api (isolated-worktree-dev-stack.md), where the
+        # token stays on the machine, so this call needs no scheme check.
         async with httpx.AsyncClient(timeout=15.0) as client:
             response = await client.post(
-                f"{url}/internal/gateway/saved-keys",
+                f"{url}/internal/gateway/{path}",
                 headers={"x-ge-gateway-token": token},
-                json={"user_id": user_id, "name": name},
+                json=body,
             )
     except httpx.HTTPError as exc:
-        logger.warning("first use of saved key %r: %s", name, type(exc).__name__)
+        logger.warning("%s: %s", what, type(exc).__name__)
         return 503
     if response.status_code != 204:
         # The caller gets 403 or "try again"; only this log names a wrong token or URL.
-        logger.warning(
-            "first use of saved key %r: the API answered %d", name, response.status_code
-        )
+        logger.warning("%s: the API answered %d", what, response.status_code)
     return response.status_code
+
+
+async def ask_api_to_hold(user_id: str, name: str) -> int:
+    """Ask the API to copy this saved key from the vault into LiteLLM, as tasks do on
+    first use; returns its status, or 503 when it cannot be reached."""
+    body = {"user_id": user_id, "name": name}
+    return await _ask_api("saved-keys", body, f"first use of saved key {name!r}")
+
+
+async def ask_api_for_switch(user_id: str) -> int:
+    """Ask the API to write *user_id*'s call-record switch from their row into
+    LiteLLM; returns its status, or 503 when it cannot be reached."""
+    body = {"user_id": user_id}
+    return await _ask_api("record-switch", body, f"record switch of {user_id!r}")
 
 
 def _live(held: tuple[dict, dict] | None) -> bool:
@@ -197,15 +211,26 @@ def _marked(item: object) -> bool:
     )
 
 
+def _call_marked(call: object) -> bool:
+    """Whether a tool call carries its own cache_control; LiteLLM reads no other key
+    there, and a marker on its function is the tool's arguments."""
+    return isinstance(call, dict) and call.get("cache_control") is not None
+
+
 def _markers_in(node: object) -> int:
-    """Markers on messages, blocks and tools in *node*, `content` and `function` too;
-    a schema or a tool input is data, not read."""
+    """Markers on messages, blocks, tools and tool calls in *node*, `content` and
+    `function` too; a schema, a tool input or a tool call's arguments are not read."""
     count, pending = 0, [node]
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
             count += _marked(item)
             pending.extend((item.get("content"), item.get("function")))
+            # A tool call's own marker only. Its `function` holds the tool's
+            # arguments, and `function_call` never reaches the provider.
+            calls = item.get("tool_calls")
+            if isinstance(calls, list):
+                count += sum(_call_marked(call) for call in calls)
         elif isinstance(item, list):
             pending.extend(item)
     return count
@@ -313,6 +338,10 @@ async def _serve_from_saved_key(
             {field: data[field] for field in REWRITTEN_FIELDS if field in data}
         )
     data["model"] = f"{entry}/{model}"
+    # A client cannot redirect this key. LiteLLM 1.109.0 refuses a body's api_base or
+    # base_url at auth (`_BANNED_REQUEST_BODY_PARAMS`), before this hook runs, and
+    # infra/litellm sets neither opt-in (`allow_client_side_credentials`, a model's
+    # `configurable_clientside_auth_params`), so the credential's api_base is used.
     data["api_key"] = key
     data["api_base"] = values.get("api_base")
     if call_type in MARKED_CALL_TYPES and INJECTION_POINTS not in data:

@@ -8,6 +8,7 @@ import BenchmarkDetailPage from "@/app/(app)/benchmarks/[id]/page";
 import CustomBenchmarkPage from "@/app/(app)/benchmarks/custom/[id]/page";
 import { installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { useLiveSubjects } from "@/lib/live-events";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroRunGroupList, ZeroReadProvider } from "@/lib/zero-reads";
 import * as api from "./run-groups-client";
 import { useRunGroups } from "./run-groups-hooks";
@@ -538,4 +539,58 @@ it("scopes fallback ownership to the viewer, role and benchmark", async () => {
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     OWNED_PATH, OWNED_PATH, OWNED_PATH, "/api/ge/custom-benchmarks/5d0c1e2f-0000-4000-8000-00000000beef/analyze/owned-run-groups",
   ]);
+});
+
+it("gives two run-group withdrawals in one millisecond distinct markers", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+  const view = renderHook(() => useZeroRunGroupList(SOURCE, true), { wrapper: wrapper() });
+  await waitFor(() => expect(sync.views).toHaveLength(2));
+  const rows = [{ groupId: SAFE, summary: storedSummary(SAFE, true) }];
+  const ids = [{ groupId: SAFE }];
+  act(() => {
+    deliver("runGroups.forSource", rows, "complete");
+    deliver("runGroups.idsForSource", ids, "complete");
+  });
+  await waitFor(() => expect(Array.isArray(view.result.current)).toBe(true));
+  act(() => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+  await waitFor(() => expect(isZeroRevoked(view.result.current)).toBe(true));
+  const first = (view.result.current as { zeroReadRevokedAt: number }).zeroReadRevokedAt;
+  act(() => {
+    deliver("runGroups.forSource", rows, "complete");
+    deliver("runGroups.idsForSource", ids, "complete");
+  });
+  await waitFor(() => expect(Array.isArray(view.result.current)).toBe(true));
+  act(() => {
+    deliver("runGroups.forSource", [], "complete");
+    deliver("runGroups.idsForSource", [], "complete");
+  });
+  await waitFor(() => expect(isZeroRevoked(view.result.current)).toBe(true));
+  const second = (view.result.current as { zeroReadRevokedAt: number }).zeroReadRevokedAt;
+  expect(second).toBe(first + 1);
+  view.unmount();
+});
+
+it("does not show a source's old rows after a silent second source and return", async () => {
+  const other: api.BenchmarkSource = { kind: "custom", id: "5d0c1e2f-0000-4000-8000-0000000000aa" };
+  const initialProps: { source: api.BenchmarkSource } = { source: SOURCE };
+  const view = renderHook(
+    /** Mount the direct Zero run group list for the current source. */
+    ({ source }) => useZeroRunGroupList(source, true),
+    { wrapper: wrapper(), initialProps },
+  );
+  await waitFor(() => expect(sync.views).toHaveLength(2));
+  act(() => {
+    deliver("runGroups.forSource", [{ groupId: SAFE, summary: storedSummary(SAFE, true) }], "complete");
+    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
+  });
+  await waitFor(() => expect(Array.isArray(view.result.current) && view.result.current.map((row) => row.groupId)).toEqual([SAFE]));
+  view.rerender({ source: other });
+  await waitFor(() => expect(sync.views).toHaveLength(4));
+  expect(view.result.current).toBe(ZERO_PENDING);
+  view.rerender({ source: SOURCE });
+  await waitFor(() => expect(sync.views).toHaveLength(6));
+  expect(view.result.current).toBe(ZERO_PENDING);
 });

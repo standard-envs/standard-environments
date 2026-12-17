@@ -6,7 +6,7 @@ import logging
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -124,7 +124,7 @@ async def test_rounds_snapshot_precedes_authorization_even_for_a_refused_viewer(
     monkeypatch.setattr(router_mod, "owned_detail", denied)
     with pytest.raises(HTTPException) as error:
         await router_mod.list_benchmark_rounds(
-            BENCHMARK_ID, PRINCIPAL, session, SimpleNamespace(max_page_size=100)
+            BENCHMARK_ID, PRINCIPAL, session, Mock(max_page_size=100)
         )
     assert (error.value.status_code, error.value.detail) == (404, message)
     session.get.assert_not_awaited()
@@ -155,9 +155,102 @@ async def test_rounds_freeze_the_authorized_generation_before_coverage(
     monkeypatch.setattr(router_mod, "viewer_may_read_stored_page", authorize)
     monkeypatch.setattr(router_mod, "stored_rounds_page", stored)
     await router_mod.list_benchmark_rounds(
-        BENCHMARK_ID, PRINCIPAL, session, SimpleNamespace(max_page_size=100)
+        BENCHMARK_ID, PRINCIPAL, session, Mock(max_page_size=100)
     )
+    assert stored.await_args is not None
     held = stored.await_args.args[1]
     assert held.generation == 17 and held.computed_at == header.computed_at
     assert list(held.page_trial_ids) == [saved]
     assert list(held.task_ids) == [task]
+
+
+@pytest.mark.parametrize(
+    ("case", "hit"),
+    [
+        ("graded", True),
+        ("ungraded", True),
+        ("filtered", True),
+        ("private", False),
+        ("archived", False),
+        ("deleting", False),
+        ("hidden_slot", False),
+        ("no_trials", False),
+        ("null_task", False),
+        ("inaccessible_trial", False),
+        ("missing_run", False),
+        ("extra_run", False),
+    ],
+)
+async def test_public_rounds_separate_trial_tasks_from_slot_access(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    case: str,
+    hit: bool,
+) -> None:
+    """Readable trials on hidden versions count for public rounds and flags."""
+    header = _header()
+    group, trial, hidden, current = uuid4(), uuid4(), uuid4(), uuid4()
+    header.run_group_ids = [group]
+    header.task_ids = sorted([current, hidden])
+    if case != "no_trials":
+        header.page_trial_ids = [trial]
+        if case != "ungraded":
+            header.trial_ids = [trial]
+            header.named_run_group_ids = [group]
+    benchmark = SimpleNamespace(
+        visibility="private" if case == "private" else "public",
+        archived_at=header.computed_at if case == "archived" else None,
+        deletion_started_at=header.computed_at if case == "deleting" else None,
+    )
+    session = AsyncMock()
+    session.get.return_value = header
+    trial_task = {"hidden_slot": current, "null_task": None}.get(case, hidden)
+    session.scalars.return_value = [trial_task] if header.page_trial_ids else []
+    monkeypatch.setattr(
+        router_mod,
+        "owned_detail",
+        AsyncMock(return_value=SimpleNamespace(benchmark=benchmark)),
+    )
+
+    async def sees_tasks(_session, _principal, tasks):
+        """The member sees the current slot but cannot open the older version."""
+        return hidden not in tasks
+
+    reads = AsyncMock(return_value=case not in {"inaccessible_trial", "missing_run"})
+    monkeypatch.setattr(stored_leaderboard, "viewer_reads_all", reads)
+    monkeypatch.setattr(
+        stored_leaderboard,
+        "viewer_sees_no_extra_run",
+        AsyncMock(return_value=case != "extra_run"),
+    )
+    monkeypatch.setattr(stored_leaderboard, "viewer_sees_every_task", sees_tasks)
+    stored, live = AsyncMock(return_value=_rounds()), AsyncMock(return_value=_rounds())
+    monkeypatch.setattr(router_mod, "stored_rounds_page", stored)
+    monkeypatch.setattr(router_mod, "custom_benchmark_rounds", live)
+    caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
+    await router_mod.list_benchmark_rounds(
+        BENCHMARK_ID,
+        PRINCIPAL,
+        session,
+        Mock(max_page_size=500),
+        group_id=group if case == "filtered" else None,
+    )
+    assert stored.await_count == int(hit)
+    assert live.await_count == int(not hit)
+    assert reads.await_args is not None
+    assert list(reads.await_args.args[3]) == header.page_trial_ids
+    assert reads.await_args.args[4] == [group, *header.named_run_group_ids]
+    if hit:
+        assert caplog.messages == []
+        session.scalars.assert_awaited_once()
+        lookup = session.scalars.await_args.args[0]
+        assert list(lookup.compile().params.values()) == [[trial]]
+        assert stored.await_args is not None
+        held = stored.await_args.args[1]
+        assert set(held.task_ids) == {current, hidden}
+        assert held.page_trial_ids == (trial,)
+    else:
+        assert caplog.messages == [
+            f"leaderboard_live_read kind=benchmark owner={BENCHMARK_ID} "
+            "reason=rounds_viewer"
+        ]

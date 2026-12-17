@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from decimal import Decimal
 from pathlib import Path
+from typing import Self
 from uuid import uuid4
 
 import httpx
@@ -472,12 +473,30 @@ async def test_deepseek_catalog_rejects_secret_reflection() -> None:
     assert secret not in repr(result)
 
 
-async def test_deepseek_catalog_prices_each_model_from_the_row() -> None:
+async def test_deepseek_catalog_prices_each_model_from_the_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ge_core.adapters import provider_http_catalogs
+
+    row = MODEL_PROVIDERS["deepseek"]
+    fixed_now = row.static_prices[0].verified_at + timedelta(days=1)
+
+    class FixedDateTime(datetime):
+        """Hold the catalog clock one day after the row's verified date."""
+
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            """Return the fixed instant in the row's verification window."""
+            assert tz is not None
+            return cls.fromtimestamp(fixed_now.timestamp(), tz)
+
+    monkeypatch.setattr(provider_http_catalogs, "datetime", FixedDateTime)
+
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
 
     catalog = OpenAICompatibleModelsCatalog(
-        MODEL_PROVIDERS["deepseek"], _SecretStore(), transport=_client(handler)
+        row, _SecretStore(), transport=_client(handler)
     )
     result = await catalog.list_models(
         _credential(CredentialProvider.DEEPSEEK),
@@ -493,16 +512,17 @@ async def test_deepseek_catalog_prices_each_model_from_the_row() -> None:
         for m in result.models
         if m.price is not None
     }
+    assert result.observed_at == fixed_now
     assert prices == {
         "deepseek-flash": (
             Decimal("0.30") / 1_000_000,
             Decimal("1.20") / 1_000_000,
-            result.observed_at,
+            fixed_now,
         ),
         "deepseek-v4-pro": (
             Decimal("1.32") / 1_000_000,
             Decimal("3.96") / 1_000_000,
-            result.observed_at,
+            fixed_now,
         ),
     }
 

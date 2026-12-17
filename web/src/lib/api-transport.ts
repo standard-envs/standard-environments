@@ -27,13 +27,13 @@ let sseShuttingDown = false;
 const activeSseClosers = new Set<() => void>();
 let sigtermInstalled = false;
 
-/** Close every active SSE response cleanly so Next.js drains before SIGKILL. */
+/** Close every active proxied body cleanly so Next.js drains before SIGKILL. */
 export function closeEventStreamsForShutdown(): void {
   sseShuttingDown = true;
   for (const close of [...activeSseClosers]) close();
 }
 
-/** Reset SSE shutdown state between unit tests. */
+/** Reset proxy shutdown state between unit tests. */
 export function resetEventStreamShutdownForTest(): void {
   sseShuttingDown = false;
   for (const close of [...activeSseClosers]) close();
@@ -41,7 +41,7 @@ export function resetEventStreamShutdownForTest(): void {
   syncSigtermListener();
 }
 
-/** Attach one SIGTERM listener only while at least one SSE stream is open. */
+/** Attach one SIGTERM listener only while at least one proxied body is open. */
 function syncSigtermListener(): void {
   if (typeof process === "undefined" || typeof process.on !== "function") return;
   if (activeSseClosers.size > 0 && !sigtermInstalled) {
@@ -53,7 +53,7 @@ function syncSigtermListener(): void {
   }
 }
 
-/** Register an SSE stream closer for process shutdown; returns its cleanup callback. */
+/** Register a proxied body closer for process shutdown; returns its cleanup callback. */
 function registerEventStream(close: () => void, signal: AbortSignal): () => void {
   let active = true;
   /** Remove this stream's shutdown callback and disconnect listener once. */
@@ -71,25 +71,31 @@ function registerEventStream(close: () => void, signal: AbortSignal): () => void
   return unregister;
 }
 
-/** True when a forwarded response carries an HTTP 2xx Server-Sent Events body. */
-function isEventStreamResponse(response: Response): boolean {
-  return response.ok && Boolean(response.body) && Boolean(response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream"));
+/** True when a Content-Type names an SSE body regardless of HTTP status; bridge and CLI proxy share this test. */
+export function isEventStreamContentType(value: string | null): boolean {
+  return Boolean(value?.toLowerCase().startsWith("text/event-stream"));
 }
 
-/** Close a generic SSE body cleanly on process shutdown or non-client-abort upstream errors. */
-function withEventStreamShutdown(body: ReadableStream<Uint8Array>, signal: AbortSignal): ReadableStream<Uint8Array> {
+/** True when a forwarded response carries an HTTP 2xx Server-Sent Events body. */
+function isEventStreamResponse(response: Response): boolean {
+  return response.ok && Boolean(response.body) && isEventStreamContentType(response.headers.get("content-type"));
+}
+
+/** Close SSE cleanly on shutdown or non-client-abort upstream errors; error other bodies. */
+export function withShutdownClose(body: ReadableStream<Uint8Array>, signal: AbortSignal, sse: boolean): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   let closed = false;
   let unregister: () => void = () => undefined;
   return new ReadableStream({
-    /** Register clean EOF on process shutdown, or close immediately once draining. */
+    /** Register shutdown handling when the body starts, or apply it immediately once draining. */
     start(controller) {
-      /** End the downstream chunked response cleanly and cancel the upstream reader. */
+      /** End SSE cleanly or error other bodies, and cancel the upstream reader. */
       const closeOnShutdown = () => {
         if (closed) return;
         closed = true;
         unregister();
-        controller.close();
+        if (sse) controller.close();
+        else controller.error(new Error("Proxied response interrupted by server shutdown"));
         void reader.cancel().catch(() => undefined);
       };
       if (sseShuttingDown) {
@@ -98,7 +104,7 @@ function withEventStreamShutdown(body: ReadableStream<Uint8Array>, signal: Abort
       }
       unregister = registerEventStream(closeOnShutdown, signal);
     },
-    /** Forward SSE bytes and end cleanly on non-client-abort upstream termination. */
+    /** Forward body bytes; end SSE cleanly on non-client-abort upstream termination and error others. */
     async pull(controller) {
       if (closed) return;
       try {
@@ -115,7 +121,8 @@ function withEventStreamShutdown(body: ReadableStream<Uint8Array>, signal: Abort
         if (closed) return;
         closed = true;
         unregister();
-        if (signal.aborted) controller.error(error);
+        // Review finding shown invalid: Next logs failed-to-pipe on controller.error; no duplicate log here.
+        if (!sse || signal.aborted) controller.error(error);
         else controller.close();
       }
     },
@@ -218,8 +225,12 @@ async function forwardIdentifiedRequest(
     }
     outgoing.append("Server-Timing", `upstream;dur=${upstreamMs.toFixed(2)}`);
     const response = new Response(upstream.body, { status: upstream.status, headers: outgoing });
-    if (wrapEventStream && isEventStreamResponse(response) && response.body) {
-      return new Response(withEventStreamShutdown(response.body, request.signal), { status: response.status, headers: outgoing });
+    // Review findings shown invalid: all proxied bodies use the shutdown closer because untimed
+    // cli-proxy and API streams can hold server.close() past Docker's 10 s kill; erroring non-SSE
+    // keeps truncation visible (Next logs failed-to-pipe), and per-body copy is accepted.
+    if (response.body && (wrapEventStream || !isEventStreamResponse(response))) {
+      const sse = isEventStreamContentType(response.headers.get("content-type"));
+      return new Response(withShutdownClose(response.body, request.signal, sse), { status: response.status, headers: outgoing });
     }
     return response;
   } catch (cause) {

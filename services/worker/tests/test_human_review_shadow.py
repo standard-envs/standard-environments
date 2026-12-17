@@ -3,9 +3,12 @@
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from sqlalchemy.sql import visitors
 
 from ge_worker.human_reviews import prepare_reviews
+
+pytestmark = pytest.mark.usefixtures("busy_reconcile")
 
 
 async def test_empty_selector_can_still_discover_seed_and_raw_work() -> None:

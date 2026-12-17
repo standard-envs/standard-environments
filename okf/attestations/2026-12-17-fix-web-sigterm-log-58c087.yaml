@@ -1,0 +1,6 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "grok/fix-web-sigterm-log"
+  at: "2026-12-17T09:34:49.862816Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/main-vm.md:185-197 after restoring the no-per-socket-trace clause and adding the two log lines; the rest of the note was not re-read."

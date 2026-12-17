@@ -477,6 +477,14 @@ producer and connection lifecycle are described in [Live events](live-events.md)
 | `ge-dataset-publish` | dataset workflows, image publication, MCP catalogue sync and retained signed receipt storage | catalog worker, without a private signing key |
 | `ge-runner-images` | runner-image workflow and signing build activity | dedicated trusted runner-build worker |
 
+An application can append activities to each served scope through
+`WorkerRegistration.queues`. Each `QueueRegistration` can also add workflow classes
+except on `finish`, which ignores workflows. Both score startup paths use the
+`scores` entry. The control worker runs registered recovery steps in order after
+`review_runners` and before `human_reviews` in `reconcile_remote_lanes`. A step
+that raises an exception is logged and the next step still runs. Cancellation
+propagates. This uses the existing reconcile schedule.
+
 A shared lane's `job_terminalize` walks every entry of the run's tree on Python threads, so
 it runs apart from the workflows that tree would stall. In the terminalize phase `job_state`
 names the finish queue (`JobState.finish_queue`, from `ge_core.lanes.finish_queue_for`) and

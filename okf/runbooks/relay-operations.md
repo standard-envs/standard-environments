@@ -49,15 +49,22 @@ Follow `infra/relay/README.md` (its commands download into `/opt/ge-relay` and r
 archive; `test_the_install_commands_name_the_pinned_release` keeps them equal to the pin): download frp `0.71.0` for the host
 architecture, verify the sha256 from `infra/relay/frp-release.toml`, install
 `frps` under `/opt/ge-relay`, the shipped `frps.toml` under `/etc/ge-relay`,
-and the `ge-relay.service` unit. Put the TLS certificate and key at
-`/etc/ge-relay/tls/`.
+and the `ge-relay.service` unit. The checksum must pass before extraction. Install the
+certificate and service-readable private key at the configured TLS paths before starting frps.
 
-Edit `frps.toml`:
+Keep `/etc/ge-relay/frps.toml` owned by `root:ge-relay` with mode `0640`. Set the plugin
+credential in this installed copy before starting the service. Leave the placeholder in the
+checkout.
+
+Edit the installed `frps.toml`:
 
 - `path = "/relay/plugin/<GE_RELAY__PLUGIN_TOKEN>"` — frps sends no
   authentication header to plugins, so the operator secret is the last path
-  segment. Keep frps and the API on one host over loopback or put TLS
-  between them. The shipped `infra/relay/frps.toml` has `addr =
+  segment. Keep frps and the API on one host over loopback as shipped. For TLS
+  between them, give `addr` an `https://` URL and add `tlsVerify = true` to the
+  `[[httpPlugins]]` block, with a certificate the relay host's system CAs trust:
+  frps 0.71.0 does not verify an `https://` plugin otherwise. The shipped
+  `infra/relay/frps.toml` has `addr =
   "http://127.0.0.1:8001"`, the port the API listens on in
   `infra/main-vm/compose.yaml` and under `mise run dev`;
   `packages/ge-core/tests/test_relay_config.py` fails if the two drift.

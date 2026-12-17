@@ -2160,6 +2160,7 @@ async def _end(
     principal: Principal | None = None,
     *,
     closed: UUID | None = None,
+    mark_boards: bool = False,
 ) -> list[Campaign]:
     """Cancel these campaigns' groups, then lock their rows last, FOR UPDATE, and mark
     the live ones ended; a *principal* is rechecked under it, *closed* follows first."""
@@ -2183,7 +2184,7 @@ async def _end(
         # the touched ones in one id-sorted FOR UPDATE; the lock below finds them held.
         from ge_api.services.custom_benchmarks import follow_closed
 
-        await follow_closed(session, closed, ids)
+        await follow_closed(session, closed, ids, mark_boards=mark_boards)
     else:
         await project_before_locks(session)
     await lock_campaigns(session, ids, ending=True)
@@ -2217,7 +2218,9 @@ async def _end(
     return live
 
 
-async def end_benchmark_campaigns(session: AsyncSession, benchmark_id: UUID) -> None:
+async def end_benchmark_campaigns(
+    session: AsyncSession, benchmark_id: UUID, *, mark_boards: bool = False
+) -> None:
     """End every live campaign on a custom benchmark that an unpublish, archive or
     delete closes, and follow the carries its members held; the caller commits."""
     # Local: custom_benchmarks imports this module.
@@ -2232,9 +2235,9 @@ async def end_benchmark_campaigns(session: AsyncSession, benchmark_id: UUID) -> 
         .order_by(Campaign.campaign_id)
     )
     if live := list(campaigns):
-        await _end(session, live, closed=benchmark_id)
+        await _end(session, live, closed=benchmark_id, mark_boards=mark_boards)
     else:
-        await follow_closed(session, benchmark_id)
+        await follow_closed(session, benchmark_id, mark_boards=mark_boards)
 
 
 async def _may_end(

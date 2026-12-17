@@ -36,19 +36,30 @@ report() {
 }
 
 # The lines that name a release; deploy.env's other lines are config from release.conf.
-released() { grep -E '^GE_(RELEASE_COMMIT|CONTROL_PLANE_IMAGE|WEB_IMAGE)=' "$1" || true; }
+released() { sed -nE 's/^GE_(RELEASE_COMMIT|CONTROL_PLANE_IMAGE|WEB_IMAGE)=//p' "$1"; }
 compose() { docker compose -f "${ROOT}/compose.yaml" --env-file "${ROOT}/deploy.env" "$@"; }
 
 # `/<container> <restart count> <state>` per service, to compare across the settle window.
 restarts() {
-  local id
-  for id in $(compose ps -q); do
-    docker inspect -f '{{.Name}} {{.RestartCount}} {{.State.Status}}' "${id}"
+  local id ids
+  ids="$(compose ps -q)" || return 1
+  for id in ${ids}; do
+    docker inspect -f '{{.Name}} {{.RestartCount}} {{.State.Status}}' "${id}" || return 1
+  done
+}
+
+# Both sides of the settle window must include every configured service.
+all_running() {
+  local running service
+  running="$(compose ps --services --status running)" || { failed_service=compose; return 1; }
+  for service in ${expected}; do
+    grep -qx "${service}" <<<"${running}" || { failed_service="${service}"; return 1; }
   done
 }
 
 healthy_within() {
-  local deadline=$((SECONDS + HEALTH_TIMEOUT)) check expected running service
+  local deadline=$((SECONDS + HEALTH_TIMEOUT)) check expected baseline settled crashed
+  baseline="$(restarts)" || { failed_service=compose; return 1; }
   for check in ${HEALTH_CHECKS}; do
     until curl -fsS --max-time 5 "${check#*=}" 2>/dev/null | grep -q '"status":"ok"'; do
       if ((SECONDS >= deadline)); then
@@ -58,19 +69,18 @@ healthy_within() {
       sleep 2
     done
   done
-  # The worker and the proxy answer no HTTP: every service must still be running.
+  # Workers answer no HTTP. Check all configured services before and after settling.
   expected="$(compose config --services)" || { failed_service=compose; return 1; }
-  running="$(compose ps --services --status running)" || { failed_service=compose; return 1; }
-  for service in ${expected}; do
-    grep -qx "${service}" <<<"${running}" || { failed_service="${service}"; return 1; }
-  done
+  all_running || return 1
   # compose restarts a crashed worker, so a snapshot can see it running between crashes.
   sleep "${SETTLE}"
   settled="$(restarts)" || { failed_service=compose; return 1; }
-  crashed="$( (diff <(printf '%s\n' "${baseline}") <(printf '%s\n' "${settled}") || true) \
-    | sed -n 's/^> \///p' | head -n 1)"
+  all_running || return 1
+  # Compare names, restart counts and states regardless of the order Docker returns.
+  crashed="$(comm -3 <(sort <<<"${baseline}") <(sort <<<"${settled}") \
+    | awk 'NR == 1 { sub("^/", "", $1); print $1 }')"
   if [[ -n "${crashed}" ]]; then
-    failed_service="$(awk '{ print $1 }' <<<"${crashed}" | sed -E 's/^ge-(.*)-[0-9]+$/\1/')"
+    failed_service="$(sed -E 's/^ge-(.*)-[0-9]+$/\1/' <<<"${crashed}")"
     return 1
   fi
 }
@@ -160,10 +170,13 @@ apply() {
     [[ -z "${sidecar}" ]] || lines+=("GE_GCPBATCH__EGRESS_SIDECAR_IMAGE=${sidecar}")
     printf '%s\n' "${lines[@]}" >"${ROOT}/deploy.env.new"
   )
-  # The previous release stays on disk for a rollback by hand; a re-apply of the same
-  # commit and digests (a retry, or a boot rerun with new config) keeps the older one.
-  if [[ -f "${ROOT}/deploy.env" ]] && ! cmp -s <(released "${ROOT}/deploy.env") \
-    <(released "${ROOT}/deploy.env.new"); then
+  # Only the last successful up can supply the rollback file. A failed pull or up
+  # leaves the candidate in deploy.env so a later stop can still remove partial starts.
+  local started
+  if [[ -f "${APPLIED}" && -f "${ROOT}/deploy.env" ]] \
+    && started="$(jq -er '.commit, .control_plane, .web' "${APPLIED}" 2>/dev/null)" \
+    && [[ "${started}" == "$(released "${ROOT}/deploy.env")" ]] \
+    && [[ "${started}" != "$(released "${ROOT}/deploy.env.new")" ]]; then
     cp -p "${ROOT}/deploy.env" "${ROOT}/deploy.env.previous"
   fi
   mv "${ROOT}/deploy.env.new" "${ROOT}/deploy.env"
@@ -175,8 +188,7 @@ apply() {
   done
   compose up -d --remove-orphans || { report "${commit} failed:up"; return 0; }
   printf '%s\n' "${release}" >"${APPLIED}"
-  local failed_service="" baseline settled crashed
-  baseline="$(restarts)" || baseline=""
+  local failed_service=""
   if healthy_within; then
     # Publish once in the selected running API container within one shared HEALTH_TIMEOUT deadline.
     if [[ "${HEALTH_TIMEOUT}" =~ ^[1-9][0-9]*$ ]]; then

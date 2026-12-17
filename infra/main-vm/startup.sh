@@ -171,12 +171,17 @@ for client in main-api main-worker; do
   dir="/etc/ge/temporal/${client}"
   install -d -o "${RUNTIME_UID}" -g "${RUNTIME_UID}" -m 0500 "${dir}"
   secret "${tls_prefix}-ca-cert" >"${dir}/ca.pem.new"
-  # One secret version holds the pair, so the certificate and key always match. Clients
-  # read these at startup, which is why rotation ends in a VM restart (temporal-server
-  # runbook), not a rerun of this script (PR 525 review).
+  # Clients read these once. Rotation ends in a VM restart (temporal-server runbook).
   pair="$(secret "${tls_prefix}-client-${client}")"
   awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/' <<<"${pair}" >"${dir}/client.pem.new"
   awk '/BEGIN PRIVATE KEY/,/END PRIVATE KEY/' <<<"${pair}" >"${dir}/client-key.pem.new"
+  if ! cert_public="$(openssl x509 -in "${dir}/client.pem.new" -pubkey -noout)" \
+    || ! key_public="$(openssl pkey -in "${dir}/client-key.pem.new" -passin pass: -pubout)" \
+    || [[ "${cert_public}" != "${key_public}" ]]; then
+    rm -f "${dir}"/{ca,client,client-key}.pem.new
+    echo "startup: invalid Temporal credential for ${client}" >&2
+    exit 1
+  fi
   for file in ca.pem client.pem client-key.pem; do
     chown "${RUNTIME_UID}:${RUNTIME_UID}" "${dir}/${file}.new"
     chmod 0400 "${dir}/${file}.new"
@@ -184,7 +189,8 @@ for client in main-api main-worker; do
   done
 done
 
-gcloud auth configure-docker "$(metadata ge-registry-host)" --quiet
+registry_host="$(metadata ge-registry-host)"
+gcloud auth configure-docker "${registry_host:?missing ge-registry-host}" --quiet
 
 # The tunnel's ingress (hostname to 127.0.0.1:3000) lives in Cloudflare with the token.
 install -d -m 0700 /etc/cloudflared
@@ -226,10 +232,13 @@ metadata ge-compose >/opt/ge/compose.yaml.new
 mv /opt/ge/compose.yaml.new /opt/ge/compose.yaml
 project="$(curl -fsS -H "Metadata-Flavor: Google" \
   http://metadata.google.internal/computeMetadata/v1/project/project-id)"
-printf '%s\n' "GE_REGISTRY=$(metadata ge-registry-host)/${project}/ge" \
-  "GE_CLOUD_SQL_INSTANCE=$(metadata ge-cloud-sql-instance)" \
-  "GE_TEMPORAL_ENDPOINT=$(metadata ge-temporal-endpoint)" \
-  "GE_RELEASE_BUCKET=$(metadata ge-release-bucket)" \
+sql="$(metadata ge-cloud-sql-instance)"
+temporal="$(metadata ge-temporal-endpoint)"
+bucket="$(metadata ge-release-bucket)"
+printf '%s\n' "GE_REGISTRY=${registry_host}/${project:?missing project-id}/ge" \
+  "GE_CLOUD_SQL_INSTANCE=${sql:?missing ge-cloud-sql-instance}" \
+  "GE_TEMPORAL_ENDPOINT=${temporal:?missing ge-temporal-endpoint}" \
+  "GE_RELEASE_BUCKET=${bucket:?missing ge-release-bucket}" \
   "GE_PLUGIN_RUN_PROJECT=${project}" \
   "GE_PLUGIN_RUN_SERVICE_ACCOUNT=$(metadata ge-plugin-run-service-account)" \
   "GE_PLUGIN_RUN_JOB=$(metadata ge-plugin-run-job)" \

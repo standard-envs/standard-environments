@@ -156,6 +156,25 @@ it.each([READS[0], TRIAL])("$name stays withdrawn through a partial row, until a
   expect(reading()).toBe("regranted");
 });
 
+it("keeps a non-listener-scoped display row across a disabled toggle until its complete answer", async () => {
+  mints(minted("sync-jwt"));
+  /** Show the trial display while it is enabled or disabled. */
+  function TrialProbe({ enabled }: { enabled: boolean }) {
+    return <span data-testid="read">{shown(TRIAL, useZeroTrialDisplay("t1", "agent/trajectory.json", enabled))}</span>;
+  }
+  const view = render(<ZeroReadProvider><TrialProbe enabled /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.views).toHaveLength(2));
+  act(() => listenerOf(TRIAL.query)(TRIAL.row("v1"), "complete"));
+  expect(reading()).toBe("v1");
+  view.rerender(<ZeroReadProvider><TrialProbe enabled={false} /></ZeroReadProvider>);
+  expect(reading()).toBe("rest");
+  view.rerender(<ZeroReadProvider><TrialProbe enabled /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.views).toHaveLength(3));
+  expect(reading()).toBe("v1");
+  act(() => listenerOf(TRIAL.query)(TRIAL.row("v2"), "complete"));
+  expect(reading()).toBe("v2");
+});
+
 it("shows a new viewer no cached row of the last one's, and ignores the last viewer's late answer", async () => {
   const read = READS[0];
   mints(minted("sync-jwt"));
@@ -233,4 +252,43 @@ it("keeps the client and its rows through an ordinary refresh under the same lis
   await waitFor(() => expect(sync.connect).toHaveBeenCalledWith({ auth: syncJwt("refreshed") }));
   expect(sync.options).toHaveLength(1);
   expect(reading()).toBe("granted");
+});
+
+it.each(READS)("$name treats a reconnect's first complete absence as a withdrawal marker", async (read) => {
+  mints(minted("sync-jwt"));
+  render(<ZeroReadProvider><Probe read={read} /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.views).toHaveLength(2));
+  act(() => listenerOf(read.query)(read.row("granted"), "complete"));
+  expect(reading()).toBe("granted");
+  act(() => connectTo("disconnected", "offline"));
+  expect(reading()).toBe("rest");
+  act(() => connectTo("connected"));
+  await waitFor(() => expect(sync.views.filter((v) => JSON.stringify(v.query) === JSON.stringify(read.query))).toHaveLength(2));
+  act(() => listenerOf(read.query)(undefined, "complete"));
+  expect(reading()).toBe("withdrawn");
+});
+
+it("does not show an organization's earlier row after a silent second organization", async () => {
+  mints(minted("sync-jwt"));
+  /** One organization row with only the fields this probe reads. */
+  const orgRow = (name: string) => ({ organizationId: "acme", name, kind: "shared", createdAt: 1 });
+  /** Show one organization detail read as its name or the shared state word. */
+  function OrgProbe({ id }: { id: string }) {
+    const detail = useZeroOrganizationDetail(id, true);
+    const text = detail === undefined ? "rest" : detail === ZERO_PENDING ? "pending"
+      : detail && typeof detail === "object" && "zeroReadRevokedAt" in detail ? "withdrawn" : (detail as { name?: string }).name ?? "";
+    return <span data-testid="org">{text}</span>;
+  }
+  const view = render(<ZeroReadProvider><OrgProbe id="acme" /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.views).toHaveLength(2));
+  act(() => listenerOf({ billingDetail: { organizationId: "acme" } })(orgRow("acme-old"), "complete"));
+  expect(screen.getByTestId("org")).toHaveTextContent("acme-old");
+  view.rerender(<ZeroReadProvider><OrgProbe id="beta" /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.views.filter((v) => JSON.stringify(v.query) === JSON.stringify({ billingDetail: { organizationId: "beta" } }))).toHaveLength(1));
+  expect(screen.getByTestId("org")).toHaveTextContent("pending");
+  view.rerender(<ZeroReadProvider><OrgProbe id="acme" /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.views.filter((v) => JSON.stringify(v.query) === JSON.stringify({ billingDetail: { organizationId: "acme" } }))).toHaveLength(2));
+  expect(screen.getByTestId("org")).toHaveTextContent("pending");
+  act(() => listenerOf({ billingDetail: { organizationId: "acme" } })(orgRow("acme-new"), "complete"));
+  expect(screen.getByTestId("org")).toHaveTextContent("acme-new");
 });

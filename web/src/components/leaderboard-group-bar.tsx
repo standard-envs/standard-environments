@@ -20,7 +20,7 @@ import { type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGr
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
 // Review: only Analyze requests complete evidence; that read shares the selection,
 // viewer and reconnect lifecycle with Standard, so extracting it splits those invariants.
-export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, enabled = true, sort = [], completeEvidence = false, keepComparisonFocus = false }: {
+export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], completeEvidence = false, keepComparisonFocus = false }: {
   /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;
   ownerKind?: GroupOwnerKind;
@@ -28,6 +28,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   isAdmin?: boolean;
   devUserId: string;
   canEdit?: boolean;
+  /** Standard results can be shown as a fallback under the Model groups editor. */
+  showEditing?: boolean;
   /** False skips every read, for a view whose benchmark has no saved groups. */
   enabled?: boolean;
   /** `column:asc|desc` items, first key first; empty keeps rank order. */
@@ -123,7 +125,14 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // Review finding (naming the first group adds a summary read) shown invalid: naming a group also changes
   // the page key, so the old signal moved at that step too, and the STA-970 replay counted equal reads.
   const rowGroup = groupId === null && live.row && "groupId" in live.row ? live.row.groupId : undefined;
-  useRefreshComparisonMetadata(enabled && changedAt ? (rowGroup ? `${rowGroup}@${changedAt}` : changedAt) : 0, summaryKey);
+  // A row that arrives after the summary was read is the page already read, so it asks nothing.
+  // A rebuild committed before that delivery waits for the next change: the summary carries no stamp.
+  const [firstRow, setFirstRow] = useState<{ owner: string; at: number; group: string | undefined }>();
+  const rowOwner = JSON.stringify(ownerKey);
+  const summaryStarted = summaryRead.isFetched || summaryRead.fetchStatus !== "idle";
+  if (live.updatedAt !== undefined && firstRow?.owner !== rowOwner && summaryStarted) setFirstRow({ owner: rowOwner, at: live.updatedAt, group: rowGroup });
+  const opened = firstRow?.owner === rowOwner && changedAt === firstRow.at && rowGroup === firstRow.group;
+  useRefreshComparisonMetadata(enabled && changedAt && !opened ? (rowGroup ? `${rowGroup}@${changedAt}` : changedAt) : 0, summaryKey);
   useLayoutEffect(/** Retire pending editor loads when the grant changes or this view closes. */ () => {
     return /** Invalidate this editor session. */ () => { editorSession.current += 1; };
   }, [editReset]);
@@ -305,23 +314,28 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     {groupsQuery.isError && <p role="status">Could not load comparison groups: {groupsQuery.error.message} <button onClick={/** Retry loading the saved comparison settings. */ () => void retryList()}>Retry groups</button></p>}
     {groupSettings && <>
       {groupId !== null && !selectedGroup && <p role="status">The linked group is not available. <button onClick={/** Recover a removed or unseen group by clearing both selectors. */ () => chooseComparison(null)}>Show available groups</button></p>}
-      {groupSettings.groups.length === 0 && <p role="status">No run group yet. Create one from runs that have already finished to see this benchmark&apos;s statistics.</p>}
+      {groupSettings.groups.length === 0 && <p role="status">No run group yet.{showEditing && " Create one from runs that have already finished to see this benchmark's statistics."}</p>}
       <div className="flex flex-wrap items-center gap-4">{groupSettings.groups.length > 0 && <label>Leaderboard group <select aria-label="Leaderboard group" value={groupId ?? groupSettings.groups[0]?.group_id} onChange={/** Select a group and reset its partition and page. */ (e) => chooseComparison(e.target.value)}>{groupSettings.groups.map(/** Render each saved group as a selector option, naming a dataset group's audience. */ (group) => <option key={group.group_id} value={group.group_id}>{group.name}{group.kind ? ` · ${group.kind === "public" ? "public" : "yours"}` : ""}</option>)}</select></label>}
-      <button disabled={!canEdit || groupSettings.archived || editorLoading} onClick={/** Load choices for a new group. */ () => void prepareEditor("create")}>Create group</button>
-      <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
-      <button disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button>
-      {owner.remove && <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading || deleteBusy} onClick={/** Ask to confirm removing the selected group. */ () => setConfirmDelete(selectedGroup?.group_id)}>Delete group</button>}</div>
-      {selectedGroup && confirmDelete === selectedGroup.group_id && <p role="status">Delete this group and its stored board? <button disabled={deleteBusy} onClick={/** Remove the confirmed group. */ () => void removeGroup(selectedGroup)}>Delete “{selectedGroup.name}”</button> <button onClick={/** Keep the group. */ () => setConfirmDelete(undefined)}>Cancel</button></p>}
-      {/* The removed watch toggle was never in an in-app guide (analyze.json's only "watch" is "swatch"), so its removal changes no guide. */}
-      {editorLoading && <p role="status">Loading editor choices…</p>}
-      {editorError && <p role="alert">{editorError}</p>}
-      {editing && editorSettings && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} ownerKind={ownerKind} isAdmin={isAdmin} canEdit={canEdit} settings={editorSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void prepareEditor("reload", editing)} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {
-        openEditor();
-        await afterGroupWrite();
-        chooseComparison(id);
-      }} />}
+        {showEditing && <>
+          <button disabled={!canEdit || groupSettings.archived || editorLoading} onClick={/** Load choices for a new group. */ () => void prepareEditor("create")}>Create group</button>
+          <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
+          <button disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button>
+          {owner.remove && <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading || deleteBusy} onClick={/** Ask to confirm removing the selected group. */ () => setConfirmDelete(selectedGroup?.group_id)}>Delete group</button>}
+        </>}
+      </div>
+      {showEditing && <>
+        {selectedGroup && confirmDelete === selectedGroup.group_id && <p role="status">Delete this group and its stored board? <button disabled={deleteBusy} onClick={/** Remove the confirmed group. */ () => void removeGroup(selectedGroup)}>Delete “{selectedGroup.name}”</button> <button onClick={/** Keep the group. */ () => setConfirmDelete(undefined)}>Cancel</button></p>}
+        {/* The removed watch toggle was never in an in-app guide (analyze.json's only "watch" is "swatch"), so its removal changes no guide. */}
+        {editorLoading && <p role="status">Loading editor choices…</p>}
+        {editorError && <p role="alert">{editorError}</p>}
+        {editing && editorSettings && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} ownerKind={ownerKind} isAdmin={isAdmin} canEdit={canEdit} settings={editorSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void prepareEditor("reload", editing)} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {
+          openEditor();
+          await afterGroupWrite();
+          chooseComparison(id);
+        }} />}
+      </>}
     </>}
-    {!owner.groupRequired && (!selectedGroup || selectedGroup.legacy) && <>
+    {showEditing && !owner.groupRequired && (!selectedGroup || selectedGroup.legacy) && <>
 
     <button disabled={!canEdit} onClick={/** Toggle the task settings editor. */ () => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
     {settingsOpen && <LeaderboardSettingsPanel benchmarkId={benchmarkId} devUserId={devUserId} canEdit={canEdit} onClose={/** Dismiss the editor without saving. */ () => setSettingsOpen(false)} onSaved={/** Discard stale reads and refresh the current leaderboard after saving. */ async () => {

@@ -23,11 +23,17 @@ covers:
   - "services/api/migrations/versions/20261126_heal_holed_group_boards.py"
   - "services/api/migrations/versions/20261202_benchmark_access_marks_boards.py"
   - "services/api/migrations/versions/20261208_member_access_keys.py"
+  - "services/api/migrations/versions/20261217_reader_model_pages.py"
+  - "services/api/migrations/versions/20261217_reader_group_pages.py"
+  - "services/api/src/ge_api/services/reader_group_pages.py"
+  - "services/api/tests/test_reader_group_pages.py"
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/leaderboard_evidence_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/services/ordinary_reader.py"
+  - "services/api/tests/test_ordinary_reader.py"
   - "services/api/tests/test_leaderboard_model_refresh_decisions.py"
   - "services/api/tests/test_leaderboard_model_refresh_rebuild.py"
   - "services/api/tests/test_leaderboard_evidence_parts_decisions.py"
@@ -77,6 +83,8 @@ covers:
   - "services/api/tests/test_leaderboard_store_only.py"
   - "web/src/data/leaderboard-group-owners.ts"
   - "services/api/src/ge_api/services/board_keys.py"
+  - "services/api/src/ge_api/services/public_analyze_inputs.py"
+  - "services/api/migrations/versions/20261217_public_analyze_status.py"
   - "services/api/migrations/versions/20261130_analyze_board_keys.py"
   - "services/api/tests/test_analyze_statistics.py"
   - "services/api/tests/test_analyze_statistics_parity.py"
@@ -173,7 +181,12 @@ coverage columns (`coverage_group_ids`, `coverage_group_revisions`, `coverage_om
 captured in one statement (`run_group_freshness.capture_rounds_coverage`) from private
 FK-free `run_group_revisions` counters maintained in [ADR-0054](../adrs/adr-0054-deferred-settlement-lock-order.md)
 pass 3. Since STA-868B the Run scores GET checks access, rows and flags in one
-read-only repeatable snapshot. An unchanged proof with no visible omissions skips
+read-only repeatable snapshot. On a live published benchmark, Run scores checks
+access to every graded and ungraded trial and checks the remaining task versions
+separately. A reader can see an aggregate that counts a readable trial on a
+superseded version without gaining access to the task. The run checks and the
+task list used for freshness stay unchanged.
+An unchanged proof with no visible omissions skips
 the finished-trial check. Otherwise it checks changed groups and visible omissions,
 or every eligible trial if the proof is missing, invalid or for another generation.
 Pause release stays in the writing transaction. It checks every eligible trial against
@@ -883,6 +896,11 @@ A dataset group's board is calculated again when:
 The reader takes generated approval from `tasks.generated_origin`. D1 mirrors the
 existing decision without changing which trials can count. The retained origin
 triggers still provide the score queue's notification during this rollout.
+On a live published custom benchmark (`is_live_public`), stored boards, pages, rounds, `counted_trials` and folded totals use the signed-in stranger's scope (`shared_group(None)` / `shared_group_scope` plus anchored `shared_job_exists` on non-direct trials, STA-1036..1039) so owner, admin, submitter and ordinary readers share one count. Direct-slot trials on a superseded older version remain counted (`ran_in_slot`). `_compared_task_ids` (legacy and saved) and `build_model_setup` normalize stored `task_ids` via `task_access.normalize_public_task_ids` (resolving superseded private task UUIDs via `public_benchmark_family_aliases` and dropping unaliased non-public ids), `_listed_task_ids` and `leaderboard_snapshots` filter members via `task_access.benchmark_member_tasks_query(..., public=True)`, model-setup `_families` resolves superseded private task UUIDs to the current public member UUID, `_page_runs` omits excluded legacy `leaderboard_source_group_id`, `stored_benchmark_rounds` `slot_ids` filter to `public_task()`, `mark_publication_scope_boards` marks setups and boards `DEFINITION` (dropping Zero page keys and forcing live reads until rebuild) and deletes `StoredBenchmarkRounds` on publish (under `project_then_mark`), unpublish, published archive and startup recovery, and `queue_published_nonpublic_benchmarks` re-queues and marks affected already-published benchmarks once at worker start.
+
+The startup recovery commits its drain-only family rows without projecting them inline,
+then attempts the queued family drain before marking that benchmark for a publication-scope rebuild.
+Failed families stay queued; a later successful projection marks their boards again.
 
 Migration `20261027_public_analyze_boards` queued every scored family, so the first
 start-up pass after it stores every public board and rebuilds each custom board with the
@@ -1367,8 +1385,8 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
   reads while it does) and every manifest whose `held_families` hold it. A digest reaches each
   benchmark with totals in that configuration, and `everything` reaches every benchmark. A
   family's debt names its families; any other debt is whole.
-- **The reader step.** `rebuild_benchmark` ends with `store_reader_debt`. Under the owner lock it
-  reads the benchmark's debt and rewrites the readers' answer, narrowed to the debts' families
+- **The reader step.** `rebuild_benchmark` calls `store_reader_debt` after rounds. It
+  reads the debt under the owner lock and rewrites the answer, narrowed to the debts' families
   when every debt names some and the answer is covered, otherwise whole. It then deletes exactly
   the debt it read, in the same commit. A failure keeps the debt and fails the pass, which the
   workflow reruns, and `ask_owed_rebuilds` starts every benchmark with debt at the start pass.
@@ -1382,10 +1400,110 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
 - **Freshness.** `reader_fresh(benchmark_id)` holds, in the reading statement's snapshot, only
   when the answer is covered and has its dependencies, the benchmark owes no debt, no waiting ask
   names it, one of its groups or families, a digest its totals hold (the benchmarks a digest ask
-  is routed to) or everything, and no score queue row names one of its families.
+  is routed to) or everything, and no score queue row names one of its families. It checks
+  `replaced_keys`/`replaced_rows` via one grouped `FULL OUTER JOIN` against one `unnest` (with
+  `fresh_actual` correlated to `fresh_manifest`) and checks `writer_version < WRITER_VERSION`
+  index-only through `ix_leaderboard_task_totals_writer_version`.
 - **Deletion.** Deleting a benchmark deletes its debt with its audience rows, at both points.
 
-Nothing reads the reader rows or `reader_fresh` yet (STA-879).
+### The readers' Model groups page (STA-879, Model)
+
+After the reader step, `rebuild_benchmark` calls `store_reader_model_pages` and then
+`store_reader_group_pages` in the `reader_pages` phase. Each commits separately, even on a
+pass with no owner board marked. The first stores the benchmark's model setup as ordinary
+readers see it. `GET /custom-benchmarks/{id}/leaderboard/model-groups` serves that Model page
+to a covered reader (STA-880, below). The Standard read path is unchanged.
+
+- **Evidence.** `reader_folded_evidence` (`leaderboard_totals.py:285`) reads the manifest's
+  `replaced_keys` in the statement that checks `reader_fresh`. With a fresh answer it folds the
+  owner's `creator = ''` rows outside those keys with the `audience:ordinary` rows; with none it
+  returns None and nothing is built.
+- **Access.** `build_reader_model_page` scores the setup with no principal. Its tasks are
+  `task_visible_to(None, benchmark_id=B)` and its runs `shared_group(None, RunGroup,
+  benchmark_id=B)` (`leaderboard_groups.py:163`), the terms `reader_group_scope` counts with.
+  On a live published benchmark both equal the shared-reader terms the owner's build takes
+  (ADR-0056 decision 1): each benchmark-context branch requires `~public_benchmark()`
+  (`task_access.py:286`, `benchmark_access.py:207`).
+- **Row.** `analyze_reader_model_stats` holds one row per setup. `_keep_page` derives its page
+  id with audience `audience:ordinary`, so it differs from the owner's page id for the same
+  coverage; owner page ids are unchanged. Zero does not publish the table, so the evidence parts
+  stay in the row's `evidence_parts`, not in `analyze_board_parts`.
+- **Stamp.** The row keeps the manifest generation, base generation and the owner page's
+  `computed_at` it was built on (`reader_page_stamp`, no row unless `reader_fresh` holds). A pass
+  whose stamp matches skips. Under the setup lock the stamp is read again: if `reader_page_stamp`
+  returns no row (benchmark gone or `reader_fresh` false) the build is dropped with
+  `RebuildPass()`, and if a newer fresh stamp committed the build is dropped with
+  `RebuildPass(again=True)` so the workflow retries even when that writer asked no pass. When the
+  readers get no page (no saved group, or a setup their live read refuses with
+  `BenchmarkRevisionNotFound`), the row keeps its stamp with no page, empty coverage and both score
+  flags false: readers are then scored live, never shown an empty board.
+- **Served (STA-880, Model).** `_stored_model_page` (`leaderboard_model_groups.py:622-639`) asks
+  `reader_stored_page` (`ordinary_reader.py:136`) first, for a signed-in reader who is not the
+  benchmark's owner. It serves the page cut by the read's sort, offset and limit, with the
+  read's own score flags, only while all hold, each miss logging
+  `leaderboard_reader_miss reason=<reason>` through `info_line` (production's root is WARNING),
+  with no account or benchmark id, and leaving the owner store, live read or Building as before:
+  `operator`, the reader is not an admin (`:149`); `no_grant`, the benchmark is published and
+  live or shared with the reader (`:66-68`); `organization`, the reader is not in the
+  benchmark's organization, whatever its state (`:69-71`); `extra`, on a benchmark that is not
+  published and live, the reader holds no private or unapproved run group, owner-only trial,
+  private-configuration job or task version of a page family the audience cannot see, each an
+  `EXISTS` from their own rows (`:79-126`); `stored`, the row has a page built on the current
+  stamp, `reader_page_stamp` returning no row unless `reader_fresh` (`:43-60`), and its evidence
+  parts restore and its page validates (`:178-195`). A page that is absent or no longer fresh
+  returns none and the read goes on as before, so this branch never answers Building or an empty
+  board itself (the table wakes no reader). A definition save makes `reader_fresh` false in its
+  own commit, so the old page is not served between the save and its rebuild; until the owner's
+  page is rebuilt, the older read answers Building, as it did. On a published and live benchmark
+  (`public_benchmark`, `task_access.py:60-67`) the older read counts the shared scope for every
+  account (`leaderboard_groups.py:143-144`, `:233-245`, `:322-331`, `:367-381` for lineage,
+  `:471-475`), the same rows the readers' answer reads there, so no reader's own rows reach the
+  page and `extra` is not run. The admission read selects `public_benchmark()` as `live`
+  (`:72-76`), and the check runs only when it is false (`:160-173`). A covered read pays
+  `reader_fresh` once, in the page read.
+- **Failure and recovery.** A failure logs `reader model page failed benchmark=<id>
+  setup=<id> type=<exception> error=<message>` and fails the pass. `ask_owed_rebuilds` also starts
+  each benchmark that has a readers' manifest (`audience:ordinary`) and a stored owner setup page
+  (`AnalyzeModelStats.page IS NOT NULL`) with no `AnalyzeReaderModelStats` row matching
+  `(settings_id, manifest.generation, manifest.base_generation, AnalyzeModelStats.computed_at)`
+  (`unbuilt_reader_pages`).
+
+### The readers' Standard group pages (STA-879a)
+
+`reader_group_pages.py` stores each group's current revision in `analyze_reader_group_stats`.
+`_group_pages` asks the same scorer as the owner build for the default page first, then each
+other partition it lists. The scorer uses the readers' fold above. With no fresh fold the
+step leaves the stored rows alone.
+
+- **Inputs.** Runs, slots and legacy task sources use `shared_group` with the benchmark and no
+  account. This excludes owner-only runs, draft overrides and runs with an unapproved generated
+  task. Saved aliases use the same task access as the readers' family choices. Snapshot metadata
+  uses the same `shared_group` scope (2026-12-17): on a private benchmark a revision that a
+  run group references or that names comparison sources is listed only through a committed
+  group launched on it or a committed comparison source, so another account's draft or
+  unapproved run lists none, as on a grant reader's live page. A save from current
+  membership and a launch snapshot whose run groups were all deleted stay listed. On live
+  published benchmarks a snapshot needs a shared run or an unpinned snapshot with a nonempty
+  list of public members. A hidden selected source leaves the legacy page's
+  `source_unavailable` flag set.
+- **Storage.** The key is `(benchmark_id, group_id, partition_id)`, with an empty string for
+  no partition. Each surviving key keeps its board id. The row holds the saved position, default
+  flag, task keys, score flags, sort orders and coverage of complete and incomplete rows.
+  Legacy coverage also includes the benchmark's listed tasks under the same publication
+  rule as the owner build, and the selected source run if the ordinary audience can see
+  it. These inputs count toward the page id even when they contribute no samples.
+  `_keep_page` uses the ordinary audience for the page id and keeps evidence parts in the
+  same private row as for Model. A `BenchmarkRevisionNotFound` replaces the group's partitions
+  with one stamped row without a page or evidence. A scored page with no rows keeps its page
+  and empty parts. The writer deletes obsolete keys. Deleting the benchmark cascades to its rows.
+- **Freshness.** The step skips a complete set of saved groups when each group's row count
+  matches its stored partition count and each stamp matches. The stamp includes both generations
+  and a digest of the ordered definitions, selected legacy tasks, source run and version setting.
+  The writer checks the stamp again under lock ([ADR-0056](../adrs/adr-0056-benchmark-reader-totals.md)).
+- **Recovery.** A failed write rolls back the benchmark's Standard changes and fails the pass.
+  At startup, `unbuilt_reader_groups` counts groups with their expected number of partitions
+  at the manifest's generations. `ask_owed_rebuilds` asks for a pass if that count differs
+  from the saved group count, using one for a benchmark with no saved definitions.
 
 ## Tool names, judges and sectors (2026-11-04)
 
@@ -1755,6 +1873,12 @@ remembered choice for that benchmark or dataset, else the saved setup's opening 
 `leaderboard_models_audience`), reads the setup's `/summary` under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
 (`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
+When the viewer selects Model groups, Metrics and custom SE Analyze show the same
+`Manage model groups` panel as Leaderboard. The panel uses the summary even before
+the first group or stored board exists. Dataset Metrics offers Yours and Public.
+During a Standard fallback the viewer can select a Standard group and partition.
+Only switching to Standard exposes the Standard editor. See [ADR-0063](../adrs/adr-0063-analyze-model-groups.md).
+
 The SE Analyze tab of a custom benchmark follows the same grouping and lists the saved
 Model groups as its rows. Both workspaces read the model page under `analyze-rows` and
 refresh it on a matching definition notice or a leaderboard rebuild. They subscribe to both
@@ -2400,7 +2524,14 @@ table without an awaited entry-point call on every path before that write in tha
 transaction: a
 call inside a branch covers only later writes in that branch, or in a later branch on
 the same parameter the function never rebinds (`if apply:`). It reads a row a service
-fetched with `session.get` from such a table, then deletes, as a write. A `return` or
+fetched with `session.get` from such a table, then deletes, as a write. For deletes it
+also resolves annotated parameters and local helper returns, scalar selects, and model
+tuple or scalar-select loops against the ORM's mapped classes; an unknown type falls
+back to the existing receiver names.
+The unknown loop or collection bindings on main are `task_deletion.py:540`,
+`campaign_follow_asks.py:147,215`, `leaderboard_model_groups.py:569`,
+`human_review_requests.py:703` and `leaderboard_groups.py:825`.
+A `return` or
 `raise` after a commit ends that path, and `x if apply else y` counts as a branch on
 `apply`. A lock in a `try` body covers writes after the `try` only when every handler
 raises, returns or takes the lock again, and one in a `session.begin()` block covers
@@ -2513,12 +2644,15 @@ does or writes. The score startup pass has separate completion-only timing; see
 
 The line opens `analyze rebuild kind=` and `owner=` (the kind and the owner's id), then the
 counts `again`, `groups`, `partitions`, `held`, `setups`, `mark_score`, `mark_data`,
-`mark_definition`, `listing_hold_analysis` and `listing_hold_measures`, then `groups_ms`, `judge_ms`,
+`mark_definition`, `listing_hold_analysis`, `listing_hold_measures`, `reader_query_count`,
+`reader_query_rows`, `reader_whole`, `reader_families` and `reader_committed`, then `groups_ms`, `judge_ms`,
 `setups_ms`, `listing_ms`, `rounds_ms`, `totals_ms` (a dataset pass's creator totals step,
 0 on a benchmark pass), `readers_ms` (a benchmark pass's reader debt step, STA-878c, 0 on a
-dataset pass), `other_ms` and `total_ms`, then `lock_ms`,
+dataset pass), `reader_pages_ms` (a benchmark pass's Model and Standard reader steps, 0 on a dataset
+pass), `other_ms` and `total_ms`, then `lock_ms`,
 `leaderboard_ms`, `selection_ms`, `descriptive_ms`, `statistics_ms`, `sectors_ms`,
-`clean_ms`, `page_ms`, `parts_ms`, `inputs_ms`, `keys_ms` and `setup_wait_ms`, each as `name=value`.
+`clean_ms`, `page_ms`, `parts_ms`, `inputs_ms`, `keys_ms`, `setup_wait_ms`, `reader_lock_ms`,
+`reader_query_ms`, `reader_writes_ms` and `reader_query_max_ms`, each as `name=value`.
 
 The mark counts come from the initial snapshots of Standard, Model, judge and dataset
 rounds header boards.
@@ -2532,22 +2666,27 @@ arrivals on the held-score path once per affected owner and family.
 For the 24-hour recount, aggregate by owner kind, owner ID and UTC hour. A worker may
 coalesce asks or repeat a pass, so the counts support comparison at the hourly grain.
 
-The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where in the pass
-the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
-`rebuild_model_group_settings`,
-the public listing refresh, which only a `kind=listing` pass has, and the rounds store,
-which `rebuild_benchmark` runs at its end and `rebuild_dataset` runs for the dataset's rounds
-header right after the creator totals step, which only `rebuild_dataset` runs, first (STA-254),
-the reader debt step (`store_reader_debt`), which `rebuild_benchmark` runs after the rounds
-store, and `other_ms`, the pass's time less
-the seven phases. The listing refresh is one phase and is not split further. Each field is
-rounded to a millisecond on its own, so `total_ms` is logged as the sum of the seven logged
-phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time
-by a few ms. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A standard group
-and a model setup run the same code, so a step is summed across both. Before rounding, the
-steps sum to no more than `groups_ms + judge_ms + setups_ms`; once each is rounded, they can
-differ from it by a millisecond or two. The judge step stores its board through the same
-`_store_board`, so its `parts_ms` and `inputs_ms` are in those steps too:
+The reader fields count totals queries and their returned rows, whether the debt step chose a
+whole rewrite, and the families it chose for a narrowed rewrite. `reader_committed` is 1 when
+the debt transaction and session exited successfully; 0 also covers a step not run or a
+failure after commit. `reader_lock_ms`
+times the owner lock; `reader_query_ms` sums totals SELECTs and mapping fetches, with
+`reader_query_max_ms` the longest one. `reader_writes_ms` sums reader totals, manifest and
+debt writes. These steps sit inside `readers_ms` when the debt step runs; the remainder is
+unclassified. A failed or cancelled pass can log partial timings, and query time includes
+database, network and result transfer. The totals writer can also run in another timed pass.
+
+The **phases** (`REBUILD_PHASES`) divide the pass into non-overlapping times. A benchmark
+pass builds setups, groups and judge pairings, stores rounds, settles reader debt and then
+builds Model and Standard reader pages. A dataset pass starts with creator totals and the
+rounds header (STA-254), then handles groups, judge pairings and setups. The listing refresh
+has its own pass. `other_ms` accounts for time outside those phases. The logger rounds each
+field to milliseconds, then sums the eight phase fields and `other_ms` to get `total_ms`.
+This can differ from the elapsed time by a few milliseconds.
+
+The **steps** (`REBUILD_STEPS`) measure kinds of work across phases. For example, both owner
+and reader Standard pages contribute to `leaderboard_ms` and `page_ms`. The judge step
+uses `_store_board`, so it contributes to `parts_ms` and `inputs_ms` too.
 
 - `lock_ms`: the group's locks. A benchmark's group step key-shares the benchmark's row
   and then takes its advisory lock, so a wait behind an editor holding that row FOR UPDATE
@@ -2565,9 +2704,10 @@ differ from it by a millisecond or two. The judge step stores its board through 
   `store_board_keys` (the board's stored keys, Delivery through Zero).
 - `setup_wait_ms`: the wait for `lock_setup`.
 
-The counts: `groups` is group steps run, `partitions` is documents built, `held` is boards
-that returned early because a run was still going, and `again` is 1 when a mark arrived
-during the pass. `setups` is setups whose build started. A setup that fails still counts, as
+`groups` counts group steps run, `partitions` counts documents built and `held` counts boards
+that returned early because a run was still going. `again` is 1 when the pass asks for another,
+including when Standard finds a newer fresh stamp before writing. `setups` counts setups
+whose build started. A setup that fails still counts, as
 a failed group step does in `groups`, so `setups_ms` divided by `setups` is the time per
 attempt (`test_a_setup_whose_build_fails_still_counts_with_the_time_it_took`, deleted in STA-107).
 
@@ -2607,6 +2747,26 @@ digits per platform (a Linux run moved `irt_difficulty` on one fixture). `IRT_RT
 60 times the largest Mac-to-Linux gap measured on 2026-11-17 (1.6e-11), and `gap` prints the
 largest difference on the machine that runs it. `cli/tests/test_time_group_statistics.py` holds the
 script.
+
+## Stored public benchmark status
+
+[ADR-0061](../adrs/adr-0061-public-analyze-boards.md) adds a worker-written
+answer for a published custom benchmark. `public_answers` runs the same setup or
+group check as the status API, then excludes covered tasks requiring aliases.
+A Standard partition and its judge must both pass for a contributor with no
+personal rights. A Model setup has no judge. The worker stores their ids,
+calculation times, the default selection and the ten status fields together.
+Only assessments the stand-in may read enter the counts.
+
+An unpublish, archive, deletion start, loss of access or document change
+withdraws the affected grant at commit. When a live public board gets no grant,
+the worker stores a separate `public_analyze_states` row with no relation to
+parts (`waiting=true` when an unbuilt partition falls back to another marked
+partition, `waiting=false` on `AnalyzeStatsUnavailable`, a non-pending mismatch
+or a hidden-task alias) and deletes it when a grant is written or the board
+stops being live. Pass five leaves `public_analyze_states` unchanged.
+This writer release leaves the status and document endpoints and the Zero
+publication below unchanged. A stored answer alone opens no parts.
 
 ## Delivery through Zero
 

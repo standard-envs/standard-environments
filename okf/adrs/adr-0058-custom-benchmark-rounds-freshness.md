@@ -101,6 +101,13 @@ Revisions and coverage together can rule out missing trials. Access still comes 
 group, trial and task checks. A grant change or newly settled retry can make an omitted
 trial count even at the same revision.
 
+For a live published benchmark, the rounds GET uses the benchmark row from
+`owned_detail` in the same snapshot. It checks each counted trial, including
+ungraded trials, and checks task access separately for header tasks outside that
+trial set. A readable trial can count after its task version becomes private.
+Other benchmarks retain the separate check on every header task. Both paths keep
+the original task IDs for freshness.
+
 Both readers hold the header generation and its graded plus ungraded trial IDs.
 `rounds_candidates` compares the matching header with the viewer's current
 `visible_run_scope` in one statement, restricted to the requested group when supplied.

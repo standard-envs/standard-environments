@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,6 +57,7 @@ root = os.environ["FAKE_ROOT"]
 with open(os.path.join(root, "calls"), "a") as log:
     log.write("gcloud " + " ".join(args) + "\\n")
 bucket = os.path.join(root, "bucket")
+rewrite = os.environ.get("FAKE_REWRITE")
 prefix = f"gs://{{os.environ['FAKE_BUCKET']}}/sha256/"
 # Keys nest as production writes them: sha256/ab/cd/<digest>.
 keys = sorted(
@@ -68,10 +70,40 @@ if args[:3] == ["storage", "objects", "list"]:
             free.write(os.environ["FAKE_DRYRUN_FREE_GIB"])
     for key in keys:
         size = os.path.getsize(os.path.join(bucket, key))
-        print(f"sha256/{{key}}\\t{{size}}\\t2026-08-29T04:59:12+0000")
+        size = os.environ.get("FAKE_LISTED_BYTES", size)
+        version = "\\t17" if "generation" in args[-1] else ""
+        print(f"sha256/{{key}}\\t{{size}}\\t2026-08-29T04:59:12+0000{{version}}")
+        if rewrite:
+            path = os.path.join(bucket, key)
+            if rewrite == "retained":
+                shutil.copy(path, path + "#17")
+            with open(path, "ab") as current:
+                current.write(b"larger generation")
     sys.exit(0)
+stage = "repair" if args[1] == "cp" else "cas" if "--no-clobber" in args else "mirror"
+if os.environ.get("FAKE_STOP_AT") == stage:
+    import signal
+    signal.alarm(5)
+    with open(os.path.join(root, "started"), "w") as ready:
+        print(os.getpid(), file=ready)
+    signal.pause()
 if args[:2] == ["storage", "cp"]:
-    shutil.copy(os.path.join(bucket, args[2].removeprefix(prefix)), args[3])
+    key = args[2].removeprefix(prefix)
+    if not rewrite:
+        key = key.removesuffix("#17")
+    source = os.path.join(bucket, key)
+    if not os.path.isfile(source):
+        sys.exit(1)
+    shutil.copy(source, args[3])
+    if os.environ.get("FAKE_STALL"):
+        import signal
+        signal.alarm(5)
+        print(os.getpid(), flush=True)
+    if os.environ.get("FAKE_COPY_FREE_GIB"):
+        with open(os.path.join(root, "free-gib"), "w") as free:
+            free.write(os.environ["FAKE_COPY_FREE_GIB"])
+    if os.environ.get("FAKE_STALL"):
+        signal.pause()
     sys.exit(0)
 dest = args[-1]
 mirror = args[-2].removeprefix("gs://")
@@ -125,10 +157,13 @@ class Mac:
         path = self.root / "calls"
         return path.read_text().splitlines() if path.exists() else []
 
-    def run(self, script: Path) -> subprocess.CompletedProcess[str]:
-        """Run *script* with this Mac's environment."""
+    def run(
+        self, script: Path, cwd: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """Run *script* with this Mac's environment, from *cwd* when given."""
         return subprocess.run(
             ["bash", str(script)],
+            cwd=cwd,
             env=self.env,
             capture_output=True,
             text=True,
@@ -144,7 +179,7 @@ def _fake(directory: Path, name: str, body: str = RECORDER) -> None:
 
 
 @pytest.fixture
-def mac(tmp_path: Path) -> Mac:
+def mac(tmp_path: Path, script_env: Callable[[dict[str, str]], dict[str, str]]) -> Mac:
     """Every tool faked, nightly.sh beside a fake dump.sh; BASH_ENV swaps the external
     sleep for a virtual second, so watched_copy's loop spins while a fake copy lives."""
     bin_dir = tmp_path / "bin"
@@ -153,6 +188,7 @@ def mac(tmp_path: Path) -> Mac:
         _fake(bin_dir, tool)
     for tool in ("pg_dump", "pg_restore", "psql"):
         _fake(bin_dir, tool)
+    _fake(bin_dir, "python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
     _fake(bin_dir, "terraform", TERRAFORM)
     # nightly.sh runs the dump.sh beside it, so its copy sits next to a fake.
     scripts = tmp_path / "scripts"
@@ -164,17 +200,18 @@ def mac(tmp_path: Path) -> Mac:
     # Review (2026-12-09): the spin is nightly.sh's own sampling loop, ending with each
     # fake copy; a timed sleep would be a poll in the test (Code rule 10, STA-656).
     (tmp_path / "bash_env").write_text("sleep() { :; }\n")
-    env = {
-        **os.environ,
-        "BASH_ENV": str(tmp_path / "bash_env"),
-        "HOME": str(tmp_path / "home"),
-        "PATH": f"{bin_dir}:/usr/bin:/bin",
-        "FAKE_ROOT": str(tmp_path),
-        "GE_BACKUP_CAS_BUCKET": CAS,
-        "GE_BACKUP_CAS_DEST": str(tmp_path / "ge-cas"),
-        "GE_BACKUP_MIRROR_DEST": str(tmp_path / "ge-mirror"),
-        "GE_BACKUP_MIN_FREE_GB": "0",
-    }
+    env = script_env(
+        {
+            "BASH_ENV": str(tmp_path / "bash_env"),
+            "HOME": str(tmp_path / "home"),
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "FAKE_ROOT": str(tmp_path),
+            "GE_BACKUP_CAS_BUCKET": CAS,
+            "GE_BACKUP_CAS_DEST": str(tmp_path / "ge-cas"),
+            "GE_BACKUP_MIRROR_DEST": str(tmp_path / "ge-mirror"),
+            "GE_BACKUP_MIN_FREE_GB": "0",
+        }
+    )
     return Mac(tmp_path, env)
 
 
@@ -192,8 +229,62 @@ def test_a_night_dumps_then_copies_only_new_cas_objects(mac: Mac) -> None:
         f"gcloud storage rsync --recursive --no-clobber {cas}",
         "gcloud holds the lock fd",
         f"gcloud storage objects list gs://{CAS}/sha256/** "
-        "--format=value(name,size,creation_time)",
+        "--format=value(name,size,creation_time,generation)",
     ]
+    assert "backup complete" in done.stdout
+
+
+@pytest.fixture
+def operator_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Set operator values before the script fixture is constructed."""
+    monkeypatch.setenv("GE_BACKUP_MIRRORS", "example-batch/jobs")
+    monkeypatch.setenv("PGHOSTADDR", "192.0.2.1")
+
+
+def test_operator_settings_do_not_reach_the_backup_script(
+    operator_settings: None, mac: Mac
+) -> None:
+    """Parent settings outside the test environment do not reach the dump."""
+    _fake(
+        mac.root / "scripts",
+        "dump.sh",
+        '#!/bin/sh\n[ -z "${GE_BACKUP_MIRRORS:-}${PGHOSTADDR:-}" ]\n',
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    assert "backup complete" in done.stdout
+
+
+def test_nightly_uses_the_pytest_python_without_a_system_python(mac: Mac) -> None:
+    """A managed Python remains available when system directories lack python3."""
+    tools = mac.root / "system-tools"
+    tools.mkdir()
+    for name in (
+        "bash",
+        "dirname",
+        "date",
+        "df",
+        "awk",
+        "sort",
+        "find",
+        "mkdir",
+        "mktemp",
+        "mv",
+        "rm",
+        "basename",
+        "head",
+        "comm",
+    ):
+        executable = shutil.which(name)
+        assert executable is not None
+        (tools / name).symlink_to(executable)
+    mac.env["PATH"] = f"{mac.root / 'bin'}:{tools}"
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
     assert "backup complete" in done.stdout
 
 
@@ -322,6 +413,30 @@ def test_a_failed_inventory_fails_the_night_and_keeps_the_before_list(mac: Mac) 
     assert before.exists()
 
 
+def test_a_failed_baseline_stops_before_copy(mac: Mac) -> None:
+    """A baseline that cannot be published must not leave unchecked copies."""
+    copy = _bucket(mac, b"wrong bytes", None)
+    (mac.root / "ge-cas" / ".ge-cas-before").mkdir()
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not copy.exists()
+    assert not any("storage rsync" in call for call in mac.calls())
+
+
+def test_a_baseline_left_by_an_interrupted_scan_is_reused(mac: Mac) -> None:
+    """A later run removes an incomplete baseline after publishing its own."""
+    _bucket(mac, GOOD, None)
+    interrupted = mac.root / "ge-cas" / ".ge-cas-before.new"
+    interrupted.write_text("incomplete listing\n")
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    assert not interrupted.exists()
+
+
 def test_a_leftover_repair_file_is_removed_even_when_the_disk_is_low(mac: Mac) -> None:
     """PR 703 review: cleanup runs before the floor check that may skip the copy."""
     del mac.env["GE_BACKUP_MIN_FREE_GB"]
@@ -357,6 +472,62 @@ def test_only_the_copier_holds_the_cas_lock(mac: Mac) -> None:
     calls = mac.calls()
     holders = [calls[i - 1] for i, c in enumerate(calls) if "holds the lock fd" in c]
     assert len(holders) == 1 and "--no-clobber" in holders[0]
+
+
+@pytest.mark.parametrize(
+    ("stage", "number", "stop"),
+    [("cas", "1", "INT"), ("repair", "2", "TERM"), ("mirror", "3", "HUP")],
+)
+def test_shutdown_before_copy_pid_capture(
+    mac: Mac, stage: str, number: str, stop: str
+) -> None:
+    """A signal between launch and PID capture must stop the child before Bash exits.
+    SIGINT is reset first: Bash cannot trap a signal ignored on entry."""
+    _bucket(mac, GOOD, GOOD[:4])
+    mac.env.update(
+        GE_BACKUP_MIRRORS="batch/jobs", FAKE_STOP_AT=stage, NUMBER=number, STOP=stop
+    )
+    os.mkfifo(mac.root / "started")
+    # At the PID assignment, wait for the selected downloader to announce itself.
+    (mac.root / "bash_env").write_text(
+        r"""
+sleep() { :; }
+set -T
+launch=0
+trap 'if [[ $BASH_COMMAND == "copier=\$!" ]]; then
+    launch=$((launch + 1))
+    if [[ $launch == "$NUMBER" ]]; then
+        trap - DEBUG
+        read -r pid <"$FAKE_ROOT/started"
+        echo "$pid" >"$FAKE_ROOT/pid"
+        kill -s "$STOP" "$$"
+    fi
+fi' DEBUG
+"""
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os, signal, sys\n"
+            "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+            "os.execvp('bash', sys.argv[1:])",
+            "bash",
+            str(mac.root / "scripts" / "nightly.sh"),
+        ],
+        env=mac.env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=3,
+    )
+    child = int((mac.root / "pid").read_text())
+    try:
+        assert result.returncode == 143
+        with pytest.raises(ProcessLookupError):
+            os.kill(child, 0)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(child, signal.SIGTERM)
 
 
 def test_a_stopped_run_takes_its_copy_down_with_it(mac: Mac) -> None:
@@ -480,6 +651,98 @@ def test_repairs_stop_when_the_disk_falls_under_the_floor(mac: Mac) -> None:
     assert done.returncode == 1
     assert copy.read_bytes() == GOOD[:4]
     assert "free" in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("listed_bytes", [2**30, 2**30 + 1])
+def test_repair_must_fit_above_the_floor(mac: Mac, listed_bytes: int) -> None:
+    """One GiB of headroom permits exactly one GiB, never one byte more."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    mac.env.update(GE_BACKUP_MIN_FREE_GB="50", FAKE_LISTED_BYTES=str(listed_bytes))
+    _free(mac, 51)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    fits = listed_bytes == 2**30
+    assert done.returncode == (0 if fits else 1), done.stdout + done.stderr
+    assert any("storage cp" in line for line in mac.calls()) == fits
+    assert copy.read_bytes() == (GOOD if fits else GOOD[:4])
+
+
+@pytest.mark.parametrize("local", [GOOD, GOOD[:4]])
+@pytest.mark.parametrize("rewrite", ["retained", "removed"])
+def test_repair_downloads_the_generation_that_fit(
+    mac: Mac, local: bytes, rewrite: str
+) -> None:
+    """A larger rewrite after listing cannot change the bytes fetched for repair."""
+    copy = _bucket(mac, GOOD, local)
+    os.utime(copy, (CREATED - 10, CREATED - 10))
+    mac.env["FAKE_REWRITE"] = rewrite
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    if rewrite == "retained":
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert copy.read_bytes() == GOOD
+        assert copy.stat().st_mtime == CREATED
+    else:
+        assert done.returncode == 1, done.stdout + done.stderr
+        assert copy.read_bytes() == local
+        assert copy.stat().st_mtime == CREATED - 10
+    assert list(copy.parent.iterdir()) == [copy]
+    downloads = [line.split()[3] for line in mac.calls() if "storage cp" in line]
+    assert downloads == [f"gs://{CAS}/sha256/{NAME[:2]}/{NAME[2:4]}/{NAME}#17"]
+
+
+def test_final_repair_checks_free_space_before_replacing(mac: Mac) -> None:
+    """A fast last download can cross the floor between safety samples."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    mac.env.update(GE_BACKUP_MIN_FREE_GB="50", FAKE_COPY_FREE_GIB="49")
+    _free(mac, 51)
+    (mac.root / "bash_env").write_text('sleep() { wait "$!"; }\n')
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1, done.stdout
+    assert "free" in done.stdout + done.stderr
+    assert copy.read_bytes() == GOOD[:4]
+    assert list(copy.parent.iterdir()) == [copy]
+
+
+@pytest.mark.parametrize("stop", ["parent", "low", "unreadable"])
+def test_stalled_repair_stops_before_unlock(mac: Mac, stop: str) -> None:
+    """Parent TERM and an unsafe disk both stop and reap a stalled repair."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    _free(mac, 51)
+    mac.env.update(GE_BACKUP_MIN_FREE_GB="50", FAKE_STALL="1")
+    if stop != "parent":
+        mac.env["FAKE_COPY_FREE_GIB"] = "49" if stop == "low" else "?"
+    run = subprocess.Popen(
+        ["bash", str(mac.root / "scripts" / "nightly.sh")],
+        env=mac.env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    copier = None
+    try:
+        assert run.stdout is not None
+        assert b"database dump ok" in run.stdout.readline()
+        copier = int(run.stdout.readline())
+        if stop == "parent":
+            run.terminate()
+        out, err = run.communicate(timeout=3)
+        assert run.returncode == (143 if stop == "parent" else 1), (out, err)
+        with pytest.raises(ProcessLookupError):
+            os.kill(copier, 0)
+        with (mac.root / "ge-cas" / ".ge-backup.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert copy.read_bytes() == GOOD[:4]
+        assert list(copy.parent.iterdir()) == [copy]
+    finally:
+        if copier is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(copier, signal.SIGKILL)
+        run.kill()
+        run.communicate()
 
 
 def test_the_night_after_a_repair_is_quiet(mac: Mac) -> None:
@@ -951,6 +1214,50 @@ def test_a_reinstall_keeps_the_settings_it_was_installed_with(mac: Mac) -> None:
     assert _agent(mac)["StartCalendarInterval"]["Hour"] == 7
 
 
+def test_a_reinstall_keeps_database_and_cas_identity(mac: Mac) -> None:
+    """Reinstall retains the original source unless the operator overrides it."""
+    first = {
+        "GE_DB_DUMP_INSTANCE": "custom-project:region:instance",
+        "GE_DB_DUMP_USER": "custom-user",
+        "GE_DB_DUMP_IMPERSONATE": "custom-account",
+        "GE_BACKUP_CAS_BUCKET": "custom-bucket",
+    }
+    mac.env.update(first)
+    assert mac.run(INSTALL).returncode == 0
+    for key in first:
+        del mac.env[key]
+    (mac.root / "calls").unlink()
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    for key, value in first.items():
+        assert _agent(mac)["EnvironmentVariables"][key] == value
+    assert not any(call.startswith("terraform ") for call in mac.calls())
+
+
+def test_a_failed_bootstrap_restores_the_previous_agent(mac: Mac) -> None:
+    """A rejected replacement restores and reloads the previous plist."""
+    assert mac.run(INSTALL).returncode == 0
+    previous = _agent(mac)
+    mac.env["GE_BACKUP_HOUR"] = "7"
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER
+        + 'if [ "$1" = bootstrap ] && [ ! -e "$FAKE_ROOT/rejected" ]; then\n'
+        + '  touch "$FAKE_ROOT/rejected"; exit 1\nfi\n',
+    )
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode != 0
+    assert _agent(mac) == previous
+    bootstrap = [line for line in mac.calls() if line.startswith("launchctl bootstrap")]
+    assert len(bootstrap) == 3
+    assert "restor" in done.stderr.lower()
+
+
 def test_an_unreadable_installed_agent_stops_the_reinstall(mac: Mac) -> None:
     """PR 703 review: settings that cannot be read never fall back to the defaults."""
     plist = Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
@@ -1125,6 +1432,74 @@ def test_installing_never_creates_a_custom_folder(mac: Mac) -> None:
     assert done.returncode == 0, done.stderr
     assert not unmounted.parent.exists()
     assert "does not exist now" in done.stderr
+
+
+def _relative_folders(mac: Mac, names: tuple[str, str, str]) -> Path:
+    """Name the three custom folders relative to a working folder, which is returned."""
+    work = mac.root / "work"
+    work.mkdir()
+    for key, name in zip(
+        ("GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIRROR_DEST"),
+        names,
+        strict=True,
+    ):
+        mac.env[key] = name
+    return work
+
+
+def test_a_relative_custom_folder_is_stored_as_the_absolute_folder(mac: Mac) -> None:
+    """launchd starts the agent elsewhere, so a typed `db` must not reach the plist."""
+    work = _relative_folders(mac, ("db", "cas", "mirror"))
+    for name in ("db", "cas", "mirror"):
+        (work / name).mkdir()
+
+    done = mac.run(INSTALL, cwd=work)
+
+    assert done.returncode == 0, done.stderr
+    env = _agent(mac)["EnvironmentVariables"]
+    assert env["GE_DB_DUMP_DEST"] == str(work / "db")
+    assert env["GE_BACKUP_CAS_DEST"] == str(work / "cas")
+    assert env["GE_BACKUP_MIRROR_DEST"] == str(work / "mirror")
+
+
+def test_a_missing_relative_custom_folder_is_noted_and_stored_absolute(
+    mac: Mac,
+) -> None:
+    """An unmounted relative folder is never created, and is named in full."""
+    work = _relative_folders(mac, ("gone/ge-db", "gone/ge-cas", "gone/ge-mirror"))
+
+    done = mac.run(INSTALL, cwd=work)
+
+    assert done.returncode == 0, done.stderr
+    assert not (work / "gone").exists()
+    assert f"note: {work / 'gone' / 'ge-db'} does not exist now" in done.stderr
+    env = _agent(mac)["EnvironmentVariables"]
+    assert env["GE_DB_DUMP_DEST"] == str(work / "gone" / "ge-db")
+
+
+def test_a_symlinked_custom_folder_is_kept_as_typed(mac: Mac) -> None:
+    """A link to a removable drive stays a link, so repointing it moves the backup."""
+    (mac.root / "drive").mkdir()
+    link = mac.root / "drive-link"
+    link.symlink_to(mac.root / "drive")
+    mac.env["GE_DB_DUMP_DEST"] = str(link)
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    assert _agent(mac)["EnvironmentVariables"]["GE_DB_DUMP_DEST"] == str(link)
+
+
+def test_a_relative_mirror_sharing_the_cas_is_still_refused(mac: Mac) -> None:
+    """Guard: anchoring must not hide that one folder is typed twice."""
+    work = _relative_folders(mac, ("db", "cas", "cas/."))
+    for name in ("db", "cas"):
+        (work / name).mkdir()
+
+    done = mac.run(INSTALL, cwd=work)
+
+    assert done.returncode == 2
+    assert "GE_BACKUP_MIRROR_DEST" in done.stderr
 
 
 def test_a_missing_python_is_named_before_any_folder_check(mac: Mac) -> None:

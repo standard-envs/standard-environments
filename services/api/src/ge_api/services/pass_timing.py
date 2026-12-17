@@ -29,6 +29,11 @@ Count = Literal[
     "mark_definition",
     "listing_hold_analysis",
     "listing_hold_measures",
+    "reader_query_count",
+    "reader_query_rows",
+    "reader_whole",
+    "reader_families",
+    "reader_committed",
 ]
 #: Mark classes in the snapshots a pass already reads, independent of ask causes.
 MARK_COUNTS: dict[str, Count] = {
@@ -37,7 +42,16 @@ MARK_COUNTS: dict[str, Count] = {
     "definition": "mark_definition",
 }
 #: The phases of a pass, in order, which with `other` sum to its total.
-Phase = Literal["groups", "judge", "setups", "listing", "rounds", "totals", "readers"]
+Phase = Literal[
+    "groups",
+    "judge",
+    "setups",
+    "listing",
+    "rounds",
+    "totals",
+    "readers",
+    "reader_pages",
+]
 #: The kinds of work inside the phases, summed across standard groups and setups.
 Step = Literal[
     "lock",
@@ -52,6 +66,9 @@ Step = Literal[
     "inputs",
     "keys",
     "setup_wait",
+    "reader_lock",
+    "reader_query",
+    "reader_writes",
 ]
 REBUILD_COUNTS, REBUILD_PHASES, REBUILD_STEPS = (
     get_args(Count),
@@ -153,6 +170,7 @@ class PassTally:
 
     laps: dict[str, float] = field(default_factory=dict)
     counts: Counter[Counted] = field(default_factory=Counter)
+    reader_query_max: float = 0.0
 
 
 #: The tally of the pass or timed housekeeping run this task is in, absent outside one.
@@ -169,8 +187,15 @@ def pass_lap(step: Lapped) -> Iterator[None]:
     if tally is None:
         yield
         return
-    with lap(tally.laps, step, lambda: time.monotonic()):
-        yield
+    before = tally.laps.get(step, 0.0)
+    try:
+        with lap(tally.laps, step, lambda: time.monotonic()):
+            yield
+    finally:
+        if step == "reader_query":
+            tally.reader_query_max = max(
+                tally.reader_query_max, tally.laps[step] - before
+            )
 
 
 def pass_count(name: Counted, n: int = 1) -> None:
@@ -235,9 +260,11 @@ def timed_pass(kind: str, owner_id: UUID) -> Iterator[PassTally]:
             "analyze rebuild kind=%s owner=%s "
             + " ".join(f"{name}=%d" for name in REBUILD_COUNTS)
             + " "
-            + " ".join(f"{name}_ms=%d" for name in names),
+            + " ".join(f"{name}_ms=%d" for name in names)
+            + " reader_query_max_ms=%d",
             kind,
             owner_id,
             *(tally.counts[name] for name in REBUILD_COUNTS),
             *(shown[name] for name in names),
+            round(tally.reader_query_max * 1000),
         )

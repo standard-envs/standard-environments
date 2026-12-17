@@ -210,6 +210,10 @@ advances exactly once; and table counts, content fingerprints, sequence
 positions, constraints, and index validity are verified. Runtime access remains
 fenced until copy verification completes, and only then are its grants applied.
 
+Cutover and rollback start a transaction before replacing the public schema.
+`pg_restore --single-transaction` keeps large objects and later index creation
+in that transaction and emits the final commit.
+
 The pre-cutover target snapshot is the rollback artifact. A failed transactional
 restore leaves the old target intact; a later verification failure can restore
 the snapshot before any writers are admitted. Verification compares table

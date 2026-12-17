@@ -702,6 +702,12 @@ def build_parser() -> argparse.ArgumentParser:
     display_backfill.add_argument("--limit", type=int, default=100)
     display_backfill.add_argument("--drain", action="store_true")
     display_backfill.add_argument("--dry-run", action="store_true")
+    viewer_repair = sub.add_parser(
+        "campaign-viewer-repair", help="Repair or audit campaign viewer projections."
+    )
+    viewer_repair.add_argument("--after", type=UUID, default=None)
+    viewer_repair.add_argument("--dry-run", action="store_true")
+    viewer_repair.add_argument("--audit", action="store_true")
     score_check = sub.add_parser(
         "score-projection-check",
         help="Compare stored outcomes and metric values with a fresh projection.",
@@ -4106,6 +4112,27 @@ async def _run_cache_write_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_campaign_viewer_repair(args: argparse.Namespace) -> int:
+    """Audit or repair sparse viewers and report only campaign IDs and counts."""
+    from ge_api.services.campaign_viewer_repair import (
+        audit_campaign_viewers,
+        repair_campaign_viewers,
+    )
+
+    if args.audit:
+        async with get_sessionmaker()() as session:
+            missing, extra = await audit_campaign_viewers(session)
+        print(f"missing or different: {missing}; extra or different: {extra}")
+        return int(bool(missing or extra))
+    await repair_campaign_viewers(
+        get_sessionmaker(),
+        after=args.after,
+        dry_run=args.dry_run,
+        emit=lambda campaign_id, count: print(f"campaign {campaign_id} pairs {count}"),
+    )
+    return 0
+
+
 async def _run_display_backfill(args: argparse.Namespace) -> int:
     """Enqueue one bounded UUID page and optionally prepare queued work serially."""
     from ge_api.services.display_preparation import (
@@ -5882,6 +5909,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_cost_backfill(args)
         if args.command == "backfill-cache-write-tokens":
             return await _run_cache_write_backfill(args)
+        if args.command == "campaign-viewer-repair":
+            return await _run_campaign_viewer_repair(args)
         if args.command == "display-backfill":
             return await _run_display_backfill(args)
         if args.command == "trace-metrics-backfill":

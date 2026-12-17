@@ -9,9 +9,13 @@ machine type, spot, and disk size are runtime settings (below).
 
 ```
 cd infra/gcpbatch/bootstrap && terraform init && terraform apply -var project_id=<project>
-cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform apply  # needs TF_VAR_batch_worker_token_creators (.env.local.example)
+cd .. && terraform init -backend-config=bucket=<project>-tfstate && terraform apply -var project_id=<project>  # overrides poc.auto.tfvars; needs TF_VAR_batch_worker_token_creators (.env.local.example)
 terraform output            # names -> GE_GCPBATCH__* (see below)
 ```
+
+Before a fresh project's first root apply (`bootstrap` creates only `<project>-tfstate`), ensure:
+- `<project>-cas` exists (`main.tf` reads it as a data source) and `<project>-gateway-calls` exists (created by `infra/litellm/gcp`).
+- The dataset and kernel boot image families in `poc.auto.tfvars` exist in the project, or override `datasets` and `kernel_boot_images` (for example `-var datasets='{}' -var kernel_boot_images='{}'` or a project-specific tfvars file).
 
 That is a new project's first bring-up. After it, every release's Deploy applies this root
 (`infra/terraform-roots.toml`, okf/runbooks/main-vm.md "After a merge that changes the VM's

@@ -13,7 +13,7 @@ import { GEAnalysisResults, type AnalysisFilePanelState } from "@/components/ge-
 import { AnalyzeBoard, boardNotFound, refusal, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
 import { CardChoices } from "@/components/analyze-board/card-choices";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
-import { GroupingControl, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
+import { GroupingControl, ModelGroupControls, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 import { fetchModelGroupPage, modelGroupKey, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
@@ -588,17 +588,19 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const listChange = useZeroListChange();
   const revokedAt = useZeroReadRevokedAt();
   const custom = source.kind === "custom";
-  // Metrics draws a leaderboard group's board on both kinds; a public dataset's GE Analyze keeps its runs and rounds.
-  // Any signed-in viewer may save a custom group on a public dataset, so its bar is editable there.
-  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind: custom ? "custom" : "dataset", isAdmin: capabilities.isAdmin, devUserId: identity.userId, canEdit: custom ? canEdit : true, enabled: custom || workspace === "metrics", completeEvidence: custom, keepComparisonFocus });
-  // Metrics follows the Leaderboard's grouping: the URL's choice, else the saved setup's opening view.
+  // Metrics shares the viewer's grouping choice with Leaderboard.
   const ownerKind = custom ? "custom" : "dataset";
   const grouping = useGroupingChoice({ benchmarkId: source.id, devUserId: identity.userId ?? "", ownerKind });
-  // Both tabs of a private benchmark follow the grouping; a public dataset's GE Analyze keeps its runs.
+  // Both custom benchmark tabs follow the grouping. Dataset SE Analyze lists runs.
   const followsGrouping = custom || workspace === "metrics";
   const modelView = followsGrouping && grouping.models === true;
+  // A signed-in dataset reader can edit personal groups. Public groups still require admin access.
+  const canEditGroups = !custom || canEdit;
+  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind, isAdmin: capabilities.isAdmin, devUserId: identity.userId,
+    canEdit: canEditGroups, showEditing: !modelView, enabled: followsGrouping, completeEvidence: custom, keepComparisonFocus });
   const modelMetrics = workspace === "metrics" && modelView;
-  const modelSummary = useModelGroupSummary(ownerKind, source.id, identity.userId ?? "", grouping.audience, modelView && !grouping.waiting, keepComparisonFocus);
+  const modelSubjects = modelView && !grouping.waiting;
+  const modelSummary = useModelGroupSummary(ownerKind, source.id, identity.userId ?? "", grouping.audience, modelSubjects, keepComparisonFocus);
   const shownSetup = modelSummary.data?.groups.length && !modelSummary.data.unavailable ? modelSummary.data : null;
   const settingsId = shownSetup?.settings_id ?? null;
   const modelSource: BoardSource = { kind: ownerKind, id: source.id, settingsId: settingsId ?? "" };
@@ -618,7 +620,6 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     enabled: readModelRows, refetchOnWindowFocus: false,
   }));
   // Subscribed with the summary, so the ready that releases the summary already covers this page.
-  const modelSubjects = modelView && !grouping.waiting;
   // Completion can arrive before the definition read's Building response.
   // Review finding shown invalid: AnalyzeBoard refetches status when its delivered
   // parts change or its built board first arrives while status still says Building.
@@ -952,7 +953,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Only the drawn board's reads refuse its cards' choices: the model setup's, or the Standard group's.
   // A model setup's rows settled on 409 refuse them too: its saved tasks are unavailable (ADR-0052).
   const unavailableRows = modelPage.error instanceof CustomBenchmarkRequestError && modelPage.error.status === 409;
-  const choicesRefused = modelBoardShown ? refusal(modelSummary.error) || refusal(modelPage.error) || unavailableRows : group.summaryRefused || group.pageRefused || refusal(group.query.error);
+  const modelRefused = refusal(modelSummary.error) || refusal(modelPage.error) || unavailableRows;
+  const choicesRefused = modelBoardShown ? modelRefused : group.summaryRefused || group.pageRefused || refusal(group.query.error);
   const comparisonId = params.get("comparison");
   const comparisonQueryKey = ["analyses", identity.userId, "comparison", comparisonId];
   const comparison = useQuery({
@@ -964,6 +966,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
     <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", ANALYZE_NAME]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={/** Recheck histories when reopening GE Analyze before selecting its reports. */ () => { if (key === "analysis") void client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"], refetchType: "none" }); setWorkspace(key); setViewed(null); }} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
     {followsGrouping ? <GroupingControl models={grouping.models} chooseGrouping={grouping.chooseGrouping} /> : null}
+    {modelSubjects && <ModelGroupControls benchmarkId={source.id} devUserId={identity.userId ?? ""} ownerKind={ownerKind}
+      audience={grouping.audience} canEdit={canEditGroups} isAdmin={capabilities.isAdmin} keepComparisonFocus={keepComparisonFocus}
+      summary={refusal(modelSummary.error) ? undefined : modelSummary.data} refetchSummary={modelSummary.refetch}
+      scopeUnavailable={!!modelSummary.data?.unavailable || modelRefused}
+      pageScope={hashKey(modelPageKey)} page={modelRows ? modelPage.data : undefined} />}
     <p className="text-sm text-muted">{boardWorkspace ? `Every statistic below was calculated and stored when this ${modelBoardShown ? "setup's" : "group's"} scores last changed. Choose ${modelBoardShown ? "model groups" : "run groups"} in the lineup to compare them.` : `Run ${ANALYZE_NAME} to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations.`}</p>
     {workspace === "analysis" && !custom && launchable.length < chosen.length ? <p className="text-sm text-muted">Analysis can be launched for {launchable.length} of {chosen.length} selected runs; shared reports remain available.</p> : null}
     <div className="flex flex-wrap items-center gap-3">

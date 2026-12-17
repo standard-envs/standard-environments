@@ -466,6 +466,12 @@ async def test_republication_rebuilds_by_source_even_after_all_pins_change(monke
         "ge_api.services.canonical_task_counts.lock_benchmark_writes",
         AsyncMock(return_value=[]),
     )
+    monkeypatch.setattr(
+        "ge_api.services.score_projection.project_then_mark", AsyncMock()
+    )
+    monkeypatch.setattr(
+        "ge_api.services.analyze_stats.mark_publication_scope_boards", AsyncMock()
+    )
     session = AsyncMock()
 
     await benchmark_publishing.set_published(

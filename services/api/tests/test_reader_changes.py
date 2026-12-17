@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -23,6 +23,7 @@ from ge_api.db.tables import (
 from ge_api.services import (
     analyze_stats,
     benchmark_reader_totals,
+    pass_timing,
     public_benchmarks,
     reader_changes,
 )
@@ -200,6 +201,53 @@ async def test_a_membership_move_dirties_both_ends(
     assert sorted(map(str, _binds(delete).values())) == sorted([str(B), "[1]"])
 
 
+@pytest.mark.parametrize(
+    ("owed", "families", "whole", "family_count"),
+    [
+        ([], None, 0, 0),
+        ([(1, None, None)], None, 1, 0),
+        ([(1, ["org"], ["f"])], {("org", "f")}, 0, 1),
+    ],
+)
+async def test_reader_timing_reports_scope_after_commit(
+    monkeypatch, owed, families, whole, family_count
+):
+    """A committed empty, whole or narrowed debt step reports its actual scope."""
+    session = Recording({"reader_change_debts": owed})
+    monkeypatch.setattr(reader_changes, "lock_owners", AsyncMock())
+    monkeypatch.setattr(reader_changes, "_narrowed", AsyncMock(return_value=families))
+    monkeypatch.setattr(reader_changes, "store_reader_totals", AsyncMock())
+    with pass_timing.timed_pass("benchmark", B) as tally:
+        result = await store_reader_debt(_factory(session), B)
+    assert result == RebuildPass()
+    assert [
+        tally.counts["reader_whole"],
+        tally.counts["reader_families"],
+        tally.counts["reader_committed"],
+    ] == [whole, family_count, 1]
+
+
+async def test_reader_timing_does_not_claim_a_failed_commit(monkeypatch):
+    """A transaction that fails while committing is never reported committed."""
+
+    class FailedCommit(Recording):
+        """A session whose transaction fails after the body completes."""
+
+        @asynccontextmanager
+        async def begin(self):
+            """Raise at transaction exit."""
+            yield self
+            raise RuntimeError("commit failed")
+
+    session = FailedCommit({"reader_change_debts": [(1, None, None)]})
+    monkeypatch.setattr(reader_changes, "lock_owners", AsyncMock())
+    monkeypatch.setattr(reader_changes, "store_reader_totals", AsyncMock())
+    with pass_timing.timed_pass("benchmark", B) as tally:
+        result = await store_reader_debt(_factory(session), B)
+    assert result == RebuildPass(failed=True)
+    assert tally.counts["reader_committed"] == 0
+
+
 async def _routed(session: Recording) -> list[tuple[Any, ...]]:
     """Drain *session*'s asks and return each debt written, sorted."""
     assert await drain_reader_asks(_factory(session)) == (True, False)
@@ -375,20 +423,57 @@ async def test_a_start_pass_asks_each_benchmark_owing_debt(
         set_rebuild_starter(None)
 
     starter.assert_awaited_once_with("benchmark", B, False)
-    [(statement,), _] = session.scalars.call_args
-    assert statement.get_final_froms()[0].name == "reader_change_debts"
+    read = [
+        call.args[0].get_final_froms()[0].name for call in session.scalars.mock_calls
+    ]
+    assert read == [
+        "reader_change_debts",
+        "analyze_model_stats",
+        "leaderboard_totals_audiences",
+    ]
+
+
+@pytest.mark.parametrize("unbuilt", [([C], []), ([], [C])])
+async def test_a_start_pass_asks_each_benchmark_with_an_unbuilt_reader_page(
+    monkeypatch: pytest.MonkeyPatch,
+    unbuilt: tuple[list[UUID], list[UUID]],
+) -> None:
+    """A missing Model or Standard page asks for a rebuild at worker startup."""
+    monkeypatch.setattr(analyze_stats, "marked_owners", AsyncMock(return_value=set()))
+    monkeypatch.setattr(
+        public_benchmarks, "behind_listings", AsyncMock(return_value=set())
+    )
+    session = Mock(scalars=AsyncMock(side_effect=[[], *unbuilt]))
+    starter = AsyncMock()
+    set_rebuild_starter(starter)
+    try:
+        assert await ask_owed_rebuilds(_factory(session)) == 1
+    finally:
+        set_rebuild_starter(None)
+
+    starter.assert_awaited_once_with("benchmark", C, False)
+    sql = str(
+        session.scalars.mock_calls[1].args[0].compile(dialect=postgresql.dialect())
+    )
+    # The Model step also needs a stored owner page.
+    assert "analyze_model_stats.page IS NOT NULL" in sql
+    assert "FROM leaderboard_totals_audiences" in sql
+    assert "NOT (EXISTS (SELECT *" in sql
+    assert "FROM analyze_reader_model_stats" in sql
 
 
 def test_freshness_counts_the_reader_rows_of_its_own_manifest_only() -> None:
-    """Every clause correlates to the one manifest read, so a family two benchmarks
-    hold is not counted once per manifest (scratch run, 2026-12-16)."""
+    """Every clause correlates to the one manifest read, and expected-vs-actual reader
+    counts compare in one grouped full join with one unnest of `fresh_expected`."""
     statement = sa.select(reader_changes.reader_fresh(B)).compile(
         dialect=postgresql.dialect()
     )
+    sql = str(statement)
 
-    assert str(statement).count("leaderboard_totals_audiences AS fresh_manifest") == 1
-    # The replaced-key check and the unreplaced-row check each unnest it once.
-    assert str(statement).count("AS fresh_expected(key, rows)") == 2
+    assert sql.count("leaderboard_totals_audiences AS fresh_manifest") == 1
+    assert sql.count("AS fresh_expected(key, rows)") == 1
+    assert "GROUP BY fresh_totals.task_key" in sql
+    assert "FULL OUTER JOIN" in sql
 
 
 def test_a_digest_ask_stales_only_a_benchmark_whose_totals_hold_that_digest() -> None:

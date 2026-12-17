@@ -708,7 +708,7 @@ async def list_benchmark_rounds(
                 header.trial_ids,
                 header.run_group_ids,
                 header.named_run_group_ids,
-                held.task_ids,
+                await held.tasks_for_access(session, row.benchmark),
                 held.page_trial_ids,
             ),
         )

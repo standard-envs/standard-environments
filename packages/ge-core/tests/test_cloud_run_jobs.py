@@ -419,3 +419,24 @@ async def test_launched_stops_at_the_last_page_when_no_execution_carries_the_key
 
     assert await _jobs(session).launched(KEY) is None
     assert len(session.calls) == 1
+
+
+async def test_run_uses_another_project_and_region() -> None:
+    """A Cloud Run launch addresses the configured project and carries its order."""
+    session = _Session("job-get", "run-short")
+    jobs = CloudRunJobs(
+        project="other-proj-123",
+        region="us-central1",
+        job="plugin-run",
+        session=session,
+    )
+    await jobs.run({"PLUGIN_RUN": "fixture"}, timeout_seconds=60, record=_ignore)
+    method, url, body = session.calls[1]
+    assert method == "POST"
+    assert (
+        url
+        == "https://run.googleapis.com/v2/projects/other-proj-123/locations/us-central1/jobs/plugin-run:run"
+    )
+    assert body["overrides"]["containerOverrides"] == [
+        {"env": [{"name": "PLUGIN_RUN", "value": "fixture"}]}
+    ]

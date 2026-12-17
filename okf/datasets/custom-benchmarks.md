@@ -51,6 +51,7 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
   - "services/api/src/ge_api/leaderboard_model_schemas.py"
   - "services/api/src/ge_api/routers/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/services/ordinary_reader.py"
   - "services/api/src/ge_api/db/tables/leaderboard_model_groups.py"
   - "services/api/migrations/versions/20261031_leaderboard_model_groups.py"
   - "web/src/components/leaderboard-model-groups.tsx"
@@ -348,6 +349,11 @@ and makes it private again with `POST .../unpublish`. Both are idempotent and ru
 `7b2e9c41a5d8`). It is refused for an archived or deleting benchmark (409), and,
 with the share dialog's message, while a member is a generated task awaiting security approval (422).
 The publish and share checks read the pinned member version's `tasks.generated_origin` mark.
+While a benchmark is live and published (`public_benchmark()`, `is_live_public` in `task_access.py`), every principal's evaluation and board scope -- owner, admin, submitter, sharee and ordinary reader -- uses the signed-in stranger's scope (`shared_group(None)` and `shared_group_scope`, STA-1036..1039). Owner-only groups, draft-revision groups, groups still holding an unapproved generated-task slot, and non-direct trials whose lineage fails `public_task_trial_clause() OR shared_job_exists(None, ...)` (such as private cross-version regrades and multi-hop regrades crossing a private intermediate version) are excluded from its leaderboards, Analyze boards, Run scores, folded totals, legacy snapshots and source pickers, while remaining intact in Run Groups and returning on unpublish or archive. Unpinned legacy snapshots (`independent_comparison` or unreferenced with `comparison_source_group_ids IS NULL`) are admitted on a live published benchmark only when `members` is non-empty and every member task satisfies `public_task()`, and public-scope member reads, legacy/saved/model coverage `task_ids` and snapshot filtering share `benchmark_member_tasks_query`, `normalize_public_task_ids` (aliasing via `public_benchmark_family_aliases` and dropping unaliased non-public ids) and `public_snapshot_members` in `task_access.py`, agreeing with `score_projection._nonpublic_published_benchmarks`. Direct-slot trials on a superseded older version stay counted (`ran_in_slot`, matching `carried_trial_clause`). Stored rounds `slot_ids` filter to `public_task()`, and saved comparison groups and model setups alias superseded private task UUIDs to the current public member UUID. `page_keys._benchmark_keys` skips its `~_owner_sees()` check when `public_benchmark()` holds so another user's private or draft run does not withhold `bench:open`. `set_published` (via `project_then_mark` on publish so campaign/comparison follows wait for marks, and via `end_benchmark_campaigns(..., mark_boards=True)` / `follow_closed` on unpublish) and `archive_custom_benchmark` (when published, via `end_benchmark_campaigns(..., mark_boards=True)`) call `mark_publication_scope_boards` between `lock_owners` and campaign locks, marking every board and model setup `DEFINITION` (dropping Zero page keys in-commit, keeping `bench:open` closed in `page_keys._granted`, and forcing live REST reads until rebuild) and deleting `StoredBenchmarkRounds`; `queue_published_nonpublic_benchmarks` performs one idempotent startup pass in `score_projection._project_queued`, queueing families and calling `mark_publication_scope_boards` in separate commits and logging `queued published non-public benchmarks benchmarks=<n>` (including `0`).
+The startup recovery commits its drain-only family rows without projecting them inline,
+then attempts the queued family drain before marking that benchmark for a publication-scope rebuild.
+Failed families stay queued; a later successful projection marks their boards again.
+
 A publish, an unpublish, an archive, a delete start or a rename of a published benchmark, and any
 change to its members, asks for a new catalog search index, so the benchmark builder finds the
 members shortly after a publish and stops once it ends (migration `e1c7a4b92d53`, STA-91,
@@ -406,7 +412,9 @@ rename, reorder, remove, append, fork into it, archive, linking a repository, a 
 current into its linked benchmark, and deleting a member task (the task delete names the published
 benchmark). A private save of a member task leaves the published benchmark pinned to the version it held.
 Admins can make every one of these changes, deleting a member task included, except that an append of a
-generated version awaiting security approval gets the publish's 422, so a published
+generated version awaiting security approval gets the publish's 422 and an admin's save, push or fork
+update whose new version is an unapproved generated task leaves published benchmarks pinned on the old
+version (`moves_on_save` checks `~unapproved_origin(new_task_id)` in SQL), so a published
 benchmark never holds a member its readers cannot see or run. Deleting the benchmark stays admin-only (`can_delete`); its
 owner's delete preview answers the same 409, and anyone else's a 404. An admin's delete removes only the runs
 of the owner, admins and Edit-grant holders: a Community reader's runs are held back, and the benchmark ends
@@ -937,8 +945,10 @@ it still uses; a fork draft's save inherits its parent's the same way, as a one-
 same draft saves again as the one after. A fork draft's lineage cannot change, so its next
 save answers 409 and the next version is edited from the saved task's own draft. Each benchmark holding the old version that `moves_on_save` selects
 moves to the new one and gets a fresh `updated_at`: the old version's owner's live benchmarks the
-saver may edit, published ones only when an admin saves. Archived ones, ones being deleted, ones the
-saver may not edit and (for a non-admin) published ones keep the version they held.
+saver may edit, and published ones only when an admin saves a version that is not an unapproved
+generated task (`~unapproved_origin(new_task_id)` checked in SQL). Archived ones, ones being
+deleted, ones the saver may not edit, and published ones (for a non-admin, or when the new
+version is an unapproved generated task) keep the version they held.
 A push of the owner's next version (`se push`: an upload session's
 `POST /uploads/{id}/finalize`, or `POST /bundles` for a packed bundle) is followed
 the same way (`private_versions.follow_pushed_version`, which the save shares): after
@@ -1126,7 +1136,14 @@ reader (`rounds_viewer`), or when the authorized header generation or timestamp
 no longer matches or the stored payload fails validation (`rounds_raced`), the read is still
 the live build, logged as `leaderboard_live_read reason=` (STA-765); a stored hit logs
 nothing. The GET uses one read-only repeatable snapshot from benchmark authorization
-through the flags. After access is checked, an unchanged group revision with no
+through the flags. On a live published benchmark, `HeldRounds.tasks_for_access`
+looks up the task versions of the header's graded and ungraded trials in one
+query. The reader must be able to read every such trial, see every covered and
+named run and have no extra run outside the owner's scope. The separate task
+check covers the remaining header tasks, so a superseded private version on a
+readable trial can still count. On private, archived or deleting benchmarks the
+check covers every header task. Whole-page freshness uses the full task list.
+After access is checked, an unchanged group revision with no
 omissions proves that the page includes every qualifying trial in that group. The reader
 rechecks changed groups and visible omissions under current access and settlement
 rules, using the full check for legacy or invalid coverage
@@ -1357,7 +1374,7 @@ moves to the merged manifest under the row lock `_sources` already holds (the co
 index, so the update needs no stronger lock than FOR NO KEY UPDATE), and a clean draft follows it
 through `_follow_draft` as after a save. While a benchmark that a save would leave on that version holds it (not `moves_on_save`,
 the predicate `repoint_members` uses: an archived one, one being deleted, or a published one unless
-the caller is an admin), `_refuse_kept` refuses this with 409, admins included where a save would
+the caller is an admin and the version is not an unapproved generated task), `_refuse_kept` refuses this with 409, admins included where a save would
 leave the benchmark too. Members are versions their benchmark's owner contributed (`_owned_versions`,
 `append_forks`, and a save keeps the draft's contributor) and Update is owner-only, so each holder is
 the caller's own and the reason names it. The `benchmark_access` check, ordered by its label since an
@@ -1960,6 +1977,9 @@ places it by its value. Its pass@1 shows where the
 row carries one: Model groups and a saved comparison; Standard's overall and revision pages ask
 no pass@1 (below), so their unfinished rows show none. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
+Leaderboard and Analyze share `ModelGroupControls`. Each tab supplies its own summary and
+score rows. Opening an editor loads the current model choices and save token. Saving
+refreshes the setup, its existing Analyze board and the custom benchmark's Task QA choices.
 In the Model groups view, setup sits behind one `Manage model groups` button that shows the
 group count. Its panel holds the explanation, the shared-task count, `Create model group`,
 `Edit shared tasks` and each group's rules with Edit and Duplicate. It starts closed when the
@@ -1992,6 +2012,20 @@ scores use their own visibility rules: the setup's stored page is served only to
 who may see every trial, run and task it covers, and anyone else is scored live
 (`okf/architectures/analyze-board.md`), so a share or run-privacy change is right on the
 next read.
+**Model groups for ordinary readers (STA-880, 2026-12-17).** On a custom benchmark's
+`GET .../leaderboard/model-groups`, a signed-in reader who is not the owner or an admin, is
+outside the benchmark's organization, has the benchmark published and live or shared with them,
+and, unless the benchmark is published and live, holds on it no private or unapproved run group,
+owner-only trial, private-configuration job or task version the ordinary audience lacks, is
+served the page stored for ordinary readers while it is current (`ordinary_reader.py:63-126`,
+`leaderboard_model_groups.py:622-639`). On a published and live benchmark every account is
+scored on the shared scope, so the check on a reader's own rows is not run
+(`ordinary_reader.py:160-173`). Every other reader keeps the owner's stored page, the live read
+or Building, and so does a reader whose stored page is absent or not current (this read never
+answers Building itself); each miss logs
+`leaderboard_reader_miss reason=<operator|no_grant|organization|extra|stored>` with no account
+or benchmark id. Standard pages, comparison summaries, settings and `POST /preview` and dataset
+setups are unchanged.
 **Complete this round (2026-11-03).** A private leaderboard offers the public card's
 "Closest incomplete round" panel (`web/src/components/round-completion.tsx`), for the rounds
 of the view it shows. Standard puts it under `In progress · unranked`, on the current revision
@@ -2320,8 +2354,18 @@ group, explicit subset or retained comparison can use proven task-slot attempts
 even when a legacy group has no full benchmark snapshot. It does not infer a full
 historical membership from that group. Historical selections remain available.
 Historical lists load only digests and task counts; full member documents are read
-only for run evidence or the requested revision. Snapshots referenced exclusively
-by hidden owner-only groups are omitted from history and direct historical reads.
+only for run evidence or the requested revision. On a private benchmark, history and
+direct historical reads list a snapshot that a run group references or that names
+comparison sources only through a group the viewer's leaderboard counts, apart from the
+owner exception below (`counted_private_group`, the run scope's rule, since 2026-12-17):
+a run group launched on it, or one of its comparison sources. A save from current
+membership (`independent_comparison`), and a launch snapshot whose run groups were all
+deleted, stay listed for every reader (`unpinned`). On the legacy Leaderboard, live
+and stored, a sharee or organization member gets no revision from another account's draft,
+unapproved or owner-only group, an organization member none from a closed group, and the
+owner none from another account's draft. An admin still loses only other accounts'
+owner-only groups. The ordinary readers' stored page, built with no account, uses
+`shared_group(None, benchmark_id=...)`, the scope of its own runs.
 Comparison snapshots also retain their source group IDs, so saving a subset or
 Any version selection cannot expose a hidden group through revision metadata.
 An explicit `independent_comparison` flag records current-membership saves, even
@@ -2330,7 +2374,12 @@ An identical comparison independently saved from current membership remains
 readable when reused by a private group, in either save order; its content digest
 identifies task rules, not a run. Group IDs and private evidence remain filtered.
 The benchmark owner retains access to comparison snapshots after source deletion;
-peer admins still need a visible source reference. Settings hide an unreadable saved
+peer admins still need a visible source reference. That owner exception (every
+comparison snapshot, `owner_comparison`) reaches other readers on one lane: REST serves
+the owner's stored legacy Leaderboard page to a reader whose run scope equals the owner's
+(`viewer_may_read_stored_page`), so the reader sees the digest and task count of a
+comparison none of whose sources is in that scope, a deleted source for one, which the
+reader's live page hides. Settings hide an unreadable saved
 source ID and require choosing a replacement. All-current mode may save an empty task set.
 Settings reads/writes have no deadline (since 2026-10-27);
 task choices use the same SQL reads. Settings list group headers and counts,
@@ -2391,6 +2440,15 @@ the matcher then reads each attempt's task digest, job and task name from that e
 instead of joining `trials`. Since STA-156 a GET read the store does not answer scores
 those folded totals too, apart from a reader other than the owner, who reads live
 (STA-363); since STA-156b the round-gap GETs score them too once nothing is queued.
+
+STA-879a also builds the current Standard pages for ordinary readers in a separate table,
+`analyze_reader_group_stats`. The legacy matcher and comparison scorer use
+`reader_folded_evidence` with no account. The builder selects runs and legacy task sources
+through the benchmark's share or publication. A private source leaves the legacy page marked
+`source_unavailable`. A saved comparison that requires a hidden run gets no page. The builder
+stores the readers' partitions and evidence privately, outside the GET and Zero paths
+([Analyze board](../architectures/analyze-board.md)).
+
 Saved comparisons filter, partition and count
 their evidence in SQL too, with the exclusion reasons in this precedence: run group,
 task family, version range, harness, harness version, model ("Model not allowed",

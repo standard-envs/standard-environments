@@ -28,8 +28,10 @@ project_id='^[a-z][a-z0-9-]{4,28}[a-z0-9]$'
 [[ $source_project != "$backup_project" ]] || die "backup must be in a separate project"
 [[ $bucket =~ ^[a-z0-9][a-z0-9._-]*[a-z0-9]$ ]] || die "pass a bare bucket name"
 account='^[^[:space:]@]+@[^[:space:]@]+$'
+shopt -s nocasematch
 [[ $export_account =~ $account && $reader_account =~ $account && $export_account != "$reader_account" ]] ||
   die "pass two distinct account email addresses"
+shopt -u nocasematch
 operation_id='^[A-Za-z0-9][A-Za-z0-9_-]*$'
 if [[ $mode == verify ]]; then
   run_id=$6

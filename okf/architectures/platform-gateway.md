@@ -152,7 +152,14 @@ job submission through the ordinary gateway path.
 
 Each user saves an HTTPS base and a key for one provider in Settings.
 The vault keeps a secret reference and a separate list of model IDs for that login.
-Save, replacement and manual refresh read `/v1/models`. A refresh that follows a
+Save, replacement and manual refresh read `/v1/models`. When the versioned
+response omits owners, discovery requests the plain list on the same checked
+address or private socket. It matches IDs exactly and keeps visibility and
+capabilities from the versioned list. If the plain request fails, the
+versioned list still supplies its own owners and capabilities. A known `owned_by` wins over the
+model family. For example, a Claude ID owned by Antigravity appears on
+the Antigravity proxy alone. Unknown or missing owners use the registered
+family prefixes. Both formats exclude known media endpoints. A refresh that follows a
 new secret reference stops before sending it to the old destination. A saved
 listing must still match the version of the owner's Tailscale key used for
 discovery. Omitting the network on a key rotation retains the link. Explicit
@@ -170,7 +177,11 @@ dedicated key for trusted runners and tasks because the runner receives it.
 For a linked network the CLI posts to
 `/api/cli-proxy/<credential_id>/v1/<operation>` on the public HTTPS origin
 (`GE_WORKER_TASK_QA_API_URL` or `GE_API_WEB_ORIGIN`). The web route forwards the
-request to the API without cookies. The API verifies a signed grant against
+request to the API without cookies. The bridge shutdown closer (`withShutdownClose`)
+covers this proxy and every other proxied response: on `SIGTERM` or a body starting
+after shutdown began, SSE closes cleanly and non-SSE errors, so `server.close()` drains
+without making a truncated transfer look complete.
+The API verifies a signed grant against
 the current proxy secret, vault reference, URL, credential ID and network ID.
 The worker signs a separate grant for each selected agent model. The private
 channel uses the harness and model together to match a grant to a trial.
@@ -1347,11 +1358,16 @@ of these hold:
   set; such a call goes as sent, and no production deployment carries the end point
   there.
 - The client's markers number 1 to 3. `_markers_in` counts a `cache_control` or
-  `prompt_cache_breakpoint` on a message, on a block of its content, on a system block
-  and on a tool (or its `function`), a marker nested in a block's own `content`
-  included, because Anthropic counts those toward its limit of 4. It reads no tool
-  schema and no `tool_use` input, so a property called `cache_control` there is the
-  client's data and counts for nothing.
+  `prompt_cache_breakpoint` on a message, on a block of its content, on a system block,
+  on a tool (or its `function`) and on a `tool_calls` entry's own
+  `cache_control`, a marker nested in a block's own `content` included, because Anthropic
+  counts those toward its limit of 4. LiteLLM counts a tool call's own `cache_control`
+  (`anthropic_cache_control_hook.py`, `_tool_call_carries_cache_breakpoint`) and copies it
+  onto the `tool_use` block (`prompt_templates/factory.py`, `convert_to_anthropic_tool_invoke`).
+  The walk reads that one key and not the entry's `function`, which holds the tool's
+  arguments. It reads no tool schema and no `tool_use`
+  input, so a property called `cache_control` there is the client's data and counts
+  for nothing.
 - The last message holds no marker anywhere: on the message, on any of its blocks, or
   inside a block's own content. Such a marker is the client's end marker; it stays as
   sent, TTL included, and the fill adds no second one.
@@ -1809,7 +1825,13 @@ Like `settle_saved_key`, it re-reads the row after each write, so when two worke
 drain the same ask, an older value landing last is written over; a switch still changing after
 `SETTLE_ROUNDS` fails the drain, so its asks stay for the retry.
 The callback reads that credential with `read_saved_key` on every call, as the hook reads saved keys,
-so a change counts from the first call after the worker writes it. No credential means on. A deleted person's switch is written
+so a change counts from the first call after the worker writes it. A gateway database with no credential
+for the person, such as a new one after a gateway move, makes the callback ask the API once,
+`POST /internal/gateway/record-switch` with the same token and web relay as First use. The API answers 503
+with no gateway configured; otherwise it runs `settle_record_switch` from the row, and the callback reads the
+credential again. Until that write lands, or when the API answers anything but 204, the call keeps no record.
+The worker writes a change only to the current gateway, so a gateway that still holds an older credential
+keeps that value. A deleted person's switch is written
 off. One switch covers SE, job and plugin keys. It is not on the key's metadata because
 `/key/update` replaces a key's whole metadata and would wipe `ge_user_id` (probe 2026-11-10).
 

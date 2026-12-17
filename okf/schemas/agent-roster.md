@@ -274,7 +274,11 @@ nothing rebuilds). Both need
 natively is left to its credential path. With the flag those are the row's only own-key routes:
 a trial's gateway proof adds none. A CLI API proxy appears as a native credential
 choice with its saved model list. It can coexist with the provider's other
-sign-ins. A compatible CLI can use another provider's proxy by explicit choice.
+sign-ins. Claude Code offers the Anthropic proxy and Antigravity CLI offers the
+Antigravity proxy, including Claude IDs that Antigravity owns. A provider
+without a dedicated CLI, such as DeepSeek, also appears on compatible
+native clients that use its protocol. Generic clients retain explicit
+provider choices. The roster and analysis picker use `offers_proxy`.
 The selector labels the credential and shows only known capabilities.
 A Codex listing includes visible models only. ID-only listings omit image,
 audio and realtime endpoints identified by the proxy catalog filter.

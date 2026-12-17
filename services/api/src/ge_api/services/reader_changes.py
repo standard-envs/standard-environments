@@ -37,6 +37,7 @@ from ge_api.services.benchmark_reader_totals import (
 )
 from ge_api.services.leaderboard_totals import WRITER_VERSION, family_key
 from ge_api.services.lock_order import lock_owners
+from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.worker_wakes import QUEUE_CHANNEL
 
 logger = logging.getLogger(__name__)
@@ -446,7 +447,8 @@ async def store_reader_debt(
     debt = ReaderChangeDebt
     try:
         async with sessions() as session, session.begin():
-            await lock_owners(session, [benchmark_id])
+            with pass_lap("reader_lock"):
+                await lock_owners(session, [benchmark_id])
             owed = (
                 await session.execute(
                     sa.select(debt.ask_id, debt.family_orgs, debt.family_names).where(
@@ -454,19 +456,23 @@ async def store_reader_debt(
                     )
                 )
             ).all()
-            if not owed:
-                return RebuildPass()
-            families = await _narrowed(session, benchmark_id, owed)
-            # A gone benchmark's rows and manifest are deleted, never built again.
-            await store_reader_totals(session, benchmark_id, families)
-            observed = sa.literal(
-                sorted(row[0] for row in owed), sa.ARRAY(sa.BigInteger)
-            )
-            await session.execute(
-                sa.delete(debt).where(
-                    debt.benchmark_id == benchmark_id, debt.ask_id == sa.any_(observed)
+            if owed:
+                families = await _narrowed(session, benchmark_id, owed)
+                pass_count("reader_whole", int(families is None))
+                pass_count("reader_families", len(families or ()))
+                # A gone benchmark's rows and manifest are deleted, never built again.
+                await store_reader_totals(session, benchmark_id, families)
+                observed = sa.literal(
+                    sorted(row[0] for row in owed), sa.ARRAY(sa.BigInteger)
                 )
-            )
+                with pass_lap("reader_writes"):
+                    await session.execute(
+                        sa.delete(debt).where(
+                            debt.benchmark_id == benchmark_id,
+                            debt.ask_id == sa.any_(observed),
+                        )
+                    )
+        pass_count("reader_committed")
     except Exception as exc:
         # The debt stays; the workflow's failed pass retries it.
         logger.warning(
@@ -508,18 +514,32 @@ def reader_fresh(benchmark_id: Any) -> sa.ColumnElement[bool]:
         totals.owner_id == manifest.benchmark_id,
         totals.creator == ORDINARY_AUDIENCE,
     )
-    # Two levels down, so only an explicit correlate keeps the outer manifest.
-    counted = (
-        sa.select(sa.func.count())
-        .select_from(totals)
-        .where(reader_rows, totals.task_key == expected.c.key)
-        .correlate(manifest, expected)
-        .scalar_subquery()
+    # Correlate to the outer manifest so reader rows are counted once per check.
+    actual = (
+        sa.select(
+            totals.task_key.label("key"),
+            sa.func.count().label("actual_rows"),
+        )
+        .where(reader_rows)
+        .group_by(totals.task_key)
+        .correlate(manifest)
+        .subquery("fresh_actual")
     )
-    wanted = (
-        sa.select(expected.c.rows)
-        .where(expected.c.key == totals.task_key)
-        .scalar_subquery()
+    mismatch = (
+        sa.exists()
+        .select_from(actual.join(expected, expected.c.key == actual.c.key, full=True))
+        .where(
+            sa.or_(
+                sa.and_(
+                    expected.c.rows > 0,
+                    sa.func.coalesce(actual.c.actual_rows, 0) != expected.c.rows,
+                ),
+                sa.and_(
+                    actual.c.actual_rows.is_not(None),
+                    sa.func.coalesce(expected.c.rows, 0) == 0,
+                ),
+            )
+        )
     )
     pairs = (
         sa.func.unnest(ask.family_orgs, ask.family_names)
@@ -547,10 +567,7 @@ def reader_fresh(benchmark_id: Any) -> sa.ColumnElement[bool]:
                 totals.creator == "",
                 totals.writer_version < WRITER_VERSION,
             ),
-            ~sa.exists()
-            .select_from(expected)
-            .where(expected.c.rows > 0, expected.c.rows != counted),
-            ~sa.exists().where(reader_rows, sa.func.coalesce(wanted, 0) == 0),
+            ~mismatch,
             ~sa.exists().where(ReaderChangeDebt.benchmark_id == manifest.benchmark_id),
             ~sa.exists().where(
                 sa.or_(
