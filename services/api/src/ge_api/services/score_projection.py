@@ -110,6 +110,7 @@ SETTLING_KEY = "score_settling"
 DEFER_KEY = "score_deferred"
 #: The queue rows a drain failed in this transaction; its commit leaves them.
 FAILED_KEY = "score_failed"
+STARTUP_DEFER_KEY = "score_defer_startup"
 #: SQLSTATEs worth an immediate retry: serialization, deadlock, lock not available.
 TRANSIENT_STATES = frozenset({"40001", "40P01", "55P03"})
 _DRAIN_TIMING_KEY = "score_drain_timings"
@@ -1168,6 +1169,7 @@ async def queue_parked_batch_trial(session: AsyncSession, job_id: UUID) -> None:
 async def project_pending(session: AsyncSession) -> None:
     """Project this transaction's changes and earlier rows of the same families; a bulk
     or drain-only change that removes nothing waits for the drain; failures mark it."""
+    defer_startup = session.info.pop(STARTUP_DEFER_KEY, False)
     # `before_commit` runs before the commit's own flush, so pending writes go first.
     await session.flush()
     in_commit = ScoreRefreshQueue.xact_id == sa.func.txid_current_if_assigned()
@@ -1190,6 +1192,13 @@ async def project_pending(session: AsyncSession) -> None:
     # Only this commit's rows decide: an older insert or removal row would project
     # inline under a revoke's board-key lock; the drain takes it with its family.
     own = [row for row in queued if row.in_commit]
+    if (
+        defer_startup
+        and own
+        and all(row.drain_only for row in own)
+        and not await _removes(session, own)
+    ):
+        return
     later = _is_bulk(queued) or all(row.drain_only for row in own)
     if can_drain() and later and not await _removes(session, own):
         request_score_drain(session)
@@ -2144,8 +2153,14 @@ async def queue_published_nonpublic_benchmarks(
         stale_ids = list(await session.scalars(_nonpublic_published_benchmarks()))
     queued = 0
     for benchmark_id in stale_ids:
-        async with sessions() as session, session.begin():
-            await queue_benchmark_families(session, benchmark_id)
+        async with sessions() as session:
+            try:
+                async with session.begin():
+                    session.info[STARTUP_DEFER_KEY] = True
+                    await queue_benchmark_families(session, benchmark_id)
+            finally:
+                session.info.pop(STARTUP_DEFER_KEY, None)
+        await _project_families(sessions, retry_failed=True)
         # Mark in a second commit so inline drain never takes `rows` after `marks`.
         async with sessions() as session, session.begin():
             await mark_publication_scope_boards(session, benchmark_id)
