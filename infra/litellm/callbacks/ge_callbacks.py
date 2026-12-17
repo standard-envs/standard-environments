@@ -327,10 +327,10 @@ async def _serve_from_saved_key(
             {field: data[field] for field in REWRITTEN_FIELDS if field in data}
         )
     data["model"] = f"{entry}/{model}"
-    # A client cannot redirect this key: LiteLLM 1.109.0 refuses a body's api_base or
+    # A client cannot redirect this key. LiteLLM 1.109.0 refuses a body's api_base or
     # base_url at auth (`_BANNED_REQUEST_BODY_PARAMS`), before this hook runs, and
     # infra/litellm sets neither opt-in (`allow_client_side_credentials`, a model's
-    # `configurable_clientside_auth_params`), so the credential's api_base stands.
+    # `configurable_clientside_auth_params`), so the call uses the credential's api_base.
     data["api_key"] = key
     data["api_base"] = values.get("api_base")
     if call_type in MARKED_CALL_TYPES and INJECTION_POINTS not in data:
