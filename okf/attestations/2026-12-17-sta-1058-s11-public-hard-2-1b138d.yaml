@@ -5,26 +5,6 @@
   status: pass
   method: "Compared the deferred release and force instructions with infra/beast/release.sh lines 109-177 and 196-213 and the recursive child and late failure cases in test_beast_release_decisions.py. No other sections or live units checked."
   details: "Document superseding a different pending commit before checkout and testing failed recursive restarts."
-- note: "okf/runbooks/temporal-server.md"
-  by: "agent4/sta-1058-s11-public-hard-2"
-  at: "2026-12-17T12:20:35.594463Z"
-  kind: reread
-  status: pass
-  method: "Compared the signer activation and recovery passage with infra/runner-builder/provision.sh lines 6-12 and 117-193 and step 6 of its README. No other sections or live VM checked."
-  details: "Explain rollback on interruption and recovery before the next activation."
-- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
-  by: "agent4/sta-1058-s11-public-hard-2"
-  at: "2026-12-17T12:20:37.984771Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for provision.sh and signer references. The historical bytecode entry is outside the activation change. Did not reread the outage account."
-- note: "okf/runbooks/temporal-server.md"
-  by: "agent4/sta-1058-s11-public-hard-2"
-  at: "2026-12-17T12:53:48.592633Z"
-  kind: reread
-  status: pass
-  method: "Compared the signer activation and recovery passage with infra/runner-builder/provision.sh lines 6-12 and 117-207 and step 6 of its README. No other runbook sections or live VM checked."
-  details: "Document saved activity, rollback after interruptions and retry after a failed stop or restart."
 - note: "okf/runbooks/main-vm.md"
   by: "agent4/sta-1058-s11-public-hard-2"
   at: "2026-12-17T12:57:58.226347Z"
@@ -32,10 +12,3 @@
   status: pass
   method: "Compared the deferred release and force passage with infra/beast/release.sh lines 109-213 and the early and late failure cases in test_beast_release_decisions.py. No other sections or live units checked."
   details: "Keep the older pending commit until the replacement passes the restart and settle check, before linking the healer."
-- note: "okf/runbooks/temporal-server.md"
-  by: "agent4/sta-1058-s11-public-hard-2"
-  at: "2026-12-17T13:38:25.131038Z"
-  kind: reread
-  status: pass
-  method: "Compared the signer rollback passage at lines 85-96 with provision.sh lines 117-190 and README step 6. No other sections or live host checked."
-  details: "Document restart on uncertain activity and the possibility of starting a stopped signer after a query error."

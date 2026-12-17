@@ -114,22 +114,12 @@ second create. Duplicate hints cannot authorize or identify a build.
    The provisioner installs the frozen Python environment and pinned registry
    clients, using the reviewed checkout's `.python-version`, and compiles their
    bytecode, since the signer cannot write it into the release; then it switches the
-   release link and restarts the signer. Systemd waits for the Temporal worker
-   to start, with a 120-second deadline.
-   Before switching the link, the installer saves the prior target, service unit
-   and rollback action in `/var/cache/ge-runner-release`. It then creates the
-   `signer-rollback` marker.
-   If switching the link, installing the unit, reloading systemd, enabling the
-   signer or starting it fails, the installer restores the prior link and unit.
-   HUP, INT and TERM trigger the same recovery during activation. Recovery removes
-   a link or unit that was absent before installation and reloads systemd.
-   On a first install or when `systemctl is-active` returned 3 (inactive) or
-   4 (unit unknown), recovery stops the candidate if still loaded. Otherwise
-   it restarts the prior release. This keeps a query error from stopping a
-   running signer, but can start a stopped signer if the query failed.
-   If the installer was killed or the rollback stop or restart failed, leave
-   the cache intact, address any service error and rerun step 6. The next install
-   replays the marked recovery before taking a new snapshot.
+   release link and restarts the signer. Systemd waits
+   for its Temporal worker to start, with a 120-second deadline. A failure to
+   switch the release link, install the unit, reload systemd, enable the signer
+   or start it restores the prior release link and service unit, then attempts
+   to restart it.
+   The operator must repair a failed rollback restart; setup reports failure.
    Activating a different revision retains the current and preceding managed
    checkouts and removes older registered revision worktrees. Reinstalling the
    active revision skips worktree removal, so older registered checkouts remain.
@@ -162,8 +152,8 @@ changing Git state. There is no background signer application updater.
 Reviewed `main` is trusted host deployment code. Its frozen installer runs as
 root; a malicious merged dependency or build backend can compromise this host,
 Temporal and signer trust. Caller-selected runner source executes only in the
-managed Cloud Build worker. Installer rollback covers the release link, unit and
-running state. It does not undo host-tool, IAM or configuration changes.
+managed Cloud Build worker. Installer rollback covers the release link and unit;
+it does not undo host-tool, IAM or configuration changes.
 
 ## Activation record (2026-10-04)
 

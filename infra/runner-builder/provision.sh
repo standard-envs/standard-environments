@@ -115,80 +115,40 @@ chmod -R a+rX,go-w "${RELEASE}"/services/*/src "${RELEASE}"/packages/*/src
 git config --system --add safe.directory "${RELEASE}"
 git config --system --add safe.directory "$(git -C "${RELEASE}" rev-parse --absolute-git-dir)"
 previous_release=
+if [[ -L /srv/ge-runner-release ]]; then
+  previous_release=$(readlink -f /srv/ge-runner-release)
+fi
 unit=/etc/systemd/system/ge-runner-image-builder.service
-backup="${cache}/signer-unit.previous"
-snapshot="${cache}/signer-rollback"
-
-# Retire the marker before removing the saved state.
-finish_activation() {
-  rm -f "${snapshot}"
-  rm -f "${snapshot}.link" "${snapshot}.active" "${backup}"
-}
-
-# Replay the same snapshot if an interruption also stopped a previous rollback.
-restore_signer() {
-  [[ -f "${snapshot}" ]] || return 0
-  local previous action=stop
-  previous=$(cat "${snapshot}.link")
-  if [[ -n "${previous}" ]]; then
-    ln -sfn "${previous}" /srv/ge-runner-release.new
+backup=$(mktemp "${cache}/signer-unit.XXXXXX")
+trap 'rm -f "${backup}"' EXIT
+had_unit=0
+if [[ -f "${unit}" ]]; then
+  cp -p "${unit}" "${backup}"
+  had_unit=1
+fi
+if ! { ln -sfn "${RELEASE}" /srv/ge-runner-release.new &&
+  mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release &&
+  install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}" &&
+  systemctl daemon-reload && systemctl enable ge-runner-image-builder &&
+  systemctl restart ge-runner-image-builder; }; then
+  if [[ -n "${previous_release}" ]]; then
+    ln -sfn "${previous_release}" /srv/ge-runner-release.new
     mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
   else
-    rm -f /srv/ge-runner-release /srv/ge-runner-release.new
+    rm -f /srv/ge-runner-release
   fi
-  if [[ -f "${backup}" ]]; then
+  if [[ "${had_unit}" == 1 ]]; then
     cp -p "${backup}" "${unit}"
   else
     rm -f "${unit}"
   fi
   systemctl daemon-reload
-  if [[ -n "${previous}" && -f "${snapshot}.active" ]]; then
-    action=restart
-  elif [[ ! -f "${unit}" ]]; then
-    # An interrupted first install can leave no loaded unit to stop (status 4).
-    local status=0
-    systemctl is-active --quiet ge-runner-image-builder || status=$?
-    if (( status == 4 )); then action=; fi
+  if [[ -n "${previous_release}" ]] && ! systemctl restart ge-runner-image-builder; then
+    echo "runner signer rollback restart failed" >&2
   fi
-  if [[ -n "${action}" ]] && ! systemctl "${action}" ge-runner-image-builder; then
-    echo "runner signer rollback ${action} failed" >&2
-    return 1
-  fi
-  finish_activation
-  echo "runner signer restored previous configuration" >&2
-}
-
-restore_signer
-if [[ -L /srv/ge-runner-release ]]; then
-  previous_release=$(readlink -f /srv/ge-runner-release)
+  echo "runner signer provision failed; restored previous configuration" >&2
+  exit 1
 fi
-printf '%s\n' "${previous_release}" >"${snapshot}.link"
-if [[ -f "${unit}" ]]; then
-  cp -p "${unit}" "${backup}"
-else
-  rm -f "${backup}"
-fi
-status=0
-systemctl is-active --quiet ge-runner-image-builder || status=$?
-if (( status == 3 || status == 4 )); then
-  rm -f "${snapshot}.active"
-else
-  # A failed query can hide a running signer. Prefer restarting the prior release.
-  : >"${snapshot}.active"
-fi
-# Publish the snapshot under provision.lock before the first live change.
-: >"${snapshot}"
-trap restore_signer EXIT
-trap 'exit 1' HUP INT TERM
-ln -sfn "${RELEASE}" /srv/ge-runner-release.new
-mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
-install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}"
-systemctl daemon-reload
-systemctl enable ge-runner-image-builder
-systemctl restart ge-runner-image-builder
-finish_activation
-trap - EXIT HUP INT TERM
-
 if worktrees=$(git -C "${source}" worktree list --porcelain); then
   while IFS= read -r entry; do
     [[ "${entry}" == "worktree "* ]] || continue
