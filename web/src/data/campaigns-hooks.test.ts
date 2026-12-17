@@ -57,6 +57,14 @@ it("drops a replica setup that is not the REST shape", /** A malformed row canno
   expect(campaign.setup).toBeNull();
 });
 
+it("maps an empty viewer list to spectator facts while preserving admin authority", /** An admin need not participate to end a live campaign. */ () => {
+  const row = { ...zeroRow(), status: "open", starterMayEnd: true, setup: null, viewers: [] };
+  const identity: Identity = { userId: "alice", displayName: "Alice", role: "contributor", canReview: false };
+
+  expect(campaignFromZeroDetail(row as never, identity)).toMatchObject({ viewerRef: null, viewerGroupIds: [], viewerCanEnd: false });
+  expect(campaignFromZeroDetail(row as never, { ...identity, role: "admin" })).toMatchObject({ viewerRef: null, viewerGroupIds: [], viewerCanEnd: true });
+});
+
 it("keeps End hidden for a starter the campaign says may not end", /** The replica's persisted denial wins over the starter flag. */ () => {
   const identity: Identity = { userId: "alice", displayName: "Alice", role: "contributor", canReview: false };
   const campaign = campaignFromZeroDetail({
