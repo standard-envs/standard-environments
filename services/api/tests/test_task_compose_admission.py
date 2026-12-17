@@ -535,3 +535,35 @@ async def test_team_plugin_content_versions_stored_tasks(tmp_path, bundle_storag
     assert repeated == second
     async with admission_view(bundle_storage, second.stored.digest) as opened:
         assert harbor_content_digest(opened) == second.digest
+
+
+@pytest.mark.parametrize("layered", [False, True])
+async def test_direct_team_version_matches_stored_import(
+    tmp_path, bundle_storage, layered
+):
+    """Direct ingestion versions stored bytes and preserves the checkout."""
+    root = _task(tmp_path / "source", DEALBENCH_NETWORKS)
+    task = root / "task.toml"
+    task.write_text(
+        task.read_text() + '[[metadata.team.plugins]]\nsource="team/plugins/sample"\n'
+    )
+    authored = task.read_bytes()
+    plugin = root / "team/plugins/sample/a"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_bytes(b"first")
+    first = await prepare_bundle(bundle_storage, root, layered=layered)
+    plugin.write_bytes(b"second")
+    second = await prepare_bundle(bundle_storage, root, layered=layered)
+    assert first.digest != second.digest
+    assert task.read_bytes() == authored
+    destination = tmp_path / "download"
+    if layered:
+        await bundle_storage.materialise_dir(second.archive_digest, destination)
+    else:
+        await bundle_storage.extract_dir(second.archive_digest, destination)
+    assert harbor_content_digest(destination) == second.digest
+    uploaded = await bundle_storage.put_dir_layered(root)
+    prepared = await prepare_stored_bundle(
+        bundle_storage, uploaded.digest, unpacked_bytes=uploaded.size_bytes
+    )
+    assert second.digest == prepared.digest

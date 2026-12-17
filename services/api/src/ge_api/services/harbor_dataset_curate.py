@@ -65,6 +65,7 @@ from ge_api.services.bundles import (
     harbor_content_digest_from_entries,
     infer_dataset_summary,
     parse_bundle,
+    version_plugins,
 )
 from ge_api.services.dataset_license import (
     LICENSE_EVIDENCE_FILENAMES,
@@ -582,6 +583,7 @@ class _ObjectStore:
         task: _Counters,
         job: _Counters,
         limits: ImportLimits,
+        plugin_entries: Sequence[LayerEntry] | None = None,
     ) -> LayerEntry:
         """Hash one source file once, store it if new, and link it into place.
         "Once" now allows for zero: see `_absorb_from_pool`."""
@@ -599,7 +601,7 @@ class _ObjectStore:
         staging: Path | None = None
         # A later observation cannot qualify a digest from an earlier read.
         reference_ctime_ns = self.observe_reference(path_stat)
-        cached = self._absorb_from_pool(path_stat)
+        cached = self._absorb_from_pool(path_stat) if plugin_entries is None else None
         if cached is not None:
             digest, size = cached
             #: `_stage`'s post-read identity check, for the path that never reads.
@@ -610,10 +612,17 @@ class _ObjectStore:
             digest, size, staging = self._stage(
                 parent_fd, name, display, path_stat, limits
             )
+            if plugin_entries is not None:
+                raw = staging.read_bytes()
+                versioned = version_plugins(raw, plugin_entries)
+                if versioned != raw:
+                    staging.write_bytes(versioned)
+                    digest, size = digest_bytes(versioned), len(versioned)
         task.logical_bytes += size
         job.logical_bytes += size
         if (
-            task.logical_bytes > limits.max_task_bytes
+            size > limits.max_file_bytes
+            or task.logical_bytes > limits.max_task_bytes
             or job.logical_bytes > limits.max_job_bytes
         ):
             if staging is not None:
@@ -622,7 +631,7 @@ class _ObjectStore:
         self.largest = max(self.largest, size)
         if staging is not None:
             self._place(digest, size, staging)
-            if self._cache is not None:
+            if self._cache is not None and plugin_entries is None:
                 self._cache.record(path_stat, digest, reference_ctime_ns)
             self.cache_misses += 1
         else:
@@ -1124,7 +1133,10 @@ def _walk(
             ):
                 raise CurationRefused("resource_limit", bundle_path)
             names.append(item.name)
-    for name in sorted(names):
+    # Process the team declaration after its dependencies so the layer receipt
+    # includes the same task.toml a direct upload would store.
+    team = not prefix and "team" in names
+    for name in sorted(names, key=lambda n: (team and n == "task.toml", n)):
         relative = f"{prefix}/{name}" if prefix else name
         display = f"{bundle_path}/{relative}"
         with _refusals(display):
@@ -1197,6 +1209,7 @@ def _walk(
                     task,
                     job,
                     limits,
+                    plugin_entries=entries if team and name == "task.toml" else None,
                 )
             )
         else:

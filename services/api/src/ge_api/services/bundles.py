@@ -50,6 +50,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import shutil
+import tempfile
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -89,7 +91,7 @@ from ge_cli_core.harbor.task_instruction import (
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
 from ge_cli_core.team import plugin_sources
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import REQUIRED_TASK_FILES
+from ge_core.bundle import REQUIRED_TASK_FILES, OpenedBundle, derive_bundle, parse_view
 from ge_core.file_digest import sha256_file
 from ge_core.gcp_batch.shape import (
     InvalidHostKernelMin,
@@ -98,7 +100,12 @@ from ge_core.gcp_batch.shape import (
 )
 from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceError
 from ge_core.harbor.task_compose import validate_task_compose
-from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
+from ge_core.layer_manifest import (
+    CONTENT_TYPE,
+    LayerEntry,
+    encode_layer_manifest,
+    tree_entries,
+)
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
@@ -656,18 +663,35 @@ async def prepare_bundle(
     metadata = await parse_bundle_off_loop(
         source_dir, dataset=dataset, dataset_id=dataset_id
     )
-    digest = harbor_content_digest(source_dir)
     if layered and (
         link := next((p for p in sorted(source_dir.rglob("*")) if p.is_symlink()), None)
     ):
         # A layer manifest holds regular files; its ValueError answered a 500.
         raise BundleError(f"bundle contains a symlink: {link.relative_to(source_dir)}")
-    # Deterministic re-pack, so identical content lands on one blob.
-    stored = (
-        await storage.put_dir_layered(source_dir)
-        if layered
-        else await storage.put_dir(source_dir)
+    team = (source_dir / "team/plugins").is_dir() and plugin_sources(
+        (source_dir / "task.toml").read_bytes()
     )
+    if not team:
+        digest = harbor_content_digest(source_dir)
+        stored = (
+            await storage.put_dir_layered(source_dir)
+            if layered
+            else await storage.put_dir(source_dir)
+        )
+    elif not layered:
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "task"
+            await asyncio.to_thread(shutil.copytree, source_dir, copy, symlinks=True)
+            task = copy / "task.toml"
+            entries = await asyncio.to_thread(tree_entries, copy)
+            task.write_bytes(version_plugins(task.read_bytes(), entries))
+            digest = harbor_content_digest(copy)
+            stored = await storage.put_dir(copy)
+    else:
+        stored = await storage.put_dir_layered(source_dir)
+        async with parse_view(storage, stored.digest) as opened:
+            stored = await _store_plugin_version(storage, opened, stored)
+            digest = harbor_content_digest(opened.root)
     return PreparedBundle(
         metadata=metadata,
         digest=digest,
@@ -676,7 +700,7 @@ async def prepare_bundle(
     )
 
 
-def _version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:
+def version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:
     """Bind declared plugins to task.toml, which Harbor includes in its lock digest."""
     prefixes = tuple(f"{source}/" for source in plugin_sources(task))
     if not prefixes:
@@ -691,6 +715,23 @@ def _version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:
     return original + f"\n# se-team-plugins-sha256={fingerprint}\n".encode()
 
 
+async def _store_plugin_version(
+    storage: ObjectStorage, opened: OpenedBundle, stored: StoredObject
+) -> StoredObject:
+    """Store a changed declaration and its manifest, reusing every plugin file."""
+    task = opened.files["task.toml"]
+    versioned = await asyncio.to_thread(version_plugins, task, opened.entries)
+    if versioned == task:
+        return stored
+    (opened.root / "task.toml").write_bytes(versioned)
+    derived, _ = await derive_bundle(storage, opened.entries, opened.changes())
+    return StoredObject(
+        digest=derived.digest,
+        size_bytes=stored.size_bytes + len(versioned) - len(task),
+        content_type=CONTENT_TYPE,
+    )
+
+
 async def prepare_stored_bundle(
     storage: ObjectStorage,
     manifest_digest: str,
@@ -700,26 +741,17 @@ async def prepare_stored_bundle(
 ) -> PreparedBundle:
     """Parse and hash a bundle already stored as a layer manifest, reading only
     `PARSE_FILES` (and the Dockerfiles its compose names) into memory."""
-    from ge_core.bundle import derive_bundle, parse_view
 
-    try:
-        async with parse_view(storage, manifest_digest) as opened:
-            metadata = await parse_bundle_off_loop(opened.root, review=review)
-            task = opened.files["task.toml"]
-            versioned = await asyncio.to_thread(_version_plugins, task, opened.entries)
-            if task != versioned:
-                (opened.root / "task.toml").write_bytes(versioned)
-                derived, _ = await derive_bundle(
-                    storage, opened.entries, opened.changes()
-                )
-                manifest_digest = derived.digest
-                unpacked_bytes += len(versioned) - len(task)
-            digest = harbor_content_digest(opened.root)
-    except ImageReferenceBudgetError as exc:
-        raise BundleError(f"invalid task image source: {exc}") from exc
     stored = StoredObject(
         digest=manifest_digest, size_bytes=unpacked_bytes, content_type=CONTENT_TYPE
     )
+    try:
+        async with parse_view(storage, manifest_digest) as opened:
+            metadata = await parse_bundle_off_loop(opened.root, review=review)
+            stored = await _store_plugin_version(storage, opened, stored)
+            digest = harbor_content_digest(opened.root)
+    except ImageReferenceBudgetError as exc:
+        raise BundleError(f"invalid task image source: {exc}") from exc
     return PreparedBundle(metadata=metadata, digest=digest, stored=stored)
 
 

@@ -82,9 +82,3 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
-- note: "okf/schemas/ctrf-test-results.md"
-  by: "codex/sta-1070-team-evals"
-  at: "2026-12-17T18:43:19.431975Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."

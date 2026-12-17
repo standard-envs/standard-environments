@@ -2277,3 +2277,36 @@ def test_license_candidates_name_each_file_once_when_tasks_sit_at_the_root() -> 
     paths = [path for path, _ in _license_candidates(PurePosixPath("."))]
 
     assert len(paths) == len(set(paths)) == 4
+
+
+async def test_curated_team_version_includes_declared_plugin(
+    tmp_path: Path, bundle_storage
+):
+    """Curation and publication agree on both receipts."""
+    from ge_api.services.bundles import prepare_bundle
+
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"world",
+        extra_files={"team/plugins/sample/a": (b"first", 0o644)},
+    )
+    root = source / "tasks/alpha"
+    task = root / "task.toml"
+    task.write_text(
+        task.read_text() + '[[metadata.team.plugins]]\nsource="team/plugins/sample"\n'
+    )
+    original = task.read_bytes()
+    curate_dataset(source, tmp_path / "first")
+    (root / "team/plugins/sample/a").write_bytes(b"second")
+    receipt = curate_dataset(source, tmp_path / "second").manifest.tasks[0]
+    first = (tmp_path / "first/tasks/alpha/task.toml").read_bytes()
+    second = (tmp_path / "second/tasks/alpha/task.toml").read_bytes()
+    assert first != second
+    assert task.read_bytes() == original
+    published = await prepare_bundle(bundle_storage, tmp_path / "second/tasks/alpha")
+    assert (published.digest, published.archive_digest) == (
+        receipt.bundle_digest,
+        receipt.bundle_manifest_digest,
+    )
