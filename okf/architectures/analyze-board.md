@@ -2462,7 +2462,14 @@ table without an awaited entry-point call on every path before that write in tha
 transaction: a
 call inside a branch covers only later writes in that branch, or in a later branch on
 the same parameter the function never rebinds (`if apply:`). It reads a row a service
-fetched with `session.get` from such a table, then deletes, as a write. A `return` or
+fetched with `session.get` from such a table, then deletes, as a write. For deletes it
+also resolves annotated parameters and local helper returns, scalar selects, and model
+tuple or scalar-select loops against the ORM's mapped classes; an unknown type falls
+back to the existing receiver names.
+The unknown loop or collection bindings on main are `task_deletion.py:540`,
+`campaign_follow_asks.py:147,215`, `leaderboard_model_groups.py:569`,
+`human_review_requests.py:703` and `leaderboard_groups.py:825`.
+A `return` or
 `raise` after a commit ends that path, and `x if apply else y` counts as a branch on
 `apply`. A lock in a `try` body covers writes after the `try` only when every handler
 raises, returns or takes the lock again, and one in a `session.begin()` block covers
