@@ -140,8 +140,12 @@ users remain inside the metadata/controller trust boundary.
    `/etc/resolv.conf` stays on the metadata resolver, not MagicDNS), starts the
 server and creates namespace `ge-dev` (30-day
    retention). A second run prints `no changes` and restarts nothing.
-   Once the frontend answers on 7233 the provisioner stores a hash of the files the
-   proxy, server and UI read only at start (their three binaries, `instance.env`, the
+   Before enabling the proxy, the provisioner restarts `tailnet-firewall` if the unit
+   is inactive or the hash of `tailnet.nft` and `tailnet-firewall.service` differs
+   from the last successful restart. It writes `firewall.applied` in
+   `/var/cache/temporal-provision/` after the restart succeeds.
+   Once the frontend answers on 7233 the provisioner stores a hash of the Temporal
+   files (the proxy, server, UI, CLI and SQL tool binaries, `instance.env`, the
    two server configs and the UI config, the three TLS files and the three units) in
    `/var/cache/temporal-provision/temporal.applied`. It restarts the proxy when the run
    counted a change, when that hash differs from the stored one, or when the proxy is
@@ -151,9 +155,8 @@ server and creates namespace `ge-dev` (30-day
    on its own and leaves a running one alone. In the tailnet step, after the last
    `tailscale` call, it restarts `tailscaled` when the hash of its two binaries and
    unit differs from the one in `tailscaled.applied`; that step runs once the tailnet
-   key has a version. No hash is stored before the first run of this version, so that
-   run restarts the proxy, server and UI once, and `tailscaled` too once the key has a
-   version.
+   key has a version. With no stored hashes the first run restarts the firewall,
+   proxy, server and UI, and `tailscaled` once the key has a version.
 
 ## Reaching it
 
@@ -201,10 +204,20 @@ before that fails its handshake (`Missing Authority Key Identifier`); mint it ag
 
 ## Upgrade
 
+On existing hosts the first provision with the expanded Temporal hash restarts the
+proxy, server and UI once because the hash now includes `temporal` and
+`temporal-sql-tool`. The firewall also restarts once to record its first hash.
+
 Pin the new server, CLI or UI in `release.toml` (release at least 14 days old,
 sha256 from its checksums file), then `mise run temporal:provision`: it runs
 `update-schema` for both databases before restarting the server. Workflows
 survive the restart; activities in flight retry after their heartbeat timeout.
+
+For each database, the provisioner runs `setup-schema -v 0.0` and retries the
+update once when the SQL tool reports that reading the current version failed
+because the `schema_version` table does not exist. Other errors, including a
+missing row in that table, stop provisioning with exit 5 and the original
+diagnostic. A failed setup or retry also stops provisioning with exit 5.
 
 ## Operating jobs
 
