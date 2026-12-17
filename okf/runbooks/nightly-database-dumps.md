@@ -188,6 +188,11 @@ GE_DB_DUMP_DEST=/Volumes/<drive>/ge-db GE_BACKUP_CAS_DEST=/Volumes/<drive>/ge-ca
   GE_BACKUP_MIRROR_DEST=/Volumes/<drive>/ge-mirror mise run db-dumps:install
 ```
 
+A custom folder you type relative, or through a symlink, is written into the agent as the
+absolute folder it leads to, so the agent never depends on the directory the installer ran in. The
+missing-folder note and the check that the mirror is not the CAS folder use that same path. A
+folder an older install saved relative is resolved from the directory you reinstall in.
+
 `GE_BACKUP_HOUR` (0 to 23) moves the schedule and `GE_BACKUP_MIN_FREE_GB` the free-space floor;
 both are written into the agent at install. A reinstall keeps the installed agent's folders,
 hour, floor, database identity and CAS bucket unless you set them again. If loading a replacement
@@ -230,6 +235,7 @@ mise run db-dumps:restore ~/Backups/ge-db/current/ge.dump ge_test_restore
 
 The restore ignores `PGHOSTADDR`, `PGSERVICE` and `PGSERVICEFILE` so inherited libpq settings
 cannot redirect the connection. The server URI must use `localhost`, `127.0.0.1` or `[::1]`.
+Each of its three `psql` calls passes `-X`, so a `~/.psqlrc` never runs against the restore.
 
 It prints the restored database's Alembic head, which must equal `alembic_head` in
 `~/Backups/ge-db/current/ge.json`. Putting a restored copy back into production is a cutover, done

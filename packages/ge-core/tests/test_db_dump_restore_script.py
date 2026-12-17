@@ -80,6 +80,27 @@ def test_a_dump_restores_into_a_new_ge_test_database(
     assert "NOT v.trusted" in untrusted_sql
 
 
+def test_every_psql_call_skips_the_startup_file(
+    tools: dict[str, str], tmp_path: Path
+) -> None:
+    """No psql call in the restore reads the user's .psqlrc."""
+    for name in ("psql", "pg_restore"):
+        (tmp_path / "bin" / name).write_text(
+            '#!/bin/sh\nfor a; do case "$a" in -*) o="$o $a" ;; esac; done\n'
+            f'echo "{name}$o" >>"$FAKE_LOG"\n'
+            'case "$*" in *alembic_version*) echo 183b1c2d3e4f ;; esac\n'
+        )
+
+    done = _restore(tools, str(tmp_path / "night.dump"), "ge_test_drill")
+
+    assert done.returncode == 0, done.stderr
+    psql = [c for c in (tmp_path / "calls").read_text().splitlines() if c[:4] == "psql"]
+    assert len(psql) == 3
+    for call in psql:
+        shorts = [w[1:] for w in call.split()[1:] if not w.startswith("--")]
+        assert any("X" in w for w in shorts), call
+
+
 def test_restore_pins_archive_across_symlink_rotation(
     tmp_path: Path, script_env: Callable[[dict[str, str]], dict[str, str]]
 ) -> None:

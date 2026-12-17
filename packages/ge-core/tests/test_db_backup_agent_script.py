@@ -157,10 +157,13 @@ class Mac:
         path = self.root / "calls"
         return path.read_text().splitlines() if path.exists() else []
 
-    def run(self, script: Path) -> subprocess.CompletedProcess[str]:
-        """Run *script* with this Mac's environment."""
+    def run(
+        self, script: Path, cwd: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """Run *script* with this Mac's environment, from *cwd* when given."""
         return subprocess.run(
             ["bash", str(script)],
+            cwd=cwd,
             env=self.env,
             capture_output=True,
             text=True,
@@ -1429,6 +1432,61 @@ def test_installing_never_creates_a_custom_folder(mac: Mac) -> None:
     assert done.returncode == 0, done.stderr
     assert not unmounted.parent.exists()
     assert "does not exist now" in done.stderr
+
+
+def _relative_folders(mac: Mac, names: tuple[str, str, str]) -> Path:
+    """Name the three custom folders relative to a working folder, which is returned."""
+    work = mac.root / "work"
+    work.mkdir()
+    for key, name in zip(
+        ("GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIRROR_DEST"),
+        names,
+        strict=True,
+    ):
+        mac.env[key] = name
+    return work
+
+
+def test_a_relative_custom_folder_is_stored_as_the_absolute_folder(mac: Mac) -> None:
+    """launchd starts the agent elsewhere, so a typed `db` must not reach the plist."""
+    work = _relative_folders(mac, ("db", "./cas", "../work/mirror"))
+    for name in ("db", "cas", "mirror"):
+        (work / name).mkdir()
+
+    done = mac.run(INSTALL, cwd=work)
+
+    assert done.returncode == 0, done.stderr
+    env = _agent(mac)["EnvironmentVariables"]
+    assert env["GE_DB_DUMP_DEST"] == str(work / "db")
+    assert env["GE_BACKUP_CAS_DEST"] == str(work / "cas")
+    assert env["GE_BACKUP_MIRROR_DEST"] == str(work / "mirror")
+
+
+def test_a_missing_relative_custom_folder_is_noted_and_stored_absolute(
+    mac: Mac,
+) -> None:
+    """An unmounted relative folder is never created, and is named in full."""
+    work = _relative_folders(mac, ("gone/ge-db", "gone/ge-cas", "gone/ge-mirror"))
+
+    done = mac.run(INSTALL, cwd=work)
+
+    assert done.returncode == 0, done.stderr
+    assert not (work / "gone").exists()
+    assert f"note: {work / 'gone' / 'ge-db'} does not exist now" in done.stderr
+    env = _agent(mac)["EnvironmentVariables"]
+    assert env["GE_DB_DUMP_DEST"] == str(work / "gone" / "ge-db")
+
+
+def test_a_relative_mirror_sharing_the_cas_is_still_refused(mac: Mac) -> None:
+    """Guard: resolving folders first must not hide that one folder is typed twice."""
+    work = _relative_folders(mac, ("db", "cas", "cas/."))
+    for name in ("db", "cas"):
+        (work / name).mkdir()
+
+    done = mac.run(INSTALL, cwd=work)
+
+    assert done.returncode == 2
+    assert "GE_BACKUP_MIRROR_DEST" in done.stderr
 
 
 def test_a_missing_python_is_named_before_any_folder_check(mac: Mac) -> None:
