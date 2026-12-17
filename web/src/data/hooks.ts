@@ -1550,7 +1550,8 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
   });
   const withdrawnKeys = useMemo(
     /** Row keys whose cached Zero card was withdrawn by a clean marker and must drop at once. */
-    () => new Set(reads.filter((item) => item.cardWithdrawn).map((item) => cardRowKey(item.pick))),
+    () => new Set(reads.filter(/** Keep picks holding a withdrawn Zero card. */ (item) => item.cardWithdrawn)
+      .map(/** Map each withdrawn pick to its row key. */ (item) => cardRowKey(item.pick))),
     [reads],
   );
   const picked = useMemo(/** Hide withdrawn Zero cards synchronously before cache removal finishes. */ (): PickedAgentRows => {

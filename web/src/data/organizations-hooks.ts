@@ -30,7 +30,7 @@ import {
   type ZeroBillingOrganization,
   type ZeroReceivedInvitation,
 } from "@/lib/zero-reads";
-import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { isKeyAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 export const billingOrganizationKeys = {
   own: (userId: string) => ["billing-organizations", userId] as const,
@@ -115,22 +115,24 @@ export function useBillingOrganizations(userId: string, email?: string | null) {
 
 /** One organization's members and pending invitations; *enabled* is false for the ones whose list the API refuses. */
 export function useBillingMembers(organizationId: string, enabled: boolean) {
+  const queryClient = useQueryClient();
   const detail = useZeroOrganizationDetail(organizationId, enabled);
   const fromZero = isRow(detail);
   const zeroPending = enabled && detail === ZERO_PENDING;
   const revokedAt = enabled && isZeroRevoked(detail) ? detail.zeroReadRevokedAt : undefined;
   const queryKey = billingOrganizationKeys.members(organizationId);
+  const refused = enabled && isKeyAccessRefused(queryClient, queryKey);
   const resetting = useZeroRevocationReset(queryKey, revokedAt);
   const replica = isRow(detail) ? membersFromZero(detail) : undefined;
   const held = useExpiredWrites<BillingMembers | undefined>(membersKey(organizationId), replica);
   const expired = held.length > 0;
   const writes = usePendingWrites<BillingMembers | undefined>(membersKey(organizationId), replica);
-  const restEnabled = enabled && ((!fromZero && !zeroPending) || expired);
+  const restEnabled = enabled && (refused || (!fromZero && !zeroPending) || expired);
   const rest = useQuery({
     queryKey,
     queryFn: /** REST answers when the replica cannot or a write outlives its one shot. */ ({ signal }) => fetchBillingMembers(organizationId, signal),
     enabled: restEnabled && !resetting,
-    ...(revokedAt !== undefined ? { staleTime: 0 } : {}),
+    ...(refused || revokedAt !== undefined ? { staleTime: 0 } : {}),
   });
   const gate = useZeroRevocationGate({ queryKey, revokedAt, resetting, enabled: restEnabled, rest });
   const visibleRest = gate.maskCachedData ? { ...rest, data: undefined } : rest;

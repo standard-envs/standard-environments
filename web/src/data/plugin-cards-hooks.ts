@@ -2,14 +2,14 @@
 
 /** The plugin cards and Harbor checks pick: from the replica, with REST while it gives no answer. */
 import { useEffect, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useIdentity } from "@/lib/identity";
 import { addPendingWrite, applyPending, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import { isZeroRevoked, useZeroPluginCards, useZeroPluginPicks, useZeroPluginRoleSettings, useZeroPluginSettings } from "@/lib/zero-reads";
-import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { isKeyAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { harborPickFromRows, pluginCardsFromRows, type PluginRows } from "./plugin-cards-zero";
 import {
@@ -101,12 +101,14 @@ function useReplicaOrRest<Data>(
   enabled: boolean,
   query: { queryKey: readonly unknown[]; queryFn: (context: { signal: AbortSignal }) => Promise<Data> },
 ) {
+  const queryClient = useQueryClient();
   // A save that outlives its one shot asks REST until the replica shows its commit.
   const expired = useWriteExpired(writeKey, replica);
   const activeRevokedAt = enabled ? revokedAt : undefined;
+  const refused = enabled && isKeyAccessRefused(queryClient, query.queryKey);
   const resetting = useZeroRevocationReset(query.queryKey, activeRevokedAt);
-  const restEnabled = enabled && (replica === undefined || expired) && !waiting;
-  const rest = useQuery({ ...query, enabled: restEnabled && !resetting, ...(activeRevokedAt !== undefined ? { staleTime: 0 } : {}) });
+  const restEnabled = enabled && (refused || ((replica === undefined || expired) && !waiting));
+  const rest = useQuery({ ...query, enabled: restEnabled && !resetting, ...(refused || activeRevokedAt !== undefined ? { staleTime: 0 } : {}) });
   const gate = useZeroRevocationGate({ queryKey: query.queryKey, revokedAt: activeRevokedAt, resetting, enabled: restEnabled, rest });
   const { refetch } = rest;
   useEffect(/** Ask REST once when a save outlives its one shot, even over a cached answer. */ () => {
@@ -135,7 +137,7 @@ function usePluginRows(admin: boolean, enabled: boolean): PluginRows | { zeroRea
     const shared = admin ? [settings, roles] : [];
     const reads = [cards, picks, ...shared];
     const revoked = reads.filter(isZeroRevoked);
-    if (revoked.length > 0) return { zeroReadRevokedAt: Math.max(...revoked.map((item) => item.zeroReadRevokedAt)) };
+    if (revoked.length > 0) return { zeroReadRevokedAt: Math.max(...revoked.map(/** Extract each withdrawal timestamp. */ (item) => item.zeroReadRevokedAt)) };
     if (reads.some(/** Failed or off. */ (read) => !Array.isArray(read) && read !== ZERO_PENDING)) return undefined;
     if (!Array.isArray(cards) || !Array.isArray(picks)) return ZERO_PENDING;
     if (!admin) return { cards, picks, settings: NONE, roles: NONE };

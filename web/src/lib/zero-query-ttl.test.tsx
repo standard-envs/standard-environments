@@ -17,6 +17,7 @@ import { useZeroLeaderboardPage } from "./zero-leaderboard-page";
 import { pageRow } from "./zero-leaderboard-page.test-support";
 import * as zeroReads from "./zero-reads";
 import { syncJwt } from "./zero-reads.test-support";
+import { isKeyAccessRefused } from "./zero-revocation-gate";
 
 const UUID = "0b7a3c2e-1d4f-4a5b-8c6d-7e8f9a0b1c2d";
 const TTL_UNIT_MS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000, y: 31_536_000_000 };
@@ -224,7 +225,7 @@ it("keeps a covered saved picker on its card across a 250 ms list visit", async 
   const { Wrapper, client } = liveWrapper();
   const marker = (model: string) => [{ userId: "alice", dirtyVersion: null, cards: [{ userId: "alice", harness: "codex", card: savedCard(model) }] }];
   const empty = [{ userId: "alice", dirtyVersion: null, cards: [] }];
-  const page = (detail: boolean) => <zeroReads.ZeroReadProvider><PickerList />{detail && <PickerDetail />}</zeroReads.ZeroReadProvider>;
+  const page = /** Render the list with optional picker detail. */ (detail: boolean) => <zeroReads.ZeroReadProvider><PickerList />{detail && <PickerDetail />}</zeroReads.ZeroReadProvider>;
   const view = render(page(true), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
@@ -275,7 +276,7 @@ it("does not restore a withdrawn picker card changed while unmounted within the 
   const get = vi.spyOn(api, "fetchAgentModels").mockImplementation(() => new Promise(() => {}));
   const { Wrapper, client } = liveWrapper();
   const empty = [{ userId: "alice", dirtyVersion: null, cards: [] }];
-  const page = (detail: boolean) => <zeroReads.ZeroReadProvider><PickerList />{detail && <PickerDetail />}</zeroReads.ZeroReadProvider>;
+  const page = /** Render the list with optional picker detail. */ (detail: boolean) => <zeroReads.ZeroReadProvider><PickerList />{detail && <PickerDetail />}</zeroReads.ZeroReadProvider>;
   const view = render(page(true), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
@@ -562,7 +563,7 @@ it("drops a picker card whose credential coverage is withdrawn while unmounted, 
       </>
     );
   }
-  const page = (detail: boolean) => <zeroReads.ZeroReadProvider><PickerList />{detail && <TwoPicks />}</zeroReads.ZeroReadProvider>;
+  const page = /** Render the list with optional dual-pick detail. */ (detail: boolean) => <zeroReads.ZeroReadProvider><PickerList />{detail && <TwoPicks />}</zeroReads.ZeroReadProvider>;
   const view = render(page(true), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
@@ -608,7 +609,7 @@ it("drops a shown picker card on live clean-marker withdrawal without dropping a
   const get = vi.spyOn(api, "fetchAgentModels").mockImplementation(() => new Promise((resolve) => { resolveRest = resolve; }));
   const { Wrapper, client } = liveWrapper();
   const empty = [{ userId: "alice", dirtyVersion: null, cards: [] }];
-  const page = (detail: boolean) => <zeroReads.ZeroReadProvider><PickerList />{detail && <PickerDetail />}</zeroReads.ZeroReadProvider>;
+  const page = /** Render the list with optional picker detail. */ (detail: boolean) => <zeroReads.ZeroReadProvider><PickerList />{detail && <PickerDetail />}</zeroReads.ZeroReadProvider>;
   const view = render(page(true), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
@@ -644,10 +645,10 @@ it("marks useZeroDisplay reads withdrawn when a row is removed while unmounted w
   function DisplayProbe() {
     const trial = zeroReads.useZeroTrialDisplay(UUID, "agent/trajectory.json", true);
     const org = zeroReads.useZeroOrganizationDetail(UUID, true);
-    const label = (value: unknown) => zeroReads.isZeroRevoked(value) ? "revoked" : value === "pending" ? "pending" : value ? "row" : "empty";
+    const label = /** Classify one display answer for assertion. */ (value: unknown) => zeroReads.isZeroRevoked(value) ? "revoked" : value === "pending" ? "pending" : value ? "row" : "empty";
     return <span data-testid="display-state">{`${label(trial)}:${label(org)}`}</span>;
   }
-  const page = (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <DisplayProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
+  const page = /** Toggle DisplayProbe mount under one ZeroReadProvider. */ (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <DisplayProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
   const view = render(page(true), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "trials.display")).toBe(true));
@@ -678,22 +679,23 @@ it("marks useZeroRows reads withdrawn across unmount within the TTL for initial,
   installFakeEventSource();
   const { Wrapper, client } = liveWrapper();
   const source = { kind: "custom", id: UUID } as const;
-  const pickInline = (row: { id: string }) => row;
+  const pickInline = /** Identity picker for the inline-open regression probe. */ (row: { id: string }) => row;
   /** Report list-reader state across all non-`emptyIsAnswer: true` modes plus a per-mount inline opener. */
   function RowsProbe() {
     const groups = zeroReads.useZeroRunGroupList(source, true);
     const plugins = zeroReads.useZeroPluginCards(true);
     const verdicts = zeroReads.useZeroAgentVerdicts("alice", false, true);
     const openInline = useCallback(
+      /** Rebuilt per mount to prove client seen tracking keys by scope string, not function identity. */
       (zero: Parameters<Parameters<typeof zeroReads.useZeroRows<{ id: string }>>[1]>[0], id: string) =>
         zero.materialize({ query: "inline.probe", args: { id } } as never, { ttl: "1m" }) as never,
       [],
     );
     const inline = zeroReads.useZeroRows<{ id: string }>("inline-id", openInline, pickInline, true, { read: "inline.probe" });
-    const label = (value: unknown) => zeroReads.isZeroRevoked(value) ? "revoked" : value === "pending" ? "pending" : Array.isArray(value) ? `rows:${value.length}` : "empty";
+    const label = /** Classify one list answer for assertion. */ (value: unknown) => zeroReads.isZeroRevoked(value) ? "revoked" : value === "pending" ? "pending" : Array.isArray(value) ? `rows:${value.length}` : "empty";
     return <span data-testid="rows-state">{`${label(groups)}|${label(plugins)}|${label(verdicts)}|${label(inline)}`}</span>;
   }
-  const page = (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <RowsProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
+  const page = /** Toggle RowsProbe mount under one ZeroReadProvider. */ (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <RowsProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
   const view = render(page(true), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "inline.probe")).toBe(true));
@@ -734,7 +736,7 @@ it("sets freshAfter on useZeroLeaderboardPage when a stored page is withdrawn wh
     const live = useZeroLeaderboardPage({ benchmarkId: UUID }, true);
     return <span data-testid="board-state">{`${live.page ? "page" : "none"}:${live.freshAfter > 0 ? "withdrawn" : "fresh0"}:${live.coldNoRow ? "cold" : "warm"}`}</span>;
   }
-  const page = (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <BoardProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
+  const page = /** Toggle BoardProbe mount under one ZeroReadProvider. */ (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <BoardProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
   const view = render(page(true), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "leaderboards.page")).toBe(true));
@@ -768,7 +770,7 @@ it("masks cached REST members in useBillingMembers when billingOrganizations.det
     const { data } = useBillingMembers(UUID, true);
     return <span data-testid="member-name">{data?.members[0]?.displayName ?? "empty"}</span>;
   }
-  const page = (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <MembersProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
+  const page = /** Toggle MembersProbe mount under one ZeroReadProvider. */ (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <MembersProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
   const view = render(page(true), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "billingOrganizations.detail")).toBe(true));
@@ -810,7 +812,7 @@ it("masks cached REST plugin cards in usePluginCards when plugins.cards is withd
     const { data } = usePluginCards(true);
     return <span data-testid="plugin-title">{data?.[0]?.title ?? "empty"}</span>;
   }
-  const page = (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <PluginCardsProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
+  const page = /** Toggle PluginCardsProbe mount under one ZeroReadProvider. */ (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <PluginCardsProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
   const view = render(page(true), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "plugins.cards")).toBe(true));
@@ -862,7 +864,7 @@ it("masks cached REST run groups in useRunGroups when runGroups.forSource is wit
     const { data } = useRunGroups("alice", source, pageSpec, true);
     return <span data-testid="group-id">{data ? (data.items[0]?.groupId ?? "none") : "empty"}</span>;
   }
-  const page = (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <RunGroupsProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
+  const page = /** Toggle RunGroupsProbe mount under one ZeroReadProvider. */ (open: boolean) => <zeroReads.ZeroReadProvider>{open ? <RunGroupsProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>;
   const view = render(page(true), { wrapper: Wrapper });
   try {
     await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "runGroups.forSource")).toBe(true));
@@ -882,6 +884,107 @@ it("masks cached REST run groups in useRunGroups when runGroups.forSource is wit
     expect(screen.getByTestId("group-id")).toHaveTextContent("empty");
     act(() => resolveGroups({ items: [], total: 0, limit: 50, offset: 0 }));
     await waitFor(() => expect(screen.getByTestId("group-id")).toHaveTextContent("none"));
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("keeps REST enabled to lift a recorded 403 refusal once Zero returns in useBillingMembers, usePluginCards, and useRunGroups", async () => {
+  stubZeroToken();
+  installFakeEventSource();
+  const source = { kind: "custom", id: UUID } as const;
+  const pageSpec = { limit: 50, offset: 0 };
+  const groupId = "11111111-1111-4111-8111-111111111111";
+  const denied = new api.ApiRequestError("Forbidden", 403);
+  const getMembers = vi.spyOn(organizationsApi, "fetchBillingMembers")
+    .mockRejectedValueOnce(denied)
+    .mockResolvedValue({ members: [{ userId: "alice", displayName: "Recovered Alice", role: "owner" }], invitations: [] });
+  const getPlugins = vi.spyOn(pluginSettingsApi, "fetchPluginSettings")
+    .mockRejectedValueOnce(denied)
+    .mockResolvedValue([{
+      plugin: "run-analysis", title: "Recovered Plugin", version: "1.0.0", description: "Recovered.", launch: "everyone",
+      clis: ["codex"], roles: [], agent: null, model: null, credentialId: null, agentOptions: {}, pickedModel: null, updatedAt: null,
+    }]);
+  const getGroups = vi.spyOn(runGroupsApi, "fetchRunGroups")
+    .mockRejectedValueOnce(denied)
+    .mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+  const { Wrapper, client } = liveWrapper();
+  /** Mount all three consumer hooks together to test refusal recovery across remount. */
+  function RecoveryProbe() {
+    const members = useBillingMembers(UUID, true);
+    const plugins = usePluginCards(true);
+    const groups = useRunGroups("alice", source, pageSpec, true);
+    return (
+      <span data-testid="recovery-state">
+        {`${members.data?.members[0]?.displayName ?? "empty"}|${plugins.data?.[0]?.title ?? "empty"}|${groups.data?.items[0]?.groupId ?? "empty"}`}
+      </span>
+    );
+  }
+  const page = /** Toggle RecoveryProbe mount under one ZeroReadProvider. */ (open: boolean) => (
+    <zeroReads.ZeroReadProvider>{open ? <RecoveryProbe /> : <span>away</span>}</zeroReads.ZeroReadProvider>
+  );
+  const view = render(page(true), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "runGroups.forSource")).toBe(true));
+    // First deliver rows, then withdraw while mounted so each hook falls back to REST and records a 403 refusal.
+    act(() => {
+      deliverComplete("billingOrganizations.detail", {
+        organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1,
+        members: [{ organizationId: UUID, userId: "alice", role: "owner", createdAt: 1, user: { displayName: "Live Alice" } }],
+        invitations: [],
+      }, undefined);
+      deliverComplete("plugins.cards", [{
+        plugin: "run-analysis", launch: "everyone",
+        card: {
+          plugin: "run-analysis", title: "Live Plugin", version: "1.0.0", description: "Live.",
+          targets: ["trial"], conversational: false, external: false, launch_levels: ["everyone", "admins", "off"],
+          clis: ["codex"], sources: null, sign_ins: [], roles: [],
+        },
+      }], []);
+      deliverComplete("plugins.picks", [], []);
+      deliverComplete("plugins.settings", [], []);
+      deliverComplete("plugins.roleSettings", [], []);
+      deliverComplete("runGroups.forSource", [{ groupId, summary: storedRunGroupSummary(groupId) }], []);
+      deliverComplete("runGroups.idsForSource", [{ groupId }], []);
+    });
+    expect(screen.getByTestId("recovery-state")).toHaveTextContent(`Live Alice|Live Plugin|${groupId}`);
+    act(() => {
+      deliverComplete("billingOrganizations.detail", undefined, undefined);
+      deliverComplete("plugins.cards", [], []);
+      deliverComplete("runGroups.forSource", [], []);
+      deliverComplete("runGroups.idsForSource", [], []);
+    });
+    await waitFor(() => {
+      expect(getMembers).toHaveBeenCalledTimes(1);
+      expect(getPlugins).toHaveBeenCalledTimes(1);
+      expect(getGroups).toHaveBeenCalledTimes(1);
+      expect(isKeyAccessRefused(client, billingOrganizationKeys.members(UUID))).toBe(true);
+      expect(isKeyAccessRefused(client, pluginCardsKey("alice", true))).toBe(true);
+      expect(isKeyAccessRefused(client, runGroupsQuery("alice", source, pageSpec).queryKey)).toBe(true);
+    });
+    expect(screen.getByTestId("recovery-state")).toHaveTextContent("empty|empty|empty");
+    // Access returns on Zero while unmounted; on remount REST must stay enabled to lift the 403 refusal.
+    view.rerender(page(false));
+    act(() => {
+      deliverComplete("billingOrganizations.detail", {
+        organizationId: UUID, name: "Acme", kind: "shared", createdAt: 1,
+        members: [{ organizationId: UUID, userId: "alice", role: "owner", createdAt: 1, user: { displayName: "Live Alice" } }],
+        invitations: [],
+      }, undefined);
+      deliverComplete("plugins.cards", [{
+        plugin: "run-analysis", launch: "everyone",
+        card: {
+          plugin: "run-analysis", title: "Live Plugin", version: "1.0.0", description: "Live.",
+          targets: ["trial"], conversational: false, external: false, launch_levels: ["everyone", "admins", "off"],
+          clis: ["codex"], sources: null, sign_ins: [], roles: [],
+        },
+      }], []);
+      deliverComplete("runGroups.forSource", [{ groupId, summary: storedRunGroupSummary(groupId) }], []);
+      deliverComplete("runGroups.idsForSource", [{ groupId }], []);
+    });
+    view.rerender(page(true));
+    await waitFor(() => expect(screen.getByTestId("recovery-state")).toHaveTextContent(`Live Alice|Live Plugin|${groupId}`), { timeout: 300 });
   } finally {
     view.unmount();
     client.clear();
