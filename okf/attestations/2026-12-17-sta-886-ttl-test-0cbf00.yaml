@@ -1,0 +1,36 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-886-ttl-test"
+  at: "2026-12-17T01:47:54.682232Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes with rg for usePickerRoster, useBillingMembers, useRunGroups, useZeroRunGroupList, useZeroOrganizationDetail, ZERO_QUERY_TTL, zeroReadRevokedAt, useZeroRevocation; only live-events.md (lines 353, 577: stockout marks and platform_models SSE, unchanged) and run-submission.md (lines 624, 713, 4017, 5533: run launcher pluginPicks=false, unchanged) matched; full notes were not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-886-ttl-test"
+  at: "2026-12-17T01:47:54.682232Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes with rg for usePickerRoster, useBillingMembers, useRunGroups, useZeroRunGroupList, useZeroOrganizationDetail, ZERO_QUERY_TTL, zeroReadRevokedAt, useZeroRevocation; only live-events.md (lines 353, 577: stockout marks and platform_models SSE, unchanged) and run-submission.md (lines 624, 713, 4017, 5533: run launcher pluginPicks=false, unchanged) matched; full notes were not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-886-ttl-test"
+  at: "2026-12-17T01:47:54.682232Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes with rg for usePickerRoster, useBillingMembers, useRunGroups, useZeroRunGroupList, useZeroOrganizationDetail, ZERO_QUERY_TTL, zeroReadRevokedAt, useZeroRevocation; only live-events.md (lines 353, 577: stockout marks and platform_models SSE, unchanged) and run-submission.md (lines 624, 713, 4017, 5533: run launcher pluginPicks=false, unchanged) matched; full notes were not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-886-ttl-test"
+  at: "2026-12-17T01:47:54.682232Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes with rg for usePickerRoster, useBillingMembers, useRunGroups, useZeroRunGroupList, useZeroOrganizationDetail, ZERO_QUERY_TTL, zeroReadRevokedAt, useZeroRevocation; only live-events.md (lines 353, 577: stockout marks and platform_models SSE, unchanged) and run-submission.md (lines 624, 713, 4017, 5533: run launcher pluginPicks=false, unchanged) matched; full notes were not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-886-ttl-test"
+  at: "2026-12-17T01:47:54.682232Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes with rg for usePickerRoster, useBillingMembers, useRunGroups, useZeroRunGroupList, useZeroOrganizationDetail, ZERO_QUERY_TTL, zeroReadRevokedAt, useZeroRevocation; only live-events.md (lines 353, 577: stockout marks and platform_models SSE, unchanged) and run-submission.md (lines 624, 713, 4017, 5533: run launcher pluginPicks=false, unchanged) matched; full notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-886-ttl-test"
+  at: "2026-12-17T01:47:54.682232Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes with rg for usePickerRoster, useBillingMembers, useRunGroups, useZeroRunGroupList, useZeroOrganizationDetail, ZERO_QUERY_TTL, zeroReadRevokedAt, useZeroRevocation; only live-events.md (lines 353, 577: stockout marks and platform_models SSE, unchanged) and run-submission.md (lines 624, 713, 4017, 5533: run launcher pluginPicks=false, unchanged) matched; full notes were not re-read."

@@ -245,9 +245,12 @@ after retries are exhausted. REST and the deferred verdict rebuild share the
 A saved plugin pick's full row is its stored card, read through `agentPickCards.own`:
 the owner marker with its cards, only while the marker is clean. A dirty marker answers
 no row, which is pending until the shared deadline, then REST answers. A row already
-shown stays meanwhile. The run launcher's picked-card read, and a plugin pick's that no
-card covers ([agent roster](../schemas/agent-roster.md)), stay on REST and are
-invalidated by credential, endpoint and platform-model events.
+shown stays through a dirty marker or outage. When a clean marker withdraws a cached
+Zero card or drops its credential coverage (while mounted or on remount inside the 1 m
+TTL), `usePickerRoster` hides and removes that cached card before `GET /agents`
+answers. The run launcher's picked-card read, and a plugin pick's that no card covers
+([agent roster](../schemas/agent-roster.md)), stay on REST and are invalidated by
+credential, endpoint and platform-model events.
 
 `vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
 oldest first. The source transaction deletes the published display when an
@@ -471,7 +474,27 @@ A same-user list change keeps that re-key on the same client (2026-12-16, STA-89
 
 Every retained Zero view and preload passes `ZERO_QUERY_TTL` (`"1m"`, 60 s, in `web/src/lib/zero-connection.ts`; 2026-12-16, STA-861 / STA-890-FLASH), replacing `{ ttl: 60 }`, which `@rocicorp/zero` 1.12 parses as 60 ms (`parseTTL`). Because `Zero` defaults `maxRecentQueries` to 0, a 60 ms TTL let zero-cache evict unmounted queries mid-navigation and deliver an in-flight eviction poke (`gotQueriesPatch` and `rowsPatch` deletions) right after a rapid remount; `ReplicacheImpl.maybeEndPull` flushes `ArrayView` with `complete` before `subscriptions.fire` updates `QueryManager`, and `ArrayView.unmarkCached` ignores `complete`, which flashed false empty lists on `emptyIsAnswer` reads and `withdrawn` fallbacks on display and pending reads. The five explicit `{ ttl: 0 }` reads stay at `0`: `datasetPipelines.*` (`zero-reads.tsx`) discards a paged window when its offset changes, and `leaderboards.evidence` (`leaderboard-table.tsx`) discards a row's evidence on collapse. A return landing during the ~100 ms RTT window right at the 60 s eviction boundary (or a rapid toggle of a `{ ttl: 0 }` view) still hits that upstream Zero 1.12 flush order, with no page text added for it.
 
-Inactive-query counts and client memory during repeated paging, searching and hovering are unmeasured before and after this change: the isolated PostgreSQL stack failed to start on 2026-12-16 because it could not create its socket lock in `/var/run/postgresql`. The picker regression in `zero-query-ttl.test.tsx` simulates a covered saved card's 250 ms detail-to-list-to-detail return and a delayed eviction; it also checks that a complete marker missing the card starts REST immediately. This simulation does not measure server or browser resource use.
+Inactive-query counts and client memory during repeated paging, searching and hovering are unmeasured before and after this change: the isolated PostgreSQL stack failed to start on 2026-12-16 because it could not create its socket lock in `/var/run/postgresql`.
+
+`useZeroDisplayAnswer`, `useZeroRowsAnswer` (unless `emptyIsAnswer === true`) and
+`useOwnedZeroLeaderboardPage` remember non-empty deliveries by client, reader kind,
+scope and arguments. `retainZeroHistory` keeps an active key until its last listener
+leaves. A key that supplied data then stays available for `ZERO_QUERY_TTL`. The next
+tracked subscription on that client discards expired idle keys. Returning within that
+minute and receiving a complete empty answer signals withdrawal (`zeroReadRevokedAt`
+or a positive `freshAfter`). Expiring the history leaves REST refusals intact.
+
+For billing members, plugin cards, the Harbor checks pick and source run groups,
+`useZeroRestQuery` clears withdrawn REST data through `useZeroRevocationReset`.
+`useZeroRevocationGate` hides cached data during the reset and after a 401, 403 or 404.
+A refusal also hides replica rows until REST succeeds. When an enabled replica read
+goes from unanswered to answered for the same refused key outside a reset, the hook
+rechecks REST once, sharing any in-flight request. Another refusal or a repeated row
+does not trigger another check.
+
+`zero-query-ttl.test.tsx` covers remounts, withdrawal of a picker card or its credential
+coverage, replacement cards, reader history expiry and REST recovery for billing
+members, plugin cards and run groups. It does not measure browser or server memory.
 
 Sync tokens are reusable bearer credentials until their five-minute expiry; `jti` identifies a token but is not a replay ledger. Every query request rechecks the account: the stored list is read again each time and is empty once the account is deactivated or its identity tombstoned. The query server has no per-subject rate limit, so repeated requests can consume its database capacity within that lifetime. Since 2026-11-06 a tab hidden after it connects keeps its replica for `HIDDEN_TAB_DISCONNECT_MS` (in `zero-reads.tsx`, the largest delay `setTimeout` accepts, about 24.9 days), and showing it within that time costs no handshake. A tab opened hidden has no connection to keep: Zero 1.12 connects only once the tab is visible, so until then every read falls back to REST (2026-12-09, RandomBench's Runs tab opened hidden: `content_ms` 7,044 and 10,654, `connected_ms` null). Until 2026-12-12 each of those reads first waited out the 3 s deadline and logged `slow`. Since STA-683-B, `useZeroConnectionWait` (`zero-connection.ts`) reads the document's `visibilitychange` event, with no timer. A hidden tab that is already connected keeps waiting on its replica, and a hidden tab whose client has not connected sends its reads to REST at once, logged as `hidden`. Once shown, it connects at once and each read moves to Zero's live rows, with REST's answer kept on screen until Zero answers it (`useRestHold`). That tab, opened hidden at 14:21:32 and shown at 14:21:45, had every read hydrated by 14:21:46 (`runs.list` 52 ms, `runGroups.forSource` 164 ms).
 

@@ -1471,6 +1471,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
   useLiveSubjects([!list.fallbackEvents && liveSubject.credentials(devUserId), !list.fallbackEvents && liveSubject.endpoints(devUserId),
     !list.fallbackEvents && liveSubject.platformModels],
     ["agents", devUserId, "models"]);
+  const [cardDropTick, setCardDropTick] = useState(0);
   // Only picked cards stay observed, so a roster invalidation never re-reads
   // an agent that was loaded and then dropped (CodeRabbit, PR 554).
   const keys = useMemo(() => Array.from(new Set(picks.map(cardRowKey))).sort(), [picks]);
@@ -1501,11 +1502,22 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     const wire = opensOnCard ? storedCards?.cards.find((row) => row.harness === pick.harness) : undefined;
     const card = wire && api.agentPickCardFromWire(pick.harness, wire.card);
     const covered = card && cardCovers(card, credentials) ? card.row : undefined;
-    return { pick, credentials, queryKey, card: covered, held: Boolean(covered) || (opensOnCard && cardsPending) };
-  }), [cardsPending, devUserId, keys, picks, pluginPicks, storedCards]);
-  useEffect(/** Cache each stored card as its pick's GET would be, unless a newer row is there. */ () => {
-    if (!storedCards || revoked) return;
-    for (const { queryKey, card } of reads) {
+    const cached = opensOnCard && storedCards && !covered ? queryClient.getQueryData<AgentRosterEntry>(queryKey) : undefined;
+    const cardWithdrawn = cached !== undefined && cached.clientReadSequence === undefined;
+    return { pick, credentials, queryKey, card: covered, cardWithdrawn, held: Boolean(covered) || (opensOnCard && cardsPending) };
+    // `cardDropTick` re-reads the cache after withdrawn Zero cards are removed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [cardDropTick, cardsPending, devUserId, keys, picks, pluginPicks, queryClient, storedCards]);
+  useEffect(/** Cache covered cards and drop withdrawn Zero cards before REST re-reads them. */ () => {
+    if (!storedCards || revoked) return undefined;
+    let dropped = false;
+    for (const { queryKey, card, cardWithdrawn } of reads) {
+      if (cardWithdrawn) {
+        // Removal cancels the query synchronously. Waiting for cancellation first can delete a replacement card.
+        queryClient.removeQueries({ queryKey, exact: true });
+        dropped = true;
+        continue;
+      }
       // Review (an older card lands over a newer GET), shown invalid: it doesn't stay. Whatever made the GET newer
       // also marks the account, so a rebuilt card follows, unless the rebuild matches this card and it wasn't old.
       // Only `synced_at` and the OpenRouter list's times change with no mark, and a plugin pick shows neither.
@@ -1515,13 +1527,19 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
       const row = withListingWait(card, queryClient.getQueryData(queryKey), Date.now());
       queryClient.setQueryData(queryKey, row, { updatedAt: storedCards.arrivedAt });
     }
+    if (!dropped) return;
+    let active = true;
+    queueMicrotask(/** Recompute REST eligibility once the cache changes have settled. */ () => {
+      if (active) setCardDropTick((tick) => tick + 1);
+    });
+    return /** Ignore this notification if the picks changed or the picker closed. */ () => { active = false; };
   }, [queryClient, reads, revoked, storedCards]);
   const read = useQueries({
-    queries: reads.map(({ pick, credentials, queryKey, held }) => {
+    queries: reads.map(({ pick, credentials, queryKey, held, cardWithdrawn }) => {
       return {
         queryKey,
         // While off, the read keeps the row it shows: a card's, or the last one while Zero is pending.
-        enabled: !held && !revoked,
+        enabled: !held && !revoked && !cardWithdrawn,
         queryFn: ({ signal }: { signal: AbortSignal }) =>
           readCardRow(queryClient, devUserId, pick, credentials, signal, pluginPicks),
         retry: (failures: number, error: Error) => retryCardRead(queryClient, queryKey, pick.harnessVersion, failures, error),
@@ -1534,7 +1552,19 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     }),
     combine,
   });
-  const picked = revoked ? NO_PICKED_ROWS : read;
+  const withdrawnKeys = useMemo(
+    /** Row keys whose cached Zero card was withdrawn by a clean marker and must drop at once. */
+    () => new Set(reads.filter(/** Keep picks holding a withdrawn Zero card. */ (item) => item.cardWithdrawn)
+      .map(/** Map each withdrawn pick to its row key. */ (item) => cardRowKey(item.pick))),
+    [reads],
+  );
+  const picked = useMemo(/** Hide withdrawn Zero cards synchronously before cache removal finishes. */ (): PickedAgentRows => {
+    if (revoked) return NO_PICKED_ROWS;
+    if (withdrawnKeys.size === 0) return read;
+    const rows = new Map(read.rows);
+    for (const key of withdrawnKeys) rows.delete(key);
+    return { rows, rowErrors: read.rowErrors };
+  }, [read, revoked, withdrawnKeys]);
   const waits = [...picked.rows.values()].flatMap((row) =>
     row.listingWait && !row.listingWait.stalled ? [row.listingWait.since] : []);
   // A card waiting on a listing re-reads when the sign-in's listing is stored.

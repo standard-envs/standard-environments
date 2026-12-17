@@ -13,7 +13,7 @@ import { afterCurrentQueryReads, useLiveEvents } from "@/lib/live-events";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { markFirstRows, useReportFallback, ViewShown, type FallbackReason } from "@/lib/page-reads";
 import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
-import { ZERO_QUERY_TTL, useRestHold, useZeroConnectionWait, useZeroNoClientReason, useZeroSlow } from "@/lib/zero-connection";
+import { retainZeroHistory, ZERO_QUERY_TTL, useRestHold, useZeroConnectionWait, useZeroNoClientReason, useZeroSlow } from "@/lib/zero-connection";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
@@ -77,9 +77,12 @@ function rowFor(args: Selection, value: unknown): PageRow | undefined {
     && (args.partitionId === null || parsed.data.partitionId === args.partitionId) ? parsed.data : undefined;
 }
 
-/** Give each new revocation a fresh REST cache key even when the clock repeats or moves backward. */
+let lastLeaderboardRevocation = 0;
+
+/** Give each new revocation a fresh REST cache key even across remounts or same-millisecond clock ticks. */
 function nextRevocationBoundary(previous: number) {
-  return Math.max(Date.now(), previous + 1);
+  lastLeaderboardRevocation = Math.max(Date.now(), previous + 1, lastLeaderboardRevocation + 1);
+  return lastLeaderboardRevocation;
 }
 
 /** The stored page cut for one read: the viewer's single-column order and offset applied to the stored rows;
@@ -173,25 +176,31 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   useEffect(() => {
     if (!enabled || !zero || !connected || !args) return;
     let active = true;
-    const view = pageRead(args).open(zero);
+    const readSpec = pageRead(args);
+    const view = readSpec.open(zero);
+    const history = retainZeroHistory(zero, JSON.stringify(["leaderboard", readSpec.name, key]));
     const unsubscribe = (view.addListener as (listener: (value: unknown, resultType?: string) => void) => () => void)((value, resultType) => {
       if (!active) return;
       const row = rowFor(args, value);
       // First rows time the page view, not a view shown: the only views kept mounted behind `hidden` (Prompts, Task QA)
       // read no Zero, and a kept-mounted Zero reader would need the `ViewShown` check that `useMarkContent` makes.
-      if (row) markFirstRows();
+      if (row) { history.entry.seen = true; markFirstRows(); }
+      const seen = history.entry.seen;
       // Zero answered that no stored row exists: REST answers (Building or a live read), with no fixed delay.
       if (!row && resultType === "complete") setFallbackKey(key);
       setSnapshot((previous) => {
         // A partial answer while the replica re-syncs is not the row going away.
         if (previous?.key === key && !row && previous.row && resultType !== "complete") return previous;
-        // A row that was shown and is gone was revoked or deleted, as a rebuild keys its new page in the commit
-        // that stores it: REST may show only a read made after this.
-        if (previous?.key === key && !row && previous.row) return { ...previous, row: undefined, removedAt: nextRevocationBoundary(previous.removedAt) };
+        // A row that was shown (in this mount or earlier on this client) and is gone was revoked or deleted:
+        // REST may show only a read made after this.
+        const wasSeen = (previous?.key === key && Boolean(previous.row)) || seen;
+        if (!row && resultType === "complete" && wasSeen) return { key, zero, row: undefined, completeNoRow: false, removedAt: nextRevocationBoundary(previous?.key === key ? previous.removedAt : 0) };
         return { key, zero, row, completeNoRow: value == null && resultType === "complete", removedAt: previous?.key === key ? previous.removedAt : 0 };
       });
     });
-    return () => { active = false; unsubscribe(); view.destroy(); };
+    return /** Release the page after detaching the listener. */ () => {
+      active = false; unsubscribe(); view.destroy(); history.release();
+    };
   }, [zero, connected, enabled, args, key]);
   // Review finding (PR 1260, stale access while authorization is down) stands as decided: while Zero cannot read
   // a viewer's stored keys it keeps what that viewer was already given (PR rules box, approved 2026-10-28);

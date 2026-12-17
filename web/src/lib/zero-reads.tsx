@@ -5,7 +5,7 @@ import type { QueryResultType, Row, Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
-import { ZERO_PENDING, ZERO_QUERY_TTL, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold, watchConnection } from "./zero-connection";
+import { retainZeroHistory, ZERO_PENDING, ZERO_QUERY_TTL, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold, watchConnection } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
 import { queries, REPO_IMPORTS_WINDOW, type UsageAttemptsArgs, type ChargeRunsArgs } from "../../../services/zero/src/queries";
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
@@ -331,13 +331,13 @@ function useRestUntilZero<Answer>(key: string, { answer, reason }: { answer: Ans
 }
 
 /** A display read that REST answers once its replica has been silent past the deadline. */
-function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, scopeToListener = false) {
+function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, scopeToListener = false, seenScope?: string) {
   const key = useDeadlineKey(resourceKey);
-  return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read, fallbackOnDisconnect, scopeToListener), key, false, read);
+  return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read, fallbackOnDisconnect, scopeToListener, seenScope), key, false, read);
 }
 
 /** Bind display snapshots and revocation markers to one viewer-and-resource key and replica lifecycle. */
-function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, scopeToListener = false) {
+function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, scopeToListener = false, seenScope?: string) {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch, hidden } = useZeroConnectionWait(zero);
@@ -345,6 +345,7 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
   // An event-backed fallback subscribes per connection, as a list's does, so no earlier connection's row reads as current.
   const resync = fallbackOnDisconnect ? epoch : 0;
   const open = !fallbackOnDisconnect || connected;
+  const seenKey = JSON.stringify(["display", seenScope ?? read ?? "", key]);
   const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; epoch: number; scopeToListener: boolean; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
   const current = snapshot !== undefined && snapshot.zero === zero && snapshot.key === key && snapshot.scopeToListener === scopeToListener;
   // A silent intervening view may never replace the old answer. Drop it when the listener changes, keeping withdrawals.
@@ -354,7 +355,8 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
     if (!zero || !enabled || !resourceKey || !open) return;
     const view = materialize(zero);
     let active = true;
-    let hadRow = false;
+    const history = retainZeroHistory(zero, seenKey);
+    let hadRow = history.entry.seen;
     let revokedAt: number | undefined;
     const unsubscribe = view.addListener((row, resultType) => {
       if (!active) return;
@@ -362,8 +364,11 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
       // Review findings (a cached row sets `hadRow`; the rule reaches reads that are not disconnect-aware), shown invalid: a cached row a complete
       // empty answer then removes masks REST, as a list's `seen` does, and on every display read only a complete row ends a withdrawal (STA-890).
       // Only a complete row ends a withdrawal: a cached one may be the row the withdrawal took away.
-      if (row) { hadRow = true; if (complete) revokedAt = undefined; if (complete || !fallbackOnDisconnect) markFirstRows(); }
-      else if (hadRow && complete && revokedAt === undefined) revokedAt = Date.now();
+      if (row) {
+        hadRow = true;
+        if (complete) revokedAt = undefined;
+        if (complete || !fallbackOnDisconnect) { history.entry.seen = true; markFirstRows(); }
+      } else if (hadRow && complete && revokedAt === undefined) revokedAt = nextListenerRevocation();
       setSnapshot((previous) => {
         // A re-sync's partial answer keeps the row already shown, as list reads keep theirs.
         if (!row && !complete && previous?.zero === zero && previous.key === key && previous.row) return previous;
@@ -374,8 +379,10 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
         return { zero, key, row, epoch: resync, scopeToListener, complete, providerRevokedAt, revokedAt: row && complete ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };
       });
     });
-    return () => { active = false; unsubscribe(); view.destroy(); };
-  }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt, open, resync, scopeToListener, fallbackOnDisconnect]);
+    return /** Detach this display and release its share of the history. */ () => {
+      active = false; unsubscribe(); view.destroy(); history.release();
+    };
+  }, [zero, enabled, resourceKey, materialize, key, seenKey, providerRevokedAt, open, resync, scopeToListener, fallbackOnDisconnect]);
   /** The answer, and why REST is to give it when it is. */
   const settle = (): { answer: unknown; reason?: FallbackReason } => {
     if (enabled && providerRevokedAt !== undefined && (!zero || !current || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(resourceKey) };
@@ -598,7 +605,7 @@ export function useZeroCustomBenchmark(
 /** Observe immutable task revisions while fresh workspace capabilities continue to come from REST. */
 export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean) {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.tasks.display({ taskId: taskId as string }), { ttl: ZERO_QUERY_TTL }), [taskId]);
-  return settled(useZeroDisplay(taskId, materialize, enabled));
+  return settled(useZeroDisplay(taskId, materialize, enabled, undefined, false, false, "tasks.display"));
 }
 
 /** One account's own profile row and call-record switch, as the replica holds it. */
@@ -608,7 +615,7 @@ export type ZeroViewerProfile = { userId: string; firstName: string | null; last
 /** The viewer's own profile row; nothing names another account, so the read takes no id. */
 export function useZeroViewerProfile(enabled: boolean, read?: string): ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const materialize = useCallback(/** The viewer's own profile view. */ (zero: Zero<Schema>) => zero.materialize(queries.viewer.profile({}), { ttl: ZERO_QUERY_TTL }), []);
-  return useZeroDisplay("viewer-profile", materialize, enabled, read) as ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
+  return useZeroDisplay("viewer-profile", materialize, enabled, read, false, false, "viewer.profile") as ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** One of the viewer's own API keys: the public half, its name and dates, never its salt or hash. */
@@ -642,7 +649,7 @@ export type ZeroApiKeyRuns = ZeroApiKey & { readonly runs: readonly ZeroApiKeyRu
 export function useZeroApiKeyRuns(prefix: string, enabled: boolean): ZeroApiKeyRuns | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const connected = useZeroConnected();
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.apiKeys.runs({ prefix }), { ttl: ZERO_QUERY_TTL }), [prefix]);
-  const answer = useZeroDisplay(prefix ? JSON.stringify(["api-key-runs", prefix]) : undefined, materialize, enabled && !!prefix);
+  const answer = useZeroDisplay(prefix ? JSON.stringify(["api-key-runs", prefix]) : undefined, materialize, enabled && !!prefix, undefined, false, false, "apiKeys.runs");
   return (answer === ZERO_PENDING || connected ? answer : undefined) as ZeroApiKeyRuns | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
@@ -986,7 +993,7 @@ const pickAgentVerdictViewer = (row: ZeroAgentVerdictViewer): ZeroAgentVerdictVi
 /** Wait for the first committed build, even if its roster is empty. */
 export function useZeroAgentVerdicts(userId: string, plugin: boolean, enabled = true) {
   const rows = useZeroRows(userId, plugin ? openPluginVerdicts : openTrialVerdicts, pickAgentVerdictViewer, !!userId && enabled,
-    { emptyIsPending: true, fallbackOnDisconnect: true, read: "agentVerdicts.list" });
+    { emptyIsPending: true, fallbackOnDisconnect: true, read: "agentVerdicts.list", seenScope: plugin ? "agentVerdicts.list:plugin" : "agentVerdicts.list:trial" });
   const waiting = Array.isArray(rows) && rows.some(/** A dirty marker is still awaiting its first build. */ (row) => row.dirtyVersion !== null);
   const pending = useZeroPendingDeadline(waiting ? ZERO_PENDING : undefined,
     `agent-verdict-build:${userId}:${plugin}`, false, "agentVerdicts.list");
@@ -1122,7 +1129,7 @@ export function useZeroPluginSources(plugin: string, enabled: boolean) {
       destroy: () => view.destroy(),
     };
   }, [plugin]);
-  return useZeroDisplay(plugin, materialize, enabled) as
+  return useZeroDisplay(plugin, materialize, enabled, undefined, false, false, "plugins.sources") as
     ZeroPluginSources | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
@@ -1194,6 +1201,7 @@ export function useZeroReplica(): boolean {
  *  `read` names a read whose REST fallback is reported; an overlay that REST always answers beside leaves it out.
  *  Review finding shown invalid: names are free strings declared beside their query (ticket 02), so a lane adding a read edits no shared list. */
 type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string, toId: string) => boolean); readonly read?: string;
+  /** Stable per-query scope for client-level seen tracking when `read` is absent or shared across variants. */ readonly seenScope?: string;
   /** A list with an event-backed fallback must re-read after its replica disconnects. */ readonly fallbackOnDisconnect?: boolean;
   /** Accept only the current listener's rows and mark even a first complete absence for a fresh REST read. */ readonly scopeToListener?: boolean;
   /** Held rows run the deadline too, for a read whose caller cannot show them as the asked id's answer. */ readonly heldExpires?: boolean } & (
@@ -1501,19 +1509,21 @@ function nextListenerRevocation() {
 }
 
 /** The rows' answer before the deadline ends a pending one (rows, a revocation marker, pending or undefined), and whether its rows are held; *deadlineKey* (viewer and id) keys REST's hold. */
-function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, fallbackOnDisconnect = false, scopeToListener = false, read: readName }: ZeroRowsOptions): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
+function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, fallbackOnDisconnect = false, scopeToListener = false, read: readName, seenScope }: ZeroRowsOptions): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch, hidden } = useZeroConnectionWait(zero);
   const noClient = useZeroNoClientReason();
+  const seenKey = JSON.stringify(["rows", seenScope ?? readName ?? "", deadlineKey]);
   const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; held?: Row[]; complete?: boolean; revokedAt?: number; seenNonEmpty?: boolean }>();
   // A silent intervening view must retire the previous listener's answer even if the same id returns.
   if (scopeToListener && read && (!enabled || read.zero !== zero || read.id !== id)) setRead(undefined);
   useEffect(() => {
     if (!zero || !enabled || !id || !connected) return;
     let active = true;
-    let seen = false;
     const view = open(zero, id);
+    const history = emptyIsAnswer === true ? undefined : retainZeroHistory(zero, seenKey);
+    let seen = history?.entry.seen ?? false;
     view.addListener((rows, resultType) => {
       if (!active) return;
       const picked = [...(rows as Iterable<Row>)].map(pick);
@@ -1522,6 +1532,7 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
       if (picked.length) markFirstRows();
       const incomplete = resultType === "incomplete";
       const complete = resultType === "complete" || incomplete;
+      if (history && resultType === "complete" && picked.length) history.entry.seen = true;
       const revokedAt = scopeToListener && !picked.length ? nextListenerRevocation() : undefined;
       const hadRows = seen;
       setRead((previous) => {
@@ -1542,13 +1553,15 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
         // An incomplete combined view has listed ids without rows; drop to REST immediately without flagging revoked.
         if (incomplete) return { zero, id, epoch, complete, held, seenNonEmpty: priorNonEmpty, rows: undefined };
         if (emptyIsAnswer !== true && (seen || priorNonEmpty) && !picked.length && complete) {
-          return { zero, id, epoch, complete, held, seenNonEmpty: true, revokedAt: Date.now() };
+          return { zero, id, epoch, complete, held, seenNonEmpty: true, revokedAt: nextListenerRevocation() };
         }
         return { zero, id, epoch, complete, held, seenNonEmpty, rows: complete && (Boolean(emptyIsAnswer) || picked.length) ? picked : undefined };
       });
     });
-    return () => { active = false; view.destroy(); };
-  }, [zero, enabled, id, open, pick, connected, epoch, keepWhilePending, emptyIsAnswer, scopeToListener]);
+    return /** Release the list after its view stops delivering. */ () => {
+      active = false; view.destroy(); history?.release();
+    };
+  }, [zero, enabled, id, open, pick, connected, epoch, keepWhilePending, emptyIsAnswer, scopeToListener, seenKey]);
   /** The answer, and why REST is to give it when it is. */
   const settle = (): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; reason?: FallbackReason; held?: boolean } => {
     if (!enabled || !id) return { answer: undefined };
@@ -1635,7 +1648,7 @@ export function useZeroCampaign(campaignId: string | undefined, enabled: boolean
       destroy: () => view.destroy(),
     };
   }, [campaignId]);
-  return useZeroDisplay(campaignId, materialize, enabled) as ZeroCampaignDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
+  return useZeroDisplay(campaignId, materialize, enabled, undefined, false, false, "campaigns.get") as ZeroCampaignDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** Every campaign the viewer's keys open, with the benchmark its card names; an empty list is an answer. */
@@ -1654,7 +1667,7 @@ const pickCampaign = (row: ZeroCampaign): ZeroCampaign => ({ ...row });
 
 /** The live rows of the cards on screen, one page at most. */
 export function useZeroCampaignCards(campaignIds: readonly string[], enabled: boolean): ZeroCampaign[] | { zeroReadRevokedAt: number } | undefined {
-  return settled(useZeroRows(campaignIds.join(",") || undefined, openCampaignCards, pickCampaign, enabled));
+  return settled(useZeroRows(campaignIds.join(",") || undefined, openCampaignCards, pickCampaign, enabled, { seenScope: "campaigns.viewport" }));
 }
 
 /** The shared standings snapshot, whose payload is null until it is built. */
@@ -1691,7 +1704,7 @@ const pickJob = ({ jobId, status, startedAt }: ZeroJob): ZeroJob => ({ jobId, st
 
 /** The live status of the runs on screen, up to the query's 100; REST answers while the replica has none. */
 export function useZeroJobs(jobIds: readonly string[], enabled: boolean): ZeroJob[] | { zeroReadRevokedAt: number } | undefined {
-  return settled(useZeroRows(jobIds.slice(0, 100).join(",") || undefined, openJobs, pickJob, enabled));
+  return settled(useZeroRows(jobIds.slice(0, 100).join(",") || undefined, openJobs, pickJob, enabled, { seenScope: "jobs.viewport" }));
 }
 
 /** One source's stored run group row: its id and the summary REST rebuilds a group from. */
@@ -1773,7 +1786,7 @@ const openOwnRunGroupList = (zero: Zero<Schema>, key: string) => {
 
 /** The viewer's own stored group rows of a source; the server syncs no other person's group. */
 export function useZeroOwnRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows(JSON.stringify([source.kind, source.id]), openOwnRunGroupList, pickRunGroupRow, enabled);
+  return useZeroRows(JSON.stringify([source.kind, source.id]), openOwnRunGroupList, pickRunGroupRow, enabled, { seenScope: "runGroups.ownForSource" });
 }
 
 /** The replica view of one runs list window, keyed by its serialised args. */
