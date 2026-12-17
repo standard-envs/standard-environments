@@ -58,6 +58,8 @@ SET TimeZone TO 'UTC';
 SET DateStyle TO 'ISO, YMD';
 SET IntervalStyle TO 'postgres';
 SET bytea_output TO 'hex';
+-- The cutover checks pg_database.datlocprovider, which requires PostgreSQL 15 or later.
+-- Keep exact float output. Rounding for pre-12 servers can hide differences between stored values.
 SET extra_float_digits TO 3;
 SELECT format(
   $query$SELECT %L || E'\t' || count(*) || E'\t' ||

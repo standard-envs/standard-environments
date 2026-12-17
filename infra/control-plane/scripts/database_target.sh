@@ -222,11 +222,8 @@ restore_public_archive_atomically() {
   local archive="$1"
   {
     printf '%s\n' 'BEGIN;' 'DROP SCHEMA public CASCADE;' 'CREATE SCHEMA public;'
-    if pg_restore "${archive}" --file=- --clean --if-exists --no-owner --no-acl; then
-      printf '%s\n' 'COMMIT;'
-    else
-      printf '%s\n' 'ROLLBACK;'
-      exit 1
-    fi
+    # PostgreSQL warns on the second BEGIN and keeps the schema changes in the same transaction.
+    # Let pg_restore emit the final COMMIT so large objects cannot commit before the indexes.
+    pg_restore "${archive}" --file=- --single-transaction --clean --if-exists --no-owner --no-acl
   } | psql "${TARGET_DATABASE_URL}" -X -v ON_ERROR_STOP=1 >/dev/null
 }

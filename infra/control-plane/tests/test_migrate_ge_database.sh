@@ -254,4 +254,42 @@ if grep -Fq 'TARGET_DATABASE_URL=' <<<"${runtime_env}"; then
   exit 1
 fi
 
+# Model the transaction boundaries PostgreSQL 18 emits for a large object before an index.
+pg_restore() {
+  local single=false
+  [[ " $* " == *" --single-transaction "* ]] && single=true
+  "${single}" && echo 'BEGIN;'
+  echo 'CREATE TABLE public.probe (id integer);'
+  "${single}" || echo 'BEGIN;'
+  echo 'SELECT pg_catalog.lo_open(24001, 131072);'
+  echo 'SELECT pg_catalog.lo_close(0);'
+  "${single}" || echo 'COMMIT;'
+  [[ "$1" != broken.dump ]] || return 1
+  echo 'CREATE UNIQUE INDEX probe_key ON public.probe (id);'
+  if "${single}"; then echo 'COMMIT;'; fi
+}
+
+# Capture what the helper sends to the target without opening a database.
+psql() {
+  cat >"${test_dir}/restore.sql"
+}
+
+restore_public_archive_atomically complete.dump
+if ! awk '
+  /^BEGIN;/ { active = 1 }
+  /^DROP SCHEMA public / { dropped = active }
+  /^CREATE SCHEMA public;/ { replaced = dropped && active }
+  /^CREATE UNIQUE INDEX / { indexed = replaced && active }
+  /^COMMIT;/ { commits++; active = 0 }
+  END { exit !(indexed && commits == 1 && !active) }
+' "${test_dir}/restore.sql"; then
+  echo "schema replacement and index creation must commit together" >&2
+  cat "${test_dir}/restore.sql" >&2
+  exit 1
+fi
+if restore_public_archive_atomically broken.dump || grep -q '^COMMIT;' "${test_dir}/restore.sql"; then
+  echo "incomplete archive succeeded or committed a partial restore" >&2
+  exit 1
+fi
+
 echo "cutover guard tests passed"
