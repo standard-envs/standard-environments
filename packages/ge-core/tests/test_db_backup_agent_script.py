@@ -69,10 +69,20 @@ if args[:3] == ["storage", "objects", "list"]:
             free.write(os.environ["FAKE_DRYRUN_FREE_GIB"])
     for key in keys:
         size = os.path.getsize(os.path.join(bucket, key))
+        size = os.environ.get("FAKE_LISTED_BYTES", size)
         print(f"sha256/{{key}}\\t{{size}}\\t2026-08-29T04:59:12+0000")
     sys.exit(0)
 if args[:2] == ["storage", "cp"]:
     shutil.copy(os.path.join(bucket, args[2].removeprefix(prefix)), args[3])
+    if os.environ.get("FAKE_STALL"):
+        import signal
+        signal.alarm(5)
+        print(os.getpid(), flush=True)
+    if os.environ.get("FAKE_COPY_FREE_GIB"):
+        with open(os.path.join(root, "free-gib"), "w") as free:
+            free.write(os.environ["FAKE_COPY_FREE_GIB"])
+    if os.environ.get("FAKE_STALL"):
+        signal.pause()
     sys.exit(0)
 dest = args[-1]
 mirror = args[-2].removeprefix("gs://")
@@ -561,6 +571,73 @@ def test_repairs_stop_when_the_disk_falls_under_the_floor(mac: Mac) -> None:
     assert done.returncode == 1
     assert copy.read_bytes() == GOOD[:4]
     assert "free" in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("listed_bytes", [2**30, 2**30 + 1])
+def test_repair_must_fit_above_the_floor(mac: Mac, listed_bytes: int) -> None:
+    """One GiB of headroom permits exactly one GiB, never one byte more."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    mac.env.update(GE_BACKUP_MIN_FREE_GB="50", FAKE_LISTED_BYTES=str(listed_bytes))
+    _free(mac, 51)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    fits = listed_bytes == 2**30
+    assert done.returncode == (0 if fits else 1), done.stdout + done.stderr
+    assert any("storage cp" in line for line in mac.calls()) == fits
+    assert copy.read_bytes() == (GOOD if fits else GOOD[:4])
+
+
+def test_final_repair_checks_free_space_before_replacing(mac: Mac) -> None:
+    """A fast last download can cross the floor between safety samples."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    mac.env.update(GE_BACKUP_MIN_FREE_GB="50", FAKE_COPY_FREE_GIB="49")
+    _free(mac, 51)
+    (mac.root / "bash_env").write_text('sleep() { wait "$!"; }\n')
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1, done.stdout
+    assert "free" in done.stdout + done.stderr
+    assert copy.read_bytes() == GOOD[:4]
+    assert list(copy.parent.iterdir()) == [copy]
+
+
+@pytest.mark.parametrize("stop", ["parent", "low", "unreadable"])
+def test_stalled_repair_stops_before_unlock(mac: Mac, stop: str) -> None:
+    """Parent TERM and an unsafe disk both stop and reap a stalled repair."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    _free(mac, 51)
+    mac.env.update(GE_BACKUP_MIN_FREE_GB="50", FAKE_STALL="1")
+    if stop != "parent":
+        mac.env["FAKE_COPY_FREE_GIB"] = "49" if stop == "low" else "?"
+    run = subprocess.Popen(
+        ["bash", str(mac.root / "scripts" / "nightly.sh")],
+        env=mac.env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    copier = None
+    try:
+        assert run.stdout is not None
+        assert b"database dump ok" in run.stdout.readline()
+        copier = int(run.stdout.readline())
+        if stop == "parent":
+            run.terminate()
+        out, err = run.communicate(timeout=3)
+        assert run.returncode == (143 if stop == "parent" else 1), (out, err)
+        with pytest.raises(ProcessLookupError):
+            os.kill(copier, 0)
+        with (mac.root / "ge-cas" / ".ge-backup.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert copy.read_bytes() == GOOD[:4]
+        assert list(copy.parent.iterdir()) == [copy]
+    finally:
+        if copier is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(copier, signal.SIGKILL)
+        run.kill()
+        run.communicate()
 
 
 def test_the_night_after_a_repair_is_quiet(mac: Mac) -> None:

@@ -94,8 +94,12 @@ Every night at 04:00 local time a launchd agent on the operator's Mac runs
 The run takes the CAS lock and clears leftover repair downloads first. Before and during the run-data copy, the night checks free space on its folder (`df -Pk`): under
 50 GiB (`GE_BACKUP_MIN_FREE_GB`), or when the check itself fails, it skips or stops the copy and
 notifies you, since CAS uploads are not size-capped per user and could otherwise fill the Mac.
-Repairs check the floor before each download and are skipped once the copy has tripped it.
-Stopping a run (`launchctl kickstart -k`, logout) also stops its copy.
+Repairs require enough space above the floor for the full listed object while the old copy
+stays in place. The agent samples free space during the repair pass at the copy interval
+(`GE_BACKUP_SPACE_CHECK_SECONDS`, default 10 seconds) and checks it again when each download
+ends. A failed check stops repairs and leaves the previous copy in place.
+On TERM, INT or HUP the agent stops the active copy. For a repair it signals the download
+process group and waits for the worker to exit before releasing the CAS lock.
 
 3. **Mirrors:** each `bucket/prefix` in `GE_BACKUP_MIRRORS` is copied as-is with
    `gcloud storage rsync --recursive` into `~/Backups/ge-mirror/<bucket>/<prefix>`. The installer
@@ -219,6 +223,9 @@ Restore into a new local `ge_test_*` database, never into Cloud SQL directly;
 mise run db-dumps:restore ~/Backups/ge-db/current/ge.dump ge_test_restore
 ```
 
+The restore ignores `PGHOSTADDR`, `PGSERVICE` and `PGSERVICEFILE` so inherited libpq settings
+cannot redirect the connection. The server URI must use `localhost`, `127.0.0.1` or `[::1]`.
+
 It prints the restored database's Alembic head, which must equal `alembic_head` in
 `~/Backups/ge-db/current/ge.json`. Putting a restored copy back into production is a cutover, done
 with the [cutover runbook](cloud-sql-database-cutover.md)'s fences and verification.
@@ -271,6 +278,9 @@ to export those databases. Treat direct Cloud SQL export authority as
 database-read authority; the script's destination checks are not an IAM
 restriction on that operator. A future automated principal needs separate
 review of destination enforcement, not a new direct export grant here.
+Terraform compares the reader with the export operator and both instance accounts without
+regard to case. The export script also ignores case when comparing the two account emails
+for submission and verification.
 The independent reader gets bucket and object viewer access to that bucket
 plus project-number lookup on the backup project. Service-account readers
 must belong to the backup project; source-project service agents and other

@@ -15,6 +15,9 @@ RESTORE = ROOT / "infra" / "db-dumps" / "restore.sh"
 
 # psql and pg_restore as restore.sh calls them: each logs its arguments.
 FAKE = """#!/bin/sh
+if [ -n "${PGHOSTADDR-}${PGSERVICE-}${PGSERVICEFILE-}" ]; then
+  echo "inherited destination" >>"$FAKE_LOG"
+fi
 echo "$(basename "$0") $*" >>"$FAKE_LOG"
 case "$*" in *alembic_version*) echo 183b1c2d3e4f ;; esac
 """
@@ -227,6 +230,29 @@ def test_restore_refuses_missing_python3_before_creating_database(
     assert done.returncode == 2
     assert "python3" in done.stderr
     assert not (tmp_path / "calls").exists()
+
+
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "[::1]"])
+def test_restore_ignores_libpq_destination_overrides(
+    tools: dict[str, str], tmp_path: Path, host: str
+) -> None:
+    """Neither a direct override nor a service can redirect a local restore."""
+    service = tmp_path / "pg_service.conf"
+    service.write_text("[other]\nhostaddr=192.0.2.2\n")
+    server = f"postgresql://ge@{host}:5432"
+    tools.update(
+        GE_DB_DUMP_RESTORE_SERVER=server,
+        PGHOSTADDR="192.0.2.1",
+        PGSERVICE="other",
+        PGSERVICEFILE=str(service),
+    )
+    done = _restore(tools, str(tmp_path / "night.dump"))
+
+    assert done.returncode == 0, done.stderr
+    calls = (tmp_path / "calls").read_text()
+    assert "inherited destination" not in calls
+    assert calls.count(f"{server}/postgres") == 2
+    assert calls.count(f"{server}/ge_test_restore") == 2
 
 
 @pytest.mark.parametrize("name", ["ge", "postgres", "ge_test", "ge_test_x; drop"])
