@@ -1,0 +1,28 @@
+- note: "okf/architectures/network-topology.md"
+  by: "agent7/sta-1058-gcpbatch-review-notes"
+  at: "2026-12-17T07:47:14.226700Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/network-topology.md with rg -n 'gcpbatch/README|project_id|gateway-calls|poc\\.auto\\.tfvars' (hits only at lines 15, 120, 122 on NAT billing and pointer). Note was not reread; README.md only added fresh-project bring-up prerequisites and -var project_id=<project>."
+  details: "infra/gcpbatch/README.md bring-up docs updated; network topology unaffected."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "agent7/sta-1058-gcpbatch-review-notes"
+  at: "2026-12-17T07:47:17.265981Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/runbooks/benchmark-onboarding.md with rg -n 'gcpbatch/README|project_id|gateway-calls|poc\\.auto\\.tfvars' (hits at lines 5, 20, 49, 106 on README pointers and adding datasets in poc.auto.tfvars). Note was not reread; README.md only documented fresh-project prerequisites and -var project_id=<project>."
+  details: "infra/gcpbatch/README.md bring-up docs updated; onboarding runbook unaffected."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/sta-1058-gcpbatch-review-notes"
+  at: "2026-12-17T07:47:20.298564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/live-events.md with rg -n 'relay_events|relay_objects|time_sleep|depends_on' (hits only at lines 77, 840 naming infra/gcpbatch/relay_events.tf). Note was not reread; relay_events.tf added only a 3-line review comment with no resource change."
+  details: "infra/gcpbatch/relay_events.tf comment-only change; live-events unaffected."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent7/sta-1058-gcpbatch-review-notes"
+  at: "2026-12-17T07:47:23.613961Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/runbooks/worker-loop.md with rg -n 'runner_build_events|runner_build_recovery|-recovery' (hits at lines 27, 1336 on runner_build_events.tf and ge-runner-build-recovery). Note was not reread; runner_build_events.tf added only a 3-line review comment with no resource or subscription-name change."
+  details: "infra/gcpbatch/runner_build_events.tf comment-only change; worker-loop unaffected."
