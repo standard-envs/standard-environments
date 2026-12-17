@@ -97,6 +97,7 @@ def log_path(entry: dict[str, object], logs: Path) -> Path:
 
 
 def append(entries: Iterable[dict[str, object]], logs: Path) -> None:
+    """Create the logs folder and append each entry to its dated log."""
     logs.mkdir(parents=True, exist_ok=True)
     handles: dict[Path, list[str]] = {}
     for entry in entries:
@@ -107,7 +108,12 @@ def append(entries: Iterable[dict[str, object]], logs: Path) -> None:
             f"{stamp} {str(message).rstrip()}\n"
         )
     for path, lines in handles.items():
-        with path.open("a", encoding="utf-8") as handle:
+        with os.fdopen(
+            os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600),
+            "a",
+            encoding="utf-8",
+        ) as handle:
+            os.fchmod(handle.fileno(), 0o600)
             handle.writelines(lines)
 
 
@@ -152,12 +158,19 @@ class Cursor:
         return cursor
 
     def save(self, path: Path) -> None:
+        """Write the cursor atomically, replacing any earlier state file."""
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(f".{path.name}.tmp")
         state = {"at": self.at, "seen": self.seen, "start": self.start}
         if self.pending:
             state["pending"] = self.pending
-        temporary.write_text(json.dumps(state))
+        with os.fdopen(
+            os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
+            "w",
+            encoding="utf-8",
+        ) as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(json.dumps(state))
         os.replace(temporary, path)
 
 
