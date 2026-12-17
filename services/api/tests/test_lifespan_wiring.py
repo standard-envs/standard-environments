@@ -30,7 +30,7 @@ import ge_api.services.round_registry_ask as round_registry_ask
 import ge_api.services.score_drain as score_drain
 import ge_core.adapters.factory as storage_factory
 from ge_api import cli
-from ge_api.deps import CurrentUser
+from ge_api.deps import CurrentUser, WorkOSProfiles
 from ge_api.main import create_app, lifespan
 from ge_api.performance import SLOW_STEP_CPU_SECONDS, _count_gc
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes
@@ -745,12 +745,16 @@ async def test_lifespan_starts_each_start_pass_with_its_sessions(
         ]
 
 
+@pytest.mark.parametrize("api_key", [None, "startup-workos-key"])
 async def test_caller_identity_and_router_follow_each_lifespan(
-    lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch
+    lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch, api_key: str | None
 ) -> None:
     """A composed route borrows this startup's provider and closes before it."""
     monkeypatch.setenv("GE_IDENTITY__BACKEND", "oidc")
-    settings = ApiSettings(workos_api_key=SecretStr("unused"))
+    monkeypatch.setenv("GE_IDENTITY__OIDC_ISSUER", "https://api.workos.com/")
+    monkeypatch.setenv("GE_IDENTITY__WORKOS_CLIENT_ID", "client_startup")
+    monkeypatch.delenv("WORKOS_API_KEY", raising=False)
+    settings = ApiSettings(workos_api_key=SecretStr(api_key) if api_key else None)
     events = lifespan_stubs.events
 
     @asynccontextmanager
@@ -784,15 +788,26 @@ async def test_caller_identity_and_router_follow_each_lifespan(
         assert request.app.state.feature is lifespan_stubs.sessionmaker
         return user.user_id
 
+    @router.get("/settings/test-profiles")
+    async def read_profiles(profiles: WorkOSProfiles) -> str:
+        """Resolve the same profile client as invitation acceptance and decline."""
+        return profiles.provider
+
     app = create_app(settings, oidc_factory=provider)
     app.include_router(router)
     for start in (1, 2):
         async with app.router.lifespan_context(app):
-            assert app.state.workos_users is None
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client:
                 response = await client.get("/settings/test-feature")
+                profiles = await client.get("/settings/test-profiles")
+            if api_key is None:
+                assert app.state.workos_users is None
+                assert profiles.status_code == 503
+            else:
+                assert profiles.status_code == 200
+                assert profiles.json() == "oidc:https://api.workos.com/:client_startup"
             assert response.json() == f"user-{start}"
             assert response.headers["cache-control"] == "private, no-store"
         assert events[-4:] == [

@@ -255,16 +255,16 @@ async def _ports_lifespan(
     provider = None
     principal_repository = None
     if core_settings.identity.backend is IdentityBackend.OIDC:
+        if api_settings.workos_api_key:
+            app.state.workos_users = WorkOSUsers(
+                api_settings.workos_api_key.get_secret_value(),
+                workos_provider(core_settings.identity),
+            )
         if oidc_factory is not None:
             provider = await resources.enter_async_context(
                 oidc_factory(core_settings, api_settings, app.state.sessionmaker)
             )
         else:
-            if api_settings.workos_api_key:
-                app.state.workos_users = WorkOSUsers(
-                    api_settings.workos_api_key.get_secret_value(),
-                    workos_provider(core_settings.identity),
-                )
             principal_repository = DatabasePrincipalRepository(
                 app.state.sessionmaker, workos_users=app.state.workos_users
             )

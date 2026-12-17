@@ -94,6 +94,8 @@ running product or its data.
    lifespan. On OIDC deployments the factory receives core settings, API settings
    and the session factory. Its async context supplies an `IdentityProvider` and
    closes before engine disposal. The API still checks durable keys first.
+   With OIDC and a WorkOS API key, invitation acceptance and decline use the
+   WorkOS profile client even when the application supplies its own provider.
    Development keeps its header provider.
 
    `ge_worker.main.main(factory=..., oidc_factory=...)` accepts the same identity
