@@ -152,7 +152,8 @@ record holds the parts later PRs build on.
      counts under and the forks returned to it, and manifest `held_families`. A digest reaches
      the benchmarks with totals in that configuration, and `everything` reaches every benchmark.
      A family's debt names its families, and any other debt is whole.
-   - *The reader step.* `store_reader_debt` ends `rebuild_benchmark`. Under the owner lock it
+   - *The reader step.* `store_reader_debt` runs after rounds and before the Model and Standard
+     reader pages in `rebuild_benchmark`. Under the owner lock it
      rewrites the answer and deletes exactly the debt rows it read, in one commit. The rewrite is
      narrowed when every debt names families and the answer is covered, and whole otherwise. A
      failure keeps the debt and fails the pass, which the workflow reruns, and
@@ -258,8 +259,9 @@ record holds the parts later PRs build on.
     including the implicit legacy group on an untouched benchmark. On a private benchmark, the
     ordinary audience can see different runs and task versions from the owner. The scorer
     chooses the default and other partitions from the readers' inputs. Each row in
-    `analyze_reader_group_stats` belongs to one benchmark, group and partition. It keeps the audience-specific page id and evidence parts as in
-    decision 10. Zero does not publish the table. A group the scorer refuses gets a stamped
+    `analyze_reader_group_stats` belongs to one benchmark, group and partition. It keeps the
+    audience-specific page id and evidence parts as in decision 10.
+    Zero does not publish the table. A group the scorer refuses gets a stamped
     row without a page. A group that loses its last eligible attempt can have a real empty page.
     Summaries and dataset setups remain separate work. STA-880 owns serving and access checks.
 
@@ -347,8 +349,11 @@ record holds the parts later PRs build on.
   lock on each until it commits, so it ships in a release of its own, before STA-879a's.
 - STA-879a's migration (`879a6b3e4d21`) ships in its own release. Its foreign key holds a
   SHARE ROW EXCLUSIVE lock on `custom_benchmarks` until commit, blocking writes. On scratch
-  PostgreSQL 18.7 with one benchmark, seven tasks, six runs and 20 trials, the upgrade took
-  131 ms including Alembic setup and connection time (2026-12-17, `b6e076451`).
+  PostgreSQL with 17 synthetic benchmarks, matching the production count on 2026-12-17,
+  a competing writer lock triggered the migrator's two-second lock timeout. After release of
+  that lock and a five-second backoff, the successful CREATE through commit acknowledgement
+  took 9.08 ms (`95a346936`). This bounds the local hold. Each lock wait has its own timeout,
+  and the migrator sets no total retry limit.
 
 ## Rejected
 

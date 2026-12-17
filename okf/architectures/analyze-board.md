@@ -1474,9 +1474,11 @@ step leaves the stored rows alone.
 - **Inputs.** Runs, slots and legacy task sources use `shared_group` with the benchmark and no
   account. This excludes owner-only runs, draft overrides and runs with an unapproved generated
   task. Saved aliases use the same task access as the readers' family choices. Snapshot metadata
-  follows the live legacy rule for a non-owner who submitted no runs. On live published
-  benchmarks the snapshot check requires shared runs or public members for an unpinned
-  snapshot. A hidden selected source leaves the legacy page's `source_unavailable` flag set.
+  follows the live legacy rule for a non-owner who submitted no runs. On private benchmarks,
+  a draft or unapproved run without the owner-only flag can make a revision digest and task
+  count visible. On live published benchmarks a snapshot needs a shared run or an unpinned
+  snapshot with a nonempty list of public members. A hidden selected source leaves the legacy
+  page's `source_unavailable` flag set.
 - **Storage.** The key is `(benchmark_id, group_id, partition_id)`, with an empty string for
   no partition. Each surviving key keeps its board id. The row holds the saved position, default
   flag, task keys, score flags, sort orders and coverage of complete and incomplete rows.
@@ -2658,22 +2660,17 @@ debt writes. These steps sit inside `readers_ms` when the debt step runs; the re
 unclassified. A failed or cancelled pass can log partial timings, and query time includes
 database, network and result transfer. The totals writer can also run in another timed pass.
 
-The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where in the pass
-the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
-`rebuild_model_group_settings`,
-the public listing refresh, which only a `kind=listing` pass has, and the rounds store,
-which `rebuild_benchmark` runs at its end and `rebuild_dataset` runs for the dataset's rounds
-header right after the creator totals step, which only `rebuild_dataset` runs, first (STA-254),
-the reader debt step (`store_reader_debt`), which `rebuild_benchmark` runs after the rounds
-store, and `other_ms`, the pass's time less
-the seven phases. The listing refresh is one phase and is not split further. Each field is
-rounded to a millisecond on its own, so `total_ms` is logged as the sum of the seven logged
-phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time
-by a few ms. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A standard group
-and a model setup run the same code, so a step is summed across both. Before rounding, the
-non-reader steps sum to no more than `groups_ms + judge_ms + setups_ms`; once rounded, they can
-differ from it by a millisecond or two. The judge step stores its board through the same
-`_store_board`, so its `parts_ms` and `inputs_ms` are in those steps too:
+The **phases** (`REBUILD_PHASES`) divide the pass into non-overlapping times. A benchmark
+pass builds setups, groups and judge pairings, stores rounds, settles reader debt and then
+builds Model and Standard reader pages. A dataset pass starts with creator totals and the
+rounds header (STA-254), then handles groups, judge pairings and setups. The listing refresh
+has its own pass. `other_ms` accounts for time outside those phases. The logger rounds each
+field to milliseconds, then sums the eight phase fields and `other_ms` to get `total_ms`.
+This can differ from the elapsed time by a few milliseconds.
+
+The **steps** (`REBUILD_STEPS`) measure kinds of work across phases. For example, both owner
+and reader Standard pages contribute to `leaderboard_ms` and `page_ms`. The judge step
+uses `_store_board`, so it contributes to `parts_ms` and `inputs_ms` too.
 
 - `lock_ms`: the group's locks. A benchmark's group step key-shares the benchmark's row
   and then takes its advisory lock, so a wait behind an editor holding that row FOR UPDATE
@@ -2691,9 +2688,10 @@ differ from it by a millisecond or two. The judge step stores its board through 
   `store_board_keys` (the board's stored keys, Delivery through Zero).
 - `setup_wait_ms`: the wait for `lock_setup`.
 
-The counts: `groups` is group steps run, `partitions` is documents built, `held` is boards
-that returned early because a run was still going, and `again` is 1 when a mark arrived
-during the pass. `setups` is setups whose build started. A setup that fails still counts, as
+`groups` counts group steps run, `partitions` counts documents built and `held` counts boards
+that returned early because a run was still going. `again` is 1 when the pass asks for another,
+including when Standard finds a newer fresh stamp before writing. `setups` counts setups
+whose build started. A setup that fails still counts, as
 a failed group step does in `groups`, so `setups_ms` divided by `setups` is the time per
 attempt (`test_a_setup_whose_build_fails_still_counts_with_the_time_it_took`, deleted in STA-107).
 

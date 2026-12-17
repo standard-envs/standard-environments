@@ -83,6 +83,10 @@ def _snapshot_visible(
     if public:
         group_rule = shared_group(None)
     elif principal is None:
+        # Review finding shown invalid for stored pages. A private grant reader who
+        # submitted no runs sees this metadata via run_group_evidence_allowed.
+        # Applying shared_group here would drop draft and unapproved revision
+        # counts that the live page lists. Run evidence still uses shared_group.
         group_rule = RunGroup.owner_only.is_(False)
     else:
         group_rule = run_group_evidence_allowed(principal)

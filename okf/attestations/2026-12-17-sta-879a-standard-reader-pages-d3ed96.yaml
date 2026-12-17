@@ -54,3 +54,17 @@
   status: unknown
   method: "Dependency-only: Searched these notes for db/tables/__init__.py, AnalyzeReaderGroupStats, analyze_reader_group_stats, reader_group_pages, reader_pages_ms and reader_folded_evidence. Checked the package diff and did not read the rest of these notes."
   details: "The package adds the import and export of AnalyzeReaderGroupStats. No metering, guide, submission or Task QA behavior changed."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T09:46:27.541846Z"
+  kind: reread
+  status: pass
+  method: "Rechecked reader debt order and migration lock consequences against rebuild_benchmark, the foreign key, migration_retry.py and the 17-parent scratch run at 95a346936."
+  details: "The migration retried after a two-second lock timeout. The successful local CREATE through commit acknowledgement took 9.08 ms."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T09:46:29.898736Z"
+  kind: reread
+  status: pass
+  method: "Rechecked Standard revision metadata against _snapshot_visible, run_group_evidence_allowed and the private and published scratch cases on 95a346936. Checked phase order against both rebuilds, Phase and timed_pass."
+  details: "Private revision counts match the live grant reader. Published snapshots use the shared scope. Reader pages are the eighth logged phase."
