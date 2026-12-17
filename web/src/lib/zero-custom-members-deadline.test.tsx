@@ -445,7 +445,7 @@ it("starts a benchmark's return fresh after its deadline and another benchmark's
   expect(await run.finish()).toEqual(finished(5, ["offset0@3500"]));
 });
 
-it("keeps a returning benchmark's earlier first page as its first answer, with no extension", /** A's first page at 200, B silent from 1 000, A again at 2 000: its fresh first page at 3 800 does not move REST from 5 000. */ async () => {
+it("restarts a returning benchmark's wait at its fresh first page, so its remaining pages arrive before REST", /** A's first page at 200, B silent from 1 000, A again at 2 000 waits for its fresh first page at 3 800, which restarts its wait to 6 800; remaining pages at 5 840 finish without REST. */ async () => {
   const run = await start("t14b-return-shown", { benchmarkId: A, enabled: true });
   await run.to(200);
   await run.window(A, 601, 0);
@@ -454,19 +454,18 @@ it("keeps a returning benchmark's earlier first page as its first answer, with n
   expect(run.state()).toMatchObject({ list: "pending" });
   await run.to(2000);
   await run.rerender({ benchmarkId: A, enabled: true });
-  expect(run.state()).toMatchObject({ list: "partial:100", rows: 100 });
+  expect(run.state()).toMatchObject({ list: "pending", rows: null });
   await run.to(3800);
   await run.window(A, 601, 0);
-  await run.to(4999);
-  expect(run.state()).toMatchObject({ list: "partial:100", rows: 100, rest: [], slow: 0 });
+  expect(run.state()).toMatchObject({ list: "partial:100", rows: 100 });
   await run.to(5000);
-  expect(run.state()).toMatchObject({ list: "rest", rest: ["offset0@5000"], slow: 1 });
+  expect(run.state()).toMatchObject({ list: "partial:100", rows: 100, rest: [], slow: 0 });
   await run.to(5840);
   await run.window(A, 601, 1);
   await run.window(A, 601, 2);
-  expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, rest: ["offset0@5000"] });
+  expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, rest: [], slow: 0 });
   expect(run.ids()).toEqual(taskIds(601));
-  expect(await run.finish()).toEqual(finished(6, ["offset0@5840"]));
+  expect(await run.finish()).toEqual(finished(6));
 });
 
 it("starts a benchmark's return fresh after its whole first visit and another benchmark's unknown answer", /** A whole at 200 with 50 tasks, B unknown at 1 500, A waits again from 2 000 with 601: first page 3 800, rest 5 840. */ async () => {
