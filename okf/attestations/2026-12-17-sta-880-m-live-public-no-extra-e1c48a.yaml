@@ -33,3 +33,24 @@
   status: unknown
   method: "Dependency-only: Searched campaigns.md at 4a69fc854 for extra, ordinary reader, reader page, stored page, reader_stored, leaderboard_reader_miss and analyze_reader. The extra hits (lines 60, 61, 138) are a parameter of follow_queued_jobs. Line 63, read in full, says round conversion reads a stored page as a completion does, a read this change does not touch. After the rebase campaigns.md is unchanged upstream (git diff --quiet fc9a8100b 71274b700). Did not read the converter code (round_completion.py, campaigns.py) or the rest of the note."
   details: "Named by the impact check because analyze-board.md changed; not edited."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "agent2/sta-880-m-live-public-no-extra"
+  at: "2026-12-17T11:14:28.090239Z"
+  kind: reread
+  status: pass
+  method: "Read at 6036b0d53, printed with line numbers in this command: ADR decision 11 (209-247), the analyze-board Served bullet (1424-1449), the custom-benchmarks paragraph (2005-2019), ordinary_reader.py 43-195, leaderboard_groups.py 123-129,143-144,233-245,322-331,367-381,471-475, benchmark_access.py 199-221, task_access.py 60-67,274-286 and leaderboard_model_groups.py 622-639; checked each cited line range against the printed code, including the new lineage citation (leaderboard_groups.py:367-381: non_direct and crossed_root filtered by live, lineage_ok = or_(~live, shared_ok)) and the shifted ordinary_reader.py:160-173 and :178-195. Not read: callers of these functions outside the ranges."
+  details: "The 4-line note at ordinary_reader.py:162-165 shifted the skip to :160-173 and the stored read to :178-195; decision 11 and the Served bullet now also cite the lineage walk beside the group, trial and task scopes."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent2/sta-880-m-live-public-no-extra"
+  at: "2026-12-17T11:14:28.090239Z"
+  kind: reread
+  status: pass
+  method: "Read at 6036b0d53, printed with line numbers in this command: ADR decision 11 (209-247), the analyze-board Served bullet (1424-1449), the custom-benchmarks paragraph (2005-2019), ordinary_reader.py 43-195, leaderboard_groups.py 123-129,143-144,233-245,322-331,367-381,471-475, benchmark_access.py 199-221, task_access.py 60-67,274-286 and leaderboard_model_groups.py 622-639; checked each cited line range against the printed code, including the new lineage citation (leaderboard_groups.py:367-381: non_direct and crossed_root filtered by live, lineage_ok = or_(~live, shared_ok)) and the shifted ordinary_reader.py:160-173 and :178-195. Not read: callers of these functions outside the ranges."
+  details: "The 4-line note at ordinary_reader.py:162-165 shifted the skip to :160-173 and the stored read to :178-195; decision 11 and the Served bullet now also cite the lineage walk beside the group, trial and task scopes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent2/sta-880-m-live-public-no-extra"
+  at: "2026-12-17T11:14:28.090239Z"
+  kind: reread
+  status: pass
+  method: "Read at 6036b0d53, printed with line numbers in this command: ADR decision 11 (209-247), the analyze-board Served bullet (1424-1449), the custom-benchmarks paragraph (2005-2019), ordinary_reader.py 43-195, leaderboard_groups.py 123-129,143-144,233-245,322-331,367-381,471-475, benchmark_access.py 199-221, task_access.py 60-67,274-286 and leaderboard_model_groups.py 622-639; checked each cited line range against the printed code, including the new lineage citation (leaderboard_groups.py:367-381: non_direct and crossed_root filtered by live, lineage_ok = or_(~live, shared_ok)) and the shifted ordinary_reader.py:160-173 and :178-195. Not read: callers of these functions outside the ranges."
+  details: "The 4-line note at ordinary_reader.py:162-165 shifted the skip to :160-173 and the stored read to :178-195; decision 11 and the Served bullet now also cite the lineage walk beside the group, trial and task scopes."
