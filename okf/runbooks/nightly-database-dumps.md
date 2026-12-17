@@ -98,8 +98,9 @@ Repairs require enough space above the floor for the full listed object while th
 stays in place. The agent samples free space during the repair pass at the copy interval
 (`GE_BACKUP_SPACE_CHECK_SECONDS`, default 10 seconds) and checks it again when each download
 ends. A failed check stops repairs and leaves the previous copy in place.
-On TERM, INT or HUP the agent stops the active copy. For a repair it signals the download
-process group and waits for the worker to exit before releasing the CAS lock.
+If TERM, INT or HUP arrives while a CAS copy, repair or mirror starts, the agent remembers
+the stop until it has the child PID. It sends TERM to the child and waits for it to exit
+before releasing the lock. The repair worker forwards TERM to its download process group.
 
 3. **Mirrors:** each `bucket/prefix` in `GE_BACKUP_MIRRORS` is copied as-is with
    `gcloud storage rsync --recursive` into `~/Backups/ge-mirror/<bucket>/<prefix>`. The installer

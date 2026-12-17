@@ -72,6 +72,13 @@ if args[:3] == ["storage", "objects", "list"]:
         size = os.environ.get("FAKE_LISTED_BYTES", size)
         print(f"sha256/{{key}}\\t{{size}}\\t2026-08-29T04:59:12+0000")
     sys.exit(0)
+stage = "repair" if args[1] == "cp" else "cas" if "--no-clobber" in args else "mirror"
+if os.environ.get("FAKE_STOP_AT") == stage:
+    import signal
+    signal.alarm(5)
+    with open(os.path.join(root, "started"), "w") as ready:
+        print(os.getpid(), file=ready)
+    signal.pause()
 if args[:2] == ["storage", "cp"]:
     shutil.copy(os.path.join(bucket, args[2].removeprefix(prefix)), args[3])
     if os.environ.get("FAKE_STALL"):
@@ -448,6 +455,53 @@ def test_only_the_copier_holds_the_cas_lock(mac: Mac) -> None:
     calls = mac.calls()
     holders = [calls[i - 1] for i, c in enumerate(calls) if "holds the lock fd" in c]
     assert len(holders) == 1 and "--no-clobber" in holders[0]
+
+
+@pytest.mark.parametrize(
+    ("stage", "number", "stop"),
+    [("cas", "1", "INT"), ("repair", "2", "TERM"), ("mirror", "3", "HUP")],
+)
+def test_shutdown_before_copy_pid_capture(
+    mac: Mac, stage: str, number: str, stop: str
+) -> None:
+    """A signal between launch and PID capture must stop the child before Bash exits."""
+    _bucket(mac, GOOD, GOOD[:4])
+    mac.env.update(
+        GE_BACKUP_MIRRORS="batch/jobs", FAKE_STOP_AT=stage, NUMBER=number, STOP=stop
+    )
+    os.mkfifo(mac.root / "started")
+    # At the PID assignment, wait for the selected downloader to announce itself.
+    (mac.root / "bash_env").write_text(
+        r"""
+sleep() { :; }
+set -T
+launch=0
+trap 'if [[ $BASH_COMMAND == "copier=\$!" ]]; then
+    launch=$((launch + 1))
+    if [[ $launch == "$NUMBER" ]]; then
+        trap - DEBUG
+        read -r pid <"$FAKE_ROOT/started"
+        echo "$pid" >"$FAKE_ROOT/pid"
+        kill -s "$STOP" "$$"
+    fi
+fi' DEBUG
+"""
+    )
+    result = subprocess.run(
+        ["bash", str(mac.root / "scripts" / "nightly.sh")],
+        env=mac.env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=3,
+    )
+    child = int((mac.root / "pid").read_text())
+    try:
+        assert result.returncode == 143
+        with pytest.raises(ProcessLookupError):
+            os.kill(child, 0)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(child, signal.SIGTERM)
 
 
 def test_a_stopped_run_takes_its_copy_down_with_it(mac: Mac) -> None:

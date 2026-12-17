@@ -10,3 +10,10 @@
   kind: reread
   status: pass
   method: "Checked the credential installation passage against the README install command, ge-relay.service group and frps.toml plugin path. Other sections were outside this check."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "codex/sta-1058-s2-public-hard"
+  at: "2026-12-17T11:13:08.116335Z"
+  kind: reread
+  status: pass
+  method: "Compared the shutdown paragraph against stop_copier, run_copy, both rsync call sites and the repair signal handler in infra/db-dumps/nightly.sh. No other passages rechecked in this step."
+  details: "Document shutdown during PID capture for CAS, repair and mirror copies."

@@ -34,12 +34,15 @@ free_kb() {
 
 # Stop the background copy, if one is running, and wait for it to exit.
 stop_copier() {
-  [[ -n "${copier}" ]] || return 0
-  kill "${copier}" 2>/dev/null
-  wait "${copier}" 2>/dev/null
+  trap '' TERM INT HUP
+  if [[ -n "${copier}" ]]; then
+    kill "${copier}" 2>/dev/null
+    wait "${copier}" 2>/dev/null
+  fi
+  exit 143
 }
 # A stopped run takes its copy with it, so no copy outlives the run that holds the lock.
-trap 'stop_copier; exit 143' TERM INT HUP
+trap stop_copier TERM INT HUP
 
 # Review (2026-10-05): bash has no docstrings; each function is described by the comment above it,
 # the convention every script in infra/db-dumps follows.
@@ -50,10 +53,16 @@ copy_errors() {
   sed 's/^\.*//' "$1" | grep '^ERROR'
 }
 
-# Watch the disk holding $1 until the background copy exits, then reap it under the lock.
-wait_for_copy() {
-  local dir="$1" free waited=0 status=0
+# Launch a copy, watch the disk holding $1 and reap the child under the lock.
+run_copy() {
+  local dir="$1" free waited=0 status=0 stop_requested=0
+  shift
+  # Remember a stop until we know which child to signal. Pass the repair heredoc through.
+  trap 'stop_requested=1' TERM INT HUP
+  "$@" <&0 &
   copier=$!
+  trap stop_copier TERM INT HUP
+  ((stop_requested == 0)) || stop_copier
   while kill -0 "${copier}" 2>/dev/null; do
     sleep 1
     waited=$((waited + 1))
@@ -75,8 +84,7 @@ wait_for_copy() {
 watched_copy() {
   local dir="$1" out="$2"
   shift 2
-  "$@" >"${out}" 2>&1 &
-  wait_for_copy "${dir}" && return 0
+  run_copy "${dir}" "$@" </dev/null >"${out}" 2>&1 && return 0
   if ((copy_exit != 0)); then
     # gcloud prints each file's error mid-run, among later copies, so the tail alone misses it.
     copy_errors "${out}" >&2
@@ -157,7 +165,7 @@ cas_copy() {
   fi
   GE_CAS_BEFORE="${before}" GE_CAS_FRESH="${fresh}" GE_CAS_DIFFER_FILE="${differ}" \
     GE_CAS_FLOOR_KB="${floor_kb}" GE_CAS_SRC="${src}" GE_CAS_DST="${dst}" \
-    python3 - <<'PY' &
+    run_copy "${dst}" python3 - <<'PY' || status=1
 import datetime, hashlib, os, signal, subprocess, sys, tempfile
 
 def stop_repair(signum, frame):
@@ -253,7 +261,6 @@ for url, local, meta in differ:
     failed = True
 sys.exit(1 if failed else 0)
 PY
-  wait_for_copy "${dst}" || status=1
   return "${status}"
 }
 
