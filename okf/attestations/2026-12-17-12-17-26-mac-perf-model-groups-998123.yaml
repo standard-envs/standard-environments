@@ -61,3 +61,10 @@
   status: pass
   method: "Read lines 1391-1393 against analyze_stats.py, where grep puts store_reader_model_pages at line 3080 at this branch's head. The rest of the note was not re-read in this record."
   details: "Line reference moved from 3077 to 3080 after the review fix added a note above it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/12-17-26-mac-perf-model-groups"
+  at: "2026-12-17T08:59:19.322589Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1390-1406 (the readers' Model groups page intro and its Evidence and Access bullets) against analyze_stats.py line 3159 (store_reader_model_pages), leaderboard_groups.py line 163 (visible_run_scope's no-principal shared_group term) and the no-principal benchmark-context branches of shared_group (benchmark_access.py 191-215) and _scoped_benchmark_member (task_access.py 274-290) at the rebased head 490f2885c plus this edit. The rest of the note was not re-read in this record."
+  details: "Rebase onto d9f744d28 (PR 4103): line references moved to 3159 and 163; the Access bullet now says that on a live published benchmark the readers' terms equal the owner's shared-reader terms, since each benchmark-context branch requires ~public_benchmark()."

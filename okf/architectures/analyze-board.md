@@ -1389,7 +1389,7 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
 
 ### The readers' Model groups page (STA-879, Model)
 
-A benchmark pass ends with `store_reader_model_pages` (`analyze_stats.py:3080`), after the
+A benchmark pass ends with `store_reader_model_pages` (`analyze_stats.py:3159`), after the
 reader step, timed as its `reader_pages` phase. It stores the benchmark's one model setup as
 ordinary readers see it. Nothing serves it yet (STA-880).
 
@@ -1399,7 +1399,10 @@ ordinary readers see it. Nothing serves it yet (STA-880).
   returns None and nothing is built.
 - **Access.** `build_reader_model_page` scores the setup with no principal. Its tasks are
   `task_visible_to(None, benchmark_id=B)` and its runs `shared_group(None, RunGroup,
-  benchmark_id=B)` (`leaderboard_groups.py:115`), the terms `reader_group_scope` counts with.
+  benchmark_id=B)` (`leaderboard_groups.py:163`), the terms `reader_group_scope` counts with.
+  On a live published benchmark both equal the shared-reader terms the owner's build takes
+  (ADR-0056 decision 1): each benchmark-context branch requires `~public_benchmark()`
+  (`task_access.py:286`, `benchmark_access.py:207`).
 - **Row.** `analyze_reader_model_stats` holds one row per setup. `_keep_page` derives its page
   id with audience `audience:ordinary`, so it differs from the owner's page id for the same
   coverage; owner page ids are unchanged. Zero does not publish the table, so the evidence parts
