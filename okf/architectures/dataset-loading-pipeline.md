@@ -366,8 +366,10 @@ For a task with a `team/` folder, the curator stages the root `task.toml` last.
 It binds declared plugin files to the stored version before computing the layer
 receipt and Harbor digest. It skips the source digest cache for that declaration
 because a plugin edit can change the stored bytes while the source file stays
-unchanged. The directory importer and the legacy tarball writer use the same
-fingerprint. Neither edits the source checkout.
+unchanged. Curation restores entry order after processing that declaration.
+Removing the last plugin removes a previous stamp, even when the directory
+has disappeared. Legacy tarballs fingerprint the regular modes they store.
+Neither path edits the checkout.
 
 The workflow and standalone `ge-ingest dataset-curate` share a digest cache beside the envelope root. A reusable row records a ctime observed on the source file's device before hashing. Both the file's mtime and ctime must strictly precede that reference. The curator observes the staging directory when it is on the same device, and it also observes source metadata as it walks a separate or read-only device. A qualifying stat match can reuse a verified pool blob without reading the source file. Equal or newer timestamps and cache rows without a recording reference use the existing staging and hashing path. Previously written cache rows require a full staging pass on the first curation after upgrade.
 

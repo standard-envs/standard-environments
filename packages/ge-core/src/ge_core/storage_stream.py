@@ -8,8 +8,9 @@ import base64
 import contextvars
 import hashlib
 import io
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from functools import partial
 from typing import IO, TYPE_CHECKING, Any
 
@@ -30,6 +31,45 @@ UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
 #: Objects a caller may have in flight at once, unless `StorageSettings` says otherwise.
 DEFAULT_UPLOAD_CONCURRENCY = 32
 _UPLOAD_CHUNK_QUANTUM = 256 * 1024
+
+
+@dataclass
+class _Upload:
+    """One active CAS write and whether a waiting caller received creation credit."""
+
+    task: asyncio.Task[bool]
+    claimed: bool = False
+
+
+class SharedUploads:
+    """Coalesce simultaneous writes to the same digest for one storage adapter."""
+
+    def __init__(self) -> None:
+        """Keep only in-flight writes."""
+        self._active: dict[tuple[asyncio.AbstractEventLoop, str], _Upload] = {}
+
+    async def create(
+        self, digest: str, operation: Callable[[], Coroutine[Any, Any, bool]]
+    ) -> bool:
+        """Give the first surviving waiter the write's creation result once."""
+        key = asyncio.get_running_loop(), digest
+        upload = self._active.get(key)
+        if upload is None:
+            upload = _Upload(asyncio.create_task(operation()))
+            self._active[key] = upload
+
+            def discard(completed: asyncio.Task[bool]) -> None:
+                """Release the write even if all its waiters were cancelled."""
+                self._active.pop(key, None)
+                if not completed.cancelled():
+                    completed.exception()
+
+            upload.task.add_done_callback(discard)
+        created = await asyncio.shield(upload.task)
+        if not created or upload.claimed:
+            return False
+        upload.claimed = True
+        return True
 
 
 class CorruptObject(ValueError):

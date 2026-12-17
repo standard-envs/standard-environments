@@ -73,6 +73,7 @@ from ge_core.storage_stream import (
     UPLOAD_CHUNK_BYTES,
     CorruptObject,
     HashingReader,
+    SharedUploads,
     VerifyingReader,
     read_exactly,
     run_blocking,
@@ -352,7 +353,7 @@ class GcsStorage:
         self._upload_concurrency = upload_concurrency
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
-        self._uploads: dict[str, asyncio.Task[bool]] = {}
+        self._uploads = SharedUploads()
         self._bytes_read = 0
         self._bytes_read_lock = threading.Lock()
         if native_client:
@@ -495,27 +496,6 @@ class GcsStorage:
     async def _finish_on_cancel(self, operation: Coroutine[Any, Any, _T]) -> _T:
         """Await *operation*; a cancel, however often repeated, waits for its end."""
         return await joined(asyncio.create_task(operation))
-
-    def _discard_upload(self, digest: str, task: asyncio.Task[bool]) -> None:
-        if self._uploads.get(digest) is task:
-            self._uploads.pop(digest, None)
-
-    async def _singleflight(
-        self, digest: str, operation: Callable[[], Coroutine[Any, Any, bool]]
-    ) -> tuple[bool, bool]:
-        task = self._uploads.get(digest)
-        leader = task is None
-        if task is None:
-            task = asyncio.create_task(operation())
-            self._uploads[digest] = task
-
-            def discard(completed: asyncio.Task[bool]) -> None:
-                self._discard_upload(digest, completed)
-                if not completed.cancelled():
-                    completed.exception()
-
-            task.add_done_callback(discard)
-        return await asyncio.shield(task), leader
 
     async def _reload(self, blob: Any, digest: str) -> int:
         try:
@@ -751,10 +731,10 @@ class GcsStorage:
     ) -> StoredObject:
         """Report payload size or only the bytes this writer created."""
         digest = digest_bytes(data)
-        created, leader = await self._singleflight(
+        created = await self._uploads.create(
             digest, lambda: self._upload_bytes(digest, data, content_type)
         )
-        size = len(data) if not newly_stored or (created and leader) else 0
+        size = len(data) if not newly_stored or created else 0
         return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
 
     async def _put_staged_file(
@@ -764,12 +744,12 @@ class GcsStorage:
         size: int,
         content_type: str | None = None,
     ) -> tuple[StoredObject, bool]:
-        created, leader = await self._singleflight(
+        created = await self._uploads.create(
             digest, lambda: self._upload_file(digest, source, size, content_type)
         )
         return (
             StoredObject(digest=digest, size_bytes=size, content_type=content_type),
-            created and leader,
+            created,
         )
 
     async def put_file(

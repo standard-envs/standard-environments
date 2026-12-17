@@ -601,7 +601,12 @@ class _ObjectStore:
         staging: Path | None = None
         # A later observation cannot qualify a digest from an earlier read.
         reference_ctime_ns = self.observe_reference(path_stat)
-        cached = self._absorb_from_pool(path_stat) if plugin_entries is None else None
+        cacheable = plugin_entries is None
+        cached = self._absorb_from_pool(path_stat) if cacheable else None
+        if cached is not None and relative == "task.toml":
+            raw = _object_path(self.root, cached[0]).read_bytes()
+            if version_plugins(raw, ()) != raw:
+                cached = None
         if cached is not None:
             digest, size = cached
             #: `_stage`'s post-read identity check, for the path that never reads.
@@ -612,10 +617,11 @@ class _ObjectStore:
             digest, size, staging = self._stage(
                 parent_fd, name, display, path_stat, limits
             )
-            if plugin_entries is not None:
+            if relative == "task.toml":
                 raw = staging.read_bytes()
-                versioned = version_plugins(raw, plugin_entries)
+                versioned = version_plugins(raw, plugin_entries or ())
                 if versioned != raw:
+                    cacheable = False
                     staging.write_bytes(versioned)
                     digest, size = digest_bytes(versioned), len(versioned)
         task.logical_bytes += size
@@ -631,7 +637,7 @@ class _ObjectStore:
         self.largest = max(self.largest, size)
         if staging is not None:
             self._place(digest, size, staging)
-            if self._cache is not None and plugin_entries is None:
+            if self._cache is not None and cacheable:
                 self._cache.record(path_stat, digest, reference_ctime_ns)
             self.cache_misses += 1
         else:
@@ -1214,6 +1220,8 @@ def _walk(
             )
         else:
             raise CurationRefused("path_forbidden", display)
+    if team:
+        entries.sort(key=lambda entry: PurePosixPath(entry.path))
 
 
 def _evidence(

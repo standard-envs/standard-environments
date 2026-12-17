@@ -641,3 +641,57 @@ async def test_team_receipts_race_for_one_declaration(
         0,
         (dest / "task.toml").stat().st_size,
     ]
+
+
+async def test_archive_fingerprint_survives_mode_normalization(
+    tmp_path, bundle_storage
+):
+    """An executable in a source tree becomes a regular file in a legacy archive."""
+    root = _team_tree(tmp_path)
+    (root / "team/plugins/sample/a").chmod(0o755)
+    original = await prepare_bundle(bundle_storage, root, layered=False)
+    dest = tmp_path / "download"
+    await bundle_storage.extract_dir(original.archive_digest, dest)
+    assert not (dest / "team/plugins/sample/a").stat().st_mode & 0o111
+    again = await prepare_bundle(bundle_storage, dest)
+    assert original.digest == again.digest
+
+
+async def test_archive_fingerprint_hashes_only_plugin_files(
+    tmp_path, bundle_storage, monkeypatch
+):
+    """Exclude world data and linked plugin directories from the extra hashing pass."""
+    from ge_core import layer_manifest
+
+    root = _team_tree(tmp_path)
+    (root / "world").write_bytes(b"large world")
+    seen = []
+    original = layer_manifest.sha256_file
+
+    def record(path):
+        """Record every file read by the archive fingerprint pass."""
+        seen.append(path.relative_to(root).as_posix())
+        return original(path)
+
+    monkeypatch.setattr(layer_manifest, "sha256_file", record)
+    await prepare_bundle(bundle_storage, root, layered=False)
+    assert seen == ["team/plugins/sample/a"]
+
+
+@pytest.mark.parametrize("layered", [True, False])
+async def test_last_plugin_removal_clears_stored_stamp(
+    tmp_path, bundle_storage, layered
+):
+    """A downloaded task that loses its plugin returns to its unstamped identity."""
+    import shutil
+
+    root = _team_tree(tmp_path)
+    clean = (root / "task.toml").read_bytes()
+    original = await prepare_bundle(bundle_storage, root)
+    dest = tmp_path / "download"
+    await bundle_storage.materialise_dir(original.archive_digest, dest)
+    assert (dest / "task.toml").read_bytes() != clean
+    shutil.rmtree(dest / "team")
+    without = await prepare_bundle(bundle_storage, dest, layered=layered)
+    (dest / "task.toml").write_bytes(clean)
+    assert without.digest == harbor_content_digest(dest)

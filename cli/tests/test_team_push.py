@@ -67,3 +67,44 @@ def test_nested_plugin_symlink_is_not_read(tmp_path: Path) -> None:
     (directory / "link").symlink_to(tmp_path / "other")
     with pytest.raises(_push.PushRefused, match="link"):
         _push.pack(root)
+
+
+def test_linked_collection_never_traverses_another_checkout_folder(tmp_path: Path):
+    """A link in an intermediate component cannot redirect collection discovery."""
+    import pytest
+
+    (tmp_path / "se.toml").write_text(
+        'schema=1\n[tasks]\nroot="alias/cases"\nkind="team"'
+    )
+    tasks = tmp_path / "other/cases"
+    tasks.mkdir(parents=True)
+    (tasks / "task.toml").write_text("[task]")
+    (tmp_path / "alias").symlink_to("other", target_is_directory=True)
+    with pytest.raises(_push.PushRefused, match="tasks.root"):
+        _push.task_dirs([tmp_path])
+
+
+def test_plugin_native_separators_never_leave_the_declared_tree():
+    """A POSIX declaration cannot turn into a parent traversal on Windows."""
+    from ge_cli_core.team import plugin_sources
+
+    raw = b"""[[metadata.team.plugins]]
+source='team/plugins/x\\..\\..\\docs'
+"""
+    assert plugin_sources(raw) == ()
+
+
+def test_plugin_extension_under_team_is_packed_when_declared(tmp_path: Path):
+    """Take the authored plugin subtree and leave neighboring files alone."""
+    (tmp_path / "task.toml").write_text(
+        '[[metadata.team.plugins]]\nsource="team/extensions/sample"'
+    )
+    folder = tmp_path / "team/extensions/sample"
+    folder.mkdir(parents=True)
+    (folder / "run.sh").write_bytes(b"exit 0")
+    (folder.parent / "notes").write_bytes(b"private")
+    with tarfile.open(fileobj=io.BytesIO(_push.pack(tmp_path))) as archive:
+        assert sorted(archive.getnames()) == [
+            "task.toml",
+            "team/extensions/sample/run.sh",
+        ]

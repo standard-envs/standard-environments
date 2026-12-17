@@ -2515,3 +2515,24 @@ async def test_counted_byte_writes_charge_only_the_winner() -> None:
     assert sorted(row.size_bytes for row in writes) == [0, len(payload)]
     assert (await storage.put_bytes(payload, newly_stored=True)).size_bytes == 0
     assert (await storage.put_bytes(payload)).size_bytes == len(payload)
+
+
+async def test_surviving_writer_counts_a_shared_cloud_upload() -> None:
+    """The cancelled initiator cannot consume the creation result."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.block_uploads = True
+    storage = gcs_storage(client, BUCKET)
+    payload = b"joined"
+    first = asyncio.create_task(storage.put_bytes(payload, newly_stored=True))
+    try:
+        assert await asyncio.to_thread(bucket.block_started.wait, 0.8)
+        second = asyncio.create_task(storage.put_bytes(payload, newly_stored=True))
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+    finally:
+        bucket.block_release.set()
+    assert (await second).size_bytes == len(payload)
+    assert (await storage.put_bytes(payload, newly_stored=True)).size_bytes == 0
+    assert len(bucket.upload_calls) == 1

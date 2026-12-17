@@ -625,3 +625,31 @@ async def test_concurrent_layer_writers_count_one_new_file(
     results = await asyncio.gather(*(storage.put_dir_layered(root) for _ in range(2)))
     assert sorted(row.size_bytes for row in results) == [0, len(payload)]
     assert target.read_bytes() == payload
+
+
+async def test_surviving_writer_counts_a_shared_local_upload(storage, monkeypatch):
+    """Cancel an awaiting caller just after its thread created the file."""
+    payload = b"joined"
+    write = storage._put_bytes_sync
+    linked = threading.Event()
+    release = threading.Event()
+
+    def hold(*args, **kwargs):
+        """Keep the writer in flight until cancellation has been delivered."""
+        result = write(*args, **kwargs)
+        linked.set()
+        assert release.wait(0.8)
+        return result
+
+    monkeypatch.setattr(storage, "_put_bytes_sync", hold)
+    first = asyncio.create_task(storage.put_bytes(payload, newly_stored=True))
+    try:
+        assert await asyncio.to_thread(linked.wait, 0.8)
+        second = asyncio.create_task(storage.put_bytes(payload, newly_stored=True))
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+    finally:
+        release.set()
+    assert (await second).size_bytes == len(payload)
+    assert (await storage.put_bytes(payload, newly_stored=True)).size_bytes == 0

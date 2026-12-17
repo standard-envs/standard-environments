@@ -36,7 +36,8 @@ Preserve the task's role, prompts, startup, communication and stop rules.
 Treat a lineup as one target. Select the authored team, replace every model-backed
 seat, replace particular seats, or cross independent choices. Seats on one axis
 share a choice. Keep scripted members and every seat off the selected axes.
-Compare targets using the rubric's `reward`. A missing aggregate stays absent.
+Compare targets and determine pass status using the rubric's `reward`, even
+when the dataset maps other dimensions. A missing aggregate stays ungraded.
 Keep arbitrary dimensions, criteria and each member's own trajectory separately.
 
 The hosted design uses the private `team-harness` integration. Existing Bespoke

@@ -52,7 +52,7 @@ import hashlib
 import re
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -87,7 +87,7 @@ from ge_cli_core.harbor.task_instruction import (
     has_required_instruction,
 )
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
-from ge_cli_core.team import plugin_sources
+from ge_cli_core.team import linked_path, plugin_sources
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import REQUIRED_TASK_FILES, OpenedBundle, derive_bundle, parse_view
 from ge_core.file_digest import sha256_file
@@ -100,6 +100,7 @@ from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceE
 from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
+    REGULAR_MODE,
     LayerEntry,
     encode_layer_manifest,
     tree_entries,
@@ -639,6 +640,22 @@ class PreparedBundle:
         return self.stored.digest
 
 
+_PLUGIN_STAMP = re.compile(rb"\n# se-team-plugins-sha256=[a-f0-9]{64}\n\Z")
+
+
+def _archive_plugins(root: Path, sources: tuple[str, ...]) -> list[LayerEntry]:
+    """Fingerprint declared directories using the tar writer's file mode."""
+    files: dict[str, LayerEntry] = {}
+    for source in sources:
+        if linked_path(root, source) or not (root / source).is_dir():
+            continue
+        for entry in tree_entries(root / source, archive_only=True):
+            if not entry.directory:
+                path = f"{source}/{entry.path}"
+                files[path] = replace(entry, path=path, mode=REGULAR_MODE)
+    return list(files.values())
+
+
 async def prepare_bundle(
     storage: ObjectStorage,
     source_dir: Path,
@@ -666,10 +683,9 @@ async def prepare_bundle(
     ):
         # A layer manifest holds regular files; its ValueError answered a 500.
         raise BundleError(f"bundle contains a symlink: {link.relative_to(source_dir)}")
-    team = (source_dir / "team/plugins").is_dir() and plugin_sources(
-        (source_dir / "task.toml").read_bytes()
-    )
-    if not team:
+    declaration = (source_dir / "task.toml").read_bytes()
+    sources = plugin_sources(declaration)
+    if not sources and not _PLUGIN_STAMP.search(declaration):
         digest = harbor_content_digest(source_dir)
         stored = (
             await storage.put_dir_layered(source_dir)
@@ -677,10 +693,8 @@ async def prepare_bundle(
             else await storage.put_dir(source_dir)
         )
     elif not layered:
-        entries = await asyncio.to_thread(tree_entries, source_dir, archive_only=True)
-        versioned = await asyncio.to_thread(
-            version_plugins, (source_dir / "task.toml").read_bytes(), entries
-        )
+        entries = await asyncio.to_thread(_archive_plugins, source_dir, sources)
+        versioned = await asyncio.to_thread(version_plugins, declaration, entries)
         overrides = {"task.toml": versioned}
         digest = harbor_content_digest(source_dir, captured_files=overrides)
         stored = await storage.put_dir(source_dir, overrides=overrides)
@@ -701,18 +715,20 @@ async def prepare_bundle(
 
 def version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:
     """Bind declared plugins to task.toml, which Harbor includes in its lock digest."""
-    prefixes = tuple(f"{source}/" for source in plugin_sources(task))
+    original = _PLUGIN_STAMP.sub(b"", task)
+    if not entries:
+        return original
+    prefixes = tuple(f"{source}/" for source in plugin_sources(original))
     if not prefixes:
-        return task
+        return original
     files = [
         entry
         for entry in entries
         if not entry.directory and entry.path.startswith(prefixes)
     ]
     if not files:
-        return task
+        return original
     fingerprint = hashlib.sha256(encode_layer_manifest(files)).hexdigest()
-    original = re.sub(rb"\n# se-team-plugins-sha256=[a-f0-9]{64}\n\Z", b"", task)
     return original + f"\n# se-team-plugins-sha256={fingerprint}\n".encode()
 
 

@@ -22,6 +22,7 @@ from ge_cli_core.team import TEAM_HARNESS
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.reward_map import (
     DEFAULT_ROW,
+    ProjectedReward,
     RewardMapRow,
     matching_reward_key,
     project_reward,
@@ -118,6 +119,17 @@ async def reward_rows(
     return {task_id: reward_row_for_key(key) for task_id, key in keys.items()}
 
 
+def project_trial_reward(
+    scored: dict[str, float], row: RewardMapRow, *, worked: bool, agent_name: str
+) -> ProjectedReward:
+    """Use a team's rubric aggregate for both grade and pass, preserving sentinels."""
+    if agent_name == TEAM_HARNESS:
+        if PREFERRED_REWARD_DIMENSION not in scored:
+            return ProjectedReward(score=None, solved=None, unscored=True)
+        row = RewardMapRow(sentinel=row.sentinel)
+    return project_reward(scored, row, worked=worked)
+
+
 def display_reward(
     entries: Iterable[tuple[str, float | None]],
     row: RewardMapRow,
@@ -129,24 +141,29 @@ def display_reward(
     with the row's sentinel read as projection reads it (0 if *worked*, else none)."""
     entries = list(entries)
     scored = {name: value for name, value in entries if value is not None}
-    if agent_name == TEAM_HARNESS:
-        if PREFERRED_REWARD_DIMENSION not in scored:
-            return None, None
-        row = RewardMapRow(sentinel=row.sentinel)
-    projected = project_reward(scored, row, worked=worked)
+    projected = project_trial_reward(scored, row, worked=worked, agent_name=agent_name)
     if projected.unscored:
         return None, None
+    if agent_name == TEAM_HARNESS:
+        return PREFERRED_REWARD_DIMENSION, projected.score
     dimension, value = pick_reward(entries, row.score)
     return dimension, projected.score if projected.sentinel else value
 
 
 def display_solved(
-    entries: Iterable[tuple[str, float | None]], row: RewardMapRow, *, worked: bool
+    entries: Iterable[tuple[str, float | None]],
+    row: RewardMapRow,
+    *,
+    worked: bool,
+    agent_name: str,
 ) -> bool | None:
     """The pass verdict a trial read shows beside `display_reward`: *row*'s pass
     dimension, read as projection reads it, the sentinel included."""
-    return project_reward(
-        {name: v for name, v in entries if v is not None}, row, worked=worked
+    return project_trial_reward(
+        {name: v for name, v in entries if v is not None},
+        row,
+        worked=worked,
+        agent_name=agent_name,
     ).solved
 
 

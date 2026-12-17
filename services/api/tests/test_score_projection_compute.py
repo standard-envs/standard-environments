@@ -780,3 +780,25 @@ async def test_metrics_are_read_by_trial_rewards_and_merged_with_the_board_input
         0.0,
         1.0,
     )
+
+
+@pytest.mark.parametrize("aggregate", [0.0, None])
+async def test_team_family_aggregate_outranks_dataset_dimensions(
+    monkeypatch, aggregate
+):
+    """The leaderboard and display agree even when the mapped dimension scores one."""
+    rewards = [reward_row("f2p", 1.0, trial_id=A)]
+    if aggregate is not None:
+        rewards.append(reward_row(value=aggregate, trial_id=A))
+    run = await _compute(
+        monkeypatch,
+        [_loaded(A, agent_name="team-harness")],
+        eligible={A: _ranked(A)},
+        rewards=rewards,
+        rule=RewardMapRow(score="f2p", passed="f2p"),
+    )
+    outcome = run.projection.outcomes[A]
+    assert outcome["score_reward"] == outcome["display_reward"] == aggregate
+    assert outcome["solved"] is (False if aggregate is not None else None)
+    assert outcome["eligible"] is (aggregate is not None)
+    assert run.projection.grades[A]["counted"] is (aggregate is not None)

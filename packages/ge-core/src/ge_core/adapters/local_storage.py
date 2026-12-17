@@ -65,6 +65,7 @@ from ge_core.storage_stream import (
     STREAM_CHUNK_BYTES,
     CorruptObject,
     HashingReader,
+    SharedUploads,
     VerifyingReader,
 )
 from ge_core.thread_work import shielded_thread
@@ -156,6 +157,7 @@ class LocalFileStorage:
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)
         self._upload_concurrency = upload_concurrency
+        self._uploads = SharedUploads()
         self._bytes_read = 0
         self._bytes_read_lock = threading.Lock()
 
@@ -224,8 +226,22 @@ class LocalFileStorage:
         newly_stored: bool = False,
     ) -> StoredObject:
         """Report payload size or only the bytes this writer created."""
-        return await asyncio.to_thread(
-            self._put_bytes_sync, data, content_type, newly_stored
+        if not newly_stored:
+            return await asyncio.to_thread(self._put_bytes_sync, data, content_type)
+
+        async def publish() -> bool:
+            """Only the process that linked the new file can report its size."""
+            result = await asyncio.to_thread(
+                self._put_bytes_sync, data, content_type, True
+            )
+            return result.size_bytes > 0
+
+        digest = self.digest_of(data)
+        created = await self._uploads.create(digest, publish)
+        return StoredObject(
+            digest=digest,
+            size_bytes=len(data) if created else 0,
+            content_type=content_type,
         )
 
     def _put_file_sync(

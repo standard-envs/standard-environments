@@ -8,7 +8,7 @@ import json
 import re
 import tomllib
 from collections.abc import Iterator
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pydantic import BaseModel, Field, PositiveInt
@@ -22,6 +22,16 @@ def _workflow(task: bytes) -> dict[str, Any]:
     metadata = tomllib.loads(task.decode("utf-8")).get("metadata")
     team = metadata.get("team") if isinstance(metadata, dict) else None
     return team if isinstance(team, dict) else {}
+
+
+def linked_path(root: Path, relative: str) -> bool:
+    """Match the repository walk, which never descends into a directory link."""
+    current = root
+    for part in Path(relative).parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
 
 
 def plugin_sources(task: bytes) -> tuple[str, ...]:
@@ -39,9 +49,12 @@ def plugin_sources(task: bytes) -> tuple[str, ...]:
             continue
         path = PurePosixPath(source)
         if (
-            path.parts[:2] == ("team", "plugins")
-            and len(path.parts) > 2
+            path.parts[:1] == ("team",)
+            and len(path.parts) > 1
             and ".." not in path.parts
+            and "\\" not in source
+            and ":" not in source
+            and "\x00" not in source
         ):
             sources.add(path.as_posix())
     return tuple(sorted(sources))

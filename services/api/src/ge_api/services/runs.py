@@ -346,7 +346,9 @@ async def trial_grade_summaries(
         dimension, reward = display_reward(
             entries, rule, worked=did_work, agent_name=agents[trial_id]
         )
-        solved = display_solved(scored.get(trial_id, ()), rule, worked=did_work)
+        solved = display_solved(
+            scored.get(trial_id, ()), rule, worked=did_work, agent_name=agents[trial_id]
+        )
         grades[trial_id] = TrialGradeSummary(
             dimension,
             reward,

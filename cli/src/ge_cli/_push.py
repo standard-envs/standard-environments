@@ -51,7 +51,7 @@ from ge_cli_core.task_layout import (
     SKILL_FILE,
     is_skill_folder,
 )
-from ge_cli_core.team import plugin_sources
+from ge_cli_core.team import linked_path, plugin_sources
 
 #: Where `se auth` keeps the URL and key; `SE_CONFIG_HOME`, or the older
 #: `GE_CONFIG_HOME`, moves it (tests, CI).
@@ -202,8 +202,12 @@ def _collection_root(path: Path) -> Path:
         if collection is None:
             return path
         root = path / collection.root
-        if not root.resolve().is_relative_to(path):
-            raise PushRefused("tasks.root points outside the repository")
+        if linked_path(path, collection.root) or not root.resolve().is_relative_to(
+            path
+        ):
+            raise PushRefused(
+                "tasks.root must stay inside the repository without links"
+            )
         return root
     return path
 
@@ -329,10 +333,8 @@ def publishable_files(root: Path) -> list[Path]:
             raise PushRefused(
                 f"team plugin must be a directory inside the task: {name}"
             )
-        while directory != root:
-            if directory.is_symlink():
-                raise PushRefused(f"team plugin cannot follow a link: {name}")
-            directory = directory.parent
+        if linked_path(root, name):
+            raise PushRefused(f"team plugin cannot follow a link: {name}")
     files = collect_publishable_files(root, extra_dirs=plugins)
     for path in files:
         if (

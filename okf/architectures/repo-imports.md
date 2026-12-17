@@ -87,12 +87,14 @@ The commit tarball was probed and not used: it was 151 MB for `code_review_priva
 A schema 1 `[tasks]` table with `kind = "team"` and a repository-relative
 `root` selects committed tasks in place of `[generate]` and `[pipeline]`.
 Both the CLI and GitHub use the stored bundle preparation path. Harbor's file
-list omits `team/plugins/`. For the plugin directories declared in
-`metadata.team.plugins`, the API hashes their sorted file manifest including
+list omits `team/`. CLI discovery skips linked directory components. Plugin
+sources name directories under `team/` with POSIX separators and no parent
+or drive components. For those declared in `metadata.team.plugins`, the API
+hashes their sorted file manifest including
 paths, modes and content digests. It writes the fingerprint as a trailing
 `# se-team-plugins-sha256=` comment in the stored task.toml, replacing its prior
 stamp on reimport. If no file matches a declared directory, direct import, stored
-import and curation leave the declaration untouched. Harbor hashes this file normally. The checkout stays unchanged.
+import and curation remove any old stamp. Harbor hashes this file normally. The checkout stays unchanged.
 
 Each folder becomes one `repo_import_tasks` row with its git tree sha. A folder whose path and tree sha match a finished row of an earlier import of the same source, read with the same gate file and `[scan] allow` list, is marked done at once, on that row's version, and GitHub is not read for it; its trust is reread from the version as it stands, so an acceptance or a trust granted since shows; a manifest that names another gate file reads every folder again. The route commits the rows, then starts `RepoImportWorkflow` on the deployment's import queue. If Temporal cannot start it, the route marks the import failed and answers 503, which frees the set's one running slot (a partial unique index on source and set, so each set of a repository imports beside the others); an import the workflow already closed (only Temporal's answer was lost) is left as it is and the route answers 202. An import still running an hour after it began (the API died between the commit and the start, or its workflow did) is failed as superseded by the next import of the repository, every such import of every set at once. A failed or superseded import's unread folders are failed with the reason that says to import again. A folder step of an import that is no longer running writes nothing, so neither a superseded import nor one the API failed after Temporal's acknowledgement was lost leaves versions behind, and its late finish changes nothing.
 

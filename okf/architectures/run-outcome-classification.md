@@ -2737,7 +2737,9 @@ task's score dimension when scored (the reward map's `score`, `reward` by defaul
 `solved` is its pass dimension reaching 1 (the pass@k measure, `reward >= 1` by default);
 the runs table shows `display_reward`. For `team-harness` it shows the rubric's
 `reward`, leaving an absent or errored aggregate empty even if an individual dimension
-scored. The dataset's sentinel still applies to the aggregate. Other harnesses
+scored. The leaderboard and pass verdict use the same aggregate. A missing
+aggregate moves a ranked team trial to ungraded. The dataset's sentinel still
+applies to the aggregate. Other harnesses
 use `pick_reward`. A reward map
 row (`ge_core/reward_map.py`, resolved per task by `reward_rules.py` from its dataset,
 or its fork original's) names the dimensions. A score equal to the row's sentinel

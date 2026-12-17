@@ -73,7 +73,11 @@ from ge_api.services.retained_metrics import (
     retained_metric_columns,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
-from ge_api.services.reward_rules import display_reward, reward_rows
+from ge_api.services.reward_rules import (
+    display_reward,
+    project_trial_reward,
+    reward_rows,
+)
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.score_drain import can_drain, request_score_drain
 from ge_api.services.trace_metrics import current_projection, revision_of
@@ -91,7 +95,7 @@ from ge_api.services.visibility import job_evidence_allowed
 from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
 from ge_core.process_logging import info_line
-from ge_core.reward_map import project_reward, sentinel_scores
+from ge_core.reward_map import sentinel_scores
 
 logger = logging.getLogger(__name__)
 #: `drain`'s timing line, which production reads in every process.
@@ -558,7 +562,7 @@ async def compute_family(
         trial_rewards = rewards[trial.trial_id]
         rule = rules[trial.task_id]
         worked = agent_worked(trial.harbor_payload, trial.n_output_tokens)
-        projected = project_reward(
+        projected = project_trial_reward(
             {
                 r.dimension: r.value
                 for r in trial_rewards
@@ -566,6 +570,7 @@ async def compute_family(
             },
             rule,
             worked=worked,
+            agent_name=trial.agent_name,
         )
         score = projected.score
         # A sentinel with no agent output leaves the run unpositioned, like an error.
