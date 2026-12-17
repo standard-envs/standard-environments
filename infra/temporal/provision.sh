@@ -45,13 +45,15 @@ place() {
   fi
 }
 
-# The files each service group reads only when it starts.
+# Files applied together, including the tools used to provision Temporal.
 start_files() {
   case "$1" in
     temporal) printf '%s\n' "${bin}/cloud-sql-proxy" "${bin}/temporal-server" "${bin}/ui-server" \
+      "${bin}/temporal" "${bin}/temporal-sql-tool" \
       /etc/temporal/instance.env /etc/temporal/config/production.yaml /etc/temporal/config/dynamicconfig.yaml \
       /etc/temporal-ui/config/production.yaml "${tls}/ca.pem" "${tls}/server.pem" "${tls}/server-key.pem" \
       /etc/systemd/system/{cloud-sql-proxy,temporal-server,temporal-ui}.service ;;
+    firewall) printf '%s\n' /etc/temporal/tailnet.nft /etc/systemd/system/tailnet-firewall.service ;;
     tailscaled) printf '%s\n' "${bin}/tailscale" "${bin}/tailscaled" /etc/systemd/system/tailscaled.service ;;
   esac
 }
@@ -125,13 +127,13 @@ done
 systemctl daemon-reload
 
 # Before the join, so the tailnet never sees more than 7233.
-before="$(cat /etc/temporal/tailnet.nft 2>/dev/null || true)"
 place "${here}/tailnet.nft" /etc/temporal/tailnet.nft 0644
 place "${here}/tailnet-firewall.service" /etc/systemd/system/tailnet-firewall.service 0644
 systemctl daemon-reload
 systemctl enable tailnet-firewall >/dev/null 2>&1
-if [[ "${before}" != "$(cat /etc/temporal/tailnet.nft)" ]] || ! systemctl is-active --quiet tailnet-firewall; then
+if unapplied firewall || ! systemctl is-active --quiet tailnet-firewall; then
   systemctl restart tailnet-firewall
+  applied firewall
 fi
 
 wait_for_port() {
@@ -152,15 +154,38 @@ fi
 wait_for_port 5432
 
 sql() { "${bin}/temporal-sql-tool" --plugin postgres12 --ep 127.0.0.1 -p 5432 -u "${DATABASE_USER}" --db "$1" "${@:2}"; }
+# The postgres12 tool logs a tab-separated message and a JSON object with the database error.
+missing_version_table() {
+  python3 - "$1" <<'PY'
+import json
+import sys
+
+missing = 'error reading current schema version:pq: relation "schema_version" does not exist'
+with open(sys.argv[1]) as log:
+    for line in log:
+        fields = line.split("\t", 3)
+        if len(fields) != 4 or fields[2] != "Unable to update SQL schema.":
+            continue
+        try:
+            details = json.loads(fields[3])
+        except json.JSONDecodeError:
+            break
+        sys.exit(0 if isinstance(details, dict) and details.get("error") == missing else 1)
+sys.exit(1)
+PY
+}
+
 for pair in temporal:postgresql/v12/temporal temporal_visibility:postgresql/v12/visibility; do
   database="${pair%%:*}"
   schema="${pair#*:}"
   log="$(mktemp)"
-  # A fresh database has no schema_version table, so its first update fails.
+  # setup-schema can write 0.0 over an existing version when its own read fails.
   if ! sql "${database}" update-schema --schema-name "${schema}" >"${log}" 2>&1; then
-    if ! { sql "${database}" setup-schema -v 0.0 \
-      && sql "${database}" update-schema --schema-name "${schema}"; } >"${log}" 2>&1; then
+    if ! missing_version_table "${log}" || ! {
+      sql "${database}" setup-schema -v 0.0 && sql "${database}" update-schema --schema-name "${schema}"
+    } >"${log}" 2>&1; then
       grep -E 'ERROR|FATAL' "${log}" >&2 || cat "${log}" >&2
+      rm -f "${log}"
       exit 5
     fi
     changed "${database} schema created"
