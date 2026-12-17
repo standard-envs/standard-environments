@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-871-01-verdict-live-event"
+  at: "2026-12-17T14:01:33.196182Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison notices and subject rules against the new migration, live_changes SAME_RULE and sync_reads group loader, ComparisonVerdicts, groupVerdictsQuery and AnalyzeIssues. Other live subjects and infrastructure were not rechecked."
+  details: "Document verdict-triggered REST refresh for run group cards and issue lists, including baseline cascades and evidence access."

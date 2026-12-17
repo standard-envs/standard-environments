@@ -620,6 +620,8 @@ export const liveSubject = {
   /** A write that can change the group's retry state: a slot's status, failure or cancel, a
    *  retry decided or landing, a trial or grade, the group's cancel or reopen; never a stage or cost tick. */
   runGroupRetry: (id: string | null | undefined) => (id ? `run_group_retry:${id}` : null),
+  /** A verdict changed in this group's comparison. */
+  runGroupVerdicts: (id: string | null | undefined) => (id ? `run_group_verdicts:${id}` : null),
   analysis: (id: string | null | undefined) => (id ? `analysis:${id}` : null),
   /** Reports created, finished or deleted on a benchmark or dataset, for any authorized viewer. */
   benchmarkAnalyses: (id: string | null | undefined) => (id ? `benchmark_analyses:${id}` : null),
