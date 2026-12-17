@@ -199,8 +199,10 @@ record holds the parts later PRs build on.
     goes to `analyze_reader_model_stats`, which Zero does not publish, so its evidence parts stay
     in the row. Its page id is derived with audience `audience:ordinary`; owner page ids are
     unchanged. The row is stamped with the manifest generation, base generation and owner page
-    build it used, and a build whose stamp moved before its write is dropped. Standard pages,
-    summaries and dataset setups follow in STA-879a-d, and STA-880 serves them.
+    build it used, and a build whose stamp moved before its write is dropped. A row with no page
+    (no saved group, or a setup the readers' read refuses with `BenchmarkRevisionNotFound`) means
+    readers have no stored page and are scored live; it never means an empty leaderboard. Standard
+    pages, summaries and dataset setups follow in STA-879a-d, and STA-880 serves them.
 
 ## Consequences
 
