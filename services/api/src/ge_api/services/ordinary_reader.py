@@ -61,8 +61,8 @@ def stored_page_statement(benchmark_id: UUID, settings_id: UUID) -> sa.Select[An
 
 
 def audience_statement(principal: Principal, benchmark_id: UUID) -> sa.Select[Any]:
-    """One row: granted to *principal* or published, *principal* in the benchmark's
-    organization, published and live; the stamp is left to the page read."""
+    """One row: `granted` (a grant or published), `member` (in the benchmark's
+    organization), `live` (published and live); the stamp is left to the page read."""
     granted = sa.or_(
         public_benchmark(), benchmark_grant(principal, CustomBenchmark.benchmark_id)
     )
@@ -158,7 +158,7 @@ async def reader_stored_page(
             _miss(reason)
             return None
     # A live published benchmark scores every account on the shared scope
-    # (`visible_benchmark_runs`), so no reader's own rows can differ the page.
+    # (`visible_benchmark_runs`), so none of a reader's own rows is in their live read.
     # Review (read the stamp first) shown invalid: this check took 0.6 ms for an
     # ordinary reader and 37.8 ms for the heaviest, `reader_fresh` about 124 ms at 5,800
     # reader rows, so a refused reader never pays it (scratch PG18, 2026-12-17).

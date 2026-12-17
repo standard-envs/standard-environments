@@ -200,8 +200,8 @@ async def test_a_reader_the_audience_does_not_cover_reads_as_before(
 async def test_a_reader_on_a_live_published_benchmark_is_not_checked_for_extra(
     stored: SimpleNamespace, caplog
 ) -> None:
-    """A published, live benchmark scores every account on the shared scope, so what a
-    reader holds of their own cannot differ the page: the extra check never runs."""
+    """A published, live benchmark scores every account on the shared scope, so none of
+    a reader's own rows is counted and the extra check never runs."""
     session = _Reads(LIVE, no_extra=False, row=stored)
     caplog.set_level(logging.INFO)
 
@@ -292,7 +292,7 @@ def test_the_checks_correlate_every_subquery() -> None:
 
 
 def test_the_admission_row_is_granted_member_live() -> None:
-    """The caller unpacks the admission row by position, so the columns keep order."""
+    """The caller unpacks the row by position, so the columns keep their order."""
     statement = ordinary_reader.audience_statement(READER, BENCHMARK_ID)
     assert [c.name for c in statement.selected_columns] == ["granted", "member", "live"]
 

@@ -2005,14 +2005,17 @@ next read.
 **Model groups for ordinary readers (STA-880, 2026-12-17).** On a custom benchmark's
 `GET .../leaderboard/model-groups`, a signed-in reader who is not the owner or an admin, is
 outside the benchmark's organization, has the benchmark published and live or shared with them,
-and holds on it no private or unapproved run group, owner-only trial, private-configuration
-job or task version the ordinary audience lacks, is served the page stored for ordinary readers
-while it is current (`ordinary_reader.py:63-124`, `leaderboard_model_groups.py:622-639`). Every
-other reader keeps the owner's stored page, the live read or Building, and so does a reader
-whose stored page is absent or not current (this read never answers Building itself); each miss
-logs `leaderboard_reader_miss reason=<operator|no_grant|organization|extra|stored>` with no
-account or benchmark id. Standard pages, comparison summaries, settings and `POST /preview` and
-dataset setups are unchanged.
+and, unless the benchmark is published and live, holds on it no private or unapproved run group,
+owner-only trial, private-configuration job or task version the ordinary audience lacks, is
+served the page stored for ordinary readers while it is current (`ordinary_reader.py:63-126`,
+`leaderboard_model_groups.py:622-639`). On a published and live benchmark every account is
+scored on the shared scope, so the check on a reader's own rows is not run
+(`ordinary_reader.py:160-169`). Every other reader keeps the owner's stored page, the live read
+or Building, and so does a reader whose stored page is absent or not current (this read never
+answers Building itself); each miss logs
+`leaderboard_reader_miss reason=<operator|no_grant|organization|extra|stored>` with no account
+or benchmark id. Standard pages, comparison summaries, settings and `POST /preview` and dataset
+setups are unchanged.
 **Complete this round (2026-11-03).** A private leaderboard offers the public card's
 "Closest incomplete round" panel (`web/src/components/round-completion.tsx`), for the rounds
 of the view it shows. Standard puts it under `In progress · unranked`, on the current revision
