@@ -25,3 +25,10 @@
   status: pass
   method: "Compared the signer activation and recovery passage with infra/runner-builder/provision.sh lines 6-12 and 117-207 and step 6 of its README. No other runbook sections or live VM checked."
   details: "Document saved activity, rollback after interruptions and retry after a failed stop or restart."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent4/sta-1058-s11-public-hard-2"
+  at: "2026-12-17T12:57:58.226347Z"
+  kind: reread
+  status: pass
+  method: "Compared the deferred release and force passage with infra/beast/release.sh lines 109-213 and the early and late failure cases in test_beast_release_decisions.py. No other sections or live units checked."
+  details: "Keep the older pending commit until the replacement passes the restart and settle check, before linking the healer."

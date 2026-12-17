@@ -1270,10 +1270,11 @@ The unit and the deploy use the default paths, with no `GE_*` overrides forwarde
 
 For an immediate release over an open run, stop a waiting unit with
 `systemctl --user stop ge-release-apply` first, then run `GE_RELEASE_FORCE=1 release.sh <sha>`.
-After fetching and before changing the worktree, an immediate release clears a
-different pending SHA under `release.lock`. A waiter cannot restore that older
-revision if a later step such as linking the healer fails. A matching pending
-SHA stays until the release succeeds.
+An older commit stays pending if checkout, setup, restart or the worker's
+settle check fails. Once the worker stays active with an unchanged restart
+count, the release clears a different pending SHA under `release.lock`. A waiter
+cannot restore the older revision if linking the healer then fails. A matching
+pending SHA stays until the release succeeds.
 
 `test_beast_release_decisions.py` checks the release branches, protected workflow query,
 wait outcomes, pending commits, retries and CLI arguments with mocked shell boundaries,

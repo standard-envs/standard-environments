@@ -73,6 +73,8 @@ systemctl() {
     *'show -p NRestarts'*) printf '0\n' ;;
     *'restart ge-dataset-orchestrator'*)
       [[ "${TEST_RESTART_FAIL:-}" != 1 ]] || return 1 ;;
+    *'is-active --quiet ge-dataset-orchestrator'*)
+      [[ "${TEST_SETTLE_FAIL:-}" != 1 ]] || return 1 ;;
     *'--user link '*)
       [[ "${TEST_LINK_FAIL:-}" != 1 ]] || return 1 ;;
   esac
@@ -88,8 +90,14 @@ cp() { /bin/cp "$@"; }
 mv() { /bin/mv "$@"; }
 cut() { while IFS=$'\t' read -r first rest; do printf '%s\n' "$first"; done; }
 tr() { while IFS= read -r line; do printf '%s' "$line"; done; }
-git() { printf 'git <%s>\n' "$*" >>"$TEST_LOG"; }
-uv() { printf 'uv <%s>\n' "$*" >>"$TEST_LOG"; }
+git() {
+  printf 'git <%s>\n' "$*" >>"$TEST_LOG"
+  [[ "${TEST_CHECKOUT_FAIL:-}" != 1 || "$*" != *" checkout "* ]]
+}
+uv() {
+  printf 'uv <%s>\n' "$*" >>"$TEST_LOG"
+  [[ "${TEST_SYNC_FAIL:-}" != 1 || "$1" != sync ]]
+}
 ln() { :; }
 sleep() { printf 'sleep <%s>\n' "$*" >>"$TEST_LOG"; }
 cat() {
@@ -276,6 +284,30 @@ def test_apply_child_restart_failure_preserves_pending(release_box) -> None:
     assert "systemctl <--user restart ge-dataset-orchestrator>" in log.read_text()
     assert result.returncode == 2, result.stderr
     assert pending.read_text().strip() == COMMIT
+
+
+@pytest.mark.parametrize("force", ["", "1"])
+@pytest.mark.parametrize(
+    "failure",
+    ["TEST_CHECKOUT_FAIL", "TEST_SYNC_FAIL", "TEST_RESTART_FAIL", "TEST_SETTLE_FAIL"],
+)
+def test_early_failure_leaves_older_release_for_waiter(
+    release_box, force: str, failure: str
+) -> None:
+    """The waiter can still apply its pending release until a replacement settles."""
+    state, log, run = release_box
+    old = "b" * 40
+    pending = state / "release-pending"
+    pending.write_text(old + "\n")
+    result = run("", GE_RELEASE_FORCE=force, TEST_UNIT_STATE="active", **{failure: "1"})
+    assert result.returncode == 1, result.stderr
+    assert f"ge-dataset-orchestrator runs {COMMIT}" not in result.stdout
+    assert pending.read_text().strip() == old
+    waiter = run("", apply=True)
+    assert waiter.returncode == 0, waiter.stderr
+    assert f"checkout --quiet --detach {old}" in log.read_text()
+    assert f"ge-dataset-orchestrator runs {old}" in waiter.stdout
+    assert not pending.exists()
 
 
 @pytest.mark.parametrize("force", ["", "1"])

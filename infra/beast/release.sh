@@ -166,10 +166,6 @@ checkout="${GE_CHECKOUT:-${HOME}/Projects/general-environments}"
 worktree="${GE_RELEASE_WORKTREE:-${HOME}/ge-release}"
 
 git -C "${checkout}" fetch --quiet origin
-# Once this checkout starts, a late failure must not let a waiter roll it back.
-if [[ -s "${pending}" && "$(cat "${pending}")" != "${commit}" ]]; then
-  rm -f "${pending}"
-fi
 if [[ -d "${worktree}" ]]; then
   git -C "${worktree}" checkout --quiet --detach "${commit}"
 else
@@ -192,6 +188,10 @@ if ! systemctl --user is-active --quiet "${unit}" \
   || [[ "$(systemctl --user show -p NRestarts --value "${unit}")" != "${restarts}" ]]; then
   echo "release.sh: ${unit} did not stay up on ${commit}; see journalctl --user -u ${unit}" >&2
   exit 1
+fi
+# The new worker stayed up. A healer failure must not revive an older release.
+if [[ -s "${pending}" && "$(cat "${pending}")" != "${commit}" ]]; then
+  rm -f "${pending}"
 fi
 echo "release.sh: ${unit} runs ${commit}"
 # The release healer's units, linked from this worktree so each release moves them; a
