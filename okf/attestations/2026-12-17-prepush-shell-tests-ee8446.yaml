@@ -1,14 +1,14 @@
 - note: "okf/runbooks/agent-and-review.md"
   by: "grok/prepush-shell-tests"
-  at: "2026-12-17T14:11:38.621880Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched both notes for the hook selection wording and the shell-script sentence. Read agent-and-review.md lines 160-189 and pre-push-reviews.md lines 349-360 against scripts/run_touched_tests.py test_kind (193-216), the OKF-note branch (1886-1900) and the bash run in execute (2203-2216). The rest of both notes was not read."
-  details: "A changed test_*.sh or *_test.sh under a tests folder now runs with bash, and a changed OKF note or attestation also selects the tests whose text names its path."
+  at: "2026-12-17T14:17:10.603134Z"
+  kind: reread
+  status: pass
+  method: "Reread of the changed passages, lines 169 and 183: the hook paragraph and the shell-script sentence. Checked against scripts/run_touched_tests.py test_kind (193-218), the OKF-note branch of _touched_surfaces (1886-1902) and the bash run in execute. The rest of the note was not re-read."
+  details: "A changed test_*.sh or *_test.sh under a tests folder runs with bash, and a changed OKF note or attestation also selects the tests whose text names its path."
 - note: "okf/runbooks/pre-push-reviews.md"
   by: "grok/prepush-shell-tests"
-  at: "2026-12-17T14:11:38.621880Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched both notes for the hook selection wording and the shell-script sentence. Read agent-and-review.md lines 160-189 and pre-push-reviews.md lines 349-360 against scripts/run_touched_tests.py test_kind (193-216), the OKF-note branch (1886-1900) and the bash run in execute (2203-2216). The rest of both notes was not read."
-  details: "A changed test_*.sh or *_test.sh under a tests folder now runs with bash, and a changed OKF note or attestation also selects the tests whose text names its path."
+  at: "2026-12-17T14:17:16.697738Z"
+  kind: reread
+  status: pass
+  method: "Reread of the changed passage, lines 351-356: the selection paragraph. Checked against scripts/run_touched_tests.py test_kind (193-218), the OKF-note branch of _touched_surfaces (1886-1902) and the bash run in execute. The rest of the note was not re-read."
+  details: "A changed test_*.sh or *_test.sh under a tests folder runs with bash, and a changed OKF note or attestation also selects the tests whose text names its path."

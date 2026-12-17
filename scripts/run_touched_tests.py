@@ -191,6 +191,7 @@ SHARED_GUARD_INPUTS = {
 
 
 def test_kind(path: str) -> str | None:
+    """The suite *path* belongs to, or nothing when the gate does not run it."""
     if (
         path.endswith(".py")
         and path.startswith(PYTHON_TEST_ROOTS)
@@ -2033,6 +2034,7 @@ def _touched_surfaces(
 
 
 def test_label(paths: list[str]) -> str:
+    """How many changed files each suite runs, for the hook's selection line."""
     python_count = sum(test_kind(path) == "python" for path in paths)
     web_count = sum(test_kind(path) == "web" for path in paths)
     shell_count = sum(test_kind(path) == "shell" for path in paths)
