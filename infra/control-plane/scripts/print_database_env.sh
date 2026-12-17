@@ -29,6 +29,8 @@ if [[ "${env_mode}" != "all" && "${env_mode}" != "migrator" && "${env_mode}" != 
   exit 2
 fi
 
+# The caller evaluates this output in its own environment.
+printf 'unset %s\n' "${libpq_destination_overrides[@]}"
 printf 'export GE_CLOUD_SQL_PROXY_SOCKET_ROOT=%q\n' "${GE_CLOUD_SQL_PROXY_SOCKET_ROOT}"
 if [[ "${env_mode}" == "all" || "${env_mode}" == "migrator" ]]; then
   printf 'export GE_DB_MIGRATOR_USER=%q\n' "${GE_DB_MIGRATOR_USER}"

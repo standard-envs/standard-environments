@@ -17,6 +17,26 @@ for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do
   search="${search}$(dirname "${found}"):"
 done
 
+support="${HOME}/Library/Application Support/ge-backup"
+mkdir -p "${support}"
+# Serialize recovery, reading the accepted settings and committing the replacement.
+exec 9>>"${support}/install.lock"
+python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+
+# Until bootstrap commits, .previous holds the accepted plist or .initial marks its absence.
+previous="${plist}.previous"
+initial="${plist}.initial"
+# Undo an interrupted or rejected proposal before reading settings or reloading the agent.
+restore_accepted_plist() {
+  if [[ -f "${previous}" ]]; then
+    mv -f "${previous}" "${plist}"
+  elif [[ -f "${initial}" ]]; then
+    rm -f "${plist}"
+    rm -f "${initial}"
+  fi
+}
+restore_accepted_plist
+
 # A reinstall keeps what the installed agent uses unless the caller sets it again.
 if [[ -f "${plist}" ]]; then
   saved="$(python3 - "${plist}" <<'PY'
@@ -109,8 +129,8 @@ min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
   exit 2
 }
 
-support="${HOME}/Library/Application Support/ge-backup"
-mkdir -p "${support}" "${agents}" "${HOME}/Library/Logs"
+mkdir -p "${agents}" "${HOME}/Library/Logs"
+install -m 0644 "${here}/libpq.sh" "${support}/libpq.sh"
 install -m 0755 "${here}/dump.sh" "${support}/dump.sh"
 install -m 0755 "${here}/nightly.sh" "${support}/nightly.sh"
 # The default folders are created here; a custom one (an external drive) never is.
@@ -125,11 +145,11 @@ for pair in "GE_DB_DUMP_DEST:${db_dest}" "GE_BACKUP_CAS_DEST:${cas_dest}" \
   fi
 done
 
-previous="${plist}.previous"
-has_previous=0
 if [[ -f "${plist}" ]]; then
-  cp -p "${plist}" "${previous}"
-  has_previous=1
+  cp -p "${plist}" "${previous}.new"
+  mv -f "${previous}.new" "${previous}"
+else
+  : >"${initial}"
 fi
 python3 - "${plist}" "${label}" "${support}/nightly.sh" "${hour}" \
   "${search}/usr/bin:/bin" "${HOME}/Library/Logs/ge-backup.log" \
@@ -158,8 +178,8 @@ PY
 domain="gui/$(id -u)"
 launchctl bootout "${domain}/${label}" 2>/dev/null || true
 if ! launchctl bootstrap "${domain}" "${plist}"; then
-  if ((has_previous)); then
-    mv -f "${previous}" "${plist}"
+  restore_accepted_plist
+  if [[ -f "${plist}" ]]; then
     if launchctl bootstrap "${domain}" "${plist}"; then
       echo "replacement failed; restored the previous agent ${plist}" >&2
     else
@@ -170,6 +190,6 @@ if ! launchctl bootstrap "${domain}" "${plist}"; then
   fi
   exit 1
 fi
-rm -f "${previous}"
+rm -f "${previous}" "${initial}"
 echo "installed ${label}: daily at ${hour}:00 into ${db_dest}, ${cas_dest} and ${mirror_dest}"
 echo "log: ~/Library/Logs/ge-backup.log"

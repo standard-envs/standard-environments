@@ -62,7 +62,8 @@ if [[ -n "${GE_DB_DUMP_INSTANCE:-}" ]]; then
   done
   [[ -S "${PGHOST}/.s.PGSQL.5432" ]] || fail "the Cloud SQL proxy socket never appeared"
   export PGHOST PGUSER
-  unset PGPORT
+  source "$(dirname "${BASH_SOURCE[0]}")/libpq.sh"
+  clear_libpq_destination_overrides
 fi
 export PGDATABASE="${database}"
 

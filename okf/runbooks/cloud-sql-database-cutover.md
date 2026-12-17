@@ -191,6 +191,11 @@ export GE_DB_CUTOVER_ARTIFACT_ROOT='/absolute/path/on/encrypted-storage'
 export GE_DB_ARTIFACT_ROOT_CONFIRMED_ENCRYPTED=1
 ```
 
+Put the source host and any nondefault port in `SOURCE_DATABASE_URL`. Cutover, verification
+and rollback clear `PGHOSTADDR`, `PGSERVICE`, `PGSERVICEFILE` and `PGPORT` before connecting.
+Evaluating the output of `control-plane:db:env` clears them in the calling shell too, in
+all three modes (`all`, `migrator` and `runtime`). `PGPASSFILE` stays in effect.
+
 Do not paste credentials into the repository. The generated URLs contain IAM
 usernames, the private socket path, and no static password. `pg_dump` and
 `pg_restore` must match target major 18, and the source cannot be newer than

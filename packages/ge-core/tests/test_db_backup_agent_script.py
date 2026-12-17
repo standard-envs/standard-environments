@@ -1536,3 +1536,145 @@ def test_a_missing_tool_refuses_before_installing_anything(mac: Mac) -> None:
     assert done.returncode == 2
     assert "cloud-sql-proxy is not on PATH" in done.stderr
     assert not (Path(mac.env["HOME"]) / "Library/LaunchAgents").exists()
+
+
+@pytest.mark.parametrize("stop", ["bootout", "bootstrap", "rollback", "commit"])
+def test_interrupted_reinstall_keeps_the_accepted_agent(mac: Mac, stop: str) -> None:
+    """A rejected retry reloads the accepted settings after interruption."""
+    mac.env["GE_BACKUP_HOUR"] = "6"
+    assert mac.run(INSTALL).returncode == 0
+    accepted = _agent(mac)
+    mac.env.update(GE_BACKUP_HOUR="7", STOP_AT=stop)
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER
+        + """
+if [[ "$1" == "$STOP_AT" ]]; then kill -KILL "$PPID"; fi
+if [[ "$1" == bootstrap && "$STOP_AT" == rollback ]]; then exit 1; fi
+""",
+    )
+    _fake(
+        mac.root / "bin",
+        "mv",
+        """#!/bin/sh
+if [ "$STOP_AT" = rollback ] && [ "$2" = "$3.previous" ]; then
+  kill -KILL "$PPID"
+else
+  exec /bin/mv "$@"
+fi
+""",
+    )
+    _fake(
+        mac.root / "bin",
+        "rm",
+        """#!/bin/sh
+if [ "$STOP_AT" = commit ]; then kill -KILL "$PPID"; else exec /bin/rm "$@"; fi
+""",
+    )
+    assert mac.run(INSTALL).returncode == -signal.SIGKILL
+    assert _agent(mac)["StartCalendarInterval"]["Hour"] == 7
+
+    del mac.env["GE_BACKUP_HOUR"]
+    mac.env["STOP_AT"] = ""
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER
+        + """
+if [[ "$1" == bootstrap && ! -f "$FAKE_ROOT/proposal" ]]; then
+  cp "$3" "$FAKE_ROOT/proposal"
+  exit 1
+elif [[ "$1" == bootstrap ]]; then
+  cp "$3" "$FAKE_ROOT/reload"
+fi
+""",
+    )
+    rejected = mac.run(INSTALL)
+    assert rejected.returncode == 1, rejected.stderr
+    assert _agent(mac) == accepted
+    assert plistlib.loads((mac.root / "proposal").read_bytes()) == accepted
+    assert plistlib.loads((mac.root / "reload").read_bytes()) == accepted
+
+
+@pytest.mark.parametrize("interrupt", [True, False])
+def test_unaccepted_first_install_does_not_supply_defaults(
+    mac: Mac, interrupt: bool
+) -> None:
+    """A first proposal that never loaded cannot supply the next install's hour."""
+    mac.env["GE_BACKUP_HOUR"] = "7"
+    action = 'kill -KILL "$PPID"' if interrupt else "exit 1"
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER + f'if [[ "$1" == bootstrap ]]; then {action}; fi\n',
+    )
+    assert mac.run(INSTALL).returncode == (-signal.SIGKILL if interrupt else 1)
+    if not interrupt:
+        assert not (
+            Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
+        ).exists()
+    del mac.env["GE_BACKUP_HOUR"]
+    _fake(mac.root / "bin", "launchctl")
+    assert mac.run(INSTALL).returncode == 0
+    assert _agent(mac)["StartCalendarInterval"]["Hour"] == 4
+
+
+@pytest.mark.parametrize("proxy", [True, False])
+def test_installed_dump_binds_only_the_configured_proxy(mac: Mac, proxy: bool) -> None:
+    """Probes and dump use the proxy or keep the direct caller's settings."""
+    mac.env.update(GE_DB_DUMP_INSTANCE="p:r:i", GE_DB_DUMP_USER="reader")
+    assert mac.run(INSTALL).returncode == 0
+    mac.env.update(_agent(mac)["EnvironmentVariables"])
+    mac.env.update(
+        PGHOSTADDR="192.0.2.1",
+        PGSERVICE="other",
+        PGSERVICEFILE="other.conf",
+        PGPORT="6543",
+        PGHOST="direct",
+        PGUSER="local",
+        GE_DB_DUMP_SOCKET_ROOT=".",
+    )
+    if not proxy:
+        del mac.env["GE_DB_DUMP_INSTANCE"]
+    # Put a real socket in the allocated proxy directory before the script checks it.
+    _fake(
+        mac.root / "bin",
+        "mktemp",
+        """#!/bin/sh
+dir=$(/usr/bin/mktemp "$@") || exit 1
+case "$dir" in
+  */ge-sql.*)
+    mkdir "$dir/p:r:i"
+    python3 - "$dir/p:r:i/.s.PGSQL.5432" <<'PYTHON'
+import socket, sys
+socket.socket(socket.AF_UNIX).bind(sys.argv[1])
+PYTHON
+    ;;
+esac
+echo "$dir"
+""",
+    )
+    client = """#!/bin/sh
+dest="${PGHOSTADDR-}:${PGSERVICE-}:${PGSERVICEFILE-}:${PGPORT-}"
+echo "${PGHOST##*/} $PGUSER $PGDATABASE $dest" >>"$FAKE_ROOT/clients"
+"""
+    _fake(
+        mac.root / "bin",
+        "psql",
+        client + 'case "$*" in *server_version_num*) echo 180000 ;; esac\n',
+    )
+    _fake(
+        mac.root / "bin",
+        "pg_dump",
+        client + '[ "$1" = --version ] || exit 42\necho "pg_dump (PostgreSQL) 18.7"\n',
+    )
+    installed = Path(mac.env["HOME"]) / "Library/Application Support/ge-backup/dump.sh"
+    done = mac.run(installed, cwd=mac.root)
+    assert done.returncode == 42, done.stderr
+    expected = (
+        "p:r:i reader ge :::"
+        if proxy
+        else "direct local ge 192.0.2.1:other:other.conf:6543"
+    )
+    assert (mac.root / "clients").read_text().splitlines() == [expected] * 4
