@@ -425,10 +425,10 @@ def test_benchmarks_guide_says_what_releases_a_held_round():
         "a fresh API read after a live disconnect clears the rows it had shown" in held
     )
     assert (
-        "While a dataset's first build, a publish rebuild or the rebuild after a withdrawal "
-        'is running, the leaderboard shows "Building this leaderboard; it appears here '
-        'when the build finishes." and refreshes itself with the rebuilt rounds when the '
-        "build finishes, so you don't need to reload the page."
+        "While a dataset's first build, a publish rebuild or the rebuild after a "
+        'withdrawal is running, the leaderboard shows "Building this leaderboard; it '
+        'appears here when the build finishes." and refreshes itself with the rebuilt '
+        "rounds when the build finishes, so you don't need to reload the page."
     ) in held
     assert "A withdrawal clears any rows the page had shown at once" in held
     assert "the API snapshot returns at most 1,000 completed rounds" in held
@@ -447,14 +447,14 @@ def test_benchmarks_guide_says_what_releases_a_held_round():
     assert "the API snapshot returns at most 1,000 completed rounds" in analyze
     assert "A signed-in live read asks only for completed rounds" in analyze
     assert (
-        "If a round is withdrawn, it leaves the list, any saved selection of it and any "
-        "launch target"
+        "If a round is withdrawn, it leaves the list, any saved "
+        "selection of it and any launch target"
     ) in analyze
     assert "even while run-group reads are still pending" in analyze
     assert "eligible run groups stay selectable" in analyze
     assert (
-        "Refresh rereads run groups and, when the list is reading the dataset board from "
-        "the API, the dataset snapshot too."
+        "Refresh rereads run groups and, when the list is reading the dataset "
+        "board from the API, the dataset snapshot too."
     ) in analyze
 
 
