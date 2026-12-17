@@ -27,6 +27,7 @@ covers:
   - "infra/control-plane/**"
   - "services/api/src/ge_api/performance.py"
   - "services/api/src/ge_api/main.py"
+  - "services/api/src/ge_api/serve.py"
   - "services/api/src/ge_api/deps.py"
   - "services/api/src/ge_api/db/tables/tasks.py"
   - "services/api/migrations/versions/20261011_task_listing_indexes.py"
@@ -515,6 +516,15 @@ When wall time is close to user plus system time, the heap's size is the cost. V
 switches or block reads point to blocking, major faults to paging, and involuntary switches
 to CPU contention inside the VM. Wall time far above CPU time with few switches suggests
 the hypervisor took the CPU. The record measures and changes no behaviour.
+
+To remove the startup object graph from those full collections, `_GracefulServer.startup` in
+`services/api/src/ge_api/serve.py` calls `gc.collect()` and `gc.freeze()` after
+`uvicorn.Server.startup` finishes lifespan initialization ([ADR-0060](../adrs/adr-0060-api-startup-gc-freeze.md)).
+No `gc.unfreeze()` runs on shutdown because the container process exits, and keeping the freeze
+in `serve.py` avoids undoing `conftest.py`'s test-collection freeze during `lifespan` tests.
+Workers (`ge_worker`, `ge_orchestrator`) and `ge_gateway_runtime` are not changed because they
+do not run `time_loop_steps` or serve the API's HTTP and SSE loop, and have no measured
+worker GC baseline.
 
 Revision `8c12e7d4a690` adds partial indexes for current task pages, ordered by
 `created_at DESC, task_id DESC`, with a second index led by `contributor_id` for

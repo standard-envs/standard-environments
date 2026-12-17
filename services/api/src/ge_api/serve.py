@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import gc
 import socket
 
 import uvicorn
@@ -26,7 +27,13 @@ def _stream_shutdown(loaded_app: object) -> asyncio.Event | None:
 
 
 class _GracefulServer(uvicorn.Server):
-    """Uvicorn server that closes open SSE streams before awaiting drain."""
+    """Uvicorn server that freezes startup objects and drains SSE streams on stop."""
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        """Freeze the startup heap once uvicorn's lifespan startup has finished."""
+        await super().startup(sockets=sockets)
+        gc.collect()
+        gc.freeze()
 
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         """Signal open SSE streams to end cleanly before waiting on active tasks."""
