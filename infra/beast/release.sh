@@ -38,7 +38,7 @@ temporal_cli() {
     ${ca:+--tls-ca-path "${ca}"} ${cert:+--tls-cert-path "${cert}"} \
     ${key:+--tls-key-path "${key}"} ${name:+--tls-server-name "${name}"} "${@:3}"
 }
-# Whether the apply unit exists, including while systemd holds it for its restart delay.
+# Diagnose an older pending commit, including the unit's restart delay.
 unit_alive() {
   case "$(systemctl --user is-active "${apply_unit}" || true)" in active | activating | reloading) ;; *) return 1 ;; esac
 }
@@ -146,11 +146,14 @@ if [[ -z "${GE_RELEASE_FORCE:-}" ]]; then
     # The unit runs a copy: the runner's checkout is rewritten by its next job.
     cp "$0" "${state}/release-apply.sh.new"
     mv "${state}/release-apply.sh.new" "${state}/release-apply.sh"
-    # An active waiter may have read an empty marker and be exiting. Its commit step
-    # takes release.lock too, so restarting it here cannot interrupt a checkout.
-    if ! unit_alive || ! systemctl --user restart "${apply_unit}"; then
-      systemd-run --user --collect --unit="${apply_unit}" -p Restart=on-failure -p RestartSec=60 \
-        -p RestartPreventExitStatus=2 --setenv=HOME="${HOME}" "${state}/release-apply.sh" --apply
+    # A stopping waiter still owns its name. Restart first under release.lock,
+    # which the waiter also takes before it changes the checkout.
+    if ! restart_error="$(systemctl --user restart "${apply_unit}" 2>&1)" &&
+      ! create_error="$(systemd-run --user --collect --unit="${apply_unit}" -p Restart=on-failure -p RestartSec=60 \
+        -p RestartPreventExitStatus=2 --setenv=HOME="${HOME}" "${state}/release-apply.sh" --apply 2>&1)"; then
+      echo "release.sh: ${commit} still pending. Failed to restart ${apply_unit}: ${restart_error}" >&2
+      echo "release.sh: systemd-run failed: ${create_error}" >&2
+      exit 1
     fi
     echo "::notice title=Worker restart deferred::$(cut -f1 <<<"${ids}" | tr '\n' ' ')in flight; ${commit} applies when they finish"
     exit 0

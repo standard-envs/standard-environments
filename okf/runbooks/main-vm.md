@@ -1230,10 +1230,11 @@ A restart would fail an open `DatasetPublishWorkflow` or `DatasetImagesWorkflow`
 `release.sh` lists those two types in Temporal first. While any is open it changes nothing
 (the checkout and sync would swap the live process's code), records the commit in
 `~/.local/state/ge/release-pending` and updates the copy of the script the unit runs.
-An active, activating or reloading `ge-release-apply` may already be exiting, so the
-deploy restarts it. If the unit is absent, in another state or the restart fails,
-the deploy uses `systemd-run` to create it. The deploy holds `release.lock` through
-dispatch. The unit takes the same lock before changing the checkout.
+The deploy first tries to restart `ge-release-apply`, since even a stopping unit can
+still own that name. If restart fails, the deploy uses `systemd-run` to create the unit.
+If both commands fail, the deploy reports both errors and the pending commit, leaves the
+marker in place and exits 1. The deploy holds `release.lock` through dispatch. The unit
+takes the same lock before changing the checkout.
 A successful dispatch exits 0 with a `Worker restart deferred` notice. The unit waits on each open workflow (when the wait fails, the unit asks Temporal for the run's status: completed, failed, canceled, terminated, timed out and continued-as-new count as waited on, while a failed lookup, RUNNING or any other status exits the unit for the 60 s restart), then
 runs `release.sh` for the newest pending commit; a listing failure restarts the unit after
 60 s, a failed release ends the unit (systemd unloads it; the error is in `journalctl --user -u ge-release-apply`) with the commit still pending, and the next deploy

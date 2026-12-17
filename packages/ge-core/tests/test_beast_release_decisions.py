@@ -63,17 +63,25 @@ systemctl() {
   printf 'systemctl <%s>\n' "$*" >>"$TEST_LOG"
   case "$*" in
     *'is-active ge-release-apply'*)
-      [[ "${TEST_UNIT_ALIVE:-}" == 1 ]] || return 1
-      printf 'active\n' ;;
+      printf '%s\n' "${TEST_UNIT_STATE:-inactive}" ;;
     *'restart ge-release-apply'*)
-      [[ "${TEST_UNIT_UNLOADED:-}" != 1 ]] || return 1
+      if [[ -z "${TEST_UNIT_STATE:-}" || "${TEST_UNIT_UNLOADED:-}" == 1 ]]; then
+        echo 'unit not found' >&2
+        return 1
+      fi
       cat "$GE_RELEASE_STATE/release-pending" >>"$TEST_LOG" ;;
     *'show -p NRestarts'*) printf '0\n' ;;
     *'restart ge-dataset-orchestrator'*)
       [[ "${TEST_RESTART_FAIL:-}" != 1 ]] || return 1 ;;
   esac
 }
-systemd-run() { printf 'systemd-run <%s>\n' "$*" >>"$TEST_LOG"; }
+systemd-run() {
+  printf 'systemd-run <%s>\n' "$*" >>"$TEST_LOG"
+  if [[ "${TEST_UNIT_STATE:-}" == deactivating || "${TEST_CREATE_FAIL:-}" == 1 ]]; then
+    echo 'unit already exists' >&2
+    return 1
+  fi
+}
 cp() { /bin/cp "$@"; }
 mv() { /bin/mv "$@"; }
 cut() { while IFS=$'\t' read -r first rest; do printf '%s\n' "$first"; done; }
@@ -143,7 +151,10 @@ def test_open_images_workflow_defers_before_checkout(release_box) -> None:
     assert '"DatasetImagesWorkflow"' in calls
     assert "systemd-run" in calls
     assert "git <" not in calls
-    assert "systemctl <--user restart" not in calls
+    restart = "systemctl <--user restart ge-release-apply>"
+    assert calls.index(restart) < calls.index("systemd-run")
+    assert "systemctl <--user restart" not in calls.replace(restart, "", 1)
+    assert "unit not found" not in result.stderr
 
 
 def test_open_publish_workflow_defers_before_checkout(release_box) -> None:
@@ -182,7 +193,7 @@ def test_newest_commit_replaces_pending_without_a_second_unit(release_box) -> No
     """A second deploy updates the handoff for the existing apply unit."""
     state, log, run = release_box
     (state / "release-pending").write_text("b" * 40 + "\n")
-    result = run("DatasetPublishWorkflow", TEST_UNIT_ALIVE="1")
+    result = run("DatasetPublishWorkflow", TEST_UNIT_STATE="active")
     assert result.returncode == 0, result.stderr
     assert (state / "release-pending").read_text().strip() == COMMIT
     assert "systemd-run" not in log.read_text()
@@ -195,7 +206,7 @@ def test_deferral_dispatches_after_an_active_unit_read_an_empty_marker(
     """An exiting waiter must restart or be recreated with the new marker."""
     state, log, run = release_box
     result = run(
-        "DatasetImagesWorkflow", TEST_UNIT_ALIVE="1", TEST_UNIT_UNLOADED=unloaded
+        "DatasetImagesWorkflow", TEST_UNIT_STATE="active", TEST_UNIT_UNLOADED=unloaded
     )
     assert result.returncode == 0, result.stderr
     assert (state / "release-pending").read_text().strip() == COMMIT
@@ -209,6 +220,33 @@ def test_deferral_dispatches_after_an_active_unit_read_an_empty_marker(
     else:
         assert f"{restart}\n{COMMIT}\n" in calls
         assert "systemd-run" not in calls
+
+
+def test_stopping_waiter_restarts_while_it_still_owns_the_name(release_box) -> None:
+    """A stopping transient cannot be recreated until systemd unloads it."""
+    state, log, run = release_box
+    result = run("DatasetImagesWorkflow", TEST_UNIT_STATE="deactivating")
+    assert result.returncode == 0, result.stderr
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    calls = log.read_text()
+    assert f"systemctl <--user restart ge-release-apply>\n{COMMIT}\n" in calls
+    assert "systemd-run" not in calls
+
+
+def test_failed_dispatch_reports_both_errors_and_keeps_pending(release_box) -> None:
+    """A failed handoff must identify the commit and both dispatch failures."""
+    state, log, run = release_box
+    result = run("DatasetPublishWorkflow", TEST_CREATE_FAIL="1")
+    assert result.returncode != 0
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    assert "Worker restart deferred" not in result.stdout
+    assert COMMIT in result.stderr
+    assert (
+        "restart ge-release-apply" in result.stderr
+        and "unit not found" in result.stderr
+    )
+    assert "systemd-run" in result.stderr and "unit already exists" in result.stderr
+    assert "git <" not in log.read_text()
 
 
 def test_apply_waits_then_restarts_the_pending_commit(release_box) -> None:

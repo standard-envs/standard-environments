@@ -12,3 +12,10 @@
   status: pass
   method: "Compared the signer locking passage with infra/runner-builder/provision.sh:9\u201323,58\u201361,117\u2013170 for prepare, activation, rollback and cleanup. Did not reread the rest or run on the VM."
   details: "Document the blocking lock shared by signer installs and prepare."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent4/sta-1058-s11-public-hard"
+  at: "2026-12-17T11:21:15.151241Z"
+  kind: reread
+  status: pass
+  method: "Checked the Beast restart and double failure paragraph against infra/beast/release.sh:125\u2013159. No other runbook sections reread in this round. No live systemd."
+  details: "Describe restart before creation even during shutdown, and the pending marker and diagnostics if both fail."
