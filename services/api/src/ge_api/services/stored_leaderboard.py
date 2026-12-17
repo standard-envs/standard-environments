@@ -434,8 +434,8 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
         .correlate(table)
         .scalar_subquery()
     )
-    # Review: a pre-mark build can land, but its old digest cannot clear a later mark
-    # (leaderboard_model_refresh.py:441-463). The coverage-id read race is T49.
+    # Review (T49): page ids hash coverage; a changed id returns Building,
+    # so this read cannot serve a page with newly ungated coverage.
     current = (
         await session.execute(
             sa.select(table.page, table.computed_at, parts).where(
