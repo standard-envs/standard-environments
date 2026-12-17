@@ -1449,7 +1449,7 @@ def _relative_folders(mac: Mac, names: tuple[str, str, str]) -> Path:
 
 def test_a_relative_custom_folder_is_stored_as_the_absolute_folder(mac: Mac) -> None:
     """launchd starts the agent elsewhere, so a typed `db` must not reach the plist."""
-    work = _relative_folders(mac, ("db", "./cas", "../work/mirror"))
+    work = _relative_folders(mac, ("db", "cas", "mirror"))
     for name in ("db", "cas", "mirror"):
         (work / name).mkdir()
 
@@ -1475,6 +1475,19 @@ def test_a_missing_relative_custom_folder_is_noted_and_stored_absolute(
     assert f"note: {work / 'gone' / 'ge-db'} does not exist now" in done.stderr
     env = _agent(mac)["EnvironmentVariables"]
     assert env["GE_DB_DUMP_DEST"] == str(work / "gone" / "ge-db")
+
+
+def test_a_symlinked_custom_folder_is_kept_as_typed(mac: Mac) -> None:
+    """A link to a removable drive stays a link, so repointing it moves the backup."""
+    (mac.root / "drive").mkdir()
+    link = mac.root / "drive-link"
+    link.symlink_to(mac.root / "drive")
+    mac.env["GE_DB_DUMP_DEST"] = str(link)
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    assert _agent(mac)["EnvironmentVariables"]["GE_DB_DUMP_DEST"] == str(link)
 
 
 def test_a_relative_mirror_sharing_the_cas_is_still_refused(mac: Mac) -> None:

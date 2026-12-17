@@ -9,6 +9,13 @@
   by: "claude/sta-1058-s2-public-2"
   at: "2026-12-17T13:44:48.789686Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Compared the new custom-folder paragraph (Install) and the restore -X sentence with install-backup-agent.sh lines 38-43 (saved values re-exported), 63-78 (real_path on each caller-set folder before the mirror/CAS check), 113-127 (missing-folder note) and 132-140 (plist values), and with the psql lines of restore.sh. Not run on macOS or under launchd; other sections of the note were not reread."
-  details: "Custom folders are stored as absolute real paths; restore.sh's psql calls all pass -X."
+  details: "Custom folders are stored as absolute real paths; restore.sh's psql calls all pass -X.\nRetraction: Retracting the earlier reread: it described custom folders as stored as real paths, which the branch no longer does after a review finding."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/sta-1058-s2-public-2"
+  at: "2026-12-17T13:50:42.969304Z"
+  kind: reread
+  status: pass
+  method: "Compared the custom-folder paragraph (Install) and the restore -X sentence with install-backup-agent.sh lines 38-43 (saved values re-exported), 63-82 (anchor on each caller-set folder, then the real_path mirror/CAS check), 114-130 (missing-folder note) and 134-143 (plist values), and with the psql lines of restore.sh. Not run on macOS or under launchd; other sections of the note were not reread."
+  details: "A relative custom folder is anchored to the installer's directory; an absolute one, a symlink included, is written as typed; restore.sh's psql calls all pass -X."

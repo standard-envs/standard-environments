@@ -188,10 +188,12 @@ GE_DB_DUMP_DEST=/Volumes/<drive>/ge-db GE_BACKUP_CAS_DEST=/Volumes/<drive>/ge-ca
   GE_BACKUP_MIRROR_DEST=/Volumes/<drive>/ge-mirror mise run db-dumps:install
 ```
 
-A custom folder you type relative, or through a symlink, is written into the agent as the
-absolute folder it leads to, so the agent never depends on the directory the installer ran in. The
-missing-folder note and the check that the mirror is not the CAS folder use that same path. A
-folder an older install saved relative is resolved from the directory you reinstall in.
+A custom folder you type relative is written into the agent as an absolute path from the
+directory the installer ran in, so the agent never depends on that directory. An absolute folder is
+written as typed, so a symlink to a drive keeps following its target when you repoint it. The
+missing-folder note uses the written path, and the check that the mirror is not the CAS folder
+compares where the paths lead. A folder an older install saved relative is anchored to the
+directory you reinstall in.
 
 `GE_BACKUP_HOUR` (0 to 23) moves the schedule and `GE_BACKUP_MIN_FREE_GB` the free-space floor;
 both are written into the agent at install. A reinstall keeps the installed agent's folders,

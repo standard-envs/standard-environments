@@ -98,7 +98,7 @@ def test_every_psql_call_skips_the_startup_file(
     assert len(psql) == 3
     for call in psql:
         shorts = [w[1:] for w in call.split()[1:] if not w.startswith("--")]
-        assert any("X" in w for w in shorts), call
+        assert any(w.isalpha() and "X" in w for w in shorts), call
 
 
 def test_restore_pins_archive_across_symlink_rotation(
