@@ -113,10 +113,11 @@ nightly window this ADR first set.
    nothing else. The swapped `api` container (`uvicorn` via `ge_api.serve`, left unchanged by
    `reuse-port.cjs` because it already drains and exits on `SIGTERM`) carries the workers'
    `stop_grace_period` of 150 s for open requests. Web keeps Docker's 10 s default:
-   `images/web/reuse-port.cjs` registers `SIGTERM`/`SIGINT` drain handlers at `listen` time
-   (destroying idle, 0-byte, and partial-header sockets immediately and closing keep-alive
-   sockets once active responses end, without a new timer or cap) instead of letting
-   `server.close()` wait on preconnected or keep-alive sockets. Earlier web containers were
+   `images/web/reuse-port.cjs` attaches `SIGTERM`/`SIGINT` drain handlers once per HTTP server at
+   `listen` time (destroying idle, 0-byte, partial-header, and upgraded sockets immediately and
+   closing keep-alive sockets once all active or pipelined responses end, without mutating response
+   headers or adding a timer or cap) instead of letting `server.close()` wait on preconnected,
+   upgraded, or keep-alive sockets. Earlier web containers were
    force-killed at 2026-12-17 01:53:22 UTC (`ge-web-1722`) and 05:36:49 UTC (`ge-web-1724`),
    while interim `ge-web-1723` stopped in 0.11 s at 05:34:22 UTC; the exact production cause
    remains unconfirmed because no live socket state was recorded, so whether held sockets

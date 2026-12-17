@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import selectors
 import signal
 import socket
@@ -25,32 +26,45 @@ def _wait_for_line(
 ) -> list[str]:
     """Read lines from *proc* stdout until *prefix* arrives within *timeout*."""
     assert proc.stdout is not None
+    fd = proc.stdout.fileno()
     lines: list[str] = []
+    buf = ""
     selector = selectors.DefaultSelector()
-    selector.register(proc.stdout, selectors.EVENT_READ)
+    selector.register(fd, selectors.EVENT_READ)
     deadline = time.monotonic() + timeout
+    os.set_blocking(fd, False)
     try:
         while True:
+            while "\n" in buf:
+                line, buf = buf.split("\n", 1)
+                text = line.rstrip("\r")
+                lines.append(text)
+                if text.startswith(prefix):
+                    return lines
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not selector.select(remaining):
                 break
-            line = proc.stdout.readline()
-            if not line:
-                if proc.poll() is not None:
-                    out, err = proc.communicate()
-                    raise AssertionError(
-                        f"node exited early rc={proc.returncode}: {lines} {out} {err}"
-                    )
-                continue
-            text = line.rstrip("\n")
-            lines.append(text)
-            if text.startswith(prefix):
-                return lines
+            while True:
+                try:
+                    chunk = os.read(fd, 4096)
+                except BlockingIOError:
+                    break
+                if not chunk:
+                    if proc.poll() is not None:
+                        _, err = proc.communicate()
+                        msg = (
+                            f"node exited early rc={proc.returncode}:"
+                            f" {lines} {buf} {err}"
+                        )
+                        raise AssertionError(msg)
+                    break
+                buf += chunk.decode("utf-8", errors="replace")
     finally:
+        os.set_blocking(fd, True)
         selector.close()
     proc.kill()
     out, err = proc.communicate()
-    raise AssertionError(f"node never printed {prefix!r}: {lines} {out} {err}")
+    raise AssertionError(f"node never printed {prefix!r}: {lines} {buf} {out} {err}")
 
 
 def _start_node_server(
@@ -217,7 +231,6 @@ def test_sigterm_drains_inflight_response_then_closes_keepalive_socket() -> None
             ) from exc
         assert rc == 143
         raw = _read_eof(sock, timeout=1.0)
-        assert b"Connection: close" in raw or b"connection: close" in raw
         assert raw.endswith(b"done")
     finally:
         sock.close()
@@ -292,6 +305,168 @@ def test_sigterm_exits_when_alone_before_listening_or_after_relisten() -> None:
         proc.send_signal(signal.SIGTERM)
         rc = proc.wait(timeout=1.5)
         assert rc == 143
+    finally:
+        sock.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_sigterm_closes_unhandled_and_handled_upgrade_sockets() -> None:
+    """SIGTERM exits promptly whether an Upgrade request is unhandled or left open."""
+    unhandled = (
+        'const http = require("node:http");\n'
+        'const srv = http.createServer((_req, res) => res.end("ok"));\n'
+        'srv.on("listening", () => {\n'
+        '  process.on("SIGTERM", () => srv.close(() => process.exit(143)));\n'
+        '  console.log("READY " + srv.address().port);\n'
+        "});\n"
+        'srv.listen(0, "127.0.0.1");\n'
+    )
+    proc_u, port_u, _ = _start_node_server(unhandled)
+    sock_u = socket.create_connection(("127.0.0.1", port_u), timeout=2.0)
+    try:
+        sock_u.sendall(
+            b"GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            b"Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+        )
+        assert _read_until(sock_u, b"ok").endswith(b"ok")
+        proc_u.send_signal(signal.SIGTERM)
+        assert proc_u.wait(timeout=1.5) == 143
+        assert _read_eof(sock_u, timeout=1.0) == b""
+    finally:
+        sock_u.close()
+        if proc_u.poll() is None:
+            proc_u.kill()
+            proc_u.wait()
+
+    handled = (
+        'const http = require("node:http");\n'
+        'const srv = http.createServer((_req, res) => res.end("ok"));\n'
+        'srv.on("upgrade", (_req, sock) => {\n'
+        '  sock.write("HTTP/1.1 101 Switching Protocols\\r\\n\\r\\n");\n'
+        "});\n"
+        'srv.on("listening", () => {\n'
+        '  process.on("SIGTERM", () => srv.close(() => process.exit(143)));\n'
+        '  console.log("READY " + srv.address().port);\n'
+        "});\n"
+        'srv.listen(0, "127.0.0.1");\n'
+    )
+    proc_h, port_h, _ = _start_node_server(handled)
+    sock_h = socket.create_connection(("127.0.0.1", port_h), timeout=2.0)
+    try:
+        sock_h.sendall(
+            b"GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            b"Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+        )
+        head = _read_until(sock_h, b"\r\n\r\n")
+        assert b"101 Switching Protocols" in head
+        proc_h.send_signal(signal.SIGTERM)
+        assert proc_h.wait(timeout=1.5) == 143
+    finally:
+        sock_h.close()
+        if proc_h.poll() is None:
+            proc_h.kill()
+            proc_h.wait()
+
+
+def test_close_relisten_keeps_single_listeners_and_clears_shutdown_state() -> None:
+    """Re-listening keeps one listener set and clears shutdown state."""
+    script = (
+        'const http = require("node:http");\n'
+        'const srv = http.createServer((_req, res) => res.end("ok"));\n'
+        'process.on("SIGTERM", () => {});\n'
+        'srv.listen(0, "127.0.0.1", () => {\n'
+        '  const c1 = srv.listenerCount("connection");\n'
+        '  const r1 = srv.listenerCount("request");\n'
+        '  process.emit("SIGTERM");\n'
+        "  srv.close(() => {\n"
+        '    srv.listen(0, "127.0.0.1", () => {\n'
+        '      const c2 = srv.listenerCount("connection");\n'
+        '      const r2 = srv.listenerCount("request");\n'
+        '      const u2 = srv.listenerCount("upgrade");\n'
+        '      console.log("COUNTS " + JSON.stringify({\n'
+        "        firstCounts: [c1, r1], secondCounts: [c2, r2], upgrade: u2,\n"
+        "      }));\n"
+        '      console.log("READY " + srv.address().port);\n'
+        "    });\n"
+        "  });\n"
+        "});\n"
+    )
+    proc, port, pre_lines = _start_node_server(script)
+    try:
+        counts_line = next(line for line in pre_lines if line.startswith("COUNTS "))
+        assert (
+            counts_line
+            == 'COUNTS {"firstCounts":[2,2],"secondCounts":[2,2],"upgrade":0}'
+        )
+        with socket.create_connection(("127.0.0.1", port), timeout=2.0) as sock:
+            sock.sendall(
+                b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+            )
+            raw = _read_eof(sock)
+        assert raw.endswith(b"ok")
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_wait_for_line_handles_buffered_lines_from_single_write() -> None:
+    """_wait_for_line reads lines already buffered from a single pipe write."""
+    proc = subprocess.Popen(
+        [
+            "node",
+            "-e",
+            'process.stdout.write("ORDER 1\\nREADY 1234\\n"); '
+            "setTimeout(() => {}, 2000);",
+        ],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        lines = _wait_for_line(proc, "READY ", timeout=1.0)
+        assert lines == ["ORDER 1", "READY 1234"]
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_sigterm_drains_pipelined_responses_before_closing_socket() -> None:
+    """Pipelined HTTP/1.1 requests on one socket all finish before close on SIGTERM."""
+    script = (
+        'const http = require("node:http");\n'
+        "const pending = [];\n"
+        "const srv = http.createServer((req, res) => {\n"
+        "  pending.push([req.url, res]);\n"
+        '  if (pending.length === 2) console.log("BOTH");\n'
+        "});\n"
+        'process.on("SIGTERM", () => {\n'
+        "  setTimeout(() => {\n"
+        '    for (const [url, res] of pending) res.end("body:" + url + "\\n");\n'
+        "  }, 20);\n"
+        "});\n"
+        'srv.on("listening", () => {\n'
+        '  process.on("SIGTERM", () => srv.close(() => process.exit(143)));\n'
+        '  console.log("READY " + srv.address().port);\n'
+        "});\n"
+        'srv.listen(0, "127.0.0.1");\n'
+    )
+    proc, port, _ = _start_node_server(script)
+    sock = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+    try:
+        sock.sendall(
+            b"GET /first HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+            b"GET /second HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        )
+        _wait_for_line(proc, "BOTH")
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=1.5) == 143
+        raw = _read_eof(sock, timeout=1.0)
+        assert b"body:/first\n" in raw
+        assert raw.endswith(b"body:/second\n")
     finally:
         sock.close()
         if proc.poll() is None:
