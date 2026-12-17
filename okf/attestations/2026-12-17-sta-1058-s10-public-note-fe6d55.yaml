@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/sta-1058-s10-public-note"
+  at: "2026-12-17T13:10:19.816378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because infra/litellm/gcp/main.tf gained a comment. Searched each whole file, case-insensitively, for startup_probe, startup probe, startup-probe, failure_threshold, failureThreshold, periodSeconds, period_seconds, liveliness, liveness, readiness, 00018, health check, healthcheck and /health: adr-0007, auth-byok-run-security-spec and cloud-sql-clone-drill have no hit; platform-gateway.md has hits at 343, 896 and 1120 and the runbook at 185, 383, 419 and 431. Read runbook lines 180-190, 380-386 and 415-423 and platform-gateway.md 340-346: they state the anonymous /health/liveliness 403, the 2026-09-10 /health/readiness rollout, and the facade /healthz wake-up, none of them the probe or its window; line 431 matched a price. platform-gateway.md 896 and 1120 and the rest of every note were not read."
+  details: "Comment-only change above failure_threshold in the gateway startup_probe of infra/litellm/gcp/main.tf; the value is unchanged and no note text changes."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/sta-1058-s10-public-note"
+  at: "2026-12-17T13:10:19.816378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because infra/litellm/gcp/main.tf gained a comment. Searched each whole file, case-insensitively, for startup_probe, startup probe, startup-probe, failure_threshold, failureThreshold, periodSeconds, period_seconds, liveliness, liveness, readiness, 00018, health check, healthcheck and /health: adr-0007, auth-byok-run-security-spec and cloud-sql-clone-drill have no hit; platform-gateway.md has hits at 343, 896 and 1120 and the runbook at 185, 383, 419 and 431. Read runbook lines 180-190, 380-386 and 415-423 and platform-gateway.md 340-346: they state the anonymous /health/liveliness 403, the 2026-09-10 /health/readiness rollout, and the facade /healthz wake-up, none of them the probe or its window; line 431 matched a price. platform-gateway.md 896 and 1120 and the rest of every note were not read."
+  details: "Comment-only change above failure_threshold in the gateway startup_probe of infra/litellm/gcp/main.tf; the value is unchanged and no note text changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1058-s10-public-note"
+  at: "2026-12-17T13:10:19.816378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because infra/litellm/gcp/main.tf gained a comment. Searched each whole file, case-insensitively, for startup_probe, startup probe, startup-probe, failure_threshold, failureThreshold, periodSeconds, period_seconds, liveliness, liveness, readiness, 00018, health check, healthcheck and /health: adr-0007, auth-byok-run-security-spec and cloud-sql-clone-drill have no hit; platform-gateway.md has hits at 343, 896 and 1120 and the runbook at 185, 383, 419 and 431. Read runbook lines 180-190, 380-386 and 415-423 and platform-gateway.md 340-346: they state the anonymous /health/liveliness 403, the 2026-09-10 /health/readiness rollout, and the facade /healthz wake-up, none of them the probe or its window; line 431 matched a price. platform-gateway.md 896 and 1120 and the rest of every note were not read."
+  details: "Comment-only change above failure_threshold in the gateway startup_probe of infra/litellm/gcp/main.tf; the value is unchanged and no note text changes."
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "claude/sta-1058-s10-public-note"
+  at: "2026-12-17T13:10:19.816378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because infra/litellm/gcp/main.tf gained a comment. Searched each whole file, case-insensitively, for startup_probe, startup probe, startup-probe, failure_threshold, failureThreshold, periodSeconds, period_seconds, liveliness, liveness, readiness, 00018, health check, healthcheck and /health: adr-0007, auth-byok-run-security-spec and cloud-sql-clone-drill have no hit; platform-gateway.md has hits at 343, 896 and 1120 and the runbook at 185, 383, 419 and 431. Read runbook lines 180-190, 380-386 and 415-423 and platform-gateway.md 340-346: they state the anonymous /health/liveliness 403, the 2026-09-10 /health/readiness rollout, and the facade /healthz wake-up, none of them the probe or its window; line 431 matched a price. platform-gateway.md 896 and 1120 and the rest of every note were not read."
+  details: "Comment-only change above failure_threshold in the gateway startup_probe of infra/litellm/gcp/main.tf; the value is unchanged and no note text changes."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/sta-1058-s10-public-note"
+  at: "2026-12-17T13:10:19.816378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because infra/litellm/gcp/main.tf gained a comment. Searched each whole file, case-insensitively, for startup_probe, startup probe, startup-probe, failure_threshold, failureThreshold, periodSeconds, period_seconds, liveliness, liveness, readiness, 00018, health check, healthcheck and /health: adr-0007, auth-byok-run-security-spec and cloud-sql-clone-drill have no hit; platform-gateway.md has hits at 343, 896 and 1120 and the runbook at 185, 383, 419 and 431. Read runbook lines 180-190, 380-386 and 415-423 and platform-gateway.md 340-346: they state the anonymous /health/liveliness 403, the 2026-09-10 /health/readiness rollout, and the facade /healthz wake-up, none of them the probe or its window; line 431 matched a price. platform-gateway.md 896 and 1120 and the rest of every note were not read."
+  details: "Comment-only change above failure_threshold in the gateway startup_probe of infra/litellm/gcp/main.tf; the value is unchanged and no note text changes."
