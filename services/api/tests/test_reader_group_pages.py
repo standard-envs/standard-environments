@@ -5,7 +5,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -33,10 +33,12 @@ from ge_api.schemas import (
 from ge_api.services import analyze_stats, leaderboard_totals, reader_changes
 from ge_api.services import reader_group_pages as pages
 from ge_api.services.analyze_rebuild import RebuildPass
+from ge_api.services.custom_benchmark_leaderboard import _snapshot_visible
 from ge_api.services.group_owners import GroupOwner
 from ge_api.services.leaderboard_evidence_parts import restore_evidence
 from ge_api.services.leaderboard_groups import (
     GroupEvidence,
+    comparison_leaderboard,
     group_page,
     saved_groups,
     stored_definition,
@@ -358,20 +360,30 @@ async def test_saved_alias_uses_benchmark_scope_only_for_run_pools(
     run_pools: bool,
 ) -> None:
     """A private member is visible in its benchmark, absent from a dataset."""
-    session = Mock(execute=AsyncMock(return_value=Mock(all=Mock(return_value=[]))))
-    source = GroupEvidence(
-        owner_id=BENCHMARK_ID,
-        evidence=Mock(),
-        runs=[],
-        visible_tasks=[],
-        stored=[_definition()],
-        partitions=AsyncMock(),
-        run_pools=run_pools,
+    stored = [_definition()]
+    group = saved_groups(stored)[0]
+    rows = MagicMock(all=Mock(return_value=[]))
+    rows.__iter__.return_value = [("acme", "one", 0)]
+    session = Mock(
+        execute=AsyncMock(return_value=rows), scalars=AsyncMock(return_value=stored)
     )
     with pytest.raises(BenchmarkRevisionNotFound):
-        await group_page(
-            session, None, saved_groups(source.stored)[0], source, None, 1, 0
-        )
+        if run_pools:
+            benchmark = CustomBenchmark(benchmark_id=BENCHMARK_ID, visibility="private")
+            await comparison_leaderboard(
+                session, benchmark, None, group, None, 1, 0, evidence=Mock()
+            )
+        else:
+            source = GroupEvidence(
+                owner_id=BENCHMARK_ID,
+                evidence=Mock(),
+                runs=[],
+                visible_tasks=[],
+                stored=stored,
+                partitions=AsyncMock(),
+                run_pools=False,
+            )
+            await group_page(session, None, group, source, None, 1, 0)
     sql = _sql(session.execute.call_args.args[0])
     if run_pools:
         assert f"custom_benchmarks.benchmark_id = '{BENCHMARK_ID}'" in sql
@@ -380,6 +392,20 @@ async def test_saved_alias_uses_benchmark_scope_only_for_run_pools(
     else:
         assert "custom_benchmark_tasks" not in sql
         assert "tasks.visibility = 'benchmark'" in sql
+
+
+def test_reader_snapshot_scope_follows_publication_without_owner_exceptions() -> None:
+    """Live public snapshots check run revisions and unpinned member provenance."""
+    public = _sql(_snapshot_visible(None, public=True))
+    private = _sql(_snapshot_visible(None, public=False))
+    for sql in (public, private):
+        assert "custom_benchmarks.owner_id =" not in sql
+        assert "submitted_by =" not in sql
+    assert "run_group_task_revisions" in public
+    assert "jsonb_array_elements(benchmark_membership_snapshots.members)" in public
+    assert "generated_origin = 'unapproved'" in public
+    assert "jsonb_array_elements" not in private
+    assert "run_groups.owner_only IS false" in private
 
 
 async def test_legacy_source_uses_shared_runs_and_no_submitter_exception() -> None:
