@@ -176,7 +176,12 @@ coverage columns (`coverage_group_ids`, `coverage_group_revisions`, `coverage_om
 captured in one statement (`run_group_freshness.capture_rounds_coverage`) from private
 FK-free `run_group_revisions` counters maintained in [ADR-0054](../adrs/adr-0054-deferred-settlement-lock-order.md)
 pass 3. Since STA-868B the Run scores GET checks access, rows and flags in one
-read-only repeatable snapshot. An unchanged proof with no visible omissions skips
+read-only repeatable snapshot. On a live published benchmark, Run scores checks
+access to every graded and ungraded trial and checks the remaining task versions
+separately. A reader can see an aggregate that counts a readable trial on a
+superseded version without gaining access to the task. The run checks and the
+task list used for freshness stay unchanged.
+An unchanged proof with no visible omissions skips
 the finished-trial check. Otherwise it checks changed groups and visible omissions,
 or every eligible trial if the proof is missing, invalid or for another generation.
 Pause release stays in the writing transaction. It checks every eligible trial against

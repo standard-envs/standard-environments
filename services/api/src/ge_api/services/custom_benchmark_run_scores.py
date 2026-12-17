@@ -6,7 +6,7 @@ A rebuild stores them for a covered reader; a live read uses the same trials.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -438,17 +438,23 @@ async def _stored_coverage(
                 )
             )
         )
-    trial_task_ids: list[UUID] = []
-    if page_trial_ids:
-        trial_task_ids = list(
-            await session.scalars(
-                sa.select(Trial.task_id).where(
-                    Trial.trial_id == sa.any_(uuid_array(page_trial_ids))
-                )
-            )
-        )
+    trial_task_ids = await _trial_task_ids(session, page_trial_ids)
     task_ids = _sorted_ids([*slot_ids, *trial_task_ids])
     return trial_ids, run_group_ids, task_ids, page_trial_ids
+
+
+async def _trial_task_ids(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> set[UUID]:
+    """Task versions used by the page's graded and ungraded trials."""
+    if not trial_ids:
+        return set()
+    tasks = await session.scalars(
+        sa.select(Trial.task_id)
+        .where(Trial.trial_id == sa.any_(uuid_array(trial_ids)))
+        .distinct()
+    )
+    return {task for task in tasks if task is not None}
 
 
 @dataclass(frozen=True, slots=True)
@@ -471,6 +477,16 @@ class HeldRounds:
             tuple(header.page_trial_ids),
             tuple(header.task_ids),
         )
+
+    async def tasks_for_access(
+        self, session: AsyncSession, benchmark: CustomBenchmark
+    ) -> tuple[UUID, ...]:
+        """Public rounds authorize counted versions through their trials. The full
+        task list still drives freshness, including superseded versions."""
+        if not self.page_trial_ids or not is_live_public(benchmark):
+            return self.task_ids
+        counted = await _trial_task_ids(session, self.page_trial_ids)
+        return tuple(task for task in self.task_ids if task not in counted)
 
 
 async def stored_rounds_page(

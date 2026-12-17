@@ -1136,7 +1136,14 @@ reader (`rounds_viewer`), or when the authorized header generation or timestamp
 no longer matches or the stored payload fails validation (`rounds_raced`), the read is still
 the live build, logged as `leaderboard_live_read reason=` (STA-765); a stored hit logs
 nothing. The GET uses one read-only repeatable snapshot from benchmark authorization
-through the flags. After access is checked, an unchanged group revision with no
+through the flags. On a live published benchmark, `HeldRounds.tasks_for_access`
+looks up the task versions of the header's graded and ungraded trials in one
+query. The reader must be able to read every such trial, see every covered and
+named run and have no extra run outside the owner's scope. The separate task
+check covers the remaining header tasks, so a superseded private version on a
+readable trial can still count. On private, archived or deleting benchmarks the
+check covers every header task. Whole-page freshness uses the full task list.
+After access is checked, an unchanged group revision with no
 omissions proves that the page includes every qualifying trial in that group. The reader
 rechecks changed groups and visible omissions under current access and settlement
 rules, using the full check for legacy or invalid coverage

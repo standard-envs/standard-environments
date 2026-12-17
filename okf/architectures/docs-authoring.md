@@ -191,6 +191,8 @@ missing, and links to a campaign holding the round.
 The Custom benchmarks guide's `custom-benchmarks-model-groups-stored` paragraph says which
 readers are served the stored Model groups page, lists each check and says which one a
 published, live benchmark skips (STA-880, 2026-12-17).
+The guide's Run scores paragraph explains when stored rounds can include a readable
+trial on a task version the reader cannot open and when the tab calculates scores live.
 The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide
 describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
 Both guides explain how to retry a failed Prompts listing after an Edit-to-View downgrade.
