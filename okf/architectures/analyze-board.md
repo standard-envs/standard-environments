@@ -24,6 +24,9 @@ covers:
   - "services/api/migrations/versions/20261202_benchmark_access_marks_boards.py"
   - "services/api/migrations/versions/20261208_member_access_keys.py"
   - "services/api/migrations/versions/20261217_reader_model_pages.py"
+  - "services/api/migrations/versions/20261217_reader_group_pages.py"
+  - "services/api/src/ge_api/services/reader_group_pages.py"
+  - "services/api/tests/test_reader_group_pages.py"
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/leaderboard_evidence_parts.py"
@@ -1382,8 +1385,8 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
   reads while it does) and every manifest whose `held_families` hold it. A digest reaches each
   benchmark with totals in that configuration, and `everything` reaches every benchmark. A
   family's debt names its families; any other debt is whole.
-- **The reader step.** `rebuild_benchmark` ends with `store_reader_debt`. Under the owner lock it
-  reads the benchmark's debt and rewrites the readers' answer, narrowed to the debts' families
+- **The reader step.** `rebuild_benchmark` calls `store_reader_debt` after rounds. It
+  reads the debt under the owner lock and rewrites the answer, narrowed to the debts' families
   when every debt names some and the answer is covered, otherwise whole. It then deletes exactly
   the debt it read, in the same commit. A failure keeps the debt and fails the pass, which the
   workflow reruns, and `ask_owed_rebuilds` starts every benchmark with debt at the start pass.
@@ -1405,10 +1408,11 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
 
 ### The readers' Model groups page (STA-879, Model)
 
-A benchmark pass ends with `store_reader_model_pages` (`analyze_stats.py:3159`), after the
-reader step, timed as its `reader_pages` phase. It stores the benchmark's one model setup as
-ordinary readers see it. `GET /custom-benchmarks/{id}/leaderboard/model-groups` serves it to a
-covered reader (STA-880, below); nothing else reads it yet.
+After the reader step, `rebuild_benchmark` calls `store_reader_model_pages` and then
+`store_reader_group_pages` in the `reader_pages` phase. Each commits separately, even on a
+pass with no owner board marked. The first stores the benchmark's model setup as ordinary
+readers see it. `GET /custom-benchmarks/{id}/leaderboard/model-groups` serves that Model page
+to a covered reader (STA-880, below). The Standard read path is unchanged.
 
 - **Evidence.** `reader_folded_evidence` (`leaderboard_totals.py:285`) reads the manifest's
   `replaced_keys` in the statement that checks `reader_fresh`. With a fresh answer it folds the
@@ -1459,8 +1463,40 @@ covered reader (STA-880, below); nothing else reads it yet.
   setup=<id> type=<exception> error=<message>` and fails the pass. `ask_owed_rebuilds` also starts
   each benchmark that has a readers' manifest and a stored owner setup page but no readers' row
   (`unbuilt_reader_pages`).
-- **Not built yet.** Standard group and partition pages, comparison summaries and dataset setups
-  (STA-879a-d).
+
+### The readers' Standard group pages (STA-879a)
+
+`reader_group_pages.py` stores each group's current revision in `analyze_reader_group_stats`.
+`_group_pages` asks the same scorer as the owner build for the default page first, then each
+other partition it lists. The scorer uses the readers' fold above. With no fresh fold the
+step leaves the stored rows alone.
+
+- **Inputs.** Runs, slots and legacy task sources use `shared_group` with the benchmark and no
+  account. This excludes owner-only runs, draft overrides and runs with an unapproved generated
+  task. Saved aliases use the same task access as the readers' family choices. Snapshot metadata
+  follows the live legacy rule for a non-owner who submitted no runs. On private benchmarks,
+  a draft or unapproved run without the owner-only flag can make a revision digest and task
+  count visible. On live published benchmarks a snapshot needs a shared run or an unpinned
+  snapshot with a nonempty list of public members. A hidden selected source leaves the legacy
+  page's `source_unavailable` flag set.
+- **Storage.** The key is `(benchmark_id, group_id, partition_id)`, with an empty string for
+  no partition. Each surviving key keeps its board id. The row holds the saved position, default
+  flag, task keys, score flags, sort orders and coverage of complete and incomplete rows.
+  Legacy coverage also includes the benchmark's listed tasks under the same publication
+  rule as the owner build, and the selected source run if the ordinary audience can see
+  it. These inputs count toward the page id even when they contribute no samples.
+  `_keep_page` uses the ordinary audience for the page id and keeps evidence parts in the
+  same private row as for Model. A `BenchmarkRevisionNotFound` replaces the group's partitions
+  with one stamped row without a page or evidence. A scored page with no rows keeps its page
+  and empty parts. The writer deletes obsolete keys. Deleting the benchmark cascades to its rows.
+- **Freshness.** The step skips a complete set of saved groups when each group's row count
+  matches its stored partition count and each stamp matches. The stamp includes both generations
+  and a digest of the ordered definitions, selected legacy tasks, source run and version setting.
+  The writer checks the stamp again under lock ([ADR-0056](../adrs/adr-0056-benchmark-reader-totals.md)).
+- **Recovery.** A failed write rolls back the benchmark's Standard changes and fails the pass.
+  At startup, `unbuilt_reader_groups` counts groups with their expected number of partitions
+  at the manifest's generations. `ask_owed_rebuilds` asks for a pass if that count differs
+  from the saved group count, using one for a benchmark with no saved definitions.
 
 ## Tool names, judges and sectors (2026-11-04)
 
@@ -2599,7 +2635,7 @@ counts `again`, `groups`, `partitions`, `held`, `setups`, `mark_score`, `mark_da
 `reader_query_rows`, `reader_whole`, `reader_families` and `reader_committed`, then `groups_ms`, `judge_ms`,
 `setups_ms`, `listing_ms`, `rounds_ms`, `totals_ms` (a dataset pass's creator totals step,
 0 on a benchmark pass), `readers_ms` (a benchmark pass's reader debt step, STA-878c, 0 on a
-dataset pass), `reader_pages_ms` (a benchmark pass's readers' Model page step, 0 on a dataset
+dataset pass), `reader_pages_ms` (a benchmark pass's Model and Standard reader steps, 0 on a dataset
 pass), `other_ms` and `total_ms`, then `lock_ms`,
 `leaderboard_ms`, `selection_ms`, `descriptive_ms`, `statistics_ms`, `sectors_ms`,
 `clean_ms`, `page_ms`, `parts_ms`, `inputs_ms`, `keys_ms`, `setup_wait_ms`, `reader_lock_ms`,
@@ -2627,22 +2663,17 @@ debt writes. These steps sit inside `readers_ms` when the debt step runs; the re
 unclassified. A failed or cancelled pass can log partial timings, and query time includes
 database, network and result transfer. The totals writer can also run in another timed pass.
 
-The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where in the pass
-the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
-`rebuild_model_group_settings`,
-the public listing refresh, which only a `kind=listing` pass has, and the rounds store,
-which `rebuild_benchmark` runs at its end and `rebuild_dataset` runs for the dataset's rounds
-header right after the creator totals step, which only `rebuild_dataset` runs, first (STA-254),
-the reader debt step (`store_reader_debt`), which `rebuild_benchmark` runs after the rounds
-store, and `other_ms`, the pass's time less
-the seven phases. The listing refresh is one phase and is not split further. Each field is
-rounded to a millisecond on its own, so `total_ms` is logged as the sum of the seven logged
-phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time
-by a few ms. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A standard group
-and a model setup run the same code, so a step is summed across both. Before rounding, the
-non-reader steps sum to no more than `groups_ms + judge_ms + setups_ms`; once rounded, they can
-differ from it by a millisecond or two. The judge step stores its board through the same
-`_store_board`, so its `parts_ms` and `inputs_ms` are in those steps too:
+The **phases** (`REBUILD_PHASES`) divide the pass into non-overlapping times. A benchmark
+pass builds setups, groups and judge pairings, stores rounds, settles reader debt and then
+builds Model and Standard reader pages. A dataset pass starts with creator totals and the
+rounds header (STA-254), then handles groups, judge pairings and setups. The listing refresh
+has its own pass. `other_ms` accounts for time outside those phases. The logger rounds each
+field to milliseconds, then sums the eight phase fields and `other_ms` to get `total_ms`.
+This can differ from the elapsed time by a few milliseconds.
+
+The **steps** (`REBUILD_STEPS`) measure kinds of work across phases. For example, both owner
+and reader Standard pages contribute to `leaderboard_ms` and `page_ms`. The judge step
+uses `_store_board`, so it contributes to `parts_ms` and `inputs_ms` too.
 
 - `lock_ms`: the group's locks. A benchmark's group step key-shares the benchmark's row
   and then takes its advisory lock, so a wait behind an editor holding that row FOR UPDATE
@@ -2660,9 +2691,10 @@ differ from it by a millisecond or two. The judge step stores its board through 
   `store_board_keys` (the board's stored keys, Delivery through Zero).
 - `setup_wait_ms`: the wait for `lock_setup`.
 
-The counts: `groups` is group steps run, `partitions` is documents built, `held` is boards
-that returned early because a run was still going, and `again` is 1 when a mark arrived
-during the pass. `setups` is setups whose build started. A setup that fails still counts, as
+`groups` counts group steps run, `partitions` counts documents built and `held` counts boards
+that returned early because a run was still going. `again` is 1 when the pass asks for another,
+including when Standard finds a newer fresh stamp before writing. `setups` counts setups
+whose build started. A setup that fails still counts, as
 a failed group step does in `groups`, so `setups_ms` divided by `setups` is the time per
 attempt (`test_a_setup_whose_build_fails_still_counts_with_the_time_it_took`, deleted in STA-107).
 

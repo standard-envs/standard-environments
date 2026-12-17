@@ -174,6 +174,14 @@ async def benchmark_group_evidence(
 ) -> tuple[sa.CTE, list[Any], list[Any]]:
     """Read visible runs and pinned task families, and return the stored eligible
     lineage leaves as a CTE that each reader filters and counts in SQL."""
+    slots, runs = await _group_inputs(session, benchmark, principal)
+    return benchmark_evidence(benchmark, principal), slots, runs
+
+
+async def _group_inputs(
+    session: AsyncSession, benchmark: CustomBenchmark, principal: Principal | None
+) -> tuple[list[Any], list[Any]]:
+    """Read slots and runs under the same access as the group's evidence."""
     scope = visible_run_scope(benchmark, principal)
     runs = await fetch_rows(
         session,
@@ -201,7 +209,7 @@ async def benchmark_group_evidence(
         )
         .where(*scope),
     )
-    return benchmark_evidence(benchmark, principal), slots, runs
+    return slots, runs
 
 
 def private_group_scope(
@@ -450,6 +458,15 @@ def stored_definition(
     }
 
 
+def _group_task_access(
+    benchmark: CustomBenchmark, principal: Principal | None
+) -> sa.ColumnElement[bool]:
+    """Apply the benchmark's task visibility to both choices and saved aliases."""
+    if principal is None:
+        return task_visible_to(None, benchmark_id=benchmark.benchmark_id)
+    return public_task() if is_live_public(benchmark) else visible_to(principal)
+
+
 async def visible_benchmark_group_tasks(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -468,11 +485,7 @@ async def visible_benchmark_group_tasks(
         sa.select(Task)
         .join(members, sa.and_(Task.org == members.c.org, Task.name == members.c.name))
         .where(
-            task_visible_to(None, benchmark_id=benchmark.benchmark_id)
-            if principal is None
-            else public_task()
-            if is_live_public(benchmark)
-            else visible_to(principal),
+            _group_task_access(benchmark, principal),
             sa.or_(
                 Task.task_id.in_(ran),
                 Task.task_id.in_(
@@ -648,7 +661,7 @@ async def read_groups(
             session,
             sa.select(
                 Task,
-                public_task() if is_live_public(benchmark) else visible_to(principal),
+                _group_task_access(benchmark, principal),
             ).where(Task.task_id == sa.any_(uuid_array(saved_ids))),
         )
         if saved_ids
@@ -1253,7 +1266,7 @@ def merge_original_configurations(
 async def comparison_leaderboard(
     session: AsyncSession,
     benchmark: CustomBenchmark,
-    principal: Principal,
+    principal: Principal | None,
     group: LeaderboardComparisonGroup,
     partition_id: str | None,
     limit: int,
@@ -1265,7 +1278,17 @@ async def comparison_leaderboard(
 ) -> BenchmarkLeaderboardPage:
     """Filter *evidence* (stored eligible attempts when None) in SQL and score the
     chosen partition there, keeping each attempt's configuration as provenance."""
-    live, slots, runs = await benchmark_group_evidence(session, benchmark, principal)
+    if principal is None:
+        # Review (PR 4132, -O): store_reader_group_pages returns before scoring
+        # without a fold. _group_pages passes that fold to every partition.
+        assert evidence is not None
+        slots, runs = await _group_inputs(session, benchmark, None)
+    else:
+        live, slots, runs = await benchmark_group_evidence(
+            session, benchmark, principal
+        )
+        if evidence is None:
+            evidence = live
 
     async def partitions(families: dict[tuple[str, str], str]) -> dict[str, Any]:
         """One partition per run, or per revision set for `separate` versions."""
@@ -1278,7 +1301,7 @@ async def comparison_leaderboard(
         group,
         GroupEvidence(
             owner_id=benchmark.benchmark_id,
-            evidence=live if evidence is None else evidence,
+            evidence=evidence,
             runs=runs,
             visible_tasks=await visible_benchmark_group_tasks(
                 session, benchmark, principal
@@ -1286,7 +1309,7 @@ async def comparison_leaderboard(
             stored=await benchmark_owner(benchmark).definitions(session),
             partitions=partitions,
             members=await benchmark_member_families(session, benchmark),
-            task_access=public_task() if is_live_public(benchmark) else None,
+            task_access=_group_task_access(benchmark, principal),
         ),
         partition_id,
         limit,
@@ -1312,7 +1335,7 @@ class GroupEvidence:
     run_pools: bool = True
     #: Member families; a saved task outside them is dropped. None for a dataset.
     members: frozenset[tuple[str, str]] | None = None
-    #: Task visibility override for live published benchmarks; None uses principal.
+    #: Benchmark task access for saved aliases. Datasets use the principal.
     task_access: sa.ColumnElement[bool] | None = None
 
 
@@ -1328,8 +1351,8 @@ async def group_page(
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
-    """Score a group's chosen partition from *source* as *principal* (None: public tasks
-    only), keeping each attempt's configuration; run-only boundaries need run pools."""
+    """Score the chosen partition, keeping each attempt's configuration. With no
+    principal a benchmark uses its ordinary audience and a dataset uses public tasks."""
     evidence, runs = source.evidence, source.runs
     chosen = await fetch_rows(
         session,

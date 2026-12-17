@@ -312,6 +312,7 @@ async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
     from ge_api.services.analyze_stats import marked_owners, unbuilt_reader_pages
     from ge_api.services.public_benchmarks import behind_listings
     from ge_api.services.reader_changes import owed_benchmarks
+    from ge_api.services.reader_group_pages import unbuilt_reader_groups
 
     # A going run's score leaves a setup clean and every build, held or whole, clears
     # its `dirty`, so a dirty setup owes a pass and needs no `owed` filter.
@@ -327,6 +328,8 @@ async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
             # A setup whose readers' page was never built (PERF-MODEL-GROUPS).
             unbuilt = await session.scalars(unbuilt_reader_pages())
             owners |= {("benchmark", benchmark_id) for benchmark_id in unbuilt}
+            groups = await session.scalars(unbuilt_reader_groups())
+            owners |= {("benchmark", benchmark_id) for benchmark_id in groups}
     except Exception:
         _retry_start_pass()
         raise

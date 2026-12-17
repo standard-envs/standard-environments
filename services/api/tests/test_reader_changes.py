@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -426,19 +426,24 @@ async def test_a_start_pass_asks_each_benchmark_owing_debt(
     read = [
         call.args[0].get_final_froms()[0].name for call in session.scalars.mock_calls
     ]
-    assert read == ["reader_change_debts", "analyze_model_stats"]
+    assert read == [
+        "reader_change_debts",
+        "analyze_model_stats",
+        "leaderboard_totals_audiences",
+    ]
 
 
+@pytest.mark.parametrize("unbuilt", [([C], []), ([], [C])])
 async def test_a_start_pass_asks_each_benchmark_with_an_unbuilt_reader_page(
     monkeypatch: pytest.MonkeyPatch,
+    unbuilt: tuple[list[UUID], list[UUID]],
 ) -> None:
-    """A benchmark whose readers' answer is stored but whose setup has no readers' page
-    is started at worker start, as one owing debt is (PERF-MODEL-GROUPS)."""
+    """A missing Model or Standard page asks for a rebuild at worker startup."""
     monkeypatch.setattr(analyze_stats, "marked_owners", AsyncMock(return_value=set()))
     monkeypatch.setattr(
         public_benchmarks, "behind_listings", AsyncMock(return_value=set())
     )
-    session = Mock(scalars=AsyncMock(side_effect=[[], [C]]))
+    session = Mock(scalars=AsyncMock(side_effect=[[], *unbuilt]))
     starter = AsyncMock()
     set_rebuild_starter(starter)
     try:
@@ -450,7 +455,7 @@ async def test_a_start_pass_asks_each_benchmark_with_an_unbuilt_reader_page(
     sql = str(
         session.scalars.mock_calls[1].args[0].compile(dialect=postgresql.dialect())
     )
-    # Only a benchmark with a readers' answer and a stored owner page owes one.
+    # The Model step also needs a stored owner page.
     assert "analyze_model_stats.page IS NOT NULL" in sql
     assert "FROM leaderboard_totals_audiences" in sql
     assert "NOT (EXISTS (SELECT *" in sql

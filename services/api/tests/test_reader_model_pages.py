@@ -36,6 +36,7 @@ from ge_api.services import (
     leaderboard_groups,
     leaderboard_model_groups,
     reader_changes,
+    reader_group_pages,
 )
 from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
@@ -91,7 +92,7 @@ def _model_page() -> LeaderboardModelPage:
 async def test_rebuild_builds_reader_model_pages_after_the_reader_step(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The readers' model pages are built last, and a failed build fails the pass."""
+    """Model and Standard follow reader debt. A failed Model build fails the pass."""
     calls: list[str] = []
 
     def step(name: str, outcome: RebuildPass | None = None) -> AsyncMock:
@@ -112,8 +113,18 @@ async def test_rebuild_builds_reader_model_pages_after_the_reader_step(
     pages = step("reader_pages", failed)
     monkeypatch.setattr(analyze_stats, "store_reader_model_pages", pages)
 
+    monkeypatch.setattr(
+        reader_group_pages, "store_reader_group_pages", step("standard")
+    )
     assert await analyze_stats.rebuild_benchmark(AsyncMock(), uuid4()) == failed
-    assert calls == ["setups", "marked", "rounds", "readers", "reader_pages"]
+    assert calls == [
+        "setups",
+        "marked",
+        "rounds",
+        "readers",
+        "reader_pages",
+        "standard",
+    ]
 
 
 def test_an_owner_page_keeps_its_id_and_a_readers_page_gets_another() -> None:
