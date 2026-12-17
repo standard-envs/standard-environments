@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -262,6 +263,27 @@ def test_distinct_query_tuples_do_not_share_a_state_file(
         ".prod-logs-p.us-east1-b-vm.json",
         ".prod-logs-p.vm@us-east1-b.json",
     ]
+
+
+def test_log_and_cursor_files_are_created_private(tmp_path: Path) -> None:
+    """Review F9: prod log and cursor files were created at the default umask."""
+    mod = _load()
+    fake = FakeLogging(
+        mod, [_entry("a", "api", "2026-09-29T19:59:00Z", "2026-09-29T19:59:01Z", "x")]
+    )
+    state = tmp_path / ".prod-logs-p.vm.json"
+    cursor = mod.Cursor(mod.ns("2026-09-29T19:55:00Z"))
+    previous = os.umask(0o022)
+    try:
+        mod.poll(
+            fake, "p", "vm", cursor, mod.ns("2026-09-29T19:59:15Z"), tmp_path, state
+        )
+    finally:
+        os.umask(previous)
+
+    log = tmp_path / "prod-api-2026-09-29.log"
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600
+    assert stat.S_IMODE(state.stat().st_mode) == 0o600
 
 
 def test_a_restart_resumes_without_writing_entries_twice(tmp_path: Path) -> None:

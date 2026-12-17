@@ -107,7 +107,9 @@ def append(entries: Iterable[dict[str, object]], logs: Path) -> None:
             f"{stamp} {str(message).rstrip()}\n"
         )
     for path, lines in handles.items():
-        with path.open("a", encoding="utf-8") as handle:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as handle:
             handle.writelines(lines)
 
 
@@ -157,7 +159,10 @@ class Cursor:
         state = {"at": self.at, "seen": self.seen, "start": self.start}
         if self.pending:
             state["pending"] = self.pending
-        temporary.write_text(json.dumps(state))
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(state))
         os.replace(temporary, path)
 
 

@@ -1114,7 +1114,8 @@ undo what was done, newest first:
   repeat and older lines not covered are skipped unless `GE_LOGS_SINCE` reaches back to the last
   cursor (`GE_LOGS_SINCE` sets how far back a first run starts, default `10m`, for example `2h`;
   delete `logs/.prod-logs-*.json` to start fresh; old hyphen-joined `.prod-logs-*.json` and `.lock`
-  files are no longer used and can be deleted), and `mise run main-vm:logs:prune` deletes those
+  files are no longer used and can be deleted), the stream writes its log and cursor files mode
+  `0600`, and `mise run main-vm:logs:prune` deletes those
   older than 14 days, then the oldest until the rest fit 2 GB. Cloud Logging keeps what a
   deploy's container replacement drops from `docker logs`.
 - Shell: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap`.
