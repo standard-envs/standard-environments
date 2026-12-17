@@ -176,12 +176,19 @@ content. `ge-release.sh` still attempts the explicit `api` and `web` swaps on ea
 apply. Workers use ordinary Compose reconciliation: a repeated digest and unchanged
 resolved config need no worker recreation. Since 2026-11-02, `api` and `web` are
 replaced without a gap. Both listen with `SO_REUSEPORT`: the API through `ge_api.serve`, which binds only after the app has loaded,
-and the web through the image's `reuse-port.cjs` preload. `ge-release.sh` starts the new
+and the web through the image's `reuse-port.cjs` preload, which also registers `SIGTERM`/`SIGINT`
+handlers at `listen` time so idle, 0-byte, and partial-header sockets are destroyed at once and each
+active response closes its keep-alive socket once finished. `ge-release.sh` starts the new
 container beside the old one (`compose up --no-deps --no-recreate --scale <svc>=2`), waits until
 `ss` shows a second listener on the port, then stops and removes the old one. The compose
-file gives `api` the workers' `stop_grace_period: 150s` for open requests (2026-12-16
-23:52:39 UTC, `ge-api-1714`). Web keeps Docker's 10 s default: the old web container did
-not exit on SIGTERM during its 150 s grace, and dockerd forced it at 2026-12-17 01:53:22 UTC.
+file gives `api` (`uvicorn`) the workers' `stop_grace_period: 150s` for open requests (2026-12-16
+23:52:39 UTC, `ge-api-1714`). Web keeps Docker's 10 s default: `reuse-port.cjs` closes idle,
+0-byte, partial-header, and post-response keep-alive sockets on `SIGTERM` (after `ge-web-1722`
+was force-killed at 2026-12-17 01:53:22 UTC and `ge-web-1724` at 05:36:49 UTC, while interim
+`ge-web-1723` stopped in 0.11 s at 05:34:22 UTC; the production cause remains unconfirmed because
+no per-socket trace was captured, and why `ge-web-1723` exited in 0.11 s while the other two hung
+remains open outside local reproduction), while destroying partial-header sockets drops mid-send
+requests whose headers have not finished and requests taking over 10 s still hit Docker's stop timeout.
 Docker sets that grace when it creates the container, so it takes effect from the release
 after the one that ships it. Each release raises
 the container number (`ge-api-2`, then `ge-api-3`). If the new container does not listen within

@@ -110,9 +110,19 @@ nightly window this ADR first set.
    Deploy writes `zero.json` beside `release.json`. Since 2026-10-30 it also sets the
    `ge-billing` job's image, acting as the runtime account (`billing_job.tf`), and since
    2026-11-22 it mints the alert-triage resolver's token (`alert_triage.tf`). It holds
-   nothing else. The swapped `api` container carries the workers' `stop_grace_period` of
-   150 s for open requests. Web keeps Docker's 10 s default: the old web did not exit on
-   SIGTERM during its 150 s grace, and dockerd forced it at 2026-12-17 01:53:22 UTC.
+   nothing else. The swapped `api` container (`uvicorn` via `ge_api.serve`, left unchanged by
+   `reuse-port.cjs` because it already drains and exits on `SIGTERM`) carries the workers'
+   `stop_grace_period` of 150 s for open requests. Web keeps Docker's 10 s default:
+   `images/web/reuse-port.cjs` registers `SIGTERM`/`SIGINT` drain handlers at `listen` time
+   (destroying idle, 0-byte, and partial-header sockets immediately and closing keep-alive
+   sockets once active responses end, without a new timer or cap) instead of letting
+   `server.close()` wait on preconnected or keep-alive sockets. Earlier web containers were
+   force-killed at 2026-12-17 01:53:22 UTC (`ge-web-1722`) and 05:36:49 UTC (`ge-web-1724`),
+   while interim `ge-web-1723` stopped in 0.11 s at 05:34:22 UTC; the exact production cause
+   remains unconfirmed because no live socket state was recorded, so whether held sockets
+   caused those kills and why `ge-web-1723` exited in 0.11 s stay open outside local
+   reproduction. As a trade-off, destroying partial-header sockets drops a request mid-send
+   if its headers have not finished when `SIGTERM` arrives.
 
 ## Alternatives considered
 
