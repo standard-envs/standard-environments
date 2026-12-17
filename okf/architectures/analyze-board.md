@@ -2697,7 +2697,12 @@ calculation times, the default selection and the ten status fields together.
 Only assessments the stand-in may read enter the counts.
 
 An unpublish, archive, deletion start, loss of access or document change
-withdraws the affected grant at commit. A failed proof keeps the grant absent.
+withdraws the affected grant at commit. When a live public board gets no grant,
+the worker stores a separate `public_analyze_states` row with no relation to
+parts (`waiting=true` when an unbuilt partition falls back to another marked
+partition, `waiting=false` on `AnalyzeStatsUnavailable`, a non-pending mismatch
+or a hidden-task alias) and deletes it when a grant is written or the board
+stops being live. Pass five leaves `public_analyze_states` unchanged.
 This writer release leaves the status and document endpoints and the Zero
 publication below unchanged. A stored answer alone opens no parts.
 

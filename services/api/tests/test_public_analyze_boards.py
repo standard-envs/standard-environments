@@ -16,6 +16,8 @@ from ge_api.db.tables import (
     AnalyzeModelStats,
     CustomBenchmark,
     LeaderboardModelSettings,
+    PublicAnalyzeBoard,
+    PublicAnalyzeState,
 )
 from ge_api.services import analyze_stats, board_keys
 from ge_api.services.task_keys import SIGNED_IN_KEY
@@ -131,12 +133,36 @@ async def test_model_board_grants_only_the_readable_public_setup(
 
     session.get.side_effect = get
     grades = _status_inputs(monkeypatch, model.board_id)
-    answers = await board_keys.public_answers(session, [model.board_id])
-    if case != "public":
-        assert not answers
+    answers, outcomes = await board_keys.public_answers(session, [model.board_id])
+    if case in {"private", "archived", "deleting"}:
+        assert not answers and not outcomes
         grades.assert_not_awaited()
         return
-    assert len(answers) == 1
+    if case != "public":
+        assert not answers and len(outcomes) == 1
+        outcome = outcomes[0]
+        assert (
+            outcome.key,
+            outcome.board_id,
+            outcome.benchmark_id,
+            outcome.settings_id,
+            outcome.group_id,
+            outcome.partition_id,
+            outcome.is_default,
+            outcome.waiting,
+        ) == (
+            SIGNED_IN_KEY,
+            model.board_id,
+            benchmark.benchmark_id,
+            model.settings_id,
+            None,
+            None,
+            False,
+            False,
+        )
+        grades.assert_not_awaited()
+        return
+    assert len(answers) == 1 and not outcomes
     answer = answers[0]
     assert (answer.key, answer.board_id, answer.benchmark_id, answer.settings_id) == (
         SIGNED_IN_KEY,
@@ -175,6 +201,9 @@ async def test_model_board_grants_only_the_readable_public_setup(
         "removed group",
         "hidden judge",
         "held reason changed",
+        "unbuilt partition",
+        "empty partition fallback",
+        "unbuilt no mark",
     ],
 )
 async def test_shared_standard_requires_the_whole_pair(
@@ -195,7 +224,18 @@ async def test_shared_standard_requires_the_whole_pair(
     main = AnalyzeGroupStats(
         board_id=uuid4(),
         group_id=uuid4(),
-        partition_id="",
+        partition_id="v2" if case == "unbuilt partition" else "",
+        is_default=case not in {"unbuilt partition", "empty partition fallback"},
+        benchmark_id=benchmark.benchmark_id,
+        computed_at=now,
+        trial_ids=[uuid4()],
+        run_group_ids=[uuid4()],
+        group_position=0,
+    )
+    other = AnalyzeGroupStats(
+        board_id=uuid4(),
+        group_id=main.group_id,
+        partition_id="v1",
         is_default=True,
         benchmark_id=benchmark.benchmark_id,
         computed_at=now,
@@ -230,8 +270,11 @@ async def test_shared_standard_requires_the_whole_pair(
 
     async def readable(_session, _principal, _benchmark, trials, runs):
         """A judge-only private run refuses the entire pairing."""
-        assert set(trials) == {*main.trial_ids, *judge.trial_ids}
-        assert set(runs) == {*main.run_group_ids, *judge.run_group_ids}
+        expected_main = (
+            other if case in {"unbuilt partition", "empty partition fallback"} else main
+        )
+        assert set(trials) == {*expected_main.trial_ids, *judge.trial_ids}
+        assert set(runs) == {*expected_main.run_group_ids, *judge.run_group_ids}
         return case != "unreadable judge"
 
     session = AsyncMock(spec=AsyncSession)
@@ -250,16 +293,56 @@ async def test_shared_standard_requires_the_whole_pair(
     )
     monkeypatch.setattr(analyze_stats, "_saved_families", AsyncMock(return_value=set()))
     session.get.return_value = judge
-    session.scalars.return_value = [main]
+    if case == "unbuilt partition":
+        session.scalars.side_effect = [[], [other], [], [other]]
+    elif case == "empty partition fallback":
+        session.scalars.side_effect = [[other, main], [other, main]]
+        monkeypatch.setattr(
+            analyze_stats,
+            "read_groups",
+            AsyncMock(return_value={other.board_id: {"default": True}}),
+        )
+    elif case == "unbuilt no mark":
+        session.scalars.side_effect = [[], [], [], []]
+    else:
+        session.scalars.return_value = [main]
     grades = _status_inputs(
-        monkeypatch, main.board_id, "data" if case == "held reason changed" else "score"
+        monkeypatch,
+        other.board_id if case == "unbuilt partition" else main.board_id,
+        "data" if case == "held reason changed" else "score",
     )
-    answers = await board_keys.public_answers(session, [main.board_id, judge.board_id])
-    if case not in {"paired", "held reason changed"}:
-        assert not answers
+    answers, outcomes = await board_keys.public_answers(
+        session, [main.board_id, judge.board_id]
+    )
+    if case == "orphan":
+        assert not answers and not outcomes
         grades.assert_not_awaited()
         return
-    assert len(answers) == 1
+    if case not in {"paired", "held reason changed"}:
+        assert not answers and len(outcomes) == 1
+        outcome = outcomes[0]
+        assert (
+            outcome.key,
+            outcome.board_id,
+            outcome.benchmark_id,
+            outcome.settings_id,
+            outcome.group_id,
+            outcome.partition_id,
+            outcome.is_default,
+            outcome.waiting,
+        ) == (
+            SIGNED_IN_KEY,
+            main.board_id,
+            benchmark.benchmark_id,
+            None,
+            main.group_id,
+            main.partition_id,
+            case not in {"unbuilt partition", "empty partition fallback"},
+            case == "unbuilt partition",
+        )
+        grades.assert_not_awaited()
+        return
+    assert len(answers) == 1 and not outcomes
     answer = answers[0]
     assert (
         answer.key,
@@ -285,6 +368,8 @@ async def test_shared_standard_requires_the_whole_pair(
         "already served",
         "replaced judge",
         "denied",
+        "waiting",
+        "not live",
         "new input",
         "failure",
     ],
@@ -297,24 +382,33 @@ async def test_drain_never_publishes_over_a_new_generation(
 
     import sqlalchemy as sa
 
-    from ge_api.db.tables import PublicAnalyzeBoard
-
     now = datetime.now(UTC)
     main, judge, source, new = uuid4(), uuid4(), uuid4(), uuid4()
+    group_id = uuid4()
     answer = PublicAnalyzeBoard(
         board_id=main,
         judge_board_id=judge,
         computed_at=now,
         judge_computed_at=now,
         benchmark_id=source,
-        group_id=uuid4(),
+        group_id=group_id,
         partition_id="v1",
         is_default=True,
         key=SIGNED_IN_KEY,
         status={"building": False},
     )
+    outcome = PublicAnalyzeState(
+        board_id=main,
+        key=SIGNED_IN_KEY,
+        benchmark_id=source,
+        settings_id=None,
+        group_id=group_id,
+        partition_id="v1",
+        is_default=True,
+        waiting=case == "waiting",
+    )
     events: list[str] = []
-    writes = []
+    writes: list[tuple[str, str, Any]] = []
     snapshot = AsyncMock(spec=AsyncSession)
     publish = AsyncMock(spec=AsyncSession)
 
@@ -335,7 +429,7 @@ async def test_drain_never_publishes_over_a_new_generation(
             return []
         return [(main, 7, [source, main, judge])]
 
-    async def write(statement, *_args):
+    async def write(statement, *args):
         """Observe the lock order and supply the current grant inputs after waiting."""
         if statement.is_select:
             if "pg_advisory_xact_lock" in str(statement):
@@ -350,7 +444,9 @@ async def test_drain_never_publishes_over_a_new_generation(
                 )
             return [(main, now, new if case == "replaced judge" else judge, now)]
         assert events[-1] == "locked"
-        writes.append((statement.__visit_name__, statement.table.name))
+        writes.append(
+            (statement.__visit_name__, statement.table.name, args[0] if args else None)
+        )
         return []
 
     async def answers(session, ids):
@@ -359,7 +455,9 @@ async def test_drain_never_publishes_over_a_new_generation(
         events.append("compute")
         if case == "failure":
             raise RuntimeError("transient")
-        return [] if case == "denied" else [answer]
+        if case in {"denied", "waiting"}:
+            return [], [outcome]
+        return [answer], []
 
     snapshot.execute.side_effect = read
     publish.execute.side_effect = write
@@ -367,8 +465,12 @@ async def test_drain_never_publishes_over_a_new_generation(
     deps = {source, main, judge}
     if case == "new input":
         deps.add(new)
+    live_inputs = {} if case == "not live" else {main: deps}
     monkeypatch.setattr(
-        board_keys, "public_inputs", AsyncMock(return_value={main: deps}), raising=False
+        board_keys,
+        "public_inputs",
+        AsyncMock(return_value=live_inputs),
+        raising=False,
     )
     factory = MagicMock(spec=async_sessionmaker, begin=begin)
     if case == "failure":
@@ -378,19 +480,48 @@ async def test_drain_never_publishes_over_a_new_generation(
         assert not writes
         return
     await board_keys.drain_public_asks(factory)
+    ops = [(op, table) for op, table, _ in writes]
     if case == "new input":
         assert events == ["read", "write", "locked"]
-        assert ("insert", "public_analyze_inputs") in writes
-        assert ("update", "public_analyze_asks") in writes
-        assert not any(table == "public_analyze_boards" for _, table in writes)
+        assert ("insert", "public_analyze_inputs") in ops
+        assert ("update", "public_analyze_asks") in ops
+        assert not any(
+            table in {"public_analyze_boards", "public_analyze_states"}
+            for _, table in ops
+        )
+    elif case == "not live":
+        assert events == ["read", "write", "locked"]
+        assert ("delete", "public_analyze_inputs") in ops
+        assert ("delete", "public_analyze_boards") in ops
+        assert ("delete", "public_analyze_states") in ops
+        assert not any(
+            op == "insert"
+            and table in {"public_analyze_boards", "public_analyze_states"}
+            for op, table in ops
+        )
+        assert ops[-1] == ("delete", "public_analyze_asks")
     else:
         assert events == ["read", "compute", "write", "locked"]
         if case in {"late", "already served", "replaced judge"}:
-            assert not writes
+            assert not ops
+        elif case in {"denied", "waiting"}:
+            assert ("delete", "public_analyze_boards") in ops
+            state_inserts = [
+                rows
+                for op, table, rows in writes
+                if op == "insert" and table == "public_analyze_states"
+            ]
+            assert len(state_inserts) == 1
+            assert state_inserts[0][0]["waiting"] is (case == "waiting")
+            assert state_inserts[0][0]["board_id"] == main
+            assert ops[-1] == ("delete", "public_analyze_asks")
         else:
-            operation = "delete" if case == "denied" else "insert"
-            assert (operation, "public_analyze_boards") in writes
-            assert writes[-1] == ("delete", "public_analyze_asks")
+            assert ("insert", "public_analyze_boards") in ops
+            assert ("delete", "public_analyze_states") in ops
+            assert not any(
+                op == "insert" and table == "public_analyze_states" for op, table in ops
+            )
+            assert ops[-1] == ("delete", "public_analyze_asks")
 
 
 def test_public_capture_follows_board_access_and_status_inputs() -> None:
@@ -447,6 +578,24 @@ def test_public_capture_follows_board_access_and_status_inputs() -> None:
         ):
             assert f"AFTER {event} ON {table} REFERENCING {transition}" in ddl
     assert "NEW.stage < 5" in ddl
+    import sqlalchemy as sa
+
     assert ddl.index("pg_advisory_xact_lock") < ddl.index(
         "DELETE FROM public_analyze_boards"
     )
+    assert "public_analyze_states" not in ddl
+    state_table = PublicAnalyzeState.__table__
+    assert isinstance(state_table, sa.Table)
+    assert [c.name for c in state_table.columns] == [
+        "board_id",
+        "key",
+        "benchmark_id",
+        "settings_id",
+        "group_id",
+        "partition_id",
+        "is_default",
+        "waiting",
+    ]
+    assert {idx.name for idx in state_table.indexes} == {
+        "ix_public_analyze_state_selection"
+    }

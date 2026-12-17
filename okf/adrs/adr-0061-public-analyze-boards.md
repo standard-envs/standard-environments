@@ -36,7 +36,12 @@ Keep one row in `public_analyze_boards` per eligible main board. Use
 `audience:signed_in` and the existing parts. A Model setup stands alone. A Standard
 partition grants its judge only with that partition. Store the exact ids and
 calculation times of both documents, the selection and default, and the shared
-status. Keep the private input list and the queue out of Zero.
+status. Keep one separate row in `public_analyze_states` (`board_id`, `key`,
+selection columns, `is_default`, `waiting`) for each live public board that gets
+no grant, with no relation to parts: `waiting=true` when an unbuilt partition
+falls back to another marked partition (`pending=true`), and `waiting=false` on
+`AnalyzeStatsUnavailable`, a non-pending partition mismatch, or a task alias.
+Keep the private input list and the queue out of Zero.
 
 The worker uses the existing contributor stand-in with a new identity and no
 personal rights. It checks a live publication, a current saved group or setup,
@@ -72,10 +77,13 @@ a live publication keeps its dependencies so it can regain access.
 
 A short READ COMMITTED transaction takes the same lock and checks request
 generations and document versions. It writes changed answers, removes obsolete
-ones and acknowledges the generations it served. A concurrent source commit
-either invalidates the worker's snapshot or sees its grant and can withdraw it.
-A second consumer cannot republish an acknowledged generation. Neither path
-takes source row locks after the advisory lock.
+ones, upserts non-grant rows in `public_analyze_states` (deleting them when a
+grant is written or the board stops being live), and acknowledges the
+generations it served. Pass five leaves `public_analyze_states` alone and
+withdraws only grants. A concurrent source commit either invalidates the
+worker's snapshot or sees its grant and can withdraw it. A second consumer
+cannot republish an acknowledged generation. Neither path takes source row locks
+after the advisory lock.
 
 ## Rollout and costs
 

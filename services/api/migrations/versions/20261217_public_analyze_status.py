@@ -260,6 +260,22 @@ def upgrade() -> None:
         ["benchmark_id", "settings_id", "group_id", "partition_id"],
     )
     op.create_table(
+        "public_analyze_states",
+        sa.Column("board_id", sa.Uuid, primary_key=True),
+        sa.Column("key", sa.Text, nullable=False),
+        sa.Column("benchmark_id", sa.Uuid, nullable=False),
+        sa.Column("settings_id", sa.Uuid),
+        sa.Column("group_id", sa.Uuid),
+        sa.Column("partition_id", sa.Text),
+        sa.Column("is_default", sa.Boolean, nullable=False),
+        sa.Column("waiting", sa.Boolean, nullable=False),
+    )
+    op.create_index(
+        "ix_public_analyze_state_selection",
+        "public_analyze_states",
+        ["benchmark_id", "settings_id", "group_id", "partition_id"],
+    )
+    op.create_table(
         "public_analyze_inputs",
         sa.Column("board_id", sa.Uuid, primary_key=True),
         sa.Column("ids", ARRAY(sa.Uuid), nullable=False),
@@ -300,7 +316,7 @@ def downgrade() -> None:
             # bounded: one named trigger per source and event in this revision.
             op.execute(f"DROP TRIGGER pa_{event.lower()}_{table} ON {table}")
         op.execute(f"DROP FUNCTION pa_{table}()")
-    for suffix in ("markers", "pending", "asks", "inputs", "boards"):
+    for suffix in ("markers", "pending", "asks", "inputs", "states", "boards"):
         op.drop_table(f"public_analyze_{suffix}")
     op.execute("DROP FUNCTION pa_truncate()")
     op.execute("DROP FUNCTION settle_public_analyze()")

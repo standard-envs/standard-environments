@@ -219,6 +219,29 @@ class PublicAnalyzeBoard(Base):
     status: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 
+class PublicAnalyzeState(Base):
+    """One non-grant outcome for a public board, published with no relation to parts."""
+
+    __tablename__ = "public_analyze_states"
+    __table_args__ = (
+        sa.Index(
+            "ix_public_analyze_state_selection",
+            "benchmark_id",
+            "settings_id",
+            "group_id",
+            "partition_id",
+        ),
+    )
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text)
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    settings_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    group_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    partition_id: Mapped[str | None] = mapped_column(sa.Text)
+    is_default: Mapped[bool] = mapped_column(sa.Boolean)
+    waiting: Mapped[bool] = mapped_column(sa.Boolean)
+
+
 class PublicAnalyzeAsk(Base):
     """The last outstanding input change for a shared main board, including removal."""
 
