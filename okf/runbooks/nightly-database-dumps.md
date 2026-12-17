@@ -189,9 +189,11 @@ GE_DB_DUMP_DEST=/Volumes/<drive>/ge-db GE_BACKUP_CAS_DEST=/Volumes/<drive>/ge-ca
 ```
 
 A custom folder you type relative is written into the agent as an absolute path from the
-directory the installer ran in, so the agent never depends on that directory. An absolute folder is
-written as typed, so a symlink to a drive keeps following its target when you repoint it. The
-missing-folder note uses the written path, and the check that the mirror is not the CAS folder
+directory the installer ran in, so the agent never depends on that directory. `mise run
+db-dumps:install` runs it from the repository root, since the task sets no `dir`
+(`mise.toml:268-270`), so a relative folder there is anchored to the repository root. An absolute
+folder is written as typed, so a symlink to a drive keeps following its target when you repoint it.
+The missing-folder note uses the written path, and the check that the mirror is not the CAS folder
 compares where the paths lead. A folder an older install saved relative is anchored to the
 directory you reinstall in.
 

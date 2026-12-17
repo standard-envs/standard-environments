@@ -19,3 +19,10 @@
   status: pass
   method: "Compared the custom-folder paragraph (Install) and the restore -X sentence with install-backup-agent.sh lines 38-43 (saved values re-exported), 63-82 (anchor on each caller-set folder, then the real_path mirror/CAS check), 114-130 (missing-folder note) and 134-143 (plist values), and with the psql lines of restore.sh. Not run on macOS or under launchd; other sections of the note were not reread."
   details: "A relative custom folder is anchored to the installer's directory; an absolute one, a symlink included, is written as typed; restore.sh's psql calls all pass -X."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/sta-1058-s2-public-2"
+  at: "2026-12-17T13:59:41.189404Z"
+  kind: reread
+  status: pass
+  method: "Compared the custom-folder paragraph (Install) with install-backup-agent.sh lines 69-74 and mise.toml lines 268-270 (no dir set), and ran a dir-less task in a scratch mise project from a subdirectory with mise 2026.12.9: it ran in the config root. The real mise run db-dumps:install was not run. Other sections of the note were not reread."
+  details: "Through mise run db-dumps:install a relative custom folder is anchored to the repository root."
