@@ -225,7 +225,7 @@ def test_a_one_shot_run_exits_on_a_failed_read(tmp_path: Path) -> None:
 def test_an_unreadable_cursor_stops_the_stream(tmp_path: Path) -> None:
     """Codex: a corrupt state file was taken for a first run, re-reading or skipping."""
     mod = _load()
-    state = tmp_path / ".prod-logs-p-vm.json"
+    state = tmp_path / ".prod-logs-p.vm.json"
     state.write_text('{"at": 17907')
 
     with pytest.raises(SystemExit, match="delete it to start again"):
@@ -244,7 +244,24 @@ def test_the_zone_filters_the_query_and_keys_the_cursor(
     assert mod.main(["p", "vm", "--zone", "us-east1-b", "--once"]) == 0
 
     assert all('resource.labels.zone="us-east1-b"' in q for q in fake.queries)
-    assert (tmp_path / ".prod-logs-p-us-east1-b-vm.json").exists()
+    assert (tmp_path / ".prod-logs-p.vm@us-east1-b.json").exists()
+
+
+def test_distinct_query_tuples_do_not_share_a_state_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review: `p us-east1-b-vm` and `p vm --zone us-east1-b` shared one cursor."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    monkeypatch.setattr(mod, "gcloud", FakeLogging(mod, []))
+
+    assert mod.main(["p", "us-east1-b-vm", "--once"]) == 0
+    assert mod.main(["p", "vm", "--zone", "us-east1-b", "--once"]) == 0
+
+    assert sorted(p.name for p in tmp_path.glob(".prod-logs-*.json")) == [
+        ".prod-logs-p.us-east1-b-vm.json",
+        ".prod-logs-p.vm@us-east1-b.json",
+    ]
 
 
 def test_a_restart_resumes_without_writing_entries_twice(tmp_path: Path) -> None:
@@ -254,7 +271,7 @@ def test_a_restart_resumes_without_writing_entries_twice(tmp_path: Path) -> None
         mod,
         [_entry("a", "api", "2026-09-29T19:59:00Z", "2026-09-29T19:59:01Z", "once")],
     )
-    state = tmp_path / ".prod-logs-vm.json"
+    state = tmp_path / ".prod-logs-p.vm.json"
     floor = mod.ns("2026-09-29T19:50:00Z")
     for _ in range(2):  # the stream stopped and started again
         cursor = mod.Cursor.load(state, floor)
@@ -335,7 +352,7 @@ def test_a_backlog_drains_before_the_stream_sleeps(
 def test_a_long_outage_resumes_from_the_saved_cursor(tmp_path: Path) -> None:
     """Codex: a saved cursor older than `--since` was dropped, skipping the gap."""
     mod = _load()
-    state = tmp_path / ".prod-logs-p-vm.json"
+    state = tmp_path / ".prod-logs-p.vm.json"
     mod.Cursor(mod.ns("2026-09-29T19:00:00Z")).save(state)
     fake = FakeLogging(
         mod, [_entry("gap", "api", "2026-09-29T19:10:00Z", "2026-09-29T19:10:01Z", "x")]
@@ -377,8 +394,8 @@ def test_each_project_keeps_its_own_cursor(
         assert mod.main([project, "vm", "--once"]) == 0
 
     assert sorted(p.name for p in tmp_path.glob(".prod-logs-*.json")) == [
-        ".prod-logs-one-vm.json",
-        ".prod-logs-two-vm.json",
+        ".prod-logs-one.vm.json",
+        ".prod-logs-two.vm.json",
     ]
 
 
@@ -390,7 +407,7 @@ def test_a_second_stream_on_the_same_cursor_is_refused(
     monkeypatch.setattr(mod, "LOGS", tmp_path)
     fake = FakeLogging(mod, [])
     monkeypatch.setattr(mod, "gcloud", fake)
-    held = (tmp_path / ".prod-logs-p-vm.json.lock").open("w")
+    held = (tmp_path / ".prod-logs-p.vm.json.lock").open("w")
     fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the first stream
 
     with pytest.raises(SystemExit, match="another stream"):
@@ -417,7 +434,7 @@ def test_a_stop_during_the_write_still_saves_the_cursor(
     fake = FakeLogging(
         mod, [_entry("a", "api", "2026-09-29T19:59:00Z", "2026-09-29T19:59:01Z", "x")]
     )
-    state = tmp_path / ".prod-logs-p-vm.json"
+    state = tmp_path / ".prod-logs-p.vm.json"
     write = mod.append
 
     def append_then_ctrl_c(entries, logs):
@@ -509,7 +526,7 @@ def test_a_crash_inside_the_append_is_undone_on_restart(
             _entry("b", "api", "2026-09-29T19:59:02Z", "2026-09-29T19:59:03Z", "y"),
         ],
     )
-    state = tmp_path / ".prod-logs-p-vm.json"
+    state = tmp_path / ".prod-logs-p.vm.json"
     log = tmp_path / "prod-api-2026-09-29.log"
     log.write_text("2026-09-29T19:40:00Z earlier\n")
     write = mod.append
