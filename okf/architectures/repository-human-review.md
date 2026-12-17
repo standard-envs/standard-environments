@@ -569,7 +569,9 @@ in bounded batches ordered by each pair's last attempt. It first sends one probe
 statement, so one snapshot, asking whether any raw request is queued, seeding is
 unfinished or a recipient waits on this deployment; when none does, the pass rolls
 back and the selector below does not run, so an idle pass reads no run or round
-history. If the probe fails, the pass takes the plain due pick, as a failed shadow read does.
+history. Due work with no capture row, such as a write made under
+`session_replication_role = replica`, is not found by an idle pass. If the probe fails, the
+pass takes the plain due pick, as a failed shadow read does.
 The predicate `review_snapshot IS NOT NULL` matches the partial index `ix_run_group_tasks_reviewed`
 on `task_id`. The full selector takes tasks with a job that finished after their
 `review_prepared_at`, a slot whose automatic retry decision was settled

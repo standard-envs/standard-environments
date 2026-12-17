@@ -323,8 +323,9 @@ async def _claim_reviews(
         result = None
         if not backlog and job_id is None:
             try:
-                # Idle ends the pass before any history is read; a probe error
-                # takes the same plain due pick as a failed shadow read.
+                # Idle ends the pass before any history is read: the capture
+                # triggers are the due-work signal then (ADR-0055 section 7). A
+                # probe error takes the same plain due pick as a failed shadow read.
                 if await _is_idle(session, deployment):
                     await session.rollback()
                     logger.info("human review idle deployment=%s", deployment)

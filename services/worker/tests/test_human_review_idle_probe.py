@@ -63,6 +63,20 @@ async def test_idle_probe_stops_before_the_history_selector(
     assert f"human review idle deployment={deployment}" in caplog.text
 
 
+async def test_probe_asks_not_raw_or_unseeded_or_a_recipient_here() -> None:
+    """Idle is NOT (a raw request OR seeding unfinished OR a recipient here)."""
+    sessions, session = _session(_answer(idle=True))
+    await prepare_reviews(sessions, MagicMock(), MagicMock(), deployment="prod")
+    compiled = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert " ".join(str(compiled).split()) == (
+        "SELECT NOT ((EXISTS (SELECT * FROM human_review_requests)) "
+        "OR NOT (EXISTS (SELECT * FROM human_review_capture_state "
+        "WHERE human_review_capture_state.seed_completed_at IS NOT NULL)) "
+        "OR (EXISTS (SELECT * FROM human_review_recipients "
+        "WHERE human_review_recipients.deployment = %(deployment_1)s))) AS anon_1"
+    )
+
+
 async def test_busy_probe_runs_the_full_selector_next() -> None:
     """A busy answer leaves the full selector, with its history reads, to run next."""
     sessions, session = _session(_answer(idle=False), _answer())

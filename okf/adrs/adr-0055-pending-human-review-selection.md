@@ -351,6 +351,12 @@ A request captured just after the probe says idle waits for the `job_id` path or
 reconcile, as one captured just after the full selector's read did before this slice; it is
 not a new gap.
 
+An idle pass no longer repairs due work that has no capture row. The triggers watch each
+input the due pick reads: a job finish, an automatic retry decision, a round's
+`artifacts_pending` and a launch joining a round. The capture triggers have no `ENABLE`
+clause, so a write made under `session_replication_role = replica` leaves no row and an idle
+pass does not repair it. The `job_id` path and any pass that is not idle still do.
+
 Workers that predate Slice D credit no recipients (Slice C above), so recipients they leave
 standing keep the probe busy. Those passes run the old idle read and lose no work. Release
 `r20261216-2346` is `d43267a25`, the Slice D merge, and five later releases are published
@@ -507,8 +513,8 @@ These are scratch measurements. Production throughput is unknown.
 On 2026-12-17 isolated PostgreSQL 18.7 at schema `0f5f56b23476` held 620 run groups, 36
 reviewed owners and 24 rounds, with seeding finished and no raw request or recipient. One
 recorded run on `35fedaf64` (clean tree) drove the real `_is_idle` and `_claim_reviews`. The
-mocked tests fix the statement count, tables, bound deployment, rollback and log line; only
-this truth table checks the probe's boolean logic.
+mocked tests fix the statement count, tables, bound deployment, rollback and log line, and
+pin the probe's compiled SQL; only this truth table runs its boolean logic against rows.
 
 The probe answered 8 of 8 as expected: idle when seeded with nothing raw and no recipient;
 busy for a raw request, for `seed_completed_at` NULL, for no capture-state row and for a
