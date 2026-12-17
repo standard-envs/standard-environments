@@ -163,7 +163,8 @@ def test_counted_trials_supports_public_benchmark_audience() -> None:
 
 
 def test_model_setup_families_aliases_private_v1_on_live_public() -> None:
-    """Saved private `v1` UUID resolves to visible `v2` UUID when live public."""
+    """Saved private `v1` UUID resolves to newest visible UUID when live public."""
+    new_v3 = uuid4()
     definition = {
         "task_ids": [str(OLD_V1)],
         "task_families": {str(OLD_V1): ["acme", "t"]},
@@ -171,18 +172,30 @@ def test_model_setup_families_aliases_private_v1_on_live_public() -> None:
     pub_owner = leaderboard_model_groups.ModelGroupOwner(
         BENCHMARK_ID, OWNER, _benchmark(), "public"
     )
+    # `visible_benchmark_group_tasks` orders ascending by `Task.version`; alias must
+    # match `_newest_tasks` (`new_v3`), not the first-listed older version (`NEW_V2`).
     pub_ctx = leaderboard_model_groups.ModelGroupContext(
-        pub_owner, sa.select(1).cte(), [_task(NEW_V2, version=2)], None, [], None
+        pub_owner,
+        sa.select(1).cte(),
+        [_task(NEW_V2, version=2), _task(new_v3, version=3)],
+        None,
+        [],
+        None,
     )
     assert leaderboard_model_groups._families(pub_ctx, definition) == {
-        ("acme", "t"): str(NEW_V2)
+        ("acme", "t"): str(new_v3)
     }
 
     priv_owner = leaderboard_model_groups.ModelGroupOwner(
         BENCHMARK_ID, OWNER, _benchmark(visibility="private"), "public"
     )
     priv_ctx = leaderboard_model_groups.ModelGroupContext(
-        priv_owner, sa.select(1).cte(), [_task(NEW_V2, version=2)], None, [], None
+        priv_owner,
+        sa.select(1).cte(),
+        [_task(NEW_V2, version=2), _task(new_v3, version=3)],
+        None,
+        [],
+        None,
     )
     assert leaderboard_model_groups._families(priv_ctx, definition) == {
         ("acme", "t"): str(OLD_V1)

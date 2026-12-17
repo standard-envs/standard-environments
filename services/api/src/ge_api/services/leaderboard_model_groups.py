@@ -295,10 +295,11 @@ def _families(
     use_public_alias = context.owner.benchmark is not None and is_live_public(
         context.owner.benchmark
     )
-    visible_id: dict[tuple[str, str], str] = {}
-    if use_public_alias:
-        for task in context.tasks:
-            visible_id.setdefault((task.org, task.name), str(task.task_id))
+    visible_id = (
+        {key: str(task.task_id) for key, task in _newest_tasks(context).items()}
+        if use_public_alias
+        else {}
+    )
     families = {}
     for task_id in definition["task_ids"]:
         value = definition.get("task_families", {}).get(str(task_id)) or current.get(
