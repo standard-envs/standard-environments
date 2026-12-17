@@ -197,8 +197,8 @@ function PickerList() {
 }
 
 /** Show the model the saved picker actually receives. */
-function PickerDetail() {
-  const picker = usePickerRoster("alice", SAVED_PICK, true);
+function PickerDetail({ picks = SAVED_PICK }: { picks?: typeof SAVED_PICK }) {
+  const picker = usePickerRoster("alice", picks, true);
   return <span data-testid="picker-model">{picker.rows.get("codex")?.modelCatalog.models?.[0]?.providerModelId}</span>;
 }
 
@@ -250,6 +250,68 @@ it("immediately reads a saved picker when a complete clean marker lacks its card
       deliverComplete("agentPickCards.own", [{ userId: "alice", dirtyVersion: null, cards: [] }], []);
     });
     await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("does not restore a withdrawn picker card changed while unmounted within the TTL", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  stubZeroToken();
+  installFakeEventSource();
+  const get = vi.spyOn(api, "fetchAgentModels").mockImplementation(() => new Promise(() => {}));
+  const { Wrapper, client } = liveWrapper();
+  const empty = [{ userId: "alice", dirtyVersion: null, cards: [] }];
+  const page = (detail: boolean) => <zeroReads.ZeroReadProvider><PickerList />{detail && <PickerDetail />}</zeroReads.ZeroReadProvider>;
+  const view = render(page(true), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
+    act(() => {
+      deliverComplete("agentVerdicts.list", [{ userId: "alice", dirtyVersion: null, verdicts: [] }], []);
+      deliverComplete("agentPickCards.own", [{ userId: "alice", dirtyVersion: null, cards: [{ userId: "alice", harness: "codex", card: savedCard("old-model") }] }], empty);
+    });
+    await waitFor(() => expect(screen.getByTestId("picker-model")).toHaveTextContent("old-model"));
+    view.rerender(page(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    act(() => deliverComplete("agentPickCards.own", empty, empty));
+    view.rerender(page(true));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("picker-model")).not.toHaveTextContent("old-model");
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("reads REST for a pick moved to an uncovered credential while unmounted within the TTL", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-16T00:00:00Z"));
+  stubZeroToken();
+  installFakeEventSource();
+  const get = vi.spyOn(api, "fetchAgentModels").mockImplementation(() => new Promise(() => {}));
+  const { Wrapper, client } = liveWrapper();
+  const missingCredential = "22222222-2222-4222-8222-222222222222";
+  const empty = [{ userId: "alice", dirtyVersion: null, cards: [] }];
+  const page = (picks?: typeof SAVED_PICK) => <zeroReads.ZeroReadProvider><PickerList />{picks && <PickerDetail picks={picks} />}</zeroReads.ZeroReadProvider>;
+  const view = render(page(SAVED_PICK), { wrapper: Wrapper });
+  try {
+    await waitFor(() => expect(harness.views.some((v) => v.active && v.name === "agentPickCards.own")).toBe(true));
+    const oldCard = savedCard("old-model");
+    oldCard.credential_ids.push(missingCredential);
+    act(() => {
+      deliverComplete("agentVerdicts.list", [{ userId: "alice", dirtyVersion: null, verdicts: [] }], []);
+      deliverComplete("agentPickCards.own", [{ userId: "alice", dirtyVersion: null, cards: [{ userId: "alice", harness: "codex", card: oldCard }] }], empty);
+    });
+    await waitFor(() => expect(screen.getByTestId("picker-model")).toHaveTextContent("old-model"));
+    view.rerender(page());
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    act(() => deliverComplete("agentPickCards.own", empty, empty));
+    view.rerender(page([{ harness: "codex", credentialId: missingCredential }]));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    expect(get).toHaveBeenCalledWith("codex", expect.anything(), undefined, true, [missingCredential]);
+    expect(screen.getByTestId("picker-model")).not.toHaveTextContent("old-model");
   } finally {
     view.unmount();
     client.clear();
