@@ -197,6 +197,12 @@ def _marked(item: object) -> bool:
     )
 
 
+def _call_marked(call: object) -> bool:
+    """Whether a tool call carries its own cache_control; LiteLLM reads no other key
+    there, and a marker on its function is the tool's arguments."""
+    return isinstance(call, dict) and call.get("cache_control") is not None
+
+
 #: A tool call's own marker reaches the provider; its `function` is the tool's
 #: arguments, which a walk would read as data and count a second time.
 _TOOL_CALL_FIELDS = ("tool_calls", "function_call")
@@ -219,11 +225,8 @@ def _markers_in(node: object) -> int:
             count += _marked(item)
             pending.append(item.get("content"))
             for field in _TOOL_CALL_FIELDS:
-                for call in _as_list(item.get(field)):
-                    count += _marked(call)
-                    if isinstance(call, dict):
-                        pending.append(call.get("content"))
-            if "tool_calls" not in item and "function_call" not in item:
+                count += sum(_call_marked(call) for call in _as_list(item.get(field)))
+            if not any(_as_list(item.get(field)) for field in _TOOL_CALL_FIELDS):
                 pending.append(item.get("function"))
         elif isinstance(item, list):
             pending.extend(item)

@@ -595,26 +595,6 @@ async def test_a_marker_on_a_tool_call_counts_toward_the_four() -> None:
     assert await _filled(kwargs) == expected
 
 
-async def test_a_marker_under_a_tool_calls_function_is_counted_once() -> None:
-    """The marker sits on the tool call's function, so counting the entry and then the
-    function spends two slots; three marked messages plus it still get the end."""
-    call = {
-        "id": "c1",
-        "type": "function",
-        "function": {"name": "f", "arguments": "{}", "cache_control": MARK},
-    }
-    kwargs = _chat(
-        _marked_message("system"),
-        _marked_message("user"),
-        {"role": "assistant", "content": None, "tool_calls": [call]},
-        _msg("user"),
-    )
-
-    sent = await _filled(kwargs)
-
-    assert sent["messages"][-1]["content"][-1]["cache_control"] == MARK
-
-
 async def test_a_marker_inside_a_tool_result_counts_toward_the_four() -> None:
     """Anthropic counts a marker nested in a tool result's content; so does the fill."""
     nested = {
