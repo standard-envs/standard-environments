@@ -49,8 +49,8 @@ Follow `infra/relay/README.md` (its commands download into `/opt/ge-relay` and r
 archive; `test_the_install_commands_name_the_pinned_release` keeps them equal to the pin): download frp `0.71.0` for the host
 architecture, verify the sha256 from `infra/relay/frp-release.toml`, install
 `frps` under `/opt/ge-relay`, the shipped `frps.toml` under `/etc/ge-relay`,
-and the `ge-relay.service` unit. Put the TLS certificate and key at
-`/etc/ge-relay/tls/`.
+and the `ge-relay.service` unit. The checksum must pass before extraction. Install the
+certificate and service-readable private key at the configured TLS paths before starting frps.
 
 Edit `frps.toml`:
 
