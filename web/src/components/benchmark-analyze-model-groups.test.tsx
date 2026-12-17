@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount, OWNED_GROUPS_PATH } from "./benchmark-analyze.test-support";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -24,7 +24,7 @@ const model = { model_provider: "openai", model_name: "gpt-test", reasoning_effo
 /** A saved setup as `/model-groups/summary` answers it, with its row id and one group. */
 function settings(overrides: Record<string, unknown> = {}) {
   return { settings_id: SETUP, task_count: 1, version: "v1", task_ids: [FIRST], archived: false, editable: true, unavailable: false,
-    groups: [{ group_id: "33333333-3333-4333-8333-333333333333", name: "Reliable model", ...model, task_version_from: 1, task_version_to: 1, harness_versions: {} }],
+    groups: [{ group_id: "33333333-3333-4333-8333-333333333333", name: "Reliable model", ...model, task_version_from: 1, task_version_to: 1, harness_versions: { codex: ["1"] } }],
     tasks: [{ task_id: FIRST, task_name: "Task A", org: "ge", versions: [1] }], task_versions: [1], harness_versions: {}, models: [model], ...overrides };
 }
 
@@ -972,4 +972,101 @@ it.each(["custom", "dataset"] as const)("keeps a %s setup board's choices when a
   await waitFor(() => expect(server.rowReads).toBe(reads + 2));
   expect(screen.queryByText(UNAVAILABLE)).not.toBeInTheDocument();
   expect(await table(), "MODEL_ROWS_RETRIED_409_KEEPS_CHOICES").toHaveAttribute("aria-pressed", "true");
+});
+
+const alternative = { model_provider: "xai", model_name: "grok", reasoning_effort: null };
+
+/** Serve a model definition, the editor's observed choices and a first save under the same owner. */
+function editableSetup(empty = false) {
+  let definition = settings(empty ? { settings_id: null, task_ids: [], groups: [] } : {});
+  const writes: unknown[] = [];
+  withSetup();
+  const read = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => {
+    if (path.includes("/model-groups/summary")) return definition;
+    if (!path.includes("/model-groups/settings")) return read(path, init);
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      definition = settings({ ...body, version: "v2" });
+    }
+    return { ...definition, models: [model, alternative], harness_versions: { codex: ["1"] } };
+  });
+  return writes;
+}
+
+it("creates a first model group over Standard fallback results and loads its saved board", async () => {
+  remember("custom", "models");
+  const writes = editableSetup(true);
+  mount("custom", undefined, undefined, false, true);
+  await screen.findByLabelText("Leaderboard group");
+  expect(screen.queryByRole("button", { name: "Create group" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Create model group" }));
+  fireEvent.change(await screen.findByLabelText("Model and reasoning"), { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await screen.findByText(/when this setup's scores last changed/);
+  expect(writes).toEqual([{ version: "v1", task_ids: [FIRST], groups: [expect.objectContaining({ ...alternative, harness_versions: { codex: ["1"] } })] }]);
+  expect(statusSources()).toContainEqual({ kind: "custom", id: FIRST, settingsId: SETUP });
+  expect(screen.queryByLabelText("Leaderboard group")).toBeNull();
+});
+
+it("edits a community model group in Analyze without a second model page or an eager choices read", async () => {
+  const writes = editableSetup();
+  mount("custom", undefined, undefined, false, true);
+  await screen.findByText(/when this setup's scores last changed/);
+  fireEvent.click(screen.getByRole("button", { name: /Manage model groups/ }));
+  const paths = vi.mocked(fetchCustomBenchmarkJson).mock.calls.map(([path]) => path);
+  expect(paths.filter((path) => path.includes("/model-groups?"))).toHaveLength(1);
+  expect(paths.some((path) => path.includes("/model-groups/settings"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.change(await screen.findByLabelText("Model and reasoning"), { target: { value: "1" } });
+  const before = statusSources().length;
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await screen.findByText("xai / grok");
+  expect(writes).toEqual([expect.objectContaining({ groups: [expect.objectContaining({ ...alternative, group_id: "33333333-3333-4333-8333-333333333333" })] })]);
+  await waitFor(() => expect(statusSources().slice(before)).toContainEqual({ kind: "custom", id: FIRST, settingsId: SETUP }));
+});
+
+it("switches from read-only public dataset groups to personal model editing", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&leaderboard_models_audience=public");
+  editableSetup();
+  mount("dataset");
+  await screen.findByText(/when this setup's scores last changed/);
+  fireEvent.click(screen.getByRole("button", { name: /Manage model groups/ }));
+  expect(screen.getByRole("button", { name: "Create model group" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: "custom" } });
+  await waitFor(() => expect(screen.getByLabelText("Model group audience")).toHaveValue("custom"));
+  fireEvent.click(await screen.findByRole("button", { name: /Manage model groups/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Create model group" }));
+  expect(await screen.findByLabelText("Model and reasoning")).toBeEnabled();
+  expect(fetchCustomBenchmarkJson).toHaveBeenCalledWith(`/datasets/${FIRST}/leaderboard/model-groups/settings?kind=custom`, expect.anything());
+  fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: "public" } });
+  expect(screen.queryByLabelText("Model and reasoning")).toBeNull();
+});
+
+it("keeps model editing available without stored statistics and in custom SE Analyze", async () => {
+  editableSetup();
+  vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async (source) => {
+    if ("settingsId" in source) throw new CustomBenchmarkRequestError("no statistics stored for this setup yet", 404);
+    return BOARD_STATUS as never;
+  });
+  mount("custom", undefined, undefined, false, true);
+  await screen.findByLabelText("Leaderboard group");
+  expect(screen.queryByRole("button", { name: "Edit group" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Manage model groups/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.change(await screen.findByLabelText("Model name"), { target: { value: "manual" } });
+  fireEvent.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  expect(screen.getByLabelText("Model name")).toHaveValue("manual");
+  fireEvent.click(screen.getByRole("button", { name: "Standard" }));
+  expect(screen.queryByLabelText("Model name")).toBeNull();
+  expect(await screen.findByRole("button", { name: "Edit group" })).toBeEnabled();
+});
+
+it("keeps a custom reader's model controls read-only even when the summary allows editing", async () => {
+  editableSetup();
+  mount("custom");
+  fireEvent.click(await screen.findByRole("button", { name: /Manage model groups/ }));
+  expect(screen.getByRole("button", { name: "Edit Reliable model" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Create model group" })).toBeDisabled();
 });

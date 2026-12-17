@@ -35,6 +35,7 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import (
     comparison_leaderboard,
+    counted_private_group,
     saved_groups,
     visible_run_scope,
 )
@@ -71,25 +72,22 @@ from ge_api.services.task_access import (
     is_live_public,
     public_snapshot_members,
 )
-from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
 
 
 def _snapshot_visible(
     principal: Principal | None, *, public: bool = False
 ) -> sa.ColumnElement[bool]:
-    """Hide snapshots referenced exclusively by private groups; on live published
-    benchmarks, unpinned snapshots also require `public_task()` members."""
+    """List a snapshot through a group the viewer's leaderboard counts; on a live
+    published benchmark, an unpinned one also requires `public_task()` members."""
     if public:
         group_rule = shared_group(None)
     elif principal is None:
-        # Review finding shown invalid for stored pages. A private grant reader who
-        # submitted no runs sees this metadata via run_group_evidence_allowed.
-        # Applying shared_group here would drop draft and unapproved revision
-        # counts that the live page lists. Run evidence still uses shared_group.
-        group_rule = RunGroup.owner_only.is_(False)
+        group_rule = shared_group(
+            None, benchmark_id=BenchmarkMembershipSnapshot.benchmark_id
+        )
     else:
-        group_rule = run_group_evidence_allowed(principal)
+        group_rule = sa.and_(*counted_private_group(principal))
     referenced = (
         sa.exists()
         .where(

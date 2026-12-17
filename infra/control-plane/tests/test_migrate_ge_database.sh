@@ -67,6 +67,45 @@ run_script_failure "${verify}" \
   SOURCE_DATABASE_URL=postgresql://same.invalid/ge \
   TARGET_DATABASE_URL=postgresql://same.invalid/ge
 
+# Answer verify's reads without a database and keep each piped query it sends.
+mkdir -p "${test_dir}/fake-psql" "${test_dir}/psql-queries"
+cat >"${test_dir}/fake-psql/psql" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+query="" previous=""
+for argument in "$@"; do
+  [[ "${previous}" == "-c" ]] && query="${argument}"
+  previous="${argument}"
+done
+case "${query}" in
+  "") count="$(find "${GE_TEST_PSQL_QUERIES}" -name '*.sql' | wc -l | tr -d ' ')"
+    cat >"${GE_TEST_PSQL_QUERIES}/$((count + 1)).sql" ;;
+  'SHOW data_directory') printf '%s\n' "${GE_DB_LOCAL_TEST_CLUSTER_ROOT}" ;;
+  *data_directory*) printf '%s\t%s\n' "${GE_DB_LOCAL_TEST_CLUSTER_ROOT}" "$1" ;;
+  *alembic_version*) printf '%s\n' head ;;
+  *) printf '%s\n' 0 ;;
+esac
+SH
+chmod +x "${test_dir}/fake-psql/psql"
+PATH="${test_dir}/fake-psql:${PATH}" \
+  GE_TEST_PSQL_QUERIES="${test_dir}/psql-queries" \
+  SOURCE_DATABASE_URL=postgresql://ge-migrator@127.0.0.1/ge_source \
+  TARGET_DATABASE_URL=postgresql://ge-migrator@127.0.0.1/ge \
+  GE_DB_RUNTIME_USER=ge-runtime@example.iam \
+  GE_DB_MIGRATOR_USER=ge-migrator@example.iam \
+  GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
+  GE_DB_LOCAL_TEST_CLUSTER_ROOT="${test_dir}" \
+  GE_DB_VERIFY_SCRATCH_ROOT="${test_dir}" \
+  "${verify}" >"${test_dir}/verify.stdout"
+# Review, shown invalid: no test may use a database (CLAUDE.md Tests 5), so this pins the
+# fingerprint query's text; PostgreSQL runs it only in a real copy check.
+for fingerprint_query in "${test_dir}/psql-queries/1.sql" "${test_dir}/psql-queries/2.sql"; do
+  if ! grep -Fq "md5(convert_to(row_to_json(source_row)::text, 'UTF8'))" "${fingerprint_query}"; then
+    echo "row fingerprints must hash UTF-8 text so source and target encodings compare equal" >&2
+    exit 1
+  fi
+done
+
 touch "${test_dir}/target-before.dump"
 run_script_failure "${rollback}" \
   "refusing rollback" \

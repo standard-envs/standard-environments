@@ -65,7 +65,10 @@ record holds the parts later PRs build on.
    unpublished benchmark, its own members with an approved origin. Building this answer
    grants no access. A read still needs the reader's own current grant or publication. The
    campaign comparison keeps `shared_group_scope`, which opens a published benchmark's
-   groups only.
+   groups only. A grant covers the revision metadata of those committed groups alone: on
+   the stored readers' page and on every live page a reader gets, the legacy page lists a
+   snapshot that a run group references or that names comparison sources only through a
+   group that reader counts (2026-12-17).
 3. **A differing family is replaced whole.** The readers' totals are compared with the
    owner's stored rows per task family (`task_key`), over the families a caller names and
    every family either side holds (`benchmark_reader_totals.family_replacement`). Every
@@ -212,7 +215,9 @@ record holds the parts later PRs build on.
     goes to `analyze_reader_model_stats`, which Zero does not publish, so its evidence parts stay
     in the row. Its page id is derived with audience `audience:ordinary`; owner page ids are
     unchanged. The row is stamped with the manifest generation, base generation and owner page
-    build it used, and a build whose stamp moved before its write is dropped. A row with no page
+    build it used; under the setup lock a build whose stamp disappeared or turned unfresh is
+    dropped (`RebuildPass()`), and one whose fresh stamp moved is dropped with
+    `RebuildPass(again=True)`. A row with no page
     (no saved group, or a setup the readers' read refuses with `BenchmarkRevisionNotFound`) means
     readers have no stored page and are scored live; it never means an empty leaderboard.
 

@@ -3147,24 +3147,33 @@ def reader_page_stamp(benchmark_id: UUID, settings_id: UUID) -> sa.Select[Any]:
 
 
 def unbuilt_reader_pages() -> sa.Select[tuple[UUID]]:
-    """Every benchmark with a readers' answer and an owner's setup page but no readers'
-    page, which a start pass asks to rebuild, as it does one owing reader debt."""
+    """Every benchmark with a readers' answer and an owner's setup page whose
+    readers' row is absent or stamped on another answer or owner build."""
     # Review finding (ask only fresh answers) shown invalid: a pass started here while
     # the answer is not fresh builds nothing and changes no page, at most once per
     # process start, which is the start pass recovery CLAUDE.md Code rule 11 allows.
     from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
 
-    manifest = LeaderboardTotalsAudience
+    manifest, owner, reader = (
+        LeaderboardTotalsAudience,
+        AnalyzeModelStats,
+        AnalyzeReaderModelStats,
+    )
     return (
-        sa.select(AnalyzeModelStats.benchmark_id)
+        sa.select(owner.benchmark_id)
         .where(
-            AnalyzeModelStats.page.is_not(None),
+            owner.page.is_not(None),
             sa.exists().where(
-                manifest.benchmark_id == AnalyzeModelStats.benchmark_id,
+                manifest.benchmark_id == owner.benchmark_id,
                 manifest.audience == ORDINARY_AUDIENCE,
-            ),
-            ~sa.exists().where(
-                AnalyzeReaderModelStats.settings_id == AnalyzeModelStats.settings_id
+                ~sa.exists()
+                .where(
+                    reader.settings_id == owner.settings_id,
+                    reader.reader_generation == manifest.generation,
+                    reader.base_generation == manifest.base_generation,
+                    reader.owner_computed_at == owner.computed_at,
+                )
+                .correlate(owner, manifest),
             ),
         )
         .distinct()
@@ -3214,9 +3223,13 @@ async def store_reader_model_pages(
             tasks = sorted({*await _trial_tasks(read, covered), *built.compared})
         async with sessions() as session, session.begin():
             await lock_setup(session, settings_id)
-            if tuple((await session.execute(stamp_of)).first() or ()) != tuple(stamp):
-                # A newer answer or owner build committed; its own pass rebuilds.
+            current = (await session.execute(stamp_of)).first()
+            if current is None:
+                # Benchmark gone or answer no longer fresh; waiting changes ask next.
                 return RebuildPass()
+            if tuple(current) != tuple(stamp):
+                # A newer fresh stamp committed; retry in case its writer asked no pass.
+                return RebuildPass(again=True)
             row = await session.get(AnalyzeReaderModelStats, settings_id)
             if row is None:
                 row = AnalyzeReaderModelStats(

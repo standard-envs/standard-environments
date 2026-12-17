@@ -388,14 +388,66 @@ def test_deploy_prunes_only_with_the_previous_successful_payload(tmp_path) -> No
             }
 
 
-#: The 2026-11-14 merges, oldest first; each descends from the one before it on `main`.
-_NIGHT = {
-    "9f94": "9f94d45df66a7421a838ada14b433d1bb77ad4f0",
-    "00e5": "00e5f16a8402d75c1c25ea8f0544541cdc09b304",
-    "52d4": "52d468b42560ae35975a4b144853d202e76402a2",
-    "7106": "71061008d11598db6b5327f800efe21245b4cff5",
-    "99c3": "99c39c6fb96aea91dac0a339e4ca977a80e73092",
-}
+#: The 2026-11-14 merges, oldest first; `night_repo` fills in their commit SHAs.
+_NIGHT = {name: "" for name in ("9f94", "00e5", "52d4", "7106", "99c3")}
+_NIGHT_REPO: Path | None = None
+
+
+def _git(*args: str, cwd: Path) -> str:
+    """Run git with a throwaway identity, unsigned commits and no inherited repo."""
+    identity = [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "commit.gpgsign=false",
+    ]
+    env = {
+        key: value for key, value in os.environ.items() if not key.startswith("GIT_")
+    }
+    done = subprocess.run(
+        ["git", *identity, *args],
+        cwd=cwd,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout.strip()
+
+
+def _use_repo(monkeypatch, module, repo: Path) -> None:
+    """Point *module*'s `later_than` at the throwaway git repo *repo*."""
+    real_later_than = module.later_than
+    monkeypatch.setattr(
+        module, "later_than", lambda since: real_later_than(since, cwd=repo)
+    )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def night_repo(tmp_path_factory):
+    """A small git repo whose commits stand in for the 2026-11-14 merges."""
+    global _NIGHT_REPO
+    # Stands for merges 9f94d45 < 00e5f16 < 52d468b < 7106100 < 99c39c6, oldest first.
+    patch = pytest.MonkeyPatch()
+    for key in tuple(os.environ):
+        if key.startswith("GIT_"):
+            patch.delenv(key)
+    repo = tmp_path_factory.mktemp("night")
+    _git("init", "-q", cwd=repo)
+    shas: dict[str, str] = {}
+    for name in _NIGHT:
+        _git("commit", "-q", "--allow-empty", "-m", name, cwd=repo)
+        shas[name] = _git("rev-parse", "HEAD", cwd=repo)
+    previous = dict(_NIGHT)
+    _NIGHT.update(shas)
+    _NIGHT_REPO = repo
+    yield repo
+    _NIGHT.clear()
+    _NIGHT.update(previous)
+    _NIGHT_REPO = None
+    patch.undo()
 
 
 def _pushed(commit: str, at: str) -> list[dict]:
@@ -410,12 +462,9 @@ def _pushed(commit: str, at: str) -> list[dict]:
 
 def _replay(monkeypatch, versions: list[dict], release: str) -> set[str]:
     """Run Deploy's prune over *versions*; returns the `sha-` tags it leaves listed."""
-    import subprocess
-
-    for commit in _NIGHT.values():
-        found = subprocess.run(["git", "cat-file", "-e", commit], cwd=SCRIPTS.parent)
-        assert found.returncode == 0, f"needs main's history ({commit}): fetch it"
     module = _load()
+    repo = _NIGHT_REPO
+    assert repo is not None
     gone: list[str] = []
     monkeypatch.setattr(module, "list_versions", lambda package: versions)
     monkeypatch.setattr(
@@ -429,6 +478,7 @@ def _replay(monkeypatch, versions: list[dict], release: str) -> set[str]:
         ),
     )
     monkeypatch.setattr(module, "delete", lambda package, d: gone.append(d))
+    _use_repo(monkeypatch, module, repo)
     module.prune("r/ge/zero", "token", 2, 2, f"sha-{release}")
     return {t for v in versions if v["version"] not in gone for t in v["tags"]}
 
@@ -622,7 +672,7 @@ def test_a_dry_pass_that_cannot_place_the_release_reports_and_goes_on(
 
 
 def test_an_unexpected_git_status_aborts_the_pass_with_nothing_deleted(
-    monkeypatch,
+    monkeypatch, night_repo
 ) -> None:
     """Review: a `merge-base` status other than 0, 1 or 128 must not read as
     "not later", or the age cutoff would delete a queued release's build."""
@@ -649,6 +699,7 @@ def test_an_unexpected_git_status_aborts_the_pass_with_nothing_deleted(
     monkeypatch.setattr(module, "list_versions", lambda package: versions)
     monkeypatch.setattr(module, "index_children", lambda package, token: _children)
     monkeypatch.setattr(module, "delete", lambda package, d: gone.append(d))
+    _use_repo(monkeypatch, module, night_repo)
     monkeypatch.setattr(module.subprocess, "run", broken)
 
     with pytest.raises(subprocess.CalledProcessError):
@@ -667,30 +718,11 @@ def test_a_shallow_checkout_prunes_nothing(tmp_path) -> None:
     source, shallow = tmp_path / "source", tmp_path / "shallow"
     source.mkdir()
 
-    def git(*args: str, cwd: Path = source) -> str:
-        """Run git with a throwaway identity and unsigned commits, returning stdout."""
-        identity = [
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ]
-        done = subprocess.run(
-            ["git", *identity, *args],
-            cwd=cwd,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        return done.stdout.strip()
-
-    git("init", "-q")
-    git("commit", "-q", "--allow-empty", "-m", "one")
-    git("commit", "-q", "--allow-empty", "-m", "two")
-    git("clone", "-q", "--depth", "1", f"file://{source}", str(shallow), cwd=tmp_path)
-    tip = git("rev-parse", "HEAD")
+    _git("init", "-q", cwd=source)
+    _git("commit", "-q", "--allow-empty", "-m", "one", cwd=source)
+    _git("commit", "-q", "--allow-empty", "-m", "two", cwd=source)
+    _git("clone", "-q", "--depth", "1", f"file://{source}", str(shallow), cwd=tmp_path)
+    tip = _git("rev-parse", "HEAD", cwd=source)
 
     assert module.later_than(f"sha-{tip}", cwd=source)(f"sha-{tip}") is False
     with pytest.raises(subprocess.CalledProcessError):

@@ -1,0 +1,98 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:39:32.480403Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2326-2352 (history, comparison snapshot and owner exception sentences) against _snapshot_visible (custom_benchmark_leaderboard.py:78-93), counted_private_group and visible_benchmark_runs (leaderboard_groups.py:132-163) and viewer_may_read_stored_page (stored_leaderboard.py:191-211) on 7645c5c9f. The rest of the note was not re-read."
+  details: "Private-benchmark revision history now lists a snapshot only through a group the viewer's leaderboard counts; the reader page uses shared_group(None, benchmark_id); the owner_comparison exception on the REST stored legacy page is stated."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:39:43.332984Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 2328-2338 after correcting 'another account's' to cover draft and unapproved groups, against shared_group and benchmark_evaluation_access (benchmark_access.py:191-239): a viewer's own draft or unapproved group stays in their scope. The rest of the note was not re-read."
+  details: "Wording fix: only another account's draft, unapproved or owner-only group lists no revision."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:39:52.133845Z"
+  kind: reread
+  status: pass
+  method: "Read the reader page Inputs bullet (lines 1433-1441) against _snapshot_visible's None branch (custom_benchmark_leaderboard.py:84-90) and visible_run_scope(benchmark, None) (leaderboard_groups.py:155-170) on 7645c5c9f. The rest of the note was not re-read."
+  details: "Reader page snapshot metadata uses the same shared_group(None, benchmark_id) scope as its runs, so draft and unapproved runs list no revision."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:39:55.200144Z"
+  kind: reread
+  status: pass
+  method: "Read decision 2 (lines 54-68) against reader_group_scope and _group_round_scope (leaderboard_groups.py:236-248) and _snapshot_visible on 7645c5c9f. Decisions 1 and 3-11 were not re-read."
+  details: "Decision 2 now says a grant covers the revision metadata of the committed groups alone, on the stored readers' page and every live page."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:40:02.119711Z"
+  kind: reread
+  status: pass
+  method: "Read the guides paragraph (lines 181-186) against the new custom-benchmarks-leaderboard-revisions block in docs_seed/custom-benchmarks.json on 7645c5c9f. The rest of the note was not re-read."
+  details: "Names the Custom benchmarks guide paragraph on which runs add a Benchmark revision entry."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:40:05.193028Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md for analyze-board, snapshot_visible, counted_private_group, run_group_evidence_allowed, revision list, Benchmark revision, reader_group_pages and leaderboard_groups; printed the matching lines only and read nothing else of the note."
+  details: "This PR changes which legacy snapshots a private benchmark's revision list names; campaign pages, pledges and comparisons do not read that list."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:57:04.518848Z"
+  kind: reread
+  status: pass
+  method: "Re-read the one line changed in each note (git diff -U1 against a580e9291): the run-local ticket id T50 was dropped and the 2026-12-17 date kept. No other text changed since this PR's earlier reads."
+  details: "Dropped the board-local ticket id from the dated references."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:57:04.518848Z"
+  kind: reread
+  status: pass
+  method: "Re-read the one line changed in each note (git diff -U1 against a580e9291): the run-local ticket id T50 was dropped and the 2026-12-17 date kept. No other text changed since this PR's earlier reads."
+  details: "Dropped the board-local ticket id from the dated references."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:57:04.518848Z"
+  kind: reread
+  status: pass
+  method: "Re-read the one line changed in each note (git diff -U1 against a580e9291): the run-local ticket id T50 was dropped and the 2026-12-17 date kept. No other text changed since this PR's earlier reads."
+  details: "Dropped the board-local ticket id from the dated references."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T10:57:04.518848Z"
+  kind: reread
+  status: pass
+  method: "Re-read the one line changed in each note (git diff -U1 against a580e9291): the run-local ticket id T50 was dropped and the 2026-12-17 date kept. No other text changed since this PR's earlier reads."
+  details: "Dropped the board-local ticket id from the dated references."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T11:11:52.714314Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2326-2353 against _snapshot_visible's four arms (custom_benchmark_leaderboard.py:78-145: owner_comparison, unpinned, visible, comparison_visible), retain_benchmark_snapshot (run_groups.py:874-948), the settings save (leaderboard_settings.py:204-214) and the group delete in _shrink_run_groups (task_deletion.py:539-540) on 98411eeb3. The rest of the note was not re-read."
+  details: "The private-snapshot rule now names what it covers (a run group's reference or a comparison's sources), the owner exception, and the current-membership saves and orphaned launch snapshots every reader still sees."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T11:12:04.502880Z"
+  kind: reread
+  status: pass
+  method: "Read the reader page Inputs bullet (lines 1433-1444) against _snapshot_visible's None branch and its unpinned arm (custom_benchmark_leaderboard.py:78-145) and shared_group, private_group and unapproved_group (benchmark_access.py:163-226) on 98411eeb3. The rest of the note was not re-read."
+  details: "The reader page's snapshot rule names what it covers, says another account's draft or unapproved run lists none, and names the snapshots that stay listed."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T11:12:06.867162Z"
+  kind: reread
+  status: pass
+  method: "Read decision 2 (lines 54-68) against _snapshot_visible (custom_benchmark_leaderboard.py:78-145) and counted_private_group (leaderboard_groups.py:132-140) on 98411eeb3. Decisions 1 and 3-11 were not re-read."
+  details: "Decision 2's revision sentence now covers only snapshots a run group references or that name comparison sources."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/12-17-26-mac-t50-priv-revisions"
+  at: "2026-12-17T11:12:15.031344Z"
+  kind: reread
+  status: pass
+  method: "Read the guides paragraph (lines 181-187) against the custom-benchmarks-leaderboard-revisions block in docs_seed/custom-benchmarks.json in the working tree on 98411eeb3. The rest of the note was not re-read."
+  details: "The guide paragraph also says which saved task sets every reader sees."

@@ -484,6 +484,41 @@ async def test_an_api_refusal_of_a_first_use_is_logged_with_its_status(
     assert "a-token-the-api-does-not-hold" not in caplog.text
 
 
+async def test_a_missing_switch_is_asked_of_the_api_with_the_hook_token(
+    monkeypatch,
+) -> None:
+    """The record switch uses the saved keys' API URL and token; with neither set
+    the ask is a 503, so the call goes unrecorded."""
+    module = _callbacks()
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """The web relay's answer to the gateway's ask."""
+        seen.append(request)
+        return httpx.Response(204)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        module.httpx,
+        "AsyncClient",
+        lambda **options: real_client(transport=httpx.MockTransport(answer), **options),
+    )
+    monkeypatch.delenv("GE_GATEWAY_API_URL", raising=False)
+    unset = await module.ask_api_for_switch(OWNER)
+    monkeypatch.setenv("GE_GATEWAY_API_URL", "https://api.example.test/api/")
+    monkeypatch.setenv("GE_GATEWAY_API_TOKEN", "hook-token")
+
+    status = await module.ask_api_for_switch(OWNER)
+
+    assert (unset, status) == (503, 204)
+    assert len(seen) == 1
+    assert str(seen[0].url) == (
+        "https://api.example.test/api/internal/gateway/record-switch"
+    )
+    assert seen[0].headers["x-ge-gateway-token"] == "hook-token"
+    assert json.loads(seen[0].content) == {"user_id": OWNER}
+
+
 @pytest.mark.parametrize(
     ("headers", "api", "status"),
     [
@@ -519,7 +554,7 @@ async def test_a_name_only_reaches_its_owners_key(monkeypatch) -> None:
 async def test_a_revoked_key_asks_again_and_is_refused(monkeypatch) -> None:
     """A blanked row may mean a key saved since under the name; the API decides."""
     name = saved_key_credential_name(OWNER, "anthro_4")
-    blank = ({"api_key": REVOKED_CREDENTIAL_VALUE}, {})
+    blank: tuple[dict, dict] = ({"api_key": REVOKED_CREDENTIAL_VALUE}, {})
     gateway = _Gateway({name: blank}, api=404)
 
     with pytest.raises(HTTPException) as refused:

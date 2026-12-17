@@ -78,6 +78,8 @@ tab while a repository import runs, and that disconnecting the repository before
 import finishes saves nothing but still counts toward the storage limits.
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
 The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
+The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
+dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
 The Task format guide covers API downloads by version UUID and distinguishes errors before streaming
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
@@ -180,6 +182,9 @@ while a public run is still in progress), and shows the Building notice until it
 publish build finishes (2026-12-01, STA-135).
 The Benchmarks and Custom benchmarks guides explain the leaderboard's Columns control and
 its unsaved visibility choices; the Benchmarks guide also describes compact judge and contributor cells.
+The Custom benchmarks guide's `custom-benchmarks-leaderboard-revisions` paragraph says which runs
+add an entry to a private benchmark's Benchmark revision menu for their launcher, the owner and
+admins, and which saved task sets every reader sees (2026-12-17).
 The opening paragraphs for Custom benchmarks Standard and Model groups, and Library Model
 groups, describe the brief loading wait for live updates when no stored first page is available.
 It says what a failed round progress refresh shows and retries (2026-11-27; `live-events.md` is

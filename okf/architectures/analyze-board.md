@@ -1430,11 +1430,13 @@ to a covered reader (STA-880, below). The Standard read path is unchanged.
   stay in the row's `evidence_parts`, not in `analyze_board_parts`.
 - **Stamp.** The row keeps the manifest generation, base generation and the owner page's
   `computed_at` it was built on (`reader_page_stamp`, no row unless `reader_fresh` holds). A pass
-  whose stamp matches skips. Under the setup lock the stamp is read again, and a build whose
-  stamp moved is dropped for the pass that moved it. When the readers get no page (no saved
-  group, or a setup their live read refuses with `BenchmarkRevisionNotFound`), the row keeps its
-  stamp with no page, empty coverage and both score flags false: readers are then scored live,
-  never shown an empty board.
+  whose stamp matches skips. Under the setup lock the stamp is read again: if `reader_page_stamp`
+  returns no row (benchmark gone or `reader_fresh` false) the build is dropped with
+  `RebuildPass()`, and if a newer fresh stamp committed the build is dropped with
+  `RebuildPass(again=True)` so the workflow retries even when that writer asked no pass. When the
+  readers get no page (no saved group, or a setup their live read refuses with
+  `BenchmarkRevisionNotFound`), the row keeps its stamp with no page, empty coverage and both score
+  flags false: readers are then scored live, never shown an empty board.
 - **Served (STA-880, Model).** `_stored_model_page` (`leaderboard_model_groups.py:622-639`) asks
   `reader_stored_page` (`ordinary_reader.py:136`) first, for a signed-in reader who is not the
   benchmark's owner. It serves the page cut by the read's sort, offset and limit, with the
@@ -1461,7 +1463,9 @@ to a covered reader (STA-880, below). The Standard read path is unchanged.
   `reader_fresh` once, in the page read.
 - **Failure and recovery.** A failure logs `reader model page failed benchmark=<id>
   setup=<id> type=<exception> error=<message>` and fails the pass. `ask_owed_rebuilds` also starts
-  each benchmark that has a readers' manifest and a stored owner setup page but no readers' row
+  each benchmark that has a readers' manifest (`audience:ordinary`) and a stored owner setup page
+  (`AnalyzeModelStats.page IS NOT NULL`) with no `AnalyzeReaderModelStats` row matching
+  `(settings_id, manifest.generation, manifest.base_generation, AnalyzeModelStats.computed_at)`
   (`unbuilt_reader_pages`).
 
 ### The readers' Standard group pages (STA-879a)
@@ -1474,11 +1478,14 @@ step leaves the stored rows alone.
 - **Inputs.** Runs, slots and legacy task sources use `shared_group` with the benchmark and no
   account. This excludes owner-only runs, draft overrides and runs with an unapproved generated
   task. Saved aliases use the same task access as the readers' family choices. Snapshot metadata
-  follows the live legacy rule for a non-owner who submitted no runs. On private benchmarks,
-  a draft or unapproved run without the owner-only flag can make a revision digest and task
-  count visible. On live published benchmarks a snapshot needs a shared run or an unpinned
-  snapshot with a nonempty list of public members. A hidden selected source leaves the legacy
-  page's `source_unavailable` flag set.
+  uses the same `shared_group` scope (2026-12-17): on a private benchmark a revision that a
+  run group references or that names comparison sources is listed only through a committed
+  group launched on it or a committed comparison source, so another account's draft or
+  unapproved run lists none, as on a grant reader's live page. A save from current
+  membership and a launch snapshot whose run groups were all deleted stay listed. On live
+  published benchmarks a snapshot needs a shared run or an unpinned snapshot with a nonempty
+  list of public members. A hidden selected source leaves the legacy page's
+  `source_unavailable` flag set.
 - **Storage.** The key is `(benchmark_id, group_id, partition_id)`, with an empty string for
   no partition. Each surviving key keeps its board id. The row holds the saved position, default
   flag, task keys, score flags, sort orders and coverage of complete and incomplete rows.
@@ -1866,6 +1873,12 @@ remembered choice for that benchmark or dataset, else the saved setup's opening 
 `leaderboard_models_audience`), reads the setup's `/summary` under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
 (`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
+When the viewer selects Model groups, Metrics and custom SE Analyze show the same
+`Manage model groups` panel as Leaderboard. The panel uses the summary even before
+the first group or stored board exists. Dataset Metrics offers Yours and Public.
+During a Standard fallback the viewer can select a Standard group and partition.
+Only switching to Standard exposes the Standard editor. See [ADR-0063](../adrs/adr-0063-analyze-model-groups.md).
+
 The SE Analyze tab of a custom benchmark follows the same grouping and lists the saved
 Model groups as its rows. Both workspaces read the model page under `analyze-rows` and
 refresh it on a matching definition notice or a leaderboard rebuild. They subscribe to both
