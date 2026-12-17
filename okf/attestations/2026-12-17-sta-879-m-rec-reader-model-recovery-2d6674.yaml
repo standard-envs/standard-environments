@@ -23,6 +23,13 @@
   by: "agent9/sta-879-m-rec-reader-model-recovery"
   at: "2026-12-17T14:26:27.021379Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read okf/architectures/analyze-board.md lines 1409-1477 against services/api/src/ge_api/services/analyze_stats.py lines 3147-3240 after rebasing onto origin/main c1463f554 (PR 4132); other sections were not re-read."
-  details: "Rebased onto PR 4132 keeping store_reader_group_pages intro paragraph; retained Stamp bullet (RebuildPass() on absent/unfresh stamp vs RebuildPass(again=True) on moved fresh stamp) and Failure and recovery bullet (unbuilt_reader_pages stamp check)."
+  details: "Rebased onto PR 4132 keeping store_reader_group_pages intro paragraph; retained Stamp bullet (RebuildPass() on absent/unfresh stamp vs RebuildPass(again=True) on moved fresh stamp) and Failure and recovery bullet (unbuilt_reader_pages stamp check).\nRetraction: Retracted: prior shell command piped sed to /dev/null instead of showing lines.\nReplacing with reread after viewing full line ranges."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-879-m-rec-reader-model-recovery"
+  at: "2026-12-17T14:28:06.557744Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/analyze-board.md lines 1409-1477 and services/api/src/ge_api/services/analyze_stats.py lines 3135-3255 in full via read_file after rebasing onto origin/main c1463f554 (PR 4132); other sections were not re-read."
+  details: "Rebased onto PR 4132 keeping store_reader_group_pages intro paragraph; verified Stamp bullet (RebuildPass() on absent/unfresh stamp vs RebuildPass(again=True) on moved fresh stamp) and Failure and recovery bullet (unbuilt_reader_pages stamp check) against lines 3149-3255."
