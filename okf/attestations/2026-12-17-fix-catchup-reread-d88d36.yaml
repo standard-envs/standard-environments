@@ -38,3 +38,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because it lists analyze-board.md as a source. Searched it for analyze-rows, first read, ADR-0049 and model rows with no match, and read its front matter; the body was not read."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/fix-catchup-reread"
+  at: "2026-12-17T01:31:49.272709Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole ADR after the local review against useLeaderboardRestEnabled (one budget per opening, zero-leaderboard-page.ts), the summary hold's eligible condition (no Zero-row check) and the page's late subscription in leaderboard-group-bar.tsx."
+  details: "Each wait has its own one-second deadline (extra wait at most 1 s, up to 2 s with no ready); summaries wait whether or not Zero holds a page."

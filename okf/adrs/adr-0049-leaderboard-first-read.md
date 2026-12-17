@@ -47,5 +47,11 @@ Analyze subscribes its rows' subjects under the summary's condition, so one
 ready releases the summary and the rows. The rows keep their own wait for a
 summary the Leaderboard tab already cached. On the Leaderboard tab, a Standard
 view with no group named subscribes its page only after the summary answers, so
-a cold load there waits for one more ready than before. Every wait keeps the
-one-second deadline, so that extra ready stays inside it.
+a cold load there waits for one more ready than before. Subscribing the page
+earlier would reopen the stream on the warm Zero path. Each wait has its own
+one-second deadline, so the extra wait is at most one second: a stream that
+never sends ready delays the first scores by up to two seconds instead of one.
+
+The summaries wait whether or not Zero holds a stored page, since they are REST
+reads either way. On a warm board the table paints from Zero and the group
+selector fills after the ready.
