@@ -55,13 +55,13 @@ def bind_shared(host: str, port: int) -> socket.socket:
     return sock
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, app: str = APP) -> None:
     """Load the app before binding, so this copy joins the port only once it answers."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8001)
     args = parser.parse_args(argv)
-    config = uvicorn.Config(APP, host=args.host, port=args.port)
+    config = uvicorn.Config(app, host=args.host, port=args.port)
     config.load()
     # uvicorn listens on the socket only after the app's lifespan startup has finished.
     _GracefulServer(config).run(sockets=[bind_shared(args.host, args.port)])

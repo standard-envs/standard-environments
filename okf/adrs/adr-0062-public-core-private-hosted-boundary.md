@@ -85,9 +85,24 @@ running product or its data.
    and startup through explicit registrations for routes, activities, settings, queries
    and UI. Each private feature owns its behavior, tests, migrations and internal docs.
    A public interface is added only where a reusable contract is missing. There is no
-   permanent source fork, no code downloaded at runtime and no new service. None of this
-   exists yet: STA-1044 makes the private repository and `core.lock`, and STA-1045 and
-   STA-1046 add the registrations.
+   permanent source fork, no code downloaded at runtime and no new service.
+
+   STA-1045 adds the public Python interfaces. The application calls
+   `ge_api.main.create_app(settings, oidc_factory=...)`, attaches routers with
+   `include_router` before the first OpenAPI read and passes its import target to
+   `ge_api.serve.main(app=...)`. A router lifespan owns its services inside the API
+   lifespan. On OIDC deployments the factory receives core settings, API settings
+   and the session factory. Its async context supplies an `IdentityProvider` and
+   closes before engine disposal. The API still checks durable keys first.
+   With OIDC and a WorkOS API key, invitation acceptance and decline use the
+   WorkOS profile client even when the application supplies its own provider.
+   Development keeps its header provider.
+
+   `ge_worker.main.main(factory=..., oidc_factory=...)` accepts the same identity
+   factory for job workers and a [worker registration](../runbooks/worker-loop.md#start-and-inspect)
+   for the scopes the process serves. Omitting these arguments keeps the built-in
+   registrations. STA-1044 owns the private repository and pin, and STA-1046 owns
+   web and Zero composition.
 
 4. **One database.** Production keeps one database and one assembled Alembic head. The
    existing migration lineage is carried forward in the private build. Production is never

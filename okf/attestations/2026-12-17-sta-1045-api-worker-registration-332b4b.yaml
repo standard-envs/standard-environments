@@ -1,0 +1,30 @@
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "codex/sta-1045"
+  at: "2026-12-17T05:38:07.422625Z"
+  kind: reread
+  status: pass
+  method: "Compared ADR-0060 Decision and the control plane startup timing and GC passages with lifespan, _GracefulServer.startup, serve.main and the startup order test. The target is selectable. Timing still wraps cleanup and collection and freeze follow Uvicorn startup. No new performance measurement or review of other sections."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1045"
+  at: "2026-12-17T05:38:07.422625Z"
+  kind: reread
+  status: pass
+  method: "Compared ADR-0060 Decision and the control plane startup timing and GC passages with lifespan, _GracefulServer.startup, serve.main and the startup order test. The target is selectable. Timing still wraps cleanup and collection and freeze follow Uvicorn startup. No new performance measurement or review of other sections."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1045"
+  at: "2026-12-17T05:38:09.786041Z"
+  kind: reread
+  status: pass
+  method: "Compared the API listener and stream shutdown passages with the main.py channels and router, serve.py shutdown, task_qa_sessions.py and task_qa_commands.py. The listener callbacks and shutdown event remain in place. Other sections and deployed streams were not checked."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1045"
+  at: "2026-12-17T05:38:09.786041Z"
+  kind: reread
+  status: pass
+  method: "Compared the API listener and stream shutdown passages with the main.py channels and router, serve.py shutdown, task_qa_sessions.py and task_qa_commands.py. The listener callbacks and shutdown event remain in place. Other sections and deployed streams were not checked."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1045"
+  at: "2026-12-17T05:38:12.131872Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for temporal-orchestration, WorkerRegistration, QueueRegistration, reconcile_remote_lanes and task queues. Found the dependency on temporal-orchestration.md. The new registration paragraph changes no slot counts. Did not reread the capacity model."

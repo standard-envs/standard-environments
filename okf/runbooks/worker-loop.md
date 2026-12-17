@@ -467,6 +467,25 @@ gRPC C core's info lines, such as fork_posix on each subprocess, stay out of the
 lease's own connection goes through `ge_api.db.cloud_sql.connect_one`, so with
 `GE_API_CLOUD_SQL_INSTANCE` set it opens Cloud SQL in-process like the engine.
 
+To add handlers, pass `factory=` to `ge_worker.main.main`, `run` or `serve`.
+The factory takes a `WorkerContext` and returns an async context manager that
+yields a `WorkerRegistration` (both in `ge_worker.registration`). It opens once
+per startup before the Temporal workers start. Borrow the worker settings,
+session factory, Temporal client and services from that context. A scores-only
+process supplies `None` for services. Close resources the factory creates when its
+context exits, after the Temporal workers drain and before the job service closes.
+
+Key `queues` by scope name. A process serving `control` also starts each named
+`startup` callback once and passes the stop event to each named `consumers`
+callback. Consumers must wait for that event before returning. An early exit
+stops the worker. A registered startup pass may finish normally. An uncaught
+exception or cancellation before shutdown stops the worker, as it does for
+the built-in passes started by `start_pass`. Score projection keeps its own
+retry through `retry_beside`. Shutdown cancels unfinished startup passes and waits for
+consumers alongside the Temporal drain. A fail-fast signal also cancels the
+registered consumers. Put ordered recovery callbacks in `recovery` to share the
+[deployment reconcile](../architectures/temporal-orchestration.md#task-queues).
+
 With the [Stripe meter key and name](main-vm.md#2-fill-the-secrets) configured,
 the control worker starts one Stripe usage drain under that lease. It reads
 pending deliveries at startup and after a queue wake, reports permanent failures
@@ -518,7 +537,7 @@ ten-second test deadline stays below the retired
 
 The control worker also runs the run group summary consumer (`run_group_summaries`,
 `okf/architectures/run-submission.md`), started beside display preparation and CLI
-listing and watched by the same fail-fast `consumers` map. It subscribes to
+listing and watched by the same fail-fast `consumers` list. It subscribes to
 `queue:run-group-summaries` on the live channel, and at its first pass asks once for every
 group with no stored row or a row of an older shape and, in the same commit, makes every
 group's stored keys the calculated ones (`run_group_keys`, 2026-11-29; one statement that
@@ -529,7 +548,7 @@ for either rest.
 
 Beside it the control worker runs the compute usage consumer (`compute_usage_stored`,
 `okf/architectures/compute-usage-metering.md`, added 2026-11-14) in the same `consumers`
-map. It subscribes to `queue:compute-usage`, asks at its first pass for every attempt and
+list. It subscribes to `queue:compute-usage`, asks at its first pass for every attempt and
 month with no stored row or one of an older version, including the owner-only month views,
 and drains at startup, on reconnect
 and on each notice. It has no rest after work: an empty queue holds no session or timer,
@@ -541,7 +560,7 @@ and the next ask on the books ends the wait at once.
 
 The control worker also runs the stored run row consumer (`run_list_rows`,
 `okf/architectures/run-submission.md` "Stored run rows") beside it, in the same `consumers`
-map. It subscribes to `queue:run-list` and at its first pass asks once for every listed run
+list. It subscribes to `queue:run-list` and at its first pass asks once for every listed run
 with no stored row or a row of another shape. In that ask's commit and under the pass's
 rewrite lock it makes every trial's stored keys the rule's (`trial_keys`, 2026-11-29;
 `store_trial_keys`, one statement that writes only rows that differ), so a start whose key
@@ -559,7 +578,7 @@ seconds, doubling. It and the run group summary consumer run the same loop, `ser
 `services/ask_consumer.py`, each passing its own subject, start ask, pass and gap.
 
 The control worker also runs the campaign follow consumer (`campaign_follows`,
-`okf/architectures/campaigns.md`, added 2026-11-24) in the same `consumers` map, on the same
+`okf/architectures/campaigns.md`, added 2026-11-24) in the same `consumers` list, on the same
 `serve_asks` loop. It subscribes to `queue:campaign-follows`, which each insert into
 `campaign_follow_asks` sends, and it asks for nothing at its first pass, since every ask is
 already a stored row. Before reading eligibility and locking campaign tiles, the consumer
@@ -599,7 +618,7 @@ and debt is already a row, and the rebuild start pass (`ask_owed_rebuilds`) star
 benchmark that owes debt. A shared worker does not start it, and a consumer that exits stops the
 worker.
 
-The control worker also serves `queue:campaign-expiry` in the same `consumers` map.
+The control worker also serves `queue:campaign-expiry` in the same `consumers` list.
 Its first pass, reconnect and committed notices read due campaign reservations and
 claim generations. It waits until the earliest remaining deadline or the next notice.
 Each changed campaign commits separately. For live campaigns, the commit includes any
@@ -607,7 +626,7 @@ eligible outside scores for the reopened tiles. The compatibility sweep calls th
 expiry operations and defers firing and completion to its recount after carry repairs.
 A shared worker leaves this consumer to the control worker.
 
-The control worker serves `queue:credential-display` in the same `consumers` map.
+The control worker serves `queue:credential-display` in the same `consumers` list.
 On startup, reconnect or a committed notice, it repairs due credential display rows
 and queries the earliest stored deadline. On startup it also repairs health that
 disagrees with the current support and refresh registries. With no deadline, it
