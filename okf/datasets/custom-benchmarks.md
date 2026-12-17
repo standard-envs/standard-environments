@@ -2351,8 +2351,15 @@ group, explicit subset or retained comparison can use proven task-slot attempts
 even when a legacy group has no full benchmark snapshot. It does not infer a full
 historical membership from that group. Historical selections remain available.
 Historical lists load only digests and task counts; full member documents are read
-only for run evidence or the requested revision. Snapshots referenced exclusively
-by hidden owner-only groups are omitted from history and direct historical reads.
+only for run evidence or the requested revision. On a private benchmark, history and
+direct historical reads list a snapshot only through a group the viewer's leaderboard
+counts (`counted_private_group`, the run scope's rule, since T50 on 2026-12-17): a run
+group launched on it, or one of its comparison sources. On the legacy Leaderboard, live
+and stored, a sharee or organization member gets no revision from a draft, unapproved or
+another account's owner-only group, an organization member none from a closed group, and
+the owner none from another account's draft. An admin still loses only other accounts'
+owner-only groups. The ordinary readers' stored page, built with no account, uses
+`shared_group(None, benchmark_id=...)`, the scope of its own runs.
 Comparison snapshots also retain their source group IDs, so saving a subset or
 Any version selection cannot expose a hidden group through revision metadata.
 An explicit `independent_comparison` flag records current-membership saves, even
@@ -2361,7 +2368,12 @@ An identical comparison independently saved from current membership remains
 readable when reused by a private group, in either save order; its content digest
 identifies task rules, not a run. Group IDs and private evidence remain filtered.
 The benchmark owner retains access to comparison snapshots after source deletion;
-peer admins still need a visible source reference. Settings hide an unreadable saved
+peer admins still need a visible source reference. That owner exception (every
+comparison snapshot, `owner_comparison`) reaches other readers on one lane: REST serves
+the owner's stored legacy Leaderboard page to a reader whose run scope equals the owner's
+(`viewer_may_read_stored_page`), so the reader sees the digest and task count of a
+comparison none of whose sources is in that scope, a deleted source for one, which the
+reader's live page hides. Settings hide an unreadable saved
 source ID and require choosing a replacement. All-current mode may save an empty task set.
 Settings reads/writes have no deadline (since 2026-10-27);
 task choices use the same SQL reads. Settings list group headers and counts,

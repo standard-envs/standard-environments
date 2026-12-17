@@ -129,6 +129,17 @@ def is_public_benchmark(benchmark_id: UUID) -> sa.Exists:
     )
 
 
+def counted_private_group(
+    principal: Principal, group: Any = RunGroup
+) -> tuple[sa.ColumnElement[bool], ...]:
+    """A group of a benchmark not live published that *principal*'s leaderboard counts:
+    their own, or one a grant or organization opens, never another's owner-only one."""
+    return (
+        benchmark_evaluation_access(principal, group),
+        run_group_evidence_allowed(principal, group),
+    )
+
+
 def visible_benchmark_runs(
     benchmark_id: UUID,
     principal: Principal,
@@ -142,10 +153,7 @@ def visible_benchmark_runs(
     public = shared_group(None, group)
     if benchmark is not None and is_live_public(benchmark):
         return (match, public)
-    private = (
-        benchmark_evaluation_access(principal, group),
-        run_group_evidence_allowed(principal, group),
-    )
+    private = counted_private_group(principal, group)
     if benchmark is not None:
         return (match, *private)
     live = is_public_benchmark(benchmark_id)
@@ -245,10 +253,7 @@ def _group_round_scope(
         public = shared_group(None, group, benchmark_id=group_context)
         if principal is None:
             return (public,)
-        private = sa.and_(
-            benchmark_evaluation_access(principal, group),
-            run_group_evidence_allowed(principal, group),
-        )
+        private = sa.and_(*counted_private_group(principal, group))
         assert live is not None
         return (sa.or_(sa.and_(live, public), sa.and_(~live, private)),)
 
