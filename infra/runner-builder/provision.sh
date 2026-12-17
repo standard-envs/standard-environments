@@ -123,12 +123,11 @@ if [[ -f "${unit}" ]]; then
   cp -p "${unit}" "${backup}"
   had_unit=1
 fi
-ln -sfn "${RELEASE}" /srv/ge-runner-release.new
-mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
-install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}"
-systemctl daemon-reload
-systemctl enable ge-runner-image-builder
-if ! systemctl restart ge-runner-image-builder; then
+if ! { ln -sfn "${RELEASE}" /srv/ge-runner-release.new &&
+  mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release &&
+  install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}" &&
+  systemctl daemon-reload && systemctl enable ge-runner-image-builder &&
+  systemctl restart ge-runner-image-builder; }; then
   if [[ -n "${previous_release}" ]]; then
     ln -sfn "${previous_release}" /srv/ge-runner-release.new
     mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
