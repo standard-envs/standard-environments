@@ -410,15 +410,17 @@ async def test_a_start_pass_asks_each_benchmark_with_an_unbuilt_reader_page(
 
 
 def test_freshness_counts_the_reader_rows_of_its_own_manifest_only() -> None:
-    """Every clause correlates to the one manifest read, so a family two benchmarks
-    hold is not counted once per manifest (scratch run, 2026-12-16)."""
+    """Every clause correlates to the one manifest read, and expected-vs-actual reader
+    counts compare in one grouped full join with one unnest of `fresh_expected`."""
     statement = sa.select(reader_changes.reader_fresh(B)).compile(
         dialect=postgresql.dialect()
     )
+    sql = str(statement)
 
-    assert str(statement).count("leaderboard_totals_audiences AS fresh_manifest") == 1
-    # The replaced-key check and the unreplaced-row check each unnest it once.
-    assert str(statement).count("AS fresh_expected(key, rows)") == 2
+    assert sql.count("leaderboard_totals_audiences AS fresh_manifest") == 1
+    assert sql.count("AS fresh_expected(key, rows)") == 1
+    assert "GROUP BY fresh_totals.task_key" in sql
+    assert "FULL OUTER JOIN" in sql
 
 
 def test_a_digest_ask_stales_only_a_benchmark_whose_totals_hold_that_digest() -> None:

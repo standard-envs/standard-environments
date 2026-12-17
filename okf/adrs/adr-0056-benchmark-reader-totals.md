@@ -21,6 +21,7 @@ sources:
   - "services/api/migrations/versions/20261217_reader_model_pages.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/migrations/versions/20261217_totals_writer_version_index.py"
   - "services/api/tests/test_reader_changes.py"
   - "services/api/src/ge_api/services/ordinary_reader.py"
   - "services/api/tests/test_ordinary_reader.py"
@@ -164,8 +165,13 @@ record holds the parts later PRs build on.
      statement's snapshot only when the answer is covered as in decision 7 and has its
      dependencies, the benchmark owes no debt, no waiting ask names the benchmark, one of its
      groups or families, a digest its totals hold, or everything, and no score queue row names
-     one of its families. The digest clause reaches the benchmarks routing does, so a digest
-     ask leaves every other benchmark fresh. The readers' Model page step reads it (decision 10).
+     one of its families. Its `replaced_keys`/`replaced_rows` check aggregates the benchmark's
+     `audience:ordinary` rows once by `task_key` and compares them against one `unnest` of the
+     manifest arrays via `FULL OUTER JOIN`, and `ix_leaderboard_task_totals_writer_version`
+     (`(owner_kind, owner_id, creator, writer_version)`) lets the `writer_version <
+     WRITER_VERSION` check run index-only. The digest clause reaches the benchmarks routing does,
+     so a digest ask leaves every other benchmark fresh. The readers' Model page step reads it
+     (decision 10).
    - *Not captured.* Accounts, identities, organization members and shares: the scope is built
      with no account (decision 2) and reads none of their columns, and each read checks the
      reader's own grant. A run group's pause, cancel, submitter and organization:
@@ -269,6 +275,10 @@ record holds the parts later PRs build on.
   alone in a rolled-back transaction, turned it false, and three controls (an ask, a queue row and
   a debt for another benchmark) left it true. The run found that the replaced-key count, two
   subqueries deep, joined every manifest; `.correlate(manifest, expected)` fixed it.
+- T42 (2026-12-17) replaced those two `O(rows x keys)` correlated subqueries with one
+  `GROUP BY task_key` + `FULL OUTER JOIN` against one `unnest` and added
+  `ix_leaderboard_task_totals_writer_version` concurrently (`20261217_totals_writer_version_index`),
+  eliminating the `Seq Scan` on `leaderboard_task_totals` when checking `writer_version < 3`.
 - On the same database, a routing pass over one family ask took a median of 6.0 ms, and the
   reader step on a 20-task, four-configuration benchmark took 39.9 ms narrowed to one family and
   51.7 ms whole (10 warm runs each).

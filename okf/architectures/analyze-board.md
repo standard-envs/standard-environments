@@ -1390,7 +1390,10 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
 - **Freshness.** `reader_fresh(benchmark_id)` holds, in the reading statement's snapshot, only
   when the answer is covered and has its dependencies, the benchmark owes no debt, no waiting ask
   names it, one of its groups or families, a digest its totals hold (the benchmarks a digest ask
-  is routed to) or everything, and no score queue row names one of its families.
+  is routed to) or everything, and no score queue row names one of its families. It checks
+  `replaced_keys`/`replaced_rows` via one grouped `FULL OUTER JOIN` against one `unnest` (with
+  `fresh_actual` correlated to `fresh_manifest`) and checks `writer_version < WRITER_VERSION`
+  index-only through `ix_leaderboard_task_totals_writer_version`.
 - **Deletion.** Deleting a benchmark deletes its debt with its audience rows, at both points.
 
 ### The readers' Model groups page (STA-879, Model)
