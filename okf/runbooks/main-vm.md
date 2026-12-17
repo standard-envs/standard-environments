@@ -1107,11 +1107,13 @@ undo what was done, newest first:
   `mise run main-vm:logs` streams them into `logs/prod-<service>-<date>.log` beside the dev
   logs, resuming where the last run stopped in a cursor per `(project, instance, zone)` named
   `logs/.prod-logs-<project>.<instance>[@<zone>].json`; a first run after this key change ignores
-  an old hyphen-joined cursor and starts from `GE_LOGS_SINCE`, which can duplicate lines but
-  never skips them (`GE_LOGS_SINCE` sets how far back a first run starts, default `10m`, for
-  example `2h`; delete `logs/.prod-logs-*.json` to start fresh), and `mise run main-vm:logs:prune`
-  deletes those older than 14 days, then the oldest until the rest fit 2 GB. Cloud Logging keeps
-  what a deploy's container replacement drops from `docker logs`.
+  old hyphen-joined cursor files and starts from `GE_LOGS_SINCE`, so lines inside that window can
+  repeat and older lines not covered are skipped unless `GE_LOGS_SINCE` reaches back to the last
+  cursor (`GE_LOGS_SINCE` sets how far back a first run starts, default `10m`, for example `2h`;
+  delete `logs/.prod-logs-*.json` to start fresh; old hyphen-joined `.prod-logs-*.json` and `.lock`
+  files are no longer used and can be deleted), and `mise run main-vm:logs:prune` deletes those
+  older than 14 days, then the oldest until the rest fit 2 GB. Cloud Logging keeps what a
+  deploy's container replacement drops from `docker logs`.
 - Shell: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap`.
 - Release state: `gcloud compute instances get-guest-attributes ge-dev-main --zone us-east1-b --query-path=ge/`.
 
