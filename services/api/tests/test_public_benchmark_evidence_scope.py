@@ -349,48 +349,61 @@ def test_page_keys_benchmark_keys_allows_third_party_private_runs_when_public() 
 async def test_queue_published_nonpublic_benchmarks_queues_only_affected(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Startup helper queues only affected benchmarks and logs the count (0 too)."""
-    clean_id = uuid4()
+    """Startup scan finds stale live benchmarks in one set-wise query and logs count."""
     dirty_id = uuid4()
-    queued: list[UUID] = []
-    marked: list[UUID] = []
+    events: list[tuple[str, UUID | None]] = []
 
     async def fake_queue(_session: object, benchmark_id: UUID) -> int:
         """Record queued benchmark ids."""
-        queued.append(benchmark_id)
+        events.append(("queue", benchmark_id))
         return 1
 
     async def fake_mark(_session: object, benchmark_id: UUID) -> None:
         """Record marked benchmark ids."""
-        marked.append(benchmark_id)
+        events.append(("mark", benchmark_id))
 
     monkeypatch.setattr(canonical_task_counts, "queue_benchmark_families", fake_queue)
     monkeypatch.setattr(analyze_stats, "mark_publication_scope_boards", fake_mark)
-    benchmarks = [clean_id, dirty_id]
+    stale_batches: list[list[UUID]] = [[dirty_id], []]
+    scan_sql: list[str] = []
+    sessions_opened = 0
+
+    class _Tx:
+        """Record a transaction boundary without counting a second session."""
+
+        async def __aenter__(self) -> None:
+            """Enter transaction context."""
+            events.append(("begin", None))
+
+        async def __aexit__(self, *_args: object) -> None:
+            """Exit transaction context."""
+            return None
 
     class _Session:
-        """Return live published benchmarks where only `dirty_id` has stale rows."""
+        """Serve one set-wise scan per startup call and forbid per-benchmark scalars."""
 
         async def __aenter__(self) -> _Session:
             """Enter async session context."""
+            nonlocal sessions_opened
+            sessions_opened += 1
             return self
 
         async def __aexit__(self, *_args: object) -> None:
             """Exit async session context."""
             return None
 
-        def begin(self) -> _Session:
-            """Enter transaction context."""
-            return self
+        def begin(self) -> _Tx:
+            """Return transaction context manager."""
+            return _Tx()
 
-        async def scalars(self, _stmt: sa.Select) -> list[UUID]:
-            """Return current list of live published benchmarks."""
-            return list(benchmarks)
+        async def scalars(self, stmt: sa.Select) -> list[UUID]:
+            """Record the single set-wise stale-benchmark query and return its ids."""
+            scan_sql.append(_compile(stmt))
+            return stale_batches.pop(0)
 
-        async def scalar(self, stmt: sa.Select) -> bool:
-            """Return True only when the query targets `dirty_id`."""
-            sql = _compile(stmt)
-            return str(dirty_id) in sql
+        async def scalar(self, _stmt: sa.Select) -> bool:
+            """Fail if the startup scan falls back to per-benchmark scalar queries."""
+            raise AssertionError("unexpected per-benchmark scalar query")
 
     with caplog.at_level("INFO", logger="ge_api.services.score_projection.drain"):
         assert (
@@ -399,15 +412,30 @@ async def test_queue_published_nonpublic_benchmarks_queues_only_affected(
             )
             == 1
         )
-        benchmarks = [clean_id]
+        assert sessions_opened == 3
         assert (
             await score_projection.queue_published_nonpublic_benchmarks(
                 cast(Any, _Session)
             )
             == 0
         )
-    assert queued == [dirty_id]
-    assert marked == [dirty_id]
+        assert sessions_opened == 4
+    assert len(scan_sql) == 2
+    assert "custom_benchmarks.visibility = 'public'" in scan_sql[0]
+    assert "leaderboard_task_totals.root_trial_ids" in scan_sql[0]
+    assert "analyze_group_stats" in scan_sql[0]
+    assert "analyze_model_stats" in scan_sql[0]
+    assert "stored_benchmark_rounds" in scan_sql[0]
+    assert "analyze_judge_stats" in scan_sql[0]
+    assert "run_group_task_revisions" in scan_sql[0]
+    assert "generated_origin = 'unapproved'" in scan_sql[0]
+    assert scan_sql[0].rstrip().endswith("ORDER BY stale_pub_benchmarks.benchmark_id")
+    assert events == [
+        ("begin", None),
+        ("queue", dirty_id),
+        ("begin", None),
+        ("mark", dirty_id),
+    ]
     assert task_access.is_live_public(_benchmark()) is True
     messages = [record.getMessage() for record in caplog.records]
     assert "queued published non-public benchmarks benchmarks=1" in messages
@@ -608,5 +636,5 @@ async def test_compared_task_ids_filters_public_task_and_picks_newest_version(
 
 def test_public_benchmark_needs_rebuild_checks_totals_root_trial_ids() -> None:
     """Startup scan includes `LeaderboardTaskTotals.root_trial_ids` in stored trials."""
-    sql = _compile(score_projection._has_nonpublic_stored(BENCHMARK_ID))
+    sql = _compile(score_projection._nonpublic_published_benchmarks())
     assert "leaderboard_task_totals.root_trial_ids" in sql
