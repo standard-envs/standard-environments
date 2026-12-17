@@ -82,3 +82,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:58:59.533202Z"
+  kind: reread
+  status: pass
+  method: "Checked the member playback section against valid_artifact_path, extract_playback, _team_entries and read_trajectory_metrics_source. Tested stored path masking, local seat replay and all eleven saved Rex traces. Did not reverify unrelated task projections or browser behavior."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:59:00.717062Z"
+  kind: reread
+  status: pass
+  method: "Read the decision against STA-1070, the roster planner, stored plugin digest, trial catalog and display_reward. Compared the offline Rex archives, ten effective lineups and retained criterion rows. The Batch lane, credentials and comparisons remain planned."
