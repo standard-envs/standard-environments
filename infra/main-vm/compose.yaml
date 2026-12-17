@@ -159,8 +159,6 @@ services:
   web:
     image: ${GE_WEB_IMAGE:?set in deploy.env}
     network_mode: host
-    # The same grace as api: the web swap hits Docker's 10 s default too.
-    stop_grace_period: 150s
     # The uid startup.sh's web-egress table denies the metadata token; no way to change it.
     user: "1000:1000"
     cap_drop: [ALL]
