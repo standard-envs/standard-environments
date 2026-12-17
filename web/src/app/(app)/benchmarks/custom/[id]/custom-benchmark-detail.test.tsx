@@ -164,6 +164,12 @@ afterEach(() => {
 /** The id `runGroupWith` gives a group when none is named. */
 const GROUP = "11111111-0000-4000-8000-0000000000aa";
 
+/** Mark the tab's stream ready once it asks for the viewer's comparison definitions, which the first group read waits on. */
+async function readyDefinitions(userId = identityStore.PRESETS.contributor.userId) {
+  await waitFor(() => expect(streamSubjects()).toContain(`comparison_definition:${BENCHMARK_ID}:${userId}`));
+  await act(async () => { markReady(); });
+}
+
 
 it("heads a Multiple benchmark with every domain and every capability, joined", async () => {
   serve([member(1)]);
@@ -2271,6 +2277,7 @@ it("loads Leaderboard lazily right after Tasks and mirrors its tab in the URL", 
   expect(tabs[1]).toBe("Leaderboard");
   expect(fetchLeaderboard).not.toHaveBeenCalled();
   await userEvent.setup().click(tab);
+  await readyDefinitions(identityStore.PRESETS.admin.userId);
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   expect(window.location.search).toBe("?view=leaderboard");
   expect(routerReplace).not.toHaveBeenCalled();
@@ -2282,6 +2289,7 @@ it("opens the Leaderboard deep link for a benchmark owner", async () => {
     items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
   });
   renderDetail("leaderboard");
+  await readyDefinitions();
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   expect(screen.getByRole("tab", { name: "Leaderboard" })).toHaveAttribute("aria-selected", "true");
 });
@@ -2523,6 +2531,7 @@ it("keeps Standard readable and disables editing after a live share downgrade", 
     items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
   });
   const { client } = renderDetail("leaderboard");
+  await readyDefinitions();
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create group" });
   expect(create).toBeEnabled();
@@ -2560,6 +2569,7 @@ it("ignores a pending Standard editor load after a live share downgrade", /** A 
   const choices = Promise.withResolvers<leaderboardApi.LeaderboardGroups>();
   const groups = vi.spyOn(leaderboardApi, "fetchLeaderboardGroups").mockReturnValue(choices.promise);
   const { client } = renderDetail("leaderboard");
+  await readyDefinitions();
   const create = await screen.findByRole("button", { name: "Create group" });
   await waitFor(/** Let the initial Standard and detail reads finish. */ () => expect(client.isFetching()).toBe(0));
   await userEvent.click(create);
@@ -2597,6 +2607,7 @@ it("closes an open Model group draft on a live share downgrade", /** Losing Edit
   vi.spyOn(modelGroupsApi, "fetchModelGroupPage").mockResolvedValue(modelGroupsApi.modelGroupPageSchema.parse(modelPage()));
   vi.spyOn(modelGroupsApi, "fetchModelGroupDefault").mockResolvedValue({ audience: "custom", settings_ids: { custom: MODEL_SETUP } });
   const { client } = renderDetail("leaderboard");
+  await readyDefinitions();
   const ranks = await screen.findByRole("table", { name: "Ranked configurations" });
   expect(within(ranks).getByText(savedModel.name)).toBeVisible();
   const manage = screen.getByRole("button", { name: /Manage model groups/ });
@@ -2877,6 +2888,7 @@ it("refreshes the Standard page on focus for a published non-owner", /** Public 
   const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue(answer);
   onTestFinished(/** Reset the focus state shared by the file's query clients. */ () => { focusManager.setFocused(undefined); });
   const { client } = renderDetail("leaderboard");
+  await readyDefinitions();
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   await waitFor(() => expect(client.isFetching()).toBe(0));
   const before = leaderboard.mock.calls.length;
@@ -2943,6 +2955,7 @@ it("refreshes an open leaderboard when its watched run settles", async () => {
       items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
     });
     renderDetail("leaderboard");
+    await readyDefinitions();
     await screen.findByText(/No configuration has completed/);
     await waitFor(() => expect(groups).toHaveBeenCalled());
     const before = leaderboard.mock.calls.length;
@@ -2964,6 +2977,7 @@ it("lets a running leaderboard read finish when the first group read is already 
   const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard")
     .mockImplementationOnce(() => new Promise((resolve) => { finishLeaderboard = resolve; }));
   renderDetail("leaderboard");
+  await readyDefinitions();
   await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(1));
   await act(async () => { finishGroups(groupPage([runGroupWith(0)])); });
   await act(async () => { finishLeaderboard({ items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false }); });

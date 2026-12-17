@@ -924,6 +924,8 @@ async function setupBoardOnTable(kind: "custom" | "dataset", client = new QueryC
   remember(kind, "models");
   window.history.replaceState(null, "", `/?view=analyze${kind === "dataset" ? "&leaderboard_models_audience=custom" : ""}`);
   mount(kind, client, undefined, true);
+  await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${FIRST}`));
+  await act(async () => markReady());
   await userEvent.setup().click(await table());
   expect(await table()).toHaveAttribute("aria-pressed", "true");
   await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${FIRST}`));

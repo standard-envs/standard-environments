@@ -10,7 +10,7 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
 import { IdentityProvider } from "@/lib/identity";
 import { LiveEventsProvider } from "@/lib/live-events";
-import { FakeSource, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
+import { FakeSource, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
@@ -174,6 +174,12 @@ async function settleChange(subjects: string[]): Promise<void> {
   });
 }
 
+/** Mark the stream ready once it asks for the viewer's definitions, which the first comparison read waits on. */
+async function readyDefinitions(): Promise<void> {
+  await waitFor(() => expect(streamSubjects()).toContain(PRIVATE_SUBJECT));
+  await act(async () => { markReady(); });
+}
+
 /** Open the actual model-group editor for the first saved group. */
 async function openEditor(): Promise<void> {
   fireEvent.click(await screen.findByRole("button", { name: /Manage model groups/ }));
@@ -214,6 +220,7 @@ it("re-reads only the matching Standard summary on a cache-ready definition wake
     return jsonResponse(standardPage);
   });
   const { client } = mountCacheReaders(<StandardCacheReaders />);
+  await readyDefinitions();
   const summaryKey = [...customBenchmarkKeys.leaderboard(VIEWER, ID), "groups-summary"];
   await waitFor(() => {
     expect(reads).toContain(path);
@@ -291,6 +298,7 @@ it.each([
   });
   localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
   const { client } = mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
+  await readyDefinitions();
   const selector = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Leaderboard group" });
   await waitFor(() => {
     expect(selector).toHaveValue(alpha.group_id);
@@ -343,6 +351,7 @@ function mountStandardAnalyze(kind: OwnerKind, readSummary: (attempt: number) =>
 
 it.each(["custom", "dataset"] as const)("retries the refused Standard summary from Analyze Refresh for %s", /** Refresh repeats the refused read instead of requesting disabled scores. */ async (kind) => {
   const { requests } = mountStandardAnalyze(kind, /** Continue to refuse access. */ () => jsonResponse({ detail: "Comparison access refused" }, 403));
+  await readyDefinitions();
   expect(await screen.findByRole("button", { name: "Retry groups" })).toBeInTheDocument();
   expect(requests).toEqual({ summary: 1, page: 0 });
 
@@ -362,6 +371,7 @@ it.each(["custom", "dataset"] as const)("restores the Standard comparison after 
   const { requests, pageUrls } = mountStandardAnalyze(kind, /** Hold the successful response until scores are proven idle. */ (attempt) =>
     attempt === 1 ? jsonResponse({ detail: "Comparison access refused" }, 403) : retry.promise,
   { ...standardPage, group_id: group.group_id });
+  await readyDefinitions();
   expect(await screen.findByRole("button", { name: "Retry groups" })).toBeInTheDocument();
   expect(requests).toEqual({ summary: 1, page: 0 });
 
@@ -403,6 +413,7 @@ it("keeps aged model-group reads idle on focus and still honors Refresh now", /*
 
 it("shares one first-save summary read between Leaderboard and Analyze before a page exists", /** Both actual readers share the private definition query and follow its first save. */ async () => {
   const harness = mountReaders({ initialSettings: EMPTY_SETTINGS, includeAnalyze: true, pageBuilding: true });
+  await readyDefinitions();
   expect(await screen.findByText(/No model groups yet/)).toBeInTheDocument();
   expect(modelReads(harness, "summary")).toBe(1);
   expect(modelReads(harness, "page")).toBe(0);
@@ -422,6 +433,7 @@ it("shares one first-save summary read between Leaderboard and Analyze before a 
 
 it("enables group creation after the first member wakes an open empty setup", /** A membership wake can refresh the Create gate without a saved page. */ async () => {
   const harness = mountReaders({ initialSettings: EMPTY_SETTINGS });
+  await readyDefinitions();
   const create = await screen.findByRole("button", { name: "Create model group" });
   expect(create).toBeDisabled();
   const summaries = modelReads(harness, "summary");
@@ -437,6 +449,7 @@ it("enables group creation after the first member wakes an open empty setup", /*
 
 it.each(["rename", "remove"] as const)("re-reads editor settings once when another tab saves a %s", /** An open editor follows the same private definition event as its summary. */ async (change) => {
   const harness = mountReaders();
+  await readyDefinitions();
   await screen.findByRole("table", { name: "Ranked configurations" });
   await openEditor();
   const settingsBefore = modelReads(harness, "settings");
@@ -461,6 +474,7 @@ it("does not read editor settings when the editor is closed", /** Closed editors
 it("refreshes the summary and open editor after consecutive page-only rebuilds", /** Each completed page can carry a change with no definition notice. */ async () => {
   const initialPage = Promise.withResolvers<void>();
   const harness = mountReaders({ initialPageReady: initialPage.promise });
+  await readyDefinitions();
   await openEditor();
   initialPage.resolve();
   await screen.findByRole("table", { name: "Ranked configurations" });
@@ -509,6 +523,7 @@ it("shows fresh Standard metadata after a page wake crosses an older read", /** 
   });
   localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
   const { client } = mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
+  await readyDefinitions();
   const summaryKey = [...customBenchmarkKeys.leaderboard(VIEWER, ID), "groups-summary"];
   await screen.findByRole("option", { name });
   await screen.findByRole("table", { name: "Ranked configurations" });
@@ -547,6 +562,7 @@ it("shows fresh Model metadata after a page wake crosses older reads", /** A com
     held.add(kind);
     return release.promise;
   } });
+  await readyDefinitions();
   await screen.findByRole("table", { name: "Ranked configurations" });
   await openEditor();
   const editor = within(screen.getByRole("region", { name: "Model group editor" }));

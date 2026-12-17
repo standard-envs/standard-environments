@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import { BUILDING_PAGE, fetchBenchmarkLeaderboard } from "@/data/custom-benchmark-leaderboard";
-import { emitChange, FakeSource, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, FakeSource, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { analyzeBoardKey } from "@/data/analyze-board";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
@@ -79,6 +79,8 @@ it("shows Building for a group with no stored page, and reads it again once the 
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(answer))));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<LiveQueryProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" canEdit /></LiveQueryProvider>);
+  await waitFor(() => expect(streamSubjects()).toContain(`comparison_definition:${ID}:owner`));
+  await act(async () => { markReady(); });
   await screen.findByText(BUILDING_PAGE);
   await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${ID}`));
   answer = page();
@@ -101,6 +103,8 @@ it("reads the Standard group list when the first and last Library comparisons ch
     new Response(JSON.stringify(url.endsWith("/groups") ? list() : page()))));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<LiveQueryProvider client={client}><LibraryComparison /></LiveQueryProvider>);
+  await waitFor(() => expect(streamSubjects()).toContain(`comparison_definition:${ID}:owner`));
+  await act(async () => { markReady(); });
   await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
   expect(screen.getByText("No saved comparison")).toBeInTheDocument();
 
@@ -128,6 +132,8 @@ it("reads an already shown Standard REST page when its stored page changes", /**
   ))));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<LiveQueryProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" /></LiveQueryProvider>);
+  await waitFor(() => expect(streamSubjects()).toContain(`comparison_definition:${ID}:owner`));
+  await act(async () => { markReady(); });
   expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.1400");
   answer = page({ items: [row({ mean_score: 0.42 })] });
   await act(async () => {

@@ -94,6 +94,7 @@ it("rechecks ownership when a benchmark grant changes", async () => {
   await openAnalyze();
   const grant = liveSubject.comparisonDefinition(FIRST, "dev-contributor")!;
   await waitFor(() => expect(streamSubjects()).toContain(grant));
+  await act(async () => { markReady(); });
   await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
   revoked = true;
   await act(async () => { emitChange([grant]); });
