@@ -69,7 +69,7 @@ _MARKED = re.compile(
     rf"|\b(?:{_MODELS})\("
     rf"|\.get\((?:{_MODELS}),"
     rf"|\b(?:{_NAMES})\.(?:{'|'.join(set().union(*WATCHED.values()))})\s*(?:,|=(?!=))"
-    rf"|\.delete\([\w.]*\b(?:{_NAMES})\)"
+    r"|\bdelete\("
     rf"|\bsetattr\([\w.]*\b(?:{_NAMES}),"
     r"|(?i:\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE)\s+(?:task_shares|tasks"
     r"|custom_benchmark_tasks|task_run_returns|task_taxonomy_assignments"
@@ -183,9 +183,9 @@ def _raw_write(text: str) -> bool:
     )
 
 
-def _write_line(node: ast.AST, fetched: Collection[str] = ()) -> bool:
-    """Whether *node* itself writes a trigger source table; a name in *fetched* holds a
-    row of one."""
+def _write_line(node: ast.AST, fetched: dict[str, set[str]] | None = None) -> bool:
+    """Whether *node* writes a trigger source table, using resolved row types first."""
+    fetched = fetched or {}
     if isinstance(node, ast.Call):
         verb = _verb(node)
         if verb and (verb[1] in ANY_WRITE or verb == ("delete", "Task")):
@@ -206,8 +206,13 @@ def _write_line(node: ast.AST, fetched: Collection[str] = ()) -> bool:
             if model and isinstance(name, ast.Constant):
                 return name.value in WATCHED[model]
         if _called(node) == "delete" and node.args:
-            held = getattr(node.args[0], "id", None) in fetched
-            return held or _receiver(node.args[0]) is not None
+            receiver_name = getattr(node.args[0], "id", None)
+            if isinstance(receiver_name, str) and receiver_name in fetched:
+                models = fetched[receiver_name]
+                return bool(models & (ANY_WRITE | WATCHED.keys())) or (
+                    "" in models and _receiver(node.args[0]) is not None
+                )
+            return _receiver(node.args[0]) is not None
     if isinstance(node, ast.Assign):
         for target in node.targets:
             for item in target.elts if isinstance(target, ast.Tuple) else [target]:
@@ -227,20 +232,114 @@ def _receiver(node: ast.AST | None) -> str | None:
     return RECEIVERS.get(name) if isinstance(name, str) else None
 
 
-def _fetched(function: ast.AST) -> set[str]:
-    """The names *function* binds to a row of a model whose every write fires a member
-    trigger, as `found = await session.get(TaskRunReturn, fork_id)`."""
-    names: set[str] = set()
-    for node in ast.walk(function):
-        call = getattr(node, "value", None)
-        call = call.value if isinstance(call, ast.Await) else call
+def _annotation(node: ast.AST | None) -> set[str]:
+    """The names in a type annotation."""
+    return (
+        {item.id for item in ast.walk(node) if isinstance(item, ast.Name)}
+        if node
+        else set()
+    )
+
+
+def _fetched(function: ast.AST, tree: ast.AST | None = None) -> dict[str, set[str]]:
+    """Resolve row and model names from local annotations, queries and model loops."""
+    if tree is None:
+        return getattr(function, "_member_bindings", {})
+    names: dict[str, set[str]] = {}
+    tuples = {
+        target.id: {item.id for item in node.value.elts if isinstance(item, ast.Name)}
+        for node in ast.iter_child_nodes(tree)
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Tuple)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    returns = {
+        node.name: node.returns
+        for node in ast.iter_child_nodes(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.returns
+    }
+
+    def result(value: ast.AST) -> set[str]:
+        """Model names explicitly carried by a get, select or annotated call."""
+        value = value.value if isinstance(value, ast.Await) else value
+        if not isinstance(value, ast.Call):
+            return set()
         if (
-            isinstance(node, ast.Assign)
-            and isinstance(call, ast.Call)
-            and _called(call) == "get"
-            and getattr(call.args[0] if call.args else None, "id", None) in ANY_WRITE
+            _called(value) == "get"
+            and value.args
+            and isinstance(value.args[0], ast.Name)
         ):
-            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+            return {value.args[0].id}
+        if (annotation := returns.get(str(_called(value)))) is not None:
+            return _annotation(annotation)
+        if _called(value) not in {"scalar", "scalars"} or not value.args:
+            return set()
+        query = value.args[0]
+        while isinstance(query, ast.Call):
+            if _called(query) == "select" and query.args:
+                model = query.args[0]
+                return {model.id} if isinstance(model, ast.Name) else set()
+            if not isinstance(query.func, ast.Attribute):
+                break
+            query = query.func.value
+        return set()
+
+    def bind(target: ast.AST, models: set[str]) -> None:
+        """Record a resolved type for a name or the elements of a tuple target."""
+        if isinstance(target, ast.Name):
+            names.setdefault(target.id, set()).update(models or {""})
+        elif isinstance(target, ast.Tuple):
+            for item in target.elts:
+                bind(item, models)
+
+    if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+        for arg in [
+            *function.args.posonlyargs,
+            *function.args.args,
+            *function.args.kwonlyargs,
+        ]:
+            if arg.annotation:
+                bind(ast.Name(id=arg.arg), _annotation(arg.annotation))
+    for node in ast.walk(function):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                value = (
+                    node.value.value
+                    if isinstance(node.value, ast.Await)
+                    else node.value
+                )
+                annotation = (
+                    returns.get(str(_called(value)))
+                    if isinstance(value, ast.Call)
+                    else None
+                )
+                if (
+                    isinstance(target, ast.Tuple)
+                    and isinstance(annotation, ast.Subscript)
+                    and isinstance(annotation.value, ast.Name)
+                    and annotation.value.id == "tuple"
+                    and isinstance(annotation.slice, ast.Tuple)
+                    and len(target.elts) == len(annotation.slice.elts)
+                ):
+                    for item, element in zip(
+                        target.elts, annotation.slice.elts, strict=True
+                    ):
+                        bind(item, _annotation(element))
+                else:
+                    bind(target, result(node.value))
+        elif isinstance(node, ast.AnnAssign):
+            bind(
+                node.target,
+                _annotation(node.annotation)
+                | (result(node.value) if node.value else set()),
+            )
+        elif isinstance(node, ast.For | ast.AsyncFor):
+            models = (
+                tuples.get(node.iter.id, set())
+                if isinstance(node.iter, ast.Name)
+                else result(node.iter)
+            )
+            bind(node.target, models)
     return names
 
 
@@ -252,20 +351,21 @@ def _scan(
     writes: dict[str, list[int]] = {}
     functions: dict[str, ast.AsyncFunctionDef | ast.FunctionDef] = {}
 
-    def walk(node: ast.AST, scope: str, fetched: set[str]) -> None:
+    def walk(node: ast.AST, scope: str, fetched: dict[str, set[str]]) -> None:
         """Record *node*'s writes under *scope*, then visit its children."""
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
             return  # A docstring may quote SQL it does not run.
         if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef):
             scope = f"{scope}.{node.name}"
             functions[scope] = node
-            fetched = _fetched(node)
+            fetched = _fetched(node, tree)
+            setattr(node, "_member_bindings", fetched)
         elif isinstance(node, ast.stmt | ast.expr) and _write_line(node, fetched):
             writes.setdefault(scope, []).append(node.lineno)
         for child in ast.iter_child_nodes(node):
             walk(child, scope, fetched)
 
-    walk(tree, module, set())
+    walk(tree, module, {})
     return writes, functions
 
 
@@ -791,3 +891,74 @@ def test_the_writer_scan_finds_each_write_shape(source: str, writes: bool) -> No
     found, _ = _scan(ast.parse(f"async def f():\n    {source}\n"), "m")
     assert ("m.f" in found) is writes
     assert not writes or _MARKED.search(source)
+
+
+def test_task_deletion_scans_the_cleared_model_loop() -> None:
+    """The removal's loop deletes a member-trigger source table."""
+    tree = ast.parse((SERVICES / "task_deletion.py").read_text())
+    writes, _ = _scan(tree, "task_deletion")
+    assert 460 in writes["task_deletion.remove_version"]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("async def f(old: Submission):\n    await s.delete(old)", False),
+        ("async def f(row: Task):\n    await s.delete(row)", True),
+        (
+            "async def f():\n    row = await s.get(Task, x)\n    await s.delete(row)",
+            True,
+        ),
+        (
+            "async def f():\n    old = await s.get(Submission, x)\n"
+            "    await s.delete(old)",
+            False,
+        ),
+        (
+            "async def f():\n    row = await s.scalar(sa.select(CustomBenchmark))\n"
+            "    await s.delete(row)",
+            True,
+        ),
+        (
+            "async def f():\n    for row in await s.scalars(sa.select(TaskShare)):\n"
+            "        await s.delete(row)",
+            True,
+        ),
+        (
+            "MODELS = (Submission, CustomBenchmarkTask)\nasync def f():\n"
+            "    for model in MODELS:\n        await s.execute(sa.delete(model))",
+            True,
+        ),
+        (
+            "async def load() -> tuple[CustomBenchmark, datetime]: ...\n"
+            "async def f():\n    row, _ = await load()\n    await s.delete(row)",
+            True,
+        ),
+        (
+            "async def load() -> tuple[Submission, Task]: ...\n"
+            "async def f():\n    old, other = await load()\n    await s.delete(old)",
+            False,
+        ),
+        (
+            "async def f():\n    old = await s.scalar("
+            "sa.select(Submission).where(sa.select(Task)))\n    await s.delete(old)",
+            False,
+        ),
+        (
+            "async def f():\n    old = await s.get(Submission, x)\n"
+            "    old = unknown()\n    await s.delete(old)",
+            True,
+        ),
+        ("async def f():\n    await s.delete(old)", True),
+        ("async def f():\n    await s.delete(row)", False),
+    ],
+)
+def test_delete_resolves_models_before_name_fallback(
+    source: str, expected: bool
+) -> None:
+    """Known models decide deletes; unknown receivers use the existing name fallback."""
+    writes, functions = _scan(ast.parse(source), "m")
+    assert ("m.f" in writes) is expected
+    if expected:
+        assert _unlocked(functions["m.f"], "lock_task_writes", writes["m.f"])
+    assert _MARKED.search(source)

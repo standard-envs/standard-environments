@@ -132,7 +132,7 @@ async def _deletable(
     *,
     for_no_key_update: bool = False,
     lock: bool = True,
-):
+) -> tuple[CustomBenchmark, datetime]:
     """The locked, freshly read benchmark and its last activity, or not found for
     anyone D1/D8 refuses; with *lock* false, only that refusal, locking nothing."""
     query = (

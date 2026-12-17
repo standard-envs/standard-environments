@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/t54"
+  at: "2026-12-17T10:58:53.971339Z"
+  kind: reread
+  status: pass
+  method: "Read the writer-guard paragraph lines 2460-2470 against the AST scanner and deletion sites; the rest of the note was not re-read."
+  details: "Documents delete type resolution and unknown-name fallback."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/t54"
+  at: "2026-12-17T10:59:03.305985Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for _deletable, benchmark_deletion, delete_benchmark, member lock and writer; the note was not read in full."
+  details: "Named through the changed Analyze note; the scanner guard description does not change campaigns."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "codex/t54"
+  at: "2026-12-17T10:59:11.259245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for _deletable, benchmark_deletion and delete_benchmark; the note was not read in full."
+  details: "The changed benchmark deletion source only adds a return annotation."
