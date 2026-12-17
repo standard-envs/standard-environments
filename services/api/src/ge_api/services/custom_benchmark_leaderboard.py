@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
+from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRevision,
@@ -66,16 +67,45 @@ from ge_api.services.stored_leaderboard import (
     benchmark_read_evidence,
     stored_leaderboard_page,
 )
-from ge_api.services.task_access import is_live_public
+from ge_api.services.task_access import is_live_public, public_task
 from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
+
+
+def _public_snapshot_members() -> sa.ColumnElement[bool]:
+    """Require a non-empty snapshot whose every member task is publicly readable
+    and not an unapproved generated task."""
+    member_entry = sa.func.jsonb_array_elements(
+        BenchmarkMembershipSnapshot.members
+    ).table_valued(sa.column("value", JSONB))
+    public_entry = (
+        sa.select(1)
+        .where(
+            Task.task_id == sa.cast(member_entry.c.value["task_id"].astext, sa.Uuid),
+            public_task(),
+            Task.generated_origin.is_distinct_from(GENERATED_ORIGIN_UNAPPROVED),
+        )
+        .correlate(member_entry)
+        .exists()
+    )
+    has_nonpublic = (
+        sa.select(1)
+        .select_from(member_entry)
+        .where(~public_entry)
+        .correlate(BenchmarkMembershipSnapshot)
+        .exists()
+    )
+    return sa.and_(
+        sa.func.jsonb_array_length(BenchmarkMembershipSnapshot.members) > 0,
+        ~has_nonpublic,
+    )
 
 
 def _snapshot_visible(
     principal: Principal, *, public: bool = False
 ) -> sa.ColumnElement[bool]:
     """Hide snapshots referenced exclusively by private groups; on live published
-    benchmarks, admit only snapshots referenced by `shared_group(None)` or unpinned."""
+    benchmarks, unpinned snapshots also require public, non-unapproved members."""
     group_rule = shared_group(None) if public else run_group_evidence_allowed(principal)
     referenced = (
         sa.exists()
@@ -118,10 +148,15 @@ def _snapshot_visible(
             .correlate(BenchmarkMembershipSnapshot),
         )
     )
-    return sa.or_(
-        owner_comparison,
+    unpinned: sa.ColumnElement[bool] = sa.or_(
         BenchmarkMembershipSnapshot.independent_comparison.is_(True),
         sa.and_(~referenced, source_ids.is_(None)),
+    )
+    if public:
+        unpinned = sa.and_(unpinned, _public_snapshot_members())
+    return sa.or_(
+        owner_comparison,
+        unpinned,
         visible,
         comparison_visible,
     )

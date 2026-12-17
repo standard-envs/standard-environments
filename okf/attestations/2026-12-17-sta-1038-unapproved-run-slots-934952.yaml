@@ -68,3 +68,10 @@
   status: unknown
   method: "Dependency-only: Searched both notes with rg for touched symbols and custom-benchmarks.json (0 matches). Full notes not read."
   details: "Transitively flagged via zero-display-sync.md and docs_seed/custom-benchmarks.json; neither contract changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/sta-1038-unapproved-run-slots"
+  at: "2026-12-17T06:33:17.848621Z"
+  kind: reread
+  status: pass
+  method: "Read okf/datasets/custom-benchmarks.md lines 348-356 after edit against custom_benchmark_leaderboard._public_snapshot_members and _snapshot_visible (lines 74-160); rest of note not re-read."
+  details: "PR 4103 round 4 (r4958116444): unpinned legacy snapshots on a live published benchmark require non-empty public, non-unapproved member tasks."

@@ -331,6 +331,42 @@ def test_snapshot_visible_excludes_owner_only_when_public() -> None:
     assert "run_group_task_revisions" in sql
 
 
+def test_snapshot_visible_requires_public_members_for_unpinned_public_snapshots() -> (
+    None
+):
+    """Unpinned snapshots on a live public benchmark require non-empty public,
+    non-unapproved member tasks; private benchmarks keep them unconstrained."""
+    public_clause = custom_benchmark_leaderboard._snapshot_visible(OWNER, public=True)
+    private_clause = custom_benchmark_leaderboard._snapshot_visible(OWNER, public=False)
+    public_sql = _compile(public_clause)
+    private_sql = _compile(private_clause)
+
+    assert (
+        "jsonb_array_length(benchmark_membership_snapshots.members) > 0" in public_sql
+    )
+    assert "jsonb_array_elements(benchmark_membership_snapshots.members)" in public_sql
+    assert "generated_origin IS DISTINCT FROM 'unapproved'" in public_sql
+    assert "jsonb_array_elements" not in private_sql
+    # The unpinned arm must AND its provenance check with both unpinned branches,
+    # rather than leaving `independent_comparison IS true` as a bare top-level OR arm.
+    top_arms = [_compile(arm) for arm in public_clause.clauses]
+    assert not any(
+        arm.strip() == "benchmark_membership_snapshots.independent_comparison IS true"
+        for arm in top_arms
+    )
+    unpinned_arms = [
+        arm
+        for arm in top_arms
+        if "benchmark_membership_snapshots.independent_comparison IS true" in arm
+    ]
+    assert len(unpinned_arms) == 1
+    assert (
+        "jsonb_array_elements(benchmark_membership_snapshots.members)"
+        in unpinned_arms[0]
+    )
+    assert "comparison_source_group_ids IS NULL" in unpinned_arms[0]
+
+
 def test_page_keys_benchmark_keys_allows_third_party_private_runs_when_public() -> None:
     """`bench:open` key bypasses `~_owner_sees()` when `public_benchmark()` holds."""
     arms = page_keys._benchmark_keys(AnalyzeGroupStats)
