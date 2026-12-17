@@ -478,7 +478,10 @@ context exits, after the Temporal workers drain and before the job service close
 Key `queues` by scope name. A process serving `control` also starts each named
 `startup` callback once and passes the stop event to each named `consumers`
 callback. Consumers must wait for that event before returning. An early exit
-stops the worker. Shutdown cancels unfinished startup passes and waits for
+stops the worker. A registered startup pass may finish normally. An uncaught
+exception or cancellation before shutdown stops the worker, as it does for
+the built-in passes started by `start_pass`. Score projection keeps its own
+retry through `retry_beside`. Shutdown cancels unfinished startup passes and waits for
 consumers alongside the Temporal drain. A fail-fast signal also cancels the
 registered consumers. Put ordered recovery callbacks in `recovery` to share the
 [deployment reconcile](../architectures/temporal-orchestration.md#task-queues).

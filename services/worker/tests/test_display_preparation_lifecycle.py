@@ -1552,6 +1552,58 @@ async def test_only_a_control_worker_runs_expiring_sessions_start_pass(
         await asyncio.gather(running, return_exceptions=True)
 
 
+@pytest.mark.parametrize("registered", [True, False], ids=["registered", "built-in"])
+async def test_startup_pass_failure_stops_worker(lifecycle, registered):
+    """An unhandled failure stops serving and reaches the caller after cleanup."""
+    failure = RuntimeError("unhandled startup failure")
+    if not registered:
+        lifecycle.trace_refresh.side_effect = failure
+
+    @asynccontextmanager
+    async def bind(_context):
+        """Use the same label as the built-in pass so neither can hide the other."""
+        callback = AsyncMock(side_effect=failure if registered else None)
+        yield WorkerRegistration(startup=(("trace metrics refresh", callback),))
+
+    with pytest.raises(RuntimeError, match="unhandled startup failure") as stopped:
+        await asyncio.wait_for(main.serve(lifecycle.settings, factory=bind), 0.5)
+    assert stopped.value is failure
+    assert lifecycle.stop.is_set()
+    assert lifecycle.events.index("consumer stopped") < lifecycle.events.index(
+        "worker exited"
+    )
+    assert lifecycle.events[-1] == "locks released"
+
+
+async def test_startup_pass_return_keeps_serving_until_sigterm(lifecycle):
+    """Finishing startup work leaves the control worker serving its queues."""
+    finished = asyncio.Event()
+
+    async def once():
+        """Notify the test after the pass task has returned."""
+        task = asyncio.current_task()
+        assert task is not None
+        task.add_done_callback(lambda _: finished.set())
+
+    @asynccontextmanager
+    async def bind(_context):
+        """Register a successful pass."""
+        yield WorkerRegistration(startup=(("example", once),))
+
+    running = asyncio.create_task(main.serve(lifecycle.settings, factory=bind))
+    try:
+        await asyncio.wait_for(finished.wait(), 0.5)
+        assert not running.done()
+        assert not lifecycle.stop.is_set()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 0.5)
+        assert lifecycle.events[-1] == "locks released"
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
 async def test_registered_control_tasks_drain_before_resources(lifecycle):
     """A duplicate label still leaves both consumers supervised through shutdown."""
     started = asyncio.Event()

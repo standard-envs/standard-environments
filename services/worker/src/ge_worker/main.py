@@ -545,11 +545,6 @@ async def _consume(
     await consumer(stop)
 
 
-async def _start(callback: Callable[[], Awaitable[None]]) -> None:
-    """Invoke a one-shot pass inside its cancellable task."""
-    await callback()
-
-
 async def serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> None:
     """Start the worker: take the queue locks, check the schema and serve its queues; a
     control worker also asks, once per start, each listing pass a part or shape owes."""
@@ -1058,74 +1053,56 @@ async def serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> N
             if "control" in queues:
                 wake_expiring_sessions_beside(service, activities.wake_task_qa)
             start_local_supervisors(service, queues, activities.wake)
-            # Drain undecided failed sources once at start, retrying failed batches.
-            retry_decisions = (
-                asyncio.create_task(_supervise_automatic_retry_drain(service))
-                if "control" in queues
-                else None
-            )
-            # One pass per start: repair any campaign cells or comparisons missed during
-            # deploy rollout without blocking control consumers from starting.
-            campaign_reconcile = (
-                asyncio.create_task(_reconcile_campaigns_at_start(service))
-                if "control" in queues
-                else None
-            )
-            # One pass per start: catch up WorkOS deletions, revocations, profiles and
-            # invitations after a deploy or restart without blocking control consumers.
-            workos_sync = (
-                asyncio.create_task(_sync_workos_identities_at_start(service))
-                if "control" in queues
-                else None
-            )
-            # One pass per start: a deploy that moved the runner contract starts its
-            # image build now, before any job asks for it.
-            runner_images = (
-                asyncio.create_task(_prepare_runner_images_at_start(service, stop))
-                if "control" in queues
-                else None
-            )
-            # One pass per start: a deploy that adds a stored provider list fills its
-            # row now; the admin Refresh is the only other writer.
-            catalog_sync = (
-                asyncio.create_task(_sync_platform_catalogs_at_start(service))
-                if "control" in queues
-                else None
-            )
-            # Review finding shown invalid (2026-12-07): periodic registry checks
-            # violate Code rule 10; npm offers no webhook. Withdrawals change the
-            # default, not exact cataloged admission; startup and admin Refresh resync.
-            harness_sync = (
-                asyncio.create_task(_sync_harness_releases_at_start(service))
-                if "control" in queues
-                else None
-            )
-            # One pass per start: a deploy that adds a listing part or field asks each
-            # listing's pass here, where the release has already stopped the old runner.
-            listing_asks = (
-                asyncio.create_task(_ask_unsourced_listings(sessionmaker))
-                if "control" in queues
-                else None
-            )
-            # Review finding shown invalid (2026-11-27): a sweep that takes a dataset's
-            # mark before this pass commits leaves nothing stale. Each moved trial's
-            # family projection marks its datasets again in the commit that projects it.
+            passes: dict[asyncio.Task[None], str] = {}
 
-            # One pass per start in every job worker, since only job workers key trials.
-            # The last one a release starts runs it after every older one stopped.
-            rekey = asyncio.create_task(_rekey_recent_trials_at_start(sessionmaker))
-            # One pass per start: a version bump re-reads what is behind it.
-            refreshes = [
-                (
-                    label,
-                    asyncio.create_task(
-                        refresh(
-                            sessionmaker,
-                            storage=services.storage,
-                            lane_output_storage=service._lane_output_storage,
-                            original_storage=evidence,
-                        )
-                    ),
+            def start_pass[**P](
+                name: str,
+                callback: Callable[P, Awaitable[object]],
+                /,
+                *args: P.args,
+                **kwargs: P.kwargs,
+            ) -> None:
+                """Track each one-shot task independently, even with duplicate names."""
+
+                async def invoke() -> None:
+                    """Invoke the callback inside the supervised task."""
+                    await callback(*args, **kwargs)
+
+                passes[asyncio.create_task(invoke())] = name
+
+            if "control" in queues:
+                start_pass(
+                    "automatic retry decisions",
+                    _supervise_automatic_retry_drain,
+                    service,
+                )
+                start_pass(
+                    "campaign reconcile at start",
+                    _reconcile_campaigns_at_start,
+                    service,
+                )
+                start_pass(
+                    "workos identity sync at start",
+                    _sync_workos_identities_at_start,
+                    service,
+                )
+                start_pass(
+                    "runner image preparation",
+                    _prepare_runner_images_at_start,
+                    service,
+                    stop,
+                )
+                start_pass(
+                    "platform catalog sync", _sync_platform_catalogs_at_start, service
+                )
+                # Review (2026-12-07): Code 10 forbids polling npm for withdrawals.
+                # They change defaults, not exact catalog admission. Startup and
+                # admin Refresh resync the catalog.
+                start_pass(
+                    "harness release sync", _sync_harness_releases_at_start, service
+                )
+                start_pass(
+                    "unsourced listing asks", _ask_unsourced_listings, sessionmaker
                 )
                 for label, refresh in (
                     ("trace metrics refresh", refresh_stale_metrics),
@@ -1133,9 +1110,26 @@ async def serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> N
                         "trial records refresh",
                         partial(refresh_stale_records, secrets=services.secrets),
                     ),
-                )
-                if "control" in queues
-            ]
+                ):
+                    start_pass(
+                        label,
+                        refresh,
+                        sessionmaker,
+                        storage=services.storage,
+                        lane_output_storage=service._lane_output_storage,
+                        original_storage=evidence,
+                    )
+                for name, callback in control.startup:
+                    start_pass(name, callback)
+
+            # Review finding shown invalid (2026-11-27): a sweep that takes a dataset's
+            # mark before this pass commits leaves nothing stale. Each moved trial's
+            # family projection marks its datasets again in the commit that projects it.
+
+            # Every job worker keys trials, including those left by old workers.
+            start_pass(
+                "recent trial re-key", _rekey_recent_trials_at_start, sessionmaker
+            )
 
             stopped = asyncio.create_task(stop.wait())
             failed = asyncio.create_task(fail_fast.wait())
@@ -1171,16 +1165,20 @@ async def serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> N
                 for name, consume in control.consumers
             ]
             consumers.extend(extra_consumers)
-            extra_passes = [
-                (name, asyncio.create_task(_start(callback)))
-                for name, callback in control.startup
-            ]
             watched: set[asyncio.Task[Any]] = {stopped, failed}
             watched.update(task for _, task in consumers)
             try:
-                completed, _pending = await asyncio.wait(
-                    watched, return_when=asyncio.FIRST_COMPLETED
-                )
+                while True:
+                    completed, _pending = await asyncio.wait(
+                        watched | passes.keys(), return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for finished_pass in completed & passes.keys():
+                        label = passes.pop(finished_pass)
+                        if finished_pass.cancelled():
+                            raise WorkerFailFast(f"{label} startup pass was cancelled")
+                        finished_pass.result()
+                    if completed & watched:
+                        break
                 for name, consumer in consumers:
                     if consumer in completed and not stop.is_set():
                         if consumer.cancelled():
@@ -1199,16 +1197,7 @@ async def serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> N
                 await listener.close()
                 for label, pass_task in (
                     ("score projection of queued changes", score_leftovers),
-                    ("automatic retry decisions", retry_decisions),
-                    ("campaign reconcile at start", campaign_reconcile),
-                    ("workos identity sync at start", workos_sync),
-                    *refreshes,
-                    *extra_passes,
-                    ("runner image preparation", runner_images),
-                    ("platform catalog sync", catalog_sync),
-                    ("harness release sync", harness_sync),
-                    ("unsourced listing asks", listing_asks),
-                    ("recent trial re-key", rekey),
+                    *((label, task) for task, label in passes.items()),
                     ("provider events", provider_events),
                     ("plugin triggers", plugin_triggers),
                 ):
