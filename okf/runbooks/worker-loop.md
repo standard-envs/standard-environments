@@ -1715,9 +1715,13 @@ Focused display-consumer lifecycle tests cover control-only startup, unexpected 
 
 The worker's `remote-lane-reconcile` housekeeping sweep runs
 `prepare_human_reviews` as an isolated step at the reconcile cadence (default 5 minutes) to recover
-pending preparation left after a finish or retry event. Each pass executes one bounded `limit=25`
-query with zero commits when idle. The sweep ranks outstanding recipients and unresolved
-requests alongside the full selector before claiming up to 25 owners. The full selector
+pending preparation left after a finish or retry event. An idle pass sends one probe statement
+and rolls back, with no commit: no raw request is queued, seeding is finished and no recipient
+waits on this deployment. It logs `human review idle deployment=<name>` and reads no run or round
+history; a probe error takes the plain due pick, as a failed shadow read does, and logs
+`human review shadow read failed`. Any other pass ranks outstanding
+recipients and unresolved requests alongside the full selector before claiming up to 25
+owners. The full selector
 includes a job finish or automatic retry decision (`automatic_retry_evaluated_at`)
 after the task's `review_prepared_at`, a never-prepared launch joining a round,
 or any round in that scope and family with `artifacts_pending`
@@ -1740,7 +1744,8 @@ own deployment's observed work. The claim token prevents an old failure from
 clearing a newer success. A mismatch leaves the work pending. Failures never
 change an agent outcome or a frozen round.
 
-In `human review shadow`, `backlog=True` means raw work or an unfinished seed.
+An idle pass logs `human review idle` and compares nothing, so `human review shadow` appears
+only on passes that were not idle. In it, `backlog=True` means raw work or an unfinished seed.
 During that pass the first statement defers claims, so `picked=0` can precede
 a nonempty batch after transfer. The worker tries successive pages through the
 initial maximum request ID. Each page commits separately. A second shadow line

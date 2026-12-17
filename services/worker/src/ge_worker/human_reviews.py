@@ -187,6 +187,21 @@ async def _changed_routes(
     }
 
 
+def _pending() -> sa.ColumnElement[bool]:
+    """Raw requests waiting or seeding unfinished: work only the resolver can place."""
+    return sa.or_(
+        sa.exists().select_from(HumanReviewRequest),
+        ~sa.exists().where(HumanReviewCaptureState.seed_completed_at.is_not(None)),
+    )
+
+
+async def _is_idle(session: AsyncSession, deployment: str) -> bool:
+    """One statement, one snapshot: nothing raw, seeding done, no recipient here."""
+    here = sa.exists().where(HumanReviewRecipient.deployment == deployment)
+    answer = await session.execute(sa.select(~sa.or_(_pending(), here)))
+    return bool(answer.scalar_one())
+
+
 def _sweep(
     base: sa.Select[Any],
     pick: sa.Select[Any],
@@ -198,10 +213,7 @@ def _sweep(
     # A shadow row carries an owner but no claim timestamp. The work signal
     # carries neither. Only the locked branch can produce a timestamp.
     shadow = base.where(routed).add_columns(sa.null())
-    pending = sa.or_(
-        sa.exists().select_from(HumanReviewRequest),
-        ~sa.exists().where(HumanReviewCaptureState.seed_completed_at.is_not(None)),
-    )
+    pending = _pending()
     signal = sa.select(*(sa.null() for _ in pick.selected_columns)).where(pending)
     # PostgreSQL disallows FOR UPDATE on UNION arms. Only the pick CTE takes locks.
     locked = pick.where(~pending, sa.or_(due, routed)).cte("review_pick")
@@ -311,6 +323,13 @@ async def _claim_reviews(
         result = None
         if not backlog and job_id is None:
             try:
+                # Idle ends the pass before any history is read: the capture
+                # triggers are the due-work signal then (ADR-0055 section 7). A
+                # probe error takes the same plain due pick as a failed shadow read.
+                if await _is_idle(session, deployment):
+                    await session.rollback()
+                    logger.info("human review idle deployment=%s", deployment)
+                    return [], False
                 result = (
                     await session.execute(_sweep(base, pick, due, deployed))
                 ).all()

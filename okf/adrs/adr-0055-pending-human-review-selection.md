@@ -5,7 +5,7 @@ description: "Fix cross-scope human review credit with an internal preparation r
 resource: "services/worker/src/ge_worker/human_reviews.py"
 tags: [adr, database, postgres, human-review, worker, locking]
 status: stable
-timestamp: "2026-12-16"
+timestamp: "2026-12-17"
 sources:
   - "services/worker/src/ge_worker/human_reviews.py"
   - "services/api/src/ge_api/services/human_review_preparation.py"
@@ -64,8 +64,9 @@ private, identity-keyed request rows in the source statement's transaction with:
   locking them and writing private work only.
 - Existing `#4016` review keys (`review_family_key`, `review_benchmark_key`, and scope locks in
   `human_review_access.py`) remain unchanged on writers, archives, share changes, and deletions.
-- The full selector remains active until recovery, shadow expansion, and route fencing are verified
-  and both idle plans are measured (`STA-859E`).
+- The full selector stays for every pass that is not idle. Slice E ends an idle pass in one
+  probe ahead of it (§7). Release QA of live picks, claims and paging under active load was
+  still open at `STA-859` comment `cee2bf55`, so that remains a prerequisite not yet met.
 
 ### 2. Slice A (`STA-859A`): internal receipt, recorder scope recheck, post-lock re-read, and refusal semantics
 
@@ -311,14 +312,56 @@ owners for credit. Credit runs in a separate transaction after the recorder comm
   `human_review_capture_state`. The full selector alone chose claims.
 - **Slice D (`STA-859D`)** adds outstanding work, verifies route generations and
   credits observed recipients. It uses the existing token columns without migration.
-- **Slice E (`STA-859E`, planned):** Bounded idle probe cutover after old workers drain and shadow
-  parity and idle plans are verified; no migration.
+- **Slice E (`STA-859E`)** ends an idle pass in one probe ahead of the full selector, which keeps
+  serving every other pass. It needs no migration (§7).
 
 Before D merges, check the latest Slice C shadow line for `backlog=False` and
 `divergent=False` and check for expansion failures since `r20261216-1937`.
 This confirms a finished seed and empty raw queue at that snapshot. Compare claim
 counts and investigate differences after release. Rolling the worker back to C
 preserves capture and outstanding IDs but suspends exact recovery and credit.
+
+### 7. Slice E (`STA-859E`) • End an idle pass in one probe
+
+A reconcile pass (no job ID, not the backlog pass) first sends one statement that answers
+idle when no raw request is queued, `seed_completed_at` is set and no recipient waits on
+this deployment. One statement is one snapshot, so a request cannot become a recipient
+between two checks and be missed by both. Idle rolls back, commits nothing, logs
+`human review idle deployment=<name>` and reads no run or round history. Any other answer
+runs the unchanged full selector, claim and mark. A probe error rolls back and takes the
+plain due pick that a failed shadow read already takes. That pick skips the selector's
+shadow and signal arms for that pass, and the pass logs `human review shadow read failed`.
+The deployment is a bind parameter.
+
+The probe is its own statement, not a condition inside the selector. A scratch prototype
+that gated both selector arms on a recipient test executed in 0.166–0.307 ms, but its custom
+plan still took 2.74–3.18 ms to plan. The probe adds no index: its recipient test leads with
+`deployment`, the first column of `ix_human_review_recipients_deployment_owner` and
+`ix_human_review_recipients_scope_family`. Recipients are a work queue, inserted by a
+transfer and deleted by a credit, so the generic plan's extra reads for another deployment's
+outstanding recipients (below) are bounded by that queue.
+
+Capture takes no deferred settle pass, and this slice adds none. The probe reads three
+private tables, writes nothing, takes no row lock and runs in none of
+[ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s four ordered passes. Its raw-request
+test is table-wide and is the predicate the selector already used. So this slice reads none
+of the three request-routing indexes that Slice B named for a Slice E probe. The `job_id` path, the
+backlog snapshot pass, the start-time retry, claim, credit, mark and recovery are unchanged.
+A request captured just after the probe says idle waits for the `job_id` path or the next
+reconcile, as one captured just after the full selector's read did before this slice; it is
+not a new gap.
+
+An idle pass no longer repairs due work that has no capture row. The triggers watch each
+input the due pick reads: a job finish, an automatic retry decision, a round's
+`artifacts_pending` and a launch joining a round. The capture triggers have no `ENABLE`
+clause, so a write made under `session_replication_role = replica` leaves no row and an idle
+pass does not repair it. The `job_id` path and any pass that is not idle still do.
+
+Workers that predate Slice D credit no recipients (Slice C above), so recipients they leave
+standing keep the probe busy. Those passes run the old idle read and lose no work. Release
+`r20261216-2346` is `d43267a25`, the Slice D merge, and five later releases are published
+tags (`r20261217-0001` to `r20261217-0546`). That every worker now runs Slice D is taken from
+the STA-859E assignment notes. This slice read the tags, not the deploy logs.
 
 ## Real-schema verification
 
@@ -465,6 +508,49 @@ page. At 4,700 requests the untraced draft pass took 1.12 s versus 0.17 s before
 The shared host's one-minute load was 1.83–2.01 before and 4.58–4.65 in the draft.
 These are scratch measurements. Production throughput is unknown.
 
+### Slice E (`STA-859E`)
+
+On 2026-12-17 isolated PostgreSQL 18.7 at schema `0f5f56b23476` held 620 run groups, 36
+reviewed owners and 24 rounds, with seeding finished and no raw request or recipient. One
+recorded run on `35fedaf64` (clean tree) drove the real `_is_idle` and `_claim_reviews`. The
+mocked tests fix the statement count, tables, bound deployment, rollback and log line, and
+pin the probe's compiled SQL; only this truth table runs its boolean logic against rows.
+
+The probe answered 8 of 8 as expected: idle when seeded with nothing raw and no recipient;
+busy for a raw request, for `seed_completed_at` NULL, for no capture-state row and for a
+recipient on this deployment; idle with 5,000 recipients all on another deployment, busy for
+that other deployment on the same rows, and busy with one more added here. An idle
+`_claim_reviews` pass sent one statement that read no history table, returned `[]` with no
+expansion and committed zero times; a busy pass sent two, the second reading `run_groups`.
+
+Plans on the same data, runs 4–9 of 9 after three warm-ups, on a shared host (before is the
+unchanged full selector an idle pass used to send, after is the probe):
+
+| Recipients on another deployment | Statement | Custom exec ms | Custom plan ms | Generic exec ms | Hits custom / generic |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 0 | before | 2.270–2.795 | 3.624–4.839 | 2.154–2.191 | 374 / 374 |
+| 0 | after | 0.005–0.007 | 0.034–0.041 | 0.005–0.026 | 1 / 1 |
+| 5,000 | before | 4.170–4.230 | 3.375–3.627 | 4.081–4.793 | 790 / 790 |
+| 5,000 | after | 0.007–0.009 | 0.034–0.039 | 0.325–0.363 | 3 / 83 |
+
+Before, the statement ran two scans of run groups or collections, three with 5,000 foreign
+recipients; after, it ran none. With 5,000 foreign recipients the probe's generic plan read 83
+hits against 3 for its custom plan; that cost follows the outstanding queue. The recorded
+run shows hit counts, not plan nodes.
+
+Parity ran the unchanged full selector with the probe forced busy (old) against the real
+probe then selector (new), with the real capture triggers and the real `expand_requests`.
+Nine scenarios picked the same owners in the same order: a finish after the stamp, pending
+files on a round, a launch joining a scope with a round, a due reset after a failed
+preparation, a retry decision settled after the stamp, a finish then a retag away and back,
+pending files then cleared, a crash after the claim (claimed twice, never marked) and three
+owners due at once. With the capture trigger off, old picked one owner and new picked none,
+so the harness sees a gap when capture is bypassed.
+
+Not exercised: the credit in `_mark_prepared`, the backlog snapshot pass, a request captured
+between the probe and the selector, two deployments active at once, and production under
+load. The scratch data is not production data.
+
 ## Consequences
 
 - `G` moving from `Kp` to `Ks` after claim can no longer stamp `H` in `Kp`, with or without an
@@ -473,5 +559,7 @@ These are scratch measurements. Production throughput is unknown.
   instead of writing into the stale scope.
 - Refusal-only marks stay inside the original scope and cannot stamp a refused group that moved to
   a shared scope.
-- Idle reconcile keeps its single bounded query and zero commits; no timer, cap, or migration is
-  added.
+- An idle reconcile sends one probe statement that reads no run or round history, rolls back and
+  commits nothing; no timer, cap, or migration is added.
+- A pass that is not idle runs the unchanged full selector, so claim order, locks, credit and
+  recovery are as in Slice D; a probe error takes the plain due pick, as a failed shadow read does.
