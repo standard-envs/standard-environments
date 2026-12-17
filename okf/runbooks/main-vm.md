@@ -187,8 +187,11 @@ file gives `api` (`uvicorn`) the workers' `stop_grace_period: 150s` for open req
 0-byte, partial-header, upgraded, and post-response keep-alive sockets on `SIGTERM` (after `ge-web-1722`
 was force-killed at 2026-12-17 01:53:22 UTC and `ge-web-1724` at 05:36:49 UTC, while interim
 `ge-web-1723` stopped in 0.11 s at 05:34:22 UTC; the production cause remains unconfirmed because
-`reuse-port.cjs` logs `ge-web sigterm idle=<n> active=<n> upgraded=<n> handles=<Type:n>` at SIGTERM and `ge-web sigterm closed ms=<n>` when the server closes, so the next release's journal shows which class held it, and why `ge-web-1723` exited in 0.11 s while the other two hung
-remains open outside local reproduction), while destroying partial-header sockets drops mid-send
+no per-socket trace was captured, and why `ge-web-1723` exited in 0.11 s while the other two hung
+remains open outside local reproduction). `reuse-port.cjs` now logs `ge-web sigterm idle=<n>
+active=<n> upgraded=<n> handles=<Type:n>` at SIGTERM and `ge-web sigterm closed ms=<n>` when the
+server closes, so the next release's journal shows which class held the old web. Destroying
+partial-header sockets drops mid-send
 requests whose headers have not finished and requests taking over 10 s still hit Docker's stop timeout.
 Docker sets that grace when it creates the container, so it takes effect from the release
 after the one that ships it. Each release raises
