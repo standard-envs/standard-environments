@@ -166,3 +166,9 @@
   kind: reread
   status: pass
   method: "Checked team member discovery, catalog consumers and the one-member reader against the display and ADR passages. Compared both stores' creation outcomes with derive_bundle, tree_entries and _store_plugin_version for the CAS receipt and archive sections. Ran the controlled two-writer races, timed member discovery, and ran 505 affected tests. Did not recheck unrelated retrieval and transport paths."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:49:56.426099Z"
+  kind: reread
+  status: pass
+  method: "Read the harness archive and reservation sections against harness_versions, source_operation, LocalFileStorage.put_bytes and the two cancellation cases, both green with the new signature. No change to catalog UI or repository connection behavior, which I did not recheck."
