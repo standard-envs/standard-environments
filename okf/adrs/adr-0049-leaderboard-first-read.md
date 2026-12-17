@@ -55,3 +55,13 @@ never sends ready delays the first scores by up to two seconds instead of one.
 The summaries wait whether or not Zero holds a stored page, since they are REST
 reads either way. On a warm board the table paints from Zero and the group
 selector fills after the ready.
+
+## The stored row's first delivery (2026-12-17)
+
+The Standard summary refreshes when the shown page changes. The stored row's
+first stamp is the page already read, so that delivery asks for no second
+summary. A rebuild that commits between the cold summary read and that first
+delivery is not re-read until the next change: the summary carries no stamp,
+and comparing the server stamp with the browser receipt time proves nothing
+(`zero-leaderboard-page.ts`). A later stamp, or the first group changing at the
+same stamp, still asks for one fresh read.

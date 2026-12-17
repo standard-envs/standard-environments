@@ -123,7 +123,13 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // Review finding (naming the first group adds a summary read) shown invalid: naming a group also changes
   // the page key, so the old signal moved at that step too, and the STA-970 replay counted equal reads.
   const rowGroup = groupId === null && live.row && "groupId" in live.row ? live.row.groupId : undefined;
-  useRefreshComparisonMetadata(enabled && changedAt ? (rowGroup ? `${rowGroup}@${changedAt}` : changedAt) : 0, summaryKey);
+  // The row's first stamp is the page already read, so it asks nothing. A rebuild committed
+  // before that delivery waits for the next change: the summary carries no stamp.
+  const [firstRow, setFirstRow] = useState<{ owner: string; at: number; group: string | undefined }>();
+  const rowOwner = JSON.stringify(ownerKey);
+  if (live.updatedAt !== undefined && firstRow?.owner !== rowOwner) setFirstRow({ owner: rowOwner, at: live.updatedAt, group: rowGroup });
+  const opened = firstRow?.owner === rowOwner && changedAt === firstRow.at && rowGroup === firstRow.group;
+  useRefreshComparisonMetadata(enabled && changedAt && !opened ? (rowGroup ? `${rowGroup}@${changedAt}` : changedAt) : 0, summaryKey);
   useLayoutEffect(/** Retire pending editor loads when the grant changes or this view closes. */ () => {
     return /** Invalidate this editor session. */ () => { editorSession.current += 1; };
   }, [editReset]);
