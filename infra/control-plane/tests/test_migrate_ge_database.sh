@@ -103,6 +103,47 @@ export -f ps
 
 GE_DB_TARGET_IDENTITY_FILE="${test_dir}/target.env" "${prepare}" >/dev/null
 chmod 600 "${test_dir}/target.env"
+
+mkdir -p "${test_dir}/bin"
+cat >"${test_dir}/bin/terraform" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+last=""
+for last in "$@"; do :; done
+if [[ "${last}" == "${GE_TEST_FAIL_TF_OUTPUT:-}" ]]; then
+  exit 1
+fi
+case "${last}" in
+  instance_connection_name) printf '%s\n' 'general-envs-poc-20260824:us-east1:ge-dev-pg' ;;
+  runtime_database_user) printf '%s\n' 'ge-dev-runtime@example.iam' ;;
+  migrator_database_user) printf '%s\n' 'ge-dev-migrator@example.iam' ;;
+  runtime_service_account) printf '%s\n' 'ge-dev-runtime@example.iam.gserviceaccount.com' ;;
+  migrator_service_account) printf '%s\n' 'ge-dev-migrator@example.iam.gserviceaccount.com' ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "${test_dir}/bin/terraform"
+
+printf '%s\n' 'GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME=sentinel-keep' >"${test_dir}/preserve-target.env"
+chmod 600 "${test_dir}/preserve-target.env"
+partial_prepare_exit=0
+(
+  unset -f terraform
+  PATH="${test_dir}/bin:${PATH}" \
+  GE_TEST_FAIL_TF_OUTPUT=migrator_service_account \
+  GE_DB_TARGET_IDENTITY_FILE="${test_dir}/preserve-target.env" \
+    "${prepare}"
+) >"${test_dir}/partial-prepare.stdout" 2>"${test_dir}/partial-prepare.stderr" || partial_prepare_exit=$?
+if [[ "${partial_prepare_exit}" == "0" ]]; then
+  echo "prepare_database_target.sh succeeded despite failing terraform output" >&2
+  exit 1
+fi
+if [[ "$(cat "${test_dir}/preserve-target.env")" != "GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME=sentinel-keep" ]]; then
+  cat "${test_dir}/preserve-target.env" >&2
+  echo "prepare_database_target.sh overwrote existing identity file on failed lookup" >&2
+  exit 1
+fi
+
 terraform() {
   echo "Terraform state was read after target preparation" >&2
   return 99
@@ -112,14 +153,19 @@ export -f terraform
 mkdir -p "${HOME}/.cache"
 proxy_socket_root="$(mktemp -d "${HOME}/.cache/ge-pt.XXXXXX")"
 proxy_socket_dir="${proxy_socket_root}/general-envs-poc-20260824:us-east1:ge-dev-pg"
-mkdir -m 700 -p "${proxy_socket_dir}"
-python3 - "${proxy_socket_dir}/.s.PGSQL.5432" <<'PY' &
+space_socket_root="${proxy_socket_root}/a'\\ b"
+space_socket_dir="${space_socket_root}/general-envs-poc-20260824:us-east1:ge-dev-pg"
+mkdir -m 700 -p "${proxy_socket_dir}" "${space_socket_dir}"
+python3 - "${proxy_socket_dir}/.s.PGSQL.5432" "${space_socket_dir}/.s.PGSQL.5432" <<'PY' &
 import socket
 import sys
 import time
 
-sock = socket.socket(socket.AF_UNIX)
-sock.bind(sys.argv[1])
+socks = []
+for path in sys.argv[1:]:
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(path)
+    socks.append(sock)
 time.sleep(60)
 PY
 socket_pid=$!
@@ -131,7 +177,7 @@ cleanup() {
 }
 trap cleanup EXIT
 for _ in {1..50}; do
-  [[ -S "${proxy_socket_dir}/.s.PGSQL.5432" ]] && break
+  [[ -S "${proxy_socket_dir}/.s.PGSQL.5432" && -S "${space_socket_dir}/.s.PGSQL.5432" ]] && break
   sleep 0.02
 done
 export GE_TEST_PROXY_SOCKET_ROOT="${proxy_socket_root}"
@@ -146,8 +192,67 @@ source "${repo_root}/infra/control-plane/scripts/database_target.sh"
 GE_DB_PROXY_IDENTITY_FILE="${test_dir}/proxy.identity" \
 GE_DB_TARGET_IDENTITY_FILE="${test_dir}/target.env" \
   bind_ge_dev_target cutover
-[[ "${TARGET_DATABASE_URL}" == *"host=${proxy_socket_dir} dbname=ge user=ge-dev-migrator@example.iam" ]]
+[[ "${TARGET_DATABASE_URL}" == *"host='${proxy_socket_dir}' dbname=ge user='ge-dev-migrator@example.iam'" ]]
 [[ "${TARGET_API_DATABASE_URL}" == *'ge-dev-migrator%40example.iam@/ge?host='* ]]
+
+cat >"${test_dir}/bin/psql" <<'SH'
+#!/usr/bin/env python3
+import sys
+
+conninfo = sys.argv[1]
+i = 0
+n = len(conninfo)
+fields = {}
+while i < n:
+    while i < n and conninfo[i].isspace():
+        i += 1
+    if i >= n:
+        break
+    eq = conninfo.find("=", i)
+    if eq == -1 or any(ch.isspace() for ch in conninfo[i:eq]):
+        print(f'psql: error: missing "=" in connection info string: {conninfo[i:]}', file=sys.stderr)
+        raise SystemExit(2)
+    key = conninfo[i:eq]
+    i = eq + 1
+    if i < n and conninfo[i] == "'":
+        i += 1
+        val = []
+        while i < n and conninfo[i] != "'":
+            if conninfo[i] == "\\" and i + 1 < n:
+                i += 1
+            val.append(conninfo[i])
+            i += 1
+        if i >= n or conninfo[i] != "'":
+            print("psql: error: unterminated quoted string", file=sys.stderr)
+            raise SystemExit(2)
+        i += 1
+        fields[key] = "".join(val)
+    else:
+        start = i
+        while i < n and not conninfo[i].isspace():
+            i += 1
+        fields[key] = conninfo[start:i]
+print(f"{fields.get('host', '')}\t{fields.get('dbname', '')}\t{fields.get('user', '')}")
+SH
+chmod +x "${test_dir}/bin/psql"
+
+printf 'GE_CLOUD_SQL_PROXY_PID=%q\nGE_CLOUD_SQL_PROXY_INSTANCE=%q\nGE_CLOUD_SQL_PROXY_SOCKET_ROOT=%q\n' \
+  4242 general-envs-poc-20260824:us-east1:ge-dev-pg "${space_socket_root}" >"${test_dir}/space-proxy.identity"
+chmod 600 "${test_dir}/space-proxy.identity"
+GE_TEST_PROXY_SOCKET_ROOT="${space_socket_root}" \
+GE_DB_PROXY_IDENTITY_FILE="${test_dir}/space-proxy.identity" \
+GE_DB_TARGET_IDENTITY_FILE="${test_dir}/target.env" \
+  bind_ge_dev_target cutover
+export GE_TEST_PROXY_SOCKET_ROOT="${proxy_socket_root}"
+parsed_conninfo="$(PATH="${test_dir}/bin:${PATH}" psql "${TARGET_DATABASE_URL}")"
+[[ "${parsed_conninfo}" == "${space_socket_dir}"$'\t'"ge"$'\t'"ge-dev-migrator@example.iam" ]]
+python3 - "${TARGET_API_DATABASE_URL}" "${space_socket_dir}" <<'PY'
+import sys
+from urllib.parse import parse_qs, urlsplit
+
+api_url, expected_socket_dir = sys.argv[1:]
+assert parse_qs(urlsplit(api_url).query).get("host") == [expected_socket_dir]
+PY
 
 sed 's/general-envs-poc-20260824/other-project/' "${test_dir}/target.env" >"${test_dir}/wrong-target.env"
 chmod 600 "${test_dir}/wrong-target.env"
