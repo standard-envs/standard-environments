@@ -119,19 +119,20 @@ users remain inside the metadata/controller trust boundary.
    ```
    `init` runs take turns, from one machine or several, so no stored key and
    certificate come from two runs. A run first sets the `tls_init` annotation on
-   `ge-dev-temporal-tls-ca-key`, sending the secret's etag it just read, so of two runs
-   that found the annotation unset only one can set it. On exit, Ctrl-C included, it
+   `ge-dev-temporal-tls-ca-key`, sending the secret's etag it just read. Secret Manager
+   refuses that write when the etag has changed, so of two runs that found the
+   annotation unset, only one can set it. On exit, Ctrl-C included, it
    clears the annotation if it still holds its own value. A run that finds the
    annotation set writes nothing, exits 1 and names the holder (host, pid, UTC time);
    one that loses that write also writes nothing and exits 1. Run it again once the
    other run has ended. A run killed with
    `kill -9`, or on a machine that went away, leaves its value; clear it with
    `gcloud secrets update ge-dev-temporal-tls-ca-key --project general-envs-poc-20260824 --remove-annotations=tls_init`.
-   Besides listing, reading and adding versions, the lock needs
+   `init` already lists, reads and adds versions; the lock also needs
    `secretmanager.secrets.get` and `secretmanager.secrets.update` on that secret.
-   Secret Manager Admin holds all of them; Secret Version Manager with Secret Accessor
-   holds neither of the two; for such an account gcloud prints the refusal, and the
-   run exits 1 having written nothing.
+   Secret Manager Admin holds all five permissions. Secret Version Manager with Secret
+   Accessor holds neither of the two the lock adds. With that account gcloud prints the
+   refusal, and the run exits 1 having written nothing.
 4. `mise run temporal:provision`. It verifies every artifact against
    `release.toml`, installs the units, creates or upgrades both schemas with
    `temporal-sql-tool`, places the TLS files and the tailnet firewall, joins the
