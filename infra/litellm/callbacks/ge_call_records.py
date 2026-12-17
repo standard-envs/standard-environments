@@ -330,8 +330,8 @@ async def recording_on(user_id: str) -> bool:
     name = record_switch_credential_name(user_id)
     held = await read_saved_key(name)
     if held is None:
-        # A gateway database without it (a new one after a move) asks the API to write
-        # it from the owner's row, as a saved key's first use does; unknown is never on.
+        # A new gateway's database lacks it, so the API writes it from the owner's row,
+        # as for a saved key's first use; an unknown switch never records.
         if await ask_api_for_switch(user_id) != 204:
             return False
         held = await read_saved_key(name)

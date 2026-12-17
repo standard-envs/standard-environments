@@ -1816,7 +1816,7 @@ drain the same ask, an older value landing last is written over; a switch still 
 The callback reads that credential with `read_saved_key` on every call, as the hook reads saved keys,
 so a change counts from the first call after the worker writes it. A gateway database with no credential
 for the person, such as a new one after a gateway move, makes the callback ask the API once,
-`POST /internal/gateway/record-switch` with the token and web relay First use names. The API answers 503
+`POST /internal/gateway/record-switch` with the same token and web relay as First use. The API answers 503
 with no gateway configured; otherwise it runs `settle_record_switch` from the row, and the callback reads the
 credential again. Until that write lands, or when the API answers anything but 204, the call keeps no record.
 The worker writes a change only to the current gateway, so a gateway that still holds an older credential

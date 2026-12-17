@@ -475,8 +475,8 @@ handful of instances.
   or blanking a row therefore revokes nothing: revoke the saved key itself.
 - A `ge-rec-*` row is the gateway's copy of a person's call-record switch. A recorded
   call that finds it missing asks the API to write it from `users.record_gateway_calls`
-  (`POST /internal/gateway/record-switch`) and keeps no record until it lands, so a new
-  gateway database needs no copy of these rows.
+  (`POST /internal/gateway/record-switch`) and keeps no record until the API has
+  written it, so a new gateway database needs no copy of these rows.
 - The facade's public name: `runtime_public_domain` maps it with a Cloud Run domain
   mapping; `terraform output runtime_public_domain_records` gives the DNS record to
   add at Cloudflare, DNS only so Google can issue the certificate.

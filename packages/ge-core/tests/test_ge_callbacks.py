@@ -487,7 +487,7 @@ async def test_an_api_refusal_of_a_first_use_is_logged_with_its_status(
 async def test_a_missing_switch_is_asked_of_the_api_with_the_hook_token(
     monkeypatch,
 ) -> None:
-    """The record switch rides the saved keys' route and token; with neither set
+    """The record switch uses the saved keys' API URL and token; with neither set
     the ask is a 503, so the call goes unrecorded."""
     module = _callbacks()
     seen: list[httpx.Request] = []
