@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/claude-opus-5-5"
+  at: "2026-12-16T06:36:43.727793Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed (STA-890: Vault options on the disconnect-aware display path, the provider records failures no read saw, only a complete row ends a display withdrawal, the same-client list-change re-key kept). Searched campaigns.md for vault, fallbackOnDisconnect, disconnect, partial, withdraw, cached, unknown, connect({, re-key, permissions_generation, failed client, useZeroDisplay and zero-display-sync, and read lines 184-212 (the board's disconnect, revocation and withdrawal rules), which stay true: a withdrawal still holds until Zero clears it, now only by a complete row. Lines 1-183 and 213-249 were not read."
+  details: "No change needed: the board's disconnect and withdrawal rules hold under STA-890."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent1/claude-opus-5-5"
+  at: "2026-12-16T06:36:46.223732Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed (STA-890 display-read and provider rules). Searched the note for the same terms as campaigns.md; the hits are its dependency entry (lines 8-9) and REST comparison-cache measurements (lines 31-52), which make no claim about Zero display reads, connection failures or withdrawals. The rest of the note was not read."
+  details: "No change needed: the note measures a REST cache, not the Zero display path."

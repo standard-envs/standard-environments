@@ -146,6 +146,7 @@ since 2026-11-30 Deploy's `terraform` job applies `infra/control-plane/dev` on e
 ```sh
 export GE_CONTROL_PLANE_APPLY_CONFIRM=create-ge-dev-pg
 mise run control-plane:tf:apply
+set -a; . ./.env; set +a   # the owner's TF_VAR_* identities, from the root .env
 mise exec -- terraform -chdir=infra/control-plane/dev plan -detailed-exitcode
 ```
 
@@ -175,7 +176,8 @@ database account to read the Terraform GCS backend. It listens on a private,
 mode-700 per-user Unix-socket directory rather than a shared TCP loopback port.
 
 In the cutover terminal, generate and review the IAM usernames and connection
-strings. Supply a password-free PostgreSQL URI from the operator environment.
+strings. Supply a password-free PostgreSQL URI for the local source from the
+operator environment. The URI check does not enforce TLS on the source connection.
 Use peer/IAM authentication where possible; otherwise point `PGPASSFILE` at a
 regular mode-600 file owned by the operator and stored outside the repository.
 The migration rejects an embedded URL password so it cannot appear in the
@@ -192,7 +194,13 @@ export GE_DB_ARTIFACT_ROOT_CONFIRMED_ENCRYPTED=1
 Do not paste credentials into the repository. The generated URLs contain IAM
 usernames, the private socket path, and no static password. `pg_dump` and
 `pg_restore` must match target major 18, and the source cannot be newer than
-the target.
+the target. The locale check reads `pg_database.datlocprovider`, available from
+PostgreSQL 15. Use the same source versions for standalone verification, which
+skips that check. Servers before 12 can render identical floats differently.
+Each row's fingerprint hashes its text converted to UTF-8, so a source in an
+encoding PostgreSQL converts, such as LATIN1, still matches a correctly converted
+copy. A SQL_ASCII source is not converted: rows stored as valid UTF-8 still
+match, and any other byte sequence stops verification with an encoding error.
 
 ## 3. Rehearse before the quiet window
 
@@ -248,6 +256,11 @@ access remains fenced, and grants the runtime identity only after verification.
 The exit trap restores the source's prior connection limit and
 read-only setting on success or failure. Both dumps and the prior fence values
 are retained on any failure.
+
+During cutover and rollback, expect PostgreSQL to warn that a transaction is
+already in progress. The script opens it before dropping the schema. The second
+`BEGIN` from `pg_restore --single-transaction` leaves it open until the restore
+commits, including any large objects and subsequent indexes.
 
 If the cutover process is forcibly killed after fencing and cannot run its exit
 trap, keep every source service stopped. Read `source-fence.env` from the

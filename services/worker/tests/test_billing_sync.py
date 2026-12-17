@@ -11,7 +11,8 @@ from sqlalchemy.dialects import postgresql
 
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.cost_classes import CostClass
-from ge_worker.billing_sync import import_window
+from ge_core.metering.usage import PriceSource
+from ge_worker.billing_sync import import_window, line_key
 
 PG = postgresql.dialect()
 
@@ -24,6 +25,7 @@ class _FakeSession:
     seen_keys: list[str] = field(default_factory=list)
     bulk_inserts: list[tuple[str, list[dict[str, Any]]]] = field(default_factory=list)
     added: list[Any] = field(default_factory=list)
+    other_statements: list[str] = field(default_factory=list)
 
     async def scalars(self, stmt: Any) -> list[Any]:
         """Return closed months or already-imported keys based on the queried table."""
@@ -56,6 +58,8 @@ class _FakeSession:
             table = sql.split()[2]
             rows = list(params) if isinstance(params, list) else []
             self.bulk_inserts.append((table, rows))
+        else:
+            self.other_statements.append(sql)
 
 
 def _export_line(
@@ -110,12 +114,56 @@ async def test_import_window_classes_review_runner_external_ip_as_platform() -> 
         by_job["review-runner-1381"]["cost_class"],
         by_job["review-runner-1381"]["cost_class_row"],
         by_job["review-runner-1381"]["cost_class_version"],
-    ) == (CostClass.PLATFORM, "review-runners", "2026-12-12.1")
+    ) == (CostClass.PLATFORM, "review-runners", "2026-12-15.1")
     assert (
         by_job["ge-1d3c-agent"]["cost_class"],
         by_job["ge-1d3c-agent"]["cost_class_row"],
         by_job["ge-1d3c-agent"]["cost_class_version"],
-    ) == (CostClass.RUN_COMPUTE, "batch-vm", "2026-12-12.1")
+    ) == (CostClass.RUN_COMPUTE, "batch-vm", "2026-12-15.1")
+
+
+async def test_import_window_classes_zero_pilot_address_lines_as_always_on() -> None:
+    """The Zero VM's External IP line is always-on under the current version; a
+    lookalike name stays unattributed."""
+    session = _FakeSession()
+    lines = [
+        _export_line(resource_name="ge-dev-zero", batch_job_id=None),
+        _export_line(resource_name="ge-dev-zero-scratch", batch_job_id=None),
+    ]
+
+    written = await import_window(session, lines)  # type: ignore[arg-type]
+
+    assert written == 2
+    _, rows = session.bulk_inserts[0]
+    by_name = {row["resource_name"]: row for row in rows}
+    assert (
+        by_name["ge-dev-zero"]["cost_class"],
+        by_name["ge-dev-zero"]["cost_class_row"],
+        by_name["ge-dev-zero"]["cost_class_version"],
+    ) == (CostClass.ALWAYS_ON, "zero-pilot", "2026-12-15.1")
+    assert (
+        by_name["ge-dev-zero-scratch"]["cost_class"],
+        by_name["ge-dev-zero-scratch"]["cost_class_row"],
+        by_name["ge-dev-zero-scratch"]["cost_class_version"],
+    ) == (CostClass.UNATTRIBUTED, None, "2026-12-15.1")
+
+
+async def test_import_window_restates_a_held_zero_pilot_key_under_the_new_row() -> None:
+    """A later line for a held key is classed by the current row and the import
+    writes no statement but the insert, so stored rows keep their class."""
+    line = _export_line(resource_name="ge-dev-zero", batch_job_id=None)
+    session = _FakeSession(seen_keys=[line_key(line)])
+
+    await import_window(session, [line])  # type: ignore[arg-type]
+
+    _, rows = session.bulk_inserts[0]
+    assert rows[0]["is_restatement"] is True
+    assert (
+        rows[0]["cost_class"],
+        rows[0]["cost_class_row"],
+        rows[0]["cost_class_version"],
+    ) == (CostClass.ALWAYS_ON, "zero-pilot", "2026-12-15.1")
+    assert session.other_statements == []
 
 
 async def test_import_window_learns_transfer_sku_prices_as_bill_export_fallback() -> (
@@ -169,3 +217,76 @@ async def test_import_window_learns_transfer_sku_prices_as_bill_export_fallback(
     ce = by_sku["Network Internet Data Transfer Out from Americas to Americas"]
     assert ce.region == "us-east1"
     assert ce.unit_price == Decimal("0.1200")
+
+
+async def test_import_window_learns_cloud_nat_processing_global_price() -> None:
+    """Export-shaped Networking lines learn 0.045 globally for processing only."""
+    skus = [
+        (
+            "Networking Cloud Nat Data Processing",
+            "015F-5732-FFF0",
+            "gibibyte",
+            Decimal("1852"),
+            83_340_000,
+        ),
+        (
+            "Networking Cloud Nat Gateway Uptime",
+            "32E2-4EFC-EF9F",
+            "hour",
+            Decimal("100"),
+            140_000,
+        ),
+        (
+            "Networking Cloud NAT IP Usage",
+            "8515-9425-D2CE",
+            "hour",
+            Decimal("10"),
+            50_000,
+        ),
+        (
+            "Networking Private Nat Data Processing",
+            "6B7A-B4EC-BCA5",
+            "gibibyte",
+            Decimal("100"),
+            4_500_000,
+        ),
+        (
+            "Networking Private Nat Gateway Uptime",
+            "AAF7-1D17-BFC4",
+            "hour",
+            Decimal("10"),
+            450_000,
+        ),
+    ]
+    lines = [
+        ExportLine(
+            usage_date=date(2026, 12, 14),
+            invoice_month="2026-12",
+            service="Networking",
+            sku=sku,
+            sku_id=sku_id,
+            region="us-east1",
+            resource_name=None,
+            batch_job_id=None,
+            ge_job_id=None,
+            ge_phase=None,
+            usage_unit=unit,
+            usage_amount=amount,
+            cost_micros=cost_micros,
+            credits_micros=0,
+            exported_at=datetime(2026, 12, 14, 20, 0, tzinfo=UTC),
+        )
+        for sku, sku_id, unit, amount, cost_micros in skus
+    ]
+    session = _FakeSession()
+    written = await import_window(session, lines)  # type: ignore[arg-type]
+    assert written == 5
+    assert len(session.added) == 1
+    row = session.added[0]
+    assert row.sku == "Networking Cloud Nat Data Processing"
+    assert row.sku_id == "015F-5732-FFF0"
+    assert row.region == "global"
+    assert row.unit == "gibibyte"
+    assert row.unit_price == Decimal("0.045")
+    assert row.source is PriceSource.BILL_EXPORT
+    assert row.effective_from == date(2026, 12, 14)

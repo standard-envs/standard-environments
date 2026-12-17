@@ -800,6 +800,7 @@ def _scoped_stored_trials(
     ungraded: bool = False,
     cte_name: str = "scoped_trials",
     root_alias_name: str = "root_agent_job",
+    candidate_ids: Collection[UUID] | None = None,
 ) -> sa.Select[Any]:
     """Select *columns* over unpurged in-scope trials whose lineage stays in scope."""
     # A trial and its lineage root must both fall in scope, as the rebuilt lineage
@@ -809,9 +810,18 @@ def _scoped_stored_trials(
         .select_from(Trial)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .where(JobSubmission.kind == HARBOR_RUN_KIND)
-    ).cte(cte_name)
+    )
+    if candidate_ids is not None:
+        ids = uuid_array(candidate_ids)
+        roots = sa.select(TrialOutcome.root_trial_id).where(
+            TrialOutcome.trial_id == sa.any_(ids)
+        )
+        in_scope = in_scope.where(
+            sa.or_(Trial.trial_id == sa.any_(ids), Trial.trial_id.in_(roots))
+        )
+    lineage = in_scope.cte(cte_name)
     root_agent_job = sa.orm.aliased(JobSubmission, name=root_alias_name)
-    return scope.restrict_rounds(
+    scoped = scope.restrict_rounds(
         sa.select(*columns)
         .select_from(TrialOutcome)
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
@@ -821,17 +831,20 @@ def _scoped_stored_trials(
             TrialOutcome.ungraded if ungraded else TrialOutcome.eligible,
             # A purge hides the run when it commits, not at its next projection.
             JobSubmission.purged_at.is_(None),
-            TrialOutcome.trial_id.in_(sa.select(in_scope.c.trial_id)),
+            TrialOutcome.trial_id.in_(sa.select(lineage.c.trial_id)),
             # Review (2026-11-18, use EXISTS or a join): either is pulled up into a
             # semi join that rescans `scoped_trials` per trial. Only a regrade has
             # another root, and the IN inside this OR stays a subplan hashed once.
             sa.or_(
                 TrialOutcome.root_trial_id == TrialOutcome.trial_id,
-                TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
+                TrialOutcome.root_trial_id.in_(sa.select(lineage.c.trial_id)),
             ),
         ),
         root_agent_job,
     )
+    if candidate_ids is not None:
+        scoped = scoped.where(TrialOutcome.trial_id == sa.any_(ids))
+    return scoped
 
 
 def numbered_stored_trials(
@@ -1252,13 +1265,7 @@ async def dataset_leaderboard(
     )
     page = (
         sa.select(complete_rounds)
-        .order_by(
-            complete_rounds.c.score.desc(),
-            complete_rounds.c.completed_at.desc(),
-            complete_rounds.c.config_digest,
-            complete_rounds.c.round_pool,
-            complete_rounds.c.round_number,
-        )
+        .order_by(*complete_round_order(complete_rounds))
         .limit(limit)
         .offset(offset)
         .where(sa.true() if section != "progress" else sa.false())
@@ -1401,13 +1408,7 @@ async def dataset_leaderboard(
         .outerjoin(round_contributors, round_matches(page, round_contributors))
         .outerjoin(progress_judges, round_matches(nearest, progress_judges))
         .outerjoin(progress_contributors, round_matches(nearest, progress_contributors))
-        .order_by(
-            page.c.score.desc(),
-            page.c.completed_at.desc(),
-            page.c.config_digest,
-            page.c.round_pool,
-            page.c.round_number,
-        )
+        .order_by(*complete_round_order(page))
     )
     result_rows = result.mappings().all()
     task_count = int(result_rows[0]["members"])
@@ -1515,6 +1516,18 @@ def round_row(
         older_version_task_count=row["older_version_task_count"],
         round_id=row.get("round_id"),
         latest_analysis_id=row.get("latest_analysis_id"),
+    )
+
+
+def complete_round_order(rounds: Any) -> tuple[Any, ...]:
+    """The board's order of complete rounds: best score first, then latest."""
+    cols = getattr(rounds, "c", rounds)
+    return (
+        cols.score.desc(),
+        cols.completed_at.desc(),
+        cols.config_digest,
+        cols.round_pool,
+        cols.round_number,
     )
 
 

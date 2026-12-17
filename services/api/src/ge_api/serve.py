@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import gc
 import socket
 
 import uvicorn
@@ -26,7 +27,13 @@ def _stream_shutdown(loaded_app: object) -> asyncio.Event | None:
 
 
 class _GracefulServer(uvicorn.Server):
-    """Uvicorn server that closes open SSE streams before awaiting drain."""
+    """Uvicorn server that freezes startup objects and drains SSE streams on stop."""
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        """Freeze the startup heap once uvicorn's lifespan startup has finished."""
+        await super().startup(sockets=sockets)
+        gc.collect()
+        gc.freeze()
 
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         """Signal open SSE streams to end cleanly before waiting on active tasks."""
@@ -48,13 +55,13 @@ def bind_shared(host: str, port: int) -> socket.socket:
     return sock
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, app: str = APP) -> None:
     """Load the app before binding, so this copy joins the port only once it answers."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8001)
     args = parser.parse_args(argv)
-    config = uvicorn.Config(APP, host=args.host, port=args.port)
+    config = uvicorn.Config(app, host=args.host, port=args.port)
     config.load()
     # uvicorn listens on the socket only after the app's lifespan startup has finished.
     _GracefulServer(config).run(sockets=[bind_shared(args.host, args.port)])

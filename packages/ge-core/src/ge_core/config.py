@@ -31,6 +31,7 @@ from ge_core.gcp_batch.shape import (
     parse_kernel_version,
 )
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
+from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 from ge_core.storage_stream import (
     DEFAULT_UPLOAD_CONCURRENCY,
@@ -124,6 +125,10 @@ class StorageSettings(BaseModel):
     root: Path | None = None
     bucket: str | None = None  # GCS only
     project: str | None = None
+    #: STA-987 reads configured placement separately from GcsStorage. A configured
+    #: region cannot establish what the SDK observed when bucket access was denied.
+    region: str | None = None
+    data_locations: list[str] = Field(default_factory=list)
     signing_service_account: str | None = None
     #: HTTPS connections per GCS host and the adapter's concurrent-call bound.
     http_pool_size: int = Field(default=DEFAULT_HTTP_POOL_SIZE, gt=0)
@@ -218,6 +223,7 @@ class RunnerSettings(BaseModel):
     #: Upstream registry host -> owned mirror repository prefix; digests stay fixed.
     #: Local Docker uses the host's registry credentials for these repositories.
     source_image_mirrors: dict[str, str] = Field(default_factory=dict)
+    central_repository: str = CENTRAL_REPOSITORY
     environment: RunnerEnvironment = RunnerEnvironment.DOCKER
     harbor_bin: str = "harbor"
     #: Where job configs, handle files, and Harbor's `jobs/` output live. The

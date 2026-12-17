@@ -67,7 +67,7 @@ def keep_manifest(
     root: Path,
     commit: str,
     wheels: list[Path],
-    url: str = "https://github.com/davidbzyk/harbor-patches",
+    url: str = "https://github.com/standard-envs/harbor-patches",
 ) -> Path:
     """Write the manifest with the production writer and point pin.py at it."""
     out = root / "opt-ge"

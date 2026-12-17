@@ -10,8 +10,10 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.sql.util import find_tables
+from sqlalchemy.sql.visitors import iterate
 
 from ge_api.services import leaderboard_model_refresh as subject
+from ge_api.services.analyze_parts import clear_mark
 from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.leaderboard_model_refresh import SetupBuildSnapshot
 from ge_api.services.run_groups import canonical_run_group_digest
@@ -651,6 +653,72 @@ async def test_rebuild_stays_dirty_while_a_mark_cannot_be_cleared(
     )
     await subject.rebuild_model_group_settings(lambda: Scope(session), "dataset", OWNER)
     assert recorded["stamp"].await_args.args[3] is True
+
+
+async def test_definition_mark_arriving_during_build_survives_older_clear(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A build that saw DATA cannot clear a newer DEFINITION mark."""
+    mark = {"digest": "old-data", "why": "data"}
+
+    def matches(statement: object) -> bool:
+        """Apply the actual statement's digest condition to the current mark."""
+        guards = [
+            expression.right.value
+            for expression in iterate(statement.whereclause)
+            if getattr(getattr(expression, "left", None), "name", None) == "digest"
+            and hasattr(getattr(expression, "right", None), "value")
+        ]
+        return not guards or mark["digest"] in guards
+
+    class MarkSession(Session):
+        """Model the mark row while using the real conditional clear statements."""
+
+        async def scalars(self, statement: object) -> Result:
+            """Delete the mark only when the statement's digest condition matches."""
+            if isinstance(statement, sa.sql.dml.Delete):
+                if matches(statement):
+                    mark["why"] = "deleted"
+                    return Result(["definition"])
+                return Result()
+            return await super().scalars(statement)
+
+        async def execute(self, statement: object, rows: object = None) -> object:
+            """Apply the clear's conditional update without touching the newer mark."""
+            if isinstance(statement, sa.sql.dml.Update):
+                if matches(statement):
+                    mark["why"] = "score"
+                    return SimpleNamespace(rowcount=1)
+                return SimpleNamespace(rowcount=0)
+            return await super().execute(statement, rows)
+
+    session = MarkSession(
+        seen=[(SETUP, STAMP)],
+        settings=_setup_row(),
+        boards=[BOARD],
+        pending=[(SETUP, LATER)],
+        updated=False,
+    )
+
+    async def store(_session: object) -> bool:
+        """A newer definition mark arrives after the build read its old mark."""
+        mark.update(digest="new-definition", why="definition")
+        session.updated = True
+        return True
+
+    recorded = _rebuild_patches(
+        monkeypatch,
+        session,
+        store=store,
+        marks={BOARD: ("old-data", "data")},
+    )
+    monkeypatch.setattr(subject, "clear_mark", clear_mark)
+    result = await subject.rebuild_model_group_settings(
+        lambda: Scope(session), "benchmark", OWNER
+    )
+    assert mark == {"digest": "new-definition", "why": "definition"}
+    assert recorded["stamp"].await_args.args[3] is True
+    assert result == RebuildPass(again=True, failed=False)
 
 
 async def test_rebuild_reports_a_mark_that_arrived_while_it_built(

@@ -1,12 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { catalogFromRows } from "@/data/agent-catalog-client";
 import { useZeroReadStarting } from "@/lib/zero-connection";
 import { ZeroReadProvider } from "@/lib/zero-reads";
 import { appears } from "@/test/events";
 import { holdRequests } from "@/test/held-requests";
 import { HarnessSource } from "./source";
+import { syncJwt } from "@/lib/zero-reads.test-support";
 
 // The real provider and catalog hook over a replica that answers the stored catalog rows it is given.
 const sync = vi.hoisted(/** The replica's connection state and stored rows. */ () => ({ rows: [] as unknown[] }));
@@ -52,10 +56,42 @@ async function finishLoad(server: ReturnType<typeof holdRequests>, container: HT
   await server.answer("/tree?view=default", Response.json(ADAPTER_TREE));
   await server.answer("/file?view=adapter", new Response('print("adapter")\n'));
   expect(container.querySelector("code.harness-code")).toBeNull();
-  await server.answer("/sync/token", Response.json({ token: "sync-jwt" }));
+  await server.answer("/sync/token", Response.json({ token: syncJwt("sync-jwt", "alice") }));
   await appears(/** The catalog arrives through the replica and confirms the adapter. */ () => container.querySelector("code.harness-code")?.textContent?.includes('print("adapter")'));
   expect(container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")');
 }
+
+it("hydrates with neither source selected until the replica answers", /** Server HTML and the first client render agree even after early source reads. */ async () => {
+  const server = holdRequests();
+  /** Use independent empty caches on the server and client. */
+  const page = () => <QueryClientProvider client={new QueryClient()}><ZeroReadProvider><HarnessSource name="claude-code" /></ZeroReadProvider></QueryClientProvider>;
+  const container = document.body.appendChild(document.createElement("div"));
+  const html = renderToString(page());
+  container.innerHTML = html;
+  const onRecoverableError = vi.fn();
+  const root = await act(async () => hydrateRoot(container, page(), { onRecoverableError }));
+  try {
+    expect(onRecoverableError).not.toHaveBeenCalled();
+    expect(html.match(/aria-pressed="false"/g)).toHaveLength(2);
+    expect(html).not.toContain("Original implementation from upstream.");
+    expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(2);
+    expect(container).not.toHaveTextContent("Original implementation from upstream.");
+    await finishLoad(server, container);
+    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent("Harbor adapter");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+it("selects the known adapter while the replica starts with a cached catalog", /** A retained answer already decides the view. */ () => {
+  const server = holdRequests();
+  const client = new QueryClient();
+  client.setQueryData(["agent-catalog", "alice"], catalogFromRows([ROW]));
+  render(<QueryClientProvider client={client}><ZeroReadProvider><HarnessSource name="claude-code" /></ZeroReadProvider></QueryClientProvider>);
+  expect(screen.getByRole("button", { pressed: true })).toHaveTextContent("Harbor adapter");
+  expect(server.trees()).toEqual(["/api/ge/harnesses/claude-code/tree?view=adapter&refresh=false"]);
+});
 
 it("reads a bare address's default while the provider starts its replica, and adopts it from the replica's catalog", /** A hard load with the real provider. */ async () => {
   const server = holdRequests();
@@ -85,7 +121,7 @@ it("reads the default for a bare page opened before the replica has started", /*
 it("reads a bare page opened on a started replica as before, with no default read", /** A connected soft visit is unchanged. */ async () => {
   const server = holdRequests();
   const app = openApp(null);
-  await server.answer("/sync/token", Response.json({ token: "sync-jwt" }));
+  await server.answer("/sync/token", Response.json({ token: syncJwt("sync-jwt", "alice") }));
   expect(await appears(() => screen.queryByText("started"))).toBeVisible();
   app.navigate(<HarnessSource name="claude-code" />);
   await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));

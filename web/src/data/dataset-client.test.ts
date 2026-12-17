@@ -121,6 +121,13 @@ describe("benchmark taxonomy filters", () => {
     ]);
   });
 
+  it("keeps the keyword's spelling and U+FEFF, trimming only Python's separators at its ends", () => {
+    expect(datasetFilterParams({ q: "Ab" }).get("q")).toBe("Ab");
+    expect(datasetFilterParams({ q: "\u0000\ufeffAb\u0085\u001f " }).get("q")).toBe("\ufeffAb");
+    expect(datasetFilterParams({ q: "a\u0085b" }).get("q")).toBe("a\u0085b");
+    expect(datasetFilterParams({ q: "\u0000\u0085 \u3000" }).has("q")).toBe(false);
+  });
+
   it("normalizes keyed facet labels and falls back to legacy categories", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
       domains: [{ key: "health_medicine", label: "Health & Medicine", benchmark_count: 2 }],

@@ -6,17 +6,15 @@ requires-python = ">=3.12"
 # The root depends on every workspace member so a bare `uv sync` at the repo
 # root produces an environment that can run all of them.
 dependencies = [
-    "ge-cli-core",
+    "standardenvs-core",
     "ge-cloud-run-identity",
     "ge-core",
     "ge-criteria[all]",
     "ge-api",
     "ge-worker",
     "ge-orchestrator",
-    "ge-cli",
+    "standardenvs",
     "python-dotenv==1.2.3",
-    # Un-parked 2026-08-17: the converted corpus exists, so the loader is real.
-    "ge-adapter-apex",
     "ge-okf",
     "ge-gateway-runtime",
 ]
@@ -53,15 +51,14 @@ members = ["packages/*", "services/*", "cli"]
 exclude = ["packages/plugins", "services/zero"]
 
 [tool.uv.sources]
-ge-cli-core = { workspace = true }
+standardenvs-core = { workspace = true }
 ge-cloud-run-identity = { workspace = true }
 ge-core = { workspace = true }
 ge-api = { workspace = true }
 ge-worker = { workspace = true }
 ge-orchestrator = { workspace = true }
 ge-criteria = { workspace = true }
-ge-cli = { workspace = true }
-ge-adapter-apex = { workspace = true }
+standardenvs = { workspace = true }
 ge-okf = { workspace = true }
 ge-gateway-runtime = { workspace = true }
 
@@ -104,7 +101,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 "cli/src/ge_cli/_registry.py" = ["B008"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["ge_cli_core", "ge_cloud_run_identity", "ge_core", "ge_criteria", "ge_adapter_apex", "ge_api", "ge_worker", "ge_orchestrator", "ge_cli", "ge_okf"]
+known-first-party = ["ge_cli_core", "ge_cloud_run_identity", "ge_core", "ge_criteria", "ge_api", "ge_worker", "ge_orchestrator", "ge_cli", "ge_okf"]
 
 [tool.mypy]
 python_version = "3.13"
@@ -112,7 +109,6 @@ mypy_path = [
     "packages/ge-cli-core/src",
     "packages/ge-core/src",
     "packages/ge-criteria/src",
-    "packages/ge-adapter-apex/src",
     "packages/ge-cloud-run-identity/src",
     "packages/ge-okf/src",
     "services/api/src",
@@ -137,7 +133,6 @@ disable_error_code = ["prop-decorator"]
 
 [tool.pytest.ini_options]
 testpaths = [
-    "packages/ge-adapter-apex/tests",
     "packages/ge-cli-core/tests",
     "packages/ge-cloud-run-identity/tests",
     "packages/ge-core/tests",
@@ -157,7 +152,7 @@ asyncio_mode = "auto"
 # `-m harbor` selects the loop instead of intersecting with a deselection.
 # Every run lists its slowest tests (setup, call and teardown each), so a push's
 # output says where its time went.
-addopts = "-p ge_core.pytest_target_guard -m 'not docker and not harbor and not apex and not gcs and not live' --durations=25 --durations-min=1.0"
+addopts = "-p ge_core.pytest_target_guard -m 'not docker and not harbor and not gcs and not live' --durations=25 --durations-min=1.0"
 markers = [
     # Anything needing a real multi-gigabyte container image (tickets 012, 015,
     # 018). Deselected in CI and run by `make test-docker` locally. Marked
@@ -171,14 +166,6 @@ markers = [
     # `make test-docker` is what runs it. This marker is the *narrower* handle,
     # for running the loop and nothing else.
     "harbor: runs real `harbor` subprocesses; minutes, not seconds",
-    # Ticket 116 M4. Needs the read-only Harbor dataset export mounted at
-    # /Volumes/datasets/harbor-datasets. Deselected here and named explicitly in
-    # `make test-py`, for the same reason `docker` is: a suite that skipped
-    # itself at runtime when the
-    # mount was absent would report green on a machine that checked nothing,
-    # and the frozen sample exists precisely to notice a corpus that changed.
-    # `make test-apex` runs it where the mount is.
-    "apex: reads the mounted Harbor dataset export; excluded from CI",
     # No test carries it since STA-445 removed the real-bucket acceptance
     # test; the marker and its deselects stay so a future one is excluded.
     "gcs: publishes to a real GCS bucket; excluded from CI",

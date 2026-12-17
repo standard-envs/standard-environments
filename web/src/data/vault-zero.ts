@@ -7,6 +7,7 @@ import type { Credential, ModelEndpoint } from "@/contracts";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import {
   type ZeroVaultCredential,
+  isZeroRevoked,
   useZeroVaultCredentials,
   useZeroVaultEndpoints,
   useZeroVaultOptions,
@@ -87,8 +88,13 @@ export function useVaultReplica(userId: string, loadOptions: boolean, loadUsage:
   const deployment = configuration && typeof configuration === "object" && "displayFacts" in configuration
     ? configuration : undefined;
   const metadata = useMemo(/** Invalid replica metadata asks the existing REST query to answer. */ () => {
+    if (isZeroRevoked(credentials)) {
+      return isZeroRevoked(configuration) && configuration.zeroReadRevokedAt > credentials.zeroReadRevokedAt
+        ? configuration : credentials;
+    }
     if (!rows) return credentials === ZERO_PENDING ? ZERO_PENDING : undefined;
     if (!rows.length) return [];
+    if (isZeroRevoked(configuration)) return configuration;
     if (!deployment) return configuration === ZERO_PENDING ? ZERO_PENDING : undefined;
     const facts = factsSchema.safeParse(deployment.displayFacts);
     if (!facts.success) return undefined;
@@ -104,12 +110,14 @@ export function useVaultReplica(userId: string, loadOptions: boolean, loadUsage:
   }, [configuration, credentials, deployment, rows]);
   const options = useMemo(/** Validate the deployment payload against this browser's option contract. */ () => {
     if (!loadOptions) return undefined;
+    if (isZeroRevoked(configuration)) return configuration;
     if (!deployment) return configuration === ZERO_PENDING ? ZERO_PENDING : undefined;
     const parsed = credentialOptionsWireSchema.safeParse(deployment.options);
     return parsed.success ? parsed.data : undefined;
   }, [configuration, deployment, loadOptions]);
   const usage = useMemo(/** A malformed saved report falls back as a whole feed. */ () => {
     if (!loadUsage) return undefined;
+    if (isZeroRevoked(credentials)) return credentials;
     if (!rows) return credentials === ZERO_PENDING ? ZERO_PENDING : undefined;
     const parsed = credentialUsageListWireSchema.safeParse(rows.flatMap(
       /** A cleared report has no answer to display. */ (row) => row.vaultUsage === null ? [] : [row.vaultUsage],
@@ -117,7 +125,7 @@ export function useVaultReplica(userId: string, loadOptions: boolean, loadUsage:
     return parsed.success ? parsed.data : undefined;
   }, [credentials, loadUsage, rows]);
   const endpoints = useMemo(/** Reuse REST decoding after overlaying the projected label and liveness. */ () => {
-    if (endpointRows && typeof endpointRows === "object" && "zeroReadRevokedAt" in endpointRows) return endpointRows;
+    if (isZeroRevoked(endpointRows)) return endpointRows;
     if (!Array.isArray(endpointRows)) return endpointRows === ZERO_PENDING ? ZERO_PENDING : undefined;
     const answers: ModelEndpoint[] = [];
     for (const row of endpointRows) {

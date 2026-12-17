@@ -64,7 +64,7 @@ variable "backup_reader_member" {
   validation {
     condition = (
       can(regex("^(user|serviceAccount):[^[:space:]@]+@[^[:space:]@]+$", var.backup_reader_member)) &&
-      var.backup_reader_member != var.export_initiator_member &&
+      lower(var.backup_reader_member) != lower(var.export_initiator_member) &&
       (startswith(var.backup_reader_member, "user:") ||
       endswith(var.backup_reader_member, "@${var.backup_project_id}.iam.gserviceaccount.com"))
     )

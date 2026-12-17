@@ -268,7 +268,8 @@ export async function fetchAnalysis(
   };
 }
 
-/** Every analysis of *target* the caller may read, newest first. */
+/** Every analysis of *target* the caller may read, newest first. A jobs target
+ * goes in the body: a row names more jobs than a URL can carry. */
 export async function fetchAnalyses(
   target: AnalysisTarget,
   signal?: AbortSignal,
@@ -276,10 +277,13 @@ export async function fetchAnalyses(
 ): Promise<Analysis[]> {
   const query = targetQuery(target);
   if (comparisons) query.set("comparisons", "true");
-  const wire = z.array(analysisWireSchema).parse(
-    await datasetJson(`/analyses?${query}`, signal),
-  );
-  return wire.map(analysisFromWire);
+  const payload = target.kind === "jobs"
+    ? await datasetJson("/analyses/by-jobs", signal, false, "POST", {
+        job_ids: target.jobIds,
+        ...(comparisons ? { comparisons: true } : {}),
+      })
+    : await datasetJson(`/analyses?${query}`, signal);
+  return z.array(analysisWireSchema).parse(payload).map(analysisFromWire);
 }
 
 /** One page of round, run-group and jobs analyses belonging to *source*, newest first. */

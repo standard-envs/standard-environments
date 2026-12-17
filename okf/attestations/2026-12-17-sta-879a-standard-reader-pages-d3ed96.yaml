@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T07:54:10.096249Z"
+  kind: reread
+  status: pass
+  method: "Checked decisions 10 and 11 and the migration consequences against rebuild_benchmark, store_reader_group_pages, the migration FK and the PostgreSQL 18.7 scratch lock sample on b6e076451."
+  details: "Standard partitions and inline evidence share the reader fold. The foreign key blocks benchmark writes until commit, so the migration releases alone."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T07:54:12.493618Z"
+  kind: reread
+  status: pass
+  method: "Checked the reader debt, Model and Standard sections and reader_pages_ms against rebuild_benchmark, _group_pages, _keep_page, reader_group_pages.py and the startup selection in ask_owed_rebuilds."
+  details: "Model and Standard run after the debt step. Documented reader inputs, unavailable groups, empty pages, replacement and startup recovery."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T07:54:14.873767Z"
+  kind: reread
+  status: pass
+  method: "Compared the stored group and evidence paragraphs around lines 2355-2403 with read_leaderboard, leaderboard_snapshots, task_sources and group_page."
+  details: "The Standard builder selects shared sources and scores from reader totals. The serving path is unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T07:54:17.246166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for analyze-board.md, AnalyzeReaderGroupStats, analyze_reader_group_stats, reader_group_pages, reader_pages_ms and reader_folded_evidence. Read the source reference and round conversion paragraph only."
+  details: "Campaign conversion keeps its existing page read. The new private Standard rows have no serving path."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T07:54:19.709220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for db/tables/__init__.py, AnalyzeReaderGroupStats, analyze_reader_group_stats, reader_group_pages, reader_pages_ms and reader_folded_evidence. Checked the package diff and did not read the rest of these notes."
+  details: "The package adds the import and export of AnalyzeReaderGroupStats. No metering, guide, submission or Task QA behavior changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T07:54:19.709220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for db/tables/__init__.py, AnalyzeReaderGroupStats, analyze_reader_group_stats, reader_group_pages, reader_pages_ms and reader_folded_evidence. Checked the package diff and did not read the rest of these notes."
+  details: "The package adds the import and export of AnalyzeReaderGroupStats. No metering, guide, submission or Task QA behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T07:54:19.709220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for db/tables/__init__.py, AnalyzeReaderGroupStats, analyze_reader_group_stats, reader_group_pages, reader_pages_ms and reader_folded_evidence. Checked the package diff and did not read the rest of these notes."
+  details: "The package adds the import and export of AnalyzeReaderGroupStats. No metering, guide, submission or Task QA behavior changed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T07:54:19.709220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for db/tables/__init__.py, AnalyzeReaderGroupStats, analyze_reader_group_stats, reader_group_pages, reader_pages_ms and reader_folded_evidence. Checked the package diff and did not read the rest of these notes."
+  details: "The package adds the import and export of AnalyzeReaderGroupStats. No metering, guide, submission or Task QA behavior changed."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T09:46:27.541846Z"
+  kind: reread
+  status: pass
+  method: "Rechecked reader debt order and migration lock consequences against rebuild_benchmark, the foreign key, migration_retry.py and the 17-parent scratch run at 95a346936."
+  details: "The migration retried after a two-second lock timeout. The successful local CREATE through commit acknowledgement took 9.08 ms."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T09:46:29.898736Z"
+  kind: reread
+  status: pass
+  method: "Rechecked Standard revision metadata against _snapshot_visible, run_group_evidence_allowed and the private and published scratch cases on 95a346936. Checked phase order against both rebuilds, Phase and timed_pass."
+  details: "Private revision counts match the live grant reader. Published snapshots use the shared scope. Reader pages are the eighth logged phase."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T10:57:26.820688Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 10 to 12 after rebasing over PR 4130 and compared rebuild_benchmark, _stored_model_page and reader_stored_page. Did not re-read the rest of the ADR for this check."
+  details: "Decision 11 covers Model serving. Decision 12 covers the separate Standard writer, which runs after Model."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-879a"
+  at: "2026-12-17T10:57:29.595452Z"
+  kind: reread
+  status: pass
+  method: "Checked the Model and Standard build order and Standard storage paragraphs against _compute, _named_runs, _page_runs, _listed_task_ids, benchmark_member_tasks_query, visible_run_scope and _keep_page after the PR 4132 coverage fix."
+  details: "Legacy coverage includes listed members and a selected source in the ordinary audience even when the page has no samples. Hidden sources stay out."

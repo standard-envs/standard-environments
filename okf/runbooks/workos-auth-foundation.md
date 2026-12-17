@@ -123,7 +123,7 @@ supersedes: []
 ## Scope and current evidence
 
 GE's hosted development app uses invite-only WorkOS sign-in until the Production
-cutover in [ADR-0036](../adrs/adr-0036-open-self-signup.md). The existing
+cutover in [ADR-0051](../adrs/adr-0051-open-self-signup.md). The existing
 application is in WorkOS staging. On 2026-10-01 its dashboard was updated to
 allow localhost callback and sign-out URLs on ports 3000 and 3028, preserving
 the hosted defaults and initiate-login URL. New-developer local
@@ -218,7 +218,7 @@ automatically. Deployed configuration belongs in the deployment secret store:
 | `WORKOS_API_KEY` | Empty for local public PKCE; an administrative server key is owner-only |
 | `WORKOS_COOKIE_PASSWORD` | Dedicated randomly generated secret of at least 32 characters |
 | `NEXT_PUBLIC_WORKOS_REDIRECT_URI` | Same callback registered in the dashboard |
-| `WORKOS_COOKIE_MAX_AGE` | The local helper defaults to `28800` seconds (eight hours). The pinned AuthKit Next.js SDK 4.6.3 falls back to 400 days when unset. The hosted override is tracked on STA-102. |
+| `WORKOS_COOKIE_MAX_AGE` | The local helper defaults to `28800` seconds (eight hours). The pinned AuthKit Next.js SDK 4.6.4 falls back to 400 days when unset. The hosted override is tracked on STA-102. |
 
 The build derives `NEXT_PUBLIC_GE_AUTH_BACKEND` from `GE_IDENTITY__BACKEND`; rebuild
 when changing auth mode. Never prefix administrative keys or the cookie password with
@@ -256,7 +256,7 @@ otherwise sign-in keeps invite-only copy and `/auth/start?screen=sign-up` falls
 back to sign-in. Because `GE_WEB_OPEN_SIGN_UP` defaults to `false`, this change
 can merge ahead of Production cutover and activates when `ge-main-web-env` sets
 `GE_WEB_OPEN_SIGN_UP=true` alongside WorkOS Production `allowSignUp: true`
-(ADR-0036). When an admin destructive route returns `403`
+(ADR-0051). When an admin destructive route returns `403`
 `reauthentication_required` (STA-100), the web client sends the browser to
 `/auth/sign-in?returnTo=...&reauth=1`, which forwards `reauth=1` to `/auth/start` so
 `getSignInUrl` sets OIDC `maxAge: 0` (`max_age=0`) and WorkOS forces a fresh sign-in.
@@ -279,6 +279,11 @@ Eight synthetic built-app auth checks passed on 2026-09-07, including query pres
 and spoofed internal/legacy return headers; this does not prove a real-provider login.
 The callback
 uses AuthKit's state/PKCE verification and returns to local setup without launching work.
+Since AuthKit 4.6.4 (pinned 2026-12-15), the callback, proxy and refresh accept an access token
+only with a string `sid`, a numeric `auth_time`, a `sub_profile` absent or `user` and no
+`sub_type`. A cookie whose unexpired token fails that check is cleared without a refresh, so that
+browser signs in again. An expired token still gets a refresh attempt, which needs a usable
+refresh token, and the new token must pass the same check.
 The account menu displays safe profile information and offers server-action sign-out.
 WorkOS returns sign-out to the registered `/auth/signed-out` URI, which redirects
 to `/` and follows the site's normal entry routing. Only `reason=unverified` shows

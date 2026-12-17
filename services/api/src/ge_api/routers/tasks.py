@@ -223,10 +223,7 @@ async def list_tasks(
                 sa.and_(
                     Task.visibility != TaskVisibility.BENCHMARK,
                     *[
-                        sa.or_(
-                            Task.title.icontains(word, autoescape=True),
-                            Task.name.icontains(word, autoescape=True),
-                        )
+                        Task.search_text.contains(word, autoescape=True)
                         for word in words
                     ],
                 ),

@@ -1,0 +1,28 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent10/sta-1020-m4-guides-okf"
+  at: "2026-12-17T00:34:45.376216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uncut git grep -n -E 'datasets\\.rounds|membersByOrdinals|useDatasetLeaderboard(Snapshot)?|zero-dataset-rounds|stored_dataset_rounds|stored dataset rounds|benchmarks-open-a-benchmark|analyze-se-analyze' on okf/architectures/campaigns.md returned 0 matches; rest of note not read."
+  details: "Dependency-only impact from STA-1020-M4 edits to guides and OKF notes."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent10/sta-1020-m4-guides-okf"
+  at: "2026-12-17T00:34:47.821695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uncut git grep -n -E 'datasets\\.rounds|membersByOrdinals|useDatasetLeaderboard(Snapshot)?|zero-dataset-rounds|stored_dataset_rounds|stored dataset rounds|benchmarks-open-a-benchmark|analyze-se-analyze' on okf/architectures/in-app-docs.md returned 0 matches; rest of note not read."
+  details: "Dependency-only impact from STA-1020-M4 edits to guides and OKF notes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent10/sta-1020-m4-guides-okf"
+  at: "2026-12-17T00:34:50.218931Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uncut git grep -n -E 'datasets\\.rounds|membersByOrdinals|useDatasetLeaderboard(Snapshot)?|zero-dataset-rounds|stored_dataset_rounds|stored dataset rounds|benchmarks-open-a-benchmark|analyze-se-analyze' on okf/research/zero-comparison-2026-10-20.md returned 0 matches; rest of note not read."
+  details: "Dependency-only impact from STA-1020-M4 edits to guides and OKF notes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/sta-1020-m4-guides-okf"
+  at: "2026-12-17T00:34:52.610059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uncut git grep -n -E 'datasets\\.rounds|membersByOrdinals|useDatasetLeaderboard(Snapshot)?|zero-dataset-rounds|stored_dataset_rounds|stored dataset rounds|benchmarks-open-a-benchmark|analyze-se-analyze' on okf/architectures/docs-authoring.md returned 3 hits at lines 162-174 naming analyze-se-analyze-where, analyze-se-analyze-diagnosis-p, analyze-se-analyze-issues-p and benchmarks-task-qa-method-p, not our changed blocks (analyze-se-analyze-p, benchmarks-open-a-benchmark-p) or stored-round readers; rest of note not read."
+  details: "Dependency-only impact from STA-1020-M4 edits to guides and OKF notes."

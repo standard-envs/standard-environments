@@ -440,25 +440,36 @@ VM releases. Eligibility now reads that row alongside the CPU family and
 `INSTANCES` rows. Any quota request should list `SSD_TOTAL_GB` and
 `INSTANCES` per region next to `CPUS_ALL_REGIONS` and the CPU family.
 
-## 9. The batch-runner image is a tag built on beast, never a digest in `.env`
+## 9. Batch runner code ships per phase; the image carries its toolchain
 
-The VM-side runner (ge-core + the pinned Harbor fork + a Docker CLI) is the
-one image the platform owns. Twice it lagged the worker: on 2026-09-03 a
-digest pinned in `.env` predated the `gateway_runtime` secret field
-(`run_result_missing`), and that evening another pinned digest still froze
-the claude-code judge to opus/sonnet after the API had accepted haiku, so
-every VM exited 1 with `UnsafeJobEnvironment`. Both were the same defect: a
-pin nobody re-pinned.
+The Batch image carries the pinned Harbor toolchain, Docker CLI plugins, Deno
+and the bootstrap. It does not carry ge-core runtime code for Batch phases. The
+deployed control-plane image supplies prebuilt ge-core and workspace wheels; a
+worker in a local checkout falls back to building them once per process when
+`GE_RUNNER__CODE_WHEELS_DIR` is unset. For each new phase, the worker puts missing wheel
+digests in the shared CAS and names the selected wheel filenames and digests in
+the Batch job. The VM bootstrap verifies and installs those exact bytes. A
+worker-bound phase keeps its selected image and wheel inputs; launch uses the
+stored runner-image digest without a new registry probe. A direct adapter
+launch without a prepared digest may pass the configured tag to Batch on an
+ordinary lookup error such as registry access denial. Reported missing images
+and failed fresh inspections use their refusal or preparation paths.
 
-Now (principal ruling, 2026-09-03): `GE_GCPBATCH__RUNNER_IMAGE` names a
-**tag**, `…/ge/batch-runner:main`; the worker asks the registry for the
-tag's digest at every launch (`RegistryImageResolver`, uncached since 2026-11-21)
-and the Batch job spec carries that digest, so each VM is reproducible
-without anyone editing `.env`. The runner no longer re-reviews selector
-values either; the API reviews them once at submit and the runner injects
-them as given, refusing only token-shaped values and non-selector names.
+The toolchain contract covers the Harbor commit, exported requirements,
+bootstrap bytes and image recipe. Launch preparation checks that contract and
+prepares a compatible image automatically when needed. Changes confined to
+ge-core/workspace runtime wheels need no image rebuild if the Harbor pin,
+toolchain requirements, bootstrap bytes and image recipe stay unchanged. The
+configured `GE_GCPBATCH__RUNNER_IMAGE` may be a tag, such as
+`…/ge/batch-runner:main`, or an explicit digest, such as
+`…/ge/batch-runner@sha256:<digest>`. Worker preparation resolves tags or
+confirms explicit digests, then stores the selected digest for worker-bound
+launches. See
+[runner code ships per job](worker-loop.md#runner-code-ships-per-job-2026-09-23)
+and [automatic runner image preparation](worker-loop.md#automatic-runner-image-preparation-2026-10-01).
 
-Rebuild on beast, from our own registry base, whenever `ge_core` changes:
+Manual image publication on beast remains an operator option. Use our own
+registry base:
 
 ```
 DOCKER_HOST=ssh://beast uv run python scripts/build_batch_runner_image.py \

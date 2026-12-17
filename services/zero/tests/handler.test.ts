@@ -312,7 +312,7 @@ test('canonical member pages are keyset, filtered and task-keyed', /** The query
   requireScalar(ast, 'ordinal', '>', 2);
   requireScalar(ast, 'domain', '=', 'commerce');
   requireScalar(ast, 'category', '=', 'analysis');
-  const searches = conjuncts(ast.where).filter(/** One ILIKE per search word. */ (condition) => condition.type === 'simple' && condition.op === 'ILIKE');
+  const searches = conjuncts(ast.where).filter(/** One LIKE per search word. */ (condition) => condition.type === 'simple' && condition.op === 'LIKE');
   assert.deepEqual(searches.map(/** The word patterns. */ (condition) => condition.right?.value), ['%two%', '%words%']);
   requireExists(ast, 'task_keys', ['task_id'], ['task_id']);
 
@@ -335,6 +335,24 @@ test('canonical member pages are keyset, filtered and task-keyed', /** The query
   const adminViewer = adminAst.related?.find(related => related.subquery.table === 'canonical_task_viewer_counts')?.subquery;
   assert.ok(adminViewer);
   requireScalar(adminViewer, 'key', 'IN', ['audience:evidence', `user:${ACCOUNT}`]);
+});
+
+/** The member search splits and lowers `q` as `catalog_search.split_words` does, keeping punctuation-free U+FEFF. */
+test('canonical member page and count match the pinned words literally, keyed and cursor-free', async () => {
+  const datasetId = '00000000-0000-4000-8000-0000000000cd';
+  const q = 'Ab\u0000ab\u0085﻿';
+  for (const name of ['canonicalBenchmarks.tasks', 'canonicalBenchmarks.taskCount']) {
+    const response = await handleRequest(request(name, {datasetId, after: 4, limit: 3, q}));
+    assert.equal(response.status, 200);
+    const ast: QueryAST = (await response.json()).queries[0].ast;
+    const searches = conjuncts(ast.where).filter(/** Every comparison on the stored search text. */ (condition) =>
+      condition.type === 'simple' && condition.left?.name === 'search_text');
+    assert.deepEqual(searches.map(/** Operator and pattern. */ (condition) => [condition.op, condition.right?.value]),
+      [['LIKE', '%ab%'], ['LIKE', '%﻿%']]);
+    requireExists(ast, 'task_keys', ['task_id'], ['task_id']);
+    const ordinal = conjuncts(ast.where).some(/** The keyset cursor. */ (condition) => condition.left?.name === 'ordinal');
+    assert.equal(ordinal, name === 'canonicalBenchmarks.tasks');
+  }
 });
 
 /** A page past REST's list maximum is not a page of the benchmark task view. */
@@ -581,7 +599,7 @@ test('a runs query is open to the viewer\'s stored keys and nothing else', async
 test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
   const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery, {name: 'tasks.display', args: {taskId}},
     {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}}, {name: 'viewer.generation', args: {}},
-    {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'gatewayCallDeletions.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'repoSources.imports', args: {sourceId: taskId}}, {name: 'agentVerdicts.list', args: {plugin: false}}, {name: 'agentPickCards.own', args: {}},
+    {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'apiKeys.runs', args: {prefix: 'key-a'}}, {name: 'gatewayCallDeletions.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'repoSources.imports', args: {sourceId: taskId}}, {name: 'agentVerdicts.list', args: {plugin: false}}, {name: 'agentPickCards.own', args: {}},
     {name: 'vault.credentials', args: {}}, {name: 'vault.options', args: {}}, {name: 'vault.endpoints', args: {}},
     {name: 'plugins.sources', args: {plugin: 'alert-triage'}}, {name: 'plugins.cards', args: {}}, {name: 'plugins.picks', args: {}}, {name: 'plugins.settings', args: {}}, {name: 'plugins.roleSettings', args: {}},
     {name: 'plugins.runs', args: {plugin: 'run-analysis'}}, {name: 'plugins.conversations', args: {plugin: 'run-analysis'}},
@@ -611,15 +629,17 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'datasets.facetCounts', args: {domainKey: 'finance_accounting', capabilityKey: null}},
     {name: 'datasets.facetState', args: {}},
     {name: 'datasets.viewerOnlyFacetMemberCount', args: {}}, {name: 'datasets.searchWord', args: {word: 'playwright'}},
+    {name: 'datasets.rounds', args: {datasetId: taskId}},
     {name: 'canonicalBenchmarks.tasks', args: {datasetId: taskId, limit: 50}}, {name: 'canonicalBenchmarks.taskCount', args: {datasetId: taskId}},
-    {name: 'canonicalBenchmarks.taskFacets', args: {datasetId: taskId, field: 'domain'}}];
+    {name: 'canonicalBenchmarks.taskFacets', args: {datasetId: taskId, field: 'domain'}},
+    {name: 'canonicalBenchmarks.membersByOrdinals', args: {datasetId: taskId, ordinals: [1]}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The People, Activity and compute usage tables filter `owner_key` directly; those tests are elsewhere, not an EXISTS on a key table.
-  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'gatewayCallDeletions.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own',
+  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'apiKeys.runs', 'gatewayCallDeletions.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own',
     'vault.credentials', 'vault.options', 'vault.endpoints', 'plugins.sources', 'plugins.cards', 'plugins.picks', 'plugins.settings', 'plugins.roleSettings',
     'plugins.runs', 'plugins.conversations', 'harnesses.catalog', 'datasets.list', 'datasets.get',
-    'datasets.facets', 'datasets.facetSummaries', 'datasets.facetCounts', 'datasets.facetState', 'datasets.searchWord',
+    'datasets.facets', 'datasets.facetSummaries', 'datasets.facetCounts', 'datasets.facetState', 'datasets.searchWord', 'datasets.rounds',
     'organizations.named', 'organizations.github', 'githubOrganizations.own',
     'billingOrganizations.usable', 'billingOrganizations.detail', 'billingOrganizations.received',
     'people.accounts', 'people.invitations', 'people.state',

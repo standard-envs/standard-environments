@@ -1,21 +1,22 @@
 import { useEffect, useMemo } from "react";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   type ApiKey,
   type GatewayCallDeletionStatus,
   createApiKey,
   fetchApiKeys,
-  fetchRecordGatewayCalls,
   fetchGatewayCallDeletion,
+  fetchGatewayCallRecords,
+  fetchRecordGatewayCalls,
   requestGatewayCallDeletion,
   revokeApiKey,
   saveRecordGatewayCalls,
 } from "./api-keys-client";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { isQueryAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
+import { isKeyAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { addPendingWrite, applyPending, nextWriteSequence, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { zeroQueryStatus } from "@/lib/zero-query";
@@ -27,6 +28,9 @@ export const apiKeyKeys = {
   recordCalls: (userId: string) => ["record-gateway-calls", userId] as const,
   /** The signed-in account's own deletion status. */
   deletion: (userId: string) => ["gateway-call-deletion", userId] as const,
+  /** One expanded SE key run's ordered indexed calls. */
+  runCalls: (userId: string, prefix: string, runId: string) =>
+    ["gateway-run-calls", userId, prefix, runId] as const,
 };
 
 /** The pending-write key for one account's key list. */
@@ -198,7 +202,7 @@ export function useGatewayCallDeletion(userId: string) {
     if (row.userId !== userId) return undefined;
     return { requested: true, pending: row.pending, generation: row.generation };
   }, [zero, userId]);
-  const refused = isQueryAccessRefused(client.getQueryCache().find({ queryKey: key, exact: true }));
+  const refused = isKeyAccessRefused(client, key);
   // The provider keeps its revocation boundary after the replica reconnects.
   const fallback = !!userId && (refused || providerRevokedAt !== undefined || (replica === undefined && zero !== ZERO_PENDING));
   useLiveSubjects([fallback && liveSubject.gatewayCallDeletion(userId)], key);
@@ -233,9 +237,32 @@ export function useRequestGatewayCallDeletion(userId: string) {
     onSuccess: /** Merge the response with any newer durable status and wake REST fallback once. */ (response, _variables, context) => {
       if (!context || context.userId !== userId || context.revokedAt !== revokedAt) return;
       const queryKey = apiKeyKeys.deletion(context.userId);
-      if (isQueryAccessRefused(client.getQueryCache().find({ queryKey, exact: true }))) return;
+      if (isKeyAccessRefused(client, queryKey)) return;
       client.setQueryData<GatewayCallDeletionStatus>(queryKey, /** Keep the newest committed generation. */ held => newestGatewayCallDeletion(held, response));
       void client.invalidateQueries({ queryKey });
+      void client.invalidateQueries({ queryKey: ["gateway-run-calls", context.userId] });
     },
+  });
+}
+
+/** One expanded run's ordered calls from `/settings/gateway-calls/records`, kept live via `gateway_calls` and deletion wakes. */
+export function useApiKeyRunCalls(userId: string, prefix: string, runId: string, enabled = true) {
+  const active = enabled && !!userId && !!prefix && !!runId;
+  const queryKey = apiKeyKeys.runCalls(userId, prefix, runId);
+  useLiveSubjects(
+    [active && liveSubject.gatewayCalls(userId), active && liveSubject.gatewayCallDeletion(userId)],
+    queryKey,
+  );
+  return useInfiniteQuery({
+    queryKey,
+    initialPageParam: undefined as string | undefined,
+    queryFn: /** Read one page of calls in indexed order for this owner, key prefix, and run. */ ({
+      pageParam,
+      signal,
+    }) => fetchGatewayCallRecords({ seKeyPrefix: prefix, runSummaryId: runId, order: "asc", limit: 50, cursor: pageParam }, signal),
+    getNextPageParam: /** Continue with the API's opaque keyset cursor while more calls exist. */ (page) =>
+      page.nextCursor ?? undefined,
+    enabled: active,
+    staleTime: 0,
   });
 }

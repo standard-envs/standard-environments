@@ -1,0 +1,14 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agy/sta-1058-s6-public-shell"
+  at: "2026-12-17T09:39:51.695285Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with rg for TARGET_DATABASE_URL, prepare_database_target, database_target, ge-cloud-sql-target, libpq, terraform output and mktemp: neither note describes TARGET_DATABASE_URL libpq conninfo quoting or prepare_database_target.sh temp-file replacement (only frontmatter history, cutover.md line 160 sourcing ge-cloud-sql-target.env, and cutover.md line 348 libpq 103-byte socket limit). Neither note was re-read in full in this command."
+  details: "database_target.sh:135 now escapes backslash/quote and single-quotes host and user in TARGET_DATABASE_URL; prepare_database_target.sh assigns each terraform output before writing a temp file and moving it into place; test_migrate_ge_database.sh covers both with fake tools."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "agy/sta-1058-s6-public-shell"
+  at: "2026-12-17T09:39:51.695285Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with rg for TARGET_DATABASE_URL, prepare_database_target, database_target, ge-cloud-sql-target, libpq, terraform output and mktemp: neither note describes TARGET_DATABASE_URL libpq conninfo quoting or prepare_database_target.sh temp-file replacement (only frontmatter history, cutover.md line 160 sourcing ge-cloud-sql-target.env, and cutover.md line 348 libpq 103-byte socket limit). Neither note was re-read in full in this command."
+  details: "database_target.sh:135 now escapes backslash/quote and single-quotes host and user in TARGET_DATABASE_URL; prepare_database_target.sh assigns each terraform output before writing a temp file and moving it into place; test_migrate_ge_database.sh covers both with fake tools."

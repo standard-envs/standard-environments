@@ -205,7 +205,6 @@ resource "google_service_account_iam_member" "worker_uses_runner" {
 variable "batch_worker_token_creators" {
   description = "Principals besides the main VM that may act as the Batch worker."
   type        = set(string)
-  default     = []
 }
 
 resource "google_service_account_iam_member" "worker_impersonators" {

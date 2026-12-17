@@ -1,6 +1,7 @@
 """The canonical member projection: one migration shape and one batched count
 read."""
 
+import re
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,13 +18,10 @@ DATASET = UUID("11111111-1111-4111-8111-111111111111")
 TASK = UUID("22222222-2222-4222-8222-222222222222")
 
 
-def _migration():
-    """Load the projection migration outside Alembic's runner."""
-    path = (
-        Path(__file__).parents[1]
-        / "migrations/versions/20261203_canonical_task_members.py"
-    )
-    spec = spec_from_file_location("canonical_task_members_migration", path)
+def _migration(name: str = "20261203_canonical_task_members.py"):
+    """Load the projection migration, or the one named, outside Alembic's runner."""
+    path = Path(__file__).parents[1] / "migrations/versions" / name
+    spec = spec_from_file_location(f"migration_{path.stem}", path)
     assert spec is not None and spec.loader is not None
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -51,6 +49,24 @@ def test_the_member_projection_pins_the_task_fields_and_maintains_them() -> None
         call.args[0] == "canonical_dataset_task_members"
         for call in op.create_table.call_args_list
     )
+
+
+def test_a_rerun_after_a_failed_search_backfill_replaces_what_it_committed() -> None:
+    """Opening the backfill's autocommit block commits the search trigger's DDL, so a
+    rerun after a failed backfill finds both objects and replaces them."""
+    module = _migration("20261216_member_search_text.py")
+    op = MagicMock()
+    with patch.object(module, "op", op):
+        module.upgrade()
+
+    names = [name for name, _, _ in op.mock_calls]
+    block = names.index("get_context().autocommit_block().__enter__")
+    committed = "\n".join(
+        args[0] for name, args, _ in op.mock_calls[:block] if name == "execute"
+    )
+    assert "CREATE OR REPLACE FUNCTION canonical_member_search_text()" in committed
+    assert "CREATE OR REPLACE TRIGGER canonical_member_search_text" in committed
+    assert not re.search(r"\bCREATE\s+(FUNCTION|TRIGGER)\b", committed)
 
 
 @pytest.mark.anyio

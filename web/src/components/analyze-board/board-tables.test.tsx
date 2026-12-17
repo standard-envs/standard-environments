@@ -85,6 +85,28 @@ it("finds a task by name and shows every task on request", () => {
   expect(screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0].getAttribute("title"))).toContain(v.m.taskName(target));
 });
 
+it("reports a search miss without claiming nothing was recorded after the scope narrows", () => {
+  const base = view();
+  const v = view({ cells: base.m.d.cells.filter((c) => c.config === "c1") });
+  const { rerender } = render(<TaskTable v={v} metric="reward" ids={v.m.order} />);
+  fireEvent.change(screen.getByLabelText("Search tasks"), { target: { value: "absent" } });
+  rerender(<TaskTable v={{ ...v, lineup: ["c0"], showAll: () => undefined }} metric="reward" ids={["c0"]} />);
+  expect(screen.getByText(/0 of 0 tasks match/)).toBeVisible();
+  expect(screen.queryByText(/No values recorded/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+});
+
+it("keeps a task search editable when Lineup clears and offers All only for matching cells", () => {
+  const v = view();
+  const { rerender } = render(<TaskTable v={v} metric="reward" ids={v.m.order} />);
+  fireEvent.change(screen.getByLabelText("Search tasks"), { target: { value: "absent" } });
+  rerender(<TaskTable v={{ ...v, lineup: [], showAll: () => undefined }} metric="reward" ids={[]} />);
+  expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Search tasks"), { target: { value: v.m.taskName(v.m.tasks[0]) } });
+  expect(screen.getByRole("button", { name: "Show all" })).toBeVisible();
+  expect(screen.queryByRole("table")).toBeNull();
+});
+
 it("says when no task's discrimination can be significant at this group count", () => {
   const v = view();
   const tasks = v.m.tasks.map((task) => ({ task, field_mean: 0.5, spread: 0.2, discrimination: 0.5, discrimination_significant: false, saturated: false }));

@@ -3,7 +3,7 @@ import { markRedline } from "./document-redline";
 
 const CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; "
   + "connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; "
-  + "form-action 'none'; navigate-to 'none'";
+  + "form-action 'none'";
 
 /** A frozen review document as `human_review_renderer._document` writes it. */
 function frozen(body: string): string {

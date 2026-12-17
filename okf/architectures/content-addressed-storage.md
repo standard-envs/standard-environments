@@ -5,6 +5,8 @@ description: "Repository-wide Content-Addressed Storage (CAS) design using SHA-2
 resource: "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
 covers:
   - "packages/ge-core/src/ge_core/gcs_http.py"
+  - "packages/ge-core/src/ge_core/gcs_locations.py"
+  - "packages/ge-core/src/ge_core/config.py"
 tags:
   - architecture
   - cas
@@ -146,6 +148,45 @@ gets `PreconditionFailed` and settles the object by size and MD5 instead of
 re-sending it. A `put_stream` over 2 MiB reads its stream once, so its upload is never
 retried; it refreshes an expired token through the retried path first, so a refresh that
 loses the network does not fail the upload.
+
+When `GcsStorage` creates its own client, it lists one object to check access.
+A failed list still stops startup. After a successful list, the adapter tries
+to load bucket metadata. It retries transient errors separately for each call.
+A denied or failed metadata read leaves placement unknown and the store usable.
+An injected client makes no startup requests.
+
+`GcsStorage.location` and `data_locations` expose the lowercase bucket code and
+custom member regions. `placement_known` requires a matching GCS location type
+and code. A single region like `us-east1`, a multi-region like `us` or a predefined
+pair like `nam4` has no custom members. A configurable dual-region must report
+exactly two distinct regional codes for its area. Missing, duplicate or extra
+entries leave placement unknown even when the filtered set contains two regions.
+
+`ge_core.gcs_locations` follows the [Cloud Storage location tables](https://cloud.google.com/storage/docs/locations)
+checked on 2026-12-15. They list 43 regions, three multi-regions, six predefined
+pairs and eight configurable areas. The configurable pairs exclude predefined
+pairs. The Frankfurt–Berlin and Milan–Turin pairs use `de` and `it` respectively.
+`us-east5` pairs only with `us-central1` or `us-east1`. Unsupported locations,
+including zonal buckets, leave placement unknown.
+
+`StorageSettings.region` and `StorageSettings.data_locations` hold configuration
+independently of SDK evidence. The adapter does not determine billing routes.
+
+`GcsStorage.bytes_read` and `LocalFileStorage.bytes_read` count the CAS object
+payload bytes each adapter has received since it opened. Each leaf read adds what it
+got back, once: a whole read, a prefix, a range, each chunk of a verified or
+generation-pinned stream, and each downloaded blob or archive file, including the
+download a duplicate GCS put makes when the bucket has no MD5 to compare. A layered
+materialise counts its manifest plus its blobs, and an object read twice counts
+twice. Bytes count when they arrive, so an object that then fails its digest check
+still counts, and a failed request whose partial bytes never came back counts
+nothing. The GCS adapter counts on the download's own worker thread when the
+download returns, so a read whose caller was cancelled still counts. A file
+download cancelled mid-write waits for the write to finish, then deletes the file.
+Staged-upload reads (`open_staged`) do not count. Request and protocol overhead is
+not included, so the total is not a wire byte count. Reads finish on several
+threads, so the counter updates under a lock. Nothing reads it yet. The Batch
+runner wiring into `PhaseUsage.cas_read_bytes` ships separately (STA-988).
 
 This correction checks `_key_for` in `gcs_storage.py`. The broader storage
 invariants below still require the validation listed in the

@@ -1,0 +1,30 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-857-owner-trace"
+  at: "2026-12-15T05:49:11.575055Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note with rg -nio 'behind[-_ ]?forks?|update all|useZeroCustomBenchmark|useBehindForksSummary|customBenchmarks\\.get|zero-reads(\\.test)?\\.tsx|zero-display-sync|datasets/custom-benchmarks|owner.{0,20}summary|summary.{0,20}owner'. The references concern other reads. I did not reread the full note or verify its other claims against their implementations."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-857-owner-trace"
+  at: "2026-12-15T05:49:11.575055Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note with rg -nio 'behind[-_ ]?forks?|update all|useZeroCustomBenchmark|useBehindForksSummary|customBenchmarks\\.get|zero-reads(\\.test)?\\.tsx|zero-display-sync|datasets/custom-benchmarks|owner.{0,20}summary|summary.{0,20}owner'. The references concern other reads. I did not reread the full note or verify its other claims against their implementations."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-857-owner-trace"
+  at: "2026-12-15T05:49:11.575055Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note with rg -nio 'behind[-_ ]?forks?|update all|useZeroCustomBenchmark|useBehindForksSummary|customBenchmarks\\.get|zero-reads(\\.test)?\\.tsx|zero-display-sync|datasets/custom-benchmarks|owner.{0,20}summary|summary.{0,20}owner'. The references concern other reads. I did not reread the full note or verify its other claims against their implementations."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-857-owner-trace"
+  at: "2026-12-15T05:49:11.575055Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note with rg -nio 'behind[-_ ]?forks?|update all|useZeroCustomBenchmark|useBehindForksSummary|customBenchmarks\\.get|zero-reads(\\.test)?\\.tsx|zero-display-sync|datasets/custom-benchmarks|owner.{0,20}summary|summary.{0,20}owner'. The references concern other reads. I did not reread the full note or verify its other claims against their implementations."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-857-owner-trace"
+  at: "2026-12-15T05:49:11.575055Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note with rg -nio 'behind[-_ ]?forks?|update all|useZeroCustomBenchmark|useBehindForksSummary|customBenchmarks\\.get|zero-reads(\\.test)?\\.tsx|zero-display-sync|datasets/custom-benchmarks|owner.{0,20}summary|summary.{0,20}owner'. The references concern other reads. I did not reread the full note or verify its other claims against their implementations."

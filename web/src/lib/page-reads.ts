@@ -49,9 +49,9 @@ function current(): Navigation | undefined {
 /** Milliseconds from the page view's start to *at*, zero for a milestone it found already passed; null if it never came. */
 const since = (nav: Navigation, at: number | undefined): number | null => (at === undefined ? null : Math.round(Math.max(0, at - nav.origin)));
 
-/** The sync token came back. */
-export function markToken(): void {
-  tokenAt ??= performance.now();
+/** The sync token came back: now, or *at*, when its JSON completed before the page could take it. */
+export function markToken(at = performance.now()): void {
+  tokenAt ??= at;
 }
 
 /** The Zero client reported connected. */

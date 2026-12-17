@@ -18,17 +18,16 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from typing import Any
 
-import restless
 from fastapi import FastAPI, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import Response
-from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
 from ge_api.db.background import run_beside, stop_beside
@@ -195,7 +194,8 @@ from ge_api.settings import (
 from ge_core.adapters.factory import build_object_storage, build_services
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.adapters.oidc_identity import workos_provider
-from ge_core.config import get_settings
+from ge_core.config import IdentityBackend, Settings, get_settings
+from ge_core.ports.identity import IdentityProvider
 from ge_core.process_logging import configure_process_logging, start_cpu_line
 
 logger = logging.getLogger(__name__)
@@ -217,56 +217,10 @@ def _receive_live_change(connection: Any, pid: int, channel: str, payload: str) 
     )
 
 
-def _build_restless_client(settings: ApiSettings | None = None) -> restless.Restless:
-    restless_key = (settings or get_api_settings()).restless_key
-    return restless.Restless(
-        restless_key.get_secret_value() if restless_key is not None else None
-    )
-
-
-restless_client = _build_restless_client()
-
-
-def _restless_request_context_factory(
-    client: restless.Restless,
-) -> Callable[[restless.RequestInfo], dict[str, object]]:
-    def request_context(request: restless.RequestInfo) -> dict[str, object]:
-        authorization = request.header("authorization")
-        return {
-            "api_key": client.mask(authorization),
-        }
-
-    return request_context
-
-
-restless_client.setup(_restless_request_context_factory(restless_client))
-
-
-_RESTLESS_CAPTURE_ALLOWLIST = frozenset(
-    {
-        ("GET", "/health"),
-        ("GET", "/health/ready"),
-    }
-)
-
-
-class _RestlessCaptureBoundary:
-    """Capture only explicitly reviewed low-sensitivity HTTP routes."""
-
-    def __init__(self, application: ASGIApp, monitored_application: ASGIApp) -> None:
-        self.application = application
-        self.monitored_application = monitored_application
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        capture_key = (scope.get("method", ""), scope.get("path", ""))
-        application = self.application
-        if (
-            scope["type"] == "http"
-            and capture_key in _RESTLESS_CAPTURE_ALLOWLIST
-            and not scope.get("query_string")
-        ):
-            application = self.monitored_application
-        await application(scope, receive, send)
+type OidcFactory = Callable[
+    [Settings, ApiSettings, async_sessionmaker[AsyncSession]],
+    AbstractAsyncContextManager[IdentityProvider],
+]
 
 
 @asynccontextmanager
@@ -275,14 +229,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     either ends."""
     stop_timing_steps = time_loop_steps(asyncio.get_running_loop())
     try:
-        async with _ports_lifespan(app):
-            yield
+        async with AsyncExitStack() as resources:
+            resources.push_async_callback(dispose_engine)
+            async with _ports_lifespan(app, resources):
+                yield
     finally:
         stop_timing_steps()
 
 
 @asynccontextmanager
-async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def _ports_lifespan(
+    app: FastAPI, resources: AsyncExitStack
+) -> AsyncIterator[None]:
     """Build the ports once, log what this deployment cannot do, close them on exit."""
     api_settings: ApiSettings = (
         getattr(app.state, "api_settings", None) or get_api_settings()
@@ -292,19 +250,28 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.api_settings = api_settings
     app.state.stream_shutdown = asyncio.Event()
     app.state.sessionmaker = get_sessionmaker(api_settings)
-    workos_users = None
-    if core_settings.identity.backend == "oidc" and api_settings.workos_api_key:
-        workos_users = WorkOSUsers(
-            api_settings.workos_api_key.get_secret_value(),
-            workos_provider(core_settings.identity),
-        )
-    app.state.workos_users = workos_users
-    principal_repository = DatabasePrincipalRepository(
-        app.state.sessionmaker, workos_users=workos_users
-    )
+    app.state.workos_users = None
+    oidc_factory: OidcFactory | None = getattr(app.state, "oidc_factory", None)
+    provider = None
+    principal_repository = None
+    if core_settings.identity.backend is IdentityBackend.OIDC:
+        if api_settings.workos_api_key:
+            app.state.workos_users = WorkOSUsers(
+                api_settings.workos_api_key.get_secret_value(),
+                workos_provider(core_settings.identity),
+            )
+        if oidc_factory is not None:
+            provider = await resources.enter_async_context(
+                oidc_factory(core_settings, api_settings, app.state.sessionmaker)
+            )
+        else:
+            principal_repository = DatabasePrincipalRepository(
+                app.state.sessionmaker, workos_users=app.state.workos_users
+            )
     app.state.services = build_services(
         core_settings,
         principal_repository=principal_repository,
+        oidc_provider=provider,
         api_key_authenticator=ApiKeyRepository(
             app.state.sessionmaker,
             key_prefix=core_settings.identity.api_key_prefix,
@@ -477,7 +444,6 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
                     raise first_error
             finally:
                 await cancel_inflight_harness_syncs()
-                await dispose_engine()
 
 
 async def _validation_error_without_echo(
@@ -525,7 +491,6 @@ def _is_authoring_path(path: str) -> bool:
     return (
         path == "/drafts"
         or path.startswith("/drafts/")
-        or path.startswith("/app-catalog/")
         or (path.startswith("/tasks/") and path.endswith("/drafts"))
         or (
             path.startswith("/tasks/")
@@ -740,8 +705,10 @@ def _redact(value: object) -> object:
 _RELAY_PLUGIN_PATH = re.compile(r"(/relay/plugin/)[^\s/?\"]+")
 
 
-def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
-    """Build the API application and its routes."""
+def create_app(
+    api_settings: ApiSettings | None = None, *, oidc_factory: OidcFactory | None = None
+) -> FastAPI:
+    """Build the API. Include additional routers before the first OpenAPI read."""
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
     settings = api_settings or get_api_settings()
     app = TimedFastAPI(
@@ -756,6 +723,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         ),
     )
     app.state.api_settings = settings
+    app.state.oidc_factory = oidc_factory
     app.state.stream_shutdown = asyncio.Event()
 
     app.add_middleware(
@@ -880,4 +848,4 @@ def _publish_streamed_body_schemas(app: FastAPI) -> None:
 
 
 fastapi_app = create_app()
-app = _RestlessCaptureBoundary(fastapi_app, restless_client.asgi(fastapi_app))
+app = fastapi_app

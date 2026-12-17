@@ -27,7 +27,7 @@ resource "google_storage_bucket" "exports" {
     precondition {
       condition = alltrue([
         for instance in data.google_sql_database_instance.source :
-        var.backup_reader_member != "serviceAccount:${instance.service_account_email_address}"
+        lower(var.backup_reader_member) != lower("serviceAccount:${instance.service_account_email_address}")
       ])
       error_message = "A source SQL instance account cannot also read the backup bucket."
     }

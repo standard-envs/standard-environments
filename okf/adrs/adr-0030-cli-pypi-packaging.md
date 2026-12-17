@@ -29,6 +29,7 @@ sources:
   - "packages/ge-cli-core/pyproject.toml"
   - "packages/ge-cli-core/hatch_build.py"
   - "landing/src/pages/docs/cli.astro"
+  - "landing/tests/landing-build.test.mjs"
   - "packages/ge-core/src/ge_core/harbor/source_identity.py"
   - "packages/ge-cli-core/src/ge_cli_core/scrubber.py"
   - "packages/ge-cli-core/src/ge_cli_core/secret_scan.py"
@@ -64,6 +65,20 @@ links:
 ---
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
+
+## Release update, 2026-12-15
+
+The PyPI distributions are `standardenvs` and `standardenvs-core`. The first
+installs `se` and its `ge` alias. PyPI already lists unrelated projects under
+`se` and `se-cli`. The original decision below uses the workspace names
+`ge-cli` and `ge-cli-core`. The Python imports remain `ge_cli` and `ge_cli_core`.
+
+PyPI rejected two pending projects with identical publisher settings.
+Each package now uses its own environment on each index and uploads only
+its directory from the shared artifact. Both TestPyPI jobs must finish
+before production review. The [release runbook](../runbooks/cli-pypi-release.md)
+lists the four environments and both approvals for
+[STA-790](https://linear.app/standard-environments/issue/STA-790).
 
 ## Status
 
@@ -239,10 +254,13 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   floor on 2026-12-17.
 - **Public package links (STA-855).** Both distributions point Documentation at
   `https://standardenvs.com/docs/cli`, served as a static landing page without a sign-in,
-  and Support at the public contact page. The guide gives prerequisites before the
-  first verified PyPI release. The release runbook describes when to add versioned
-  install commands. The repository and issue tracker URLs are omitted while the
-  repository is private. D4 removes internal references from the
+  and Support at the public contact page. The public and in-app guides give versioned
+  install commands after the first verified PyPI release, 0.1.0. The release runbook
+  covers how to update both guides. The landing build test checks the public
+  install commands and the link from `llms.txt`. Both manifests publish Repository at
+  `https://github.com/standard-envs/standard-environments` and Issues at
+  `https://github.com/standard-envs/standard-environments/issues`, added once
+  the repository became public. D4 removes internal references from the
   published distributions before the first release. STA-855 cleans up the package
   manifests, and STA-854 tracks the source and README scrub.
 - **Trusted Publishing (STA-790).** A `cli-v<version>` tag must match both
@@ -251,18 +269,21 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   and its build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
   GitHub serializes runs by event and ref, so manual builds queue separately
   from tag pushes. TestPyPI receives the artifact first.
-  Approval in the `pypi` environment releases that same artifact to PyPI.
+  The original workflow used a single `pypi` approval. Since 2026-12-15,
+  `pypi` publishes `standardenvs-core` and `pypi-cli` publishes `standardenvs`.
+  Approve core first, then approve the CLI once its dependency is available.
   Manual dispatch builds only.
-  Before registering the PyPI publishers or pushing the first CLI tag, the
-  repository owner must confirm the plan supports required reviewers on `pypi`,
-  make the repo public, or use GitHub Enterprise. The
+  The repository is public as `standard-envs/standard-environments`, so its
+  plan supports required reviewers on `pypi`. The
   [release runbook](../runbooks/cli-pypi-release.md) covers environment setup,
   registration and release approval.
 
 ## Release setup
 
-Register `ge-cli-core` and `ge-cli` on both indexes and confirm the protected PyPI
-environment before the first tagged release (D6).
+The 2026-12-15 update to D6 requires registering `standardenvs-core` and
+`standardenvs` on both indexes. Confirm the tag rules on all four environments
+and required reviewers on both production environments before tagging.
+See the [publisher table](../runbooks/cli-pypi-release.md#one-time-setup).
 
 ## Alternatives considered
 

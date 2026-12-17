@@ -12,8 +12,9 @@ import shutil
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from ge_cli_core.harbor.safe_read import read_confined_text, resolve_chosen_root
 from ge_core.harbor.regrade_policy import agent_outputs_recorded, collection_lost
@@ -60,8 +61,68 @@ class PhaseUsage(BaseModel):
     #: The container limits trials ran under; None is the task's declaration.
     limit_cpus: int | None = None
     limit_memory_mib: int | None = None
+    #: Exact CAS bytes read and AR bytes pulled (total and per registry region).
+    cas_read_bytes: int | None = None
+    registry_pull_bytes: int | None = None
+    registry_pull_bytes_by_region: dict[str, int] | None = None
+    #: Raw host NIC deltas skipping lo/Docker; other overlays may remain and these
+    #: sums cannot alone establish a billable pull or Cloud NAT bytes.
+    net_rx_bytes: int | None = None
+    net_tx_bytes: int | None = None
     samples: int = 0
     interval_seconds: float = SAMPLE_SECONDS
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_transfer_bytes(cls, data: Any) -> Any:
+        """Normalize malformed, negative, or conflicting transfer counters to None."""
+        if not isinstance(data, Mapping):
+            return data
+        out = dict(data)
+        for field in ("cas_read_bytes", "net_rx_bytes", "net_tx_bytes"):
+            if field in out:
+                out[field] = _non_negative_byte_count(out[field])
+        raw_total = out.get("registry_pull_bytes")
+        raw_map = out.get("registry_pull_bytes_by_region")
+        has_total = raw_total is not None
+        has_map = raw_map is not None
+        norm_total = _non_negative_byte_count(raw_total) if has_total else None
+        norm_map = _normalized_region_bytes(raw_map) if has_map else None
+        bad_total = has_total and norm_total is None
+        bad_map = has_map and norm_map is None
+        conflict = (
+            norm_total is not None
+            and norm_map is not None
+            and norm_total != sum(norm_map.values())
+        )
+        if bad_total or bad_map or conflict:
+            norm_total = None
+            norm_map = None
+        if "registry_pull_bytes" in out or bad_total or bad_map or conflict:
+            out["registry_pull_bytes"] = norm_total
+        if "registry_pull_bytes_by_region" in out or bad_total or bad_map or conflict:
+            out["registry_pull_bytes_by_region"] = norm_map
+        return out
+
+
+def _non_negative_byte_count(value: Any) -> int | None:
+    """Return *value* if it is a non-negative `int` (not `bool`), else None."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _normalized_region_bytes(value: Any) -> dict[str, int] | None:
+    """Return a non-negative `str -> int` map from *value*, or None if malformed."""
+    if not isinstance(value, Mapping):
+        return None
+    normalized: dict[str, int] = {}
+    for region, count in value.items():
+        parsed = _non_negative_byte_count(count)
+        if not isinstance(region, str) or not region or parsed is None:
+            return None
+        normalized[region] = parsed
+    return normalized
 
 
 def size_mib(text: str) -> int | None:
@@ -93,6 +154,56 @@ def vm_memory_mib(meminfo: str) -> tuple[int, int] | None:
         return None
     total = fields["MemTotal"] // 1024
     return total - fields["MemAvailable"] // 1024, total
+
+
+#: Docker virtual interface prefixes excluded from raw `/proc/net/dev` snapshots.
+_IGNORED_NET_PREFIXES = ("docker", "br-", "veth")
+
+
+def vm_net_bytes(text: str) -> dict[str, tuple[int, int]]:
+    """Parse raw `(rx_bytes, tx_bytes)` skipping lo/Docker; other overlays remain."""
+    result: dict[str, tuple[int, int]] = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        iface, rest = line.split(":", 1)
+        name = iface.strip()
+        if not name or name == "lo" or name.startswith(_IGNORED_NET_PREFIXES):
+            continue
+        cols = rest.split()
+        if (
+            len(cols) < 9
+            or not (cols[0].isascii() and cols[0].isdigit())
+            or not (cols[8].isascii() and cols[8].isdigit())
+        ):
+            continue
+        result[name] = (int(cols[0]), int(cols[8]))
+    return result
+
+
+def read_net_dev(
+    path: Path = Path("/proc/net/dev"),
+) -> dict[str, tuple[int, int]] | None:
+    """Read host NIC byte counters from *path*, returning None when unreadable."""
+    try:
+        return vm_net_bytes(path.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return None
+
+
+def net_dev_delta(
+    start: Mapping[str, tuple[int, int]], end: Mapping[str, tuple[int, int]]
+) -> tuple[int, int]:
+    """Sum non-negative `(rx_bytes, tx_bytes)` deltas for NICs in both snapshots."""
+    rx = tx = 0
+    for iface, (end_rx, end_tx) in end.items():
+        start_pair = start.get(iface)
+        if start_pair is None:
+            continue
+        start_rx, start_tx = start_pair
+        rx += max(end_rx - start_rx, 0)
+        tx += max(end_tx - start_tx, 0)
+    return rx, tx
 
 
 def verifier_timeouts(job_output: Path) -> int:

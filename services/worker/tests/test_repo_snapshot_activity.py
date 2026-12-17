@@ -81,3 +81,31 @@ async def test_a_refresh_for_a_disconnected_source_returns_quietly(monkeypatch) 
     await activities.snapshot(str(uuid4()))
 
     session.commit.assert_not_awaited()
+
+
+async def test_a_refresh_disconnected_during_read_skips_legacy(monkeypatch) -> None:
+    """A source deleted during GitHub authorization has nothing left to resolve."""
+    session = SimpleNamespace(commit=AsyncMock())
+
+    @asynccontextmanager
+    async def sessions():
+        """The refresh's session."""
+        yield session
+
+    monkeypatch.setattr(
+        RepoImportActivities, "_github_app", lambda _self: _github_app()
+    )
+    monkeypatch.setattr(
+        repo_imports, "load_repo_source_by_id", AsyncMock(return_value=object())
+    )
+    monkeypatch.setattr(
+        repo_imports, "read_sets", AsyncMock(side_effect=RepoSourceNotFound("gone"))
+    )
+    legacy = AsyncMock()
+    monkeypatch.setattr(repo_imports, "resolve_legacy", legacy)
+    activities = RepoImportActivities(sessions, object(), object())  # type: ignore[arg-type]
+
+    await activities.snapshot(str(uuid4()))
+
+    legacy.assert_not_awaited()
+    session.commit.assert_awaited_once()

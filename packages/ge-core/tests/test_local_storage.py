@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import hashlib
+import io
 import json
 import os
 import threading
@@ -17,6 +18,7 @@ from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.config import Settings, StorageBackend, StorageSettings
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import drain
 
 
 @pytest.fixture
@@ -493,3 +495,108 @@ async def test_a_cancelled_rebuild_waits_for_its_copy_thread(
     with pytest.raises(asyncio.CancelledError):
         await pending
     assert not returned_early and finished.is_set()
+
+
+async def test_bytes_read_counts_each_cas_payload_once_at_its_leaf_read(
+    storage: LocalFileStorage, tmp_path: Path
+) -> None:
+    """The same read paths as GCS count the bytes they read, a composed read once."""
+    payload = b"leading and trailing bytes"
+    tree = tmp_path / "tree"
+    (tree / "sub").mkdir(parents=True)
+    (tree / "a.txt").write_bytes(b"alpha")
+    (tree / "sub" / "b.txt").write_bytes(b"bravo!")
+    stored = await storage.put_bytes(payload)
+    layered = await storage.put_dir_layered(tree)
+    archive = await storage.put_dir(tree)
+    manifest_size = await storage.stat(layered.digest)
+    reads = [
+        (storage.get_bytes(stored.digest), len(payload)),
+        (storage.get_bytes(stored.digest), len(payload)),
+        (storage.get_prefix(stored.digest, 7), 7),
+        (asyncio.to_thread(storage.read_range, stored.digest, 3, 9), 7),
+        (
+            asyncio.to_thread(
+                drain,
+                storage.open_reader(
+                    stored.digest, expected_size=len(payload), chunk_bytes=5
+                ),
+            ),
+            len(payload),
+        ),
+        (storage.materialise_dir(layered.digest, tmp_path / "m"), manifest_size + 11),
+        (storage.extract_dir(archive.digest, tmp_path / "x"), archive.size_bytes),
+    ]
+
+    assert storage.bytes_read == 0
+    for read, size in reads:
+        before = storage.bytes_read
+        await read
+        assert storage.bytes_read - before == size
+
+
+async def test_bytes_read_leaves_staged_upload_reads_out(
+    storage: LocalFileStorage,
+) -> None:
+    """Reading back a staged upload is not a CAS read, so the counter stays zero."""
+    data = b"staged bytes\n"
+    await storage.put_staged("s1-0", io.BytesIO(data), size=len(data))
+
+    with storage.open_staged("s1-0").stream as stream:
+        assert stream.read() == data
+
+    assert storage.bytes_read == 0
+
+
+async def test_bytes_read_sums_concurrent_reads_exactly(
+    storage: LocalFileStorage,
+) -> None:
+    """Reads finish on worker threads and the loop at once; none is lost."""
+    payload = bytes(range(256)) * 4
+    stored = await storage.put_bytes(payload)
+
+    def ranges() -> None:
+        """Read the object one byte at a time from a worker thread."""
+        for offset in range(len(payload)):
+            storage.read_range(stored.digest, offset, offset)
+
+    await asyncio.gather(
+        *(asyncio.to_thread(ranges) for _ in range(4)),
+        *(storage.get_bytes(stored.digest) for _ in range(8)),
+    )
+
+    assert storage.bytes_read == 12 * len(payload)
+
+
+async def test_bytes_read_counts_a_read_whose_caller_was_cancelled(
+    storage: LocalFileStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As in the GCS adapter, a cancel while the read thread runs propagates, and the
+    bytes that thread then reads still count."""
+    stored = await storage.put_bytes(b"cancelled but read")
+    started, release, counted = threading.Event(), threading.Event(), threading.Event()
+    read_bytes, count = Path.read_bytes, storage._count_read
+
+    def blocked(path: Path) -> bytes:
+        """Hold the read until its caller has been cancelled."""
+        started.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("read was never released")
+        return read_bytes(path)
+
+    def counting(received: int) -> None:
+        """Count as the adapter does, then say so."""
+        count(received)
+        counted.set()
+
+    monkeypatch.setattr(Path, "read_bytes", blocked)
+    monkeypatch.setattr(storage, "_count_read", counting)
+    pending = asyncio.create_task(storage.get_bytes(stored.digest))
+    assert await asyncio.to_thread(started.wait, 5)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    release.set()
+
+    assert await asyncio.to_thread(counted.wait, 5)
+    assert storage.bytes_read == len(b"cancelled but read")

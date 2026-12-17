@@ -56,6 +56,7 @@ def _index(model: Any, name: str) -> sa.Index:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("busy_reconcile")
 async def test_review_sweep_filter_is_the_reviewed_index_predicate() -> None:
     """The repair sweep's filter is the partial index's predicate, so the planner can
     read the few reviewed rows instead of the whole table."""
@@ -76,7 +77,10 @@ async def test_review_sweep_filter_is_the_reviewed_index_predicate() -> None:
     predicate = str(index.dialect_options["postgresql"]["where"])
     sweep = next(
         stmt
-        for stmt in recorder.statements
+        for query in recorder.statements
+        for node in visitors.iterate(query)
+        if isinstance(node, sa.CTE) and isinstance(node.element, sa.Select)
+        for stmt in [node.element]
         if "FOR UPDATE OF run_group_tasks"
         in str(stmt.compile(dialect=postgresql.dialect()))
     )

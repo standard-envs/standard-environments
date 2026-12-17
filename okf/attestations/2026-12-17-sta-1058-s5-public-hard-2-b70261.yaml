@@ -1,0 +1,7 @@
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent4/sta-1058-s5-public-hard-2"
+  at: "2026-12-17T13:58:22.951737Z"
+  kind: reread
+  status: pass
+  method: "Read the step 4 and Upgrade passages at 34a94746f (lines 136\u2013159 and 205\u2013220) against infra/temporal/provision.sh groups and hashes (48\u201364), firewall restart (129\u2013137), proxy, schema error handling and server activation (148\u2013206) and tailnet join (219\u2013238). No verification of other sections or the live VM."
+  details: "The firewall records both files after a successful restart. Adding two CLI binaries changes the Temporal hash on existing hosts. Setup requires the missing schema_version table error from the update, and other failures exit 5."

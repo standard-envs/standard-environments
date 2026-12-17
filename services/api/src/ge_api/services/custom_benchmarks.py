@@ -36,7 +36,11 @@ from ge_api.services.benchmark_access import (
 from ge_api.services.page_keys import close_benchmark_pages
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import graded_counts
-from ge_api.services.task_access import is_published, public_benchmark
+from ge_api.services.task_access import (
+    is_published,
+    public_benchmark,
+    unapproved_origin,
+)
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY, TaxonomyAxis
@@ -618,6 +622,12 @@ async def archive_custom_benchmark(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> CustomBenchmark:
     """Stamps a live benchmark archived; its members and runs are kept."""
+    from ge_api.services.human_review_access import lock_benchmark_reviews
+
+    # Edit access first, unlocked, so a refused caller takes no review key; the key is
+    # before the row, so a review writer commits first or reads the archive (STA-900).
+    await load_owned(session, principal, benchmark_id, edit=True)
+    await lock_benchmark_reviews(session, benchmark_id)
     benchmark = await load_owned(
         session, principal, benchmark_id, for_no_key_update=True, edit=True
     )
@@ -629,17 +639,19 @@ async def archive_custom_benchmark(
     await lock_benchmark_writes(session, benchmark_id)
     benchmark.archived_at = datetime.now(UTC)
     benchmark.updated_at = benchmark.archived_at
-    if is_published(benchmark):
-        from ge_api.services.campaigns import end_benchmark_campaigns
-
-        await end_benchmark_campaigns(session, benchmark_id)
-        await publication_changed(session)
-        await close_benchmark_pages(session, benchmark_id)
     await close_listing(session, benchmark_id)
     from ge_api.services.canonical_task_counts import queue_benchmark_families
 
     await queue_benchmark_families(session, benchmark_id)
-    await session.flush()
+    if is_published(benchmark):
+        from ge_api.services.campaigns import end_benchmark_campaigns
+
+        await publication_changed(session)
+        await close_benchmark_pages(session, benchmark_id)
+        await session.flush()
+        await end_benchmark_campaigns(session, benchmark_id, mark_boards=True)
+    else:
+        await session.flush()
     return benchmark
 
 
@@ -743,6 +755,8 @@ async def _follow_dropped(
     benchmark_id: UUID,
     dropped: Collection[UUID],
     extra: Collection[UUID] = (),
+    *,
+    mark_boards: bool = False,
 ) -> None:
     """Follow the carries a dropped member's publication kept counting, as a task change
     does; the rows the member and publish triggers queued project first."""
@@ -756,6 +770,10 @@ async def _follow_dropped(
     # A close with no queued scores still needs the owner's lock before its outside
     # score read. The benchmark row allows the regrade's board FK key share.
     await lock_owners(session, [benchmark_id])
+    if mark_boards:
+        from ge_api.services.analyze_stats import mark_publication_scope_boards
+
+        await mark_publication_scope_boards(session, benchmark_id)
     families = changed | set((await _member_families(session, dropped)).values())
     await follow_queued_jobs(
         session, projected, extra, families=families, withdrawing=True
@@ -767,6 +785,8 @@ async def follow_closed(
     session: AsyncSession,
     benchmark_id: UUID,
     extra: Collection[UUID] = (),
+    *,
+    mark_boards: bool = False,
 ) -> None:
     """Follow the carries a closing benchmark's members held; its own live campaigns
     (*extra*) lock FOR UPDATE with the touched ones in one id-sorted pass."""
@@ -776,7 +796,9 @@ async def follow_closed(
             CustomBenchmarkTask.benchmark_id == benchmark_id
         )
     )
-    await _follow_dropped(session, benchmark_id, set(members), extra)
+    await _follow_dropped(
+        session, benchmark_id, set(members), extra, mark_boards=mark_boards
+    )
 
 
 async def append_forks(
@@ -928,16 +950,21 @@ async def _member_families(
     )
 
 
-def moves_on_save(principal: Principal, owner_id: str) -> sa.ColumnElement[bool]:
-    """The benchmarks a save by *principal* of an *owner_id* version moves to the new
-    one: the owner's editable live ones, and published ones only for an admin."""
+def moves_on_save(
+    principal: Principal, owner_id: str, *, new_task_id: UUID
+) -> sa.ColumnElement[bool]:
+    """The benchmarks a save by *principal* moves to *new_task_id*: editable live
+    ones, and published ones only for an admin when it is not unapproved."""
     return sa.and_(
         CustomBenchmark.owner_id == owner_id,
         benchmark_access(principal, edit=True),
         CustomBenchmark.archived_at.is_(None),
         CustomBenchmark.deletion_started_at.is_(None),
-        # A published benchmark keeps the version it was published with.
-        sa.true() if principal.is_admin else ~public_benchmark(),
+        # A published benchmark keeps its version for non-admins and on any
+        # unapproved generated version (checked in SQL since inserts skip refresh).
+        sa.or_(~public_benchmark(), ~unapproved_origin(new_task_id))
+        if principal.is_admin
+        else ~public_benchmark(),
     )
 
 
@@ -950,7 +977,7 @@ async def repoint_members(
     keep: Collection[UUID] = (),
 ) -> None:
     """Move editable live benchmarks and open tiles, then mark their boards.
-    Archived, deleting and non-admin published benchmarks stay on the old version."""
+    Archived, deleting and ineligible published benchmarks stay on the old version."""
     # The member trigger queues a move on a published or shared benchmark, since the old
     # version leaves what its readers see.
     # Local: the campaign and projection modules import this one.
@@ -971,7 +998,7 @@ async def repoint_members(
                 CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
             )
             .where(
-                moves_on_save(principal, old.contributor_id),
+                moves_on_save(principal, old.contributor_id, new_task_id=new.task_id),
                 CustomBenchmarkTask.task_id == old.task_id,
                 CustomBenchmark.benchmark_id.not_in(list(keep)),
             )

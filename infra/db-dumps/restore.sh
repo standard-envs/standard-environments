@@ -3,6 +3,9 @@
 # Usage: restore.sh <file.dump> [database name, default ge_test_restore]
 set -euo pipefail
 
+# A libpq hostaddr can override the URI's loopback host, including via a service.
+unset PGHOSTADDR PGSERVICE PGSERVICEFILE
+
 dump="${1:?usage: restore.sh <file.dump> [ge_test_* database]}"
 name="${2:-ge_test_restore}"
 server="${GE_DB_DUMP_RESTORE_SERVER:-postgresql://ge:ge@localhost:5432}"
@@ -49,8 +52,8 @@ awk '
 # Review findings (extension types/opclasses and config-dump TABLE DATA) shown invalid:
 # GE creates only pg_trgm (trusted, kept) and pg_stat_statements (views/functions only,
 # no types, opclasses or config tables); --exit-on-error aborting on future ones is intended.
-psql "${server}/postgres" -v ON_ERROR_STOP=1 -qc "create database ${name}" 3<&-
+psql "${server}/postgres" -X -v ON_ERROR_STOP=1 -qc "create database ${name}" 3<&-
 pg_restore --dbname="${server}/${name}" --no-owner --no-acl --exit-on-error \
   --use-list="${work}/selected" <&3
 exec 3<&-
-psql "${server}/${name}" -Atc 'select version_num from alembic_version'
+psql "${server}/${name}" -XAtc 'select version_num from alembic_version'

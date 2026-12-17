@@ -1,0 +1,12 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent4/sta-859d-review-credit"
+  at: "2026-12-16T20:37:59.610571Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for STA-859, human review, review requests, repair, preparation, recipients, claims, routes, review tasks, prepare_reviews, review_prepared_at, review_last_attempted_at, live-events, temporal-orchestration, reconcile and task_deletion. Only the two source links matched. Neither note was reread in full."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent4/sta-859d-review-credit"
+  at: "2026-12-16T20:37:59.610571Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for STA-859, human review, review requests, repair, preparation, recipients, claims, routes, review tasks, prepare_reviews, review_prepared_at, review_last_attempted_at, live-events, temporal-orchestration, reconcile and task_deletion. Only the two source links matched. Neither note was reread in full."

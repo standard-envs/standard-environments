@@ -413,3 +413,24 @@ def test_frozen_images_reads_the_submit_time_mapping() -> None:
     assert frozen_images({"images": {LOCAL: REMOTE}}) == {LOCAL: REMOTE}
     assert frozen_images({}) == {}
     assert frozen_images({"images": None}) == {}
+
+
+def test_configured_repository_is_trusted_for_central_pulls(tmp_path: Path) -> None:
+    """Use the registry token and central pull path for the configured repository."""
+    repository = "us-central1-docker.pkg.dev/other-proj-123/ge"
+    remote = f"{repository}/task@{DIGEST}"
+    token = tmp_path / "token"
+    token.write_text("fixture-token")
+    docker = _Docker(present=None)
+
+    assert stage_local_images(
+        {"task:1": remote},
+        repository=repository,
+        registry_host="us-central1-docker.pkg.dev",
+        registry_token_path=str(token),
+        run=docker,
+    ) == ["task:1"]
+    assert docker.calls[1][1] == "--config"
+    assert docker.calls[1][3] == "login"
+    assert docker.calls[2][1:3] == docker.calls[1][1:3]
+    assert docker.calls[2][-1] == remote

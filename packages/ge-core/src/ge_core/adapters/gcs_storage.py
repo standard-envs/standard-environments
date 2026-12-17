@@ -43,6 +43,12 @@ from google.auth.transport.requests import Request
 
 from ge_core.adapters.local_storage import LocalFileStorage, _HashingWriter
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE, gcs_client
+from ge_core.gcs_locations import (
+    GCS_MULTI_REGIONS,
+    GCS_PREDEFINED_DUAL_REGIONS,
+    GCS_REGIONS,
+    is_configurable_dual_region,
+)
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,
@@ -347,12 +353,82 @@ class GcsStorage:
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads: dict[str, asyncio.Task[bool]] = {}
+        self._bytes_read = 0
+        self._bytes_read_lock = threading.Lock()
         if native_client:
             self._validate_bucket()
 
     async def close(self) -> None:
         """Close the SDK client."""
         await asyncio.to_thread(self._client.close)
+
+    @property
+    def location(self) -> str | None:
+        """The bucket location reported by GCS, when available."""
+        raw = getattr(self._bucket, "location", None)
+        if not isinstance(raw, str):
+            return None
+        return raw.strip().lower() or None
+
+    @property
+    def data_locations(self) -> frozenset[str]:
+        """Member regions reported for a configurable dual-region bucket."""
+        raw = getattr(self._bucket, "data_locations", None)
+        if not isinstance(raw, (list, tuple, set, frozenset)):
+            return frozenset()
+        return frozenset(
+            item.strip().lower()
+            for item in raw
+            if isinstance(item, str) and item.strip()
+        )
+
+    @property
+    def placement_known(self) -> bool:
+        """Whether bucket metadata establishes placement for transfer metering."""
+        location = self.location
+        kind = getattr(self._bucket, "location_type", None)
+        if not location or not isinstance(kind, str):
+            return False
+        kind = kind.strip().lower()
+        raw = getattr(self._bucket, "data_locations", None)
+        if raw is not None:
+            return (
+                kind == "dual-region"
+                and isinstance(raw, list)
+                and len(raw) == 2
+                and is_configurable_dual_region(location, self.data_locations)
+            )
+        if kind == "region":
+            return location in GCS_REGIONS
+        if kind == "multi-region":
+            return location in GCS_MULTI_REGIONS
+        return kind == "dual-region" and location in GCS_PREDEFINED_DUAL_REGIONS
+
+    # Review (2026-12-15) asked to put this on the port: API test fakes stand in for
+    # the port, the API's WholeBundleGuard forwards this attribute, and the consumer
+    # (STA-988) reads it with getattr as the saved runner did, so the port stays as is.
+    @property
+    def bytes_read(self) -> int:
+        """CAS object payload bytes received through this adapter; staged reads and
+        request overhead are not counted, so this is never a wire byte count."""
+        return self._bytes_read
+
+    def _count_read(self, size: int) -> None:
+        """Add one leaf read's received payload; reads finish on several threads."""
+        with self._bytes_read_lock:
+            self._bytes_read += size
+
+    def _download_bytes(self, blob: Any, **kwargs: Any) -> bytes:
+        """`download_as_bytes`, counted on its worker thread so a cancelled caller
+        still counts what arrived."""
+        data = blob.download_as_bytes(**kwargs)
+        self._count_read(len(data))
+        return data
+
+    def _download_to(self, blob: Any, target: Path) -> None:
+        """`download_to_filename`, counting the written file on its worker thread."""
+        blob.download_to_filename(str(target), timeout=_TIMEOUT, retry=None)
+        self._count_read(target.stat().st_size)
 
     @property
     def upload_concurrency(self) -> int:
@@ -364,19 +440,40 @@ class GcsStorage:
         return _transient(error)
 
     def _validate_bucket(self) -> None:
+        """Require object listing and try to learn placement with separate retries."""
+
+        def list_one() -> None:
+            """Consume the lazy iterator to check list access."""
+            blobs = self._client.list_blobs(
+                self._bucket, max_results=1, page_size=1, timeout=_TIMEOUT, retry=None
+            )
+            next(iter(blobs), None)
+
+        try:
+            self._retry_bucket_call(list_one)
+        except NotFound as exc:
+            raise FileNotFoundError(f"no GCS bucket {self._bucket.name}") from exc
+
+        if self.placement_known or not hasattr(self._bucket, "reload"):
+            return
+        try:
+            self._retry_bucket_call(
+                lambda: self._bucket.reload(timeout=_TIMEOUT, retry=None)
+            )
+        except Exception as exc:
+            _logger.warning(
+                "GCS bucket %s placement unavailable (%s)",
+                self._bucket.name,
+                type(exc).__name__,
+            )
+
+    @staticmethod
+    def _retry_bucket_call(operation: Callable[[], None]) -> None:
+        """Retry a transient failure during synchronous bucket initialization."""
         for attempt in range(_MAX_ATTEMPTS):
             try:
-                blobs = self._client.list_blobs(
-                    self._bucket,
-                    max_results=1,
-                    page_size=1,
-                    timeout=_TIMEOUT,
-                    retry=None,
-                )
-                next(iter(blobs), None)
+                operation()
                 return
-            except NotFound as exc:
-                raise FileNotFoundError(f"no GCS bucket {self._bucket.name}") from exc
             except Exception as exc:
                 if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
@@ -434,7 +531,7 @@ class GcsStorage:
         provider_size = await self._reload(blob, digest)
         try:
             data = await self._call(
-                blob.download_as_bytes, timeout=_TIMEOUT, retry=None
+                self._download_bytes, blob, timeout=_TIMEOUT, retry=None
             )
         except (NotFound, FileNotFoundError) as exc:
             raise FileNotFoundError(f"no object for {digest}") from exc
@@ -456,7 +553,8 @@ class GcsStorage:
         expected_size = min(provider_size, max_bytes)
         try:
             data = await self._call(
-                blob.download_as_bytes,
+                self._download_bytes,
+                blob,
                 start=0,
                 end=expected_size - 1,
                 timeout=_TIMEOUT,
@@ -476,12 +574,8 @@ class GcsStorage:
         if expected_size is not None and provider_size != expected_size:
             raise ValueError(f"layer blob size does not match manifest for {digest}")
         try:
-            await self._call(
-                blob.download_to_filename,
-                str(target),
-                timeout=_TIMEOUT,
-                retry=None,
-            )
+            # A cancel waits for the write, so the cleanup below never races it.
+            await self._finish_on_cancel(self._call(self._download_to, blob, target))
             actual_digest, actual_size = await asyncio.to_thread(_digest_file, target)
             if actual_size != provider_size or actual_digest != digest:
                 raise ValueError(
@@ -917,7 +1011,9 @@ class GcsStorage:
     def _fetch_range(self, key: str, digest: str, start: int, end: int) -> bytes:
         """One ranged read, retried on transient provider errors (blocking)."""
         blob = self._bucket.blob(key)
-        return self._fetch_blob_range(blob, f"object for {digest}", start, end)
+        data = self._fetch_blob_range(blob, f"object for {digest}", start, end)
+        self._count_read(len(data))
+        return data
 
     def _fetch_blob_range(self, blob: Any, what: str, start: int, end: int) -> bytes:
         """One ranged read of *blob*, at its generation when the handle names one,
@@ -976,7 +1072,7 @@ class GcsStorage:
         def fetch(start: int, end: int) -> bytes:
             """Make one conditional request and propagate transport errors."""
             try:
-                return blob.download_as_bytes(
+                data: bytes = blob.download_as_bytes(
                     start=start,
                     end=end,
                     raw_download=True,
@@ -986,6 +1082,8 @@ class GcsStorage:
                 )
             except (NotFound, PreconditionFailed, RequestRangeNotSatisfiable) as exc:
                 raise CorruptObject("live GCS generation unavailable") from exc
+            self._count_read(len(data))
+            return data
 
         return cast(
             "BinaryIO",

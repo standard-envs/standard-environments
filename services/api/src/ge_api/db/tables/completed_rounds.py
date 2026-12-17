@@ -54,6 +54,8 @@ class CompletedRound(Base):
     incomplete_since: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )
+    #: Latest ready, non-owner-only analysis id for this round, kept by DB triggers.
+    latest_analysis_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     registered_at: Mapped[datetime] = created_at()
     updated_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False

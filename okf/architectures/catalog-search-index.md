@@ -22,6 +22,14 @@ covers:
   - "services/api/src/ge_api/services/publication_search.py"
   - "services/api/migrations/versions/20261209_benchmark_search_chunks.py"
   - "services/api/tests/test_publication_search.py"
+  - "scripts/generate_search_words.py"
+  - "scripts/search-words.generated.json"
+  - "services/zero/src/search-words.generated.ts"
+  - "web/src/data/__fixtures__/search-words.json"
+  - "services/api/tests/test_generate_search_words.py"
+  - "web/src/data/search-words.generated.test.ts"
+  - "services/api/migrations/versions/20261216_library_search_metadata.py"
+  - "services/api/tests/test_library_search_metadata_migration.py"
 ---
 
 # Catalog search index
@@ -156,6 +164,93 @@ Production's total was not yet measured.
 On 2026-12-11, a single zqlite view with matching chunks preserved the per-word publication IDs
 for three synthetic terms. Its results serialized to 6.51 MB of JSON when those terms matched,
 compared with 29.9 KB for the separate publication views. The Library keeps the per-word views.
+
+### Generated word rule
+
+STA-938 pins the Python 3.13 behavior of `catalog_search.search_tokens` and `split_words`.
+Lowercase the whole input without normalization or case folding. Split on Python whitespace
+and NUL, keeping punctuation and U+FEFF. U+0085 and U+001C through U+001F separate words.
+Cut each query token into consecutive pieces of 100 code points after lowering, then keep
+the first occurrence of each piece. An empty result adds no keyword filter.
+
+Run `uv run python scripts/generate_search_words.py` from the repository root to regenerate
+`services/zero/src/search-words.generated.ts` and `scripts/search-words.generated.json`.
+The TypeScript exports `pinnedLower`, `isSearchSeparator` for one character and `splitSearchWords`.
+Its `lookup` binary search takes its midpoint as `(left + right) >>> 1`, not `/ 2`, so
+`scripts/zero_runtime_inputs.py` strips the generated TypeScript instead of falling back to raw
+bytes (2026-12-16, FIX-STRIP-938).
+Migration `20261216_library_search_metadata.py` (`8e0d251960a9`) copies the JSON numbers
+into its own `search_lower_v1(text)`, an immutable SQL function, so a later regeneration
+cannot change it. `test_library_search_metadata_migration.py` checks the copy. ASCII input
+uses `translate` over A-Z. Other input first turns each final capital sigma, read from the
+original text, into U+03C2, then expands U+0130 and translates the 1,432 one-to-one mappings.
+Its classes are code point ranges, so the collation does not change them. On 2026-12-16,
+on PostgreSQL 18.7 under en_US.UTF-8 and C, it matched Python 3.13.12 on every non-NUL
+scalar alone and in four sigma contexts (5,560,315 strings). It also matched on 300,016
+mixed strings.
+A 600-character mixed description took 2.3 ms and 1 MiB of non-ASCII text 1.2-1.8 s.
+`datasets.search_text` stores this function's result for name, organization and description,
+which `GET /datasets` reads (`dataset_filters._metadata_holds`). The Library page and
+`datasets.searchWord` import the TypeScript rule from `services/zero/src/search-words.ts`
+(STA-938-B). Generating the files leaves the stored chunks unchanged.
+Canonical member rows store `search_lower_v1(concat_ws(' ', name, title))` in
+`canonical_dataset_task_members.search_text`, set by a row trigger (migration
+`20261216_member_search_text.py`, `1b6d2fb52966`). The revision creates the function and trigger
+with `OR REPLACE`: opening its backfill's autocommit block commits them, so a migrate run that
+replays the revision after a failed backfill replaces both, keeping `CREATE TRIGGER`'s
+`SHARE ROW EXCLUSIVE` lock, and resumes the backfill, which skips rows already fixed.
+`canonicalBenchmarks.tasks` and `taskCount` need each query piece as a literal case-sensitive
+substring of that string (STA-938-C). On 2026-12-16, on 350,000 synthetic rows, the function took 2.0 s against 0.11 s for `lower`, and
+the revision's backfill fixed 10,674 rows in 11.3 s.
+
+`GET /tasks` accepts a catalog index hit or a non-benchmark task containing every query piece
+in `tasks.search_text` (STA-938-D). Both the count and page still enforce viewer access and
+version filters. Each piece is a literal case-sensitive substring, including `%`, `_` and
+backslash. The old PostgreSQL `ILIKE` could disagree with Python 3.13 on final sigma, İ
+and U+A7CE/U+A7CF on PostgreSQL 18.7 with libc `en_US.UTF-8`.
+
+Migration `3df9c1a670b2` installs a BEFORE INSERT OR UPDATE OF name, title, search_text
+trigger that stores `search_lower_v1(concat_ws(' ', name, title))`. It commits the column
+and trigger before grouping existing task IDs by organization and UTC creation date.
+Each group updates only differing rows and commits independently. A restart replaces
+the trigger and resumes without rewriting matching rows. The column stays out of
+ordinary ORM reads, API responses and Zero. On a PostgreSQL 18.7 scratch copy the upgrade
+took 78.8 s for 350,010 synthetic tasks. The largest groups each updated 86,400 rows in
+14.3–23.6 s. Concurrent writes to those rows can wait for the group to commit.
+
+The earlier experiment evaluating `search_lower_v1` on each row during the read
+measured 14 to 17 times slower: the count statement's median of three warm runs, 2026-12-16,
+PostgreSQL 18.7, 350,003 synthetic non-benchmark tasks with 3 % non-ASCII titles that each hold
+Σ. Production's collation and non-ASCII share were not checked.
+
+| Viewer, query | `ILIKE` (ms) | `search_lower_v1` (ms) |
+|---|---|---|
+| contributor, `parser` | 365.9 | 5,637.1 |
+| contributor, `fix parser module` | 398.4 | 6,801.6 |
+| admin, `parser` | 131.1 | 1,883.1 |
+| admin, `fix parser module` | 143.5 | 2,273.8 |
+
+`CatalogIndexWriter.add` gives the whitespace
+tokenizer `search_tokens` joined by spaces, so NUL, U+0085 and U+001C through U+001F separate
+index tokens as they separate query words; the next full build writes them.
+
+All range endpoints are inclusive decimal Unicode code points. Each range table is sorted
+by its first endpoint and has no overlaps.
+
+| JSON field | Meaning |
+|---|---|
+| `unicodeVersion` | Python's Unicode database version, `15.1.0`. |
+| `width` | Query piece width from `SEARCH_WORD_CHARACTERS`. |
+| `separators` | Each `[first,last]` separates tokens. |
+| `lower` | For each `[first,last,delta]`, add `delta` to the input code point. |
+| `expansions` | Replace the first code point of each row with all remaining code points in order. U+0130 becomes U+0069 U+0307. |
+| `ignorable` | Skip each `[first,last]` when looking for neighbors of capital sigma. |
+| `cased` | Each `[first,last]` counts as cased after skipping ignorable neighbors. |
+
+For U+03A3, look in both directions in the original input. Use final sigma (U+03C2)
+when the nearest non-ignored predecessor is cased and the next non-ignored character
+is absent or uncased. Otherwise use the ordinary lowercase mapping. Code points with
+no mapping remain unchanged. Python and Vitest share `web/src/data/__fixtures__/search-words.json`.
 
 ## Serving
 

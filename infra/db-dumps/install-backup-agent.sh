@@ -24,7 +24,8 @@ import plistlib, sys
 
 agent = plistlib.load(open(sys.argv[1], "rb"))
 env = agent.get("EnvironmentVariables", {})
-for key in ("GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIN_FREE_GB",
+for key in ("GE_DB_DUMP_INSTANCE", "GE_DB_DUMP_USER", "GE_DB_DUMP_IMPERSONATE",
+            "GE_BACKUP_CAS_BUCKET", "GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIN_FREE_GB",
             "GE_BACKUP_MIRROR_DEST", "GE_BACKUP_MIRRORS"):
     if env.get(key):
         print(f"{key}={env[key]}")
@@ -65,6 +66,12 @@ mirror_dest="${GE_BACKUP_MIRROR_DEST:-${backups}/ge-mirror}"
 # Review (2026-10-05): case-variant spellings (ge-cas vs GE-CAS) are not compared; the installer
 # writes both folder names itself, and a hand-typed variant only makes the mirror report the lock.
 real_path() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
+# A relative custom folder is anchored to this directory, since launchd runs the agent elsewhere;
+# an absolute one stays as typed, so a symlink to a removable drive keeps following its target.
+anchor() { [[ "$1" == /* ]] && printf '%s' "$1" || printf '%s/%s' "${PWD}" "$1"; }
+[[ -z "${GE_DB_DUMP_DEST:-}" ]] || db_dest="$(anchor "${db_dest}")"
+[[ -z "${GE_BACKUP_CAS_DEST:-}" ]] || cas_dest="$(anchor "${cas_dest}")"
+[[ -z "${GE_BACKUP_MIRROR_DEST:-}" ]] || mirror_dest="$(anchor "${mirror_dest}")"
 if [[ "$(real_path "${mirror_dest}")" == "$(real_path "${cas_dest}")" ]]; then
   echo "GE_BACKUP_MIRROR_DEST must be its own folder, not the CAS folder ${cas_dest}" >&2
   exit 2
@@ -118,6 +125,12 @@ for pair in "GE_DB_DUMP_DEST:${db_dest}" "GE_BACKUP_CAS_DEST:${cas_dest}" \
   fi
 done
 
+previous="${plist}.previous"
+has_previous=0
+if [[ -f "${plist}" ]]; then
+  cp -p "${plist}" "${previous}"
+  has_previous=1
+fi
 python3 - "${plist}" "${label}" "${support}/nightly.sh" "${hour}" \
   "${search}/usr/bin:/bin" "${HOME}/Library/Logs/ge-backup.log" \
   "GE_DB_DUMP_INSTANCE=${instance}" "GE_DB_DUMP_USER=${dump_user}" \
@@ -144,6 +157,19 @@ PY
 
 domain="gui/$(id -u)"
 launchctl bootout "${domain}/${label}" 2>/dev/null || true
-launchctl bootstrap "${domain}" "${plist}"
+if ! launchctl bootstrap "${domain}" "${plist}"; then
+  if ((has_previous)); then
+    mv -f "${previous}" "${plist}"
+    if launchctl bootstrap "${domain}" "${plist}"; then
+      echo "replacement failed; restored the previous agent ${plist}" >&2
+    else
+      echo "replacement failed; restored ${plist}, but could not reload the previous agent" >&2
+    fi
+  else
+    echo "could not load the new agent ${plist}" >&2
+  fi
+  exit 1
+fi
+rm -f "${previous}"
 echo "installed ${label}: daily at ${hour}:00 into ${db_dest}, ${cas_dest} and ${mirror_dest}"
 echo "log: ~/Library/Logs/ge-backup.log"

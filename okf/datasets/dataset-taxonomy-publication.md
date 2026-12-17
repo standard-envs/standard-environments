@@ -144,6 +144,7 @@ covers:
   - "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
   - "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
   - "web/src/data/dataset-client.ts"
+  - "web/src/lib/zero-dataset-rounds.ts"
   - "web/src/data/hooks.ts"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
@@ -556,8 +557,11 @@ classification is applied.
 
 `GET /datasets` accepts `q`, repeated `domain`, repeated `capability`, the
 deprecated `category` alias, and `search_tasks` (false by default for API callers).
-Without task search, each word of a keyword search must be a case-insensitive literal
-substring of the benchmark name, organization, or description, or lie inside a token of
+`q` is split by `split_words` and is not trimmed first. A `q` with no words, such as only
+spaces, NUL or U+0085, adds no keyword filter and starts no task search (STA-938).
+Without task search, each word of a keyword search must be a literal substring of the
+benchmark's name, organization and description as `datasets.search_text` stores them,
+lowercased by the same Python 3.13 rule (ADR-0026 decision 5), or lie inside a token of
 the benchmark's stored word set (`okf/architectures/catalog-search-index.md`, Library word
 sets): its benchmark members' names, titles, summaries, domains, categories, tags,
 taxonomy labels and generated metadata, MCP server names included (2026-12-09, STA-469).
@@ -625,7 +629,9 @@ STA-107 deleted it.
 Pending keywords survive changes to domain, category, or task-search scope.
 Clear filters and browser navigation discard pending keyword edits.
 The screen persists controls in URL parameters, debounces keywords by 300 ms,
-and cancels obsolete requests. Query keys include identity and filters. The
+and cancels obsolete requests. Query keys include identity and filters. The URL, the
+query keys and REST's `q` drop only the word separators at the keyword's ends (NUL,
+U+0085, U+001C-U+001F and Python whitespace), so U+FEFF and letter case stay as typed (STA-938-B). The
 frontend does not walk the task corpus to derive filters. Every datasets page
 advertises `filtering_supported: true`; filtered reads require that capability
 on every page, so an older server that ignores query parameters produces a
@@ -834,6 +840,9 @@ All four completion GETs accept `include_refusal=true`, which returns mapped ref
 HTTP 200 `{kind: "refused", detail}` with the same string or object detail the default
 409 carries. The web opts in and accepts the legacy 409 from older servers. Other
 errors, round-gap reads and campaign writes keep their status and body on every lane.
+Each completion GET that reaches `completion_preview` logs `completion_outcome` and its
+stored-page, fold/live gap, `_source_job` and `_agent_credential` stage times on
+`api_request` (2026-12-16; `okf/architectures/gcp-control-plane.md`).
 The successful response adds `harness_versions` and `harness_version`: an exact round (this route's
 Standard rows) lists its one source version, while a pooled model-group round lists every CLI
 version the group admits for the model, newest first, and `harness_version` is the planned one.
@@ -1139,8 +1148,8 @@ parameterized `datasets.facetCounts`), non-task-search Library facets
 `datasets.facetSummaries`/`facetCounts`/`facetState`/`viewerOnlyFacetMemberCount`,
 and `datasets.get` over Zero with REST fallback. Multi-select taxonomy card filters
 (`domains.length > 1 || capabilities.length > 1`), non-benchmark viewer-visible canonical
-members (`viewerOnlyMemberCount > 0`), task-text searches (`q` with `search_tasks=true`,
-served by Tantivy REST), stale/unbuilt/version-skewed facet snapshots, and signed-out
+members (`viewerOnlyMemberCount > 0`), task-text searches (a `q` holding a word, with
+`search_tasks=true`, served by Tantivy REST), stale/unbuilt/version-skewed facet snapshots, and signed-out
 visitors read REST directly.
 
 The Benchmarks page sends no `search_tasks` (2026-12-09, STA-469). A signed-in keyword
@@ -1152,6 +1161,8 @@ fallbacks.
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate
 `section=progress` read; changing its offset does not refetch completed scores.
+For a usable non-Building progress answer, the browser combines each score status
+flag with the completed snapshot, so either section can show the matching notice.
 The original endpoint defaults to the combined response for existing API callers.
 Both public and private browser reads use the [shared query client](../architectures/run-outcome-classification.md#browser-benchmark-reads).
 
@@ -1181,8 +1192,12 @@ both `GET /datasets/{id}/leaderboard` and `GET /datasets/{id}/leaderboard/snapsh
 exclusively from `stored_dataset_rounds` and `stored_dataset_round_rows` via
 `stored_dataset_leaderboard` (never calling `dataset_leaderboard` or scoring trials),
 serving the same shared board to every viewer and answering `building: true` when the
-header is missing, unbuilt (`stored_at` null), or carries a `definition` mark (affecting
-both REST routes and the Benchmarks Library Standard view on every lane); a `data` or held
+header is missing, unbuilt (`stored_at` null), carries a `definition` mark, or has
+`published = false` (with `published`, `withdrawal_seq`, `scores_updating`, and `scores_stale`
+maintained in-commit by `settle_stored_dataset_rounds()`, while `gap_task_ids` and
+`complete_round_count` are calculated by rebuild and migration backfill writes, STA-1018 /
+ADR-0053; affects both REST routes and the Benchmarks Library Standard view on every lane); a
+`data` or held
 `score` mark serves the stored rows with `scores_updating: true` until the run-end rebuild
 lands. Since 2026-12-12 (STA-862), public dataset completion and Library campaign conversion
 (`round_completion._round_gap`) also read the settled stored board in one snapshot via
@@ -1194,6 +1209,33 @@ returned-fork families), and `_has_board_mark` are all false in the same SQL sna
 parity tests.
 The shared round statement still carries the representative rule, and a score drain reads it
 through `family_round_rows`.
+Since 2026-12-16 (STA-1019), the writer also stores each row's `public_row` (REST's own
+serialization at build time, less contributor names, latest analysis id and the missing-task
+list and its paging), its completed round's `round_id`, a `tie_rank` that orders tied rows as
+REST's `complete_round_order` and `incomplete_round_order` do, and a random `row_id`, and sets
+the header's `public_rows`; it upserts rows by round key, so an unchanged row keeps its
+`row_id`. Signed-in Zero reads them through `datasets.rounds`
+([Zero Display Sync](../architectures/zero-display-sync.md#stored-dataset-rounds), ADR-0053).
+A registration that numbers a new round sets its stored row's `round_id` in its transaction,
+and the follow ask a newly logged level leaves serializes its configuration's stored rows again.
+The pure `zero-dataset-rounds.ts` mapper converts the published rows, current names and requested
+missing-task window through the REST decoder; `useDatasetLeaderboard` reads it for signed-in
+BenchmarkLeaderboard views and `useDatasetLeaderboardSnapshot` renders completed rows only for
+`BenchmarkAnalyze` SE Analyze, sharing the scoped REST cache reset on withdrawal or disconnect
+while Analyze keeps run groups under `analyze-candidates`. Signed-in UUID datasets other than the
+derived corpus use Zero; signed-out readers, the derived corpus, a disconnect, a withdrawn or
+unpublished header, a pre-STA-1019 header (`public_rows = false`) and missing or incomplete member
+rows read the REST board. The header's `scores_updating` and `scores_stale` flags pass through to
+the page (stale before updating), absence or an unpublished header gives Building from REST until
+a republish, and a complete absence or disconnect after Zero answered clears cached snapshots and
+offsets and masks them until a fresh REST answer. With `allCompleted`, Zero lists every completed
+round while the REST snapshot keeps its 1,000-row cap and reports the total; the Standard board
+never reuses a prior missing-task window across rows, and Analyze's snapshot filters the shared
+`datasets.rounds` header to its completed rows (the subscription still carries the header's
+incomplete rows) and opens no member, name or progress read.
+Wakes and browser resets are detailed in
+[Zero Display Sync](../architectures/zero-display-sync.md#stored-dataset-rounds) and
+[Browser Live Events](../architectures/live-events.md).
 
 ## Round analyses on the benchmark page (2026-10-11)
 

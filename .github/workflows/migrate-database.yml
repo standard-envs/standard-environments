@@ -5,10 +5,10 @@ run-name: Migrate database ${{ github.event.workflow_run.display_title || github
 on:
   # A hand deploy from the Mac: the same decision as a release's, and Deploy follows.
   workflow_dispatch:
-  # Every four hours, ship what main has merged and built since the last release: UTC, away
+  # Every hour, ship what main has merged and built since the last release: UTC, away
   # from the hour because GitHub starts a cron late, around the clock (ADR-0028).
   schedule:
-    - cron: "23 */4 * * *"
+    - cron: "23 * * * *"
   # A published release (ADR-0028), not a merge: migrate its commit if needed, then Deploy.
   # No branch filter: a release run's head_branch is its tag, and this run is on main.
   workflow_run:
@@ -239,8 +239,8 @@ jobs:
           eval "$(ssh-agent -s)"
           printf '%s\n' "$HARBOR_PATCHES_DEPLOY_KEY" | ssh-add - >/dev/null 2>&1
           git config --global \
-            url."ssh://git@github.com/davidbzyk/harbor-patches".insteadOf \
-            "https://github.com/davidbzyk/harbor-patches"
+            url."ssh://git@github.com/standard-envs/harbor-patches".insteadOf \
+            "https://github.com/standard-envs/harbor-patches"
           {
             echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"
             echo "SSH_AGENT_PID=$SSH_AGENT_PID"

@@ -101,6 +101,7 @@ export type VotedRun = z.infer<typeof reviewedRunWireSchema>;
 
 const trialDecisionsWireSchema = z.object({
   trial_id: z.string().uuid(), job_id: z.string().uuid().nullable(),
+  readable_job_id: z.string().uuid().nullable().optional(),
   human_preference: humanPreferenceWireSchema.nullable(),
   decisions: z.array(z.object({
     reviewer_id: z.string(), round_number: z.number().int().positive(), label: z.string(),

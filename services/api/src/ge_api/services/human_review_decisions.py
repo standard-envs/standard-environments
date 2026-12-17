@@ -52,7 +52,7 @@ async def open_human_review(
     scope = await _scope(session, group)
     family = await _task_family(session, task_id)
     # Opens from any group or version in the scope reuse one mapping under this lock.
-    await _lock_scope(session, scope, family)
+    await _lock_scope(session, scope, family, principal)
     collection = await _collection(session, scope, family)
     if collection is None or collection.state != "ready":
         raise HumanReviewConflict("this comparison is still being prepared")
@@ -103,7 +103,7 @@ async def save_human_review(
     scope = await _scope(session, group)
     family = await _task_family(session, task_id)
     # A round committed mid-save would take the decision for an older round.
-    await _lock_scope(session, scope, family)
+    await _lock_scope(session, scope, family, principal)
     # An omitted field keeps the digest a save made before versions were recorded.
     request_digest = _digest(body.model_dump(mode="json", exclude_none=True))
     # A retry replays from the round it saved on, which a newer round may now follow.

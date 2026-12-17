@@ -13,7 +13,7 @@ import { apiUrl } from "./test-support";
 
 const SHARED_BUNDLE_DIR = resolve(
   process.cwd(),
-  "../tests/fixtures/task-bundles/q3-ledger-reconcile",
+  "../packages/ge-core/tests/fixtures/task-bundles/q3-ledger-reconcile",
 );
 
 describe("shared real task bundle", () => {
@@ -2013,6 +2013,17 @@ describe("fetchTranscript / fetchGrade", () => {
       taskId: fixtures.TASK_ID,
       // The run the trial belongs to: SE analyze on the trial page analyzes this one.
       jobId: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      readableJobId: null,
+    });
+    expect(
+      await client.fetchTrialLinks(trialId, "dev-contributor", {
+        ...(await client.fetchApiTrial(trialId, "dev-contributor")),
+        readable_job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      }),
+    ).toEqual({
+      taskId: fixtures.TASK_ID,
+      jobId: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      readableJobId: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
     });
     expect(fetch).toHaveBeenCalledWith(
       apiUrl(`/trials/${trialId}`),

@@ -303,6 +303,28 @@ describe("LiveEvents", () => {
     expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread], [{ queryKey: ["job", "b"] }, reread]]);
   });
 
+  it("skips initial ready for a catchUp=false function callback yet keeps default ready, frames, resync and reconnect", async () => {
+    const live = new LiveEvents(client, "/live");
+    const noCatchUp = vi.fn();
+    const withDefault = vi.fn();
+    live.add(["job:a"], noCatchUp, undefined, false);
+    live.add(["job:b"], withDefault);
+    await tick();
+    const stream = FakeSource.instances[0];
+    stream.emit("ready");
+    expect(noCatchUp).not.toHaveBeenCalled();
+    expect(withDefault).toHaveBeenCalledTimes(1);
+    stream.changed(["job:a"]);
+    expect(noCatchUp).toHaveBeenCalledTimes(1);
+    stream.emit("resync");
+    expect(noCatchUp).toHaveBeenCalledTimes(2);
+    expect(withDefault).toHaveBeenCalledTimes(2);
+    stream.onerror?.();
+    stream.emit("ready");
+    expect(noCatchUp).toHaveBeenCalledTimes(3);
+    expect(withDefault).toHaveBeenCalledTimes(3);
+  });
+
   it("re-reads a subscription that asks for no catch-up once a later ready hears a subject an earlier one left out", async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"], undefined, false);

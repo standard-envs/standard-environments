@@ -1,5 +1,5 @@
 """Read public GCP SKU list prices from the Cloud Billing Catalog REST API using ADC;
-covers Compute Engine, Cloud Run, and Cloud Storage."""
+covers Compute Engine, Cloud Run, Cloud Storage, Artifact Registry, and Networking."""
 
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ CATALOG_SERVICES: dict[str, str] = {
     "Compute Engine": "6F81-5844-456A",
     "Cloud Run": "152E-C115-5142",
     "Cloud Storage": "95FF-2EF5-5EA1",
+    "Artifact Registry": "149C-F9EC-3994",
+    "Networking": "E505-1604-58F8",
 }
 _NANOS_PER_DOLLAR = Decimal(1_000_000_000)
 
@@ -45,7 +47,7 @@ class PriceCatalogError(RuntimeError):
 
 
 class PriceCatalog(AuthorizedJsonClient):
-    """Reads Compute Engine, Cloud Run and Cloud Storage prices from Catalog REST."""
+    """Reads list prices for configured services from Catalog REST."""
 
     def __init__(
         self,

@@ -1,5 +1,5 @@
 [project]
-name = "ge-cli"
+name = "standardenvs"
 version = "0.1.0"
 description = "The `se` CLI: a thin wrapper over `harbor` that adds the ge profile, the validity gate, and platform I/O."
 readme = "README.md"
@@ -21,7 +21,7 @@ dependencies = [
     "typer==0.27.1",
     "httpx==0.28.1",
     # Shared CLI and platform contracts keep local and hosted validation aligned.
-    "ge-cli-core==0.1.0",
+    "standardenvs-core==0.1.0",
 ]
 
 [project.scripts]
@@ -32,6 +32,8 @@ ge = "ge_cli.main:app"
 Homepage = "https://standardenvs.com/"
 Documentation = "https://standardenvs.com/docs/cli"
 Support = "https://standardenvs.com/contact/"
+Repository = "https://github.com/standard-envs/standard-environments"
+Issues = "https://github.com/standard-envs/standard-environments/issues"
 
 [build-system]
 requires = ["hatchling==1.33.0"]

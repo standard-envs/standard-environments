@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1020-m1"
+  at: "2026-12-16T15:00:15.754077Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for datasetLeaderboardFromWire, readDatasetLeaderboard and datasetLeaderboardWireSchema; read the dataset-client decoder extraction diff, not the full notes."
+  details: "The existing leaderboard decoder moved into a shared function; REST behavior is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1020-m1"
+  at: "2026-12-16T15:00:15.754077Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for datasetLeaderboardFromWire, readDatasetLeaderboard and datasetLeaderboardWireSchema; read the dataset-client decoder extraction diff, not the full notes."
+  details: "The existing leaderboard decoder moved into a shared function; REST behavior is unchanged."

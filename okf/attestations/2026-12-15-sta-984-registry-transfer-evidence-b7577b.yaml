@@ -1,0 +1,140 @@
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:29:31.142837Z"
+  kind: reread
+  status: pass
+  method: "Read the new bytes_read paragraph (lines 175-187) against every _count_read call and the bytes_read property in gcs_storage.py and local_storage.py, shown in the same command; test_gcs_storage and test_local_storage bytes_read cases pass. Other sections were not reverified."
+  details: "Adds the bytes_read paragraph: CAS payload counted once per leaf read on receipt, staged reads excluded, not a wire count, lock-guarded, not yet read by the runner."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:29:46.363284Z"
+  kind: reread
+  status: pass
+  method: "Read the new observed_layer_bytes passage (lines 309-324) against _pulled_manifest and observed_layer_bytes in gcp_batch/registry.py, shown in the same command, and the helpers _same_blob, _descriptors, _exact_size and _exact_platform_digest; the 73 test_gcp_batch_registry cases pass. Other sections were not reverified."
+  details: "Adds how Batch AR pull bytes are priced from observed layers only: pinned hash-checked manifest, exact platform, unique layer digest, single supplier, once per call; None evidence is unknown with no request."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:29:58.434213Z"
+  kind: reread
+  status: pass
+  method: "Read the new registry-token bullet (lines 619-624) against _ARTIFACT_REGISTRY_HOST, _artifact_registry_location and RegistryImageResolver._bearer in gcp_batch/registry.py, shown in the same command; the eight crafted and ported host cases in test_gcp_batch_registry mint no token. Other sections and TM rows were not reverified."
+  details: "Adds that the registry token goes only to an exact <location>-docker.pkg.dev host, since a pulled reference can come from a task."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:30:02.118809Z"
+  kind: reread
+  status: pass
+  method: "Read the new Decision 8 (line 79) against GcsStorage/LocalFileStorage.bytes_read and RegistryImageResolver.observed_layer_bytes, _pulled_manifest and _pinned_manifest in this diff, shown in the same command. Decisions 1-7 and Consequences were not reverified."
+  details: "Adds Decision 8: Batch VM transfer evidence prices only observed CAS payload bytes and observed AR layers matched to a unique digest in a pinned, hash-checked manifest; NIC totals, cache absence and config bytes never price a pull."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:30:10.562344Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcs_storage.py and local_storage.py changed. Searched the note for bytes_read, open_reader, read_range, get_bytes, get_prefix, materialise, extract_dir and open_generation_reader and read the storage-port passage (lines 2055-2065): this diff adds only an adapter-level bytes_read counter and changes no read result, port method or where run files live. The rest of the note was not read."
+  details: "No claim in the note changes: reads return the same bytes and raise the same errors; only a counter was added."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:30:13.774062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcs_storage.py changed. Read the ADR body (lines 30-84, frontmatter skipped) for claims about keys, writes or reads: this diff changes no key, write, generation precondition or read result, only adds a bytes_read counter. Not re-verified against the code."
+  details: "No ADR-0002 decision changes."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:39:05.541640Z"
+  kind: reread
+  status: pass
+  method: "After the review-fix edit, read Decision 8 (line 79) against observed_layer_bytes (registry.py lines 403-450, shown in this command): it bills each digest once per call over the evidence passed, so the per-call wording and the one-store-one-phase caller contract match the code. Decisions 1-7 and Consequences were not reverified."
+  details: "Decision 8 now says each call takes one store's evidence for one phase and bills each layer once, replacing 'once per store per phase'."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:39:13.090649Z"
+  kind: reread
+  status: pass
+  method: "After the review-fix edit, read the observed_layer_bytes passage (lines 309-325, shown in this command) against observed_layer_bytes (registry.py lines 403-450, read in the previous command) and _pinned_manifest/_pulled_manifest (lines 340-402, shown here): one store's evidence for one phase per call, each digest once per call, withheld cases as listed. Other sections were not reverified."
+  details: "States the caller contract: one store's evidence for one phase per call, each digest counted once per call."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:57:13.632153Z"
+  kind: reread
+  status: pass
+  method: "After the Stop 2 validation fix, read the observed_layer_bytes passage (lines 309-332, shown in this command) against _pulled_manifest, observed_layer_bytes, _descriptor, _image_layers, _matched_layers, _platform_key/_platform_part and _exact_platform_digest in registry.py, all shown in this command: full sha256 digest and integer size on every descriptor, no blank platform part, whole-pull withholding, per-blob size and supplier conflicts, None for unavailable evidence, empty layers only for a confirmed cache. Other sections were not reverified."
+  details: "Every descriptor and index entry is validated before matching; a malformed or ambiguous pull is withheld whole while other pulls keep their bytes; empty layers mean a store-confirmed cache, and a mixed batch passes only confirmed pulls."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:57:27.149617Z"
+  kind: reread
+  status: pass
+  method: "After the Stop 2 validation fix, read Decision 8 (line 79, shown in this command) against PullEvidence and ObservedLayerBytes (shown here) and observed_layer_bytes, _pulled_manifest, _descriptor, _image_layers, _matched_layers and _exact_platform_digest (shown in full in the previous command): well-formed manifest, whole-pull withholding for malformed descriptors, blank platform parts and ambiguous IDs, one call per store and phase, zero only for a store-confirmed cache. Decisions 1-7 and Consequences were not reverified."
+  details: "Decision 8 adds the well-formed manifest requirement, whole-pull withholding with other pulls kept, and that a pull is zero only when its store confirmed the image was cached."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T05:57:29.542011Z"
+  kind: reread
+  status: pass
+  method: "After narrowing the wording, read the registry-token bullet (lines 619-624, shown in this command) against _ARTIFACT_REGISTRY_HOST, _artifact_registry_location and RegistryImageResolver._bearer (shown here): the token goes only to an exact <location>-docker.pkg.dev host. The bullet no longer describes a past request to another host. Other sections and TM rows were not reverified."
+  details: "States the exact-host rule for the registry token and why a suffix match is not enough, without implying a live incident."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T06:11:39.674975Z"
+  kind: reread
+  status: pass
+  method: "After the redesign edit, read the observed_layer_bytes passage (lines 309-332, shown in this command) against _pinned_manifest (shown here): an unbuildable request (httpx.InvalidURL) and a body json cannot decode (RecursionError, ValueError) leave that manifest unavailable, so the pull is withheld whole while other pulls keep their bytes; the rest of the passage was checked against the same code in the a14ccd3b3 attestation. Other sections were not reverified."
+  details: "Adds 'undecodable' to the manifest or index failures that withhold a pull whole."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:02:36.405951Z"
+  kind: reread
+  status: pass
+  method: "Read the observed_layer_bytes passage (lines 309-340) against _pulled_manifest, observed_layer_bytes, _layer_of and _exact_platform_digest in gcp_batch/registry.py, shown in the same command; the 164 test_gcp_batch_registry cases pass on the uncommitted round-1 tree. Other sections were not reverified."
+  details: "Review round 1 of PR 4022: an index yields the one distinct digest its exact-platform entries name (repeats allowed); a direct manifest's hash-checked config must name the exact platform, and no config is read for an index child; a withheld pull's uniquely matched layers still give sizes, so a size conflict withholds that blob."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:02:50.672548Z"
+  kind: reread
+  status: pass
+  method: "Read Decision 8 (line 79) against the direct-manifest config check in _pulled_manifest and the rejected-pull size loop in observed_layer_bytes (gcp_batch/registry.py), shown in the same command. Decisions 1-7 and Consequences were not reverified."
+  details: "Review round 1 of PR 4022: Decision 8 adds that a manifest pulled with no index proves its platform through its hash-checked config blob, and that a withheld pull's matched layers still give sizes, so a blob two manifests size differently is withheld."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:02:54.433871Z"
+  kind: reread
+  status: pass
+  method: "Read the bytes_read paragraph (lines 175-191) against _download_bytes, _download_to, _read_bytes, _read_prefix, _download_file and _finish_on_cancel in gcs_storage.py, shown in the same command; the 371 focused cases in test_gcs_storage, test_local_storage and test_gcp_batch_registry pass on the uncommitted round-1 tree, including the cancelled get_bytes, get_prefix and file-download cases. Other sections were not reverified."
+  details: "Review round 1 of PR 4022: the GCS adapter counts on the download's worker thread when it returns, so a cancelled caller's read still counts, and a file download cancelled mid-write waits for the write, then deletes the file."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:03:07.014364Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reflowed bytes_read paragraph (lines 175-191) after a wrap-only edit, against the _count_read call sites, _download_bytes, _download_to and the _finish_on_cancel file write in gcs_storage.py, shown in the same command. Other sections were not reverified."
+  details: "Wrap-only reflow of the round-1 bytes_read sentences; wording unchanged."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:07:38.204937Z"
+  kind: reread
+  status: pass
+  method: "Read the corrected observed_layer_bytes passage (lines 309-343) against the size and found loops of observed_layer_bytes and _layer_of in gcp_batch/registry.py, shown in the same command: sizes come only from reported IDs that uniquely match a layer of the pull's eligible manifest, and unreported descriptors add none. The 164 test_gcp_batch_registry cases passed at 2be5be5d2, whose code this doc-only edit leaves unchanged. Other sections were not reverified."
+  details: "Review round 1 of PR 4022, orchestrator correction: a size claim comes only from a reported ID that uniquely matches a layer of its pull's eligible manifest, even when a different ID withholds that pull; a descriptor no pull reported claims no size."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:07:41.101318Z"
+  kind: reread
+  status: pass
+  method: "Read the corrected Decision 8 (line 79) against the size and found loops of observed_layer_bytes in gcp_batch/registry.py, shown in the same command. Decisions 1-7 and Consequences were not reverified."
+  details: "Review round 1 of PR 4022, orchestrator correction: only a reported ID that matches exactly one layer of its pull's eligible manifest claims that layer's size, even when a different ID withholds the pull; unreported descriptors claim none."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:19:27.875046Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because covers lists control_plane_allowlist.toml. Searched the 137-line body (after frontmatter), shown in the same command, for allowlist, SCRATCH, DERIVED, download_to_filename, gcs_storage, GcsStorage, extract_dir, put_file, catalog, TMPDIR, /run/ge, tempfile and staging: zero occurrences of each. The note is a deprecated Skill2Env tombstone; its full body was not re-read."
+  details: "Dependency-only: the control-plane allowlist gains one SCRATCH row for GcsStorage._download_to calling download_to_filename. Skill2Env entries and nothing this tombstone describes changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-984-registry-transfer-evidence"
+  at: "2026-12-15T07:19:37.496648Z"
+  kind: reread
+  status: pass
+  method: "Read the edited SCRATCH writers sentence (lines 1291-1297) against the SCRATCH rows in control_plane_allowlist.toml, TMPDIR=/run/ge in infra/main-vm/compose.yaml, CatalogSearchHolder._load_newest's extract_dir call, docs_seed's put_file call, and GcsStorage._extract_dir and the _upload_file duplicate fallback (mkstemp, _download_file, unlink in finally), all shown in the same command; test_control_plane_stores_nothing passes. The rest of the runbook was not re-read."
+  details: "STA-984: the SCRATCH writers sentence adds the GCS adapter's staged download, the archive the API extracts the catalog search index from or a guide seed's duplicate upload it verifies, removed before the call returns."

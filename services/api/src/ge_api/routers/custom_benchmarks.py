@@ -103,6 +103,7 @@ from ge_api.services.custom_benchmark_leaderboard import (
 )
 from ge_api.services.custom_benchmark_reads import benchmark_read
 from ge_api.services.custom_benchmark_run_scores import (
+    HeldRounds,
     custom_benchmark_rounds,
     stored_rounds_page,
 )
@@ -686,17 +687,19 @@ async def list_benchmark_rounds(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CustomBenchmarkRoundsPage:
     """Scored rounds of the owner's run groups, complete first; others get 404."""
+    await session.execute(
+        sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+    )
     limit = min(limit, settings.max_page_size)
     try:
         row = await owned_detail(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     header = await session.get(StoredBenchmarkRounds, benchmark_id)
-    # Captured before the coverage read: a later refresh can see a generation this
-    # viewer was not authorized to read.
-    authorized_at = None if header is None else header.computed_at
     covered = False
+    rounds = None
     if header is not None:
+        held = HeldRounds.capture(header)
         covered = await viewer_may_read_stored_page(
             session,
             principal,
@@ -705,21 +708,19 @@ async def list_benchmark_rounds(
                 header.trial_ids,
                 header.run_group_ids,
                 header.named_run_group_ids,
-                header.task_ids,
-                header.page_trial_ids,
+                await held.tasks_for_access(session, row.benchmark),
+                held.page_trial_ids,
             ),
         )
-    rounds = None
-    if header is not None and covered and authorized_at is not None:
-        rounds = await stored_rounds_page(
-            session,
-            header,
-            principal=principal,
-            limit=limit,
-            offset=offset,
-            group_id=group_id,
-            authorized_at=authorized_at,
-        )
+        if covered:
+            rounds = await stored_rounds_page(
+                session,
+                held,
+                principal=principal,
+                limit=limit,
+                offset=offset,
+                group_id=group_id,
+            )
     if rounds is None:
         # A covered viewer with no page: the stored generation moved mid-read, or its
         # payload failed validation (`stored_rounds_page` returns None for both).

@@ -5,6 +5,7 @@ import type { Schema } from "../../../services/zero/src/schema";
 import type { RunReadiness } from "@/data/dataset-client";
 import type { ZeroCanonicalForkFact, ZeroCanonicalViewerCount } from "./zero-reads";
 import type { ZeroFileView as FileView } from "./zero-dataset-facets";
+import { ZERO_QUERY_TTL } from "./zero-connection";
 
 /** One custom benchmark member row replicated in `custom_benchmark_task_members`. */
 export type ZeroCustomMember = {
@@ -93,8 +94,8 @@ export function openCountedKeysetPage<MemberRow extends { ordinal: number }>(
 /** Open one custom benchmark's count and keyset member window as a single atomic view. */
 export function openCustomMemberPage(zero: Zero<Schema>, key: string): FileView {
   const query = JSON.parse(key) as ZeroCustomMemberQuery;
-  const countView = zero.materialize(queries.customBenchmarks.memberCount(query), { ttl: 60 }) as FileView;
-  const rowsView = zero.materialize(queries.customBenchmarks.members(query), { ttl: 60 }) as FileView;
+  const countView = zero.materialize(queries.customBenchmarks.memberCount(query), { ttl: ZERO_QUERY_TTL }) as FileView;
+  const rowsView = zero.materialize(queries.customBenchmarks.members(query), { ttl: ZERO_QUERY_TTL }) as FileView;
   return openCountedKeysetPage<ZeroCustomMember>(
     countView,
     rowsView,
@@ -188,7 +189,7 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
   const openSlot = (index: number, after: number | undefined) => {
     const limit = windowSize(index);
     const query = after === undefined ? { benchmarkId, limit } : { benchmarkId, after, limit };
-    const slot: PageSlot = { after, view: zero.materialize(queries.customBenchmarks.members(query), { ttl: 60 }) as FileView, rows: undefined };
+    const slot: PageSlot = { after, view: zero.materialize(queries.customBenchmarks.members(query), { ttl: ZERO_QUERY_TTL }) as FileView, rows: undefined };
     slots[index] = slot;
     slot.stop = slot.view.addListener(/** Store this window's rows and re-check completeness. */ (value, resultType) => {
       slot.rows = resultType === "complete" && Array.isArray(value) ? value as ZeroCustomMember[] : undefined;

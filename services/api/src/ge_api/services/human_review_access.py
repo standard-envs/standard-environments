@@ -6,13 +6,15 @@ import hashlib
 import json
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import in_arrays, uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
@@ -31,6 +33,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
     RunGroupReviewEvent,
+    RunGroupTaskRevision,
 )
 from ge_api.services import run_visibility
 from ge_api.services.benchmark_access import benchmark_access, private_group
@@ -38,6 +41,8 @@ from ge_api.services.human_review_contract import (
     WAITING_ARTIFACT_CODES as _WAITING_ARTIFACT_CODES,
 )
 from ge_api.services.job_deployment import launch_deployment
+from ge_api.services.lock_order import lock_keys
+from ge_api.services.run_group_membership import MEMBERSHIP_TABLES
 from ge_api.services.run_groups import can_see_run_group
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.ports.identity import Principal
@@ -45,6 +50,8 @@ from ge_core.ports.runner import RunStatus
 
 PRESENTATION_POLICY = "ge-blind-html-v1"
 _TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
+_READ_ONLY = "this benchmark is read-only"
+_EDIT_REQUIRED = "benchmark Edit access is required to record your review"
 
 
 class HumanReviewNotFound(LookupError):
@@ -57,6 +64,13 @@ class HumanReviewConflict(ValueError):
 
 class HumanReviewReadOnly(PermissionError):
     """A View recipient may inspect but cannot record a personal outcome."""
+
+
+def _read_only(
+    archived_at: datetime | None, deletion_started_at: datetime | None
+) -> bool:
+    """An archived benchmark, or one whose deletion started, takes no review writes."""
+    return archived_at is not None or deletion_started_at is not None
 
 
 def _digest(value: Any) -> str:
@@ -107,13 +121,10 @@ async def _authorize(
         if found is None:
             raise HumanReviewNotFound("no human review benchmark")
         benchmark, can_write = found
-        if (
-            benchmark.archived_at is not None
-            or benchmark.deletion_started_at is not None
-        ):
+        if _read_only(benchmark.archived_at, benchmark.deletion_started_at):
             can_write = False
             if write:
-                raise HumanReviewReadOnly("this benchmark is read-only")
+                raise HumanReviewReadOnly(_READ_ONLY)
     task_query = (
         sa.select(Task)
         .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
@@ -136,9 +147,7 @@ async def _authorize(
     if len(visible) != len(tasks):
         raise HumanReviewNotFound("no human review task")
     if write and not can_write:
-        raise HumanReviewReadOnly(
-            "benchmark Edit access is required to record your review"
-        )
+        raise HumanReviewReadOnly(_EDIT_REQUIRED)
     return group, can_write
 
 
@@ -264,12 +273,82 @@ def _rounds_of(family: TaskFamily) -> sa.ColumnElement[bool]:
     )
 
 
-async def _lock_scope(session: AsyncSession, scope: _Scope, family: TaskFamily) -> None:
-    """Serialize preparation and opens of one task's comparison until commit."""
+def review_family_key(family: TaskFamily) -> str:
+    """The key every review writer of *family* holds shared and removing its versions
+    holds exclusive, so removal waits for, or holds off, its writers in every scope."""
+    return f"human-review-family:{json.dumps(list(family))}"
+
+
+async def lock_review_families(
+    session: AsyncSession, families: Iterable[TaskFamily]
+) -> None:
+    """Hold the review keys of *families* exclusively, sorted, before a deletion locks a
+    row its cascade reaches, so a writer waits here, not on rows the deletion needs."""
+    keys = sorted({review_family_key(family) for family in families})
+    await lock_keys(session, keys, extended=True)
+
+
+def review_benchmark_key(benchmark_id: UUID) -> str:
+    """The key review writers in any of the benchmark's scopes hold shared, and its
+    archive and both deletion transactions exclusive: one key for any task count."""
+    return f"human-review-benchmark:{benchmark_id}"
+
+
+async def lock_benchmark_reviews(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Hold the benchmark's review key exclusively before an archive or a deletion locks
+    its row: a writer in its scopes commits first, or waits here and reads the flag."""
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(
+                sa.func.hashtextextended(review_benchmark_key(benchmark_id), 0)
+            )
+        )
+    )
+
+
+async def _lock_scope(
+    session: AsyncSession, scope: _Scope, family: TaskFamily, principal: Principal
+) -> None:
+    """Serialize one task's comparison writes until commit, after sharing the family's
+    key, then the scope's benchmark key, and recheck that benchmark for *principal*."""
+    shared = [review_family_key(family)]
+    if scope.benchmark_id is not None:
+        shared.append(review_benchmark_key(scope.benchmark_id))
+    for key in shared:
+        await session.execute(
+            sa.select(
+                sa.func.pg_advisory_xact_lock_shared(sa.func.hashtextextended(key, 0))
+            )
+        )
     key = f"human-review:{scope.key}:{json.dumps(list(family))}"
     await session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtextextended(key, 0)))
     )
+    if scope.benchmark_id is not None:
+        await _recheck_benchmark_state(session, scope.benchmark_id, principal)
+
+
+async def _recheck_benchmark_state(
+    session: AsyncSession, benchmark_id: UUID, principal: Principal
+) -> None:
+    """After the keys, refuse as `_authorize` does if the benchmark is now read-only or
+    *principal* lost Edit, from fresh columns; a deleted row is left to later checks."""
+    row = (
+        await session.execute(
+            sa.select(
+                CustomBenchmark.archived_at,
+                CustomBenchmark.deletion_started_at,
+                benchmark_access(principal, edit=True),
+            ).where(CustomBenchmark.benchmark_id == benchmark_id)
+        )
+    ).first()
+    if row is None:
+        return
+    archived_at, deletion_started_at, can_edit = row
+    if _read_only(archived_at, deletion_started_at):
+        raise HumanReviewReadOnly(_READ_ONLY)
+    if not can_edit:
+        raise HumanReviewReadOnly(_EDIT_REQUIRED)
 
 
 async def _touch_review_events(
@@ -341,7 +420,9 @@ async def _collection(
     if collection_id is not None:
         query = query.where(HumanReviewCollection.collection_id == collection_id)
     return await session.scalar(
-        query.order_by(HumanReviewCollection.round_number.desc()).limit(1)
+        query.order_by(HumanReviewCollection.round_number.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
     )
 
 
@@ -553,6 +634,141 @@ async def _inventory(
         ]
     )
     return scope, contract, rows, identity
+
+
+ReviewOwner = tuple[UUID, UUID]
+
+
+def review_owner_filter(
+    table: Any, owners: Collection[ReviewOwner]
+) -> sa.ColumnElement[bool]:
+    """Keep owner IDs paired without expanding the backlog into scalar binds."""
+    return in_arrays(
+        (table.group_id, table.task_id),
+        uuid_array(group for group, _ in owners),
+        uuid_array(task for _, task in owners),
+    )
+
+
+class ReviewRoute(NamedTuple):
+    """One launch link or retained execution with its live job generation."""
+
+    owner: ReviewOwner
+    job_id: UUID
+    deployment: str
+    token: UUID | None
+    slot_id: UUID | None
+    attempt: int | None
+    current: bool
+
+
+async def review_routes(
+    session: AsyncSession, owners: Collection[ReviewOwner]
+) -> frozenset[ReviewRoute]:
+    """Read both membership arms and current pointers from a single snapshot."""
+    if not owners:
+        return frozenset()
+    rows = await session.execute(review_route_query(owners))
+    return frozenset(
+        ReviewRoute((group, task), *values) for group, task, *values in rows
+    )
+
+
+def review_route_query(
+    owners: Collection[ReviewOwner] | sa.Select[Any],
+) -> sa.CompoundSelect[Any]:
+    """Use the same membership evidence for individual owners and staged candidates."""
+    current = RunGroupAttemptCurrentExecution
+    arms = []
+    for link in MEMBERSHIP_TABLES:
+        execution = RunGroupAttemptExecution
+        columns = (
+            (
+                execution.slot_id,
+                execution.attempt_number,
+                sa.exists().where(
+                    current.slot_id == execution.slot_id,
+                    current.attempt_number == execution.attempt_number,
+                    current.job_id == execution.job_id,
+                ),
+            )
+            if link is RunGroupAttemptExecution
+            else (
+                sa.null().label("slot_id"),
+                sa.null().label("attempt_number"),
+                sa.false(),
+            )
+        )
+        arms.append(
+            sa.select(
+                link.group_id,
+                link.task_id,
+                link.job_id,
+                JobSubmission.deployment,
+                JobSubmission.review_route_token,
+                *columns,
+            )
+            .join(JobSubmission, JobSubmission.job_id == link.job_id)
+            .where(
+                sa.tuple_(link.group_id, link.task_id).in_(owners)
+                if isinstance(owners, sa.Select)
+                else review_owner_filter(link, owners)
+            )
+        )
+    return sa.union_all(*arms)
+
+
+async def lock_review_routes(
+    session: AsyncSession, routes: frozenset[ReviewRoute], family: TaskFamily
+) -> None:
+    """Protect existing sources at commit without waiting for writers."""
+    owners = sorted({route.owner for route in routes})
+    jobs = sorted({route.job_id for route in routes})
+    slots = sorted({route.slot_id for route in routes if route.slot_id is not None})
+    await session.execute(
+        sa.select(JobSubmission.job_id)
+        .where(JobSubmission.job_id.in_(jobs))
+        .order_by(JobSubmission.job_id)
+        .with_for_update(read=True, nowait=True)
+    )
+    for link in MEMBERSHIP_TABLES:
+        await session.execute(
+            sa.select(link.job_id)
+            .where(review_owner_filter(link, owners))
+            .order_by(*link.__table__.primary_key)
+            .with_for_update(read=True, nowait=True)
+        )
+    current = RunGroupAttemptCurrentExecution
+    await session.execute(
+        sa.select(current.slot_id)
+        .where(current.slot_id.in_(slots))
+        .order_by(current.slot_id)
+        .with_for_update(read=True, nowait=True)
+    )
+    # A private peer can enter a shared comparison on loss of its last pin.
+    pin = RunGroupTaskRevision
+    groups = {group for group, _ in owners}
+    benchmarks = (
+        sa.select(RunGroup.custom_benchmark_id)
+        .where(RunGroup.group_id.in_(groups))
+        .correlate(None)
+    )
+    peers = (
+        sa.select(RunGroup.group_id)
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .where(
+            RunGroup.custom_benchmark_id.in_(benchmarks),
+            RunGroup.owner_only.is_(False),
+            RunGroupTask.review_snapshot.is_not(None),
+            RunGroupTask.task_id.in_(task_versions(family)),
+        )
+    )
+    await session.execute(
+        sa.select(pin.group_id)
+        .where(sa.or_(pin.group_id.in_(groups), pin.group_id.in_(peers)))
+        .order_by(pin.group_id, pin.task_id)
+        .with_for_update(read=True, key_share=True, nowait=True)
+    )
 
 
 async def _open_slots(

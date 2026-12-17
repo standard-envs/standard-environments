@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 script = Path(__file__).resolve().parents[3] / "infra/runner-builder/fetch_trust.py"
@@ -17,7 +18,7 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 
-def secret_session(*, failed=False, invalid=False):
+def secret_session(*, failed=False, invalid=False, foreign=None):
     """Serve the same base64 payload envelope Secret Manager returns in production."""
     publication = Ed25519PrivateKey.generate()
     admission = Ed25519PrivateKey.generate().public_key()
@@ -29,6 +30,21 @@ def secret_session(*, failed=False, invalid=False):
     public = admission.public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
     )
+    if foreign == "publication":
+        private = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    if foreign == "admission":
+        public = (
+            ec.generate_private_key(ec.SECP256R1())
+            .public_key()
+            .public_bytes(
+                serialization.Encoding.PEM,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+        )
     calls = []
 
     def get(url, **kwargs):
@@ -118,6 +134,32 @@ def test_failed_boot_fetch_preserves_the_previous_pair(tmp_path, failure):
         failed=failure == "denied", invalid=failure == "invalid"
     )
     with pytest.raises((RuntimeError, ValueError)):
+        module.install_trust(
+            session,
+            "project-test",
+            directory,
+            publication_version="1",
+            admission_version="1",
+        )
+    assert (directory / "current").readlink() == previous
+    assert len(list(directory.glob("keys-*"))) == 1
+
+
+@pytest.mark.parametrize("half", ["publication", "admission"])
+def test_non_ed25519_key_preserves_the_previous_pair(tmp_path, half):
+    """A valid PEM of another key type cannot advance the active pair."""
+    directory = tmp_path / "trust"
+    session, _, _, _ = secret_session()
+    module.install_trust(
+        session,
+        "project-test",
+        directory,
+        publication_version="1",
+        admission_version="1",
+    )
+    previous = (directory / "current").readlink()
+    session, _, _, _ = secret_session(foreign=half)
+    with pytest.raises(ValueError, match="must use Ed25519"):
         module.install_trust(
             session,
             "project-test",

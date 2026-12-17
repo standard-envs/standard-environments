@@ -90,8 +90,10 @@ second create. Duplicate hints cannot authorize or identify a build.
    identities. This changes only their IAM bindings; it runs no Terraform apply.
 3. Copy this provisioner to `ge-dev-temporal` and run `sudo bash provision.sh prepare`.
    Register `/etc/ge/runner-builder/ge-read-only.pub` and `harbor-read-only.pub` as
-   read-only deploy keys on `davidbzyk/general-environments` and
-   `davidbzyk/harbor-patches`, respectively. Private Git keys stay on the VM.
+   read-only deploy keys on `standard-envs/standard-environments` and
+   `standard-envs/harbor-patches`, respectively. Private Git keys stay on the VM.
+   The org must allow deploy keys (Settings, Member privileges); with them off, each
+   key authenticates but every fetch fails with "Repository not found".
 4. Mint a dedicated client with `infra/temporal/tls.sh client runner-builder DIR`
    against the existing Temporal CA. Install its three files under
    `/etc/ge/runner-builder/tls`, directory mode 0750 and files mode 0640,
@@ -107,12 +109,16 @@ second create. Duplicate hints cannot authorize or identify a build.
    the main worker uses the same path from `ge-main-control-plane-env`.
 6. Put the reviewed seed checkout at `/srv/ge-runner-seed` and run
    `sudo RELEASE=/srv/ge-runner-seed bash infra/runner-builder/provision.sh` there.
+   If another install or `prepare` is running, the provisioner waits for it to
+   finish, including any rollback or cleanup.
    The provisioner installs the frozen Python environment and pinned registry
    clients, using the reviewed checkout's `.python-version`, and compiles their
    bytecode, since the signer cannot write it into the release; then it switches the
    release link and restarts the signer. Systemd waits
-   for its Temporal worker to start, with a 120-second deadline. Startup failure
-   restores the prior release link and service unit, then attempts to restart it.
+   for its Temporal worker to start, with a 120-second deadline. A failure to
+   switch the release link, install the unit, reload systemd, enable the signer
+   or start it restores the prior release link and service unit, then attempts
+   to restart it.
    The operator must repair a failed rollback restart; setup reports failure.
    Activating a different revision retains the current and preceding managed
    checkouts and removes older registered revision worktrees. Reinstalling the

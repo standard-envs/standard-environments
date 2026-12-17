@@ -1,7 +1,7 @@
 ---
 type: adr
-title: "ADR-0028: Production Deploys Ship on a GitHub Release or the Four-Hourly Tick, Not on Every Merge"
-description: "A merge to main builds its images only; a four-hourly scheduled Migrate run and a published GitHub release migrate and deploy, so production ships on a clock or on demand, never on a merge."
+title: "ADR-0028: Production Deploys Ship on a GitHub Release or the Hourly Tick, Not on Every Merge"
+description: "A merge to main builds its images only; an hourly scheduled Migrate run and a published GitHub release migrate and deploy, so production ships on a clock or on demand, never on a merge."
 resource: ".github/workflows/release.yml"
 tags:
   - adr
@@ -28,13 +28,13 @@ supersedes:
   - "okf/adrs/adr-0011-main-vm-hosting.md"
 ---
 
-# ADR-0028: Production Deploys Ship on a GitHub Release or the Four-Hourly Tick, Not on Every Merge
+# ADR-0028: Production Deploys Ship on a GitHub Release or the Hourly Tick, Not on Every Merge
 
 ## Status
 
 Accepted. Supersedes decision 6 of [ADR-0011](adr-0011-main-vm-hosting.md)
 ("every merge builds, migrates and releases"); ADR-0011's other decisions stand.
-Decision 8 (2026-12-11, STA-582) adds the four-hourly tick to the same scheme.
+Decision 8 (2026-12-11, STA-582) adds a four-hourly tick to the same scheme, and on 2026-12-14 the owner made it hourly.
 
 ## Date
 
@@ -52,7 +52,8 @@ chooses a batch.
 On 2026-12-11 the cadence changed again (STA-582): choosing batches by hand held merged
 PRs for hours or days, and the choice added nothing over shipping what `main` had built
 and tested. The plan's recommended defaults were taken: a four-hour tick around the clock,
-with Release now kept for an outage.
+with Release now kept for an outage. On 2026-12-14 the owner moved the tick to every
+hour: four hours had been chosen only to deploy less often, and an hour is the wait he wants.
 
 ## Decision
 
@@ -96,7 +97,7 @@ with Release now kept for an outage.
    since Migrate's ref no longer says so, and a release could migrate ahead of its code
    or run an off-main commit's build on beast. A commit `main` has moved past still
    migrates when no newer migration landed; otherwise `require-migration-head.sh` refuses
-   it. Migrate starts from the four-hourly tick, from a Release run fired by a published
+   it. Migrate starts from the hourly tick, from a Release run fired by a published
    release (`workflow_run.event == 'release'`), or from a dispatch, replacing the
    narrowing `branches: [main]` gave.
 5. **Deploy's `terraform` and `gateway` jobs need `build`** and run only when it succeeded
@@ -111,9 +112,9 @@ with Release now kept for an outage.
    failed Build for `main`'s tip so a release can name it, and no longer dispatches
    Migrate when the tip is not live, which would deploy every merge 20 minutes late.
    `DEPLOY_PAUSED` no longer stops that repair, since CI and Build never read it.
-8. **A four-hourly tick ships `main`'s built tip** (recommended defaults taken 2026-12-11;
+8. **An hourly tick ships `main`'s built tip** (recommended defaults taken 2026-12-11, hourly since 2026-12-14;
    STA-582 / run 12-10-26-mac-i).
-   `migrate-database.yml` adds `schedule: [{cron: "23 */4 * * *"}]`: UTC, around the
+   `migrate-database.yml` adds `schedule: [{cron: "23 * * * *"}]`: UTC, around the
    clock, off the hour because GitHub starts a cron late. A tick names `GITHUB_SHA`
    (`main`'s tip) and the preflight of decision 4 refuses it unless that commit is on
    `main` and its Build images run has a `build` job that succeeded, or one that skipped
@@ -141,7 +142,7 @@ with Release now kept for an outage.
   migration environment's branch rule refuse, and changing both widens who can migrate.
 - **A nightly or scheduled release.** First rejected as in ADR-0011 (the owner picks the
   batch, and a clock cannot tell when a PR needs another live first), then taken on
-  2026-12-11 as STA-582's recommended default, a four-hour tick around the clock: a clock
+  2026-12-11 as STA-582's recommended default, a four-hour tick around the clock (hourly since 2026-12-14): a clock
   ships what is built and tested, and an outage still has Release now. It needs more than
   a `schedule:` line: Migrate's and Deploy's `pending` conditions and the migrator's trust
   policy must admit the event, as decision 8 does.
@@ -152,10 +153,14 @@ with Release now kept for an outage.
 
 ## Consequences
 
-- Production changes every four hours, and at once when a release is published; merged
+- Production changes every hour, and at once when a release is published; merged
   PRs wait, built, at most one interval (a tick ships the tip, so a PR merged just after
   one waits until the next), and a migration waits with its code for the ship that
   carries it.
+- The `migrate` job pauses for the `database-migration-dev` required reviewer's approval (GitHub
+  API, 2026-12-16) whenever `pending` sets `migrate=true`: a migration changed since the last
+  applied run, no applied run on record, or a newest migration run that did not succeed. Deploy
+  waits behind that run. A tick that sets `migrate=false` never reaches the gate.
 - A release needs the owner's `gh` login, as the chain admits only actor `130847618`
   and a `workflow_run` carries the triggering actor; a release published by another
   account is skipped at Migrate's `pending` job.

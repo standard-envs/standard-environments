@@ -2,7 +2,7 @@
 
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
-from typing import cast
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
@@ -747,10 +747,10 @@ async def test_spend_warning_follows_only_a_successful_commit(
     assert caplog.messages.count(line) == (0 if commit_fails else 1)
 
 
-async def test_store_views_passes_transfer_events_and_writes_v5_document(
+async def test_store_views_passes_transfer_events_and_writes_v6_document(
     monkeypatch,
 ) -> None:
-    """`store_views` rebuilds `VIEWS_VERSION=5` transfer summary and passes transfer
+    """`store_views` rebuilds `VIEWS_VERSION=6` transfer summary and passes transfer
     events and their organizations to `sync_charges`."""
     from decimal import Decimal
 
@@ -786,7 +786,7 @@ async def test_store_views_passes_transfer_events_and_writes_v5_document(
         True,
         [],
     )
-    assert stored.VIEWS_VERSION == 5
+    assert stored.VIEWS_VERSION == 6
     org_facts.assert_awaited_once_with(session, [], extra_organization_ids={org})
     sync.assert_awaited_once_with(
         session,
@@ -802,6 +802,86 @@ async def test_store_views_passes_transfer_events_and_writes_v5_document(
         if getattr(getattr(call.args[0], "table", None), "name", None)
         == "compute_usage_month_views"
     ]
-    assert write["version"] == 5
+    assert write["version"] == 6
     assert write["document"]["transfer"]["charged_cents"] == 15
     assert write["document"]["transfer"]["billed_cents"] == 12
+
+
+async def test_store_views_rebuilds_v6_cloud_nat_billed_cents_with_real_classifier(
+    monkeypatch,
+) -> None:
+    """`store_views` writes version 6 and real Cloud NAT classification billed cents."""
+
+    class _Rows:
+        """Minimal result with `.tuples()` for `transfer_billed_cents`."""
+
+        def tuples(self) -> list[tuple[str, str, None, int]]:
+            """Return processing and excluded NAT service rows."""
+            return [
+                (
+                    "Networking",
+                    "Networking Cloud Nat Data Processing",
+                    None,
+                    83_340_000,
+                ),
+                ("Networking", "Networking Cloud Nat Gateway Uptime", None, 140_000),
+                ("Networking", "Networking Cloud NAT IP Usage", None, 50_000),
+                (
+                    "Networking",
+                    "Networking Private Nat Data Processing",
+                    None,
+                    4_500_000,
+                ),
+                (
+                    "Networking",
+                    "Networking Private Nat Gateway Uptime",
+                    None,
+                    450_000,
+                ),
+            ]
+
+    class _AllRows:
+        """Minimal result with `.all()` for the view ask query."""
+
+        def all(self) -> list[tuple[int, str]]:
+            """Return one targeted ask for 2026-10."""
+            return [(7, "2026-10")]
+
+    async def execute(stmt: Any, *args: Any, **kwargs: Any) -> Any:
+        """Answer asks, service bill lines, and writes from a minimal session."""
+        del args, kwargs
+        sql = str(stmt.compile(dialect=postgresql.dialect()))
+        if "FROM compute_bill_lines" in sql:
+            return _Rows()
+        if "FROM compute_usage_view_asks" in sql:
+            return _AllRows()
+        return MagicMock()
+
+    session = AsyncMock()
+    session.execute.side_effect = execute
+    session.scalars.side_effect = [[], []]
+    monkeypatch.setattr(stored, "_locked", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        stored, "months", AsyncMock(return_value=[("2026-10", False, None)])
+    )
+    monkeypatch.setattr(
+        stored,
+        "stored_month_lines",
+        AsyncMock(return_value=(MonthLines("2026-10"), {})),
+    )
+    monkeypatch.setattr(stored, "attempt_views", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "transfer_events_for_month", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored, "organization_facts", AsyncMock(return_value={}))
+    monkeypatch.setattr(stored, "month_close", AsyncMock(return_value=None))
+    monkeypatch.setattr(stored, "sync_charges", AsyncMock(return_value=[]))
+
+    assert await stored.store_views(session) == (True, [])
+
+    [write] = [
+        call.args[0].compile(dialect=postgresql.dialect()).params
+        for call in session.execute.await_args_list
+        if getattr(getattr(call.args[0], "table", None), "name", None)
+        == "compute_usage_month_views"
+    ]
+    assert write["version"] == 6
+    assert write["document"]["transfer"]["billed_cents"] == 8334

@@ -373,7 +373,10 @@ resource "google_cloud_run_v2_service" "gateway" {
       startup_probe {
         initial_delay_seconds = 10
         period_seconds        = 10
-        failure_threshold     = 30
+        # 30 x 10 s = 300 s, under Cloud Run's startup-probe limit on failureThreshold * periodSeconds,
+        # "which cannot exceed 600 seconds" (cloud.google.com/run/docs/configuring/healthchecks).
+        # Live revision ge-litellm-poc-00018-8dq runs these values (2026-12-17).
+        failure_threshold = 30
         http_get {
           path = "/health/liveliness"
           port = 4000

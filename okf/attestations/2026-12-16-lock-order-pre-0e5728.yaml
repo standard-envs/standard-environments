@@ -1,0 +1,43 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/lock-order-pre-narrow-immediate"
+  at: "2026-12-16T10:05:42.902168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md, okf/research/zero-comparison-2026-10-20.md, and okf/architectures/security-threat-model.md with rg for set constraints, constraints immediate, campaign_keys, harbor_dataset_publish, analysis_deletion, trg_canonical, and fk_analyses_previous. Confirmed campaigns.md:156 and security-threat-model.md:990 state only that campaign_keys rewrites in the writer commit (unchanged) and zero-comparison-2026-10-20.md has zero matches; none makes claims altered by narrowing SET CONSTRAINTS ALL IMMEDIATE. The rest of each note was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/lock-order-pre-narrow-immediate"
+  at: "2026-12-16T10:05:42.902168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md, okf/research/zero-comparison-2026-10-20.md, and okf/architectures/security-threat-model.md with rg for set constraints, constraints immediate, campaign_keys, harbor_dataset_publish, analysis_deletion, trg_canonical, and fk_analyses_previous. Confirmed campaigns.md:156 and security-threat-model.md:990 state only that campaign_keys rewrites in the writer commit (unchanged) and zero-comparison-2026-10-20.md has zero matches; none makes claims altered by narrowing SET CONSTRAINTS ALL IMMEDIATE. The rest of each note was not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/lock-order-pre-narrow-immediate"
+  at: "2026-12-16T10:05:42.902168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md, okf/research/zero-comparison-2026-10-20.md, and okf/architectures/security-threat-model.md with rg for set constraints, constraints immediate, campaign_keys, harbor_dataset_publish, analysis_deletion, trg_canonical, and fk_analyses_previous. Confirmed campaigns.md:156 and security-threat-model.md:990 state only that campaign_keys rewrites in the writer commit (unchanged) and zero-comparison-2026-10-20.md has zero matches; none makes claims altered by narrowing SET CONSTRAINTS ALL IMMEDIATE. The rest of each note was not read."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "agent9/lock-order-pre-narrow-immediate"
+  at: "2026-12-16T10:07:12.053988Z"
+  kind: reread
+  status: pass
+  method: "Read all 119 lines of okf/adrs/adr-0054-deferred-settlement-lock-order.md in full against harbor_dataset_publish.py (CANONICAL_VALIDATION_CONSTRAINTS, _publish_locked), analysis_deletion.py (PREDECESSOR_CONSTRAINT, delete_analysis), gate.py:1274-1285, lock_order.py, campaign_keys.py, stored_dataset_round_withdrawal.py, test_narrow_immediate_constraints.py, and the real migrated PG 18.7 (Alembic head 8e0d251960a9) Section 3 replay and STA-1026 keys/flags 40P01 probe outputs."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "agent9/lock-order-pre-narrow-immediate"
+  at: "2026-12-16T10:19:31.594272Z"
+  kind: reread
+  status: unknown
+  method: "Read all 129 lines of okf/adrs/adr-0054-deferred-settlement-lock-order.md in full against harbor_dataset_publish.py, analysis_deletion.py, routers/analyses.py:822-848, live_changes.py:114-140,292-312, gate.py:1274-1285, test_narrow_immediate_constraints.py (16 tests including 23-table deletion closure guard), and real migrated PG 18.7 (Alembic head 8e0d251960a9) Section 3 replay, 23-table deletion trigger audit, and STA-1026 keys/flags 40P01 probe."
+  details: "Retraction: Retracted: ADR-0054 was revised to remove the static 23-table deletion closure claim, state the closure as unverified, and record the post-commit delete_prefix order verified by a real delete_analysis() run on migrated PG 18.7."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "agent9/lock-order-pre-narrow-immediate"
+  at: "2026-12-16T10:28:16.053076Z"
+  kind: reread
+  status: pass
+  method: "Read all 131 lines of okf/adrs/adr-0054-deferred-settlement-lock-order.md in full against harbor_dataset_publish.py, analysis_deletion.py (commit before delete_prefix), deleted_analysis_trees.py, content_store_sweep.py:360-366, plugin_exec.py:242-255, gate.py:1274-1285, test_narrow_immediate_constraints.py (16 tests), and real migrated PG 18.7 (Alembic head 8e0d251960a9) Section 3 + real delete_analysis() replay and STA-1026 probe."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "agent9/lock-order-pre-narrow-immediate"
+  at: "2026-12-16T10:31:45.449100Z"
+  kind: reread
+  status: pass
+  method: "Read all 133 lines of okf/adrs/adr-0054-deferred-settlement-lock-order.md in full against harbor_dataset_publish.py, analysis_deletion.py (commit inside except IntegrityError before best-effort per-prefix delete_prefix), deleted_analysis_trees.py, content_store_sweep.py:360-366, plugin_exec.py:242-255, gate.py:1274-1285, test_narrow_immediate_constraints.py (17 tests), and real migrated PG 18.7 (Alembic head 8e0d251960a9) Section 3 + real delete_analysis() replay and STA-1026 probe."

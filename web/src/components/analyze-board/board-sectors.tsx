@@ -4,7 +4,7 @@ import { barsWrapper, useRowWidth } from "./board-bars";
 import { overallScores, termScores } from "./board-sector-charts";
 import { bad, fmt, say, signed } from "./board-model";
 import { chip, Table } from "./board-ui";
-import { ROW_GAP, rowFit, sectorPie, sectorSlices, type Built, type SectorAxis, type View } from "./chart-primitives";
+import { ROW_GAP, rowFit, scopedChart, sectorPie, sectorSlices, type Built, type SectorAxis, type View } from "./chart-primitives";
 import { type ChartHub, EChart } from "./echart";
 
 type Axis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
@@ -111,7 +111,9 @@ export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; 
     if (!axis || (ringed && !scored.length)) return null;
     /** The bars' row fit at the measured width. */
     const fit = (n: number, chars: number[]) => rowFit(n, width, { ringed, chars });
-    return term ? termScores(v, axis, term, metric, scope, fit) : overallScores(v, metric, scope, fit);
+    /** Keep the same axis and term when checking the other groups. */
+    const scores = (rows: string) => term ? termScores(v, axis, term, metric, rows, fit) : overallScores(v, metric, rows, fit);
+    return scopedChart(v, scores(scope), () => scores("all"));
   }, [v, axis, scored.length, term, metric, scope, width, ringed]);
   // A built chart with no fit is `ranked`'s notice in the bars' place; with nothing built the ring stands alone.
   const fit = built?.fit ?? rowFit(0, width, { ringed, notice: built !== null });

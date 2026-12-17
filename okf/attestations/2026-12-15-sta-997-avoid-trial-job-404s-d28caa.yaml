@@ -1,0 +1,70 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-997-avoid-trial-job-404s"
+  at: "2026-12-15T06:04:52.502432Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these 6 notes with rg using word-boundary pattern readable_job_id|TrialRunAnalyze|TrialHumanPreference|fetchTrialLinks|job_readable_to|get_trial\\b|trial_review\\b|TrialHumanReviewRead (0 matches); unbounded substring search for trial_review matched only okf/architectures/human-review-artifacts.md:36 (prepare_trial_review_artifacts, an unrelated worker helper); bodies not read in full."
+  details: "No contract described by these notes changed; STA-997 adds optional readable_job_id projection on TrialDetail and TrialHumanReviewRead and gates trial-page fetchJob callers."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agy/sta-997-avoid-trial-job-404s"
+  at: "2026-12-15T06:04:52.502432Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these 6 notes with rg using word-boundary pattern readable_job_id|TrialRunAnalyze|TrialHumanPreference|fetchTrialLinks|job_readable_to|get_trial\\b|trial_review\\b|TrialHumanReviewRead (0 matches); unbounded substring search for trial_review matched only okf/architectures/human-review-artifacts.md:36 (prepare_trial_review_artifacts, an unrelated worker helper); bodies not read in full."
+  details: "No contract described by these notes changed; STA-997 adds optional readable_job_id projection on TrialDetail and TrialHumanReviewRead and gates trial-page fetchJob callers."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/sta-997-avoid-trial-job-404s"
+  at: "2026-12-15T06:04:52.502432Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these 6 notes with rg using word-boundary pattern readable_job_id|TrialRunAnalyze|TrialHumanPreference|fetchTrialLinks|job_readable_to|get_trial\\b|trial_review\\b|TrialHumanReviewRead (0 matches); unbounded substring search for trial_review matched only okf/architectures/human-review-artifacts.md:36 (prepare_trial_review_artifacts, an unrelated worker helper); bodies not read in full."
+  details: "No contract described by these notes changed; STA-997 adds optional readable_job_id projection on TrialDetail and TrialHumanReviewRead and gates trial-page fetchJob callers."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agy/sta-997-avoid-trial-job-404s"
+  at: "2026-12-15T06:04:52.502432Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these 6 notes with rg using word-boundary pattern readable_job_id|TrialRunAnalyze|TrialHumanPreference|fetchTrialLinks|job_readable_to|get_trial\\b|trial_review\\b|TrialHumanReviewRead (0 matches); unbounded substring search for trial_review matched only okf/architectures/human-review-artifacts.md:36 (prepare_trial_review_artifacts, an unrelated worker helper); bodies not read in full."
+  details: "No contract described by these notes changed; STA-997 adds optional readable_job_id projection on TrialDetail and TrialHumanReviewRead and gates trial-page fetchJob callers."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agy/sta-997-avoid-trial-job-404s"
+  at: "2026-12-15T06:04:52.502432Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these 6 notes with rg using word-boundary pattern readable_job_id|TrialRunAnalyze|TrialHumanPreference|fetchTrialLinks|job_readable_to|get_trial\\b|trial_review\\b|TrialHumanReviewRead (0 matches); unbounded substring search for trial_review matched only okf/architectures/human-review-artifacts.md:36 (prepare_trial_review_artifacts, an unrelated worker helper); bodies not read in full."
+  details: "No contract described by these notes changed; STA-997 adds optional readable_job_id projection on TrialDetail and TrialHumanReviewRead and gates trial-page fetchJob callers."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "agy/sta-997-avoid-trial-job-404s"
+  at: "2026-12-15T06:04:52.502432Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these 6 notes with rg using word-boundary pattern readable_job_id|TrialRunAnalyze|TrialHumanPreference|fetchTrialLinks|job_readable_to|get_trial\\b|trial_review\\b|TrialHumanReviewRead (0 matches); unbounded substring search for trial_review matched only okf/architectures/human-review-artifacts.md:36 (prepare_trial_review_artifacts, an unrelated worker helper); bodies not read in full."
+  details: "No contract described by these notes changed; STA-997 adds optional readable_job_id projection on TrialDetail and TrialHumanReviewRead and gates trial-page fetchJob callers."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agy/sta-997-avoid-trial-job-404s"
+  at: "2026-12-15T06:04:54.752511Z"
+  kind: reread
+  status: pass
+  method: "Read the updated STA-997 paragraphs in prepared-display-reads.md:42-56, run-submission.md:5046-5062, ui-lab-consoles.md:526-540, and repository-human-review.md:315-332 against routers/trials.py, services/visibility.py, services/human_review_results.py, trial-review.tsx, and trial-human-preference.tsx; adjacent sections were not re-read in full."
+  details: "Documented TrialDetail.readable_job_id, TrialHumanReviewRead.readable_job_id, shared job_readable_to predicate, and TrialRunAnalyze/TrialHumanPreference fetchJob gating."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/sta-997-avoid-trial-job-404s"
+  at: "2026-12-15T06:04:54.752511Z"
+  kind: reread
+  status: pass
+  method: "Read the updated STA-997 paragraphs in prepared-display-reads.md:42-56, run-submission.md:5046-5062, ui-lab-consoles.md:526-540, and repository-human-review.md:315-332 against routers/trials.py, services/visibility.py, services/human_review_results.py, trial-review.tsx, and trial-human-preference.tsx; adjacent sections were not re-read in full."
+  details: "Documented TrialDetail.readable_job_id, TrialHumanReviewRead.readable_job_id, shared job_readable_to predicate, and TrialRunAnalyze/TrialHumanPreference fetchJob gating."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agy/sta-997-avoid-trial-job-404s"
+  at: "2026-12-15T06:04:54.752511Z"
+  kind: reread
+  status: pass
+  method: "Read the updated STA-997 paragraphs in prepared-display-reads.md:42-56, run-submission.md:5046-5062, ui-lab-consoles.md:526-540, and repository-human-review.md:315-332 against routers/trials.py, services/visibility.py, services/human_review_results.py, trial-review.tsx, and trial-human-preference.tsx; adjacent sections were not re-read in full."
+  details: "Documented TrialDetail.readable_job_id, TrialHumanReviewRead.readable_job_id, shared job_readable_to predicate, and TrialRunAnalyze/TrialHumanPreference fetchJob gating."
+- note: "okf/architectures/repository-human-review.md"
+  by: "agy/sta-997-avoid-trial-job-404s"
+  at: "2026-12-15T06:04:54.752511Z"
+  kind: reread
+  status: pass
+  method: "Read the updated STA-997 paragraphs in prepared-display-reads.md:42-56, run-submission.md:5046-5062, ui-lab-consoles.md:526-540, and repository-human-review.md:315-332 against routers/trials.py, services/visibility.py, services/human_review_results.py, trial-review.tsx, and trial-human-preference.tsx; adjacent sections were not re-read in full."
+  details: "Documented TrialDetail.readable_job_id, TrialHumanReviewRead.readable_job_id, shared job_readable_to predicate, and TrialRunAnalyze/TrialHumanPreference fetchJob gating."

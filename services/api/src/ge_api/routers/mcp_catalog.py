@@ -5,12 +5,11 @@ from __future__ import annotations
 from datetime import datetime
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.deps import Admin, CoreServices, CurrentUser, DbSession, Storage
-from ge_api.routers.source_admission import source_slot
 from ge_api.routers.source_responses import (
     ARCHIVE_BODY,
     FILE_BODY,
@@ -86,14 +85,13 @@ async def mcp_server(
     return await _server(session, slug)
 
 
-@router.get(
-    "/{slug}/tree", response_model=SourceTree, dependencies=[Depends(source_slot)]
-)
+@router.get("/{slug}/tree", response_model=SourceTree)
 async def mcp_tree(
     _principal: CurrentUser, session: DbSession, storage: Storage, slug: str
 ) -> SourceTree:
     """The current source's files, for the browser the harness pages use."""
     row = await _server(session, slug)
+    await session.commit()
     files = await version_files(storage, row)
     readme = shallowest(files, README)
     return SourceTree(
@@ -109,7 +107,6 @@ async def mcp_tree(
 
 @router.get(
     "/{slug}/file",
-    dependencies=[Depends(source_slot)],
     response_class=Response,
     responses=FILE_BODY,
 )
@@ -130,6 +127,7 @@ async def mcp_file(
         archive = await session.get(McpCatalogVersion, (slug, revision))
     if archive is None:
         raise HTTPException(404, "MCP server revision not found")
+    await session.commit()
     response = file_response(await version_files(storage, archive), path, raw)
     if raw:
         return await meter_source_file(
@@ -140,7 +138,6 @@ async def mcp_file(
 
 @router.get(
     "/{slug}/archive",
-    dependencies=[Depends(source_slot)],
     response_class=Response,
     responses=ARCHIVE_BODY,
 )
@@ -166,9 +163,7 @@ async def mcp_archive(
     )
 
 
-@router.head(
-    "/{slug}/archive", dependencies=[Depends(source_slot)], response_class=Response
-)
+@router.head("/{slug}/archive", response_class=Response)
 async def mcp_archive_head(
     principal: CurrentUser,
     session: DbSession,

@@ -182,7 +182,9 @@ def _name_search(monkeypatch: pytest.MonkeyPatch, files: dict[str, str]) -> None
         return subprocess.CompletedProcess(
             argv,
             0 if hits else 1,
-            b"".join(os.fsencode(f"{hit}\n") for hit in hits),
+            b"".join(
+                os.fsencode(hit) + (b"\0" if "-z" in argv else b"\n") for hit in hits
+            ),
             b"",
         )
 
@@ -1792,18 +1794,53 @@ def test_worker_change_does_not_select_web_or_terraform(
 @pytest.mark.parametrize(
     ("path", "readers"),
     [
-        ("okf/attestations/change.yaml", []),
-        ("okf/runbooks/worker.md", ["cli/tests/test_temp_folder_guard.py"]),
+        (
+            "okf/attestations/change.yaml",
+            ["cli/tests/test_prepush_scope.py"],
+        ),
+        (
+            "okf/runbooks/worker.md",
+            [
+                "cli/tests/test_temp_folder_guard.py",
+                "cli/tests/test_prepush_scope.py",
+            ],
+        ),
     ],
 )
 def test_okf_records_select_validation_without_application_suites(
     path: str, readers: list[str]
 ) -> None:
     """An attestation is knowledge data, not a change to the OKF implementation; a
-    note's code blocks are read by the temp-folder guard, whose `SCANS` names it."""
+    note's code blocks are read by the temp-folder guard, whose `SCANS` names it,
+    and a test that names the note's path runs beside it."""
     targets, _ = gate.production_gate([path])
     assert targets.split() == ["contracts-okf", "contracts-temp"]
     assert gate.touched_surfaces([path]) == (readers, False, [])
+
+
+SHELL_TEST = "infra/control-plane/tests/test_migrate_ge_database.sh"
+
+
+def test_a_changed_shell_test_runs_with_bash(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `test_*.sh` under a tests folder is a changed test, so the gate runs it."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    gate.execute([SHELL_TEST])
+    assert commands == [["bash", SHELL_TEST]]
+
+
+def test_a_shell_file_outside_a_tests_folder_is_not_a_shell_test() -> None:
+    """A script named like a test that lives outside `tests/` stays a script."""
+    assert gate.test_kind("infra/zero/test_sqlite_scratch.sh") is None
+
+
+def test_an_okf_note_selects_the_tests_that_name_it() -> None:
+    """A changed runbook selects the test that names its path, beside its guards."""
+    roots, web, unknown = gate.touched_surfaces(
+        ["okf/runbooks/cloud-sql-database-cutover.md"]
+    )
+    assert "cli/tests/test_developer_grant.py" in roots
+    assert (web, unknown) == (False, [])
 
 
 def test_script_reader_does_not_select_unrelated_package_tests(
@@ -3368,6 +3405,39 @@ def test_zero_sources_are_owned_by_the_npm_package() -> None:
     assert gate.node_packages(paths) == ["services/zero/"]
 
 
+def test_a_zero_source_selects_the_strip_comments_owner_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every Zero source is stripped by the hosted-image test, so an edit selects it."""
+    monkeypatch.chdir(tmp_path)
+    owner = tmp_path / "packages/ge-core/tests/test_build_hosted_image_script.py"
+    owner.parent.mkdir(parents=True)
+    owner.write_text("")
+    _no_pick(monkeypatch)
+    roots, _, _ = gate.touched_surfaces(["services/zero/src/search-words.generated.ts"])
+    assert str(owner.relative_to(tmp_path)) in roots
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "services/zero/src/search-words.generated.ts",
+        "scripts/search-words.generated.json",
+    ],
+)
+def test_each_generated_search_words_output_selects_its_freshness_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """The freshness test rebuilds both generated files, so each edit selects it."""
+    monkeypatch.chdir(tmp_path)
+    owner = tmp_path / "services/api/tests/test_generate_search_words.py"
+    owner.parent.mkdir(parents=True)
+    owner.write_text("")
+    _no_pick(monkeypatch)
+    roots, _, _ = gate.touched_surfaces([path])
+    assert str(owner.relative_to(tmp_path)) in roots
+
+
 def test_motion_sources_are_owned_by_their_node_package() -> None:
     """Motion's Remotion sources select their package, not the unknown-code fallback."""
     paths = ["motion/src/compositions/how-it-starts.tsx", "motion/remotion.config.ts"]
@@ -3856,3 +3926,304 @@ def test_a_repository_qualified_import_selects_a_reader_in_another_suite(
     changes = (("D" if deleted else "M", source),)
     roots, web, unknown = gate.touched_surfaces([source], changes=changes, base="base")
     assert roots == [reader] and not web and not unknown
+
+
+@pytest.mark.parametrize(
+    "status,old,survivors,allowed",
+    [
+        ("D", "extra/src/pkg/helper.py", {"docs/old.md": "helper.py"}, True),
+        (
+            "D",
+            "extra/src/pkg/helper.py",
+            {"extra/run.sh": "python -m pkg.helper"},
+            False,
+        ),
+        (
+            "D",
+            "extra/src/pkg/helper.py",
+            {"extra/run.py": "from pkg import helper"},
+            False,
+        ),
+        ("D", "catalog/mcp/clock/server.py", {}, False),
+        ("A", "extra/src/pkg/helper.py", {}, False),
+        ("M", "extra/src/pkg/helper.py", {}, False),
+    ],
+)
+def test_retired_non_surface_deletion(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    old: str,
+    survivors: dict[str, str],
+    allowed: bool,
+) -> None:
+    """An unmapped deletion needs a package name and no surviving readers."""
+    files = dict(survivors)
+    if status != "D":
+        files[old] = "VALUE = 1\n"
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        files,
+        before={old: "VALUE = 0\n"} if status != "A" else None,
+    )
+    _name_search(monkeypatch, files)
+    manifest = _manifest(tmp_path, [old], [[status, old]])
+    selected = _gate_tree(monkeypatch, tmp_path)
+    paths, groups = gate.read_manifest(manifest)
+    if allowed:
+        gate.execute_groups(paths, groups, gate=True)
+        assert [chosen for chosen, _kwargs in selected] == [[old]]
+    else:
+        with pytest.raises(ValueError, match="unmapped code") as failure:
+            gate.execute_groups(paths, groups, gate=True)
+        assert old in str(failure.value)
+        assert selected == []
+
+
+RETIRED = "catalog/mcp/clock/server.py"
+FIXTURE = "services/api/tests/data/git_image_components/clock/server.py"
+COMPOSE = "services/api/tests/test_image_compose.py"
+
+
+def _reads(path: str) -> str:
+    """A runnable test that reads the file at *path*."""
+    return f'from pathlib import Path\n\ndef test_reads(): assert Path("{path}")\n'
+
+
+def _retired_move(
+    tree: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    files: dict[str, str],
+    old: str = RETIRED,
+    new: str = FIXTURE,
+) -> tuple[list[str], bool, list[str]]:
+    """Select Git's R100 move of *old* to *new* in a real Git tree holding *files*."""
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    _fixture(monkeypatch, tree, files, before={old: files[new]})
+    subprocess.run(["git", "add", "--", *files], check=True)
+    return gate.touched_surfaces([old, new], changes=(("R100", old, new),), base="base")
+
+
+def test_retired_catalog_move_selects_both_readers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tests naming the old place, the catalog or the fixture all run."""
+    retired = "cli/tests/test_retired.py"
+    guard = "cli/tests/test_polling_guard_common.py"
+    files = {
+        FIXTURE: "print('clock')\n",
+        retired: _reads(RETIRED),
+        guard: 'CASES = [("catalog/mcp/server.py", False)]\n\ndef test_guard(): pass\n',
+        COMPOSE: _reads(FIXTURE),
+        "services/api/tests/data/component.toml": 'run = "python3 -u server.py"\n',
+        "docs/history.md": RETIRED,
+        "okf/attestations/history.yaml": f"path: {RETIRED}\n",
+    }
+    _fixture(monkeypatch, tmp_path, files, before={RETIRED: files[FIXTURE]})
+    _name_search(monkeypatch, files)
+    manifest = _manifest(tmp_path, [RETIRED, FIXTURE], [["R100", RETIRED, FIXTURE]])
+    selected = _gate_tree(monkeypatch, tmp_path)
+    paths, groups = gate.read_manifest(manifest)
+    gate.execute_groups(paths, groups, gate=True)
+    assert [chosen for chosen, _kwargs in selected] == [paths]
+    assert {retired, guard, COMPOSE} <= set(selected[0][1]["python_roots"])
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "docs-dest",
+        "unmapped-dest",
+        "runnable-test-dest",
+        "scripts-dest",
+        "non-test-ref",
+        "old-still-on-disk",
+        "copy-op",
+        "empty-test-root",
+        "unregistered-test-root",
+        "untracked-dest",
+        "non-catalog-old",
+        "catalog-prefix-old",
+        "orphan-helper",
+        "unregistered-ref",
+    ],
+)
+def test_retired_catalog_move_still_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """An invalid source or destination, or a surviving reader, blocks the move."""
+    old = {
+        "non-catalog-old": "extra/src/pkg/helper.py",
+        "catalog-prefix-old": "catalog/mcpx/clock/server.py",
+    }.get(case, RETIRED)
+    dest = {
+        "docs-dest": "docs/server.py",
+        "unmapped-dest": "unmapped/dir/server.py",
+        "runnable-test-dest": "services/api/tests/test_moved.py",
+        "scripts-dest": "scripts/clock.py",
+        "unregistered-test-root": "services/api/examples/tests/server.py",
+    }.get(case, FIXTURE)
+    files: dict[str, str] = {dest: "print('clock')\n"}
+    if case not in {"empty-test-root", "runnable-test-dest"}:
+        files[COMPOSE] = _reads(dest)
+    survivor = {
+        "empty-test-root": ("services/api/tests/conftest.py", ""),
+        "unregistered-test-root": (
+            "services/api/examples/tests/test_server.py",
+            "def test_server(): pass\n",
+        ),
+        "non-test-ref": ("services/api/src/ge_api/spec.py", f'PATH = "{old}"\n'),
+        "old-still-on-disk": (old, "print('clock')\n"),
+        "orphan-helper": (
+            "services/api/tests/launch.py",
+            'CWD = "catalog/mcp/clock"\n',
+        ),
+        "unregistered-ref": ("services/api/examples/tests/run.py", f'RUN = "{old}"\n'),
+    }.get(case)
+    if survivor:
+        files[survivor[0]] = survivor[1]
+    untracked = dest if case == "untracked-dest" else old
+    tracked = [path for path in files if path != untracked]
+    _fixture(
+        monkeypatch, tmp_path, files, before={old: "print('clock')\n"}, tracked=tracked
+    )
+    _name_search(monkeypatch, files)
+    op = "C100" if case == "copy-op" else "R100"
+    manifest = _manifest(tmp_path, [old, dest], [[op, old, dest]])
+    selected = _gate_tree(monkeypatch, tmp_path)
+    paths, groups = gate.read_manifest(manifest)
+    with pytest.raises(ValueError, match="unmapped code") as failure:
+        gate.execute_groups(paths, groups, gate=True)
+    assert old in str(failure.value) or dest in str(failure.value)
+    assert selected == []
+
+
+@pytest.mark.parametrize(
+    "survivor,text,old,blocked",
+    [
+        (
+            "catalog/mcp/clock/component.toml",
+            'run = "python3 -u server.py"',
+            RETIRED,
+            True,
+        ),
+        (
+            "catalog/mcp/notes/component.toml",
+            "run = 'python3 ../clock/server.py'",
+            RETIRED,
+            True,
+        ),
+        ("catalog/mcp/clock/client.py", "import server", RETIRED, True),
+        (
+            "catalog/mcp/clock/component.toml",
+            'run = "python3 -m server"',
+            RETIRED,
+            True,
+        ),
+        (
+            "catalog/mcp/notes/component.toml",
+            "run = \"python3 'my server.py'\"",
+            "catalog/mcp/clock/my server.py",
+            True,
+        ),
+        ("infra/run.sh", "cd catalog/mcp/clock && python server.py", RETIRED, True),
+        ("infra/run.sh", "cd catalog && python mcp/clock/server.py", RETIRED, True),
+        (
+            "packages/ge-core/src/ge_core/config.py",
+            'ROOT = REPO / "catalog" / "mcp"',
+            RETIRED,
+            True,
+        ),
+        ("infra/client.py", "from catalog.mcp.clock import server", RETIRED, True),
+        ("infra/run.sh", "python3 -m catalog.mcp.clock.server", RETIRED, True),
+        ("infra/run.sh", "python3 tools/server.py", RETIRED, False),
+        ("infra/ports.py", "PORT = config.catalog.mcp_port", RETIRED, False),
+        (
+            "catalog/mcp/notes/component.toml",
+            'run = "python3 -u main.py"',
+            RETIRED,
+            False,
+        ),
+        ("docs/clock.md", "cd catalog/mcp/clock && python server.py", RETIRED, False),
+    ],
+    ids=[
+        "own-descriptor",
+        "sibling-relative",
+        "sibling-import",
+        "bare-module",
+        "quoted-space",
+        "cd-component",
+        "cd-catalog-tail",
+        "config-parts",
+        "namespace-import",
+        "dotted-module",
+        "unrelated-server",
+        "dotted-word-boundary",
+        "catalog-file-not-naming-it",
+        "markdown",
+    ],
+)
+def test_retired_catalog_move_refuses_surviving_launchers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    survivor: str,
+    text: str,
+    old: str,
+    blocked: bool,
+) -> None:
+    """A file outside test roots naming the catalog, or one left in it naming the
+    file, blocks the move whatever its launch spelling."""
+    new = f"{Path(FIXTURE).parent}/{Path(old).name}"
+    files = {new: "print('clock')\n", COMPOSE: _reads(new), survivor: f"{text}\n"}
+    roots, _, unknown = _retired_move(tmp_path, monkeypatch, files, old, new)
+    assert unknown == ([old] if blocked else [])
+    if not blocked:
+        assert COMPOSE in roots
+
+
+def test_retired_catalog_move_ignores_the_selectors_own_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pushed tree's selector names each retired root in RETIRED_SCRIPT_ROOTS,
+    which launches nothing, so that row never blocks the move."""
+    files = {
+        FIXTURE: "print('clock')\n",
+        COMPOSE: _reads(FIXTURE),
+        "scripts/run_touched_tests.py": Path(gate.__file__).read_text(),
+    }
+    roots, _, unknown = _retired_move(tmp_path, monkeypatch, files)
+    assert unknown == []
+    assert COMPOSE in roots
+
+
+@pytest.mark.parametrize(
+    "launcher,expected",
+    [
+        ("cli/tests/test_legacy.py", "cli/tests/test_legacy.py"),
+        ("cli/tests/legacy_helper.py", "cli/tests/test_consumer.py"),
+        ("cli/tests/conftest.py", "cli/tests"),
+        ("cli/tests/data/launch.toml", "cli/tests/test_consumer.py"),
+        ("cli/tests/orphan.py", None),
+    ],
+)
+def test_retired_catalog_move_selects_test_root_readers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launcher: str, expected: str | None
+) -> None:
+    """A test-root file naming the catalog selects its runnable readers or blocks."""
+    consumer = {
+        "cli/tests/legacy_helper.py": "def test_consumer(): import legacy_helper\n",
+        "cli/tests/data/launch.toml": 'def test_consumer(): open("launch.toml")\n',
+    }.get(launcher, "def test_unrelated(): pass\n")
+    files = {
+        FIXTURE: "print('clock')\n",
+        COMPOSE: _reads(FIXTURE),
+        launcher: 'cwd = "catalog/mcp/clock"\nargv = ["python", "-m", "server"]\n',
+        "cli/tests/test_consumer.py": consumer,
+    }
+    roots, _, unknown = _retired_move(tmp_path, monkeypatch, files)
+    if expected is None:
+        assert unknown == [RETIRED]
+    else:
+        assert not unknown
+        assert {expected, COMPOSE} <= set(roots)

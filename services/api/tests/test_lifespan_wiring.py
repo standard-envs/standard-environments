@@ -8,13 +8,16 @@ import gc
 import json
 import logging
 import time
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
+from fastapi import APIRouter, FastAPI, Request
 from lifespan_stubs import LifespanStubs, lifespan_stubs  # noqa: F401
 from pydantic import SecretStr
 from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_write
@@ -27,6 +30,7 @@ import ge_api.services.round_registry_ask as round_registry_ask
 import ge_api.services.score_drain as score_drain
 import ge_core.adapters.factory as storage_factory
 from ge_api import cli
+from ge_api.deps import CurrentUser, WorkOSProfiles
 from ge_api.main import create_app, lifespan
 from ge_api.performance import SLOW_STEP_CPU_SECONDS, _count_gc
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes
@@ -36,6 +40,7 @@ from ge_cli_core.harbor.pin import harbor_pin
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import get_settings
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
+from ge_core.ports.identity import Principal, Role
 
 GCS_BUCKET = "ticket-119-cas"
 GCS_KWARGS: dict[str, object] = {
@@ -738,3 +743,107 @@ async def test_lifespan_starts_each_start_pass_with_its_sessions(
             ("cleanup",),
             ("marked", lifespan_stubs.sessionmaker),
         ]
+
+
+@pytest.mark.parametrize("api_key", [None, "startup-workos-key"])
+async def test_caller_identity_and_router_follow_each_lifespan(
+    lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch, api_key: str | None
+) -> None:
+    """A composed route borrows this startup's provider and closes before it."""
+    monkeypatch.setenv("GE_IDENTITY__BACKEND", "oidc")
+    monkeypatch.setenv("GE_IDENTITY__OIDC_ISSUER", "https://api.workos.com/")
+    monkeypatch.setenv("GE_IDENTITY__WORKOS_CLIENT_ID", "client_startup")
+    monkeypatch.delenv("WORKOS_API_KEY", raising=False)
+    settings = ApiSettings(workos_api_key=SecretStr(api_key) if api_key else None)
+    events = lifespan_stubs.events
+
+    @asynccontextmanager
+    async def provider(core, api, sessions):
+        """Bind a new identity to each startup's actual dependencies."""
+        assert core is get_settings()
+        assert api is settings
+        assert sessions is lifespan_stubs.sessionmaker
+        events.append("identity")
+        principal = Principal(user_id=f"user-{events.count('identity')}", role=Role.LAB)
+        try:
+            yield SimpleNamespace(authenticate=AsyncMock(return_value=principal))
+        finally:
+            events.append("identity closed")
+
+    @asynccontextmanager
+    async def feature(app: FastAPI):
+        """Use the already bound session factory while this route is available."""
+        app.state.feature = app.state.sessionmaker
+        try:
+            yield
+        finally:
+            del app.state.feature
+            events.append("feature closed")
+
+    router = APIRouter(lifespan=feature)
+
+    @router.get("/settings/test-feature")
+    async def read_feature(request: Request, user: CurrentUser) -> str:
+        """Read the user through the standard request dependency."""
+        assert request.app.state.feature is lifespan_stubs.sessionmaker
+        return user.user_id
+
+    @router.get("/settings/test-profiles")
+    async def read_profiles(profiles: WorkOSProfiles) -> str:
+        """Resolve the same profile client as invitation acceptance and decline."""
+        return profiles.provider
+
+    app = create_app(settings, oidc_factory=provider)
+    app.include_router(router)
+    for start in (1, 2):
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                response = await client.get("/settings/test-feature")
+                profiles = await client.get("/settings/test-profiles")
+            if api_key is None:
+                assert app.state.workos_users is None
+                assert profiles.status_code == 503
+            else:
+                assert profiles.status_code == 200
+                assert profiles.json() == "oidc:https://api.workos.com/:client_startup"
+            assert response.json() == f"user-{start}"
+            assert response.headers["cache-control"] == "private, no-store"
+        assert events[-4:] == [
+            "feature closed",
+            "unlisten",
+            "identity closed",
+            "engine disposed",
+        ]
+        assert not hasattr(app.state, "feature")
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(settings)), base_url="http://test"
+    ) as client:
+        assert (await client.get("/settings/test-feature")).status_code == 404
+
+
+async def test_caller_identity_closes_on_service_startup_failure(
+    lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed service build still unwinds the identity before its sessions."""
+    monkeypatch.setenv("GE_IDENTITY__BACKEND", "oidc")
+
+    @asynccontextmanager
+    async def provider(*args):
+        """Record when the provider releases its resources."""
+        try:
+            yield object()
+        finally:
+            lifespan_stubs.events.append("identity closed")
+
+    def fail(*args, **kwargs):
+        """Fail the first startup step after acquiring the provider."""
+        raise RuntimeError("services failed")
+
+    monkeypatch.setattr(main_module, "build_services", fail)
+    with pytest.raises(RuntimeError, match="services failed"):
+        async with lifespan(create_app(ApiSettings(), oidc_factory=provider)):
+            pytest.fail("startup should fail")
+    assert lifespan_stubs.events == ["identity closed", "engine disposed"]

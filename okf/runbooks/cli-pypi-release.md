@@ -21,10 +21,10 @@ links:
 
 # Release the se CLI to PyPI
 
-Publish the `ge-cli-core` and `ge-cli` distributions together. The workflow builds
+Publish the `standardenvs-core` and `standardenvs` distributions together. The workflow builds
 a wheel and source distribution for each package, uploads the four files as one
-artifact, and publishes those files to TestPyPI. After approval, PyPI gets the
-same artifact. **Run workflow** in GitHub Actions builds and saves the artifact
+artifact, and publishes those files to TestPyPI. Both indexes publish core
+before the CLI. PyPI uses the same files after approval. **Run workflow** in GitHub Actions builds and saves the artifact
 for inspection. A `cli-v*` tag push starts publication.
 GitHub groups runs by event and ref. A newer run can replace a queued run in
 its group while the active run finishes.
@@ -35,26 +35,24 @@ Both distributions link to the signed-out CLI reference at
 
 ## One-time setup
 
-1. In GitHub **Settings → Environments**, confirm the repository's plan supports
-   **Required reviewers** for `pypi`. GitHub Free, Pro and Team offer this rule
-   only for public repositories. The repository owner must confirm support,
-   make the repo public, or use GitHub Enterprise before registering the PyPI
-   publishers or pushing the first CLI tag.
-   [GitHub environment protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers)
-2. Before creating the publishing environments, use **Settings → Rules → Rulesets**
-   to create an active tag ruleset for `cli-v*`. Enable **Restrict creations**,
-   **Restrict updates** and **Restrict deletions**, and grant bypass only to
-   release maintainers.
-   [GitHub ruleset setup](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository#creating-a-branch-or-tag-ruleset)
-3. Create `testpypi` and `pypi`. Under **Deployment branches and tags**, select
-   **Selected branches and tags**, then add a tag rule for `cli-v*` in each.
-   Enable **Required reviewers** on `pypi` and select the release approver.
-4. On [TestPyPI](https://test.pypi.org/manage/account/publishing/) and
-   [PyPI](https://pypi.org/manage/account/publishing/), create a pending publisher
-   for each of `ge-cli-core` and `ge-cli`. For each record, enter owner
-   `davidbzyk`, repository `general-environments`, and workflow filename
-   `pypi-publish.yml`. Enter environment `testpypi` on TestPyPI or `pypi` on
-   PyPI. First upload creates each project and binds its existing publisher.
+Each index needs a distinct GitHub environment per package. On 2026-12-15
+PyPI rejected the second pending project with the same owner, repository,
+workflow and environment.
+
+| Project | TestPyPI environment | PyPI environment |
+| --- | --- | --- |
+| `standardenvs-core` | `testpypi` | `pypi` |
+| `standardenvs` | `testpypi-cli` | `pypi-cli` |
+
+1. In GitHub **Settings → Environments**, allow only `cli-v*` tags in each
+   environment. Both production environments require review by `davidbzyk`.
+2. In **Settings → Rules → Rulesets**, check both rules for `cli-v*`.
+   Only repository admins can create tags. Nobody can update or delete them.
+3. On [TestPyPI](https://test.pypi.org/manage/account/publishing/) and
+   [PyPI](https://pypi.org/manage/account/publishing/), add both projects as
+   pending publishers. Use owner `standard-envs`, repository
+   `standard-environments`, workflow `pypi-publish.yml` and the environment
+   from the table. The first upload creates each project.
 
 ## Cut and verify a release
 
@@ -84,32 +82,32 @@ Both distributions link to the signed-out CLI reference at
 
    ```bash
    uv tool run --isolated --default-index https://pypi.org/simple/ \
-     --from '<ge_cli wheel URL>' --with '<ge_cli_core wheel URL>' se --help
+     --from '<standardenvs wheel URL>' --with '<standardenvs_core wheel URL>' se --help
    ```
 
 3. After the TestPyPI installation succeeds, select **Review deployments** on
-   the same Actions run and approve `pypi`. Confirm both packages appear on
-   PyPI at the tagged version after `publish-pypi` succeeds. Use the same
-   `VERSION` from step 1 for the smoke command.
+   the same Actions run and approve `pypi`. GitHub offers the `pypi-cli` approval
+   after `publish-pypi-core` succeeds. Confirm the wheel and source distribution
+   for `standardenvs-core` at `$VERSION` appear on PyPI, then approve
+   `pypi-cli`. Once both files for `standardenvs`
+   appear on PyPI, run the smoke command with `VERSION` from step 1.
 
    ```bash
-   uv tool run --isolated --from "ge-cli==$VERSION" se --help
+   uv tool run --isolated --from "standardenvs==$VERSION" se --help
    ```
 
 4. After both distributions from the approved release are on PyPI and the smoke
-   command succeeds, update the public CLI reference in `landing/src/pages/docs/cli.astro`.
-   For the first release, replace the pending-release text with
-   `uv tool install ge-cli==<version>` and `pip install ge-cli==<version>`,
-   substituting the verified `VERSION`. For a later release, update both existing
-   pins to that version. Update `landing/tests/landing-build.test.mjs` to expect
-   the same version in either case.
-
-Use the repository checkout instructions in the CLI guide until the first
-release is available on PyPI.
+   command succeeds, update `landing/src/pages/docs/cli.astro` and the in-app guide
+   in `services/api/src/ge_api/docs_seed/cli.json`.
+   Pin both `uv tool install standardenvs==<version>` and `pip install standardenvs==<version>`
+   to the verified version. Update the `uv tool install` command in the root
+   `README.md` to match. Its version badge reads from PyPI automatically.
+   Update the expected commands in
+   `landing/tests/landing-build.test.mjs` and `services/api/tests/test_docs_seed_content.py`.
 
 ## Recover a partial upload
 
 If an upload fails after TestPyPI or PyPI accepts files, publish both packages at a new patch version.
 Uploaded filenames stay reserved. The workflow keeps `skip-existing` off so collisions fail visibly.
-Bump both versions and the CLI's exact `ge-cli-core` pin, run `uv lock`, then merge to `main`.
+Bump both versions and the CLI's exact `standardenvs-core` pin, run `uv lock`, then merge to `main`.
 Push the new `cli-v<version>` tag and yank the incomplete release on the affected index if needed.

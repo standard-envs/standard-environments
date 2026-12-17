@@ -7,6 +7,9 @@ config=/etc/ge/runner-builder
 cache=/var/cache/ge-runner-release
 releases=/srv/ge-runner-releases
 install -d -m 0700 "${cache}"
+# Serialize shared setup, activation, rollback and pruning across attended installs.
+exec 9>"${cache}/provision.lock"
+flock 9
 id ge-runner-builder >/dev/null 2>&1 || \
   useradd --system --home /var/lib/ge-runner-builder --shell /usr/sbin/nologin ge-runner-builder
 install -d -m 0750 -o root -g ge-runner-builder "${config}"
@@ -46,7 +49,8 @@ Host ge-runner-harbor
   IdentityFile ${config}/harbor-read-only
 EOF
 cat >"${config}/gitconfig" <<'EOF'
-[url "git@ge-runner-harbor:davidbzyk/harbor-patches"]
+[url "git@ge-runner-harbor:standard-envs/harbor-patches"]
+    insteadOf = https://github.com/standard-envs/harbor-patches
     insteadOf = https://github.com/davidbzyk/harbor-patches
 EOF
 chmod 0640 "${config}/sshconfig" "${config}/gitconfig" "${config}/known_hosts"
@@ -77,7 +81,7 @@ if [[ ! -d "${source}" ]]; then
   git clone --bare --quiet "${RELEASE}" "${source}"
 fi
 git -C "${source}" fetch --quiet "${RELEASE}" "${revision}"
-git -C "${source}" remote set-url origin git@ge-runner-ge:davidbzyk/general-environments.git
+git -C "${source}" remote set-url origin git@ge-runner-ge:standard-envs/standard-environments.git
 git -C "${source}" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
 RELEASE="${releases}/${revision}"
 if [[ ! -d "${RELEASE}" ]]; then
@@ -122,12 +126,11 @@ if [[ -f "${unit}" ]]; then
   cp -p "${unit}" "${backup}"
   had_unit=1
 fi
-ln -sfn "${RELEASE}" /srv/ge-runner-release.new
-mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
-install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}"
-systemctl daemon-reload
-systemctl enable ge-runner-image-builder
-if ! systemctl restart ge-runner-image-builder; then
+if ! { ln -sfn "${RELEASE}" /srv/ge-runner-release.new &&
+  mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release &&
+  install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}" &&
+  systemctl daemon-reload && systemctl enable ge-runner-image-builder &&
+  systemctl restart ge-runner-image-builder; }; then
   if [[ -n "${previous_release}" ]]; then
     ln -sfn "${previous_release}" /srv/ge-runner-release.new
     mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release

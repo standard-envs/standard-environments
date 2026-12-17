@@ -1101,7 +1101,9 @@ writes `environment.stream: false`. `evaluation_config` removes both host lists 
 may add exactly one endpoint host (its gateway). A model list recorded before a host in its
 row's `added_inference` joined (agy's `www.googleapis.com`, 2026-11-25) matches the row
 without that host, so it is the same run. The environment list may be empty (runs
-ingested before 2026-10-12), or hold this harness's setup hosts plus other offered harnesses'
+ingested before 2026-10-12, or since 2026-12-16 when `baked_cli.probe_job_baked_clis` proves
+every active agent CLI and `stdbuf` are already baked into the restricted task images and
+withholds setup hosts), or hold this harness's setup hosts plus other offered harnesses'
 (`offered_setup_hosts`), since one job's agents share one environment. Companion hosts
 (`host_companions.py`, including `releases.astral.sh`, `static.rust-lang.org`, and
 `download-r2.pytorch.org`)
@@ -1110,12 +1112,15 @@ so a list recorded before a companion row existed is the same list. A nested par
 remains when its complete row adds hosts not covered by other kept parents; an incomplete
 nested row leaves its independent hosts in the list. A standalone
 companion remains an independent host, and the runner's own hosts must appear in the
-recorded list as recorded, so a companion the runner needs itself (claude-code's
-`nodejs.org`, beside `deb.nodesource.com`) still counts. The exception is `github.com`'s row:
-its three hosts (`codeload.github.com`, `release-assets.githubusercontent.com`,
-`raw.githubusercontent.com`) are in every harness's setup list beside `github.com`, so they compare
-out of the required side as well, and a list recorded without them is still the runner's. Any other host leaves
-the run unresolved, as does `stream: true`. From 2026-10-11 to this change every fresh trial was left unresolved by
+recorded list, so a host the runner needs independently (claude-code's `nodejs.org`
+when its derived setup lacks `deb.nodesource.com`) still counts. Every offered harness's
+setup list includes `github.com` with `codeload.github.com`, `release-assets.githubusercontent.com`
+and `raw.githubusercontent.com`. It also includes `dl-cdn.alpinelinux.org` with Alpine 3.25's
+`cdn.alpinelinux.org`, regardless of the task's build policy. The comparison drops these
+companions from the required list and keeps their parents, so older records that include
+the parents but lack the companions still match. After normalization, any recorded setup
+host outside the offered set leaves the run unresolved, as does `stream: true`.
+From 2026-10-11 to this change every fresh trial was left unresolved by
 these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
 
 Harbor 0.25 (the 2026-11-11 pin) records three more things the runner or Harbor writes on every
@@ -2002,7 +2007,9 @@ version each missing task still needs, and a stored round's members carry `task_
 pinned one, and the catalog `scored_run_count` counts them; regrades (`_regradable`) stay
 on the exact bytes. `private_group_scope` in
 `custom_benchmark_run_scores.py` serves `GET /custom-benchmarks/{id}/rounds` with the
-owner's run groups of one custom benchmark and the group id as the pool, so a private
+owner's run groups of one custom benchmark (or the signed-in stranger's scope,
+`shared_group(None)` plus anchored non-direct trial lineage checks, when the benchmark
+is live and published, STA-1036..1039) and the group id as the pool, so a private
 round is one group's attempt at one target and is computed on read, never registered.
 `eligible_round_trials(scope, ungraded=True)` returns the same scope's errored trials
 for the error rate. The aggregate columns shared by both consumers live in
@@ -2021,7 +2028,9 @@ leaderboard GET routes read from `stored_dataset_rounds` / `stored_dataset_round
 `building: true` when unbuilt or definition-marked (affecting both REST routes and the
 Benchmarks Library view on every lane), and `dataset_leaderboard` stays for the completion
 panel action and parity tests; a live `dataset_leaderboard` call still sends four
-statements (one when a dataset has no members).
+statements (one when a dataset has no members). Since 2026-12-16 (STA-1019) the live page,
+the stored snapshot and the stored rows' `tie_rank` all order complete rounds through
+`complete_round_order` (score, then latest completion, digest, pool and number).
 
 Incomplete progress is separate and actionable: every viewer receives the same shared
 communal rounds built over public tasks (`public_task_clause()`), with `missing_tasks`
@@ -2221,7 +2230,13 @@ analysis is readable, listable and publishable only by the run group's or every 
 submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
 for one job of a selection that is not theirs, and nothing is recorded. `GET
 /analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis
-that read it. `GET /analyses?dataset_id=` or `?custom_benchmark_id=` lists every readable
+that read it. The web lists a jobs target through `POST /analyses/by-jobs` instead, the same
+list with the same authorization, because a model row names more jobs than a URL can carry
+(STA-759, HTTP 431); the body is `job_ids` with no maximum length, and `limit`, `cursor` and
+`comparisons` as the GET takes them. The jobs lookups match those ids with one array bind
+(`uuid_array`), since an `IN` list becomes one parameter per id at execution.
+The GET `job_id` form stays for the callers that use it.
+`GET /analyses?dataset_id=` or `?custom_benchmark_id=` lists every readable
 `round` (dataset only), `run_group` and `jobs` analysis belonging to that benchmark newest
 first (matching runs via `RunGroup`, rounds via `CompletedRound`, and jobs including regrades
 via `run_group_membership.credited_membership`), excluding comparisons, refinements and events;
@@ -2827,7 +2842,8 @@ results. A 404 on a detail, member, Standard-group or Model-group read clears th
 benchmark's other reads. There is no stored result to authorize a later call and no
 restore hold: the authenticated shell renders immediately.
 
-The dataset leaderboard's completed and progress sections keep one shared subscription
+Signed-in dataset leaderboards read Zero first (`useZeroDatasetRounds` and `useZeroDatasetRoundMembers`), keeping completed rows visible while missing tasks load and resetting the whole `["datasets", viewer, datasetId, "leaderboard"]` REST scope on withdrawal or disconnect after Zero answered.
+On REST fallback, the dataset leaderboard's completed and progress sections keep one shared subscription
 on the `leaderboard` key prefix, so one event re-reads both once. Each read records a
 monotonic start order; a progress response that started before the completed response
 cannot make a stale Building state win, and equal starts fall back to the completion

@@ -15,7 +15,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql import visitors
 
 from ge_api.db.tables import Task
-from ge_api.services import catalog_search_build
+from ge_api.services import catalog_search_build, dataset_filters
 from ge_api.services.catalog_search_build import (
     member_texts,
     read_word_sets,
@@ -325,3 +325,69 @@ def test_the_library_search_reads_stored_word_sets_and_task_search_does_not() ->
     assert "benchmark_search_chunks" not in _sql(
         sa.and_(*publication_conditions(None, tasks))
     )
+
+
+async def test_a_separator_only_keyword_starts_no_task_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NUL and U+0085 hold no word, so neither index lookup runs and no keyword
+    predicate or task filter applies, though `search_tasks` is set."""
+    lookups: list[Any] = []
+
+    async def lookup(query: Any) -> dict[UUID, int]:
+        """Record an index lookup that should not happen."""
+        lookups.append(query)
+        return {}
+
+    monkeypatch.setattr(dataset_filters, "dataset_counts", lookup)
+    monkeypatch.setattr(dataset_filters, "matching_task_ids", lookup)
+    filters = PublicationFilters("\x00\x85", search_tasks=True)
+    assert not filters.filters_tasks
+    assert (await dataset_filters.with_text_counts(filters)).text_counts is None
+    assert (await dataset_filters.with_text_task_ids(filters)).text_task_ids is None
+    assert lookups == []
+    listed = _sql(sa.and_(*publication_conditions(None, filters)))
+    assert "LIKE" not in listed
+    assert "benchmark_search_chunks" not in listed
+
+
+@pytest.mark.parametrize(
+    ("query", "literal"),
+    [
+        ("꟎", "꟎"),
+        ("꟏", "꟏"),
+        ("ΟΔΟΣ", "οδος"),
+        ("ΑΣͅ", "αςͅ"),
+        ("ΑΣͅΒ", "ασͅβ"),
+        ("Σ", "σ"),
+        ("İ", "i̇"),
+        ("%_\\", "/%/_\\"),
+    ],
+    ids=[
+        "a7ce",
+        "a7cf",
+        "final-sigma",
+        "sigma-ignorable",
+        "sigma-medial",
+        "sigma-alone",
+        "dotted-i",
+        "literal",
+    ],
+)
+def test_metadata_matches_the_pinned_lowercase_literally(
+    query: str, literal: str
+) -> None:
+    """Each word binds Python's lowercase as one escaped literal, matched exactly in
+    the stored metadata lowercase and the word sets, with no database lower."""
+    for filters in (
+        PublicationFilters(q=query),
+        PublicationFilters(q=query, search_tasks=True, text_counts={}),
+    ):
+        compiled = sa.and_(*publication_conditions(None, filters)).compile(
+            dialect=postgresql.dialect()
+        )
+        sql = str(compiled)
+        assert "datasets.search_text LIKE" in sql
+        assert "lower(" not in sql
+        assert "ILIKE" not in sql
+        assert {v for v in compiled.params.values() if isinstance(v, str)} == {literal}

@@ -793,7 +793,8 @@ def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> N
             harness_source_sha256="0" * 64,
             harbor_source={
                 **proof.harbor_source,
-                "harbor_pin": "https://github.com/davidbzyk/harbor-patches@" + "a" * 40,
+                "harbor_pin": "https://github.com/standard-envs/harbor-patches@"
+                + "a" * 40,
                 "installed_harbor_commit": "a" * 40,
             },
         ),
@@ -1138,7 +1139,7 @@ def test_historical_model_mapping_does_not_poison_new_proofs(tmp_path: Path):
         harbor_source={
             **goose.harbor_source,
             "installed_harbor_commit": "a" * 40,
-            "harbor_pin": "https://github.com/davidbzyk/harbor-patches@" + "a" * 40,
+            "harbor_pin": "https://github.com/standard-envs/harbor-patches@" + "a" * 40,
         },
         # nemo-agent's route at that pin, when Harbor dropped one model segment.
         harbor_model=f"openai/openai/{_LING}",

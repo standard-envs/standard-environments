@@ -190,7 +190,19 @@ test('datasets.searchWord takes one token under the Library separator rule', /**
     assert.equal(args.safeParse({word: separator}).success, false);
   }
   assert.equal(args.safeParse({word: 'mcp\ufeffserver'}).success, true);
+  assert.equal(args.safeParse({word: '\ufeff'}).success, true);
   assert.equal(args.safeParse({word: 'x'.repeat(201)}).success, true);
+});
+
+test('datasets.searchWord lowers its argument with the pinned Python 3.13 rule', /** Unicode 15.1 keeps U+A7CE uncased, so `A\u03a3` before it takes final sigma. */ async () => {
+  for (const [word, pattern] of [['\ua7ce', '%\ua7ce%'], ['\ua7cf', '%\ua7cf%'], ['A\u03a3\ua7ce', '%a\u03c2\ua7ce%']]) {
+    const res = await handleRequest(request('datasets.searchWord', {word}));
+    assert.equal(res.status, 200);
+    const ast: QueryAST = (await res.json()).queries[0].ast;
+    const exists = conjuncts(ast.where).find(/** The chunk check. */ condition => condition.type === 'correlatedSubquery') as
+      (Predicate & {related?: {subquery: QueryAST}}) | undefined;
+    requireScalar(exists!.related!.subquery, 'words', 'LIKE', pattern);
+  }
 });
 
 test('datasets.searchWord rejects a storage separator before the transform', /** A malformed token fails argument validation even without viewer keys. */ async () => {

@@ -1,0 +1,91 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:03:31.372378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py now exports GatewayKeyRun. Searched each note for gateway_call_records, gateway_key_runs, GatewayKeyRun, GatewayCallRecord and run_summary: no matches in any of the four. The notes were not re-read."
+  details: "tables/__init__.py adds the GatewayKeyRun export for the new gateway_key_runs table; nothing these notes describe changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:03:31.372378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py now exports GatewayKeyRun. Searched each note for gateway_call_records, gateway_key_runs, GatewayKeyRun, GatewayCallRecord and run_summary: no matches in any of the four. The notes were not re-read."
+  details: "tables/__init__.py adds the GatewayKeyRun export for the new gateway_key_runs table; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:03:31.372378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py now exports GatewayKeyRun. Searched each note for gateway_call_records, gateway_key_runs, GatewayKeyRun, GatewayCallRecord and run_summary: no matches in any of the four. The notes were not re-read."
+  details: "tables/__init__.py adds the GatewayKeyRun export for the new gateway_key_runs table; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:03:31.372378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py now exports GatewayKeyRun. Searched each note for gateway_call_records, gateway_key_runs, GatewayKeyRun, GatewayCallRecord and run_summary: no matches in any of the four. The notes were not re-read."
+  details: "tables/__init__.py adds the GatewayKeyRun export for the new gateway_key_runs table; nothing these notes describe changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:04:06.042317Z"
+  kind: reread
+  status: pass
+  method: "Read platform-gateway.md 'Call records' (lines 1690-1855, incl. the STA-509 run-summary paragraphs) and worker-loop.md 296-335 against the rebased gateway_key_runs.py, batch_events.store_call_records/call_record_insert, call_record_deletion (missing_rows_delete, backfill_creation_times, settle_expiry), call_record_backfill (_fill, _mark_runs, _seed_runs) and the 20261206 migration; other sections not re-read."
+  details: "Run summaries: a run is the stored session per owner/SE key, no-session calls are their own run; inserts add only ON CONFLICT-returned rows, deletes subtract RETURNING rows, the fill nets old and new under a row lock, the backfill seeds unmarked SE rows; no Zero publication or page yet."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:04:06.042317Z"
+  kind: reread
+  status: pass
+  method: "Read platform-gateway.md 'Call records' (lines 1690-1855, incl. the STA-509 run-summary paragraphs) and worker-loop.md 296-335 against the rebased gateway_key_runs.py, batch_events.store_call_records/call_record_insert, call_record_deletion (missing_rows_delete, backfill_creation_times, settle_expiry), call_record_backfill (_fill, _mark_runs, _seed_runs) and the 20261206 migration; other sections not re-read."
+  details: "Run summaries: a run is the stored session per owner/SE key, no-session calls are their own run; inserts add only ON CONFLICT-returned rows, deletes subtract RETURNING rows, the fill nets old and new under a row lock, the backfill seeds unmarked SE rows; no Zero publication or page yet."
+- note: "okf/adrs/adr-0051-gateway-key-run-summaries.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T04:47:44.512147Z"
+  kind: reread
+  status: pass
+  method: "Displayed all 69 lines of ADR-0051 (renamed from the branch's ADR-0050 after main's d505ceca4 took that number; only the title and heading changed) on the rebase onto 0994c9eb9, and checked each section against the code in the same command: run_summary_id's SHA-256, WRITE_BATCH = 500, the start/end recompute and call_count = 0 delete in apply_call_changes, store_call_records' ON CONFLICT DO NOTHING and apply_call_changes call, three RETURNING deletes in call_record_deletion, FOR UPDATE in _fill and _seed_runs, and no op.execute data change in the 20261206 migration. Decision 5 (Zero display) describes PR2 and has no code yet. The Context's 2026-12-06 counts were taken from the ticket, not recounted."
+  details: "ADR-0051 is new in this PR; its text matches the code, which is patch-identical to 244bb0488."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T05:20:04.052438Z"
+  kind: reread
+  status: pass
+  method: "Displayed platform-gateway.md lines 1744-1786 (the 'Backfill' paragraph and the STA-509 run-summary paragraphs) and worker-loop.md lines 306-331 (the call-record consumer and backfill sentences) after adding the wait for jobs in flight at the callback rollout, and checked them against the uncommitted fix: the three call_record_deletion deletes and call_record_insert return COUNTED_COLUMNS, each delete still subtracts only the rows its RETURNING names, and the backfill text matches _fill/_seed_runs. The rest of both notes was not reread in this step."
+  details: "PR 4014 review: the backfill instruction now names both conditions (new worker in place, callback-rollout jobs finished), matching the existing 'Backfill' rule."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T05:20:04.052438Z"
+  kind: reread
+  status: pass
+  method: "Displayed platform-gateway.md lines 1744-1786 (the 'Backfill' paragraph and the STA-509 run-summary paragraphs) and worker-loop.md lines 306-331 (the call-record consumer and backfill sentences) after adding the wait for jobs in flight at the callback rollout, and checked them against the uncommitted fix: the three call_record_deletion deletes and call_record_insert return COUNTED_COLUMNS, each delete still subtracts only the rows its RETURNING names, and the backfill text matches _fill/_seed_runs. The rest of both notes was not reread in this step."
+  details: "PR 4014 review: the backfill instruction now names both conditions (new worker in place, callback-rollout jobs finished), matching the existing 'Backfill' rule."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T05:45:06.796482Z"
+  kind: reread
+  status: pass
+  method: "Displayed platform-gateway.md lines 1776-1786 and worker-loop.md lines 323-332 after stating that only SE rows naming their owner and key prefix are counted, and checked them against _seed_runs' filter (user_id != '', se_key_prefix not NULL or empty) and run_summary_id, which returns None without an owner or prefix. The rest of both notes was not reread in this step."
+  details: "PR 4014 review: the backfill text no longer says every unmarked SE row is counted; a row still without a prefix after the fill has no run."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T05:45:06.796482Z"
+  kind: reread
+  status: pass
+  method: "Displayed platform-gateway.md lines 1776-1786 and worker-loop.md lines 323-332 after stating that only SE rows naming their owner and key prefix are counted, and checked them against _seed_runs' filter (user_id != '', se_key_prefix not NULL or empty) and run_summary_id, which returns None without an owner or prefix. The rest of both notes was not reread in this step."
+  details: "PR 4014 review: the backfill text no longer says every unmarked SE row is counted; a row still without a prefix after the fill has no run."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T06:13:03.696258Z"
+  kind: reread
+  status: pass
+  method: "Redesign after PR 4014 round 3: displayed platform-gateway.md lines 1747-1760 ('Backfill') and 1776-1790 (the one backfill counting statement) and worker-loop.md lines 320-330 (run timing plus pointer), and checked each claim in the same command against OLD_CALLBACK_ROW, the fill walk's read of old-callback rows and its missing/unreadable branches, _seed_runs' owner and prefix filter, and backfill_creation_times' delete of a NULL-object_created_at row whose object is gone. The rest of both notes was not reread in this step."
+  details: "The backfill counting rules now live once in platform-gateway.md; worker-loop.md keeps the run timing and points there."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-509-gateway-runs"
+  at: "2026-12-15T06:13:03.696258Z"
+  kind: reread
+  status: pass
+  method: "Redesign after PR 4014 round 3: displayed platform-gateway.md lines 1747-1760 ('Backfill') and 1776-1790 (the one backfill counting statement) and worker-loop.md lines 320-330 (run timing plus pointer), and checked each claim in the same command against OLD_CALLBACK_ROW, the fill walk's read of old-callback rows and its missing/unreadable branches, _seed_runs' owner and prefix filter, and backfill_creation_times' delete of a NULL-object_created_at row whose object is gone. The rest of both notes was not reread in this step."
+  details: "The backfill counting rules now live once in platform-gateway.md; worker-loop.md keeps the run timing and points there."

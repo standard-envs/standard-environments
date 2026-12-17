@@ -618,7 +618,7 @@ it("workbench's grading retry chip follows the replacement job's changes until i
       if (url.endsWith("/artifacts")) {
         return Response.json([archiveRow(DEFAULT_ARCHIVE_MEMBERS)]);
       }
-      if (init?.method === "POST") {
+      if (url.endsWith(`/trials/${TRIAL_ID}/retry-grading`) && init?.method === "POST") {
         retryTriggered = true;
         return Response.json({
           job_id: REPLACEMENT,

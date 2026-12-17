@@ -63,14 +63,14 @@ would write again.
 `20260825_0100_116`) checks the app side -- approved app, approved
 `catalog_app` component, not superseded, matching `app_slug`/`app_version`,
 exact digest -- and also the component's *own* `name` and `version`, which is
-ticket 113's authoring selector expressed in SQL (`routers/authoring.py`,
-`_verified_selection_items`: `component.app_id == app.app_id and
-component.name == app.slug and component.version == app.version`, exactly one
-match). This preflight resolves by the same predicates, so the application
-path and the raw-SQL backstop admit the same set: a component whose name or
-version has drifted is one no selector would ever pick, and letting it in
-through either door would let a canonical import depend on an app definition
-authoring itself refuses to build.
+ticket 113's authoring selector expressed in SQL (`component.app_id ==
+app.app_id and component.name == app.slug and component.version ==
+app.version`, exactly one match; ADR-0050 retired that selector). This
+preflight resolves by the same predicates, so the application path and the
+raw-SQL backstop admit the same set: a component whose name or version has
+drifted is one the selector would never have picked, and letting it in through
+either door would let a canonical import depend on an app definition authoring
+refused to build.
 """
 
 from __future__ import annotations
@@ -153,6 +153,20 @@ from ge_core.storage_stream import CorruptObject
 from ge_core.taxonomy_evidence import TaxonomyEvidenceError
 
 SessionScope = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
+#: Deferred canonical validators checked at flush without firing commit drains.
+CANONICAL_VALIDATION_CONSTRAINTS: tuple[str, ...] = (
+    "trg_canonical_dataset_membership_publication",
+    "trg_canonical_dataset_membership_publication_id",
+    "trg_canonical_dataset_membership_tasks",
+    "trg_canonical_component_binding",
+    "trg_canonical_app_binding_reviewed",
+    "trg_canonical_app_binding_private",
+    "trg_canonical_task_app_binding_tasks",
+    "trg_canonical_task_app_binding_reviewed",
+    "trg_canonical_task_app_binding_private",
+)
+_CANONICAL_CONSTRAINTS_SQL = ", ".join(CANONICAL_VALIDATION_CONSTRAINTS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1264,15 +1278,16 @@ class PostgresDatasetPublisher:
         writes, because `validate_canonical_dataset_membership()` compares the
         two and a count derived from anything else is a second source of truth.
 
-        Flushes but never commits -- the `SessionScope` owns that edge. The one
-        thing it does force is `SET CONSTRAINTS ALL IMMEDIATE`, which runs the
-        deferred membership and component-binding triggers here rather than at
-        commit. Same rows either way; the difference is that a violation
-        surfaces inside the publisher, where it can be attributed, instead of
-        out of whatever statement happens to end the transaction. With M3 that
-        now covers the two binding triggers as well: the disjointness of the
-        reviewed and private component tables, and the rule that every app
-        identity a task names binds exactly one of them.
+        Flushes but never commits -- the `SessionScope` owns that edge. It forces
+        only `CANONICAL_VALIDATION_CONSTRAINTS` immediate (then restores them
+        deferred), running the membership and component-binding validators here
+        while leaving commit-time settlement triggers deferred. Same rows either
+        way; the difference is that a violation surfaces inside the publisher,
+        where it can be attributed, instead of out of whatever statement happens
+        to end the transaction. With M3 that now covers the two binding triggers
+        as well: the disjointness of the reviewed and private component tables,
+        and the rule that every app identity a task names binds exactly one of
+        them.
 
         Takes the whole `PublicationPrecheck` rather than its reviewed half
         because the two halves are one decision. Handing this method only the
@@ -1436,7 +1451,12 @@ class PostgresDatasetPublisher:
                 )
             )
         await session.flush()
-        await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+        await session.execute(
+            sa.text(f"SET CONSTRAINTS {_CANONICAL_CONSTRAINTS_SQL} IMMEDIATE")
+        )
+        await session.execute(
+            sa.text(f"SET CONSTRAINTS {_CANONICAL_CONSTRAINTS_SQL} DEFERRED")
+        )
         # Lock new, prior-current, and contributing fork families in one sorted pass
         # before projection so crossed publishes and run completions cannot deadlock.
         from ge_api.services.canonical_task_counts import (

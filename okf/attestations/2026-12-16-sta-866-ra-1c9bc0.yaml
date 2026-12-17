@@ -1,0 +1,58 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-866-ra"
+  at: "2026-12-16T05:24:55.989457Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed plugin lookup paragraphs against useTargetPick, plugin run admission, jobs catalog refusals, and the changed Plugins guide paragraph; remaining sections not reread."
+  details: "Retraction: Retract partial rereads; these notes were not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-866-ra"
+  at: "2026-12-16T05:24:55.989457Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed plugin lookup paragraphs against useTargetPick, plugin run admission, jobs catalog refusals, and the changed Plugins guide paragraph; remaining sections not reread."
+  details: "Retraction: Retract partial rereads; these notes were not read in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-866-ra"
+  at: "2026-12-16T05:24:55.989457Z"
+  kind: reread
+  status: unknown
+  method: "Read the changed plugin lookup paragraphs against useTargetPick, plugin run admission, jobs catalog refusals, and the changed Plugins guide paragraph; remaining sections not reread."
+  details: "Retraction: Retract partial rereads; these notes were not read in full."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-866-ra"
+  at: "2026-12-16T05:26:14.137710Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for delist, useDelistedTargetConfirmation and plugin near model or catalog; no matches. The notes were not reread."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-866-ra"
+  at: "2026-12-16T05:26:14.137710Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for delist, useDelistedTargetConfirmation and plugin near model or catalog; no matches. The notes were not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-866-ra"
+  at: "2026-12-16T05:26:14.137710Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for delist, useDelistedTargetConfirmation and plugin near model or catalog; no matches. The notes were not reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-866-ra"
+  at: "2026-12-16T05:26:14.137710Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for delist, useDelistedTargetConfirmation and plugin near model or catalog; no matches. The notes were not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-866-ra"
+  at: "2026-12-16T05:26:14.137710Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for delist, useDelistedTargetConfirmation and plugin near model or catalog; no matches. The notes were not reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-866-ra"
+  at: "2026-12-16T05:29:37.743159Z"
+  kind: reread
+  status: unknown
+  method: "Reread the changed Plugins guide sentence against its guide paragraph and plugin admission model-list refusal; remaining sections not reread."
+  details: "Retraction: Retract partial reread; this note was not read in full."

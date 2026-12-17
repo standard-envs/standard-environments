@@ -132,7 +132,12 @@ PY
     exit 2
   fi
 
-  TARGET_DATABASE_URL="host=${proxy_socket_dir} dbname=ge user=${GE_DB_MIGRATOR_USER}"
+  local escaped_socket_dir escaped_migrator_user libpq_bs='\' libpq_sq="'"
+  escaped_socket_dir="${proxy_socket_dir//"$libpq_bs"/"$libpq_bs$libpq_bs"}"
+  escaped_socket_dir="${escaped_socket_dir//"$libpq_sq"/"$libpq_bs$libpq_sq"}"
+  escaped_migrator_user="${GE_DB_MIGRATOR_USER//"$libpq_bs"/"$libpq_bs$libpq_bs"}"
+  escaped_migrator_user="${escaped_migrator_user//"$libpq_sq"/"$libpq_bs$libpq_sq"}"
+  TARGET_DATABASE_URL="host='${escaped_socket_dir}' dbname=ge user='${escaped_migrator_user}'"
   TARGET_API_DATABASE_URL="$(python3 - "${GE_DB_MIGRATOR_USER}" "${proxy_socket_dir}" <<'PY'
 import sys
 from urllib.parse import quote, urlencode
@@ -217,11 +222,8 @@ restore_public_archive_atomically() {
   local archive="$1"
   {
     printf '%s\n' 'BEGIN;' 'DROP SCHEMA public CASCADE;' 'CREATE SCHEMA public;'
-    if pg_restore "${archive}" --file=- --clean --if-exists --no-owner --no-acl; then
-      printf '%s\n' 'COMMIT;'
-    else
-      printf '%s\n' 'ROLLBACK;'
-      exit 1
-    fi
+    # PostgreSQL warns on the second BEGIN and keeps the schema changes in the same transaction.
+    # Let pg_restore emit the final COMMIT so large objects cannot commit before the indexes.
+    pg_restore "${archive}" --file=- --single-transaction --clean --if-exists --no-owner --no-acl
   } | psql "${TARGET_DATABASE_URL}" -X -v ON_ERROR_STOP=1 >/dev/null
 }

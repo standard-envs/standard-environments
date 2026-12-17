@@ -1106,3 +1106,44 @@ it("keeps a scope refused when its refusing read is collected, until nothing of 
   client.removeQueries({ queryKey: older });
   expect(isQueryScopeAccessRefused(client, { queryKey: scope })).toBe(false);
 });
+
+it("keeps staleTime=0 in useCorpusTasks after a 403 query is removed and manually re-seeded", async () => {
+  // Use datasetId="" so datasetScopeRefused is false and only cachedRefused drives staleTime=0.
+  const query = { datasetId: "", limit: 50, offset: 0 };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = corpusTasksKey("alice", query);
+  const fetchSpy = vi
+    .spyOn(datasetApi, "fetchCorpusTaskPage")
+    .mockRejectedValueOnce(new customApi.CustomBenchmarkRequestError("403 Forbidden", 403))
+    .mockResolvedValueOnce(makeCanonicalPage("fresh-after-removal"));
+
+  /** Render useCorpusTasks with a long staleTime so recovery requires persistent refusal detection. */
+  function Probe() {
+    const rest = useCorpusTasks("alice", query, true, 60_000);
+    return (
+      <span data-testid="state">{`rows:${rest.data?.items.length ?? 0}|names:${rest.data?.items.map(/** Select task name. */ (t) => t.name).join(",") ?? ""}`}</span>
+    );
+  }
+
+  const first = render(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm initial 403 refusal settles. */ () => expect(fetchSpy).toHaveBeenCalledTimes(1));
+  first.unmount();
+
+  // Remove the refused query and manually seed fresh-stamped data before remounting with staleTime=60_000.
+  client.removeQueries({ queryKey: key, exact: true });
+  client.setQueryData(key, makeCanonicalPage("manual-stale-seed"), { updatedAt: Date.now() });
+
+  render(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Persistent key refusal must force staleTime=0 and fetch fresh authorized rows. */ () => {
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("state")).toHaveTextContent("rows:1|names:fresh-after-removal");
+  });
+});

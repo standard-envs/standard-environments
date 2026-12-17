@@ -42,8 +42,11 @@ still evaluates current caller permissions and mutable workspace gates on every 
 A cold workspace read can prepare and store content from the original bundle.
 
 Standalone trial detail adds a task navigation target only when the viewer can read
-the trial's exact task version (STA-885). Open task requires a settled detail read
-with a positive target. The retained task reference, rewards and transcript use
+the trial's exact task version (STA-885), and adds `readable_job_id` in the same
+target query only when the viewer passes job-detail authorization (`job_readable_to`
+with `board=True`, STA-997). Open task requires a settled detail read with a positive
+target, and `TrialRunAnalyze` skips `GET /jobs/{job_id}` whenever `readable_job_id` is
+absent or null. The retained task and job references, rewards and transcript use
 existing trial authorization. Activating Open task rechecks trial detail before
 opening the workbench.
 

@@ -15,6 +15,7 @@ from ge_callbacks import (
     REWRITTEN_FIELDS,
     SE_KEY_MARK,
     SE_KEY_OWNER,
+    ask_api_for_switch,
     read_saved_key,
 )
 from litellm.integrations.custom_logger import CustomLogger
@@ -326,8 +327,18 @@ def record_switch_credential_name(user_id: str) -> str:
 async def recording_on(user_id: str) -> bool:
     """Whether *user_id* keeps records, read from LiteLLM's database on every call as
     saved keys are, so a change counts once the worker has written it."""
-    held = await read_saved_key(record_switch_credential_name(user_id))
-    return held is None or held[0].get(RECORD_SWITCH) != RECORD_SWITCH_OFF
+    name = record_switch_credential_name(user_id)
+    held = await read_saved_key(name)
+    if held is None:
+        # A new gateway's database lacks it, so the API writes it from the owner's row,
+        # as for a saved key's first use; an unknown switch never records.
+        # Reviews, shown invalid: a record lost while the API cannot answer is meant,
+        # since an unknown switch may be an opt-out. No in-process memo of the ask (Code
+        # rule 13): after one 204 the credential exists, so later calls do not ask.
+        if await ask_api_for_switch(user_id) != 204:
+            return False
+        held = await read_saved_key(name)
+    return held is not None and held[0].get(RECORD_SWITCH) != RECORD_SWITCH_OFF
 
 
 def _store(bucket: str, name: str, text: bytes, metadata: dict[str, str]) -> None:
@@ -354,7 +365,7 @@ def _upload(bucket: str, name: str, data: bytes, metadata: dict[str, str]) -> No
 
 
 async def keep(record: dict, provider_key: object) -> None:
-    """Write one record unless its owner turned recording off; failures only log."""
+    """Write one record unless its owner's switch is off or unknown; failures log."""
     bucket = os.environ.get(BUCKET_ENV, "")
     if not bucket:
         return

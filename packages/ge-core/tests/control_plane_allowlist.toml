@@ -21,6 +21,13 @@ host = "EH"
 reason = "materialise_dir, extract_dir and put_dir bodies for execution hosts, and the bounded get_prefix read"
 
 [[allow]]
+module = "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
+function = "GcsStorage._download_to"
+names = ["download_to_filename"]
+host = "SCRATCH"
+reason = "on the control plane, the API's catalog search load (extract_dir) and the guide seed's duplicate put_file download an archive or verification copy to a tempfile.mkstemp file under TMPDIR=/run/ge and unlink it in a finally; execution hosts also materialise blobs here, and the catalog target the archive extracts into is the separate DERIVED copy"
+
+[[allow]]
 module = "packages/ge-core/src/ge_core/plugin_exec.py"
 names = ["tempfile", "materialise_dir"]
 host = "EH"

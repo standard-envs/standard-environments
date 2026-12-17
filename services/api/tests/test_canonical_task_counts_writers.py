@@ -199,6 +199,11 @@ async def test_startup_reconciliation_runs_refresh_all_canonical_task_counts(
         score_projection, "queue_missing_ttft", AsyncMock(return_value=0)
     )
     monkeypatch.setattr(
+        score_projection,
+        "queue_published_nonpublic_benchmarks",
+        AsyncMock(return_value=0),
+    )
+    monkeypatch.setattr(
         score_projection, "_project_families", AsyncMock(return_value=0)
     )
     monkeypatch.setattr(
@@ -238,6 +243,10 @@ async def test_startup_reconciliation_runs_refresh_all_canonical_task_counts(
     )
     monkeypatch.setattr(
         "ge_api.services.leaderboard_totals.backfill_task_totals",
+        AsyncMock(return_value=0),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.benchmark_reader_totals.backfill_reader_totals",
         AsyncMock(return_value=0),
     )
 
@@ -791,6 +800,12 @@ async def test_benchmark_publish_archive_delete_queue_families(
     monkeypatch.setattr(benchmark_publishing, "publication_changed", AsyncMock())
     monkeypatch.setattr(
         "ge_api.services.campaign_comparison.mark_campaign_comparisons", AsyncMock()
+    )
+    monkeypatch.setattr(
+        "ge_api.services.score_projection.project_then_mark", AsyncMock()
+    )
+    monkeypatch.setattr(
+        "ge_api.services.analyze_stats.mark_publication_scope_boards", AsyncMock()
     )
     await benchmark_publishing.set_published(session, admin, bid, published=True)
     lock_writes.assert_awaited_once_with(session, bid)

@@ -1,0 +1,66 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1058-p1"
+  at: "2026-12-17T06:30:34.730837Z"
+  kind: reread
+  status: pass
+  method: "Read Docker staging paragraph against runner setting, factory, local runner staging, central classification and Batch VM construction; rest of note not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1058-p1"
+  at: "2026-12-17T06:35:07.876578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for central_repository, CENTRAL_REPOSITORY, stage_local_images and image staging; these notes were not read against the change."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1058-p1"
+  at: "2026-12-17T06:35:07.876578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for central_repository, CENTRAL_REPOSITORY, stage_local_images and image staging; these notes were not read against the change."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1058-p1"
+  at: "2026-12-17T06:35:07.876578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for central_repository, CENTRAL_REPOSITORY, stage_local_images and image staging; these notes were not read against the change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1058-p1"
+  at: "2026-12-17T06:35:07.876578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for central_repository, CENTRAL_REPOSITORY, stage_local_images and image staging; these notes were not read against the change."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1058-p1"
+  at: "2026-12-17T06:35:21.275996Z"
+  kind: reread
+  status: pass
+  method: "Read non-central image paragraph against staging classification and pull path; rest of note not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1058-p1"
+  at: "2026-12-17T06:35:23.633503Z"
+  kind: reread
+  status: pass
+  method: "Read local staging failure paragraph against local runner staging call and searched worker failure mapping; rest of note not re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-1058-p1"
+  at: "2026-12-17T06:36:37.788389Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for central_repository, CENTRAL_REPOSITORY, stage_local_images and image staging; no passage was read against this change."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1058-p1"
+  at: "2026-12-17T06:36:37.788389Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for central_repository, CENTRAL_REPOSITORY, stage_local_images and image staging; no passage was read against this change."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-1058-p1"
+  at: "2026-12-17T06:36:37.788389Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for central_repository, CENTRAL_REPOSITORY, stage_local_images and image staging; no passage was read against this change."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1058-p1"
+  at: "2026-12-17T06:36:37.788389Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for central_repository, CENTRAL_REPOSITORY, stage_local_images and image staging; no passage was read against this change."

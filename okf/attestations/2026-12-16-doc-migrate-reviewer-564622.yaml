@@ -1,0 +1,12 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/doc-migrate-reviewer"
+  at: "2026-12-16T08:27:43.121036Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because okf/architectures/gcp-control-plane.md changed (each note's frontmatter lists it as a resource). Searched both notes for reviewer, approval, branch policy and database-migration-dev: no match. Not otherwise re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/doc-migrate-reviewer"
+  at: "2026-12-16T08:27:43.121036Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because okf/architectures/gcp-control-plane.md changed (each note's frontmatter lists it as a resource). Searched both notes for reviewer, approval, branch policy and database-migration-dev: no match. Not otherwise re-read."

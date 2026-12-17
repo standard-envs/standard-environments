@@ -1,0 +1,70 @@
+- note: "okf/architectures/repository-human-review.md"
+  by: "agy/sta-890-flash"
+  at: "2026-12-16T08:38:56.419209Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for word 'ttl' (case-insensitive); zero matches. Full notes were not read."
+  details: "Shared Zero query TTL changed from numeric 60 (60 ms) to ZERO_QUERY_TTL ('1m', 60 s) in zero-reads.tsx, zero-leaderboard-page.ts, and use-human-review-events.ts; none of these 8 notes describe Zero query TTL."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "agy/sta-890-flash"
+  at: "2026-12-16T08:38:56.419209Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for word 'ttl' (case-insensitive); zero matches. Full notes were not read."
+  details: "Shared Zero query TTL changed from numeric 60 (60 ms) to ZERO_QUERY_TTL ('1m', 60 s) in zero-reads.tsx, zero-leaderboard-page.ts, and use-human-review-events.ts; none of these 8 notes describe Zero query TTL."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "agy/sta-890-flash"
+  at: "2026-12-16T08:38:56.419209Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for word 'ttl' (case-insensitive); zero matches. Full notes were not read."
+  details: "Shared Zero query TTL changed from numeric 60 (60 ms) to ZERO_QUERY_TTL ('1m', 60 s) in zero-reads.tsx, zero-leaderboard-page.ts, and use-human-review-events.ts; none of these 8 notes describe Zero query TTL."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/sta-890-flash"
+  at: "2026-12-16T08:38:56.419209Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for word 'ttl' (case-insensitive); zero matches. Full notes were not read."
+  details: "Shared Zero query TTL changed from numeric 60 (60 ms) to ZERO_QUERY_TTL ('1m', 60 s) in zero-reads.tsx, zero-leaderboard-page.ts, and use-human-review-events.ts; none of these 8 notes describe Zero query TTL."
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-890-flash"
+  at: "2026-12-16T08:38:56.419209Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for word 'ttl' (case-insensitive); zero matches. Full notes were not read."
+  details: "Shared Zero query TTL changed from numeric 60 (60 ms) to ZERO_QUERY_TTL ('1m', 60 s) in zero-reads.tsx, zero-leaderboard-page.ts, and use-human-review-events.ts; none of these 8 notes describe Zero query TTL."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agy/sta-890-flash"
+  at: "2026-12-16T08:38:56.419209Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for word 'ttl' (case-insensitive); zero matches. Full notes were not read."
+  details: "Shared Zero query TTL changed from numeric 60 (60 ms) to ZERO_QUERY_TTL ('1m', 60 s) in zero-reads.tsx, zero-leaderboard-page.ts, and use-human-review-events.ts; none of these 8 notes describe Zero query TTL."
+- note: "okf/architectures/repo-sources.md"
+  by: "agy/sta-890-flash"
+  at: "2026-12-16T08:38:56.419209Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for word 'ttl' (case-insensitive); zero matches. Full notes were not read."
+  details: "Shared Zero query TTL changed from numeric 60 (60 ms) to ZERO_QUERY_TTL ('1m', 60 s) in zero-reads.tsx, zero-leaderboard-page.ts, and use-human-review-events.ts; none of these 8 notes describe Zero query TTL."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/sta-890-flash"
+  at: "2026-12-16T08:38:56.419209Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for word 'ttl' (case-insensitive); zero matches. Full notes were not read."
+  details: "Shared Zero query TTL changed from numeric 60 (60 ms) to ZERO_QUERY_TTL ('1m', 60 s) in zero-reads.tsx, zero-leaderboard-page.ts, and use-human-review-events.ts; none of these 8 notes describe Zero query TTL."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-890-flash"
+  at: "2026-12-16T08:40:02.639319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for word 'ttl' (case-insensitive); zero matches. Full notes were not read."
+  details: "zero-display-sync.md updated for ZERO_QUERY_TTL ('1m' vs 60 ms) and Zero 1.12 eviction flush order; neither note describes Zero query TTL."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agy/sta-890-flash"
+  at: "2026-12-16T08:40:02.639319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for word 'ttl' (case-insensitive); zero matches. Full notes were not read."
+  details: "zero-display-sync.md updated for ZERO_QUERY_TTL ('1m' vs 60 ms) and Zero 1.12 eviction flush order; neither note describes Zero query TTL."

@@ -114,7 +114,7 @@ from ge_core.models.agent_roster import (
     HarnessRoutingMechanism,
     ModelCatalogState,
 )
-from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
+from ge_core.models.catalog import ComponentKind, SecurityReviewState
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
@@ -3432,6 +3432,8 @@ class TrialHumanReviewRead(BaseModel):
     #: The run the task's review opens from (`/runs/{job_id}/human-review`); for a
     #: regrade, the run it grades.
     job_id: UUID | None = None
+    #: Null when the viewer cannot read `GET /jobs/{job_id}`.
+    readable_job_id: UUID | None = None
     #: The counts `TrialRead.human_preference` carries; null when no run group
     #: launched the trial's run.
     human_preference: HumanPreferenceRead | None = None
@@ -3584,6 +3586,8 @@ class TrialDetail(TrialRead):
     harbor_payload: dict = Field(default_factory=dict)
     #: Standalone trial detail only. Null means the viewer cannot open the task.
     navigation_task_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
+    #: Standalone trial detail only. Null means the viewer cannot read job detail.
+    readable_job_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
 
 
 # --------------------------------------------------------------------------
@@ -3686,90 +3690,6 @@ class DecisionCreate(BaseModel):
 # --------------------------------------------------------------------------
 # catalog (category B)
 # --------------------------------------------------------------------------
-
-
-class McpToolIn(BaseModel):
-    name: str
-    description: str | None = None
-    is_destructive: bool = False
-
-
-class CredentialIn(BaseModel):
-    env_var: str
-    description: str | None = None
-    required: bool = True
-    third_party_api: bool = False
-
-
-class CatalogAppToolRead(ORMModel):
-    name: str
-    description: str | None
-    is_destructive: bool
-
-
-class CatalogAppCredentialRead(ORMModel):
-    env_var: str
-    description: str | None
-    required: bool
-    third_party_api: bool
-
-
-class CatalogAppCreate(BaseModel):
-    """A curated application (SPEC 5.3).
-
-    `source_repo_url` + `source_commit` are required because we rebuild from
-    source and never promote a contributor-supplied binary. A catalog entry
-    that cannot be reproduced from a pin is not a catalog entry.
-    """
-
-    slug: str = Field(min_length=1, pattern=r"^[a-z0-9][a-z0-9._-]*$")
-    name: str
-    version: str
-    description: str | None = None
-    domains: list[str] = Field(default_factory=list)
-    source_repo_url: str
-    source_commit: str
-    license: str
-    license_allows_commercial_redistribution: bool = False
-    transport: McpTransport = McpTransport.STDIO
-    command: str | None = None
-    args: list[str] = Field(default_factory=list)
-    url: str | None = None
-    image_ref: str | None = None
-    install_lines: list[str] = Field(default_factory=list)
-    tools: list[McpToolIn] = Field(default_factory=list)
-    credentials: list[CredentialIn] = Field(default_factory=list)
-    is_stateful: bool = False
-    seed_data_digest: str | None = None
-    state_dump_command: str | None = None
-    state_dump_path: str | None = None
-
-
-class CatalogAppRead(ORMModel):
-    app_id: UUID
-    slug: str
-    name: str
-    description: str | None
-    version: str
-    source_repo_url: str
-    source_commit: str
-    license: str
-    license_allows_commercial_redistribution: bool
-    transport: McpTransport
-    command: str | None
-    args: list[str]
-    url: str | None
-    image_ref: str | None
-    install_lines: list[str]
-    domains: list[str]
-    tools: list[CatalogAppToolRead]
-    credentials: list[CatalogAppCredentialRead]
-    is_stateful: bool
-    seed_data_digest: str | None
-    state_dump_command: str | None
-    state_dump_path: str | None
-    review_state: SecurityReviewState
-    created_at: datetime
 
 
 class ComponentCreate(BaseModel):
@@ -4123,17 +4043,7 @@ class TailnetRead(BaseModel):
 
 
 class UserCredentialCreate(BaseModel):
-    """Register one provider credential.
-
-    Named `UserCredential*` rather than `Credential*` because `CredentialIn`
-    above is a catalog app's *declaration* that it needs an env var -- a
-    different thing entirely, and the one collision worth spelling out.
-
-    `secret` is write-only and appears in no response model in this file. That
-    is checkable rather than promised: nothing named `secret` exists on
-    `UserCredentialRead`, and a test asserts the registered value does not
-    appear as a substring of any response body.
-    """
+    """Register one provider credential. The secret is write-only."""
 
     provider: CredentialProvider
     kind: CredentialKind
@@ -5147,6 +5057,18 @@ class BenchmarkLeaderboardRow(BaseModel):
     evidence: list[BenchmarkLeaderboardEvidence]
     original_configurations: list[dict[str, Any]] = Field(default_factory=list)
     usage: BenchmarkLeaderboardUsage = Field(default_factory=BenchmarkLeaderboardUsage)
+    #: Build-only display effort across included digests; never serialized or stored.
+    _included_effort_label: str | None = PrivateAttr(default=None)
+
+    def with_included_effort(self, label: str | None) -> Self:
+        """Record the build-only display effort across included digests."""
+        self._included_effort_label = label
+        return self
+
+    @property
+    def included_effort_label(self) -> str | None:
+        """Build-only display effort across included digests, or None if unset."""
+        return self._included_effort_label
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -6473,6 +6395,20 @@ class ObservabilityTrialSetWrite(BaseModel):
     """An explicit set of trials to observe, such as one leaderboard row's evidence."""
 
     trial_ids: list[UUID] = Field(min_length=1)
+
+
+class AnalysisJobsRead(BaseModel):
+    """The jobs whose analyses a row lists, the target `GET /analyses?job_id=` names."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Review (PR 4058), shown invalid: a cap on how many jobs one read names.
+    # No measured incident needs one (CLAUDE.md Code rule 12, 2026-12-16). The jobs
+    # lookups compile to a fixed parameter count for 1 job and for 362.
+    job_ids: list[UUID] = Field(min_length=1)
+    limit: int | None = Field(default=None, ge=1)
+    cursor: str | None = None
+    comparisons: bool = False
 
 
 class ObservabilitySnapshotRead(BaseModel):

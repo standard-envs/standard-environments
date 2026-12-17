@@ -3,7 +3,7 @@
 `env_file=".env"` only feeds pydantic-settings' own parsing; it never writes
 into `os.environ`. A `catalog_keys` factory that read `os.environ` directly
 missed every key the operator wrote into `.env`, the file every other secret
-here (`restless_key` included) is loaded from.
+here is loaded from.
 """
 
 from __future__ import annotations

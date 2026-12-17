@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
+import { modelGroupKey, modelGroupScopes, modelGroupSummarySchema } from "@/data/leaderboard-model-groups";
 import { FakeSource, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 import { pageReplica } from "@/lib/zero-leaderboard-page.test-support";
 import { resetVisibility, showDocument } from "@/test/visibility";
@@ -30,8 +31,8 @@ function scoredPage(model: boolean, score: number) {
 }
 
 /** Mount the real leaderboard with a missing replica row and manually settled HTTP pages. */
-function openBoard(flavor: Flavor, { withLive = true, owner = "custom", audience = "custom", role = "contributor", stalled = false }:
-  { withLive?: boolean; owner?: "custom" | "dataset"; audience?: "custom" | "public"; role?: "contributor" | "dev"; stalled?: boolean } = {}) {
+function openBoard(flavor: Flavor, { withLive = true, owner = "custom", audience = "custom", role = "contributor", stalled = false, cachedSummary = false }:
+  { withLive?: boolean; owner?: "custom" | "dataset"; audience?: "custom" | "public"; role?: "contributor" | "dev"; stalled?: boolean; cachedSummary?: boolean } = {}) {
   const model = flavor === "Model";
   const replica = pageReplica(() => undefined);
   if (stalled) replica.publish(() => undefined, "unknown");
@@ -41,6 +42,8 @@ function openBoard(flavor: Flavor, { withLive = true, owner = "custom", audience
   if (flavor === "Standard group link") window.history.replaceState(null, "", `/?leaderboard_group=${standardGroups.groups[0].group_id}`);
   if (owner === "dataset" && model) window.history.replaceState(null, "", `/?leaderboard_models_audience=${audience}`);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // A Model summary another view already read is not cold, so only the page waits for the stream.
+  if (cachedSummary) client.setQueryData(modelGroupScopes.summary(modelGroupKey("custom", "owner", ID, "custom")), modelGroupSummarySchema.parse({ ...settings(), settings_id: SETUP }));
   const pages: ((response: Response) => void)[] = [];
   let summaries = 0, setup = SETUP;
   const heldSummary = Promise.withResolvers<void>();
@@ -84,6 +87,11 @@ async function flushQueries() {
   await act(async () => { await vi.advanceTimersByTimeAsync(5); });
 }
 
+/** The newest stream the page still holds open. */
+function newestStream() {
+  return FakeSource.instances.filter((source) => !source.closed).at(-1)!;
+}
+
 /** The newest page stream must have asked for the exact leaderboard subject. */
 function leaderboardStream() {
   const stream = FakeSource.instances.at(-1)!;
@@ -114,28 +122,39 @@ afterEach(() => {
 });
 
 describe.each(FLAVORS)("%s", (flavor) => {
-  it("subscribes before the first cold REST read and reads the covered page once", async () => {
+  it("subscribes before the first cold REST reads and reads the summary and the covered page once each", async () => {
     const board = openBoard(flavor);
     await flushQueries();
-    const stream = leaderboardStream();
     expect(board.pages).toHaveLength(0);
-    expect(board.summaries()).toBe(1);
-    const definition = FakeSource.instances.find((source) => source !== stream);
-    if (definition) {
-      await ready(definition);
-      expect(board.pages).toHaveLength(0);
+    expect(board.summaries()).toBe(0);
+    const first = newestStream();
+    expect(new URL(first.url, "http://localhost").searchParams.getAll("s")).toContain(DEFINITION);
+    // A replaced stream's ready covers nothing, so the summary still waits for the current one.
+    const replaced = FakeSource.instances.find((source) => source !== first);
+    if (replaced) {
+      await ready(replaced);
+      expect(board.summaries()).toBe(0);
     }
-    await ready(stream);
+    await ready(first);
+    expect(board.summaries()).toBe(1);
+    const stream = leaderboardStream();
+    if (stream !== first) {
+      expect(board.pages).toHaveLength(0);
+      await ready(stream);
+    }
     expect(board.pages).toHaveLength(1);
     await board.answer(0, 0.321);
     expect(screen.getAllByText("0.3210").length).toBeGreaterThan(0);
     expect(board.pages).toHaveLength(1);
-    expect(board.summaries()).toBe(2);
+    expect(board.summaries()).toBe(1);
   });
 
   it("catches up on late coverage after an omitted subject let the first read start", async () => {
     const board = openBoard(flavor);
     await flushQueries();
+    // With no group named, the page subscribes after the summary, which this ready releases.
+    const opening = newestStream();
+    if (!new URL(opening.url, "http://localhost").searchParams.getAll("s").includes(SUBJECT)) await ready(opening);
     const stream = leaderboardStream();
     expect(board.pages).toHaveLength(0);
     await ready(stream, [DEFINITION]);
@@ -151,7 +170,7 @@ describe.each(FLAVORS)("%s", (flavor) => {
 });
 
 it("does not restart the opening wait when Model replaces a setup under the same REST key", async () => {
-  const board = openBoard("Model");
+  const board = openBoard("Model", { cachedSummary: true });
   await flushQueries();
   leaderboardStream();
   expect(board.pages).toHaveLength(0);
@@ -194,7 +213,7 @@ async function replaceStream(original: FakeSource) {
 
 it("preserves the first read deadline across stream replacement and catches up on late coverage", async () => {
   const timer = vi.spyOn(globalThis, "setTimeout");
-  const board = openBoard("Model");
+  const board = openBoard("Model", { cachedSummary: true });
   await flushQueries();
   const original = leaderboardStream();
   await act(async () => { await vi.advanceTimersByTimeAsync(600); });

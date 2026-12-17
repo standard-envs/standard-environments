@@ -27,6 +27,7 @@ BENCHMARK = UUID("00000000-0000-0000-0000-000000000001")
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 ADMIN = Principal(user_id="operator", role=Role.ADMIN)
 EDITOR = Principal(user_id="editor", role=Role.CONTRIBUTOR)
+STRANGER = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
 
 
 class ShareSession:
@@ -250,7 +251,8 @@ async def test_owner_missing_and_deleted_accounts_cannot_receive_grants(grants):
 
 
 async def test_share_changes_lock_before_owner_check_and_refuse_editors(monkeypatch):
-    """Owners and operators may manage grants; editors cannot re-share."""
+    """Owners and operators may manage grants; editors cannot re-share. A manager is
+    checked unlocked, then takes the review key before prompt-source and `FOR SHARE`."""
     session = object()
     benchmark = SimpleNamespace(benchmark_id=BENCHMARK, owner_id="owner")
     events: list[object] = []
@@ -262,30 +264,43 @@ async def test_share_changes_lock_before_owner_check_and_refuse_editors(monkeypa
         assert shared is True
         events.append("lock")
 
-    async def load(actual_session, principal, benchmark_id, *, edit, for_share):
-        """Return this benchmark only through the requested share lookup."""
+    async def review_key(actual_session, benchmark_id):
+        """Record the benchmark's exclusive review key, which review writers share."""
         assert actual_session is session
-        assert principal in (OWNER, ADMIN, EDITOR)
+        assert benchmark_id == BENCHMARK
+        events.append("review key")
+
+    async def load(actual_session, principal, benchmark_id, *, edit, for_share):
+        """Return this benchmark through the share lookup, recording if it locked."""
+        assert actual_session is session
+        assert principal in (OWNER, ADMIN, EDITOR, STRANGER)
         assert benchmark_id == BENCHMARK
         assert edit is False
-        assert for_share is True
-        events.append(("load", principal.user_id))
+        events.append(("load", principal.user_id, for_share))
+        if principal is STRANGER:
+            raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
         return benchmark
 
     monkeypatch.setattr(sharing, "lock_source", lock)
+    monkeypatch.setattr(sharing, "lock_benchmark_reviews", review_key)
     monkeypatch.setattr(sharing, "load_owned", load)
 
     assert await sharing.require_grant_change(session, OWNER, BENCHMARK) is benchmark
     assert await sharing.require_grant_change(session, ADMIN, BENCHMARK) is benchmark
-    with pytest.raises(CustomBenchmarkNotFound):
-        await sharing.require_grant_change(session, EDITOR, BENCHMARK)
+    for refused in (EDITOR, STRANGER):
+        with pytest.raises(CustomBenchmarkNotFound):
+            await sharing.require_grant_change(session, refused, BENCHMARK)
     assert events == [
+        ("load", "owner", False),
+        "review key",
         "lock",
-        ("load", "owner"),
+        ("load", "owner", True),
+        ("load", "operator", False),
+        "review key",
         "lock",
-        ("load", "operator"),
-        "lock",
-        ("load", "editor"),
+        ("load", "operator", True),
+        ("load", "editor", False),
+        ("load", "stranger", False),
     ]
 
 
@@ -593,9 +608,10 @@ def publisher(monkeypatch):
         assert benchmark_id == BENCHMARK
         state.events.append("queue")
 
-    async def end(actual_session, benchmark_id):
+    async def end(actual_session, benchmark_id, *, mark_boards=False):
         """Record the campaign end request."""
         assert actual_session is session and benchmark_id == BENCHMARK
+        assert mark_boards is True
         state.events.append("end")
 
     async def close_listing(actual_session, benchmark_id):
@@ -619,6 +635,23 @@ def publisher(monkeypatch):
         assert actual_session is session
         state.events.append(("rebuild", targets, cause))
 
+    async def mark_scope(actual_session, benchmark_id):
+        """Record publication-scope board marking before campaign locks."""
+        assert actual_session is session and benchmark_id == BENCHMARK
+        state.events.append("mark-scope")
+
+    async def project_then_mark(actual_session, mark_cb, owners=()):
+        """Record pre-lock score projection, then run the publication mark callback."""
+        assert actual_session is session and list(owners) == [BENCHMARK]
+        state.events.append("project")
+        await mark_cb()
+
+    monkeypatch.setattr(
+        "ge_api.services.score_projection.project_then_mark", project_then_mark
+    )
+    monkeypatch.setattr(
+        "ge_api.services.analyze_stats.mark_publication_scope_boards", mark_scope
+    )
     monkeypatch.setattr(publishing, "PublicBenchmark", FakeListing)
     monkeypatch.setattr(publishing, "load_owned", load)
     monkeypatch.setattr(publishing, "require_approved_members", approved)
@@ -693,6 +726,8 @@ async def test_publish_checks_approval_after_lock_then_marks_changed_state(publi
         ("changed", "public"),
         "queue",
         "flush",
+        "project",
+        "mark-scope",
         ("mark", {BENCHMARK}, True),
     ]
 
@@ -715,12 +750,12 @@ async def test_unpublish_closes_campaigns_listing_and_page_keys(publisher):
     assert publisher.events == [
         ("load", "operator", False, True),
         ("lock", "public"),
-        "end",
         "close-listing",
         "close-pages",
         ("changed", "private"),
         "queue",
         "flush",
+        "end",
     ]
 
 

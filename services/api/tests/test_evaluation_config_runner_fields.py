@@ -726,3 +726,14 @@ def test_standalone_companion_setup_host_leaves_run_unresolved(parent, companion
     assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is not None
     setup.append(companion)
     assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is None
+
+
+def test_a_baked_cli_run_with_empty_setup_hosts_keeps_its_evaluation_identity() -> None:
+    """Withholding setup hosts for a baked CLI leaves evaluation identity unchanged."""
+    with_setup = _payload("claude_code_byo_oauth")
+    baked = deepcopy(with_setup)
+    baked["config"]["environment"]["extra_allowed_hosts"] = []
+
+    expected = _own_sign_in(with_setup, CredentialProvider.ANTHROPIC)
+    assert expected is not None
+    assert _own_sign_in(baked, CredentialProvider.ANTHROPIC) == expected

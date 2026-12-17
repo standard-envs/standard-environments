@@ -2,7 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { ZeroReadProvider, isZeroRevoked, useZeroAgentPickCards } from "./zero-reads";
-import { connectTo, resetSync, sync } from "./zero-reads.test-support";
+import { connectTo, resetSync, sync, syncJwt } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
@@ -31,7 +31,7 @@ async function mount() {
 
 beforeEach(/** Serve a sync token on a clock the test moves. */ () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt") })));
   vi.useFakeTimers({ now: 1_000 });
 });
 afterEach(/** Drop the replica and the clock. */ () => { resetSync(); vi.useRealTimers(); });

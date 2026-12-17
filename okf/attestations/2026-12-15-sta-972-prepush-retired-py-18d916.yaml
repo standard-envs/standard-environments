@@ -1,0 +1,91 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-972-prepush-retired-py"
+  at: "2026-12-15T07:23:20.727410Z"
+  kind: reread
+  status: pass
+  method: "Checked the Python rename and deletion paragraphs against _gone_unread and _touched_surfaces in scripts/run_touched_tests.py. Other sections were not reverified."
+  details: "STA-972 extends the unread package deletion rule outside known surfaces and runs old-path tests and fixture readers for retired Python moves."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/sta-972-prepush-retired-py"
+  at: "2026-12-15T07:23:20.727410Z"
+  kind: reread
+  status: pass
+  method: "Checked the Python rename and deletion paragraphs against _gone_unread and _touched_surfaces in scripts/run_touched_tests.py. Other sections were not reverified."
+  details: "STA-972 extends the unread package deletion rule outside known surfaces and runs old-path tests and fixture readers for retired Python moves."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-972-prepush-retired-py"
+  at: "2026-12-15T07:36:18.848032Z"
+  kind: reread
+  status: pass
+  method: "Reread the rename rule against _gone_unread and its directory-scoped Git searches. Other sections were not reverified."
+  details: "STA-972 also checks relative paths in launchers left beside or above a moved Python file."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-972-prepush-retired-py"
+  at: "2026-12-15T08:25:28.495048Z"
+  kind: reread
+  status: pass
+  method: "Reread the rename and deletion paragraphs against _importers_of_deleted, _names_moved_file, _retired_readers and rename_admitted. Other sections were not reverified."
+  details: "PR 4025 checks bare import aliases, resolves literal paths against the referring directory and repository root, and selects matching test readers. Both notes explain the limits of static detection."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/sta-972-prepush-retired-py"
+  at: "2026-12-15T08:25:28.495048Z"
+  kind: reread
+  status: pass
+  method: "Reread the rename and deletion paragraphs against _importers_of_deleted, _names_moved_file, _retired_readers and rename_admitted. Other sections were not reverified."
+  details: "PR 4025 checks bare import aliases, resolves literal paths against the referring directory and repository root, and selects matching test readers. Both notes explain the limits of static detection."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T14:45:22.566963Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python rename and deletion paragraphs of each note against _gone_unread, _named_by, _retired_readers, RETIRED_SCRIPT_ROOTS and rename_admitted in scripts/run_touched_tests.py. Other sections were not reverified."
+  details: "PR 4025 narrows retired-script moves to the catalog/mcp folder listed in RETIRED_SCRIPT_ROOTS: nothing outside test roots may name the folder or the file with its folder (slash or quoted pathlib parts), nothing left in the folder may name the file or its stem, and other unmapped moves stay blocked. The deletion rule is unchanged from main apart from also covering modules outside known surfaces."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T14:45:22.566963Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python rename and deletion paragraphs of each note against _gone_unread, _named_by, _retired_readers, RETIRED_SCRIPT_ROOTS and rename_admitted in scripts/run_touched_tests.py. Other sections were not reverified."
+  details: "PR 4025 narrows retired-script moves to the catalog/mcp folder listed in RETIRED_SCRIPT_ROOTS: nothing outside test roots may name the folder or the file with its folder (slash or quoted pathlib parts), nothing left in the folder may name the file or its stem, and other unmapped moves stay blocked. The deletion rule is unchanged from main apart from also covering modules outside known surfaces."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T14:51:37.941298Z"
+  kind: reread
+  status: pass
+  method: "Reread the retired-move paragraphs of each note against _named_by and _retired_readers in scripts/run_touched_tests.py and a real git grep probe of four spellings. Other sections were not reverified."
+  details: "The limit now names the two spellings the move check sees (slash-joined, quoted parts joined by ' / ') and lists Path(\"catalog\") / \"mcp\" and os.path.join among the ones it misses."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T14:51:37.941298Z"
+  kind: reread
+  status: pass
+  method: "Reread the retired-move paragraphs of each note against _named_by and _retired_readers in scripts/run_touched_tests.py and a real git grep probe of four spellings. Other sections were not reverified."
+  details: "The limit now names the two spellings the move check sees (slash-joined, quoted parts joined by ' / ') and lists Path(\"catalog\") / \"mcp\" and os.path.join among the ones it misses."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T15:28:52.479187Z"
+  kind: reread
+  status: pass
+  method: "Reread the retired-move paragraphs of each note against _named_by and _retired_readers in scripts/run_touched_tests.py, and ran the namespace-import, dotted-module and word-boundary cases with real git grep. Other sections were not reverified."
+  details: "The move check also refuses when a tracked file outside test roots, Markdown and okf/attestations aside, names the folder's dotted module path (catalog.mcp), which an import or python -m of a file in it by full module path contains. The runbook lists from catalog import mcp among the spellings it misses."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T15:28:52.479187Z"
+  kind: reread
+  status: pass
+  method: "Reread the retired-move paragraphs of each note against _named_by and _retired_readers in scripts/run_touched_tests.py, and ran the namespace-import, dotted-module and word-boundary cases with real git grep. Other sections were not reverified."
+  details: "The move check also refuses when a tracked file outside test roots, Markdown and okf/attestations aside, names the folder's dotted module path (catalog.mcp), which an import or python -m of a file in it by full module path contains. The runbook lists from catalog import mcp among the spellings it misses."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T16:07:10.835127Z"
+  kind: reread
+  status: pass
+  method: "Reread the retired-folder move paragraph (lines 652-672) against scripts/run_touched_tests.py _named_by, SELECTOR and _retired_readers (lines 1447-1492) after the round-4 fix. The rest of the runbook was not re-read."
+  details: "Both searches now also skip the selector itself, whose RETIRED_SCRIPT_ROOTS row names the folder."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-972-prepush-retired-py"
+  at: "2026-12-15T16:07:19.029624Z"
+  kind: reread
+  status: pass
+  method: "Reread the version-2 manifest paragraph (line 171) and the deleted-module and move-check paragraph (line 173) against scripts/run_touched_tests.py _named_by, SELECTOR and _retired_readers after the round-4 fix. The rest of the runbook was not re-read."
+  details: "The retired-folder move rule now says nothing outside test roots but the selector itself may name the folder or the file with its own folder."

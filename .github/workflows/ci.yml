@@ -86,7 +86,7 @@ jobs:
           enable-cache: true
           version: "0.13.5"
       # The `harbor` extra is pinned to a commit in a PRIVATE repo
-      # (davidbzyk/harbor-patches), so a bare `uv sync` fails here with no
+      # (standard-envs/harbor-patches), so a bare `uv sync` fails here with no
       # credential -- the runner has no git identity at all. A read-only deploy
       # key is the narrowest thing that works: it grants one repo, read only,
       # and cannot reach anything else in the org the way a PAT would.
@@ -111,8 +111,8 @@ jobs:
           # The key reaches ssh-add on stdin, never as a file or an argv value.
           printf '%s\n' "${HARBOR_PATCHES_DEPLOY_KEY}" | ssh-add - >/dev/null 2>&1
           git config --global \
-            url."ssh://git@github.com/davidbzyk/harbor-patches".insteadOf \
-            "https://github.com/davidbzyk/harbor-patches"
+            url."ssh://git@github.com/standard-envs/harbor-patches".insteadOf \
+            "https://github.com/standard-envs/harbor-patches"
           # ssh-agent's socket dies with this step, so export it for later ones.
           {
             echo "SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
@@ -124,8 +124,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p test-results
-          echo "::notice::docker, apex, gcs and live suites are explicit opt-in gates"
-          MARKS="not docker and not apex and not gcs and not live"
+          echo "::notice::docker, gcs and live suites are explicit opt-in gates"
+          MARKS="not docker and not gcs and not live"
           if [ -n "${{ matrix.shard }}" ]; then
             uv run pytest -c pyproject.toml --collect-only -q ${{ matrix.paths }} \
               -m "$MARKS" > test-results/collected.txt
@@ -261,8 +261,8 @@ jobs:
           eval "$(ssh-agent -s)"
           printf '%s\n' "${HARBOR_PATCHES_DEPLOY_KEY}" | ssh-add - >/dev/null 2>&1
           git config --global \
-            url."ssh://git@github.com/davidbzyk/harbor-patches".insteadOf \
-            "https://github.com/davidbzyk/harbor-patches"
+            url."ssh://git@github.com/standard-envs/harbor-patches".insteadOf \
+            "https://github.com/standard-envs/harbor-patches"
           {
             echo "SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
             echo "SSH_AGENT_PID=${SSH_AGENT_PID}"

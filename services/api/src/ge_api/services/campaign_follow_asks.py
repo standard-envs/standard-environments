@@ -35,6 +35,7 @@ from ge_api.services.campaign_comparison import (
 )
 from ge_api.services.lock_order import lock_families
 from ge_api.services.score_projection import project_before_locks
+from ge_api.services.stored_dataset_rounds import refresh_public_rows
 
 logger = logging.getLogger(__name__)
 FOLLOW_SUBJECT = "queue:campaign-follows"
@@ -141,6 +142,8 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> list[int]:
     ask, planned_families = row
     if ask.comparison_configs:
         await mark_campaign_comparisons(session, configs=ask.comparison_configs)
+        for digest in ask.comparison_configs:
+            await refresh_public_rows(session, digest)
         await session.delete(ask)
         return []
     families = set(zip(ask.family_orgs, ask.family_names, strict=True))

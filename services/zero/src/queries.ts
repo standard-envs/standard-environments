@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {isAdminRole, MEMBER_KEY} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
 import {zql, type Schema, type SyncContext} from './schema.ts';
-import {isSearchWord} from './search-words.ts';
+import {isSearchWord, pinnedLower, splitSearchWords} from './search-words.ts';
 
 const taskId = z.object({taskId: z.uuid()});
 /** One artifact of a trial, the agent's trajectory unless another path is named. */
@@ -111,6 +111,8 @@ const datasetArgs = z.object({datasetId: lowerUuid}).strict();
 const searchWordArgs = z.strictObject({word: z.string().refine(isSearchWord)});
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
+/** One SE key's summaries; the verified context supplies the owner. */
+const apiKeyRunsArgs = z.strictObject({prefix: z.string()});
 /** One plugin's stored source display; authority always comes from the verified context. */
 const pluginSourcesArgs = z.strictObject({plugin: z.string()});
 /** One deferred roster context for the signed-in viewer. */
@@ -196,7 +198,8 @@ const canonicalTaskArgs = z.object({
   // and REST clamps. Zero does not load ApiSettings, so a GE_API_* override
   // stays on the API process and the literal stays here.
   limit: z.number().int().min(1).max(MAX_MEMBER_PAGE_SIZE).default(50),
-  q: z.string().trim().min(1).optional(),
+  // The words decide the filter: `split_words` adds none for a q of separators alone.
+  q: z.string().optional(),
   domain: z.string().trim().min(1).optional(),
   category: z.string().trim().min(1).optional(),
 }).strict();
@@ -214,13 +217,16 @@ type CanonicalTaskFilter = Partial<z.output<typeof canonicalTaskArgs>> & {datase
 const canonicalTaskRows = (args: CanonicalTaskFilter, keys: string[] | undefined) => {
   let rows = zql.canonicalDatasetTaskMembers.where('datasetId', args.datasetId);
   if (args.after !== undefined) rows = rows.where('ordinal', '>', args.after);
-  if (args.q) for (const word of new Set(args.q.split(/\s+/).filter((word) => word.length > 0))) {
-    rows = rows.where('searchText', 'ILIKE', containing(word));
-  }
+  // Review note, shown invalid: each 100-code-point piece matches alone, as in REST's
+  // `GET /tasks` fallback (`split_words`, routers/tasks.py), so a long word may add rows and
+  // never drops one; matching it whole would make Zero and that fallback disagree.
+  for (const word of splitSearchWords(args.q ?? '')) rows = rows.where('searchText', 'LIKE', containing(word));
   if (args.domain) rows = rows.where('domain', args.domain);
   if (args.category) rows = rows.where('category', args.category);
   return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
 };
+/** The members of one benchmark at these ordinals: the tasks a stored incomplete round lacks. */
+const memberOrdinalArgs = z.object({datasetId: lowerUuid, ordinals: z.array(z.number().int().nonnegative())}).strict();
 /** One custom benchmark's members: keyset by ordinal, sharing `MAX_MEMBER_PAGE_SIZE`. */
 const customMemberArgs = z.object({
   benchmarkId: lowerUuid,
@@ -285,7 +291,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
-  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'gatewayCallDeletions.own': viewerArgs, 'repoSources.own': viewerArgs, 'repoSources.imports': repoImportsArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
+  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'apiKeys.runs': apiKeyRunsArgs, 'gatewayCallDeletions.own': viewerArgs, 'repoSources.own': viewerArgs, 'repoSources.imports': repoImportsArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
   'billingOrganizations.usable': viewerArgs, 'billingOrganizations.detail': billingOrganizationArgs, 'billingOrganizations.received': viewerArgs,
   'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
   'agentVerdicts.list': agentVerdictArgs, 'agentPickCards.own': viewerArgs,
@@ -307,8 +313,9 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
   'datasets.facets': viewerArgs, 'datasets.facetSummaries': viewerArgs,
   'datasets.facetCounts': datasetFacetCountsArgs, 'datasets.facetState': viewerArgs,
-  'datasets.viewerOnlyFacetMemberCount': viewerArgs, 'datasets.searchWord': searchWordArgs,
+  'datasets.viewerOnlyFacetMemberCount': viewerArgs, 'datasets.searchWord': searchWordArgs, 'datasets.rounds': datasetArgs,
   'canonicalBenchmarks.tasks': canonicalTaskArgs, 'canonicalBenchmarks.taskCount': canonicalTaskArgs,
+  'canonicalBenchmarks.membersByOrdinals': memberOrdinalArgs,
   'canonicalBenchmarks.taskFacets': taskFacetArgs,
 };
 // Review note (STA-220): mirrors `ACTIVITY_WINDOW_DAYS = 30` in `ge_api/services/activity.py`
@@ -485,8 +492,8 @@ function keyJoins(driver: string | null | undefined): (key?: string) => KeyJoin 
   return /** The join of one key check, or none to leave the planner to pick. */ key => driver === undefined ? undefined
     : {flip: key !== undefined && key === driver};
 }
-// Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names` and `datasetPipelines`, open to any
-// signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
+// Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names`, `datasetPipelines` and
+// `datasets.rounds`, open to any signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
 export const queries = defineQueries({
   datasetPipelines: {
     definitions: defineQuery(pipelineDefinitionsArgs, /** Active catalog rows, available to every signed-in account as REST is. */ ({args}) => {
@@ -601,6 +608,8 @@ export const queries = defineQueries({
         countKeys ? counts.where('key', 'IN', countKeys) : counts)
         .related('forkFacts', facts => readyForkFacts(facts, ctx)).orderBy('ordinal', 'asc').limit(args.limit + 1);
     }),
+    membersByOrdinals: defineQuery(memberOrdinalArgs, /** The members at these ordinals that the viewer holds a key to, by ordinal. */ ({args, ctx}) =>
+      canonicalTaskRows({datasetId: args.datasetId}, ctx.keys).where('ordinal', 'IN', args.ordinals).orderBy('ordinal', 'asc')),
     taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
     // Review finding (an empty complete group list should fall back to REST) stands invalid:
     // canonicalTaskRows already filters datasetId, and an empty list is the count when no
@@ -749,6 +758,18 @@ export const queries = defineQueries({
         .related('staleMarks', /** Pending stale marks awaiting facet pair rebuild for each publication. */ marks => marks)
         .related('countStaleMarks', /** Pending stale marks awaiting facet count rebuild for each publication. */ marks => marks)
         .related('viewerOnlyStaleMarks', /** Pending stale marks awaiting viewer-only facet count rebuild for each publication. */ marks => marks)),
+    // The stored Standard board REST serves every reader, sent only while published and built with public rows (ADR-0053); otherwise REST answers.
+    // Review finding (no row window, and `hasPublicGap` stored where REST checks gaps live) stands invalid: REST's limit=1000 has no dated
+    // incident (Code 12, STA-1019 ruling 1), and hiding a gap task unpublishes the header in that commit (ADR-0053 §2), so this sends none.
+    rounds: defineQuery(datasetArgs, /** The header with its complete rows and the incomplete ones REST pages, each in REST's order. */ ({args}) =>
+      zql.storedDatasetRounds.where('datasetId', args.datasetId).where('published', true).where('publicRows', true)
+        .related('completedRows', /** Best score first, then latest, then REST's digest order as `tieRank`. */ rows => rows.where('complete', true)
+          .related('completedRound', /** Its latest shared analysis. */ round => round)
+          .orderBy('score', 'desc').orderBy('completedAt', 'desc').orderBy('tieRank', 'asc'))
+        .related('incompleteRows', /** Rounds lacking a public task, most covered first, as `incomplete_round_order`. */ rows => rows.where('complete', false)
+          .where('hasPublicGap', true)
+          .orderBy('coveredTasks', 'desc').orderBy('roundNumber', 'asc').orderBy('completedAt', 'desc').orderBy('tieRank', 'asc'))
+        .one()),
     // Single-row taxonomy and readiness stamps confirming stored facet tables are built for the bundled taxonomy version.
     facetState: defineQuery(viewerArgs, /** Stored facet taxonomy and readiness stamps from `site_counts`. */ () =>
       zql.siteCounts.one()),
@@ -759,12 +780,12 @@ export const queries = defineQueries({
     }),
     // Review finding (rate-limit batched searchWord scans) does not hold: a per-account work limit is a cap and a new refusal,
     // which Code rules 12 and 14 admit only with a dated incident or the principal's ask, and none exists; one transform batches
-    // every existing Zero query the same way, canonicalTaskRows' ILIKE included, so this query adds no new exposure.
+    // every existing Zero query the same way, canonicalTaskRows' LIKE included, so this query adds no new exposure.
     // One search word: each current publication drives one indexed chunk read (`flip: false`), so a match syncs at most 3 chunks.
     searchWord: defineQuery(searchWordArgs, /** Current publications whose stored word set holds *word* inside one of its tokens. */ ({args}) =>
       zql.canonicalDatasetPublications.where('isCurrent', true)
         .whereExists('searchChunks', /** A stored lowercase search chunk holding the word. */ chunks =>
-          chunks.where('words', 'LIKE', containing(args.word.toLowerCase())), {flip: false})),
+          chunks.where('words', 'LIKE', containing(pinnedLower(args.word))), {flip: false})),
   },
   customBenchmarks: {
     /** Published, live benchmarks with only the viewer's access metadata. */
@@ -812,6 +833,13 @@ export const queries = defineQueries({
     // The viewer's own keys, newest first as REST lists them; the hash and salt are in no published column.
     own: defineQuery(viewerArgs, ({ctx}) => zql.apiKeys.where('userId', ctx.userId)
       .orderBy('createdAt', 'desc').orderBy('prefix', 'asc')),
+    // Review (#4023), shown invalid: 30-day retention bounds run summaries (3,939 across all keys on 2026-12-06;
+    // Code rule 12 forbids unmeasured caps), and gateway_call_deletions omits cutoff from Zero (ADR-0032), so
+    // gateway_key_runs updates atomically in the worker's delete transaction (ADR-0051) instead of hiding post-cutoff runs.
+    runs: defineQuery(apiKeyRunsArgs, /** Read only the token owner's selected key summaries while that key still belongs to them. */ ({ctx, args}) =>
+      zql.apiKeys.where('userId', ctx.userId).where('prefix', args.prefix).where('revokedAt', 'IS', null)
+        .related('runs', /** Keep recorded runs newest first with a deterministic tie break. */ runs => runs
+          .orderBy('startedAt', 'desc').orderBy('runId', 'desc')).one()),
   },
   agentVerdicts: {
     list: defineQuery(agentVerdictArgs, /** Read the viewer's marker and one ordered verdict context together. */ ({ctx, args}) =>

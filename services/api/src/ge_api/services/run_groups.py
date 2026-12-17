@@ -1896,10 +1896,7 @@ async def cancel_run_group(
         session, group, cancel_unstarted_graders=group.campaign_id is None
     )
     if group.campaign_id is not None:
-        from ge_api.services.campaigns import (
-            store_campaign_viewer,
-            store_starter_may_end,
-        )
+        from ge_api.services.campaigns import store_starter_may_end
         from ge_api.services.score_projection import project_before_locks
 
         # Settle the cancellation's own jobs before the campaign stage, then lock the
@@ -1907,7 +1904,6 @@ async def cancel_run_group(
         await project_before_locks(session)
         await lock_campaigns(session, {group.campaign_id}, ending=True)
         await store_starter_may_end(session, group.campaign_id)
-        await store_campaign_viewer(session, group.campaign_id, group.submitted_by)
     await session.commit()
     return await read_run_group(session, group_id, principal)
 

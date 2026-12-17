@@ -55,7 +55,7 @@ the data, and the worker's database use is not tied to a user.
 3. **Past estimates do not change.** The rate is fixed at launch, so only machines launched after
    this ships carry the address.
 4. **The database gets no charge of its own.** It stays in the 1.25 markup.
-   - Modal, E2B and Daytona list no database charge.
+   - Hosted sandbox providers list no database charge.
    - We cannot measure database use per user fairly.
    - We pay for a fixed-size database machine, so one user's extra reads do not change the bill.
    - No full month has run at 1.25 yet. If one shows the markup does not cover the database, the

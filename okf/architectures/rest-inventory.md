@@ -46,6 +46,8 @@ A literal ending in a glued `${...}` (`/settings${path}`) reaches every operatio
 
 `GET /settings/endpoints/{endpoint_id}` includes `web/src/data/client.ts` because saving a Studio model can look up its owner endpoint after the load returns. A page with a ready Zero feed makes no endpoint GET on open.
 
+`POST /analyses/by-jobs` is a read (`routes` mark, STA-759): the web lists a jobs target's analyses with the job ids in the body, because a model row names more than a URL can carry. `web/src/data/analyses-client.ts` calls it.
+
 `POST /agents/reprobe` includes `web/src/data/client.ts` for the roster's stale-endpoint refresh.
 
 `POST /agents/harness-releases/{harness}/refresh` is a write from `web/src/data/client.ts` for an admin's release refresh.
@@ -76,6 +78,11 @@ stream is internal and does not appear in the public API inventory.
 STA-919 adds GET /custom-benchmarks/{benchmark_id}/analyze/owned-run-groups.
 The inventory lists it as a page-read called by web/src/data/analyze-run-ownership.ts.
 It reads one benchmark's caller-owned group IDs when the replica cannot answer.
+
+STA-463-EARLYMINT (2026-12-16) adds `user_id`, `role` and `can_review` to the response of
+`POST /sync/token`, so its schema's values now include booleans. Its row stays a `write` with no
+`files`: its callers, `ZeroReadProvider` (`web/src/lib/zero-reads.tsx`) and the verified layout's
+early-mint script (`web/src/lib/early-mint.ts`), are outside `web/src/data`. [ADR-0057](../adrs/adr-0057-document-start-token-mint.md)
 
 ## Drift
 

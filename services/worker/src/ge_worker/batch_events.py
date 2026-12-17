@@ -47,6 +47,11 @@ from ge_worker.activities import (
     TRACE_CONVERSIONS,
     WakeTable,
 )
+from ge_worker.gateway_key_runs import (
+    COUNTED_COLUMNS,
+    apply_call_changes,
+    run_summary_id,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -183,11 +188,11 @@ def cloud_run_execution(message: Received) -> str | None:
 
 
 def plugin_batch_job(message: Received) -> str | None:
-    """The full Batch job name a plugin run's state notice names (`JobName`); None
-    for any other job, so the run it wakes is the one recorded under that name."""
+    """The plugin-run job id a state notice's `JobName` ends in; None for any other job.
+    Batch names the project by number, the stored run by ID, so only the id matches."""
     name = message.attributes.get("JobName", "")
     tail = name.rsplit("/jobs/", 1)[-1]
-    return name if tail.startswith(PLUGIN_JOB_PREFIX) and "/jobs/" in name else None
+    return tail if tail.startswith(PLUGIN_JOB_PREFIX) and "/jobs/" in name else None
 
 
 def relay_object_name(message: Received) -> tuple[UUID, str] | None:
@@ -310,15 +315,18 @@ def _call_record_row(notice: CallRecordNotice) -> dict[str, Any]:
 async def store_call_records(
     session: AsyncSession, notices: set[CallRecordNotice]
 ) -> None:
-    """Add one index row per record object and confirm unminted SE keys in one batch
-    UPDATE guarded by minted_at IS NULL."""
+    """Index accepted calls and run contributions, then confirm unminted SE keys."""
     rows = [_call_record_row(n) for n in notices]
+    for row in rows:
+        row["run_summary_id"] = run_summary_id(row)
     from ge_worker.call_record_deletion import expiry_asks
     from ge_worker.settings import get_worker_settings
 
     days = get_worker_settings().gateway_calls_retention_days
     cutoff = datetime.now(UTC) - timedelta(days=days) if days is not None else None
-    await session.execute(call_record_insert(rows))
+    result = await session.execute(call_record_insert(rows))
+    inserted = [dict(row) for row in result.mappings().all()]
+    await apply_call_changes(session, [], inserted)
     expired = [
         n.object_name
         for n in notices
@@ -362,6 +370,7 @@ def call_record_insert(rows: list[dict[str, Any]]) -> Any:
             ).where(~tombstoned(source.c.user_id), ~deleted),
         )
         .on_conflict_do_nothing(index_elements=["object_name"])
+        .returning(*COUNTED_COLUMNS)
     )
 
 
@@ -478,7 +487,13 @@ RUN_EVENTS = Route(
 PLUGIN_BATCH_EVENTS = Route(
     "plugin-batch",
     plugin_batch_job,
-    ((PLUGIN_RUNS, Analysis.execution, (Analysis.status == AnalysisStatus.QUEUED,)),),
+    (
+        (
+            PLUGIN_RUNS,
+            sa.func.split_part(Analysis.execution, "/jobs/", 2),
+            (Analysis.status == AnalysisStatus.QUEUED,),
+        ),
+    ),
 )
 
 RELAY_EVENTS = Route(

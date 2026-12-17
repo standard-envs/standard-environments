@@ -7,11 +7,12 @@ import base64
 import dataclasses
 import json
 import logging
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -19,6 +20,7 @@ import pytest
 import sqlalchemy as sa
 from google.api_core.exceptions import DeadlineExceeded
 from google.pubsub_v1.types import PubsubMessage, PullResponse, ReceivedMessage
+from sqlalchemy.dialects import postgresql
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import (
@@ -31,7 +33,9 @@ from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.models.user import Role
 from ge_core.ports.runner import RunStatus
+from ge_worker.activities import PLUGIN_RUNS
 from ge_worker.batch_events import (
+    PLUGIN_BATCH_EVENTS,
     RELAY_EVENTS,
     EventConsumer,
     PubSubSubscription,
@@ -574,8 +578,77 @@ def test_an_unparseable_number_in_metadata_is_left_empty() -> None:
     assert row["completion_tokens"] == 4
 
 
-PLUGIN_BATCH_JOB = (
-    "projects/453345977606/locations/us-east1/jobs/ge-plugin-batch-" + "a" * 32
+async def test_run_summaries_count_only_inserted_call_records(monkeypatch) -> None:
+    """Only accepted notices contribute, and prepared rows carry their run marker."""
+    from ge_api.db.tables.gateway_routes import GatewayCallRecord
+    from ge_worker import batch_events, settings
+
+    monkeypatch.setattr(
+        settings,
+        "get_worker_settings",
+        lambda: SimpleNamespace(gateway_calls_retention_days=None),
+    )
+    notices = {
+        call_record_notice(
+            _call_record_notice(
+                call_id=call_id, key_kind=kind, se_key_prefix="se-prefix"
+            )
+        )
+        for call_id, kind in (("accepted", "se"), ("duplicate", "se"), ("job", "job"))
+    }
+    assert None not in notices
+    accepted = [
+        {
+            **dict.fromkeys(GatewayCallRecord.__table__.c.keys()),
+            "object_name": "accepted",
+            "user_id": "owner",
+            "call_id": "accepted",
+            "status": "success",
+            "key_kind": "se",
+            "se_key_prefix": "se-prefix",
+            "run_summary_id": "run-id",
+        }
+    ]
+    result = Mock(mappings=lambda: Mock(all=lambda: accepted))
+    session = Mock(execute=AsyncMock(return_value=result))
+    changes, confirm = AsyncMock(), AsyncMock()
+    marker = Mock(side_effect=lambda row: "run-id" if row["key_kind"] == "se" else None)
+    monkeypatch.setattr(batch_events, "apply_call_changes", changes, raising=False)
+    monkeypatch.setattr(batch_events, "run_summary_id", marker, raising=False)
+    monkeypatch.setattr(batch_events, "confirm_se_keys", confirm)
+
+    await batch_events.store_call_records(session, notices)
+
+    statement = session.execute.await_args.args[0]
+    # Only the fields apply_call_changes reads come back, not the whole row.
+    assert {column.name for column in statement._returning} == {
+        "user_id",
+        "se_key_prefix",
+        "run_summary_id",
+        "session",
+        "prompt_tokens",
+        "completion_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "cost_usd",
+        "started_at",
+        "ended_at",
+    }
+    changes.assert_awaited_once_with(session, [], accepted)
+    confirmed = confirm.await_args.args[1]
+    assert {row["call_id"] for row in confirmed} == {"accepted", "duplicate", "job"}
+    assert {row["call_id"]: row["run_summary_id"] for row in confirmed} == {
+        "accepted": "run-id",
+        "duplicate": "run-id",
+        "job": None,
+    }
+
+
+PLUGIN_BATCH_ID = "ge-plugin-batch-" + "a" * 32
+#: Batch's notices name the project by number; the stored run names it by ID.
+PLUGIN_BATCH_JOB = f"projects/453345977606/locations/us-east1/jobs/{PLUGIN_BATCH_ID}"
+STORED_PLUGIN_BATCH_JOB = (
+    f"projects/general-envs-poc-20260824/locations/us-east1/jobs/{PLUGIN_BATCH_ID}"
 )
 
 
@@ -587,10 +660,11 @@ def _plugin_batch_fixture(name: str) -> list[Received]:
     ]
 
 
-def test_a_plugin_batch_notice_names_its_full_job_and_a_trials_names_none() -> None:
-    """Only a Batch plugin job's notice names a run; a trial's or bare id names none."""
+def test_a_plugin_batch_notice_names_its_job_id_and_a_trials_names_none() -> None:
+    """Only a Batch plugin job's notice names a run, by its job id; a trial's or bare id
+    names none."""
     (first, *_) = _plugin_batch_fixture(PLUGIN_BATCH_JOB)
-    assert plugin_batch_job(first) == PLUGIN_BATCH_JOB
+    assert plugin_batch_job(first) == PLUGIN_BATCH_ID
     trial = (
         f"projects/1/locations/us-east1/jobs/{batch_job_id(uuid4(), BatchPhase.AGENT)}"
     )
@@ -602,3 +676,113 @@ def test_a_plugin_batch_notice_names_its_full_job_and_a_trials_names_none() -> N
     # The Cloud Run job is `ge-plugin-run`; its name must never read as a Batch run.
     run_job = "projects/1/locations/us-east1/jobs/ge-plugin-run"
     assert plugin_batch_job(Received("a", {"JobName": run_job}, b"")) is None
+
+
+def _mocked_sessions(session: AsyncMock) -> Any:
+    """A sessionmaker that yields the one mocked *session*."""
+
+    @asynccontextmanager
+    async def factory() -> Any:
+        """Yield *session*."""
+        yield session
+
+    return factory
+
+
+async def test_a_project_number_notice_wakes_the_run_stored_under_the_project_id() -> (
+    None
+):
+    """The recorded notices name the project by number; the route's UPDATE keys on the
+    job id, which the stored project-ID name ends in, and on nothing else."""
+    analysis_id = uuid4()
+    session = AsyncMock()
+    session.scalars.return_value = [analysis_id]
+    waker, subscription = Waker(), FakeSubscription()
+    consumer = EventConsumer(_mocked_sessions(session), DEPLOYMENT, waker, [])
+    trial = (
+        f"projects/453345977606/locations/us-east1/jobs/"
+        f"{batch_job_id(uuid4(), BatchPhase.AGENT)}"
+    )
+    other = PLUGIN_BATCH_JOB.replace("a" * 32, "b" * 32)
+    pull = _plugin_batch_fixture(PLUGIN_BATCH_JOB) + [
+        Received("trial", {"JobName": trial}, b""),
+        Received("other", {"JobName": other}, b""),
+    ]
+
+    await consumer.handle(PLUGIN_BATCH_EVENTS, subscription, pull)
+
+    (update,) = session.scalars.await_args_list
+    sql = " ".join(
+        str(
+            update.args[0].compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        ).split()
+    )
+    match = "split_part(analyses.execution, '/jobs/', 2) IN"
+    assert match in sql
+    keys = sorted(sql.split(match, 1)[1].split(")", 1)[0].strip(" (").split(", "))
+    assert keys == [f"'{PLUGIN_BATCH_ID}'", f"'{other.rsplit('/jobs/', 1)[1]}'"]
+    assert PLUGIN_BATCH_JOB not in sql and trial.rsplit("/", 1)[1] not in sql
+    assert waker.calls == [(PLUGIN_RUNS, [analysis_id])]
+    assert sorted(subscription.acked) == sorted(m.ack_id for m in pull)
+
+
+PLUGIN_BATCH_SUBSCRIPTION = (
+    "projects/general-envs-poc-20260824/subscriptions/ge-plugin-batch-events-prod"
+)
+
+
+async def _missed_runs(
+    caplog: Any, *, run_events: str | None, plugin_batch_events: str | None
+) -> list[str]:
+    """The missed-event lines one reconcile logs over a Batch plugin run and a Cloud Run
+    one, both ended ten minutes ago with no look."""
+    from ge_worker.settings import WorkerSettings
+
+    rows = MagicMock()
+    rows.all.return_value = [
+        ("batch-run", STORED_PLUGIN_BATCH_JOB, None),
+        ("cloud-run", OK_EXECUTION, None),
+    ]
+    empty = MagicMock()
+    empty.all.return_value = []
+    session = AsyncMock()
+    session.execute.side_effect = [rows, empty, empty, MagicMock()]
+    jobs = AsyncMock()
+    jobs.executions.return_value = {
+        name: _view(name, ExecutionState.SUCCEEDED, 600)
+        for name in (STORED_PLUGIN_BATCH_JOB, OK_EXECUTION)
+    }
+    service: Any = JobService.__new__(JobService)
+    service._sessionmaker = _mocked_sessions(session)
+    service._settings = WorkerSettings(
+        _env_file=None,
+        run_events_subscription=run_events,
+        plugin_batch_events_subscription=plugin_batch_events,
+    )
+    service._services = SimpleNamespace(settings=SimpleNamespace(deployment=DEPLOYMENT))
+    service.cloud_run_jobs = jobs
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        assert await service.mark_cloud_run_looks() == ["batch-run", "cloud-run"]
+    return [r.getMessage() for r in caplog.records if "event missed" in r.message]
+
+
+async def test_a_missed_batch_plugin_run_logs_as_batch_on_its_own_subscription(
+    caplog,
+) -> None:
+    """A Batch-lane run's miss reads "batch" (the metric's source label) and counts only
+    where its subscription is read; a Cloud Run execution's stays "cloud run"."""
+    lines = await _missed_runs(
+        caplog, run_events=None, plugin_batch_events=PLUGIN_BATCH_SUBSCRIPTION
+    )
+    assert len(lines) == 1
+    assert lines[0].startswith(
+        f"batch event missed: plugin run {STORED_PLUGIN_BATCH_JOB} ended at "
+    )
+    caplog.clear()
+    lines = await _missed_runs(
+        caplog, run_events=RUN_SUBSCRIPTION, plugin_batch_events=None
+    )
+    assert len(lines) == 1
+    assert lines[0].startswith(f"cloud run event missed: {OK_EXECUTION} ended at ")

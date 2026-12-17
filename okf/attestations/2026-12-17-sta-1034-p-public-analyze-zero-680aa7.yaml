@@ -1,0 +1,69 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:13:14.122492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze boards, public Analyze, status, board keys, the page key consumer, table exports and zero-display-sync. Checked references only, without rereading the notes or verifying unrelated behavior."
+  details: "The private writer adds table exports and uses the page key wake. Existing Zero queries, campaign conversion, task QA, metering, in-app docs and run submission keep their current behavior."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:13:14.122492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze boards, public Analyze, status, board keys, the page key consumer, table exports and zero-display-sync. Checked references only, without rereading the notes or verifying unrelated behavior."
+  details: "The private writer adds table exports and uses the page key wake. Existing Zero queries, campaign conversion, task QA, metering, in-app docs and run submission keep their current behavior."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:13:14.122492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze boards, public Analyze, status, board keys, the page key consumer, table exports and zero-display-sync. Checked references only, without rereading the notes or verifying unrelated behavior."
+  details: "The private writer adds table exports and uses the page key wake. Existing Zero queries, campaign conversion, task QA, metering, in-app docs and run submission keep their current behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:13:14.122492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze boards, public Analyze, status, board keys, the page key consumer, table exports and zero-display-sync. Checked references only, without rereading the notes or verifying unrelated behavior."
+  details: "The private writer adds table exports and uses the page key wake. Existing Zero queries, campaign conversion, task QA, metering, in-app docs and run submission keep their current behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:13:14.122492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze boards, public Analyze, status, board keys, the page key consumer, table exports and zero-display-sync. Checked references only, without rereading the notes or verifying unrelated behavior."
+  details: "The private writer adds table exports and uses the page key wake. Existing Zero queries, campaign conversion, task QA, metering, in-app docs and run submission keep their current behavior."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:13:14.122492Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Analyze boards, public Analyze, status, board keys, the page key consumer, table exports and zero-display-sync. Checked references only, without rereading the notes or verifying unrelated behavior."
+  details: "The private writer adds table exports and uses the page key wake. Existing Zero queries, campaign conversion, task QA, metering, in-app docs and run submission keep their current behavior."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "codex/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T01:48:31.906593Z"
+  kind: reread
+  status: pass
+  method: "Read the entire ADR against board_keys.public_answers and drain_public_asks, public_analyze_inputs, the Analyze selection and status functions, grant tables, migration 1034ad5e001a, ADR-0054 and the Zero publication. Compared both original key races and the array, index and hash timings with isolated PostgreSQL 18.7 output. Checked the worker and withdrawal results on f2ff50444 and the migration, legacy parity and mixed refusal on e2c88cd93. Production scale and future delivery remain untested."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "antigravity/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T09:06:29.550225Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0061 lines 1-103 in full against board_keys.public_answers, drain_public_asks, PublicAnalyzeState in db/tables/analyze_stats.py, migration 20261217_public_analyze_status.py (1034ad5e001a), test_public_analyze_boards.py, and isolated PostgreSQL 18.7 proof of upgrade/downgrade/upgrade and grant/state transitions; production scale and P2 delivery remain untested."
+  details: "Added public_analyze_states non-grant outcome table, worker upsert/delete rules, and unchanged pass-five trigger scope per T28 ruling."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "antigravity/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T10:48:18.108360Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0061 lines 1-116 in full against normalized PublicAnalyzeInput(source_id, board_id) in db/tables/analyze_stats.py, migration 20261217_public_analyze_status.py (1034ad5e001a), delta writes in board_keys.drain_public_asks, test_public_analyze_boards.py, read-only 2026-12-17 prod counts (3 live public boards / 21,239 ids / 16,425 distinct), and scratch PG 18.7 EXPLAIN + 20-sample medians at 1x/5x/10x prod; production write contention under concurrency and P2 delivery remain unmeasured."
+  details: "Superseded array-unnest choice in place (2026-12-17) with normalized public_analyze_inputs(source_id, board_id) PK + board_id index per PR 4106 thread r4960777870."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "antigravity/sta-1034-p-public-analyze-zero"
+  at: "2026-12-17T10:49:58.286906Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0061 lines 1-117 in full against normalized PublicAnalyzeInput(source_id, board_id) in db/tables/analyze_stats.py, migration 20261217_public_analyze_status.py (1034ad5e001a), delta writes in board_keys.drain_public_asks, test_public_analyze_boards.py, read-only 2026-12-17 prod counts (3 live public boards / 21,239 ids / 16,425 distinct), and scratch PG 18.7 EXPLAIN + 20-sample medians (including 35.499 ms vs 3.165 ms initial registration under lock (1034,1)); production write contention under concurrency and P2 delivery remain unmeasured."
+  details: "Named the 35.499 ms vs 3.165 ms one-time initial registration cost under lock (1034,1) beside the 154x +1-id gain per orchestrator ruling."

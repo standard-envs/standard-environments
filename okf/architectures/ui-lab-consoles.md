@@ -73,10 +73,10 @@ Full-height layout frames use `overflow-clip`, never `overflow-hidden`. They are
 |                          GENERAL ENVIRONMENTS UI LAB                        |
 |                                                                             |
 |  +---------------------------+  +----------------------------------------+  |
-|  | Task Authoring Workbench  |  | App & Base Selector (Ticket 113)       |  |
-|  | - Schema-driven form      |  | - Verified platform catalog browser    |  |
-|  | - Read-only task.toml     |  | - Apply selection; the server builds   |  |
-|  | - Server-side validation  |  |   the ge-composed:<digest> image       |  |
+|  | Task Authoring Workbench  |  | MCP catalogue                          |  |
+|  | - Schema-driven form      |  | - Browse server sources                |  |
+|  | - Read-only task.toml     |  | - Download source archives             |  |
+|  | - Server-side validation  |  | - Copy task configuration              |  |
 |  +---------------------------+  +----------------------------------------+  |
 |                                                                             |
 |  +---------------------------+  +----------------------------------------+  |
@@ -103,11 +103,6 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
 - **Instruction editor**: the `instruction-editor` module (`web/src/modules/instruction-editor/module.tsx`) is a plain textarea for `instruction.md`. It autosaves after a short delay and on blur, with a canary-GUID provenance hint and an unsaved-changes warning; it has no preview or variable hints.
 - **Server-side validation**: the editor sends staged operations to `previewDraftAuthoring` (debounced 350 ms) and shows the returned diagnostics. Save changes is disabled while the last returned preview is invalid. It does not wait for a preview still in flight: `preview.valid` keeps its previous value during the 350 ms debounce and the request, so a newly staged operation can be submitted before its own preview returns; `compile_draft` (`services/api/src/ge_api/services/authoring.py`) checks the operations again on the server. The browser runs no schema or AST validator.
 - **Fork lineage filter**: `GET /tasks?forked=true` returns only tasks with a `forked_from_digest` (`false` excludes them), so a list of forks follows lineage and keeps a fork its author later shared. `GET /tasks?organization=true` returns the private tasks teammates made in the caller's shared organization ([Organizations](organizations.md)).
-
-### 2. App & Base Selection Interface (Ticket 113 / 133)
-Allows benchmark engineers to select certified software bases (e.g., Python 3.12, Node 20, Ubuntu 24.04) and compose them with reviewed catalog applications (e.g., SQLite tools, PostgreSQL client, browser automation servers):
-- **Deterministic Image Rewriting**: When an app bundle is selected, the selector calls `onApply` with the base image and app ids, and the server derives the spec digest (`services/image_spec.py`, `COMPOSED_REPOSITORY = "ge-composed"`) that names the composed image; the browser computes no digest.
-- **Domain filter and credential block**: `AppSelector` (`tasks/drafts/[id]/app-selector.tsx`) filters apps by domain and disables an app that needs per-run credentials. It does not filter by agent architecture.
 
 ### 3. Dataset Imports Console (Ticket 117)
 The admin-audience "Dataset imports" section of Settings (`web/src/app/(app)/settings/dataset-imports.tsx`) publishes catalog datasets through the Temporal pipeline:
@@ -498,7 +493,7 @@ and its error shows only on the task it belongs to.
 
 ## Gates on a lane-restricted deployment (2026-09-27)
 
-On a deployment whose lane allowlist leaves out the runner's lane (the hosted VM allows only gcpbatch), `POST /tasks/{id}/gate` and `POST /drafts/{id}/gate` answer 409 with the allowlist reason (`lane_refused` for drafts), and a draft app selection that needs a new image build answers 409 `lane_refused`, instead of queuing docker jobs no worker there claims. Harbor checks (2026-11-11), added beside them, picks an allowed lane instead, so it runs there.
+On a deployment whose lane allowlist leaves out the runner's lane (the hosted VM allows only gcpbatch), `POST /tasks/{id}/gate` and `POST /drafts/{id}/gate` answer 409 with the allowlist reason (`lane_refused` for drafts), instead of queuing docker jobs no worker there claims. Harbor checks (2026-11-11), added beside them, picks an allowed lane instead, so it runs there.
 
 ## Harbor checks (2026-11-11)
 
@@ -533,6 +528,11 @@ Shared theme tokens use lighter charcoal surfaces in dark mode and darker primar
 Open task on a standalone trial uses the current viewer's task target from trial
 detail when that read is settled. The trial, grades and transcript follow their own
 access rules. Open task rechecks trial detail before opening the workbench (STA-885).
+Trial-page SE analyze (`TrialRunAnalyze`) and Human preference (`TrialHumanPreference`)
+call `GET /jobs/{job_id}` only when the server projects a non-null `readable_job_id`
+(STA-997): owners and non-private admins keep report links and launch, authorized shared
+readers keep already-shared report links without launch, and public-task or withdrawn
+readers make no speculative job-detail requests while keeping trial evidence.
 Recorded trials use the verifier module. The Rubric tab belongs to preview trials.
 
 Once the trial page has loaded, a failed re-read of which task the trial belongs to leaves the page as it is, unless the server answered 403 or 404: then the page shows "Failed to load trial" (2026-12-08, STA-598). Trial headers display the task name retained by the trial API, with a secondary copyable trial ID and a wrapping toolbar. Missing task context falls back to Trial. The trajectory download is labeled Download trajectory and retains its ATIF JSON content. Ground-truth annotation controls explain reviewer access where those controls appear; the header no longer implies that visible trial evidence is locked. These presentation rules apply to both Docker and GCP Batch trial pages.

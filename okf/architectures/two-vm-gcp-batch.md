@@ -293,6 +293,54 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    `jobs/<id>/<phase>/usage.json` before `done.json`. The adapter reads it with
    `done.json` onto `PhaseRecord.usage`, and the usage books keep it
    (`compute-usage-metering.md`); a missing file records nothing and fails nothing.
+   `PhaseUsage` (`gcp_batch/usage.py`) also carries optional `cas_read_bytes`,
+   `registry_pull_bytes`, `registry_pull_bytes_by_region`, `net_rx_bytes`, and
+   `net_tx_bytes` fields normalized before field coercion so missing, negative, or
+   malformed values (including floats, booleans, or null regional entries) become
+   `None` without dropping unrelated phase data or measured zeros, while retaining
+   consistent single-field payloads and clearing both `registry_pull_bytes` and
+   `registry_pull_bytes_by_region` to `None` on malformed, negative, or conflicting
+   registry totals/sums; alongside pure raw `/proc/net/dev` helpers (`vm_net_bytes`,
+   `read_net_dev`, `net_dev_delta`) that skip `lo`, `docker*`, `br-*`, `veth*`, malformed
+   rows, and newly appearing or missing NICs without a baseline, and clamp per-counter
+   resets to zero, other virtual or overlay interfaces (`tun*`, `virbr*`, etc.) may
+   still be included, so these raw NIC sums cannot independently establish a billable
+   pull or Cloud NAT bytes, and runner/worker wiring ships separately.
+   `RegistryImageResolver.observed_layer_bytes` (`gcp_batch/registry.py`, STA-984)
+   prices Artifact Registry pulls only from what one image store reported fetching in
+   one phase: Docker's 12-hex layer IDs or BuildKit's full blob digests, one
+   `PullEvidence` per pulled reference and platform. It reads the manifest pinned by
+   the reference's digest or by the digest the pull printed, never a tag as it stands
+   now. It checks that the manifest bytes hash to that digest. Every descriptor in
+   the index and the manifest must carry a full `sha256` digest and a nonnegative
+   integer `size`, and every index entry a platform with no blank part. From an index
+   it takes the one distinct manifest digest its exact-platform entries name; entries
+   that repeat that digest are accepted. A manifest pulled with no index names no
+   platform, so the resolver also reads its config blob by digest, checks that those
+   bytes hash to the digest, and requires the config's `os`, `architecture` and
+   `variant` to be the exact platform. It reads no config for an index's manifest. A
+   pull counts only when each ID it reported matches exactly one layer digest and not
+   the config. Each of its layers then bills at its descriptor `size` when no reported
+   ID claims another size for that digest and one AR location alone reported it. A
+   size claim comes only from a reported ID that matches exactly one layer, and not
+   the config, in its pull's eligible manifest: pinned, hash-checked, well-formed and
+   for the exact platform. The claim stands even when a different ID withholds that
+   pull. A descriptor no pull reported claims no size. The caller passes one store's
+   evidence for one phase, and each digest counts once per call. A pull is withheld
+   whole, with its IDs listed, when it has a tag with no printed digest, an AR host
+   written with a port, an unreadable, undecodable, altered or malformed manifest or
+   index, a manifest with no index whose config is unreadable, altered, undecodable
+   or names another platform, a blank or ambiguous platform, or an ID that matches no
+   layer, two layers or the config. Other pulls keep their bytes. So a blob is
+   withheld by itself when reported IDs claim two sizes for it, even if one of their
+   pulls was withheld, or when another region or a non-AR host also reported it.
+   Evidence `None`
+   means the caller has no readable evidence, and the resolver then returns `None`
+   without a registry request. An empty layer set means the store confirmed the image was
+   already cached, so that pull is a verified zero. When only some pulls' output was
+   readable, the caller records the rest as incomplete itself and passes only the
+   confirmed pulls. No cache snapshot, configuration, manifest or NIC byte is ever
+   priced (STA-998). The runner wiring ships separately (STA-988).
    `usage.json` sits in the shared `jobs/` scratch (item 5 below), so the adapter holds its
    `disk_peak_gib` to the disk the phase launched on, read from the worker's own handle. No disk
    reports more than its size, so a real reading never changes, and a forged peak raises the
@@ -655,8 +703,10 @@ input remains accepted during rollout.
    Since U9 a new job's trees go to the shared `-cas` bucket under the same create-only
    grant (`runner_cas_trees`, `sha256/` only); the worker may create its wheels there
    (`worker_cas_trees`) and read trees back (`worker_cas_read`), and `-batch` keeps `jobs/`.
-   The shared runner can write across `jobs/`. The metadata guard restricts ordinary task
-   containers below host privilege. `test_run_bucket_access.py` fails if an unconditional runner grant can delete, if a
+   The shared runner can write across `jobs/`, read every job's objects, and read every
+   in-flight job's secret, since the worker binds each one to it (TM-27). The metadata guard
+   restricts ordinary task containers below host privilege; a service that controls its VM
+   gets all three. Deployed IAM matched this on 2026-12-15. `test_run_bucket_access.py` fails if an unconditional runner grant can delete, if a
    conditional one is not built from the prefix table, or if any prefix outside those three
    output prefixes carries a role that can delete. The bucket declares a 90-day soft-delete window, so an object deleted
    or overwritten by anything stays recoverable.
@@ -664,9 +714,12 @@ input remains accepted during rollout.
    For a job identity canary (STA-325), Terraform grants the dedicated account
    object read, list and overwrite access at `jobs/<job_id>/`. The worker binds
    the payload to the same account and saves it on the handle for each later
-   launch. Regrades use their own UUID. The shared account can still write
-   across canary folders until it is drained and its broad grant is removed.
-   See [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).
+   launch. Regrades use their own UUID. The shared account can still read and
+   write canary folders until it is drained and its broad grants are removed,
+   and jobs on it keep their secrets bound to it. No canary had been
+   provisioned by 2026-12-15. ADR-0036 rollout step 1 records the step-2
+   canary reserved that day, and step 3 lists the grants to remove. See
+   [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).
 
    No automatic or age-based rule deletes anything here (453) -- the one caller that deletes is
    an admin's explicit purge of a failed/cancelled run (ticket 455,

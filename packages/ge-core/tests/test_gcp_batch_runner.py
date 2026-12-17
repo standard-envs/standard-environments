@@ -10157,3 +10157,37 @@ async def test_task_secrets_cross_the_secret_payload_and_stay_out_of_repr(
         assert _build_spec(manifest, config, payload).task_secrets == {
             "HF_TOKEN": token
         }
+
+
+def test_phase_request_uses_another_projects_settings(tmp_path: Path) -> None:
+    """An independent project supplies the phase image, bucket and VM identity."""
+    settings = batch_settings(
+        project="other-proj-123",
+        region="us-central1",
+        bucket="other-proj-output",
+        runner_image="us-central1-docker.pkg.dev/other-proj-123/ge/runner:stable",
+        runner_service_account="runner@other-proj-123.iam.gserviceaccount.com",
+        network="other-network",
+        subnetwork="other-subnet",
+        events_topic="projects/other-proj-123/topics/batch-events",
+    )
+    request = Harness(tmp_path, settings=settings).runner._job_request(
+        uuid4(),
+        BatchPhase.AGENT,
+        secret_version="version",
+        machine_type="e2-standard-4",
+        boot_image="other-image",
+        provisioning_model="STANDARD",
+    )
+    assert request.args[4:8] == [
+        "--bucket",
+        "other-proj-output",
+        "--project",
+        "other-proj-123",
+    ]
+    assert request.image == "us-central1-docker.pkg.dev/other-proj-123/ge/runner:stable"
+    assert request.service_account == "runner@other-proj-123.iam.gserviceaccount.com"
+    assert request.network == "global/networks/other-network"
+    assert request.subnetwork == "regions/us-central1/subnetworks/other-subnet"
+    assert request.region == "us-central1"
+    assert request.notification_topic == "projects/other-proj-123/topics/batch-events"

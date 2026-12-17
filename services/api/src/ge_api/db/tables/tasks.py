@@ -266,6 +266,8 @@ class Task(Base):
 
     # --- promoted search metadata (queried, not merely displayed) ---------
     title: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The task_search_text trigger lowers name and title for the task list.
+    search_text: Mapped[str | None] = mapped_column(sa.Text, deferred=True)
     summary: Mapped[str | None] = mapped_column(sa.Text)
     #: Free-form by design: the catalog's domains are product data, and an enum
     #: here would mean a migration every time a new vertical appears.

@@ -19,6 +19,15 @@ class LeaderboardTaskTotals(Base):
     sample order, and its kept attempts and successes; Zero does not publish it."""
 
     __tablename__ = "leaderboard_task_totals"
+    __table_args__ = (
+        sa.Index(
+            "ix_leaderboard_task_totals_writer_version",
+            "owner_kind",
+            "owner_id",
+            "creator",
+            "writer_version",
+        ),
+    )
 
     #: A `BOARD_OWNERS` kind: "benchmark" (owner scope) or "dataset" (community pool).
     owner_kind: Mapped[str] = mapped_column(sa.Text, primary_key=True)
@@ -82,3 +91,79 @@ class LeaderboardTotalsCreator(Base):
         sa.SmallInteger, nullable=False, server_default="1"
     )
     updated_at: Mapped[datetime] = created_at()
+
+
+class LeaderboardTotalsAudience(Base):
+    """A custom benchmark's totals per audience: `''` holds the owner's generation, a
+    trigger's count of owner row writes; a reader audience holds its manifest."""
+
+    __tablename__ = "leaderboard_totals_audiences"
+
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    #: "" for the owner's own rows, else a reader audience (`ORDINARY_AUDIENCE`).
+    audience: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: The owner's row writes (`raise_benchmark_owner_generation`), or this answer's.
+    generation: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default="0"
+    )
+    #: The owner generation this answer was compared with.
+    base_generation: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default="0"
+    )
+    #: Every family key the answer covers, sorted.
+    families: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )
+    #: Each replaced family and the rows it holds (0 for none), in key order.
+    replaced_keys: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )
+    replaced_rows: Mapped[list[int]] = mapped_column(
+        ARRAY(sa.Integer), nullable=False, server_default="{}"
+    )
+    #: The writer that stamped the manifest; 0 on the owner's row.
+    writer_version: Mapped[int] = mapped_column(
+        sa.SmallInteger, nullable=False, server_default="0"
+    )
+    updated_at: Mapped[datetime] = created_at()
+    #: The run groups the answer read, for routing a change whose group left (STA-878c).
+    group_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
+    #: Every family key the benchmark held when the answer was stored, forks included.
+    held_families: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
+
+
+class ReaderChangeAsk(Base):
+    """One committed statement that can move an ordinary readers' answer, with the keys
+    it changed on both sides; the worker routes it to benchmarks and deletes it."""
+
+    __tablename__ = "reader_change_asks"
+
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    #: The table the statement wrote, for logs.
+    source: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    benchmark_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
+    group_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
+    #: Changed families as parallel arrays, so no key is parsed back.
+    family_orgs: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
+    family_names: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
+    #: Configuration digests whose observed efforts changed.
+    digests: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
+    #: A TRUNCATE, which names no row: every benchmark is asked.
+    everything: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    created_at: Mapped[datetime] = created_at()
+
+
+class ReaderChangeDebt(Base):
+    """A routed ask a benchmark's ordinary readers' answer has not yet been rebuilt for;
+    its families narrow the rebuild, and none means whole."""
+
+    __tablename__ = "reader_change_debts"
+
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    ask_id: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True)
+    family_orgs: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
+    family_names: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))

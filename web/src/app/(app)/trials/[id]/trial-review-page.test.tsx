@@ -47,7 +47,11 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
   if (api.isApiTrialId(trialId)) {
     vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId, { job_id: RUN_JOB, ...detail }));
   }
-  vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: typeof detail.task_id === "string" ? detail.task_id : null, jobId: RUN_JOB });
+  vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({
+    taskId: typeof detail.task_id === "string" ? detail.task_id : null,
+    jobId: RUN_JOB,
+    readableJobId: "readable_job_id" in detail ? (detail.readable_job_id as string | null) : RUN_JOB,
+  });
   vi.spyOn(api, "fetchJob").mockResolvedValue({ id: RUN_JOB, status: "succeeded", submittedBy: "dev-contributor" } as api.PlatformJob);
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
     plugin: "run-analysis",
@@ -119,6 +123,14 @@ it.each([{}, { navigation_task_id: null }])("keeps retained playback when the ta
   expect(screen.queryByRole("button", { name: /Open task/ })).toBeNull();
   expect(screen.queryByRole("link", { name: /Open task/ })).toBeNull();
   expect(screen.queryByRole("tab", { name: "Rubric" })).toBeNull();
+});
+
+it("keeps retained playback without calling fetchJob when readable_job_id is null", async () => {
+  renderRetainedTrial({ readable_job_id: null });
+  expect(await appears(() => screen.queryByText("Retained playback step."))).toBeVisible();
+  expect(vi.mocked(api.fetchJob)).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "View analysis" })).toBeNull();
 });
 
 it("opens the exact task on Enter after a fresh authorized trial read", async () => {
