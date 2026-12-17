@@ -2003,7 +2003,7 @@ next read.
 outside the benchmark's organization, has the benchmark published and live or shared with them,
 and holds on it no private or unapproved run group, owner-only trial, private-configuration
 job or task version the ordinary audience lacks, is served the page stored for ordinary readers
-while it is current (`ordinary_reader.py:59-120`, `leaderboard_model_groups.py:613-630`). Every
+while it is current (`ordinary_reader.py:59-120`, `leaderboard_model_groups.py:622-639`). Every
 other reader keeps the owner's stored page, the live read or Building, and a stored page that is
 absent or not current is a live read, never an empty board; each miss logs `leaderboard_reader_miss
 reason=<operator|no_grant|organization|extra|stored>` with no account or benchmark id. Standard

@@ -1417,7 +1417,7 @@ covered reader (STA-880, below); nothing else reads it yet.
   group, or a setup their live read refuses with `BenchmarkRevisionNotFound`), the row keeps its
   stamp with no page, empty coverage and both score flags false: readers are then scored live,
   never shown an empty board.
-- **Served (STA-880, Model).** `_stored_model_page` (`leaderboard_model_groups.py:613-630`) asks
+- **Served (STA-880, Model).** `_stored_model_page` (`leaderboard_model_groups.py:622-639`) asks
   `reader_stored_page` (`ordinary_reader.py:130`) first, for a signed-in reader who is not the
   benchmark's owner. It serves the page cut by the read's sort, offset and limit, with the read's own
   score flags, only while all hold, each miss logging `leaderboard_reader_miss reason=<reason>`
