@@ -332,6 +332,9 @@ async def recording_on(user_id: str) -> bool:
     if held is None:
         # A new gateway's database lacks it, so the API writes it from the owner's row,
         # as for a saved key's first use; an unknown switch never records.
+        # Reviews, shown invalid: a record lost while the API cannot answer is meant,
+        # since an unknown switch may be an opt-out. No in-process memo of the ask (Code
+        # rule 13): after one 204 the credential exists, so later calls do not ask.
         if await ask_api_for_switch(user_id) != 204:
             return False
         held = await read_saved_key(name)

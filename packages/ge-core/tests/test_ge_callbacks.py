@@ -554,7 +554,7 @@ async def test_a_name_only_reaches_its_owners_key(monkeypatch) -> None:
 async def test_a_revoked_key_asks_again_and_is_refused(monkeypatch) -> None:
     """A blanked row may mean a key saved since under the name; the API decides."""
     name = saved_key_credential_name(OWNER, "anthro_4")
-    blank = ({"api_key": REVOKED_CREDENTIAL_VALUE}, {})
+    blank: tuple[dict, dict] = ({"api_key": REVOKED_CREDENTIAL_VALUE}, {})
     gateway = _Gateway({name: blank}, api=404)
 
     with pytest.raises(HTTPException) as refused:
