@@ -5,13 +5,14 @@ from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyze_full_round import (
     BENCHMARK_ID,
     GROUP_ID_1,
@@ -29,7 +30,7 @@ from test_analyze_full_round import (
 )
 
 from ge_api.db.tables import AnalyzeReaderModelStats, CustomBenchmark
-from ge_api.leaderboard_model_schemas import LeaderboardModelPage
+from ge_api.leaderboard_model_schemas import LeaderboardModelPage, LeaderboardModelRow
 from ge_api.services import (
     analyze_stats,
     leaderboard_groups,
@@ -75,7 +76,7 @@ def _model_page() -> LeaderboardModelPage:
         round_group=None,
     )
     return LeaderboardModelPage(
-        items=rows,
+        items=cast(list[LeaderboardModelRow], rows),
         total=1,
         limit=1,
         offset=0,
@@ -128,7 +129,8 @@ def test_an_owner_page_keeps_its_id_and_a_readers_page_gets_another() -> None:
         [UUID("55555555-5555-5555-5555-555555555555")],
     )
     key = (BENCHMARK_ID, SETTINGS_ID, "")
-    coverage: tuple[list[UUID], ...] = ([T1], [POOL_R1], [], [T1])
+    coverage: tuple[list[UUID], list[UUID], list[UUID], list[UUID]]
+    coverage = ([T1], [POOL_R1], [], [T1])
 
     # Computed from origin/main's `page_id_for` before the audience argument existed.
     assert owner == UUID("94e86c96-ac6a-5967-8f60-6392d4b4c2c0")
@@ -295,6 +297,11 @@ class _Factory:
         return open_one()
 
 
+def _factory(*opened: _Session) -> async_sessionmaker[AsyncSession]:
+    """A `_Factory` typed as the sessionmaker the store step takes."""
+    return cast(async_sessionmaker[AsyncSession], _Factory(*opened))
+
+
 def _built(monkeypatch: pytest.MonkeyPatch, built: Any) -> tuple[AsyncMock, AsyncMock]:
     """Answer the readers' build with *built*; record the kept page, lock the setup."""
     build = AsyncMock(return_value=built)
@@ -313,7 +320,7 @@ async def test_a_page_built_on_the_current_answer_is_not_built_again(
     build, keep = _built(monkeypatch, ReaderModelPage(_model_page(), [T1]))
     read = _Session([STAMP, STAMP], {CustomBenchmark: BENCHMARK})
 
-    passed = await analyze_stats.store_reader_model_pages(_Factory(read), BENCHMARK_ID)
+    passed = await analyze_stats.store_reader_model_pages(_factory(read), BENCHMARK_ID)
 
     assert passed == RebuildPass()
     build.assert_not_awaited()
@@ -330,7 +337,7 @@ async def test_a_new_answer_keeps_the_readers_page_with_its_stamp(
     write = _Session([STAMP], {})
 
     passed = await analyze_stats.store_reader_model_pages(
-        _Factory(read, write), BENCHMARK_ID
+        _factory(read, write), BENCHMARK_ID
     )
 
     assert passed == RebuildPass()
@@ -350,7 +357,7 @@ async def test_an_answer_that_is_not_fresh_stores_nothing(
     build, _keep = _built(monkeypatch, None)
     read = _Session([None, None], {CustomBenchmark: BENCHMARK})
 
-    passed = await analyze_stats.store_reader_model_pages(_Factory(read), BENCHMARK_ID)
+    passed = await analyze_stats.store_reader_model_pages(_factory(read), BENCHMARK_ID)
 
     assert passed == RebuildPass()
     build.assert_not_awaited()
@@ -377,7 +384,7 @@ async def test_readers_with_no_page_keep_a_stamped_empty_row(
     read = _Session([STAMP, (2, 1, BUILT)], {CustomBenchmark: BENCHMARK})
     write = _Session([STAMP], {AnalyzeReaderModelStats: kept})
 
-    await analyze_stats.store_reader_model_pages(_Factory(read, write), BENCHMARK_ID)
+    await analyze_stats.store_reader_model_pages(_factory(read, write), BENCHMARK_ID)
 
     keep.assert_not_awaited()
     assert kept.page is None and kept.page_id is None
@@ -401,7 +408,7 @@ async def test_a_stamp_that_moved_under_the_lock_discards_the_build(
     write = _Session([(4, 1, BUILT)], {})
 
     passed = await analyze_stats.store_reader_model_pages(
-        _Factory(read, write), BENCHMARK_ID
+        _factory(read, write), BENCHMARK_ID
     )
 
     assert passed == RebuildPass()
@@ -417,6 +424,6 @@ async def test_a_failed_readers_build_fails_the_pass(
     build.side_effect = RuntimeError("boom")
     read = _Session([STAMP, None], {CustomBenchmark: BENCHMARK})
 
-    passed = await analyze_stats.store_reader_model_pages(_Factory(read), BENCHMARK_ID)
+    passed = await analyze_stats.store_reader_model_pages(_factory(read), BENCHMARK_ID)
 
     assert passed == RebuildPass(failed=True)
