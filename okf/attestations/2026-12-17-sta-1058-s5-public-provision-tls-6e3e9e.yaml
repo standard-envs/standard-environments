@@ -1,0 +1,14 @@
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent2/sta-1058-s5-public-provision-tls"
+  at: "2026-12-17T10:18:42.588589Z"
+  kind: reread
+  status: unknown
+  method: "Read only the changed step 4 paragraph and the client-name sentence (runbook lines 117-146 at aec4f2d34) against infra/temporal/provision.sh: start_files and unapplied/applied (lines 49-61), the proxy guard (145-148), the server and UI restart or start step with applied temporal (171-179), the tailnet step's unapplied tailscaled restart after the last tailscale call; and against tls.sh lines 11-15 (refusal before any secret read, exit 2). The 20 new cases failed on the unmodified scripts and the 34 temporal and tls tests pass on this head; six one-line mutants each fail at least one new case. The rest of the note was not re-read. No live VM run and no real systemd: that systemctl start on a running unit does nothing is systemd's documented behavior, not run here."
+  details: "Step 4 now says what hash the provisioner stores, when it restarts the proxy, server, UI and tailscaled, that a stopped unit is started alone, and that the first run after this change restarts once; the client section says tls.sh refuses the name ca\nRetraction: Retracted: the first record cited provision.sh lines 49-61 and 171-179 (the helpers are 48-62 and the server and UI step 172-180) and named the client-name sentence (runbook 150-152) without printing it in that command. Re-recorded below with the ranges read."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent2/sta-1058-s5-public-provision-tls"
+  at: "2026-12-17T10:19:17.840174Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages at aec4f2d34: runbook step 4 (lines 117-139) and the client-name sentence (150-152), against infra/temporal/provision.sh start_files, unapplied and applied (48-62), the proxy guard (146-150), the server and UI restart or start step with applied temporal (172-180), the tailnet step's unapplied tailscaled restart and applied tailscaled (204-212), and tls.sh 11-15 (refusal before any secret read, exit 2). The 20 new cases failed on the unmodified scripts and the 34 temporal and tls tests pass on this head; six one-line mutants each fail at least one new case. The rest of the note was not re-read. No live VM run and no real systemd: that systemctl start on a running unit does nothing is systemd's documented behavior, not run here."
+  details: "Step 4 now says what hash the provisioner stores, when it restarts the proxy, server, UI and tailscaled, that a stopped unit is started alone, and that the first run after this change restarts once; the client section says tls.sh refuses the name ca"
