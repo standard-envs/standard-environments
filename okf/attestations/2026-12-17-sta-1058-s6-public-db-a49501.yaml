@@ -1,0 +1,14 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1058-s6-public-db"
+  at: "2026-12-17T10:03:55.587282Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gcp-control-plane, Cloud SQL, pg_restore, large object, database_target, migrate_ge_database, verify_database_copy, cutover, rollback and restore. Matches concern the architecture reference, database load and cost, usage processing and refunds. Other passages were not read."
+  details: "Cutover and rollback now keep large objects in the transaction that replaces the schema."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1058-s6-public-db"
+  at: "2026-12-17T10:03:55.587282Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gcp-control-plane, Cloud SQL, pg_restore, large object, database_target, migrate_ge_database, verify_database_copy, cutover, rollback and restore. Matches concern the architecture reference, database load and cost, usage processing and refunds. Other passages were not read."
+  details: "Cutover and rollback now keep large objects in the transaction that replaces the schema."
