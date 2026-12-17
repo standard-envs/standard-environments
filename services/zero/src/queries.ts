@@ -1081,7 +1081,14 @@ export const coreQueries = defineQueries({
 });
 
 /** Shared core query builders and predicates supplied to private query extensions. */
-const coreQueryHelpers = {zql, viewerArgs, lowerUuid, ownedBy, billingOwnedBy};
+const coreQueryHelpers = {
+  /** Read the active query builder lazily so test mocks of `schema.ts` without `zql` stay loadable. */
+  get zql() { return zql; },
+  viewerArgs,
+  lowerUuid,
+  ownedBy,
+  billingOwnedBy,
+};
 export type CoreQueryHelpers = typeof coreQueryHelpers;
 
 // Review finding (throw on duplicate/unkeyed names in composeKeyedQueries), shown invalid: CLAUDE.md Code rule 14
