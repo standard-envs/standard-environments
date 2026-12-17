@@ -1,14 +1,14 @@
 - note: "okf/adrs/adr-0011-main-vm-hosting.md"
   by: "hydrogen/12-17-26-mac-t60-web-sigterm-oldest"
-  at: "2026-12-17T12:19:20.775676Z"
+  at: "2026-12-17T12:24:29.468968Z"
   kind: reread
   status: pass
-  method: "Read the edited web shutdown sentences in okf/adrs/adr-0011-main-vm-hosting.md:113-132 and okf/runbooks/main-vm.md:198-215 after the final edit against images/web/reuse-port.cjs:1-167 and packages/ge-core/tests/test_web_sigterm.py:530-630; the rest of each note was not re-read."
-  details: "Document active_oldest_ms and active_path (query stripped, UUID path segments normalized to :id) on the ge-web sigterm shutdown line."
+  method: "Read the edited web shutdown sentences in okf/adrs/adr-0011-main-vm-hosting.md:113-132 and okf/runbooks/main-vm.md:198-216 after the final edit against images/web/reuse-port.cjs:1-174 and packages/ge-core/tests/test_web_sigterm.py:530-690; the rest of each note was not re-read."
+  details: "Document active_oldest_ms and active_path (query stripped, non-static identifier/token segments normalized to :id) on the ge-web sigterm shutdown line."
 - note: "okf/runbooks/main-vm.md"
   by: "hydrogen/12-17-26-mac-t60-web-sigterm-oldest"
-  at: "2026-12-17T12:19:20.775676Z"
+  at: "2026-12-17T12:24:29.468968Z"
   kind: reread
   status: pass
-  method: "Read the edited web shutdown sentences in okf/adrs/adr-0011-main-vm-hosting.md:113-132 and okf/runbooks/main-vm.md:198-215 after the final edit against images/web/reuse-port.cjs:1-167 and packages/ge-core/tests/test_web_sigterm.py:530-630; the rest of each note was not re-read."
-  details: "Document active_oldest_ms and active_path (query stripped, UUID path segments normalized to :id) on the ge-web sigterm shutdown line."
+  method: "Read the edited web shutdown sentences in okf/adrs/adr-0011-main-vm-hosting.md:113-132 and okf/runbooks/main-vm.md:198-216 after the final edit against images/web/reuse-port.cjs:1-174 and packages/ge-core/tests/test_web_sigterm.py:530-690; the rest of each note was not re-read."
+  details: "Document active_oldest_ms and active_path (query stripped, non-static identifier/token segments normalized to :id) on the ge-web sigterm shutdown line."

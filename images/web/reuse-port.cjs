@@ -4,17 +4,24 @@ const net = require("node:net");
 
 const listen = net.Server.prototype.listen;
 const trackedServers = new Set();
-const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const STATIC_SEGMENT = /^(?:[a-z]+(?:-[a-z]+)*|v\d+|_next)$/;
+const HEX_TOKEN = /^[0-9a-f]{12,}$/i;
+const KEY_PREFIX = /^(?:ge-sk|sk)-/i;
 let signalHandlersInstalled = false;
 
-/** Return *rawUrl* without its query string and with UUID segments replaced by :id. */
+/** Return *rawUrl* without its query string and with identifier/token segments replaced by :id. */
 function normalizeActivePath(rawUrl) {
   if (typeof rawUrl !== "string") return "";
   const q = rawUrl.indexOf("?");
   const path = q === -1 ? rawUrl : rawUrl.slice(0, q);
   return path
     .split("/")
-    .map((segment) => (UUID_SEGMENT.test(segment) ? ":id" : segment))
+    .map((segment) =>
+      segment === "" ||
+      (!HEX_TOKEN.test(segment) && !KEY_PREFIX.test(segment) && STATIC_SEGMENT.test(segment))
+        ? segment
+        : ":id",
+    )
     .join("/");
 }
 
