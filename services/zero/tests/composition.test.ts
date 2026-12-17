@@ -60,26 +60,29 @@ test('composes a private table, relationship, query, handler registry and public
   assert.equal('organization' in composedSchema.relationships.privateProbe, true);
 
   const composedZql = createBuilder(composedSchema);
-  const extraQueries = {
+  const buildExtra = /** Build validated private probe queries bound to a schema builder. */ (zql: typeof composedZql) => ({
     privateFeature: {
       probe: defineValidatedQuery(probeArgs, /** Return probe rows only when the viewer holds the owner key. */ ({args, ctx}) => {
-        const rows = composedZql.privateProbe.where('organizationId', args.organizationId).related('organization');
+        const rows = zql.privateProbe.where('organizationId', args.organizationId).related('organization');
         return ctx.keys ? rows.where('ownerKey', 'IN', ctx.keys) : rows;
       }),
     },
-  };
-  const composed = composeQueries(extraQueries);
+  });
+  const extraQueries = buildExtra(composedZql);
+  const composed = composeQueries<typeof composedSchema, typeof extraQueries>(extraQueries);
   assert.equal(composed.keyedQueries['privateFeature.probe'], probeArgs);
-  const registry = createQueryRegistry(composedSchema, extraQueries);
+  const registry = createQueryRegistry(composedSchema, buildExtra);
 
-  // Compile-time checks: unvalidated queries, core-name collisions, and unbranded registries are rejected by tsc.
+  // Compile-time checks: schema mismatches, unvalidated queries, core-name collisions, and unbranded registries fail tsc.
   const _typeChecks = /** Keep negative type assertions out of runtime execution while checked by tsc. */ () => {
     const defineComposed = defineQueryWithType<typeof composedSchema, SyncContext>();
     const unvalidated = defineComposed(/** Query with no Zod validator. */ () => composedZql.privateProbe);
+    // @ts-expect-error extension query built for composedSchema cannot register against core schema
+    createQueryRegistry(schema, () => extraQueries);
     // @ts-expect-error extension query without a Zod validator cannot compose
-    composeQueries({privateFeature: {unvalidated}});
+    composeQueries<typeof composedSchema, {privateFeature: {unvalidated: typeof unvalidated}}>({privateFeature: {unvalidated}});
     // @ts-expect-error extension cannot reuse an existing core query name
-    composeQueries({charges: {balance: extraQueries.privateFeature.probe}});
+    composeQueries<typeof composedSchema, {charges: {balance: typeof extraQueries.privateFeature.probe}}>({charges: {balance: extraQueries.privateFeature.probe}});
     // @ts-expect-error QueryRegistry cannot be assembled from independent maps
     const badRegistry: QueryRegistry = {schema: composedSchema, queries: composed.queries, keyedQueries: {}};
     return badRegistry;

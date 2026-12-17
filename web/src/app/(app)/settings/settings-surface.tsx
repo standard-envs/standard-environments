@@ -42,6 +42,7 @@ import { Repositories } from "./repositories";
 import {
   SETTINGS_SECTIONS,
   sectionVisibleTo,
+  settingsSectionFrom,
   settingsSectionHref,
   type CoreSettingsSection,
   type SettingsSection,
@@ -109,9 +110,10 @@ export function SettingsSurface({
   bodies?: SettingsSectionBodies;
 }) {
   const { identity, capabilities } = useIdentity();
-  const current = sections.find(/** Match the active section metadata. */ (each) => each.id === section)!;
-  const allowed = sectionVisibleTo(current.audience, capabilities);
-  const activeTarget = settingsDocsTarget(section);
+  const resolvedSection = settingsSectionFrom(section, sections);
+  const current = sections.find(/** Match the active section metadata. */ (each) => each.id === resolvedSection);
+  const allowed = current ? sectionVisibleTo(current.audience, capabilities) : false;
+  const activeTarget = current ? settingsDocsTarget(current.id) : undefined;
 
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_auto_1fr] min-h-0 min-w-0 overflow-clip">
@@ -133,10 +135,10 @@ export function SettingsSurface({
             key={each.id}
             href={settingsSectionHref(each.id)}
             data-docs-follow-target={settingsDocsTarget(each.id)}
-            aria-current={section === each.id ? "page" : undefined}
+            aria-current={current?.id === each.id ? "page" : undefined}
             className={cn(
               buttonVariants({
-                variant: section === each.id ? "default" : "ghost",
+                variant: current?.id === each.id ? "default" : "ghost",
                 size: "sm",
               }),
             )}
@@ -147,18 +149,20 @@ export function SettingsSurface({
       </nav>
 
       <div
-        key={section}
+        key={current?.id ?? resolvedSection}
         data-docs-target={activeTarget}
         tabIndex={activeTarget ? -1 : undefined}
         className="min-h-0 overflow-y-auto"
       >
-        {allowed ? (
-          bodies[section]?.(openSignUp)
-        ) : (
-          <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
-            {current.label}: not available for this identity.
-          </p>
-        )}
+        {current ? (
+          allowed ? (
+            bodies[current.id]?.(openSignUp)
+          ) : (
+            <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
+              {current.label}: not available for this identity.
+            </p>
+          )
+        ) : null}
       </div>
     </div>
   );

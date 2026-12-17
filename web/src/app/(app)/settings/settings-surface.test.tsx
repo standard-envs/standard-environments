@@ -279,4 +279,21 @@ describe("SettingsSurface", () => {
     expect(screen.getByText("private probe panel")).toBeInTheDocument();
     expect(privatePanel).toHaveBeenCalledTimes(1);
   });
+
+  it("falls back safely when section is unknown or absent from a custom sections list", /** Verify SettingsSurface never crashes when section is missing from sections. */ () => {
+    render(<SettingsSurface section="no-such-section" />, { wrapper: DocsProvider });
+    expect(screen.getByRole("link", { name: "Credentials" })).toHaveAttribute("aria-current", "page");
+
+    const customSections = [
+      { id: "custom-billing", label: "Custom billing", audience: "all" as const },
+    ] as const;
+    const customBodies = {
+      "custom-billing": /** Render the custom fallback panel. */ () => <p>custom billing panel</p>,
+    };
+    render(<SettingsSurface section="missing-id" sections={customSections} bodies={customBodies} />);
+    expect(screen.getByRole("link", { name: "Custom billing" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByText("custom billing panel")).toBeInTheDocument();
+
+    render(<SettingsSurface section="missing-id" sections={[]} bodies={{}} />);
+  });
 });

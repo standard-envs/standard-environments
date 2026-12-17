@@ -972,9 +972,11 @@ build time without editing public table or query declarations for each new featu
   (`viewerArgs`, `lowerUuid`, `ownedBy`, `billingOwnedBy`), deriving both `queries` and
   `KEYED_QUERIES` together from `services/zero/src/queries-extensions.ts`
   (`createExtraQueries`) so each extension query stays paired with its Zod validator and
-  cannot reuse a core query name at compile time. `services/zero/src/handler.ts` keeps the
-  module's composed registry as its default and accepts an optional `QueryRegistry`
-  constructed via `createQueryRegistry` on `handleRequest`.
+  schema type and cannot reuse a core query name at compile time. `services/zero/src/handler.ts`
+  keeps the module's composed registry as its default and accepts an optional `QueryRegistry`
+  constructed via `createQueryRegistry(targetSchema, buildExtra)`, which supplies a
+  `createBuilder(targetSchema)` builder to `buildExtra` and enforces schema parity at compile
+  time on `handleRequest`.
 - **Publication and web hooks:** `services/zero/src/publication.ts` reads
   `services/zero/src/publication-extensions.ts` (`EXTRA_SERVER_READS`,
   `PUBLICATION_OVERRIDES`) and accepts `PublicationDocumentOptions` on

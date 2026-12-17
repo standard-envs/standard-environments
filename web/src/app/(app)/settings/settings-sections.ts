@@ -46,7 +46,7 @@ export const DEFAULT_SETTINGS_SECTION: CoreSettingsSection = "credentials";
 /** Retired section ids that open a current section, one row each; drop a row when a live section takes its id. */
 const SECTION_ALIASES = new Map<string | undefined, SettingsSection>();
 
-/** The section a URL's `section` names, following a retired id to its current one. */
+/** The section a URL's `section` names, falling back to default or the first supplied section. */
 export function settingsSectionFrom<
   const Sections extends readonly SettingsSectionMeta[] = typeof SETTINGS_SECTIONS,
 >(
@@ -56,6 +56,8 @@ export function settingsSectionFrom<
   const id = SECTION_ALIASES.get(requested) ?? requested;
   return (
     sections.find(/** Match a registered section id. */ (section) => section.id === id)?.id ??
+    sections.find(/** Prefer the default section when present in sections. */ (section) => section.id === DEFAULT_SETTINGS_SECTION)?.id ??
+    sections[0]?.id ??
     DEFAULT_SETTINGS_SECTION
   );
 }

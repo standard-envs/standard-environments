@@ -1,4 +1,11 @@
-import {mustGetQuery, type AnyCustomQuery, type AnyQueryRegistry, type Schema as ZeroSchema} from '@rocicorp/zero';
+import {
+  createBuilder,
+  mustGetQuery,
+  type AnyCustomQuery,
+  type AnyQueryRegistry,
+  type Schema as ZeroSchema,
+  type SchemaQuery,
+} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
@@ -29,12 +36,15 @@ export type QueryRegistry = {
   readonly queries: AnyQueryRegistry;
   readonly keyedQueries: Readonly<Record<string, z.ZodType>>;
 };
-/** Build a QueryRegistry whose query tree and argument validators derive from one paired definition set. */
-export function createQueryRegistry<const Extra extends ValidatedQueryNamespaces>(
-  targetSchema: ZeroSchema,
-  extra: Extra & ExtraQueryNamespaces<Extra>,
+/** Build a QueryRegistry whose query tree and validators derive from `targetSchema`'s builder. */
+export function createQueryRegistry<
+  TSchema extends ZeroSchema,
+  const Extra extends ValidatedQueryNamespaces<TSchema>,
+>(
+  targetSchema: TSchema,
+  buildExtra: (zql: SchemaQuery<TSchema>) => Extra & ExtraQueryNamespaces<Extra, TSchema>,
 ): QueryRegistry {
-  const composed = composeQueries<Extra>(extra);
+  const composed = composeQueries<TSchema, Extra>(buildExtra(createBuilder(targetSchema)));
   return {[QUERY_REGISTRY_BRAND]: true, schema: targetSchema, queries: composed.queries, keyedQueries: composed.keyedQueries};
 }
 const DEFAULT_REGISTRY: QueryRegistry = {[QUERY_REGISTRY_BRAND]: true, schema, queries, keyedQueries: KEYED_QUERIES};

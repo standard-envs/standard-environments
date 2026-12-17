@@ -1089,28 +1089,35 @@ export const coreQueries = defineQueries({
   },
 });
 
-/** A Zero query definition whose argument validator is a required Zod schema. */
+/** A Zero query definition paired with its required Zod validator and bound schema type. */
 export type ValidatedQueryDefinition<
   TDef extends AnyQueryDefinition = AnyQueryDefinition,
-> = TDef & {readonly validator: z.ZodType};
+  TSchema extends ZeroSchema = ZeroSchema,
+> = TDef & {
+  readonly validator: z.ZodType;
+  readonly $schema?: (schema: TSchema) => TSchema;
+};
 
-/** Two-level namespace map of validated extension query definitions (`namespace.query`). */
-export type ValidatedQueryNamespaces = {
+/** Two-level namespace map of validated extension query definitions (`namespace.query`) for one schema. */
+export type ValidatedQueryNamespaces<TSchema extends ZeroSchema = Schema> = {
   readonly [namespace: string]: {
-    readonly [query: string]: ValidatedQueryDefinition;
+    readonly [query: string]: ValidatedQueryDefinition<AnyQueryDefinition, TSchema>;
   };
 };
 
 type CoreQueryTree = typeof coreQueries;
 
-/** Extension namespaces whose `namespace.query` keys cannot collide with `coreQueries`. */
-export type ExtraQueryNamespaces<T extends ValidatedQueryNamespaces> = {
+/** Extension namespaces whose `namespace.query` keys match one schema and cannot collide with `coreQueries`. */
+export type ExtraQueryNamespaces<
+  T extends ValidatedQueryNamespaces<TSchema>,
+  TSchema extends ZeroSchema = Schema,
+> = {
   readonly [NS in keyof T]: NS extends keyof CoreQueryTree
-    ? {readonly [K in keyof T[NS]]: K extends keyof CoreQueryTree[NS] ? never : ValidatedQueryDefinition}
-    : {readonly [K in keyof T[NS]]: ValidatedQueryDefinition};
+    ? {readonly [K in keyof T[NS]]: K extends keyof CoreQueryTree[NS] ? never : ValidatedQueryDefinition<AnyQueryDefinition, TSchema>}
+    : {readonly [K in keyof T[NS]]: ValidatedQueryDefinition<AnyQueryDefinition, TSchema>};
 };
 
-/** Define one Zero query with its Zod argument validator bound on the returned definition. */
+/** Define one Zero query with its Zod argument validator and schema type bound on the returned definition. */
 export function defineValidatedQuery<
   TInput extends ReadonlyJSONValue | undefined,
   TOutput extends ReadonlyJSONValue | undefined,
@@ -1120,7 +1127,10 @@ export function defineValidatedQuery<
 >(
   args: z.ZodType<TOutput, TInput>,
   fn: (options: {args: TOutput; ctx: SyncContext}) => Query<TTable, TSchema, TReturn>,
-): QueryDefinition<TTable, TInput, TOutput, TReturn, SyncContext> & {readonly validator: z.ZodType<TOutput, TInput>} {
+): QueryDefinition<TTable, TInput, TOutput, TReturn, SyncContext> & {
+  readonly validator: z.ZodType<TOutput, TInput>;
+  readonly $schema?: (schema: TSchema) => TSchema;
+} {
   const definition = defineQuery(args, fn as never) as QueryDefinition<TTable, TInput, TOutput, TReturn, SyncContext>;
   return {...definition, validator: args};
 }
@@ -1138,8 +1148,11 @@ const coreQueryHelpers = {
 export type CoreQueryHelpers = typeof coreQueryHelpers;
 
 /** Derive both the Zero query tree and argument validator map from core queries and paired extensions. */
-export function composeQueries<const Extra extends ValidatedQueryNamespaces>(
-  extra: Extra & ExtraQueryNamespaces<Extra>,
+export function composeQueries<
+  TSchema extends ZeroSchema = Schema,
+  const Extra extends ValidatedQueryNamespaces<TSchema> = ValidatedQueryNamespaces<TSchema>,
+>(
+  extra: Extra & ExtraQueryNamespaces<Extra, TSchema>,
 ) {
   const extraKeyed: Record<string, z.ZodType> = {};
   for (const [namespace, entries] of Object.entries(extra)) {
@@ -1154,7 +1167,7 @@ export function composeQueries<const Extra extends ValidatedQueryNamespaces>(
 }
 
 const extraQueries = createExtraQueries(coreQueryHelpers);
-const composedQueries = composeQueries(extraQueries);
+const composedQueries = composeQueries<Schema, typeof extraQueries>(extraQueries);
 /** Active query argument validators for every authenticated query in this build. */
 export const KEYED_QUERIES: Readonly<Record<string, z.ZodType>> = composedQueries.keyedQueries;
 /** Active Zero query registry, composed from core queries and build-time private extensions. */
