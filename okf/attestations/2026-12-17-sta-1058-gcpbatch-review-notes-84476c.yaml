@@ -26,3 +26,17 @@
   status: unknown
   method: "Dependency-only: Searched okf/runbooks/worker-loop.md with rg -n 'runner_build_events|runner_build_recovery|-recovery' (hits at lines 27, 1336 on runner_build_events.tf and ge-runner-build-recovery). Note was not reread; runner_build_events.tf added only a 3-line review comment with no resource or subscription-name change."
   details: "infra/gcpbatch/runner_build_events.tf comment-only change; worker-loop unaffected."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent5/sta-1058-gcpbatch-review-notes"
+  at: "2026-12-17T08:01:40.917508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for backup, recovery and litellm/gcp/README; did not reread the note. The README correction documents configured backups and point-in-time recovery."
+  details: "README backup wording corrected."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "agent5/sta-1058-gcpbatch-review-notes"
+  at: "2026-12-17T08:01:43.680717Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for backup, recovery and litellm/gcp/README; did not reread the note. The README correction documents configured backups and point-in-time recovery."
+  details: "README backup wording corrected."
