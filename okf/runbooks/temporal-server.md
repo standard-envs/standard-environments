@@ -121,6 +121,20 @@ users remain inside the metadata/controller trust boundary.
    `/etc/resolv.conf` stays on the metadata resolver, not MagicDNS), starts the
 server and creates namespace `ge-dev` (30-day
    retention). A second run prints `no changes` and restarts nothing.
+   Once the frontend answers on 7233 the provisioner stores a hash of the files the
+   proxy, server and UI read only at start (their three binaries, `instance.env`, the
+   two server configs and the UI config, the three TLS files and the three units) in
+   `/var/cache/temporal-provision/temporal.applied`. It restarts the proxy when the run
+   counted a change, when that hash differs from the stored one, or when the proxy is
+   inactive. It restarts the server and UI together when the run counted a change or
+   the hash differs, so a run that stopped after placing a file is finished by the next.
+   When neither holds, it runs `systemctl start`, which starts a stopped server or UI
+   on its own and leaves a running one alone. In the tailnet step, after the last
+   `tailscale` call, it restarts `tailscaled` when the hash of its two binaries and
+   unit differs from the one in `tailscaled.applied`; that step runs once the tailnet
+   key has a version. No hash is stored before the first run of this version, so that
+   run restarts the proxy, server and UI once, and `tailscaled` too once the key has a
+   version.
 
 ## Reaching it
 
@@ -132,6 +146,11 @@ and `GE_TEMPORAL__NAMESPACE=ge-dev`:
 PROJECT=general-envs-poc-20260824 TLS_SECRET_PREFIX=ge-dev-temporal-tls \
   infra/temporal/tls.sh client worker ~/.config/ge/temporal
 ```
+
+`tls.sh client` and `client-secret` refuse the name `ca` with exit 2, before any secret
+is read, because the new pair would overwrite the CA certificate copy in `<dir>` or the
+CA key in the work folder. The refusal ignores case and any directory part (`CA`,
+`./ca`), since a Mac's filesystem reads `CA.pem` as `ca.pem`.
 
 A deployed host reads its pair from Secret Manager instead. `tls.sh client-secret
 <name>` adds one `ge-dev-temporal-tls-client-<name>` version holding certificate then key,

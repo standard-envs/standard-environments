@@ -15,9 +15,9 @@ databases on `ge-dev-pg`. The design is ADR-0005 and
 | `dynamicconfig.yaml` | cache limits: 4096 workflows and 16 MB of events, each for 5 minutes, sized with `GOMEMLIMIT=5GiB` for the 8 GB VM |
 | `ui.yaml` | web UI on `:8080`, default namespace `ge-dev` |
 | `*.service` | systemd units: `cloud-sql-proxy`, `temporal-server`, `temporal-ui`, `tailscaled`, `tailnet-firewall` |
-| `tls.sh` | the mTLS CA and server certificate in Secret Manager (`init`), and one client certificate per process (`client`) |
+| `tls.sh` | the mTLS CA and server certificate in Secret Manager (`init`), and one client certificate per process (`client`); the client name `ca`, in any case, is refused |
 | `tailnet.nft` | the tailnet reaches the frontend on 7233 and nothing else |
-| `provision.sh` | idempotent install or upgrade on the VM; a checksum mismatch stops it before install |
+| `provision.sh` | idempotent install or upgrade on the VM; a checksum mismatch stops it before install; a service restarts when its start files differ from those at its last start, so a run that was cut short is finished by the next |
 | `grant_temporal.sql` | the migrator's grants on the two databases, plus the `btree_gin` extension visibility needs |
 
 The VM, its service account, the IAM database user, both databases, a VPC that
