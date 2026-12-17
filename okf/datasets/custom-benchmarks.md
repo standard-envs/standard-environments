@@ -2422,6 +2422,15 @@ the matcher then reads each attempt's task digest, job and task name from that e
 instead of joining `trials`. Since STA-156 a GET read the store does not answer scores
 those folded totals too, apart from a reader other than the owner, who reads live
 (STA-363); since STA-156b the round-gap GETs score them too once nothing is queued.
+
+STA-879a also builds the current Standard pages for ordinary readers in a separate table,
+`analyze_reader_group_stats`. The legacy matcher and comparison scorer use
+`reader_folded_evidence` with no account. The builder selects runs and legacy task sources
+through the benchmark's share or publication. A private source leaves the legacy page marked
+`source_unavailable`. A saved comparison that requires a hidden run gets no page. The builder
+stores the readers' partitions and evidence privately, outside the GET and Zero paths
+([Analyze board](../architectures/analyze-board.md)).
+
 Saved comparisons filter, partition and count
 their evidence in SQL too, with the exclusion reasons in this precedence: run group,
 task family, version range, harness, harness version, model ("Model not allowed",

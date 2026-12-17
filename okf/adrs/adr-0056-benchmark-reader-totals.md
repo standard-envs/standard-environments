@@ -19,6 +19,9 @@ sources:
   - "services/api/src/ge_api/services/reader_changes.py"
   - "services/api/migrations/versions/20261216_reader_change_asks.py"
   - "services/api/migrations/versions/20261217_reader_model_pages.py"
+  - "services/api/migrations/versions/20261217_reader_group_pages.py"
+  - "services/api/src/ge_api/services/reader_group_pages.py"
+  - "services/api/tests/test_reader_group_pages.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/migrations/versions/20261217_totals_writer_version_index.py"
@@ -30,6 +33,7 @@ related:
   - "okf/adrs/adr-0049-leaderboard-first-read.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-878"
+  - "https://linear.app/standard-environments/issue/STA-879"
   - "https://linear.app/standard-environments/issue/STA-363"
 ---
 
@@ -200,7 +204,7 @@ record holds the parts later PRs build on.
    | configuration efforts | `configuration_observed_efforts` | capture | digest |
 
 10. **The readers' Model groups page is stored (STA-879, Model), and served by decision 11.**
-    `rebuild_benchmark` ends with `store_reader_model_pages`, after the reader step. It scores the
+    After the reader step, `rebuild_benchmark` calls `store_reader_model_pages`. It scores the
     benchmark's one model setup with no principal, from `reader_folded_evidence`: the owner's
     rows outside the manifest's replaced keys plus the readers' rows, read only while
     `reader_fresh` holds. Tasks and runs use the terms `reader_group_scope` counts with. The page
@@ -209,8 +213,7 @@ record holds the parts later PRs build on.
     unchanged. The row is stamped with the manifest generation, base generation and owner page
     build it used, and a build whose stamp moved before its write is dropped. A row with no page
     (no saved group, or a setup the readers' read refuses with `BenchmarkRevisionNotFound`) means
-    readers have no stored page and are scored live; it never means an empty leaderboard. Standard
-    pages, summaries and dataset setups follow in STA-879a-d, and STA-880 serves them.
+    readers have no stored page and are scored live; it never means an empty leaderboard.
 
 11. **A covered ordinary reader is served that page (STA-880, Model).**
     `_stored_model_page` asks `reader_stored_page` (`ordinary_reader.py:136`) before the owner's
@@ -246,9 +249,25 @@ record holds the parts later PRs build on.
     limit and carries the read's own score flags. No new table, index, timer or cap: the checks
     reuse `public_benchmark`, `benchmark_grant`, `own_organizations`, `visible_to` and
     `reader_fresh`. A definition save needs no separate mark read: capture on
-    `leaderboard_model_settings` and `leaderboard_model_groups` makes `reader_fresh` false in
-    the save's own commit. Standard pages, summaries and dataset setups stay on their own paths
-    until STA-879a-d.
+    `leaderboard_model_settings` and `leaderboard_model_groups` makes `reader_fresh` false in the
+    save's own commit. This read serves Model groups. Standard pages, summaries and dataset
+    setups keep their existing read paths.
+
+12. **Standard pages share the readers' evidence and have their own partitions (STA-879a).**
+    After Model, `store_reader_group_pages` scores the current revision of each saved group,
+    including the implicit legacy group on an untouched benchmark. On a private benchmark, the
+    ordinary audience can see different runs and task versions from the owner. The scorer
+    chooses the default and other partitions from the readers' inputs. Each row in
+    `analyze_reader_group_stats` belongs to one benchmark, group and partition. It keeps the audience-specific page id and evidence parts as in
+    decision 10. Zero does not publish the table. A group the scorer refuses gets a stamped
+    row without a page. A group that loses its last eligible attempt can have a real empty page.
+    Summaries and dataset setups remain separate work. STA-880 owns serving and access checks.
+
+    A benchmark's Standard pages change in one transaction. Scoring runs first, outside it.
+    The writer takes a key-share lock on the benchmark, then the owner lock. It checks
+    `reader_fresh`, both manifest generations and the digest of the ordered definitions and
+    legacy settings again. A changed stamp discards the build and asks for another pass.
+    A missing benchmark or stale answer discards the build without a retry from this step.
 
 ## Consequences
 
@@ -326,6 +345,10 @@ record holds the parts later PRs build on.
 - STA-879 Model's migration (`2c0ad28c06cb`) creates `analyze_reader_model_stats` with foreign
   keys to `leaderboard_model_settings` and `custom_benchmarks`, holding a SHARE ROW EXCLUSIVE
   lock on each until it commits, so it ships in a release of its own, before STA-879a's.
+- STA-879a's migration (`879a6b3e4d21`) ships in its own release. Its foreign key holds a
+  SHARE ROW EXCLUSIVE lock on `custom_benchmarks` until commit, blocking writes. On scratch
+  PostgreSQL 18.7 with one benchmark, seven tasks, six runs and 20 trials, the upgrade took
+  131 ms including Alembic setup and connection time (2026-12-17, `b6e076451`).
 
 ## Rejected
 
