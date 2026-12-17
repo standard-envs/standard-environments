@@ -275,7 +275,7 @@ def test_the_checks_correlate_every_subquery() -> None:
 
 
 def test_the_admission_read_leaves_the_stamp_to_the_page_read() -> None:
-    """A covered read pays `reader_fresh` once, in the page read (124 ms here)."""
+    """A covered read pays `reader_fresh` once, in the page read."""
     statement = ordinary_reader.audience_statement(READER, BENCHMARK_ID)
     text = str(statement.compile(dialect=postgresql.dialect()))
     assert "analyze_reader_model_stats" not in text
