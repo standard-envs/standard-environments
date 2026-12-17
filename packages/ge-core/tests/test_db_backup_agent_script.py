@@ -1582,7 +1582,9 @@ if [ "$STOP_AT" = commit ]; then kill -KILL "$PPID"; else exec /bin/rm "$@"; fi
         "launchctl",
         RECORDER
         + """
-if [[ "$1" == bootstrap && ! -f "$FAKE_ROOT/proposal" ]]; then
+if [[ "$1" == bootstrap && -f "$3.previous" && ! -f "$FAKE_ROOT/recovered" ]]; then
+  cp "$3" "$FAKE_ROOT/recovered"
+elif [[ "$1" == bootstrap && ! -f "$FAKE_ROOT/proposal" ]]; then
   cp "$3" "$FAKE_ROOT/proposal"
   exit 1
 elif [[ "$1" == bootstrap ]]; then
@@ -1593,8 +1595,43 @@ fi
     rejected = mac.run(INSTALL)
     assert rejected.returncode == 1, rejected.stderr
     assert _agent(mac) == accepted
+    assert plistlib.loads((mac.root / "recovered").read_bytes()) == accepted
     assert plistlib.loads((mac.root / "proposal").read_bytes()) == accepted
     assert plistlib.loads((mac.root / "reload").read_bytes()) == accepted
+
+
+@pytest.mark.parametrize("replacement", [True, False])
+def test_interrupted_agent_is_unloaded_before_invalid_retry(
+    mac: Mac, replacement: bool
+) -> None:
+    """A rejected retry cannot leave launchd running an uncommitted schedule."""
+    plist = Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
+    plist.parent.mkdir(parents=True)
+    accepted = plistlib.dumps({"StartCalendarInterval": {"Hour": 6}})
+    if replacement:
+        Path(f"{plist}.previous").write_bytes(accepted)
+    else:
+        Path(f"{plist}.initial").touch()
+    plist.write_bytes(plistlib.dumps({"StartCalendarInterval": {"Hour": 7}}))
+    loaded = mac.root / "loaded"
+    loaded.write_bytes(plist.read_bytes())
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER
+        + """
+case "$1" in
+    bootout) rm -f "$FAKE_ROOT/loaded";;
+    bootstrap) cp "$3" "$FAKE_ROOT/loaded";;
+esac
+""",
+    )
+    mac.env["GE_BACKUP_HOUR"] = "invalid"
+    assert mac.run(INSTALL).returncode == 2
+    if replacement:
+        assert loaded.read_bytes() == accepted
+    else:
+        assert not loaded.exists()
 
 
 @pytest.mark.parametrize("interrupt", [True, False])

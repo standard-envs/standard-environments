@@ -1,0 +1,7 @@
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "codex/closeout-4163"
+  at: "2026-12-17T22:32:05.940068Z"
+  kind: reread
+  status: pass
+  method: "Checked the interrupted install instructions against install-backup-agent.sh and the simulated launchctl tests. Did not run launchd or recheck backup storage."
+  details: "A retry unloads the uncommitted schedule and reloads the accepted agent before it validates new settings."

@@ -206,8 +206,9 @@ If installation stops, rerun `mise run db-dumps:install`. One installer runs at 
 It keeps the accepted plist beside the proposal with a `.previous` suffix, or writes an
 `.initial` marker for a first install. The installer commits the new settings when it removes
 that file after `launchctl bootstrap` succeeds.
-If the file remains, the next install restores the previous plist or removes the first
-proposal before reading settings. If launchd rejects a replacement, the installer restores
+If the file remains, the next install unloads the proposal before checking new settings.
+It reloads the previous agent or removes the proposal if this was the first install.
+If reloading fails, the installer keeps the recovery file for the next attempt. If launchd rejects a replacement, the installer restores
 the previous plist and tries to reload it. An interruption can still leave the agent unloaded.
 
 These commands remove the agent and its recovery files so it stays unloaded at the next login.

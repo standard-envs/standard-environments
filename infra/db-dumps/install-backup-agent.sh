@@ -7,16 +7,6 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 label="com.general-environments.ge-backup"
 agents="${HOME}/Library/LaunchAgents"
 plist="${agents}/${label}.plist"
-# Every tool is found first: the settings checks below already run python3.
-search=""
-for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do
-  found="$(command -v "${tool}")" || {
-    echo "${tool} is not on PATH (cloud-sql-proxy comes from mise)" >&2
-    exit 2
-  }
-  search="${search}$(dirname "${found}"):"
-done
-
 support="${HOME}/Library/Application Support/ge-backup"
 mkdir -p "${support}"
 # Serialize recovery, reading the accepted settings and committing the replacement.
@@ -36,7 +26,32 @@ restore_accepted_plist() {
     rm -f "${initial}"
   fi
 }
-restore_accepted_plist
+domain="gui/$(id -u)"
+if [[ -f "${previous}" || -f "${initial}" ]]; then
+  # A terminated installer may have loaded the proposal before committing it.
+  if ! launchctl bootout "${domain}/${label}" 2>/dev/null &&
+     launchctl print "${domain}/${label}" >/dev/null 2>&1; then
+    echo "could not unload the interrupted backup agent" >&2
+    exit 1
+  fi
+  if [[ -f "${previous}" ]]; then
+    cp -p "${previous}" "${plist}.new"
+    mv -f "${plist}.new" "${plist}"
+    launchctl bootstrap "${domain}" "${plist}"
+    rm -f "${previous}"
+  else
+    restore_accepted_plist
+  fi
+fi
+
+search=""
+for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do
+  found="$(command -v "${tool}")" || {
+    echo "${tool} is not on PATH (cloud-sql-proxy comes from mise)" >&2
+    exit 2
+  }
+  search="${search}$(dirname "${found}"):"
+done
 
 # A reinstall keeps what the installed agent uses unless the caller sets it again.
 if [[ -f "${plist}" ]]; then
@@ -176,7 +191,6 @@ with open(f"{path}.new", "wb") as handle:
 os.replace(f"{path}.new", path)  # a failed write never leaves the installed plist empty
 PY
 
-domain="gui/$(id -u)"
 launchctl bootout "${domain}/${label}" 2>/dev/null || true
 if ! launchctl bootstrap "${domain}" "${plist}"; then
   restore_accepted_plist
