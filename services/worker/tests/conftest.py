@@ -7,6 +7,7 @@ rows the worker actually produces.
 
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import event
@@ -89,3 +90,12 @@ def gateway_wakes(monkeypatch: pytest.MonkeyPatch) -> _Wakes:
     woken.real = service.wake_gateway_at_launch
     monkeypatch.setattr(service, "wake_gateway_at_launch", woken.append)
     return woken
+
+
+@pytest.fixture
+def busy_reconcile(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer the review reconcile's idle probe busy, so a test drives the full
+    selector it was written for."""
+    from ge_worker import human_reviews
+
+    monkeypatch.setattr(human_reviews, "_is_idle", AsyncMock(return_value=False))
