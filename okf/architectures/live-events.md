@@ -1056,12 +1056,15 @@ When the API server begins shutting down (`_GracefulServer.shutdown` in `service
 it sets `app.state.stream_shutdown` before uvicorn waits for active tasks to finish, so open SSE streams
 (`/live/stream`, `/trials/{id}/stream`, `/task-qa/sessions/{id}/stream`, and `/task-qa/runtime/{id}/{gen}/events`)
 return cleanly and finish their HTTP/1.1 chunked responses instead of blocking until Docker sends `SIGKILL`.
-On the web bridge (`web/src/lib/api-transport.ts`), a single `SIGTERM` listener installed while any SSE stream
-is open (`closeEventStreamsForShutdown`) cancels active upstream SSE readers and closes their downstream
-`ReadableStream`s so Next.js's `server.close()` drains without `SIGKILL`, and both `withLiveDeadline` and
-`withEventStreamShutdown` close the downstream stream cleanly (`controller.close()`) rather than erroring it
+On the web bridge (`web/src/lib/api-transport.ts`), a single `SIGTERM` listener installed while any proxied
+response body is open (`closeEventStreamsForShutdown`) cancels active upstream readers and ends their
+downstream `ReadableStream`s for every proxied body across the `/api/ge` bridges (JSON, artifact downloads and
+streamed responses) and the CLI proxy (`web/src/app/api/cli-proxy`), so Next.js's `server.close()` drains
+without `SIGKILL`. `withLiveDeadline` and `withShutdownClose` end SSE bodies cleanly (`controller.close()`)
 when an AuthKit expiry deadline fires or the upstream socket terminates while the client is still connected
-(client-aborted disconnects still propagate the abort error). Clean EOF lets Next.js finish chunked framing
+(client-aborted disconnects still propagate the abort error); `withShutdownClose` errors non-SSE bodies
+(`controller.error(...)`) on shutdown, for a body that starts after shutdown began, or on upstream failure,
+so a truncated transfer cannot look complete. Clean EOF lets Next.js finish chunked framing
 (`res.end()`) instead of destroying the response socket (`res.destroy()`), so Cloudflare closes HTTP/2 streams
 with `END_STREAM` rather than `RST_STREAM` (`net::ERR_HTTP2_PROTOCOL_ERROR`) and `EventSource` or
 `trial-stream.ts` reconnects cleanly.

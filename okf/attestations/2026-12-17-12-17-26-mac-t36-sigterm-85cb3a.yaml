@@ -1,0 +1,6 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent10/12-17-26-mac-t36-sigterm"
+  at: "2026-12-17T13:31:44.022575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched in-app-docs.md for live-events, stream, shutdown, SIGTERM, cli-proxy; its Live subjects section covers documentation change subjects, not web shutdown or CLI proxy. Did not reread unrelated content contracts."
