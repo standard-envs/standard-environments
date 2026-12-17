@@ -243,6 +243,47 @@ it("re-reads only the matching Standard summary on a cache-ready definition wake
   expect(reads.filter((read) => read === path), "STANDARD_SUMMARY_GETS").toHaveLength(1);
 });
 
+it("reads the Standard summary once when the stored row arrives after it", /** A cold replica delivers the row only after the summary has answered. */ async () => {
+  const path = `${API_BASE_URL}/custom-benchmarks/${ID}/leaderboard/groups/summary`;
+  const reads: string[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const target = new URL(String(input), "http://localhost").pathname;
+    reads.push(target);
+    return jsonResponse(target === path ? standardGroups : standardPage);
+  });
+  const replica = pageReplica(/** Hold the row back until the test publishes it. */ () => null);
+  ports.replica = replica;
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  const { client } = mountCacheReaders(<StandardCacheReaders />);
+  await readyDefinitions();
+  await waitFor(() => expect(reads.filter((read) => read === path)).toHaveLength(1));
+
+  await act(async () => { replica.publish(pageRow); });
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(reads.filter((read) => read === path), "ARRIVAL_ADDS_NO_READ").toHaveLength(1);
+
+  await act(async () => { replica.publish((args) => pageRow(args, { calculation: 2 })); });
+  await waitFor(() => expect(reads.filter((read) => read === path), "LATER_CHANGE_READS_ONCE").toHaveLength(2));
+});
+
+it("reads the Standard summary once when the stored row is already there", /** A warm replica holds the row before the summary reads. */ async () => {
+  const path = `${API_BASE_URL}/custom-benchmarks/${ID}/leaderboard/groups/summary`;
+  const reads: string[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const target = new URL(String(input), "http://localhost").pathname;
+    reads.push(target);
+    return jsonResponse(target === path ? standardGroups : standardPage);
+  });
+  ports.replica = pageReplica(pageRow);
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  const { client } = mountCacheReaders(<StandardCacheReaders />);
+  await readyDefinitions();
+  await waitFor(() => {
+    expect(reads.filter((read) => read === path), "WARM_READS_ONCE").toHaveLength(1);
+    expect(client.isFetching()).toBe(0);
+  });
+});
+
 it("hides a retained Standard page after the recipient's summary is refused", /** A denied summary hides the page before Zero removes its row. */ async () => {
   const path = `${API_BASE_URL}/custom-benchmarks/${ID}/leaderboard/groups/summary`;
   const summaryKey = [...customBenchmarkKeys.leaderboard(VIEWER, ID), "groups-summary"];
