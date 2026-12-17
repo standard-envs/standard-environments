@@ -49,6 +49,7 @@ from ge_core.layer_manifest import (
     decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
+    is_archive_member,
     layered_source,
     selected_entries,
 )
@@ -359,10 +360,7 @@ class LocalFileStorage:
             tarfile.open(fileobj=gz, mode="w") as tar,
         ):
             for path in sorted(source.rglob("*"), key=lambda p: p.as_posix()):
-                if path.is_symlink() or not (path.is_file() or path.is_dir()):
-                    # Symlinks and devices are not part of a task bundle's
-                    # contract; carrying them would make extraction a
-                    # security question for no benefit.
+                if not is_archive_member(path.lstat().st_mode):
                     continue
                 info = tar.gettarinfo(str(path), arcname=str(path.relative_to(source)))
                 info.mtime = 0

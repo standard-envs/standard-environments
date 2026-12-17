@@ -101,6 +101,7 @@ from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     LayerEntry,
+    digest_bytes,
     encode_layer_manifest,
     tree_entries,
 )
@@ -677,7 +678,7 @@ async def prepare_bundle(
             else await storage.put_dir(source_dir)
         )
     elif not layered:
-        entries = await asyncio.to_thread(tree_entries, source_dir)
+        entries = await asyncio.to_thread(tree_entries, source_dir, archive_only=True)
         versioned = await asyncio.to_thread(
             version_plugins, (source_dir / "task.toml").read_bytes(), entries
         )
@@ -687,7 +688,9 @@ async def prepare_bundle(
     else:
         stored = await storage.put_dir_layered(source_dir)
         async with parse_view(storage, stored.digest) as opened:
-            stored = await _store_plugin_version(storage, opened, stored)
+            stored = await _store_plugin_version(
+                storage, opened, stored, newly_stored=True
+            )
             digest = harbor_content_digest(opened.root)
     return PreparedBundle(
         metadata=metadata,
@@ -713,7 +716,11 @@ def version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:
 
 
 async def _store_plugin_version(
-    storage: ObjectStorage, opened: OpenedBundle, stored: StoredObject
+    storage: ObjectStorage,
+    opened: OpenedBundle,
+    stored: StoredObject,
+    *,
+    newly_stored: bool = False,
 ) -> StoredObject:
     """Store a changed declaration and its manifest, reusing every plugin file."""
     task = opened.files["task.toml"]
@@ -721,10 +728,14 @@ async def _store_plugin_version(
     if versioned == task:
         return stored
     (opened.root / "task.toml").write_bytes(versioned)
+    present = newly_stored and await storage.exists(digest_bytes(versioned))
     derived, _ = await derive_bundle(storage, opened.entries, opened.changes())
+    added = derived.size_bytes - len(task)
+    if newly_stored:
+        added = 0 if present else derived.size_bytes
     return StoredObject(
         digest=derived.digest,
-        size_bytes=stored.size_bytes + len(versioned) - len(task),
+        size_bytes=stored.size_bytes + added,
         content_type=CONTENT_TYPE,
     )
 

@@ -229,6 +229,10 @@ For legacy directory archives, `put_dir` accepts replacement bytes for named
 files. The local and GCS adapters share one streaming tar writer. It substitutes
 only files already in the tree. A team task can therefore include its plugin
 fingerprint in the archived `task.toml` without copying or editing the checkout.
+The fingerprint omits links and special files just as the tar writer does.
+A direct layered import counts the full replacement declaration once if absent
+from CAS. An import of an existing manifest adjusts the unpacked size by the
+difference between the replacement and the original.
 Layered imports use `derive_bundle` for the same edit.
 
 The authenticated archive endpoint streams a layered bundle from these same CAS

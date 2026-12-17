@@ -3438,6 +3438,8 @@ for every member. The artifact catalog lists each member separately for playback
 and download, with the usual permission and masking rules. The records reader
 keeps hub diagnostics and uses fallback logs per member when its trajectory is
 absent or unreadable. No parallel trace joins the sequential step timeline.
+The worker refreshes older team copies with extractor version 4. Version 3
+remains current for other agents, whose file selection has not changed.
 
 
 A run's stored tree leaves out installed dependencies (2026-10-31, every lane, from the Harbor pin

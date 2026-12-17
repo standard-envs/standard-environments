@@ -10,6 +10,7 @@ import pytest
 from harbor_dataset_test_support import admin_principal, write_base_fixture
 
 from ge_api.services.bundles import (
+    BundleError,
     TaskComposeRefused,
     harbor_content_digest,
     parse_bundle,
@@ -542,15 +543,10 @@ async def test_direct_team_version_matches_stored_import(
     tmp_path, bundle_storage, layered
 ):
     """Direct ingestion versions stored bytes and preserves the checkout."""
-    root = _task(tmp_path / "source", DEALBENCH_NETWORKS)
+    root = _team_tree(tmp_path)
     task = root / "task.toml"
-    task.write_text(
-        task.read_text() + '[[metadata.team.plugins]]\nsource="team/plugins/sample"\n'
-    )
     authored = task.read_bytes()
     plugin = root / "team/plugins/sample/a"
-    plugin.parent.mkdir(parents=True)
-    plugin.write_bytes(b"first")
     first = await prepare_bundle(bundle_storage, root, layered=layered)
     plugin.write_bytes(b"second")
     second = await prepare_bundle(bundle_storage, root, layered=layered)
@@ -567,3 +563,50 @@ async def test_direct_team_version_matches_stored_import(
         bundle_storage, uploaded.digest, unpacked_bytes=uploaded.size_bytes
     )
     assert second.digest == prepared.digest
+
+
+def _team_tree(tmp_path):
+    """A team declaration with one plugin file outside Harbor's hash roots."""
+    root = _task(tmp_path / "source", DEALBENCH_NETWORKS)
+    task = root / "task.toml"
+    task.write_text(
+        task.read_text() + '[[metadata.team.plugins]]\nsource="team/plugins/sample"\n'
+    )
+    plugin = root / "team/plugins/sample/a"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_bytes(b"first")
+    return root
+
+
+async def test_team_archive_skips_links_like_the_tar_writer(tmp_path, bundle_storage):
+    """An excluded link cannot change the plugin digest or enter the archive."""
+    root = _team_tree(tmp_path)
+    clean = await prepare_bundle(bundle_storage, root, layered=False)
+    (root / "team/plugins/sample/alias").symlink_to("a")
+    (root / "elsewhere").symlink_to("missing")
+    linked = await prepare_bundle(bundle_storage, root, layered=False)
+    assert linked.archive_digest == clean.archive_digest
+    assert linked.digest == clean.digest
+    with pytest.raises(BundleError, match="symlink"):
+        await prepare_bundle(bundle_storage, root, layered=True)
+
+
+async def test_layered_team_receipt_counts_new_declaration_once(
+    tmp_path, bundle_storage
+):
+    """Only the replacement declaration is new when the authored tree is in CAS."""
+    root = _team_tree(tmp_path)
+    uploaded = await bundle_storage.put_dir_layered(root)
+    direct = await prepare_bundle(bundle_storage, root)
+    dest = tmp_path / "download"
+    await bundle_storage.materialise_dir(direct.archive_digest, dest)
+    assert direct.stored.size_bytes == (dest / "task.toml").stat().st_size
+    repeat = await prepare_bundle(bundle_storage, root)
+    assert repeat.stored.size_bytes == 0
+    logical = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+    imported = await prepare_stored_bundle(
+        bundle_storage, uploaded.digest, unpacked_bytes=logical
+    )
+    assert imported.stored.size_bytes == sum(
+        p.stat().st_size for p in dest.rglob("*") if p.is_file()
+    )

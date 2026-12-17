@@ -19,6 +19,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
+    Trial,
     TrialRecord,
     TrialRecordFile,
     TrialRecordText,
@@ -57,6 +58,8 @@ logger = logging.getLogger(__name__)
 
 #: 3: an agent folder with no ATIF a copy can read also records its CLI's other logs.
 RECORD_VERSION = 3
+#: Only team records need a fresh copy for member trajectories and hub logs.
+RECORD_VERSIONS = {TEAM_HARNESS: 4}
 #: An agent folder's ATIF; a folder without one holds a run that failed.
 ATIF = "agent/trajectory.json"
 #: What a run file holds, by where it sits past its trial and step folders. The next
@@ -420,7 +423,7 @@ async def save_trial_records(
     if loaded is None:
         return None
     revision = source_revision(*loaded)
-    if await _record_at(session, trial_id, revision) is not None:
+    if await _record_at(session, loaded[0], revision) is not None:
         return {"state": "current"}
     await session.execute(
         sa.delete(TrialRecord).where(
@@ -433,7 +436,7 @@ async def save_trial_records(
             record_id=record_id,
             trial_id=trial_id,
             source_revision=revision,
-            extractor_version=RECORD_VERSION,
+            extractor_version=RECORD_VERSIONS.get(loaded[0].agent_name, RECORD_VERSION),
             scrub_version=file_scrub.SCRUB_VERSION,
         )
     )
@@ -492,16 +495,15 @@ async def save_trial_records(
     return await _seal(session, trial_id, record_id, revision, files)
 
 
-async def _record_at(
-    session: AsyncSession, trial_id: UUID, revision: str
-) -> UUID | None:
+async def _record_at(session: AsyncSession, trial: Trial, revision: str) -> UUID | None:
     """The trial's complete record for *revision* from this copy and scrub version."""
     return await session.scalar(
         sa.select(TrialRecord.record_id).where(
-            TrialRecord.trial_id == trial_id,
+            TrialRecord.trial_id == trial.trial_id,
             TrialRecord.complete,
             TrialRecord.source_revision == revision,
-            TrialRecord.extractor_version == RECORD_VERSION,
+            TrialRecord.extractor_version
+            == RECORD_VERSIONS.get(trial.agent_name, RECORD_VERSION),
             TrialRecord.scrub_version == file_scrub.SCRUB_VERSION,
         )
     )
@@ -514,7 +516,7 @@ async def record_paths(
     loaded = await authorized_trial(session, principal, trial_id)
     if loaded is None:
         return None
-    record_id = await _record_at(session, trial_id, source_revision(*loaded))
+    record_id = await _record_at(session, loaded[0], source_revision(*loaded))
     if record_id is None:
         return None
     rows = await session.scalars(
@@ -531,7 +533,7 @@ async def recorded_file(
     loaded = await authorized_trial(session, principal, trial_id)
     if loaded is None:
         return None
-    record_id = await _record_at(session, trial_id, source_revision(*loaded))
+    record_id = await _record_at(session, loaded[0], source_revision(*loaded))
     if record_id is None:
         return None
     # A copy replaced between this read and its rows costs one failed or empty tool
@@ -669,11 +671,12 @@ async def trials_missing_records(
     return await stale_trial_ids(
         session,
         TrialRecord,
-        {
-            "extractor_version": RECORD_VERSION,
-            "scrub_version": file_scrub.SCRUB_VERSION,
-        },
-        current=TrialRecord.complete,
+        {"scrub_version": file_scrub.SCRUB_VERSION},
+        current=sa.and_(
+            TrialRecord.complete,
+            TrialRecord.extractor_version
+            == sa.case(RECORD_VERSIONS, value=Trial.agent_name, else_=RECORD_VERSION),
+        ),
         task_ids=task_ids,
         limit=limit,
         stored_only=stored_only,
