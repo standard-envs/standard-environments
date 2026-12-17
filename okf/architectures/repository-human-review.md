@@ -648,7 +648,7 @@ tables (`job_submissions`, `run_group_attempt_executions`, `run_group_jobs`,
 `job_submissions.review_route_token` (rotated `BEFORE UPDATE` on deployment changes),
 `run_group_tasks.review_claim_token`, and private `human_review_recipients` and
 `human_review_capture_state` tables. These capture triggers take no foreign keys, no
-advisory locks, and no deferred settlement pass in ADR-0054's four-pass commit order, and
+advisory locks, and no deferred settlement pass in ADR-0054's commit order, and
 none of the capture tables or token columns is published to Zero; `prepare_reviews()` keeps
 the full selector for every pass that is not idle and ends an idle pass in the probe
 above (Slice E, `ADR-0055`). The `runGroups.reviewEvents` query opens a row by the group's stored keys

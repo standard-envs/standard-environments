@@ -80,6 +80,8 @@ covers:
   - "services/api/tests/test_leaderboard_store_only.py"
   - "web/src/data/leaderboard-group-owners.ts"
   - "services/api/src/ge_api/services/board_keys.py"
+  - "services/api/src/ge_api/services/public_analyze_inputs.py"
+  - "services/api/migrations/versions/20261217_public_analyze_status.py"
   - "services/api/migrations/versions/20261130_analyze_board_keys.py"
   - "services/api/tests/test_analyze_statistics.py"
   - "services/api/tests/test_analyze_statistics_parity.py"
@@ -2688,6 +2690,26 @@ digits per platform (a Linux run moved `irt_difficulty` on one fixture). `IRT_RT
 60 times the largest Mac-to-Linux gap measured on 2026-11-17 (1.6e-11), and `gap` prints the
 largest difference on the machine that runs it. `cli/tests/test_time_group_statistics.py` holds the
 script.
+
+## Stored public benchmark status
+
+[ADR-0061](../adrs/adr-0061-public-analyze-boards.md) adds a worker-written
+answer for a published custom benchmark. `public_answers` runs the same setup or
+group check as the status API, then excludes covered tasks requiring aliases.
+A Standard partition and its judge must both pass for a contributor with no
+personal rights. A Model setup has no judge. The worker stores their ids,
+calculation times, the default selection and the ten status fields together.
+Only assessments the stand-in may read enter the counts.
+
+An unpublish, archive, deletion start, loss of access or document change
+withdraws the affected grant at commit. When a live public board gets no grant,
+the worker stores a separate `public_analyze_states` row with no relation to
+parts (`waiting=true` when an unbuilt partition falls back to another marked
+partition, `waiting=false` on `AnalyzeStatsUnavailable`, a non-pending mismatch
+or a hidden-task alias) and deletes it when a grant is written or the board
+stops being live. Pass five leaves `public_analyze_states` unchanged.
+This writer release leaves the status and document endpoints and the Zero
+publication below unchanged. A stored answer alone opens no parts.
 
 ## Delivery through Zero
 

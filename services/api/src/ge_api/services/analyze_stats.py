@@ -4340,18 +4340,13 @@ async def _partition_rows(
     return rows, True
 
 
-async def _checked_group(
+async def benchmark_partition(
     session: AsyncSession,
-    principal: Principal,
     benchmark: CustomBenchmark,
     group_id: UUID,
     partition_id: str | None,
-) -> Checked:
-    """A group partition's board and judge rows once the viewer passes the read rule."""
-    # A row can outlive its group when a refresh fails after the save removed it.
-    listed = await benchmark_owner(benchmark).definitions(session)
-    if group_id not in {g.group_id for g in saved_groups(listed)}:
-        raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
+) -> tuple[AnalyzeGroupStats, bool]:
+    """Select a built or pending partition for reads and stored defaults."""
     rows, pending = await _partition_rows(
         session,
         AnalyzeGroupStats,
@@ -4365,6 +4360,24 @@ async def _checked_group(
     )
     stored = next(
         (r for r in rows if groups.get(r.board_id, {}).get("default")), rows[0]
+    )
+    return stored, pending
+
+
+async def _checked_group(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    group_id: UUID,
+    partition_id: str | None,
+) -> Checked:
+    """A group partition's board and judge rows once the viewer passes the read rule."""
+    # A row can outlive its group when a refresh fails after the save removed it.
+    listed = await benchmark_owner(benchmark).definitions(session)
+    if group_id not in {g.group_id for g in saved_groups(listed)}:
+        raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
+    stored, pending = await benchmark_partition(
+        session, benchmark, group_id, partition_id
     )
     # Review finding (PR 1174, two reads can pair an older board with a newer judge) is
     # an edge case: both rows are complete, the checks below cover exactly the two

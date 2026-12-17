@@ -191,6 +191,91 @@ class AnalyzeBoardKey(Base):
     key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
 
 
+class PublicAnalyzeBoard(Base):
+    """One signed-in grant and status for a Model or Standard board and its judge."""
+
+    __tablename__ = "public_analyze_boards"
+    __table_args__ = (
+        sa.Index(
+            "ix_public_analyze_selection",
+            "benchmark_id",
+            "settings_id",
+            "group_id",
+            "partition_id",
+        ),
+    )
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text)
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    settings_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    group_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    partition_id: Mapped[str | None] = mapped_column(sa.Text)
+    is_default: Mapped[bool] = mapped_column(sa.Boolean)
+    computed_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    judge_board_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    judge_computed_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    status: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class PublicAnalyzeState(Base):
+    """One non-grant outcome for a public board, published with no relation to parts."""
+
+    __tablename__ = "public_analyze_states"
+    __table_args__ = (
+        sa.Index(
+            "ix_public_analyze_state_selection",
+            "benchmark_id",
+            "settings_id",
+            "group_id",
+            "partition_id",
+        ),
+    )
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text)
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    settings_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    group_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    partition_id: Mapped[str | None] = mapped_column(sa.Text)
+    is_default: Mapped[bool] = mapped_column(sa.Boolean)
+    waiting: Mapped[bool] = mapped_column(sa.Boolean)
+
+
+class PublicAnalyzeAsk(Base):
+    """The last outstanding input change for a shared main board, including removal."""
+
+    __tablename__ = "public_analyze_asks"
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    generation: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity())
+
+
+class PublicAnalyzeInput(Base):
+    """Private source-to-board watches for a public selection, including denied."""
+
+    __tablename__ = "public_analyze_inputs"
+    __table_args__ = (sa.Index("ix_public_analyze_inputs_board", "board_id"),)
+    source_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+
+
+class PublicAnalyzePending(Base):
+    """Distinct source ids touched in this transaction, drained in pass five."""
+
+    __tablename__ = "public_analyze_pending"
+    txid: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    withdraw: Mapped[bool] = mapped_column(sa.Boolean, primary_key=True)
+
+
+class PublicAnalyzeMarker(Base):
+    """Defer the public grant lock until earlier projections have settled."""
+
+    __tablename__ = "public_analyze_markers"
+    txid: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True)
+    stage: Mapped[int] = mapped_column(sa.SmallInteger, primary_key=True)
+
+
 class AnalyzePageKey(Base):
     """One key a stored leaderboard page carries, by its board and page version; an
     account reads the page and its evidence when its stored list holds one."""
