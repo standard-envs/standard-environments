@@ -1247,11 +1247,16 @@ runner has no login session, so `release.sh` points `systemctl --user` at
 A restart would fail an open `DatasetPublishWorkflow` or `DatasetImagesWorkflow` activity, so
 `release.sh` lists those two types in Temporal first. While any is open it changes nothing
 (the checkout and sync would swap the live process's code), records the commit in
-`~/.local/state/ge/release-pending`, starts the transient user unit `ge-release-apply` and
-exits 0 with a `Worker restart deferred` notice. The unit waits on each open workflow (when the wait fails, the unit asks Temporal for the run's status: completed, failed, canceled, terminated, timed out and continued-as-new count as waited on, while a failed lookup, RUNNING or any other status exits the unit for the 60 s restart), then
+`~/.local/state/ge/release-pending` and updates the copy of the script the unit runs.
+The deploy first tries to restart `ge-release-apply`, since even a stopping unit can
+still own that name. If restart fails, the deploy uses `systemd-run` to create the unit.
+If both commands fail, the deploy reports both errors and the pending commit, leaves the
+marker in place and exits 1. The deploy holds `release.lock` through dispatch. The unit
+takes the same lock before changing the checkout.
+A successful dispatch exits 0 with a `Worker restart deferred` notice. The unit waits on each open workflow (when the wait fails, the unit asks Temporal for the run's status: completed, failed, canceled, terminated, timed out and continued-as-new count as waited on, while a failed lookup, RUNNING or any other status exits the unit for the 60 s restart), then
 runs `release.sh` for the newest pending commit; a listing failure restarts the unit after
 60 s, a failed release ends the unit (systemd unloads it; the error is in `journalctl --user -u ge-release-apply`) with the commit still pending, and the next deploy
-warns about a pending commit with no unit (the case a deferral lands as the unit exits). The unit and the deploy use the default paths, with no `GE_*` overrides forwarded. `GE_RELEASE_FORCE=1 release.sh <sha>` releases over
+warns about a pending commit with no active, activating or reloading unit. The unit and the deploy use the default paths, with no `GE_*` overrides forwarded. `GE_RELEASE_FORCE=1 release.sh <sha>` releases over
 an open run, after `systemctl --user stop ge-release-apply` if a unit is waiting. `test_beast_release_decisions.py` checks the release branches, protected workflow query, wait outcomes, pending-commit handoff, retries and CLI arguments with mocked shell boundaries and real jq and temporary file operations. It does not exercise real env parsing, systemd chains, the cross-process release race, or a failed recursive apply: sourcing the script in a subshell under `||` suppresses Bash's error exit. While a release waits here, the API already runs the new commit, so
 an execution a dataset-run cancel starts may begin `prepare` on the old worker before the cancel lands;
 the cancel still reaches it through Temporal and the run ends cancelled ([dataset loading pipeline](../architectures/dataset-loading-pipeline.md)).

@@ -72,7 +72,10 @@ impersonate the restricted controller, fetches its existing Secret Manager
 halves at explicit numeric versions on each start and polls only `ge-runner-images`. Image builds run on
 fresh managed Cloud Build workers. Contract changes fetch reviewed source without
 updating the signer application. Rare application updates use the attended
-provisioner; it does not depend on a Mac, user OAuth session or new VM.
+provisioner. Both `prepare` and installation wait for an exclusive lock on
+`/var/cache/ge-runner-release/provision.lock` before setting up keys. The installer
+holds it through activation, rollback and cleanup. Provisioning does not depend
+on a Mac, user OAuth session or new VM.
 Macs are for local development and recovery files only. Follow the
 [signer installation and recovery](../../infra/runner-builder/README.md) when
 installing or updating its host files; Temporal server provisioning stays separate.

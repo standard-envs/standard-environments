@@ -7,6 +7,9 @@ config=/etc/ge/runner-builder
 cache=/var/cache/ge-runner-release
 releases=/srv/ge-runner-releases
 install -d -m 0700 "${cache}"
+# Serialize shared setup, activation, rollback and pruning across attended installs.
+exec 9>"${cache}/provision.lock"
+flock 9
 id ge-runner-builder >/dev/null 2>&1 || \
   useradd --system --home /var/lib/ge-runner-builder --shell /usr/sbin/nologin ge-runner-builder
 install -d -m 0750 -o root -g ge-runner-builder "${config}"
