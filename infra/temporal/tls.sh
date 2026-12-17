@@ -44,10 +44,15 @@ get() { gcloud secrets versions access latest --secret "$1" --project "${PROJECT
 # Two init runs, on any hosts, take turns, so no pair mixes two issuances: a run holds the
 # CA key secret's tls_init annotation, set only while the secret's etag is the one it read.
 holder="${HOSTNAME} pid $$ at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-clear_lock="gcloud secrets update ${p}-ca-key --project ${PROJECT} --remove-annotations=tls_init"
-# Print the CA key secret's etag, a tab, and the tls_init holder if one is set. Review note:
-# gcloud 596's value() keeps the etag's quotes, which --etag needs, and prints the tab when
-# tls_init is unset (checked offline with `gcloud config list --format=value(...)`).
+# The clear command for a lock left by a gone run, tied to the etag read with that lock.
+clear_lock() {
+  local etag
+  [[ -n "$1" ]] || return 1
+  etag="$(printf '%q' "$1")"
+  echo "gcloud secrets update ${p}-ca-key --project ${PROJECT} --etag=${etag} --remove-annotations=tls_init"
+}
+# Print the CA key secret's etag, a tab, and the tls_init holder if set. Review note:
+# gcloud 596's value() keeps etag quotes, which --etag needs, and prints the tab when unset.
 describe() {
   gcloud secrets describe "${p}-ca-key" --project "${PROJECT}" --verbosity=error \
     --format='value(etag,annotations.tls_init)'
@@ -57,7 +62,7 @@ lock() {
   local found
   found="$(describe)" || exit 1
   if [[ "${found}" == *$'\t'?* ]]; then
-    echo "tls: another init holds ${p}-ca-key (${found#*$'\t'}); clear a lock left by a run that is gone with: ${clear_lock}" >&2
+    echo "tls: another init holds ${p}-ca-key (${found#*$'\t'}); clear a lock left by a run that is gone with: $(clear_lock "${found%%$'\t'*}")" >&2
     exit 1
   fi
   trap 'rm -rf "${work}"; unlock' EXIT
@@ -69,15 +74,20 @@ lock() {
 }
 # Clear this run's value only, by the etag read with it, so a lock taken since stays.
 unlock() {
-  local found
+  local found etag
   if found="$(describe)" && [[ "${found#*$'\t'}" != "${holder}" ]]; then
     return 0
   fi
-  if [[ -n "${found}" ]] && gcloud secrets update "${p}-ca-key" --project "${PROJECT}" \
-    --etag="${found%%$'\t'*}" --remove-annotations=tls_init >/dev/null; then
+  etag="${found%%$'\t'*}"
+  if [[ -n "${etag}" ]] && gcloud secrets update "${p}-ca-key" --project "${PROJECT}" \
+    --etag="${etag}" --remove-annotations=tls_init >/dev/null; then
     return 0
   fi
-  echo "tls: could not clear this run's lock; clear it with: ${clear_lock}" >&2
+  if [[ -n "${etag}" ]]; then
+    echo "tls: could not clear this run's lock; clear it with: $(clear_lock "${etag}")" >&2
+  else
+    echo "tls: could not clear this run's lock; run init again to read it and use the --etag command it prints" >&2
+  fi
 }
 
 # Sign <out>.pem and <out>-key.pem for CN <name> with the CA in the work dir.

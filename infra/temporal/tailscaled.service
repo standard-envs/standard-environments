@@ -1,7 +1,8 @@
 [Unit]
 Description=Tailscale node agent (the Temporal VM's tailnet address)
-After=network-online.target
+After=network-online.target tailnet-firewall.service
 Wants=network-online.target
+Requires=tailnet-firewall.service
 
 [Service]
 ExecStart=/opt/temporal/bin/tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock --port=41641

@@ -86,6 +86,14 @@ def test_temporal_requires_the_metadata_firewall_before_starting(name: str) -> N
     )
 
 
+def test_tailscaled_requires_and_follows_the_tailnet_firewall() -> None:
+    """A failed tailnet firewall must stop tailscaled, not leave its listeners open."""
+    configuration = configparser.ConfigParser(interpolation=None)
+    configuration.read(PROVISION.parent / "tailscaled.service")
+    for dependency in ("Requires", "After"):
+        assert "tailnet-firewall.service" in configuration["Unit"][dependency].split()
+
+
 def test_temporal_holds_little_in_memory() -> None:
     """2026-10-07: 1.31.2's default caches (128,000 workflows for an hour, 512 KB of
     events per shard) and an unbounded Go heap filled the 2 GB VM until it starved."""
