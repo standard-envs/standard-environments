@@ -219,10 +219,8 @@ def test_client_secret_puts_a_ca_signed_pair_in_secret_manager_only(
 def test_a_client_named_ca_is_refused_before_it_can_overwrite_the_ca(
     run, tmp_path: Path, command: str, name: str
 ) -> None:
-    """`client ca <dir>` wrote the leaf over <dir>/ca.pem, so the trust anchor and the
-    client certificate were one file; `client-secret ca` overwrote ca-key.pem and
-    then failed. `CA` is the same file on a Mac's filesystem, and so are `./ca` and
-    `sub/../ca` anywhere."""
+    """`client ca` wrote the leaf over ca.pem and `client-secret ca` over ca-key.pem;
+    `CA` is the same file on a Mac, and `./ca` and `sub/../ca` anywhere."""
     run("init")
     stored = {path.name: path.read_bytes() for path in run.store.iterdir()}
     target = tmp_path / "client"
