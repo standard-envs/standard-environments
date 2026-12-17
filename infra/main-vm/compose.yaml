@@ -54,6 +54,9 @@ x-worker-environment: &worker-environment
 services:
   api:
     <<: *control-plane
+    # The workers' grace: the old container finishes its open requests on a release.
+    # Docker's 10 s default force-stopped ge-api-1714 at 2026-12-16 23:52:39 UTC.
+    stop_grace_period: 150s
     environment:
       <<: *temporal
       GE_WORKER_STRIPE_METER_SECRET_KEY: ""
@@ -156,6 +159,8 @@ services:
   web:
     image: ${GE_WEB_IMAGE:?set in deploy.env}
     network_mode: host
+    # The same grace as api: the web swap hits Docker's 10 s default too.
+    stop_grace_period: 150s
     # The uid startup.sh's web-egress table denies the metadata token; no way to change it.
     user: "1000:1000"
     cap_drop: [ALL]

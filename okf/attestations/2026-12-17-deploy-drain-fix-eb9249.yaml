@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "grok/deploy-drain-fix"
+  at: "2026-12-17T00:52:34.758735Z"
+  kind: reread
+  status: unknown
+  method: "Read the new swap sentences against infra/main-vm/compose.yaml (stop_grace_period on api and web) and packages/ge-core/tests/test_main_vm_compose.py. The rest of each note was not re-read."
+  details: "api and web get the workers' 150s stop grace so a release's old container finishes its open requests.\nRetraction: The 2026-12-17T00:52:34Z record read only the new sentences, so it is retracted to unknown."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "grok/deploy-drain-fix"
+  at: "2026-12-17T00:52:34.758735Z"
+  kind: reread
+  status: unknown
+  method: "Read the new swap sentences against infra/main-vm/compose.yaml (stop_grace_period on api and web) and packages/ge-core/tests/test_main_vm_compose.py. The rest of each note was not re-read."
+  details: "api and web get the workers' 150s stop grace so a release's old container finishes its open requests.\nRetraction: The 2026-12-17T00:52:34Z record read only the new sentences, so it is retracted to unknown."
