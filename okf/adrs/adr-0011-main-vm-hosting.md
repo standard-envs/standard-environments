@@ -110,9 +110,9 @@ nightly window this ADR first set.
    Deploy writes `zero.json` beside `release.json`. Since 2026-10-30 it also sets the
    `ge-billing` job's image, acting as the runtime account (`billing_job.tf`), and since
    2026-11-22 it mints the alert-triage resolver's token (`alert_triage.tf`). It holds
-   nothing else. The swapped `api` and `web` containers carry the workers'
-   `stop_grace_period` of 150 s (2026-12-17), so a release's old container finishes its open
-   requests and exits instead of dying at Docker's 10 s default.
+   nothing else. The swapped `api` container carries the workers' `stop_grace_period` of
+   150 s for open requests. Web keeps Docker's 10 s default: the old web did not exit on
+   SIGTERM during its 150 s grace, and dockerd forced it at 2026-12-17 01:53:22 UTC.
 
 ## Alternatives considered
 
