@@ -133,15 +133,13 @@ async def read_saved_key(name: str) -> tuple[dict, dict] | None:
     return dict(item.credential_values or {}), dict(item.credential_info or {})
 
 
-async def ask_api_to_hold(user_id: str, name: str) -> int:
-    """Ask the API to copy this saved key from the vault into LiteLLM, as tasks do on
-    first use; returns its status, or 503 when it cannot be reached."""
+async def _ask_api(path: str, body: dict, what: str) -> int:
+    """POST one ask to the API's `/internal/gateway/<path>`; returns its status, or
+    503 when it cannot be reached. *what* names the ask in its log lines."""
     url = os.environ.get("GE_GATEWAY_API_URL", "").rstrip("/")
     token = os.environ.get("GE_GATEWAY_API_TOKEN", "")
     if not url or not token:
-        logger.warning(
-            "first use of saved key %r: the API's URL or token is unset", name
-        )
+        logger.warning("%s: the API's URL or token is unset", what)
         return 503
     try:
         # Deployed, GE_GATEWAY_API_URL is an https URL (`api_base_url` in
@@ -150,19 +148,31 @@ async def ask_api_to_hold(user_id: str, name: str) -> int:
         # token stays on the machine, so this call needs no scheme check.
         async with httpx.AsyncClient(timeout=15.0) as client:
             response = await client.post(
-                f"{url}/internal/gateway/saved-keys",
+                f"{url}/internal/gateway/{path}",
                 headers={"x-ge-gateway-token": token},
-                json={"user_id": user_id, "name": name},
+                json=body,
             )
     except httpx.HTTPError as exc:
-        logger.warning("first use of saved key %r: %s", name, type(exc).__name__)
+        logger.warning("%s: %s", what, type(exc).__name__)
         return 503
     if response.status_code != 204:
         # The caller gets 403 or "try again"; only this log names a wrong token or URL.
-        logger.warning(
-            "first use of saved key %r: the API answered %d", name, response.status_code
-        )
+        logger.warning("%s: the API answered %d", what, response.status_code)
     return response.status_code
+
+
+async def ask_api_to_hold(user_id: str, name: str) -> int:
+    """Ask the API to copy this saved key from the vault into LiteLLM, as tasks do on
+    first use; returns its status, or 503 when it cannot be reached."""
+    body = {"user_id": user_id, "name": name}
+    return await _ask_api("saved-keys", body, f"first use of saved key {name!r}")
+
+
+async def ask_api_for_switch(user_id: str) -> int:
+    """Ask the API to write *user_id*'s call-record switch from their row into
+    LiteLLM; returns its status, or 503 when it cannot be reached."""
+    body = {"user_id": user_id}
+    return await _ask_api("record-switch", body, f"record switch of {user_id!r}")
 
 
 def _live(held: tuple[dict, dict] | None) -> bool:
