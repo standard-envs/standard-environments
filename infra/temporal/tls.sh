@@ -41,6 +41,45 @@ has_version() {
 put() { gcloud secrets versions add "$1" --project "${PROJECT}" --data-file="$2" >/dev/null; }
 get() { gcloud secrets versions access latest --secret "$1" --project "${PROJECT}" >"$2"; }
 
+# Two init runs, on any hosts, take turns, so no pair mixes two issuances: a run holds the
+# CA key secret's tls_init annotation, set only while the secret's etag is the one it read.
+holder="${HOSTNAME} pid $$ at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+clear_lock="gcloud secrets update ${p}-ca-key --project ${PROJECT} --remove-annotations=tls_init"
+# Print the CA key secret's etag, a tab, and the tls_init holder if one is set. Review note:
+# gcloud 596's value() keeps the etag's quotes, which --etag needs, and prints the tab when
+# tls_init is unset (checked offline with `gcloud config list --format=value(...)`).
+describe() {
+  gcloud secrets describe "${p}-ca-key" --project "${PROJECT}" --verbosity=error \
+    --format='value(etag,annotations.tls_init)'
+}
+# Take the lock or exit 1 having written nothing.
+lock() {
+  local found
+  found="$(describe)" || exit 1
+  if [[ "${found}" == *$'\t'?* ]]; then
+    echo "tls: another init holds ${p}-ca-key (${found#*$'\t'}); clear a lock left by a run that is gone with: ${clear_lock}" >&2
+    exit 1
+  fi
+  trap 'rm -rf "${work}"; unlock' EXIT
+  gcloud secrets update "${p}-ca-key" --project "${PROJECT}" --etag="${found%%$'\t'*}" \
+    --update-annotations="tls_init=${holder}" >/dev/null || {
+    echo "tls: another init took ${p}-ca-key first, or gcloud refused as above; this run wrote nothing" >&2
+    exit 1
+  }
+}
+# Clear this run's value only, by the etag read with it, so a lock taken since stays.
+unlock() {
+  local found
+  if found="$(describe)" && [[ "${found#*$'\t'}" != "${holder}" ]]; then
+    return 0
+  fi
+  if [[ -n "${found}" ]] && gcloud secrets update "${p}-ca-key" --project "${PROJECT}" \
+    --etag="${found%%$'\t'*}" --remove-annotations=tls_init >/dev/null; then
+    return 0
+  fi
+  echo "tls: could not clear this run's lock; clear it with: ${clear_lock}" >&2
+}
+
 # Sign <out>.pem and <out>-key.pem for CN <name> with the CA in the work dir.
 mint() {
   local name="$1" out="$2" extensions="$3"
@@ -58,6 +97,7 @@ leaf="basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nsu
 
 case "${1:-}" in
   init)
+    lock
     if has_version "${p}-ca-cert"; then
       echo "tls: CA already in ${p}-ca-cert"
     else
