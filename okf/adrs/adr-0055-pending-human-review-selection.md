@@ -327,9 +327,10 @@ A reconcile pass (no job ID, not the backlog pass) first sends one statement tha
 idle when no raw request is queued, `seed_completed_at` is set and no recipient waits on
 this deployment. One statement is one snapshot, so a request cannot become a recipient
 between two checks and be missed by both. Idle rolls back, commits nothing, logs
-`human review idle deployment=<name>` and reads no run or round history. Any other answer runs the unchanged full selector, claim and mark. A probe error
-rolls back and takes the plain due pick a failed shadow read already takes, which skips the
-selector's shadow and signal arms for that pass, and logs `human review shadow read failed`.
+`human review idle deployment=<name>` and reads no run or round history. Any other answer
+runs the unchanged full selector, claim and mark. A probe error rolls back and takes the
+plain due pick that a failed shadow read already takes. That pick skips the selector's
+shadow and signal arms for that pass, and the pass logs `human review shadow read failed`.
 The deployment is a bind parameter.
 
 The probe is its own statement, not a condition inside the selector. A scratch prototype
@@ -340,21 +341,21 @@ plan still took 2.74–3.18 ms to plan. The probe adds no index: its recipient t
 transfer and deleted by a credit, so the generic plan's extra reads for another deployment's
 outstanding recipients (below) are bounded by that queue.
 
-Capture takes no deferred settle pass, and this slice adds none: the probe reads three
+Capture takes no deferred settle pass, and this slice adds none. The probe reads three
 private tables, writes nothing, takes no row lock and runs in none of
 [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s four ordered passes. Its raw-request
-test is table-wide, the predicate the selector already used, so this slice reads none of the
-three request-routing indexes that Slice B named for a Slice E probe. The `job_id` path, the
+test is table-wide and is the predicate the selector already used. So this slice reads none
+of the three request-routing indexes that Slice B named for a Slice E probe. The `job_id` path, the
 backlog snapshot pass, the start-time retry, claim, credit, mark and recovery are unchanged.
 A request captured just after the probe says idle waits for the `job_id` path or the next
 reconcile, as one captured just after the full selector's read did before this slice; it is
 not a new gap.
 
 Workers that predate Slice D credit no recipients (Slice C above), so recipients they leave
-standing keep the probe busy, which costs the old idle read and loses no work. Release
+standing keep the probe busy. Those passes run the old idle read and lose no work. Release
 `r20261216-2346` is `d43267a25`, the Slice D merge, and five later releases are published
-tags (`r20261217-0001` to `r20261217-0546`). That every worker now runs Slice D is from the
-orchestrator's inputs: this slice read the tags, not the deploy logs.
+tags (`r20261217-0001` to `r20261217-0546`). That every worker now runs Slice D is taken from
+the STA-859E assignment notes. This slice read the tags, not the deploy logs.
 
 ## Real-schema verification
 
