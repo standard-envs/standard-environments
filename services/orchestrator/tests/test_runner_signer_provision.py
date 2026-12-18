@@ -251,6 +251,7 @@ def test_provision_restarts_running_signer_with_updated_unit(provision_activatio
     }
     assert calls.read_text().splitlines() == [
         "is-active --quiet ge-runner-image-builder",
+        "show -p InvocationID --value ge-runner-image-builder",
         "daemon-reload",
         "enable ge-runner-image-builder",
         "restart ge-runner-image-builder",
@@ -305,6 +306,8 @@ def provision_activation_host(tmp_path):
             (units / name).write_text("candidate legacy " + name)
     calls, active = tmp_path / "calls", tmp_path / "active"
     active.write_text((installed / "ge-runner-image-builder.service").read_text())
+    invocation = tmp_path / "invocation"
+    invocation.write_text("prior\n")
     unit = installed / "ge-runner-image-builder.service"
     wanted = _wanted(installed)
     wanted.parent.mkdir()
@@ -326,6 +329,10 @@ def provision_activation_host(tmp_path):
         '  [ "$2" = --quiet ] || echo "$state"\n'
         '  exit "$code"\n'
         "fi\n"
+        'if [ "$1" = show ]; then\n'
+        '  if [ "${FAIL_INVOCATION_QUERY:-0}" = 1 ]; then exit 1; fi\n'
+        f'  exec cat "{invocation}"\n'
+        "fi\n"
         'if [ "$1" = "${FAIL_RECOVERY:-}" ] && '
         f'[ "$(readlink "{current}")" != "$RELEASE" ]; then exit 1; fi\n'
         'if [ "$1" = "${FAIL_STEP:-}" ] && '
@@ -346,6 +353,8 @@ def provision_activation_host(tmp_path):
         f'  echo stopped > "{active}"\n'
         "fi\n"
         'if [ "$1" = restart ]; then\n'
+        # Like systemd: every start attempt is a new invocation.
+        f'  grep -c "^restart" "{calls}" > "{invocation}"\n'
         '  if [ "${FAIL_CANDIDATE:-1}" = 1 ] && '
         f'[ "$(readlink "{current}")" = "$RELEASE" ]; then\n'
         f'    echo stopped > "{active}"; exit 1\n'
@@ -453,6 +462,7 @@ def test_failed_provision_restores_previous_release_and_units(
     assert active.read_text() == "previous ge-runner-image-builder.service"
     assert calls.read_text().splitlines() == [
         "is-active --quiet ge-runner-image-builder",
+        "show -p InvocationID --value ge-runner-image-builder",
         "daemon-reload",
         "enable ge-runner-image-builder",
         "restart ge-runner-image-builder",
@@ -500,6 +510,7 @@ def test_failed_unit_activation_restores_previous_release_and_units(
     assert active.read_text() == "previous ge-runner-image-builder.service"
     assert calls.read_text().splitlines() == [
         "is-active --quiet ge-runner-image-builder",
+        "show -p InvocationID --value ge-runner-image-builder",
         *expected,
         "disable ge-runner-image-builder",
         "daemon-reload",
@@ -585,7 +596,7 @@ def test_failed_update_restores_the_prior_unit_links(provision_activation_host, 
     assert (_links(installed), _links(runtime)) == before
     assert unit.read_text() == previous
     assert active.read_text() == previous
-    assert calls.read_text().splitlines()[4:] == [
+    assert calls.read_text().splitlines()[5:] == [
         "disable ge-runner-image-builder",
         "daemon-reload",
         "restart ge-runner-image-builder",
@@ -781,11 +792,18 @@ def test_failed_rollback_restart_warns_and_frees_later_runs(
 
 
 @pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
-@pytest.mark.parametrize("failure", ["enable", "after-restart"])
-def test_rollback_leaves_a_running_signer_without_a_release_link(
-    provision_activation_host, failure
+@pytest.mark.parametrize(
+    ("failure", "unread", "stopped"),
+    [
+        ("enable", False, False),
+        ("after-restart", False, True),
+        ("after-restart", True, False),
+    ],
+)
+def test_rollback_without_a_release_link_stops_only_a_process_the_install_started(
+    provision_activation_host, failure, unread, stopped
 ):
-    """With no release link to restore, rollback leaves a running signer as it is."""
+    """With no release link, rollback stops a signer only on a new InvocationID."""
     executable, env, current, _, installed, active, calls, cache = (
         provision_activation_host
     )
@@ -796,6 +814,8 @@ def test_rollback_leaves_a_running_signer_without_a_release_link(
         env["FAIL_STEP"] = "enable"
     else:
         env.update(FAIL_CANDIDATE="0", AFTER_RESTART="TERM")
+    if unread:
+        env["FAIL_INVOCATION_QUERY"] = "1"
     running = (
         Path(env["here"]) / unit.name if failure != "enable" else unit
     ).read_text()
@@ -807,10 +827,34 @@ def test_rollback_leaves_a_running_signer_without_a_release_link(
     assert not current.is_symlink()
     assert unit.read_text() == previous
     assert _wanted(installed).is_symlink()
-    assert active.read_text() == running
+    assert active.read_text() == ("stopped\n" if stopped else running)
     replay = calls.read_text().splitlines()
-    assert "stop ge-runner-image-builder" not in replay
+    assert replay.count("stop ge-runner-image-builder") == stopped
     assert replay.count("restart ge-runner-image-builder") == (failure != "enable")
+    assert not list(cache.glob("signer-*"))
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize("fail", [False, True])
+def test_activation_replaces_a_stale_backup_link_instead_of_writing_through_it(
+    provision_activation_host, fail
+):
+    """A backup symlink left by a killed cleanup is replaced, not written through."""
+    executable, env, _, _, installed, _, _, cache = provision_activation_host
+    unit = installed / "ge-runner-image-builder.service"
+    previous = unit.read_text()
+    external = executable.parent / "external.service"
+    external.write_text("operator external unit")
+    (cache / "signer-unit.previous").symlink_to(external)
+    env["FAIL_CANDIDATE"] = str(int(fail))
+    result = subprocess.run(
+        ["bash", str(executable)], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == int(fail), result.stderr
+    assert external.read_text() == "operator external unit"
+    if fail:
+        assert not unit.is_symlink()
+        assert unit.read_text() == previous
     assert not list(cache.glob("signer-*"))
 
 
@@ -917,7 +961,7 @@ def test_rollback_distinguishes_query_error_from_inactivity(
         if running
         else ["stop", "disable", "daemon-reload"]
     )
-    assert calls.read_text().splitlines()[4:] == [
+    assert calls.read_text().splitlines()[4 + running :] == [
         step if step == "daemon-reload" else f"{step} ge-runner-image-builder"
         for step in steps
     ]

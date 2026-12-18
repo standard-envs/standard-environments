@@ -24,9 +24,9 @@ finish_activation() {
 # safely; a kill or a failed step other than the restart keeps the record for the next run.
 restore_signer() {
   [[ -f "${snapshot}" ]] || return 0
-  local record entry path
+  local record entry path now=
   mapfile -t record <"${snapshot}"
-  local link=${record[0]} file=${record[1]} activity=${record[2]}
+  local link=${record[0]} file=${record[1]} activity=${record[2]} invocation=${record[3]}
   if [[ -n "${link}" ]]; then
     ln -sfn "${link}" /srv/ge-runner-release.new
     mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
@@ -36,7 +36,13 @@ restore_signer() {
   # Stop and disable only while a unit file is present, since disable removes every link to it.
   # A missing file means no candidate was installed or an earlier replay already removed it.
   if [[ -f "${unit}" ]]; then
-    if [[ "${activity}" == inactive ]]; then
+    # With no link to restart from, stop a process the install started (a new InvocationID). An
+    # unread ID keeps it running, as a failed is-active query does, so a serving signer stays up.
+    if [[ "${activity}" == active && -z "${link}" ]]; then
+      now=$(systemctl show -p InvocationID --value ge-runner-image-builder) || now=
+    fi
+    if [[ "${activity}" == inactive ||
+          ( -n "${now}" && -n "${invocation}" && "${now}" != "${invocation}" ) ]]; then
       systemctl stop ge-runner-image-builder
     fi
     systemctl disable ge-runner-image-builder
@@ -47,13 +53,13 @@ restore_signer() {
   fi
   # Recreate the recorded symlinks directly, never through enable, so runtime and alias links
   # come back as they were.
-  for entry in "${record[@]:3}"; do
+  for entry in "${record[@]:4}"; do
     path=${entry%% *}
     mkdir -p "${path%/*}"
     ln -sfn "${entry#* }" "${path}"
   done
   systemctl daemon-reload
-  # A restart without the recorded release link would fail, so a running signer is left as it is.
+  # A restart would fail without the recorded release link, so only a linked signer restarts.
   if [[ "${activity}" == active && -n "${link}" ]]; then
     systemctl restart ge-runner-image-builder || echo "runner signer rollback restart failed" >&2
   fi
@@ -171,9 +177,11 @@ previous_release=
 if [[ -L /srv/ge-runner-release ]]; then
   previous_release=$(readlink -f /srv/ge-runner-release)
 fi
-prior_file=absent prior_activity=inactive
+prior_file=absent prior_activity=inactive prior_invocation=
 # A mask (a link to /dev/null) is no unit file: install replaces it, as on main (out of scope).
 if [[ -f "${unit}" ]]; then
+  # A killed cleanup can leave a symlinked backup, which cp would write through.
+  rm -f "${backup}"
   cp -P -p "${unit}" "${backup}"
   prior_file=present
   # Exit 3 also covers activating and auto-restart, recorded as stopped so the replay does not
@@ -182,10 +190,12 @@ if [[ -f "${unit}" ]]; then
   systemctl is-active --quiet ge-runner-image-builder || status=$?
   if (( status != 3 && status != 4 )); then
     prior_activity=active
+    prior_invocation=$(systemctl show -p InvocationID --value ge-runner-image-builder) ||
+      prior_invocation=
   fi
 fi
 {
-  printf '%s\n' "${previous_release}" "${prior_file}" "${prior_activity}"
+  printf '%s\n' "${previous_release}" "${prior_file}" "${prior_activity}" "${prior_invocation}"
   # Every persistent and runtime link to the unit (wants, requires, alias) but the unit itself.
   find /etc/systemd/system /run/systemd/system -type l ! -path "${unit}" \
     \( -lname ge-runner-image-builder.service -o -lname '*/ge-runner-image-builder.service' \) \

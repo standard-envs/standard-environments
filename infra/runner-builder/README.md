@@ -118,19 +118,24 @@ second create. Duplicate hints cannot authorize or identify a build.
    for its Temporal worker to start, with a 120-second deadline.
    Before switching the link, the installer copies the prior service unit to
    `/var/cache/ge-runner-release/signer-unit.previous`, keeping a symlinked unit
-   as a symlink. It records in `signer-rollback` there the prior link target,
-   whether the unit file existed, its activity, and every symlink to the unit
-   under `/etc/systemd/system` and `/run/systemd/system` (wants, requires and
-   alias links). It publishes the record by rename once complete.
+   as a symlink, after removing any copy a killed run left there. It records in
+   `signer-rollback` there the prior link target, whether the unit file existed,
+   its activity, the running process's systemd `InvocationID`, and every
+   symlink to the unit under `/etc/systemd/system` and `/run/systemd/system`
+   (wants, requires and alias links). It publishes the record by rename once
+   complete.
    If switching the link, installing the unit, reloading systemd, enabling the
    signer or starting it fails, or HUP, INT or TERM arrives meanwhile, the
    installer replays that record. It restores or removes the link. While a unit
    file is present, it stops the signer if the record says it was not running,
    then disables it. It restores or removes the unit file, recreates exactly the
    recorded symlinks and reloads systemd, then restarts the signer only if the
-   record says running and names a release link. A running signer with no
-   recorded link is neither stopped nor restarted, since nothing could start it
-   again. Because the replay recreates the symlinks instead of
+   record says running and names a release link. With no recorded link a
+   restart could not start the signer, so one recorded as running is stopped
+   only when its `InvocationID` now differs from the recorded one, meaning the
+   install already started the candidate. With the same ID, or when either ID
+   could not be read, the running process is left alone. Because the replay
+   recreates the symlinks instead of
    running `systemctl enable`, and the unit copy keeps a linked unit as a
    symlink, an enabled, disabled, runtime-enabled, aliased, linked or static unit
    comes back as it was. A mask (a symlink to `/dev/null`) is not recorded or

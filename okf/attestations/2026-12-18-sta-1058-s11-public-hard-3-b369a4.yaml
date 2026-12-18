@@ -37,6 +37,13 @@
   by: "agent1/sta-1058-s11-public-hard-3"
   at: "2026-12-18T18:57:34.956761Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the changed rollback sentence (line 90) against infra/runner-builder/provision.sh in the working tree on b615ff411 with the A2 edit: the recording sets active whenever systemctl is-active exits other than 3 or 4, with no link condition, after cp -P -p of a present unit file; the replay stops only when the record says inactive and the unit file is present, and restarts only when the record says active and holds a non-empty release link, so an active record with no link gets neither. The rest of the note was not re-read; no live host run of this edit."
-  details: "The sentence now adds that a running signer with no prior checkout link is neither stopped nor restarted by the replay."
+  details: "The sentence now adds that a running signer with no prior checkout link is neither stopped nor restarted by the replay.\nRetraction: Retracted: this reread said an active record with no release link is neither stopped nor restarted; the round-3 change stops it when its InvocationID changed."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent1/sta-1058-s11-public-hard-3"
+  at: "2026-12-18T19:39:58.539735Z"
+  kind: reread
+  status: pass
+  method: "Reread the rollback sentences (lines 88-92) against infra/runner-builder/provision.sh in the working tree on f49e05643 with the round-3 edit: the recording removes any stale backup before cp -P -p, sets active when systemctl is-active exits other than 3 or 4 and then reads systemctl show -p InvocationID --value (empty on failure) into record line 4, with links from line 5; the replay, while a unit file is present, reads the current InvocationID only for an active record with no link and stops when the record says inactive or both IDs are non-empty and differ, then disables; it restarts only for an active record with a link and warns on failure. The rest of the note was not re-read; no live host run of this edit yet."
+  details: "The sentence now says that with no prior checkout link the replay stops a running signer only when its InvocationID differs from the recorded one, and leaves it when the ID matches or either ID could not be read."
