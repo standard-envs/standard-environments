@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent10/fix-zero-lock-bindings"
+  at: "2026-12-18T17:45:57.579294Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/zero/package-lock.json changed (only 16 linux binding libc metadata arrays restored; semver 7.8.6 and fast-uri 3.1.9 versions unchanged). Searched this note for package-lock, libc, semver, fast-uri, oxfmt, Zero and services/zero; the rest of the architecture note was not re-read."
+  details: "Lockfile diff adds only linux binding libc metadata; no version or display-sync behavior changed."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "agent10/fix-zero-lock-bindings"
+  at: "2026-12-18T17:46:00.051186Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/zero/package-lock.json changed (only 16 linux binding libc metadata arrays restored; no package versions or overrides changed). Searched this note for package-lock, libc, semver, fast-uri, oxfmt and tinypool; the recorded advisory versions and overrides are unchanged, and the rest of the note was not re-verified."
+  details: "Lockfile diff restores libc metadata only; no dependency version or override changed."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "agent10/fix-zero-lock-bindings"
+  at: "2026-12-18T17:46:02.540024Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/zero/package-lock.json changed (only 16 linux binding libc metadata arrays restored; cross-spawn remains 7.1.2 and no version changed). Searched this note for package-lock, libc, semver, fast-uri and services/zero; the rest of the note was not re-verified."
+  details: "Lockfile diff restores libc metadata only; cross-spawn and all locked versions are unchanged."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "agent10/fix-zero-lock-bindings"
+  at: "2026-12-18T17:46:05.058784Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/zero/package-lock.json changed (only 16 linux binding libc metadata arrays restored; undici versions unchanged). Searched this note for package-lock, libc, semver, fast-uri and services/zero; the rest of the note was not re-verified."
+  details: "Lockfile diff restores libc metadata only; undici and all locked versions are unchanged."
