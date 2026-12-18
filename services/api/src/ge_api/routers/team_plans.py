@@ -20,8 +20,8 @@ from ge_api.services.task_tree import (
 )
 from ge_cli_core.team import (
     Experiment,
-    LineupChoices,
     LineupPlan,
+    SeatChoices,
     command_inputs,
     workflow,
 )
@@ -32,7 +32,7 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 class TeamPlanRequest(BaseModel, extra="forbid"):
     """Run-wide settings with separate choices for each immutable version."""
 
-    tasks: dict[UUID, LineupChoices] = Field(max_length=TASK_ID_PAGE_SIZE)
+    tasks: dict[UUID, SeatChoices] = Field(max_length=TASK_ID_PAGE_SIZE)
     rounds: PositiveInt = 1
     concurrency: PositiveInt = 1
 
@@ -75,7 +75,7 @@ class TeamPreview(BaseModel):
 
 
 def plan_version(
-    raw: bytes, choices: LineupChoices, rounds: int, concurrency: int
+    raw: bytes, choices: SeatChoices, rounds: int, concurrency: int
 ) -> PlannedTask | None:
     """Count unique runtimes with the CLI planner without expanding the grid."""
     team = workflow(raw)

@@ -5564,13 +5564,11 @@ The API authorizes all requested versions in a page and releases the
 database connection before reading their manifests and task.toml files.
 Hidden tasks return 404, unavailable files 409, and invalid choices 422.
 Each team returns the public roster, the CLI experiment and decimal strings for
-lineups and trials. Ordinary versions return null and add no trials. A linked
-group varies as one axis. The total is the sum over versions of distinct
-lineups times rounds. A worker thread parses and counts each version. The planner
-indexes linked groups once and stores only changed seats for mixed choices.
-A uniform lineup uses one profile name until the CLI expands it.
-This endpoint never creates jobs, run groups or ledger
-entries. The web client sends a seats map keyed by the task's agent names.
+lineups and trials. Ordinary versions return null and add no trials.
+A worker thread parses one lineup per version. The endpoint accepts named
+seat choices only. Profiles, linked axes and mixed experiments remain local
+CLI inputs. It creates no jobs, run groups or ledger entries.
+The web client sends a seats map keyed by the task's agent names.
 An entry contains a saved credential UUID alone or a catalog harness with
 its model, credential reference, gateway, compaction and launch options.
 Numeric options must be finite so the CLI can stream valid JSON.

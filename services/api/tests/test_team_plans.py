@@ -39,11 +39,12 @@ command="private-script"
 """
 
 
-async def test_plan_exact_versions_and_linked_groups(monkeypatch, bundle_storage):
+async def test_plan_exact_versions_and_seat_overrides(monkeypatch, bundle_storage):
     """Keep the full roster, count unique trials and omit all commands and prompts."""
-    task, ordinary = uuid4(), uuid4()
+    task, second, ordinary = uuid4(), uuid4(), uuid4()
     digests = {
         task: await stored(bundle_storage, TEAM),
+        second: await stored(bundle_storage, TEAM),
         ordinary: await stored(bundle_storage, b""),
     }
     access = AsyncMock(return_value=digests)
@@ -51,14 +52,8 @@ async def test_plan_exact_versions_and_linked_groups(monkeypatch, bundle_storage
     plan = team_plans.TeamPlanRequest.model_validate(
         {
             "tasks": {
-                str(task): {
-                    "axes": [
-                        {
-                            "seats": ["lead", "worker"],
-                            "choices": ["lead", "worker", "lead"],
-                        }
-                    ]
-                },
+                str(task): {"seats": {"worker": {"harness": "alternate"}}},
+                str(second): {},
                 str(ordinary): {},
             },
             "rounds": 3,
@@ -68,10 +63,12 @@ async def test_plan_exact_versions_and_linked_groups(monkeypatch, bundle_storage
     session = AsyncMock()
     principal = object()
     result = await team_plans.plan_tasks(plan, principal, session, bundle_storage)
-    access.assert_awaited_once_with(session, principal, [task, ordinary])
+    access.assert_awaited_once_with(session, principal, [task, second, ordinary])
     session.close.assert_awaited_once()
     assert result.trials == "6"
-    assert result.tasks[task].lineups == "2"
+    assert result.tasks[task].lineups == result.tasks[second].lineups == "1"
+    assert "alternate" in result.tasks[task].experiment
+    assert "alternate" not in result.tasks[second].experiment
     assert [m.name for m in result.tasks[task].members] == ["lead", "worker", "clock"]
     assert [
         (m.model_in_command, m.reasoning_in_command) for m in result.tasks[task].members
@@ -93,16 +90,27 @@ async def test_invisible_task_stops_before_storage(monkeypatch):
 
 
 async def test_scripted_seat_is_fixed(monkeypatch, bundle_storage):
-    """A proposal cannot move a scripted seat into the grid."""
+    """A proposal cannot replace a scripted seat."""
     task = uuid4()
     read = AsyncMock(return_value={task: await stored(bundle_storage, TEAM)})
     monkeypatch.setattr(team_plans, "read_visible_task_digests", read)
     plan = team_plans.TeamPlanRequest.model_validate(
-        {"tasks": {str(task): {"axes": [{"seats": ["clock"], "choices": ["lead"]}]}}}
+        {"tasks": {str(task): {"seats": {"clock": {"harness": "new"}}}}}
     )
     with pytest.raises(HTTPException) as error:
         await team_plans.plan_tasks(plan, object(), AsyncMock(), bundle_storage)
     assert error.value.status_code == 422
+
+
+def test_cli_linked_group_counts_distinct_profiles():
+    """Preserve the linked experiment contract outside the one-lineup HTTP schema."""
+    from ge_cli_core.team import LineupChoices
+
+    choices = LineupChoices.model_validate(
+        {"axes": [{"seats": ["lead", "worker"], "choices": ["lead", "worker", "lead"]}]}
+    )
+    result = team_plans.plan_version(TEAM, choices, 3, 2)
+    assert result.lineups == "2" and result.trials == "6"
 
 
 def test_download_replays_the_same_profiles_and_counts():
@@ -133,7 +141,7 @@ def test_authored_download_includes_the_trial_settings():
     """Even the default one-round plan should produce a recognizable file."""
     import tomllib
 
-    result = team_plans.plan_version(TEAM, team_plans.LineupChoices(), 1, 1)
+    result = team_plans.plan_version(TEAM, team_plans.SeatChoices(), 1, 1)
     assert tomllib.loads(result.experiment) == {"rounds": 1, "concurrency": 1}
 
 
@@ -203,7 +211,7 @@ def test_named_seat_overrides_round_trip_without_expanding_the_team():
 @pytest.mark.parametrize("name", ["missing", "clock"])
 def test_seat_binding_requires_an_existing_agent(name):
     """A launch choice cannot add a seat or replace a fixed script."""
-    choices = team_plans.LineupChoices.model_validate(
+    choices = team_plans.SeatChoices.model_validate(
         {"seats": {name: {"harness": "new"}}}
     )
     with pytest.raises(ValueError, match="seat"):
@@ -219,3 +227,35 @@ def test_team_preview_uses_benchmark_member_pages():
     tasks[uuid4()] = {}
     with pytest.raises(ValidationError, match="500"):
         team_plans.TeamPlanRequest(tasks=tasks)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("profiles", {"v": {"source": "lead"}}),
+        ("axes", []),
+        ("uniform", ["lead"]),
+        ("mixed", [{}]),
+    ],
+)
+def test_web_preview_accepts_only_named_seat_changes(key, value):
+    """Profile expansion stays local, outside the shared API process."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        team_plans.TeamPlanRequest.model_validate(
+            {"tasks": {str(uuid4()): {key: value}}}
+        )
+
+
+def test_single_lineup_never_expands_task_command_templates(monkeypatch):
+    """A single lineup needs no runtime equivalence comparison."""
+    from ge_cli_core import team
+
+    def unexpected(*args):
+        """Comparing template substitutions is for CLI experiments only."""
+        raise AssertionError("expanded a template")
+
+    monkeypatch.setattr(team, "_profile_key", unexpected)
+    result = team_plans.plan_version(TEAM, team.LineupChoices(), 2, 1)
+    assert (result.lineups, result.trials) == ("1", "2")

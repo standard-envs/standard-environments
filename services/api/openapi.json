@@ -2902,34 +2902,6 @@
         "title": "AuthoringTreeRead",
         "type": "object"
       },
-      "Axis": {
-        "additionalProperties": false,
-        "description": "One choice shared by all seats on this grid axis.",
-        "properties": {
-          "choices": {
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "title": "Choices",
-            "type": "array"
-          },
-          "seats": {
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "title": "Seats",
-            "type": "array"
-          }
-        },
-        "required": [
-          "seats",
-          "choices"
-        ],
-        "title": "Axis",
-        "type": "object"
-      },
       "BehindForkPage": {
         "description": "Behind members from one candidate page, its next ordinal and revision.",
         "properties": {
@@ -18188,70 +18160,6 @@
         "title": "LeaderboardRoundUsage",
         "type": "object"
       },
-      "LineupChoices": {
-        "additionalProperties": false,
-        "description": "A union of explicit configurations and a product of linked seat choices.",
-        "properties": {
-          "authored": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Authored"
-          },
-          "axes": {
-            "items": {
-              "$ref": "#/components/schemas/Axis"
-            },
-            "title": "Axes",
-            "type": "array"
-          },
-          "mixed": {
-            "items": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
-            },
-            "title": "Mixed",
-            "type": "array"
-          },
-          "profiles": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/Profile"
-            },
-            "title": "Profiles",
-            "type": "object"
-          },
-          "seats": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/SeatCredential"
-                },
-                {
-                  "$ref": "#/components/schemas/SeatTarget"
-                }
-              ]
-            },
-            "title": "Seats",
-            "type": "object"
-          },
-          "uniform": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Uniform",
-            "type": "array"
-          }
-        },
-        "title": "LineupChoices",
-        "type": "object"
-      },
       "MatchedBenchmarkRead": {
         "description": "The caller's live benchmark holding exactly the asked versions, or none.",
         "properties": {
@@ -22014,43 +21922,6 @@
           "expected_revision_id"
         ],
         "title": "PrivateVersionCreate",
-        "type": "object"
-      },
-      "Profile": {
-        "additionalProperties": false,
-        "description": "Reuse a CLI and command with optional model and effort changes.",
-        "properties": {
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "reasoning": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning"
-          },
-          "source": {
-            "title": "Source",
-            "type": "string"
-          }
-        },
-        "required": [
-          "source"
-        ],
-        "title": "Profile",
         "type": "object"
       },
       "ProfileRead": {
@@ -29908,6 +29779,28 @@
         "title": "SandboxStage",
         "type": "string"
       },
+      "SeatChoices": {
+        "additionalProperties": false,
+        "description": "One configuration per named seat. Omitted seats keep their defaults.",
+        "properties": {
+          "seats": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SeatCredential"
+                },
+                {
+                  "$ref": "#/components/schemas/SeatTarget"
+                }
+              ]
+            },
+            "title": "Seats",
+            "type": "object"
+          }
+        },
+        "title": "SeatChoices",
+        "type": "object"
+      },
       "SeatCredential": {
         "additionalProperties": false,
         "description": "Use a saved credential with the task's own runtime.",
@@ -32488,7 +32381,7 @@
           },
           "tasks": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/LineupChoices"
+              "$ref": "#/components/schemas/SeatChoices"
             },
             "maxProperties": 500,
             "propertyNames": {

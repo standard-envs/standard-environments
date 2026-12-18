@@ -66,6 +66,8 @@ The API reads the frozen workflow after checking task visibility. Both clients
 use the same lineup counter. The web planner exports one CLI experiment per
 version and shows the sum of trial counts before anyone allocates a machine.
 
+Only the CLI accepts profile experiments. The hosted preview accepts one
+configuration per seat and skips template comparisons.
 The CLI previews one task's lineups. It groups identical runtimes on each axis
 before counting combinations. A command template counts only the model
 and reasoning arguments it consumes, including reasoning inside a model name.

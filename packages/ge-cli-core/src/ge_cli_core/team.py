@@ -95,10 +95,15 @@ class SeatTarget(BaseModel, extra="forbid"):
     compaction: bool | None = None
 
 
-class LineupChoices(BaseModel, extra="forbid"):
-    """A union of explicit configurations and a product of linked seat choices."""
+class SeatChoices(BaseModel, extra="forbid"):
+    """One configuration per named seat. Omitted seats keep their defaults."""
 
     seats: dict[str, SeatCredential | SeatTarget] = Field(default_factory=dict)
+
+
+class LineupChoices(SeatChoices):
+    """The CLI can also compare explicit configurations or linked groups."""
+
     authored: bool | None = None
     profiles: dict[str, Profile] = Field(default_factory=dict)
     uniform: list[str] = Field(default_factory=list)
@@ -258,9 +263,11 @@ class LineupPlan:
         self.seats = sorted(seats)
         canonical: dict[str, str] = {}
         aliases = {}
+        compare = plan.axes or plan.uniform or plan.mixed
         for name, runtime in self.profiles.items():
-            key = _profile_key(runtime)
-            aliases[name] = canonical.setdefault(key, name)
+            aliases[name] = (
+                canonical.setdefault(_profile_key(runtime), name) if compare else name
+            )
 
         def choice(name: str) -> str:
             """Look up a runtime before any output is emitted."""

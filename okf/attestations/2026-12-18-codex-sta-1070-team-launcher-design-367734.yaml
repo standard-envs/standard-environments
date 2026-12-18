@@ -256,3 +256,15 @@
   kind: reread
   status: pass
   method: "Checked the finite-number rule in the team submission and CLI guide sections against SeatTarget and the nonfinite TOML cases."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T17:28:10.080743Z"
+  kind: reread
+  status: pass
+  method: "Read the team plan schema, controller, and CLI projection against the team ADR and submission guide. Exercised rejection of profile inputs over HTTP and kept linked group coverage for CLI plans."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T17:28:10.080743Z"
+  kind: reread
+  status: pass
+  method: "Read the team plan schema, controller, and CLI projection against the team ADR and submission guide. Exercised rejection of profile inputs over HTTP and kept linked group coverage for CLI plans."
