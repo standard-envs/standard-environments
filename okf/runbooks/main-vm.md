@@ -1138,11 +1138,42 @@ undo what was done, newest first:
   files are no longer used and can be deleted). The stream writes log and cursor files with
   mode `0600`. Each stream keeps its own cursor lock. Streams and `mise run main-vm:logs:prune`
   share `logs/.prod-logs.lock` because different projects and VMs write to the same dated files.
-  Before appending or pruning, the command rolls back unfinished batches from current cursors.
-  It holds the lock until it saves the new cursor or finishes pruning. An unreadable current
-  cursor can therefore stop another stream or prune. Stop older collectors before upgrading.
-  If one was interrupted, back up the logs first because its saved offsets cannot distinguish
-  later writes by another collector. Pruning deletes dated production logs older than 14 days,
+  Stop older collectors and back up interrupted output before upgrading. Old offsets cannot
+  distinguish later writes by another collector. On first use the collector rolls back
+  pending writes in current cursors before recording completion in `.prod-logs-migrated`.
+  A cursor read I/O error or a failure to recover embedded offsets stops the command
+  before it loads a stream, appends or prunes. Fix the reported file and rerun the
+  command. It retries migration under the shared lock. Malformed JSON supplies no
+  offsets and blocks only its own stream on load.
+  Leave the marker in place. After migration, a cursor read error or a restored cursor
+  with old offsets stops only its own stream. For old offsets, stop the collectors,
+  back up the cursors and dated logs, and compare the interrupted append with the
+  original log entries. Reconcile partial or duplicate lines and restore the matching
+  cursor without pending offsets before restarting. Applying old offsets can erase
+  later writes.
+  Under the shared lock, the collector recovers `.prod-logs-*.*.json.pending` journals
+  before loading a cursor, appending or pruning. It truncates unfinished writes to the
+  saved sizes or finishes renaming a committed journal to the cursor. An unrecoverable
+  journal stops these operations and the error names the file. Keep the journal when
+  investigating. Use regular files for logs, state and locks. The collector refuses to
+  follow symlinks when opening them.
+
+  Live collection needs [gcloud live tailing](https://cloud.google.com/logging/docs/reference/tools/gcloud-logging#live-tailing)
+  with the alpha component and gRPC. After reading history, the collector runs
+  `gcloud alpha logging tail`. After committing the first batch, even a duplicate,
+  it reads once from the end of the previous history snapshot through the time of
+  that first delivery. The tail stays open and the replay position stays put.
+  If the tail stays idle, a line received between history and subscription can wait
+  indefinitely for a delivery, suppression warning, exit or restart.
+  The collector replays history before reconnecting on suppression, exit or once
+  new deliveries in that subscription span five minutes of receive time.
+  The cursor keeps live insert IDs until history advances, then drops IDs
+  at or before the start of the two-minute overlap. Bursts and slow history progress
+  can still grow the cursor. The script's `--once` reads history
+  through ten seconds ago without starting a tail. In live mode, a failed read or nonzero
+  tail exit delays retry by 50–100% of `--interval` (default 5 seconds).
+
+  Pruning deletes dated production logs older than 14 days,
   then the oldest until the rest fit 2 GB. It counts and deletes regular files only: a
   folder or symlink named like a log stays, and a link's target is not sized. `--days` and
   `--max-mb` take a whole number of 0 or more, and `--days` needs a cutoff date that

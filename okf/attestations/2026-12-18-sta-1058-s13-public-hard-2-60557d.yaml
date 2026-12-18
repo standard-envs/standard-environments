@@ -1,0 +1,55 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T19:19:54.247970Z"
+  kind: reread
+  status: pass
+  method: "Compared section 6 lines 1127\u20131175 with scripts/prod_logs.py lines 116\u2013165, 197\u2013316, 336\u2013400, 468\u2013565 and 607\u2013657 for file handling, restart, replay, pruning and CLI flags. The rest of the runbook was not reread."
+  details: "Document the migration marker, journal rollback and promotion, symlink refusal, tail setup, replay delay and session ID storage."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T19:19:56.730776Z"
+  kind: reread
+  status: pass
+  method: "Compared lines 1628\u20131634 with scripts/prod_logs.py lines 35\u201338, 336\u2013355, 364\u2013369, 389\u2013418, 425\u2013435, 457\u2013460, 481\u2013494 and 512\u2013543 for the history floor, insert IDs, pipe events, suppression and failure delay. The rest of the architecture note was not reread."
+  details: "Replace the periodic logging read description with the tail lifecycle and replay window."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T19:21:44.982864Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, prod_logs, prod-logs, main-vm:logs, Cloud Logging, logging tail and logging read. Only the live-events source at line 9 matched. Read lines 1\u201357, not the remaining sections. The collector change does not alter documentation persistence or its live subjects."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T20:09:00.056644Z"
+  kind: reread
+  status: pass
+  method: "Compared lines 1154\u20131163 with scripts/prod_logs.py lines 33\u201339, 336\u2013405, 426\u2013445, 487\u2013501 and 519\u2013558. This reread covers the live collection paragraph."
+  details: "Describe the five-minute span of fresh deliveries, idle behavior and when history can drop old insert IDs."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T20:09:02.488532Z"
+  kind: reread
+  status: pass
+  method: "Compared lines 1628\u20131636 with scripts/prod_logs.py lines 33\u201339, 336\u2013405, 407\u2013445, 487\u2013501 and 519\u2013558. This reread covers the main-vm log collector entry."
+  details: "Document which fresh deliveries end a subscription and how the collector reaps the child before replay."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T20:48:52.858678Z"
+  kind: reread
+  status: pass
+  method: "Compared the live collection paragraph at 1154\u20131167 with scripts/prod_logs.py 78\u201399, 336\u2013405 and 520\u2013567. Other runbook sections were not revisited."
+  details: "One first-batch history read keeps the existing replay floor. An idle stream can delay a line indefinitely."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T20:48:55.305553Z"
+  kind: reread
+  status: pass
+  method: "Compared the main-vm log collector entry at 1628\u20131640 against scripts/prod_logs.py 336\u2013405, 409\u2013465, 476\u2013503 and 520\u2013567. No broader live-events reread."
+  details: "Describe the first delivery, duplicate IDs, idle wait and resubscription events."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T21:38:19.445522Z"
+  kind: reread
+  status: pass
+  method: "Compared the upgrade instructions at 1140\u20131153 with scripts/prod_logs.py 197\u2013213, 251\u2013280, 301\u2013309, 362\u2013366 and 575\u2013579. This reread covers cursor recovery alone."
+  details: "First-use read I/O errors stop migration before the marker. Malformed JSON and stale offsets after migration affect the owner. The runbook explains backup and reconciliation."

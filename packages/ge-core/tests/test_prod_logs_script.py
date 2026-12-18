@@ -14,6 +14,7 @@ import sys
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -191,7 +192,7 @@ class _Stop(Exception):
 
 
 def test_an_endless_stream_retries_a_failed_read_and_says_why(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review P2: a gcloud blip must not end the stream; Codex: and gcloud's own
     stderr names the cause, which `str(CalledProcessError)` leaves out."""
@@ -204,9 +205,16 @@ def test_an_endless_stream_retries_a_failed_read_and_says_why(
     naps: list[float] = []
 
     def nap(seconds: float) -> None:
+        """A second wait would be a sleep on the healthy path."""
         naps.append(seconds)
-        if len(naps) == 2:  # the retry's nap, then the caught-up pass's
-            raise _Stop
+        if len(naps) > 1:
+            pytest.fail("slept after successful catch-up")
+
+    def stop_on_tail(*args):
+        """Stop after history has recovered from the simulated read error."""
+        raise _Stop
+
+    monkeypatch.setattr(mod, "tail", stop_on_tail, raising=False)
 
     with pytest.raises(_Stop):
         mod.stream(
@@ -216,6 +224,7 @@ def test_an_endless_stream_retries_a_failed_read_and_says_why(
 
     assert _lines(tmp_path / "prod-api-2026-09-29.log") == ["2026-09-29T19:00:01Z kept"]
     assert "token expired" in capsys.readouterr().err
+    assert len(naps) == 1
 
 
 def test_a_one_shot_run_exits_on_a_failed_read(tmp_path: Path) -> None:
@@ -360,7 +369,7 @@ def test_a_burst_sharing_one_receive_time_is_read_in_one_call(tmp_path: Path) ->
     assert not [a for call in fake.calls for a in call if a.startswith("--limit")]
 
 
-def test_a_backlog_drains_before_the_stream_sleeps(
+def test_a_backlog_drains_before_the_stream_tails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Codex: sleeping after every narrowed window capped catch-up throughput."""
@@ -374,19 +383,29 @@ def test_a_backlog_drains_before_the_stream_sleeps(
             for i in range(1, 7)
         ],
     )  # fmt: skip
-    written_at_each_nap: list[int] = []
     log = tmp_path / "prod-api-2026-09-29.log"
+    written_at_tail = []
 
-    mod.stream(
-        fake, "p", "vm", mod.Cursor(mod.ns("2026-09-29T19:00:00Z")), tmp_path,
-        interval=5.0, passes=12,
-        sleep=lambda _: written_at_each_nap.append(len(_lines(log))),
-        clock=lambda: mod.ns("2026-09-29T19:01:00Z"),
-    )  # fmt: skip
+    def stop_after_history(*args):
+        """Capture the completed backlog before any live entry arrives."""
+        written_at_tail.append(len(_lines(log)))
+        raise _Stop
+
+    monkeypatch.setattr(mod, "tail", stop_after_history, raising=False)
+    with pytest.raises(_Stop):
+        mod.stream(
+            fake,
+            "p",
+            "vm",
+            mod.Cursor(mod.ns("2026-09-29T19:00:00Z")),
+            tmp_path,
+            interval=5.0,
+            sleep=lambda _: pytest.fail("slept after success"),
+            clock=lambda: mod.ns("2026-09-29T19:01:00Z"),
+        )
 
     assert len(_lines(log)) == 6
-    # No nap until the backlog was written; then one per caught-up pass.
-    assert written_at_each_nap and set(written_at_each_nap) == {6}
+    assert written_at_tail == [6]
 
 
 def test_a_long_outage_resumes_from_the_saved_cursor(tmp_path: Path) -> None:
@@ -713,6 +732,7 @@ def test_prune_drops_old_days_then_the_oldest_until_under_the_cap(
         "prod-api-2026-09-20.log",
     ]
     assert sorted(p.name for p in tmp_path.iterdir()) == [
+        ".prod-logs-migrated",
         ".prod-logs.lock",
         "api-2026-09-01.log",
         "prod-api-2026-09-29.log",
@@ -759,7 +779,9 @@ def test_a_symlink_does_not_count_its_targets_bytes_toward_the_cap(
     assert target.stat().st_size == 1_500_000
 
 
-def test_restart_preserves_another_streams_committed_lines(tmp_path: Path) -> None:
+def test_restart_preserves_another_streams_committed_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """B was already streaming when A crashed partway through its append."""
     mod = _load()
     a = tmp_path / ".prod-logs-p.a.json"
@@ -769,13 +791,28 @@ def test_restart_preserves_another_streams_committed_lines(tmp_path: Path) -> No
     floor = mod.ns("2026-09-29T19:55:00Z")
     cursor_b = mod.Cursor.load(b, floor)
     log.write_text("earlier\n")
-    mod.Cursor(floor, pending={log.name: log.stat().st_size}).save(a)
-    with log.open("a") as handle:
-        handle.write("partial")
+    source_a = FakeLogging(mod, [_entry("a", "api", stamp, stamp, "A")])
+    mod.Cursor(floor).save(a)
+
+    def partial(entries, logs):
+        """Crash with the shared output in an uncommitted state."""
+        with log.open("a") as handle:
+            handle.write("partial")
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mod, "append", partial)
+        with pytest.raises(OSError, match="interrupted"):
+            mod.poll(
+                source_a, "p", "a", mod.Cursor.load(a, floor), mod.ns(NOON), tmp_path, a
+            )
+    assert "pending" not in json.loads(a.read_text())
+    journal = tmp_path / ".prod-logs-p.a.json.pending"
+    assert json.loads(journal.read_text()) == {"pending": {log.name: len("earlier\n")}}
     source_b = FakeLogging(mod, [_entry("b", "api", stamp, stamp, "B")])
     mod.poll(source_b, "p", "b", cursor_b, mod.ns(NOON), tmp_path, b)
 
-    source_a = FakeLogging(mod, [_entry("a", "api", stamp, stamp, "A")])
+    assert not journal.exists()
     mod.poll(source_a, "p", "a", mod.Cursor.load(a, floor), mod.ns(NOON), tmp_path, a)
 
     assert _lines(log) == ["earlier", f"{stamp} B", f"{stamp} A"]
@@ -823,7 +860,7 @@ def test_prune_recovers_pending_bytes_before_sizing(tmp_path: Path) -> None:
     log = tmp_path / "prod-api-2026-09-29.log"
     log.write_bytes(b"y" * 600_000)
     state = tmp_path / ".prod-logs-p.vm@us-east1-b.json"
-    mod.Cursor(mod.ns(NOON), pending={log.name: 100}).save(state)
+    _legacy(state, mod.ns(NOON), {log.name: 100})
 
     removed = mod.prune(tmp_path, days=14, max_mb=1, today=date(2026, 9, 29))
 
@@ -839,7 +876,7 @@ def test_recovery_ignores_obsolete_hyphenated_journals(tmp_path: Path) -> None:
     log = tmp_path / "prod-api-2026-09-29.log"
     log.write_text("committed\n")
     legacy = tmp_path / ".prod-logs-p-us-east1-b-vm.json"
-    mod.Cursor(mod.ns(NOON), pending={log.name: 0}).save(legacy)
+    _legacy(legacy, mod.ns(NOON), {log.name: 0})
     saved = legacy.read_bytes()
 
     mod.prune(tmp_path, days=14, max_mb=1, today=date(2026, 9, 29))
@@ -857,9 +894,632 @@ def test_recovery_cannot_truncate_unrelated_files(tmp_path: Path, name: str) -> 
     if name != target.name:
         (tmp_path / name).symlink_to(target)
     state = tmp_path / ".prod-logs-p.vm.json"
-    mod.Cursor(mod.ns(NOON), pending={name: 0}).save(state)
+    _legacy(state, mod.ns(NOON), {name: 0})
 
     with pytest.raises(SystemExit, match="unreadable"):
         mod.Cursor.load(state, floor=mod.ns(NOON))
 
     assert target.read_text() == "dev log\n"
+
+
+def test_unreadable_cursor_is_local_to_its_owner(tmp_path: Path) -> None:
+    """A malformed cursor cannot block a second writer or a retention pass."""
+    mod = _load()
+    a = tmp_path / ".prod-logs-p.a.json"
+    b = tmp_path / ".prod-logs-p.b.json"
+    old = tmp_path / "prod-api-2026-07-01.log"
+    old.touch()
+    a.write_text("{")
+    stamp = "2026-09-29T19:59:00Z"
+    source = FakeLogging(mod, [_entry("b", "api", stamp, stamp, "B")])
+    floor = mod.ns("2026-09-29T19:55:00Z")
+    mod.poll(source, "p", "b", mod.Cursor.load(b, floor), mod.ns(NOON), tmp_path, b)
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == [f"{stamp} B"]
+    assert mod.prune(tmp_path, 14, 1, date(2026, 9, 29)) == [old]
+    with pytest.raises(SystemExit, match=a.name):
+        mod.Cursor.load(a, floor)
+    assert a.read_text() == "{"
+
+
+def _legacy(path: Path, at: int, pending: dict[str, int]) -> None:
+    """Reproduce the collector's pre-upgrade cursor during an append."""
+    path.write_text(json.dumps({"at": at, "seen": {}, "start": at, "pending": pending}))
+
+
+@pytest.mark.parametrize("operation", ["load", "append", "prune"])
+def test_migration_retries_cursor_io_before_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """A temporary read failure must leave rollback possible before B commits."""
+    mod = _load()
+    a = tmp_path / ".prod-logs-p.a.json"
+    b = tmp_path / ".prod-logs-p.b.json"
+    marker = tmp_path / ".prod-logs-migrated"
+    log = tmp_path / "prod-api-2026-09-29.log"
+    log.write_text("prior\npartial")
+    floor = mod.ns("2026-09-29T19:55:00Z")
+    _legacy(a, floor, {log.name: 6})
+    stamp = "2026-09-29T19:59:00Z"
+    source = FakeLogging(mod, [_entry("b", "api", stamp, stamp, "B")])
+    read = mod._read
+
+    def unreadable(path: Path) -> dict:
+        """Fail A's file read while leaving the marker and B readable."""
+        if path == a:
+            raise OSError("temporary read failure")
+        return read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mod, "_read", unreadable)
+        with pytest.raises(SystemExit, match=a.name):
+            if operation == "load":
+                mod.Cursor.load(b, floor)
+            elif operation == "append":
+                mod.poll(source, "p", "b", mod.Cursor(floor), mod.ns(NOON), tmp_path, b)
+            else:
+                mod.prune(tmp_path, 14, 0, date(2026, 9, 29))
+    assert not marker.exists()
+    assert not b.exists()
+    assert log.read_text() == "prior\npartial"
+    assert read(a)["pending"] == {log.name: 6}
+
+    mod.poll(source, "p", "b", mod.Cursor.load(b, floor), mod.ns(NOON), tmp_path, b)
+    assert read(marker) == {"version": 1}
+    assert "pending" not in read(a)
+    with monkeypatch.context() as patch:
+        patch.setattr(mod, "_read", unreadable)
+        assert mod.Cursor.load(b, floor).seen == {"b": mod.ns(stamp)}
+        assert mod.prune(tmp_path, 14, 1, date(2026, 9, 29)) == []
+        with pytest.raises(SystemExit, match=a.name):
+            mod.Cursor.load(a, floor)
+    assert _lines(log) == ["prior", f"{stamp} B"]
+
+
+def test_migration_precedes_other_writes_and_never_reuses_old_offsets(
+    tmp_path: Path,
+) -> None:
+    """Restoring pre-upgrade state must not erase later committed output."""
+    mod = _load()
+    a = tmp_path / ".prod-logs-p.a.json"
+    b = tmp_path / ".prod-logs-p.b.json"
+    log = tmp_path / "prod-api-2026-09-29.log"
+    log.write_text("prior\npartial")
+    stamp = "2026-09-29T19:59:00Z"
+    floor = mod.ns("2026-09-29T19:55:00Z")
+    _legacy(a, floor, {log.name: 6})
+    saved = a.read_bytes()
+    source = FakeLogging(mod, [_entry("b", "api", stamp, stamp, "B")])
+    mod.poll(source, "p", "b", mod.Cursor.load(b, floor), mod.ns(NOON), tmp_path, b)
+    assert json.loads(a.read_text()) == {"at": floor, "seen": {}, "start": floor}
+    a.write_bytes(saved)
+    mod.prune(tmp_path, 14, 1, date(2026, 9, 29))
+    assert _lines(log) == ["prior", f"{stamp} B"]
+    with pytest.raises(SystemExit, match=a.name) as stopped:
+        mod.Cursor.load(a, floor)
+    assert "delete" not in str(stopped.value).lower()
+    assert a.read_bytes() == saved
+    assert _lines(log) == ["prior", f"{stamp} B"]
+    assert stat.S_IMODE((tmp_path / ".prod-logs-migrated").stat().st_mode) == 0o600
+    assert (tmp_path / ".prod-logs.lock").read_bytes() == b""
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "{",
+        "{}",
+        '{"pending":{}}',
+        '{"at":1,"seen":{}}',
+        '{"pending":{"prod-api-2026-09-29.log":-1}}',
+    ],
+)
+def test_unrecoverable_journal_names_the_path_and_stops_prune(
+    tmp_path: Path, contents: str
+) -> None:
+    """A broken active journal leaves both the log and the journal intact."""
+    mod = _load()
+    log = tmp_path / "prod-api-2026-07-01.log"
+    log.write_text("keep")
+    journal = tmp_path / ".prod-logs-p.a.json.pending"
+    journal.write_text(contents)
+    with pytest.raises(SystemExit, match=str(journal)):
+        mod.prune(tmp_path, 14, 1, date(2026, 9, 29))
+    assert log.read_text() == "keep"
+    assert journal.read_text() == contents
+
+
+def test_commit_interrupted_before_cursor_rename_finishes_on_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After replacing rollback offsets, the new read position must be promoted."""
+    mod = _load()
+    state = tmp_path / ".prod-logs-p.a.json"
+    journal = state.with_name(state.name + ".pending")
+    stamp = "2026-09-29T19:59:00Z"
+    source = FakeLogging(mod, [_entry("a", "api", stamp, stamp, "one")])
+    floor = mod.ns("2026-09-29T19:55:00Z")
+    cursor = mod.Cursor.load(state, floor)
+    replace = os.replace
+
+    def crash_on_promotion(src, dst):
+        """Interrupt only the rename that follows the commit point."""
+        if src == journal and dst == state:
+            raise OSError("interrupted")
+        replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", crash_on_promotion)
+        with pytest.raises(OSError, match="interrupted"):
+            mod.poll(source, "p", "a", cursor, mod.ns(NOON), tmp_path, state)
+    assert json.loads(journal.read_text())["seen"] == {"a": mod.ns(stamp)}
+    recovered = mod.Cursor.load(state, floor)
+    assert not journal.exists()
+    assert recovered.seen == {"a": mod.ns(stamp)}
+    mod.poll(source, "p", "a", recovered, mod.ns(NOON) + 10**9, tmp_path, state)
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == [f"{stamp} one"]
+
+
+@pytest.mark.parametrize(
+    "site", ["append", "poll", "temp", "shared", "stream", "marker", "journal"]
+)
+def test_no_write_follows_a_symlink(tmp_path: Path, site: str) -> None:
+    """Refuse links before chmod, truncation or recording a rollback offset."""
+    mod = _load()
+    state = tmp_path / ".prod-logs-p.a.json"
+    journal = tmp_path / ".prod-logs-p.a.json.pending"
+    target = tmp_path / "target"
+    target.write_text("untouched")
+    target.chmod(0o644)
+    log = tmp_path / "prod-api-2026-09-29.log"
+    link = {
+        "append": log,
+        "poll": log,
+        "temp": tmp_path / f".{state.name}.tmp",
+        "shared": tmp_path / ".prod-logs.lock",
+        "stream": tmp_path / f"{state.name}.lock",
+        "marker": tmp_path / ".prod-logs-migrated",
+        "journal": journal,
+    }[site]
+    link.symlink_to(target)
+    stamp = "2026-09-29T19:59:00Z"
+    entry = _entry("a", "api", stamp, stamp, "one")
+    cursor = mod.Cursor(mod.ns("2026-09-29T19:55:00Z"))
+    with pytest.raises((OSError, SystemExit)):
+        if site == "append":
+            mod.append([entry], tmp_path)
+        elif site == "temp":
+            cursor.save(state)
+        elif site == "stream":
+            with mod.exclusive(state):
+                pytest.fail("locked a symlink")
+        else:
+            mod.poll(
+                FakeLogging(mod, [entry]),
+                "p",
+                "a",
+                cursor,
+                mod.ns(NOON),
+                tmp_path,
+                state,
+            )
+    assert target.read_text() == "untouched"
+    assert stat.S_IMODE(target.stat().st_mode) == 0o644
+    assert link.is_symlink()
+    if site != "journal":
+        assert not journal.exists()
+
+
+def test_sdk_objects_arrive_before_the_next_delimiter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """SDK 596.0.0 prints the next comma or closing bracket only on a later write."""
+    mod = _load()
+    stdout = (
+        '[\n  {\n    "insertId": "a",\n'
+        '    "jsonPayload": {\n      "message": "first"\n    }\n  }'
+    )
+    second = (
+        ',\n  {\n    "insertId": "b",\n'
+        '    "jsonPayload": {\n      "message": "second"\n    }\n  }\n]\n'
+    )
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.returncode = 0
+    process.wait.return_value = 0
+    popen = MagicMock(return_value=process)
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    delivered: list[str] = []
+
+    def chunks(child):
+        """Ensure the decoder yields without waiting for a comma or newline."""
+        yield False, stdout[:11]
+        yield False, stdout[11:]
+        assert delivered == ["a"]
+        yield True, "Initializing tail session.\n"
+        yield False, second
+
+    monkeypatch.setattr(mod, "_chunks", chunks, raising=False)
+    for batch in mod.tail("p", "vm", "us-east1-b"):
+        delivered.extend(entry["insertId"] for entry in batch)
+    assert delivered == ["a", "b"]
+    assert "Initializing tail session." in capsys.readouterr().err
+    command = popen.call_args.args[0]
+    assert command[:4] == ["gcloud", "alpha", "logging", "tail"]
+    assert 'logName="projects/p/logs/gcplogs-docker-driver"' in command[4]
+    assert 'jsonPayload.instance.name="vm"' in command[4]
+    assert 'resource.labels.zone="us-east1-b"' in command[4]
+    assert "--format=json" in command and "--project=p" in command
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_first_batch_recovers_handoff_before_eof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duplicate: bool
+) -> None:
+    """Even a duplicate proves the tail is active. Do one catch-up and keep it open."""
+    mod = _load()
+    start = mod.ns(NOON)
+    after = mod.rfc3339(start + 10**9)
+    stamp = NOON if duplicate else mod.rfc3339(start + 3 * 10**9)
+    first = _entry("first", "api", stamp, stamp, "first")
+    gap = _entry("gap", "api", after, after, "gap")
+    history = FakeLogging(mod, [first, gap])
+    state = tmp_path / ".prod-logs-p.vm.json"
+    floor = start - 60 * 10**9
+    ticks = iter([start, start + 3 * 10**9])
+
+    def deliver(*args):
+        """Stay on the first subscription, with no close or suppression event."""
+        assert len(history.calls) == 1
+        yield [first]
+        assert _lines(tmp_path / "prod-api-2026-09-29.log") == [
+            f"{stamp} first",
+            f"{after} gap",
+        ]
+        saved = mod.Cursor.load(state, floor)
+        assert saved.at == start - 10 * 10**9
+        assert set(saved.seen) == {"first", "gap"}
+        yield [first]
+        assert len(history.calls) == 2
+        assert (
+            'receiveTimestamp<="2026-09-29T20:00:03.000000000Z"' in history.queries[1]
+        )
+        assert 'resource.labels.zone="us-east1-b"' in history.queries[1]
+        raise _Stop
+
+    monkeypatch.setattr(mod, "tail", deliver)
+    with pytest.raises(_Stop):
+        mod.stream(
+            history,
+            "p",
+            "vm",
+            mod.Cursor(floor),
+            tmp_path,
+            zone="us-east1-b",
+            state=state,
+            interval=5,
+            clock=lambda: next(ticks),
+            sleep=lambda _: pytest.fail("healthy sleep"),
+        )
+
+
+@pytest.mark.parametrize("end", ["suppression", "eof", "failure"])
+def test_tail_restart_replays_the_session_not_just_the_latest_overlap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    """A late warning can describe a gap older than the overlap behind a live entry."""
+    mod = _load()
+    state = tmp_path / ".prod-logs-p.vm.json"
+    floor = mod.ns("2026-09-29T19:50:00Z")
+    start = mod.ns(NOON)
+    stamp = "2026-09-29T20:19:00Z"
+    missed = "2026-09-29T20:01:00Z"
+    recent = "2026-09-29T20:19:59Z"
+    live = _entry("live", "api", stamp, stamp, "live")
+    fake = FakeLogging(mod, [])
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.returncode = None if end == "suppression" else int(end == "failure")
+    process.wait.return_value = process.returncode
+    attempts = []
+    delays: list[float] = []
+
+    def launch(*args, **kwargs):
+        """Stop at the second subscription, after exactly one replay pass."""
+        attempts.append(len(fake.calls))
+        if len(attempts) == 2:
+            raise _Stop
+        return process
+
+    def chunks(child):
+        """Deliver a repeated entry, make the gap visible, then end this session."""
+        wire = {
+            "insert_id": live["insertId"],
+            "json_payload": live["jsonPayload"],
+            "receive_timestamp": live["receiveTimestamp"],
+            "timestamp": live["timestamp"],
+        }
+        yield False, json.dumps([wire, wire], indent=2)
+        assert len(fake.calls) == 3
+        assert 'receiveTimestamp<="2026-09-29T20:19:00.000000000Z"' in fake.queries[2]
+        saved = mod.Cursor.load(state, floor)
+        assert saved.at == start - 10 * 10**9
+        assert saved.seen == {"live": mod.ns(stamp)}
+        fake.entries.extend(
+            [
+                live,
+                _entry("lost", "api", missed, missed, "lost"),
+                _entry("recent", "api", recent, recent, "recent"),
+            ]
+        )
+        if end == "suppression":
+            yield True, "ERROR: (gcloud.alpha.logging.tail) Suppress"
+            yield True, "ed 3 entries due to Logging API backend rate limit.\n"
+            pytest.fail("continued reading a suppressed tail")
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(mod, "_chunks", chunks, raising=False)
+    ticks = iter([start, mod.ns(stamp), mod.ns("2026-09-29T20:20:00Z")])
+    with pytest.raises(_Stop):
+        mod.stream(
+            fake,
+            "p",
+            "vm",
+            mod.Cursor(floor),
+            tmp_path,
+            state=state,
+            interval=5,
+            sleep=delays.append,
+            clock=lambda: next(ticks),
+        )
+    assert attempts == [2, 8]
+    assert 'receiveTimestamp>"2026-09-29T19:57:50.000000000Z"' in fake.queries[3]
+    assert len(delays) == (1 if end == "failure" else 0)
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == [
+        f"{stamp} live",
+        f"{missed} lost",
+        f"{recent} recent",
+    ]
+    if end == "suppression":
+        process.kill.assert_called_once()
+    process.wait.assert_called()
+
+
+def test_chunks_preserve_split_utf8_and_drain_both_pipes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A multibyte message can cross reads while diagnostics are pending."""
+    mod = _load()
+    process = MagicMock()
+    process.stdout.read1.side_effect = [b"\xc3", b"\xa9", b""]
+    process.stderr.read1.side_effect = [b"notice\n", b""]
+    selector = MagicMock()
+    selector.__enter__.return_value = selector
+    stdout, stderr = (
+        MagicMock(fileobj=process.stdout, data=False),
+        MagicMock(fileobj=process.stderr, data=True),
+    )
+    selector.get_map.side_effect = [True, True, True, False]
+    selector.select.side_effect = [
+        [(stdout, 1), (stderr, 1)],
+        [(stdout, 1), (stderr, 1)],
+        [(stdout, 1)],
+    ]
+    monkeypatch.setattr("selectors.DefaultSelector", lambda: selector)
+    parts = list(mod._chunks(process))
+    assert "".join(text for error, text in parts if not error) == "é"
+    assert "".join(text for error, text in parts if error) == "notice\n"
+    assert all(
+        not call.args and not call.kwargs for call in selector.select.call_args_list
+    )
+
+
+def test_interrupted_tail_is_reaped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stop while blocked on output must unwind and reap the child."""
+    mod = _load()
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.returncode = None
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: process)
+
+    def stop(child):
+        """Simulate termination while waiting on a healthy idle tail."""
+        signal.raise_signal(signal.SIGTERM)
+        pytest.fail("termination ignored")
+
+    monkeypatch.setattr(mod, "_chunks", stop, raising=False)
+    previous = signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    try:
+        with pytest.raises(SystemExit):
+            list(mod.tail("p", "vm", None))
+        assert signal.getsignal(signal.SIGTERM) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    process.kill.assert_called_once()
+    process.wait.assert_called_once()
+
+
+def test_restart_after_live_delivery_replays_earlier_gap_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A process restart must retain the history anchor even without a warning."""
+    mod = _load()
+    floor = mod.ns("2026-09-29T19:50:00Z")
+    state = tmp_path / ".prod-logs-p.vm.json"
+    stamp = "2026-09-29T20:18:00Z"
+    earlier = "2026-09-29T20:01:00Z"
+    live = _entry("a", "api", stamp, stamp, "one")
+    source = FakeLogging(mod, [])
+
+    def interrupted(*args):
+        """Exit immediately after the first live write."""
+        yield [live]
+        raise _Stop
+
+    monkeypatch.setattr(mod, "tail", interrupted, raising=False)
+    with pytest.raises(_Stop):
+        mod.stream(
+            source,
+            "p",
+            "vm",
+            mod.Cursor(floor),
+            tmp_path,
+            state=state,
+            interval=5,
+            sleep=lambda _: pytest.fail("healthy sleep"),
+            clock=lambda: mod.ns(NOON),
+        )
+    source.entries.extend([live, _entry("b", "api", earlier, earlier, "two")])
+    mod.stream(
+        source,
+        "p",
+        "vm",
+        mod.Cursor.load(state, floor),
+        tmp_path,
+        state=state,
+        interval=5,
+        passes=1,
+        clock=lambda: mod.ns("2026-09-29T20:20:00Z"),
+    )
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == [
+        f"{stamp} one",
+        f"{earlier} two",
+    ]
+
+
+def test_hour_of_fresh_entries_resubscribes_only_after_a_full_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One entry per minute exercises ten complete live windows and an older gap."""
+    mod = _load()
+    start = mod.ns(NOON)
+    state = tmp_path / ".prod-logs-p.vm.json"
+    history = FakeLogging(mod, [])
+    minute = 0
+    subscriptions: list[int] = []
+    saved_counts: list[int] = []
+
+    def deliver(*args):
+        """Expose the missed entry in history while streaming each other ID once."""
+        nonlocal minute
+        subscriptions.append(minute)
+        saved_counts.append(len(mod.Cursor.load(state, start).seen))
+        while minute < 60:
+            minute += 1
+            stamp = mod.rfc3339(start + minute * 60 * 10**9)
+            entry = _entry(str(minute), "api", stamp, stamp, str(minute))
+            history.entries.append(entry)
+            if minute == 2:
+                continue
+            yield [entry]
+            saved_counts.append(len(mod.Cursor.load(state, start).seen))
+        raise _Stop
+
+    monkeypatch.setattr(mod, "tail", deliver)
+    with pytest.raises(_Stop):
+        mod.stream(
+            history,
+            "p",
+            "vm",
+            mod.Cursor(start),
+            tmp_path,
+            state=state,
+            interval=5,
+            sleep=lambda _: pytest.fail("healthy sleep"),
+            clock=lambda: start + (minute * 60 + 10) * 10**9,
+        )
+
+    assert subscriptions == list(range(0, 61, 6))
+    assert max(saved_counts) <= 7  # Two minutes of overlap and five live minutes.
+    lines = _lines(tmp_path / "prod-api-2026-09-29.log")
+    assert sorted(int(line.split()[-1]) for line in lines) == list(range(1, 61))
+    assert mod.Cursor.load(state, start).at == start + 3600 * 10**9
+
+
+def test_window_uses_only_fresh_receive_times_and_reaps_before_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A duplicate and idle time cannot trigger replay. An out-of-order batch can."""
+    mod = _load()
+    state = tmp_path / ".prod-logs-p.vm.json"
+    start = mod.ns(NOON)
+    prior = _entry("old", "api", NOON, NOON, "old")
+    late = _entry("late", "api", NOON, "2026-09-29T20:30:00Z", "late")
+    early = _entry("early", "api", NOON, "2026-09-29T20:25:00Z", "early")
+    extra = _entry("extra", "api", NOON, "2026-09-29T20:27:00Z", "extra")
+    history = FakeLogging(mod, [prior])
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.returncode = None
+    launch = MagicMock(return_value=process)
+    monkeypatch.setattr(subprocess, "Popen", launch)
+
+    def chunks(child):
+        """Deliver the boundary entry followed by another entry in the same chunk."""
+        yield False, json.dumps([late])
+        yield False, json.dumps([prior])
+        yield False, json.dumps([early, extra])
+        pytest.fail("kept reading the child after a complete window")
+
+    def interrupt(args):
+        """Allow the initial read and live catch-up, then interrupt after reaping."""
+        if len(history.calls) < 2:
+            process.kill.assert_not_called()
+            return history(args)
+        process.kill.assert_called_once()
+        process.wait.assert_called_once()
+        raise _Stop
+
+    monkeypatch.setattr(mod, "_chunks", chunks)
+    floor = start - 60 * 10**9
+    ticks = iter(
+        [start, mod.ns(late["receiveTimestamp"]), mod.ns("2026-09-29T20:31:00Z")]
+    )
+    with pytest.raises(_Stop):
+        mod.stream(
+            interrupt,
+            "p",
+            "vm",
+            mod.Cursor(floor),
+            tmp_path,
+            state=state,
+            interval=5,
+            sleep=lambda _: pytest.fail("healthy sleep"),
+            clock=lambda: next(ticks),
+        )
+    saved = mod.Cursor.load(state, floor)
+    assert saved.at == start - 10 * 10**9
+    assert set(saved.seen) == {"old", "late", "early", "extra"}
+    assert launch.call_args.kwargs["stdin"] == subprocess.DEVNULL
+    history.entries.extend([early, extra, late])
+    mod.stream(
+        history,
+        "p",
+        "vm",
+        saved,
+        tmp_path,
+        state=state,
+        interval=5,
+        passes=1,
+        clock=lambda: mod.ns("2026-09-29T20:31:00Z"),
+    )
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == [
+        f"{NOON} {name}" for name in ("old", "late", "early", "extra")
+    ]
+
+
+def test_replay_without_history_progress_keeps_delayed_live_ids(tmp_path: Path) -> None:
+    """A reconnect inside the lag must not forget a late live entry yet."""
+    mod = _load()
+    start = mod.ns(NOON)
+    stamp = "2026-09-29T19:57:00Z"
+    late = _entry("late", "api", stamp, stamp, "late")
+    cursor = mod.Cursor(start, start=mod.ns("2026-09-29T19:55:00Z"))
+    state = tmp_path / ".prod-logs-p.vm.json"
+    history = FakeLogging(mod, [])
+
+    mod._write([late], cursor, tmp_path, state)
+    mod.poll(history, "p", "vm", cursor, start + 10**9, tmp_path, state, live=True)
+    saved = mod.Cursor.load(state, start)
+    mod._write([late], saved, tmp_path, state)
+
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == [f"{stamp} late"]
