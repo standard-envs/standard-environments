@@ -984,7 +984,8 @@ build time without editing public table or query declarations for each new featu
   (`viewerArgs`, `lowerUuid`, `ownedBy`, `billingOwnedBy`), deriving both `queries` and
   `KEYED_QUERIES` together from `services/zero/src/queries-extensions.ts`
   (`createExtraQueries`) so each extension query stays paired with its Zod validator and
-  schema type and cannot reuse a core query name at compile time or runtime
+  schema type, preserves its typed call arguments through `ExtraQueryNamespaces`, and
+  cannot reuse a core query name at compile time or runtime
   (`composeQueries` throws on any `namespace.query` key already in `CORE_KEYED_QUERIES`).
   `services/zero/src/handler.ts` keeps the module's composed registry as its default and
   accepts an optional `QueryRegistry` constructed via

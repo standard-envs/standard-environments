@@ -1090,8 +1090,8 @@ export type ExtraQueryNamespaces<
   TSchema extends ZeroSchema = Schema,
 > = {
   readonly [NS in keyof T]: NS extends keyof CoreQueryTree
-    ? {readonly [K in keyof T[NS]]: K extends keyof CoreQueryTree[NS] ? never : ValidatedQueryDefinition<AnyQueryDefinition, TSchema>}
-    : {readonly [K in keyof T[NS]]: ValidatedQueryDefinition<AnyQueryDefinition, TSchema>};
+    ? {readonly [K in keyof T[NS]]: K extends keyof CoreQueryTree[NS] ? never : T[NS][K]}
+    : {readonly [K in keyof T[NS]]: T[NS][K]};
 };
 
 /** Define one Zero query with its Zod argument validator and schema type bound on the returned definition. */

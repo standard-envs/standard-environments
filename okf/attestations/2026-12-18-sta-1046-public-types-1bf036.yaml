@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  by: "agent9/sta-1046-public-types"
+  at: "2026-12-18T17:47:53.777409Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the 4 notes with rg for ExtraQueryNamespaces, composeQueries, defineValidatedQuery, and queries-extensions (0 matches); none of the 4 notes was re-read in full."
+  details: "Changed only ExtraQueryNamespaces type preservation in services/zero/src/queries.ts:1093-1094; core query definitions and runtime behavior are unchanged."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "agent9/sta-1046-public-types"
+  at: "2026-12-18T17:47:53.777409Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the 4 notes with rg for ExtraQueryNamespaces, composeQueries, defineValidatedQuery, and queries-extensions (0 matches); none of the 4 notes was re-read in full."
+  details: "Changed only ExtraQueryNamespaces type preservation in services/zero/src/queries.ts:1093-1094; core query definitions and runtime behavior are unchanged."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "agent9/sta-1046-public-types"
+  at: "2026-12-18T17:47:53.777409Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the 4 notes with rg for ExtraQueryNamespaces, composeQueries, defineValidatedQuery, and queries-extensions (0 matches); none of the 4 notes was re-read in full."
+  details: "Changed only ExtraQueryNamespaces type preservation in services/zero/src/queries.ts:1093-1094; core query definitions and runtime behavior are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-1046-public-types"
+  at: "2026-12-18T17:47:53.777409Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the 4 notes with rg for ExtraQueryNamespaces, composeQueries, defineValidatedQuery, and queries-extensions (0 matches); none of the 4 notes was re-read in full."
+  details: "Changed only ExtraQueryNamespaces type preservation in services/zero/src/queries.ts:1093-1094; core query definitions and runtime behavior are unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-1046-public-types"
+  at: "2026-12-18T17:48:32.108861Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with rg for ExtraQueryNamespaces, composeQueries, defineValidatedQuery, and queries-extensions (0 matches); neither note was re-read in full."
+  details: "Updated only the Build-time composition seams (STA-1046) sentence in okf/architectures/zero-display-sync.md:986-988; public schema, queries, and runtime behavior are unchanged."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-1046-public-types"
+  at: "2026-12-18T17:48:32.108861Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with rg for ExtraQueryNamespaces, composeQueries, defineValidatedQuery, and queries-extensions (0 matches); neither note was re-read in full."
+  details: "Updated only the Build-time composition seams (STA-1046) sentence in okf/architectures/zero-display-sync.md:986-988; public schema, queries, and runtime behavior are unchanged."
