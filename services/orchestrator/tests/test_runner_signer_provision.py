@@ -279,7 +279,9 @@ def provision_activation_host(tmp_path):
         else 'ln -sfn "${RELEASE}"'
     )
     recovery = content.split("flock 9\n", 1)[1].split("id ge-runner-builder", 1)[0]
-    activation = recovery + marker + content.split(marker, 1)[1]
+    loop = content.index("ge-runner-release.timer ge-runner-release.service; do")
+    legacy = content[content.rindex("\n", 0, loop) + 1 :].split("\ndone\n", 1)[0]
+    activation = recovery + legacy + "\ndone\n" + marker + content.split(marker, 1)[1]
     old, candidate = tmp_path / "old", tmp_path / "candidate"
     old.mkdir()
     candidate.mkdir()
@@ -309,6 +311,8 @@ def provision_activation_host(tmp_path):
     control = bindir / "systemctl"
     control.write_text(
         "#!/bin/sh\n"
+        # No legacy release units are loaded on the host any more.
+        'if [ "$1" = cat ]; then exit 1; fi\n'
         f'echo "$*" >> "{calls}"\n'
         'if [ "$1" = is-active ]; then\n'
         '  if [ "${FAIL_ACTIVITY_QUERY:-0}" = 1 ]; then exit 1; fi\n'
@@ -376,7 +380,9 @@ def provision_activation_host(tmp_path):
     )
     uv.chmod(0o755)
     executable = tmp_path / "activate.sh"
-    executable.write_text("set -euo pipefail\n" + _on_host(activation, tmp_path))
+    executable.write_text(
+        f"set -euo pipefail\ncd {tmp_path}\n" + _on_host(activation, tmp_path)
+    )
     source = tmp_path / "source.git"
     _git(tmp_path, "init", "--bare", "-q", str(source))
     env = {
@@ -887,7 +893,7 @@ def test_provision_quiesces_legacy_release_timer_before_git_setup(tmp_path):
     """The removed release automation is stopped before manual checkout mutation."""
     script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
     content = script.read_text()
-    marker = "for unit in ge-runner-release.timer ge-runner-release.service; do"
+    marker = "for legacy in ge-runner-release.timer ge-runner-release.service; do"
     migration = (
         marker + content.split(marker, 1)[1].split(': "${RELEASE:', 1)[0]
         if marker in content

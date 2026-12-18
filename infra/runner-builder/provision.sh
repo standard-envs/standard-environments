@@ -107,11 +107,11 @@ if [[ ${1:-} == prepare ]]; then
   echo "Register ${config}/{ge,harbor}-read-only.pub as read-only GitHub deploy keys."
   exit 0
 fi
-for unit in ge-runner-release.timer ge-runner-release.service; do
-  if systemctl cat "${unit}" >/dev/null 2>&1; then
-    systemctl disable --now "${unit}"
+for legacy in ge-runner-release.timer ge-runner-release.service; do
+  if systemctl cat "${legacy}" >/dev/null 2>&1; then
+    systemctl disable --now "${legacy}"
   fi
-  rm -f "/etc/systemd/system/${unit}"
+  rm -f "/etc/systemd/system/${legacy}"
 done
 systemctl daemon-reload
 : "${RELEASE:?set RELEASE to the reviewed Git checkout on this VM}"
