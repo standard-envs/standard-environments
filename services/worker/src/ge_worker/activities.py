@@ -216,9 +216,12 @@ class JobActivities:
         *,
         host_queue: str | None,
         recovery: tuple[RecoveryStep, ...] = (),
+        identity_recovery: tuple[RecoveryStep, ...] | None = None,
     ) -> None:
         """Bind job steps and ordered recovery work for this process."""
         self._recovery = recovery
+        #: None keeps the built-in identity steps; a tuple replaces them.
+        self._identity_recovery = identity_recovery
         self._service = service
         self._client = client
         self._temporal = temporal
@@ -799,10 +802,15 @@ class JobActivities:
     # splitting them back or inventing per-step timeout caps (Code rule 12).
     def _reconcile_steps(self) -> tuple[RecoveryStep, ...]:
         """Isolated recovery steps folded into the deployment's single reconcile."""
+        identity = self._identity_recovery
+        if identity is None:
+            identity = (
+                ("workos_deletions", self._service.reconcile_workos_deletions),
+                ("workos_revocations", self._service.reconcile_workos_revocations),
+            )
         return (
             ("gateway_sync_asks", self._service.wake_gateway_sync_asks),
-            ("workos_deletions", self._service.reconcile_workos_deletions),
-            ("workos_revocations", self._service.reconcile_workos_revocations),
+            *identity,
             ("local_recovery", self.recover_local),
             ("image_build_progress", self._service.recover_image_build_progress),
             ("campaigns", self._service.reconcile_campaigns_residual),

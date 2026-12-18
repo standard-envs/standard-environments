@@ -1552,6 +1552,75 @@ async def test_only_a_control_worker_runs_expiring_sessions_start_pass(
         await asyncio.gather(running, return_exceptions=True)
 
 
+def _record_passes(monkeypatch) -> list:
+    """The callback of each pass the worker starts, in order."""
+    order: list = []
+    created = asyncio.create_task
+
+    def record(coroutine):
+        """Keep the callback a supervised pass closes over."""
+        if coroutine.cr_code.co_name == "invoke":
+            order.append(coroutine.cr_frame.f_locals["callback"])
+        return created(coroutine)
+
+    monkeypatch.setattr(asyncio, "create_task", record)
+    return order
+
+
+def _identity_slot(callbacks: list) -> list:
+    """The callbacks between campaign reconcile and runner image preparation."""
+    names = [getattr(callback, "func", callback) for callback in callbacks]
+    before = names.index(main._reconcile_campaigns_at_start)
+    after = names.index(main._prepare_runner_images_at_start)
+    return names[before + 1 : after]
+
+
+async def test_identity_startup_order(lifecycle, monkeypatch):
+    """Omitting the field keeps the built-in pass between its two neighbours."""
+    order = _record_passes(monkeypatch)
+    await _serve_until_entered(lifecycle)
+    assert _identity_slot(order) == [main._sync_workos_identities_at_start]
+    lifecycle.service.sync_workos_identities.assert_awaited()
+
+
+@pytest.mark.parametrize("replacement", ["one", "none"])
+async def test_identity_startup_replacement(lifecycle, monkeypatch, replacement):
+    """A tuple replaces the built-in pass, and () starts nothing in its slot."""
+    order = _record_passes(monkeypatch)
+    ran: list[str] = []
+
+    async def once():
+        """Record that the replacement ran."""
+        ran.append("replacement")
+
+    registered = (("replacement", once),) if replacement == "one" else ()
+
+    @asynccontextmanager
+    async def bind(_context):
+        """Replace the built-in identity startup."""
+        yield WorkerRegistration(identity_startup=registered)
+
+    await _serve_until_entered(lifecycle, bind)
+    slot = _identity_slot(order)
+    assert slot == ([once] if replacement == "one" else [])
+    assert main._sync_workos_identities_at_start not in slot
+    lifecycle.service.sync_workos_identities.assert_not_awaited()
+    assert ran == (["replacement"] if replacement == "one" else [])
+
+
+async def _serve_until_entered(lifecycle, factory=None):
+    """Serve until the worker enters, then stop it."""
+    running = asyncio.create_task(main.serve(lifecycle.settings, factory=factory))
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
 @pytest.mark.parametrize("registered", [True, False], ids=["registered", "built-in"])
 async def test_startup_pass_failure_stops_worker(lifecycle, registered):
     """An unhandled failure stops serving and reaches the caller after cleanup."""

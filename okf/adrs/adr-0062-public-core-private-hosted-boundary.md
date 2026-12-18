@@ -121,8 +121,10 @@ running product or its data.
    `ge_worker.main.main(factory=..., oidc_factory=...)` accepts the same identity
    factory for job workers and a [worker registration](../runbooks/worker-loop.md#start-and-inspect)
    for the scopes the process serves. Omitting these arguments keeps the built-in
-   registrations. STA-1044 owns the private repository and pin, and STA-1046 owns
-   web and Zero composition.
+   registrations. `identity_startup` and `identity_recovery` on that registration
+   replace the built-in identity startup pass and its two recovery steps; leaving
+   either unset keeps it (STA-1056). STA-1044 owns the private repository and pin,
+   and STA-1046 owns web and Zero composition.
 
    Pass the same `launch_admission=` and `compute_accounting=` callables to
    `ge_api.main.create_app`, `ge_worker.main.main` and `ge_api.cli.main`. Each ASGI

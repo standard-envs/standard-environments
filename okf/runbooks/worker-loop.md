@@ -495,6 +495,8 @@ retry through `retry_beside`. Shutdown cancels unfinished startup passes and wai
 consumers alongside the Temporal drain. A fail-fast signal also cancels the
 registered consumers. Put ordered recovery callbacks in `recovery` to share the
 [deployment reconcile](../architectures/temporal-orchestration.md#task-queues).
+Set `identity_startup` or `identity_recovery` to replace the built-in identity
+startup pass and its two recovery steps; leave either unset and that one runs.
 
 With the [Stripe meter key and name](main-vm.md#2-fill-the-secrets) configured,
 the control worker starts one Stripe usage drain under that lease. It reads

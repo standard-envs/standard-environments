@@ -657,6 +657,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
             client,
             temporal,
             recovery=control.recovery,
+            identity_recovery=control.identity_recovery,
             host_queue=host_queue_for(
                 settings, temporal, get_settings().runner_work_dir
             ),
@@ -1094,11 +1095,16 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                     _reconcile_campaigns_at_start,
                     service,
                 )
-                start_pass(
-                    "workos identity sync at start",
-                    _sync_workos_identities_at_start,
-                    service,
-                )
+                identity_startup = control.identity_startup
+                if identity_startup is None:
+                    identity_startup = (
+                        (
+                            "workos identity sync at start",
+                            partial(_sync_workos_identities_at_start, service),
+                        ),
+                    )
+                for name, callback in identity_startup:
+                    start_pass(name, callback)
                 start_pass(
                     "runner image preparation",
                     _prepare_runner_images_at_start,

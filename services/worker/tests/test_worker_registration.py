@@ -99,6 +99,64 @@ async def test_recovery_preserves_order_counts_and_failure_isolation(monkeypatch
     assert calls == ["gateway", "broken", "recover", "reviews"]
 
 
+# The order a control worker reconciles today. A replacement keeps its neighbours.
+IDENTITY_RECOVERY_BEFORE = "gateway_sync_asks"
+IDENTITY_RECOVERY_AFTER = "local_recovery"
+BUILT_IN_IDENTITY_RECOVERY = ("workos_deletions", "workos_revocations")
+
+
+def _between(names: list[str], before: str, after: str) -> list[str]:
+    """The names strictly between two neighbours, which must both be present."""
+    return names[names.index(before) + 1 : names.index(after)]
+
+
+def test_omitted_identity_keeps_today_recovery_order():
+    """None keeps the built-in recovery between its neighbours."""
+    recovery = [
+        name
+        for name, _ in JobActivities(
+            Mock(), Mock(), TemporalSettings(), host_queue=None
+        )._reconcile_steps()
+    ]
+    assert _between(recovery, IDENTITY_RECOVERY_BEFORE, IDENTITY_RECOVERY_AFTER) == (
+        list(BUILT_IN_IDENTITY_RECOVERY)
+    )
+
+
+def test_identity_replacement_takes_the_built_in_slots():
+    """A registration's identity callbacks stand where the built-ins do."""
+
+    async def replacement():
+        """Stand in for one built-in identity callback."""
+        return 0
+
+    service = Mock()
+    service.sync_workos_identities = AsyncMock(return_value=0)
+    replaced = JobActivities(
+        service,
+        Mock(),
+        TemporalSettings(),
+        host_queue=None,
+        identity_recovery=(("replacement", replacement),),
+    )
+    names = [name for name, _ in replaced._reconcile_steps()]
+    assert _between(names, IDENTITY_RECOVERY_BEFORE, IDENTITY_RECOVERY_AFTER) == [
+        "replacement"
+    ]
+    for built_in in BUILT_IN_IDENTITY_RECOVERY:
+        assert built_in not in names
+
+    empty = JobActivities(
+        service, Mock(), TemporalSettings(), host_queue=None, identity_recovery=()
+    )
+    empty_names = [name for name, _ in empty._reconcile_steps()]
+    assert (
+        _between(empty_names, IDENTITY_RECOVERY_BEFORE, IDENTITY_RECOVERY_AFTER) == []
+    )
+    for built_in in (*BUILT_IN_IDENTITY_RECOVERY, "replacement"):
+        assert built_in not in empty_names
+
+
 def test_entrypoint_forwards_factory_under_watchdog(monkeypatch):
     """The original application can register its factory through main and run."""
 
