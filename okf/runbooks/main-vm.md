@@ -1138,11 +1138,29 @@ undo what was done, newest first:
   files are no longer used and can be deleted). The stream writes log and cursor files with
   mode `0600`. Each stream keeps its own cursor lock. Streams and `mise run main-vm:logs:prune`
   share `logs/.prod-logs.lock` because different projects and VMs write to the same dated files.
-  Before appending or pruning, the command rolls back unfinished batches from current cursors.
-  It holds the lock until it saves the new cursor or finishes pruning. An unreadable current
-  cursor can therefore stop another stream or prune. Stop older collectors before upgrading.
-  If one was interrupted, back up the logs first because its saved offsets cannot distinguish
-  later writes by another collector. Pruning deletes dated production logs older than 14 days,
+  Stop older collectors and back up interrupted output before upgrading. Old offsets cannot
+  distinguish later writes by another collector. On first use the collector rolls back
+  pending writes in readable current cursors and records completion in `.prod-logs-migrated`.
+  Leave that marker in place. A restored cursor with old offsets stops its own stream.
+  A cursor the collector cannot read supplies no offsets and blocks its owner on load.
+  If it finds embedded offsets it cannot recover during migration, the command stops.
+  Under the shared lock, the collector recovers `.prod-logs-*.*.json.pending` journals
+  before loading a cursor, appending or pruning. It truncates unfinished writes to the
+  saved sizes or finishes renaming a committed journal to the cursor. An unrecoverable
+  journal stops these operations and the error names the file. Keep the journal when
+  investigating. Use regular files for logs, state and locks. The collector refuses to
+  follow symlinks when opening them.
+
+  Live collection needs [gcloud live tailing](https://cloud.google.com/logging/docs/reference/tools/gcloud-logging#live-tailing)
+  with the alpha component and gRPC. After reading history, the collector runs
+  `gcloud alpha logging tail`. On suppression or exit it reads history again before
+  reconnecting. A line received between history and subscription can wait for that replay.
+  The cursor keeps insert IDs from the two-minute overlap and the live session, so its size
+  grows until replay advances the history position. The script's `--once` reads history
+  through ten seconds ago without starting a tail. In live mode, a failed read or nonzero
+  tail exit delays retry by 50–100% of `--interval` (default 5 seconds).
+
+  Pruning deletes dated production logs older than 14 days,
   then the oldest until the rest fit 2 GB. It counts and deletes regular files only: a
   folder or symlink named like a log stays, and a link's target is not sized. `--days` and
   `--max-mb` take a whole number of 0 or more, and `--days` needs a cutoff date that

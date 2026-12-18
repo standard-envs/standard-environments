@@ -4,18 +4,25 @@ logs/prod-<service>-<date>.log, beside the files the dev tasks tee to."""
 from __future__ import annotations
 
 import argparse
+import codecs
 import fcntl
 import json
 import os
+import random
+import re
+import selectors
 import signal
+import stat
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Iterable, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from io import BufferedReader
 from pathlib import Path
+from typing import cast
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LOGS = REPO_ROOT / "logs"
@@ -59,6 +66,15 @@ def rfc3339(nanos: int) -> str:
     return f"{whole}.{fraction:09d}Z"
 
 
+def _filter(project: str, instance: str, zone: str | None) -> str:
+    """Use the same VM and optional zone in history and tail requests."""
+    return (
+        f'logName="projects/{project}/logs/{LOG_NAME}" '
+        f'AND jsonPayload.instance.name="{instance}"'
+        + (f' AND resource.labels.zone="{zone}"' if zone else "")
+    )
+
+
 def read_window(
     run: Gcloud,
     project: str,
@@ -70,10 +86,8 @@ def read_window(
     """Every entry received in (after, until]: receive time, since a late entry keeps
     its own earlier timestamp and a timestamp cursor would skip it."""
     query = (
-        f'logName="projects/{project}/logs/{LOG_NAME}" '
-        f'AND jsonPayload.instance.name="{instance}" '
-        + (f'AND resource.labels.zone="{zone}" ' if zone else "")
-        + f'AND timestamp>="{rfc3339(after - _nanos(RETENTION))}" '
+        f"{_filter(project, instance, zone)} "
+        f'AND timestamp>="{rfc3339(after - _nanos(RETENTION))}" '
         f'AND receiveTimestamp>"{rfc3339(after)}" '
         f'AND receiveTimestamp<="{rfc3339(until)}"'
     )
@@ -94,7 +108,26 @@ def service_of(entry: dict[str, object]) -> str:
 
 
 def log_path(entry: dict[str, object], logs: Path) -> Path:
-    return logs / f"prod-{service_of(entry)}-{str(entry.get('timestamp', ''))[:10]}.log"
+    """Select the dated file used by append and its rollback journal."""
+    name = f"prod-{service_of(entry)}-{str(entry.get('timestamp', ''))[:10]}.log"
+    return _target(logs, name)
+
+
+def _target(logs: Path, name: str) -> Path:
+    """Restrict both writes and rollback to dated log files in this directory."""
+    path = logs / name
+    if path.name != name or not path.match(LOG_PATTERN):
+        raise ValueError(f"invalid pending log {name!r}")
+    return path
+
+
+def _open_file(path: str, flags: int) -> int:
+    """Open a private regular file without following links or blocking on a FIFO."""
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(f"{path} is not a regular file")
+    return fd
 
 
 def append(entries: Iterable[dict[str, object]], logs: Path) -> None:
@@ -109,108 +142,173 @@ def append(entries: Iterable[dict[str, object]], logs: Path) -> None:
             f"{stamp} {str(message).rstrip()}\n"
         )
     for path, lines in handles.items():
-        with os.fdopen(
-            os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600),
-            "a",
-            encoding="utf-8",
-        ) as handle:
+        with open(path, "a", encoding="utf-8", opener=_open_file) as handle:
             os.fchmod(handle.fileno(), 0o600)
             handle.writelines(lines)
 
 
+def _read(path: Path) -> dict:
+    """Read a cursor, journal or migration marker through a no-follow descriptor."""
+    with open(path, encoding="utf-8", opener=_open_file) as handle:
+        data = json.load(handle)
+    if not isinstance(data, dict):
+        raise ValueError("expected an object")
+    return data
+
+
+def _save(path: Path, data: dict) -> None:
+    """Atomically publish a private JSON file in the output directory."""
+    temporary = path.with_name(f".{path.name}.tmp")
+    with open(temporary, "w", encoding="utf-8", opener=_open_file) as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        json.dump(data, handle)
+    os.replace(temporary, path)
+
+
 @dataclass
 class Cursor:
-    """Where the stream stands, kept beside the logs so a restart resumes there."""
+    """History position and IDs already written in the overlap or live session."""
 
     at: int
-    #: Insert ids already written inside the overlap, with their receive times.
     seen: dict[str, int] = field(default_factory=dict)
-    #: Where the first run began; the overlap never reads before it.
     start: int | None = None
-    #: Log sizes before a batch's append, kept until its cursor is saved; a load
-    #: that finds them truncates back, so a killed append is re-read, never doubled.
-    pending: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        """Keep the initial lookback floor across later overlap reads."""
         if self.start is None:
             self.start = self.at
 
     @classmethod
-    def load(cls, path: Path, floor: int) -> Cursor:
-        """Resume under the output lock, using the floor for a new stream."""
-        with output_lock(path.parent):
-            return cls.recover(path, floor)
+    def parse(cls, data: dict) -> Cursor:
+        """Validate read state before resuming or promoting a committed journal."""
+        at, seen = data["at"], data["seen"]
+        start = data.get("start", at)
+        if (
+            type(at) is not int
+            or type(start) is not int
+            or start > at
+            or not isinstance(seen, dict)
+            or any(type(t) is not int for t in seen.values())
+        ):
+            raise ValueError("invalid cursor")
+        return cls(at, seen, start)
 
     @classmethod
-    def recover(cls, path: Path, floor: int) -> Cursor:
-        """Roll back any unfinished batch while the caller holds the output lock."""
-        if not path.exists():
-            return cls(floor)
-        try:
-            state = json.loads(path.read_text())
-            seen = {k: int(v) for k, v in state["seen"].items()}
-            cursor = cls(int(state["at"]), seen, int(state.get("start", state["at"])))
-            pending = {k: int(v) for k, v in state.get("pending", {}).items()}
-            for name, size in pending.items():
-                log = path.parent / name
-                if (
-                    log.name != name
-                    or not log.match(LOG_PATTERN)
-                    or log.is_symlink()
-                    or size < 0
-                ):
-                    raise ValueError(f"invalid pending log {name!r}")
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise SystemExit(
-                f"prod_logs: {path} is unreadable ({exc}); delete it to start again"
-            ) from None
-        for name, size in pending.items():
-            log = path.parent / name
-            if log.exists() and log.stat().st_size > size:
-                os.truncate(log, size)
-        if pending:
-            cursor.save(path)
-        return cursor
+    def load(cls, path: Path, floor: int) -> Cursor:
+        """Resume this stream after recovering any interrupted output operations."""
+        with output_lock(path.parent):
+            try:
+                data = _read(path)
+                if "pending" in data:
+                    raise ValueError("legacy pending offsets after migration")
+                return cls.parse(data)
+            except FileNotFoundError:
+                return cls(floor)
+            except (OSError, ValueError, KeyError) as exc:
+                raise SystemExit(
+                    f"prod_logs: {path} is unreadable ({exc}); delete it to start again"
+                ) from None
 
     def save(self, path: Path) -> None:
-        """Write the cursor atomically, replacing any earlier state file."""
+        """Write read state alone, including when it replaces rollback offsets."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f".{path.name}.tmp")
-        state = {"at": self.at, "seen": self.seen, "start": self.start}
-        if self.pending:
-            state["pending"] = self.pending
-        with os.fdopen(
-            os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
-            "w",
-            encoding="utf-8",
-        ) as handle:
-            os.fchmod(handle.fileno(), 0o600)
-            handle.write(json.dumps(state))
-        os.replace(temporary, path)
+        _save(path, {"at": self.at, "seen": self.seen, "start": self.start})
+
+
+def _offset(path: Path) -> int:
+    """Reject unsafe existing targets before recording any offsets."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return 0
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError(f"{path} is not a regular file")
+    return info.st_size
+
+
+def _rollback(logs: Path, offsets: object) -> None:
+    """Validate the whole rollback before truncating any dated file."""
+    if not isinstance(offsets, dict) or not offsets:
+        raise ValueError("invalid pending offsets")
+    changed = {}
+    for name, size in offsets.items():
+        path = _target(logs, name)
+        if type(size) is not int or size < 0:
+            raise ValueError(f"invalid offset for {name!r}")
+        length = _offset(path)
+        if length < size:
+            raise ValueError(f"{name} is shorter than its rollback offset")
+        if length > size:
+            changed[path] = size
+    for path, size in changed.items():
+        with open(path, "a", opener=_open_file) as handle:
+            os.ftruncate(handle.fileno(), size)
+
+
+def _migrate(logs: Path) -> None:
+    """Consume pre-upgrade embedded offsets once before allowing new output."""
+    marker = logs / ".prod-logs-migrated"
+    try:
+        if _read(marker) != {"version": 1}:
+            raise SystemExit(f"prod_logs: invalid migration marker {marker}")
+        return
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"prod_logs: cannot read {marker} ({exc})") from None
+    for path in logs.iterdir():
+        # Retired hyphenated keys never describe the current shared files.
+        if not path.match(".prod-logs-*.*.json"):
+            continue
+        try:
+            data = _read(path)
+        except (OSError, ValueError):
+            continue  # An unreadable cursor is reported to its owner on load.
+        if "pending" in data:
+            try:
+                cursor = Cursor.parse(data)
+                _rollback(logs, data["pending"])
+                cursor.save(path)
+            except (OSError, ValueError, KeyError) as exc:
+                raise SystemExit(f"prod_logs: {path} is unreadable ({exc})") from None
+    _save(marker, {"version": 1})
+
+
+def recover_pending(logs: Path) -> None:
+    """Roll back uncommitted writes or finish promoting a committed cursor."""
+    for journal in logs.iterdir():
+        if not journal.match(".prod-logs-*.*.json.pending"):
+            continue
+        try:
+            data = _read(journal)
+            if data.keys() == {"pending"}:
+                _rollback(logs, data["pending"])
+                journal.unlink()
+            elif data.keys() == {"at", "seen", "start"}:
+                Cursor.parse(data)
+                os.replace(journal, journal.with_suffix(""))
+            else:
+                raise ValueError("invalid journal")
+        except (OSError, ValueError, KeyError) as exc:
+            raise SystemExit(f"prod_logs: cannot recover {journal} ({exc})") from None
 
 
 @contextmanager
 def output_lock(logs: Path) -> Iterator[None]:
-    """Serialize changes to the dated files shared by different streams."""
+    """Recover under the lock before any stream loads, writes or prunes."""
     logs.mkdir(parents=True, exist_ok=True)
-    with (logs / ".prod-logs.lock").open("a") as handle:
+    with open(logs / ".prod-logs.lock", "a", opener=_open_file) as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
+        _migrate(logs)
+        recover_pending(logs)
         yield
-
-
-def recover_pending(logs: Path) -> None:
-    """Under the output lock, undo interrupted appends before files change again."""
-    for state in logs.iterdir():
-        # Retired keys have a dash between project and instance instead of a dot.
-        if state.match(".prod-logs-*.*.json"):
-            Cursor.recover(state, floor=0)
 
 
 @contextmanager
 def exclusive(state: Path) -> Iterator[None]:
     """One stream per state file: a second would re-append what the first writes."""
     state.parent.mkdir(parents=True, exist_ok=True)
-    with state.with_name(f"{state.name}.lock").open("w") as handle:
+    with open(state.with_name(f"{state.name}.lock"), "a", opener=_open_file) as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -235,6 +333,46 @@ def deferred_stop() -> Iterator[None]:
             signal.raise_signal(got)
 
 
+def _write(
+    entries: Iterable[dict[str, object]],
+    cursor: Cursor,
+    logs: Path,
+    state: Path | None,
+    position: int | None = None,
+) -> None:
+    """Commit a history window or live batch under the shared output lock."""
+    seen = cursor.seen.copy()
+    fresh = []
+    for entry in entries:
+        key = str(entry["insertId"])
+        received = ns(str(entry["receiveTimestamp"]))
+        if key not in seen and (cursor.start is None or received > cursor.start):
+            fresh.append(entry)
+            seen[key] = received
+    if position is None and not fresh:
+        return
+    with output_lock(logs), deferred_stop():
+        journal = None
+        if state is not None and fresh:
+            targets = {log_path(entry, logs) for entry in fresh}
+            offsets = {p.name: _offset(p) for p in targets}
+            if not os.path.lexists(state):
+                cursor.save(state)
+            journal = state.with_suffix(".json.pending")
+            _save(journal, {"pending": offsets})
+        append(fresh, logs)
+        if position is not None:
+            cursor.at = position
+            horizon = position - _nanos(OVERLAP)
+            seen = {k: v for k, v in seen.items() if v > horizon}
+        cursor.seen = seen
+        if state is not None:
+            # Replacing the offsets commits the append. Recovery can finish the rename.
+            cursor.save(journal or state)
+            if journal is not None:
+                os.replace(journal, state)
+
+
 def poll(
     run: Gcloud,
     project: str,
@@ -244,35 +382,116 @@ def poll(
     logs: Path,
     state: Path | None = None,
     zone: str | None = None,
+    *,
+    live: bool = False,
 ) -> bool:
-    """Writes the overlap plus at most `STEP` past the cursor in one read, and reports
-    whether that reached now."""
-    until = now - _nanos(LAG)
+    """Read one history window, retaining the lag even when replay reaches now."""
+    safe = now - _nanos(LAG)
+    until = now if live else safe
     if until <= cursor.at:
         return True
-    end = min(until, cursor.at + _nanos(STEP))
-    after = max(cursor.at - _nanos(OVERLAP), cursor.start or cursor.at)
+    end = min(until, cursor.at + _nanos(STEP)) if cursor.at < safe else until
+    after = max(
+        cursor.at - _nanos(OVERLAP),
+        cursor.start if cursor.start is not None else cursor.at,
+    )
     entries = read_window(run, project, instance, after, end, zone)
-    fresh = [e for e in entries if str(e.get("insertId")) not in cursor.seen]
-    with output_lock(logs), deferred_stop():
-        if fresh:
-            recover_pending(logs)
-        if state is not None and fresh:
-            targets = {log_path(entry, logs) for entry in fresh}
-            cursor.pending = {
-                p.name: p.stat().st_size if p.exists() else 0 for p in targets
-            }
-            cursor.save(state)
-            cursor.pending = {}
-        append(fresh, logs)
-        for entry in fresh:
-            cursor.seen[str(entry.get("insertId"))] = ns(str(entry["receiveTimestamp"]))
-        cursor.at = end
-        horizon = end - _nanos(OVERLAP)
-        cursor.seen = {k: v for k, v in cursor.seen.items() if v > horizon}
-        if state is not None:
-            cursor.save(state)
+    _write(entries, cursor, logs, state, max(cursor.at, min(safe, end)))
     return end == until
+
+
+def _chunks(process: subprocess.Popen[bytes]) -> Iterator[tuple[bool, str]]:
+    """Wait for either pipe and decode UTF-8 independently across chunk boundaries."""
+    with selectors.DefaultSelector() as selector:
+        assert process.stdout is not None and process.stderr is not None
+        selector.register(process.stdout, selectors.EVENT_READ, False)
+        selector.register(process.stderr, selectors.EVENT_READ, True)
+        decoders = [codecs.getincrementaldecoder("utf-8")() for _ in range(2)]
+        while selector.get_map():
+            for key, _ in selector.select():
+                pipe = cast(BufferedReader, key.fileobj)
+                data = pipe.read1()
+                if not data:
+                    selector.unregister(pipe)
+                text = decoders[key.data].decode(data, final=not data)
+                if text:
+                    yield key.data, text
+
+
+def _tail_batches(
+    process: subprocess.Popen[bytes],
+) -> Iterator[list[dict[str, object]]]:
+    """Emit complete array elements immediately, even before the next delimiter."""
+    decoder = json.JSONDecoder()
+    buffer = diagnostic = ""
+    for error, text in _chunks(process):
+        if error:
+            sys.stderr.write(text)
+            diagnostic += text
+            # Cloud SDK 596.0.0 api_lib/logging/tailing.py:109–110 reports gaps
+            # with this error callback and omits suppression_info from stdout.
+            if re.search(r"Suppressed [0-9]+ entries due to [^\n]+\.", diagnostic):
+                return
+            diagnostic = diagnostic.rsplit("\n", 1)[-1]
+            continue
+        buffer += text
+        batch = []
+        while buffer := buffer.lstrip(" \t\r\n[,]"):
+            try:
+                entry, end = decoder.raw_decode(buffer)
+            except json.JSONDecodeError:
+                break
+            # The SDK prints GAPIC fields in snake case, history uses JSON names.
+            for source, target in (
+                ("insert_id", "insertId"),
+                ("receive_timestamp", "receiveTimestamp"),
+                ("json_payload", "jsonPayload"),
+            ):
+                if source in entry:
+                    entry[target] = entry.pop(source)
+            batch.append(entry)
+            buffer = buffer[end:]
+        if batch:
+            yield batch
+    if buffer:
+        raise json.JSONDecodeError("incomplete tail entry", buffer, 0)
+    status = process.wait()
+    if status:
+        raise subprocess.CalledProcessError(status, process.args)
+
+
+def _terminate(signum: int, _frame: object) -> None:
+    """Unwind the tail context so a SIGTERM to the parent also reaps gcloud."""
+    raise SystemExit(128 + signum)
+
+
+def tail(
+    project: str, instance: str, zone: str | None
+) -> Generator[list[dict[str, object]]]:
+    """Run a single tail session, reaping the child even on a gap or interrupt."""
+    args = [
+        "gcloud",
+        "alpha",
+        "logging",
+        "tail",
+        _filter(project, instance, zone),
+        f"--project={project}",
+        "--format=json",
+    ]
+    with subprocess.Popen(
+        args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+    ) as process:
+        previous = signal.signal(signal.SIGTERM, _terminate)
+        try:
+            yield from _tail_batches(process)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+            if process.returncode is None:
+                process.kill()
+                process.wait()
 
 
 def stream(
@@ -289,32 +508,44 @@ def stream(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], int] = time.time_ns,
 ) -> Cursor:
-    """Polls until `passes` caught-up passes run out, draining a backlog without
-    sleeping; an endless stream retries a failed read, a bounded one exits on it."""
-    while passes is None or passes > 0:
+    """Replay history at startup and after each tail session, backing off on failure."""
+    while True:
         try:
-            caught_up = poll(run, project, instance, cursor, clock(), logs, state, zone)
-        except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+            snapshot = clock()
+            while not poll(
+                run,
+                project,
+                instance,
+                cursor,
+                snapshot,
+                logs,
+                state,
+                zone,
+                live=passes is None,
+            ):
+                pass
+            if passes is not None:
+                return cursor
+            with closing(tail(project, instance, zone)) as batches:
+                for entries in batches:
+                    _write(entries, cursor, logs, state)
+        except (
+            subprocess.CalledProcessError,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+        ) as exc:
             detail = getattr(exc, "stderr", None) or str(exc)
             if passes is not None:
                 raise SystemExit(f"prod_logs: read failed: {detail.strip()}") from None
             print(
                 f"prod_logs: read failed, retrying: {detail.strip()}", file=sys.stderr
             )
-            sleep(interval)
-            continue
-        if not caught_up:
-            continue
-        passes = None if passes is None else passes - 1
-        if passes != 0:
-            sleep(interval)
-    return cursor
+            sleep(random.uniform(interval / 2, interval))
 
 
 def prune(logs: Path, days: int, max_mb: int, today: date) -> list[Path]:
     """Drops prod logs older than `days`, then the oldest until the rest fit."""
     with output_lock(logs):
-        recover_pending(logs)
         return _prune_locked(logs, days, max_mb, today)
 
 
@@ -385,7 +616,12 @@ def main(argv: list[str] | None = None) -> int:
         default="10m",
         help="a first run starts this far back (30s/10m/2h/1d)",
     )
-    parser.add_argument("--interval", type=float, default=5.0)
+    parser.add_argument(
+        "--interval",
+        type=float,
+        default=5.0,
+        help="retry failures after 50–100%% of this delay in seconds (default 5)",
+    )
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--prune", action="store_true")
     parser.add_argument("--days", type=_days, default=14)

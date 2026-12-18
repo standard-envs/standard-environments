@@ -1625,8 +1625,14 @@ authorization and durable evidence rules.
 - The GCE image bake in `scripts/bake_batch_boot_image.py` reads VM status every 20 s
   before checking its completion attribute. `packages/ge-core/src/ge_core/runner_bootstrap.py`
   installs checksum-pinned wheels and has no recurring wait loop.
-- `scripts/prod_logs.py` runs `gcloud logging read` every 5 s in the `mise run main-vm:logs` task;
-  Cloud Logging has a tail stream. `scripts/watch_pr.py` polls GitHub every 150 s by
+- `mise run main-vm:logs` runs `scripts/prod_logs.py`. It reads history at startup, then
+  waits on both pipes of `gcloud alpha logging tail`. A suppression diagnostic or the
+  end of the stream triggers one history pass before the next subscription. Only failures
+  cause a retry delay. The history cursor stays in place while the tail runs. Replay
+  starts two minutes before that position or at the initial lookback floor, whichever
+  is later. It skips saved insert IDs even when newer entries reached stdout before
+  the warning reached stderr.
+- `scripts/watch_pr.py` polls GitHub every 150 s by
   default; `scripts/watch_pr_hook.py` and `.codex/hooks.json` can rearm it. Authenticated
   GitHub events must replace it before automatic PR monitoring resumes.
 - `packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py` signals a second
