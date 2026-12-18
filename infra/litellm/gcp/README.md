@@ -124,10 +124,10 @@ in `variables.tf`. Read upstream's overlay packages first:
 ## Point the platform at it
 
 ```bash
-GE_METER__LITELLM_BASE_URL=$(terraform output -raw gateway_url)
-GE_METER__LITELLM_MASTER_KEY=$(gcloud secrets versions access latest --secret=$(terraform output -raw master_key_secret))
-GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE="$GE_METER__LITELLM_BASE_URL"
-GE_METER__LITELLM_RUNTIME_BASE_URL=$(terraform output -raw runtime_gateway_url)
+export GE_METER__LITELLM_BASE_URL=$(terraform output -raw gateway_url)
+export GE_METER__LITELLM_MASTER_KEY=$(gcloud secrets versions access latest --secret=$(terraform output -raw master_key_secret))
+export GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE="$GE_METER__LITELLM_BASE_URL"
+export GE_METER__LITELLM_RUNTIME_BASE_URL=$(terraform output -raw runtime_gateway_url)
 unset GE_METER__LITELLM_RUNTIME_BASE_URLS
 ```
 
