@@ -94,7 +94,9 @@ running product or its data.
    Transfer settlement still needs a separate interface.
    `record_transfer_event` in `services/api/src/ge_api/services/transfer_metering.py`
    records a transfer and posts its ledger debit in one call. STA-1050 keeps the byte
-   measurement public and moves transfer pricing and charges.
+   measurement public and moves transfer pricing and charges. Until then transfer
+   metering reads the stored public markup (`compute_usage.public_markup`), not a bound
+   `ComputeAccounting` policy.
 
 3. **Composition.** A private hosted repository pins a reviewed public commit in
    `core.lock`. Its build fetches that revision with the private source and the pinned

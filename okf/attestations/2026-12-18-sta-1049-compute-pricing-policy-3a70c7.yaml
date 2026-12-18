@@ -154,3 +154,17 @@
   status: unknown
   method: "Dependency-only: searched these notes for compute_accounting, ComputeAccounting, record_close, record_launch, current_markup and transfer_metering; the metering.py change adds only the optional unbound policy seam and leaves the public default path unchanged. Did not reread these notes."
   details: "Clears the source-drift and transitive freshness warnings introduced by the metering.py change."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T23:51:01.108095Z"
+  kind: reread
+  status: pass
+  method: "Read the edited policy paragraph (lines 251-264) against services/api/src/ge_api/services/compute_usage.py:594-614, services/api/src/ge_api/services/transfer_metering.py:29 and 150-155, and services/api/tests/test_transfer_metering.py:368-387. Other passages were not reread."
+  details: "Clarifies current_markup asks the bound policy for the compute markup row while transfer metering reads the stored public markup through public_markup until STA-1050."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T23:51:03.563951Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines 75-89 against services/api/src/ge_api/services/compute_accounting.py, services/api/src/ge_api/services/compute_usage.py:594-614, services/api/src/ge_api/services/transfer_metering.py:29 and 150-155, and services/api/tests/test_transfer_metering.py:368-387. Other ADR sections were not reread."
+  details: "States that until STA-1050 transfer metering reads the stored public markup via compute_usage.public_markup, not a bound ComputeAccounting policy."

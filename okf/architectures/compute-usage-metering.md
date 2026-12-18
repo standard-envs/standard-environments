@@ -255,8 +255,10 @@ A deployment may bind a `ComputeAccounting` policy through
 STA-1049). With one bound, `_launch_rates` asks it for the launch-day cost and
 marked-up charge rates, `record_close` stores its payer decision and rule version
 and asks `record_close_accounting` for the winning close's estimate and ledger/Stripe
-writes, `current_markup` asks it for the markup row, and run-group retries read its
-payer. The policy owns the unpriced check and returns `(None, None)`; with no policy
+writes, `current_markup` asks it for the compute markup row, and run-group retries
+read its payer. Transfer metering reads the stored public `compute_markups` row through
+`public_markup`, not the bound compute policy, until STA-1050 moves transfer pricing and
+charges. The policy owns the unpriced check and returns `(None, None)`; with no policy
 bound, the public pricing, markup, payer and close-accounting functions run unchanged.
 Public reconciliation and backfill (`write_estimates`, the billing job) stay outside
 this seam until STA-1049-PRIVATE replaces them.
