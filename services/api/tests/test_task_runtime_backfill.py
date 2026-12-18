@@ -258,6 +258,8 @@ async def test_stored_team_backfill_recovers_launcher(monkeypatch) -> None:
     version = Task(task_id=uuid4(), archive_digest=archive, tags=["prior"])
     session = AsyncMock()
     session.scalars.return_value = [version]
+    lock = AsyncMock()
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock)
     monkeypatch.setattr(
         canonical_task_counts, "refresh_canonical_member_readiness", AsyncMock()
     )
@@ -265,4 +267,5 @@ async def test_stored_team_backfill_recovers_launcher(monkeypatch) -> None:
         session, storage, force=True
     )
     assert not report.failures
+    lock.assert_awaited_once_with(session, tasks=[version.task_id], families=())
     assert version.tags == ["prior", "team-harness"]

@@ -367,6 +367,7 @@ async def test_backfill_task_runtime_refreshes_canonical_member_readiness(
     runtime = SimpleNamespace(
         verifier_environment_mode="isolated",
         has_explicit_steps=False,
+        has_team=False,
         image_references=["python:3.12"],
         image_policy="prebuilt",
         declared_limits=SimpleNamespace(retain=Mock()),

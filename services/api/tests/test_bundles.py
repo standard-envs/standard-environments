@@ -738,15 +738,27 @@ def test_team_launcher_tag_comes_from_frozen_roster(tmp_path: Path) -> None:
     assert "team-harness" in parse_bundle(root).tags
 
 
-def test_existing_team_version_refresh_preserves_other_tags(tmp_path: Path) -> None:
-    """Repeating the same import should repair the marker without a new version."""
-    from ge_api.db.tables import Task
-    from ge_api.services.bundles import _refresh_indexed
+async def test_existing_team_version_refresh_preserves_other_tags(monkeypatch) -> None:
+    """Refresh labels after acquiring locks and add the marker only once."""
+    from uuid import uuid4
 
-    root = write_bundle(tmp_path / "team", name="owner/team")
-    with (root / "task.toml").open("a") as stream:
-        stream.write('\n[[metadata.team.members]]\nname = "lead"\ncli = "agent"\n')
-    version = Task(tags=["kept"])
+    from ge_api.db.tables import Task
+    from ge_api.services import canonical_task_counts
+    from ge_api.services.bundles import lock_and_tag_teams
+
+    version = Task(task_id=uuid4(), tags=["prior"])
+    session = mock.AsyncMock()
+    lock = mock.AsyncMock()
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock)
+
+    async def refreshed(query):
+        """Expose the concurrent edit only on a locked read."""
+        assert lock.await_count and query.get_execution_options()["populate_existing"]
+        if "changed" not in version.tags:
+            version.tags = ["changed"]
+        return [version]
+
+    session.scalars.side_effect = refreshed
     for _ in range(2):
-        _refresh_indexed(version, parse_bundle(root))
-    assert version.tags == ["kept", "team-harness"]
+        await lock_and_tag_teams(session, [version])
+    assert version.tags == ["changed", "team-harness"]

@@ -130,3 +130,21 @@
   kind: reread
   status: pass
   method: "Read the repair and reordering changes against _refresh_indexed, _has_team, backfill_task_runtime and the TeamSetup selection key. Verified the three failing examples after repair. Did not reread other sections."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:38:04.751773Z"
+  kind: reread
+  status: pass
+  method: "Compared reindex and forced repair with lock_and_tag_teams, the trigger source audit, canonical_task_counts.lock_task_writes and the new concurrent label test. Did not reread unrelated import paths."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:38:05.922299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for test_member_lock_writers and test_canonical_task_counts. Read the trigger lock ordering section in analyze-board and the dependency in zero-display-sync. Added a covered writer and metadata fixtures. Did not review other display or board logic."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:38:05.922299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for test_member_lock_writers and test_canonical_task_counts. Read the trigger lock ordering section in analyze-board and the dependency in zero-display-sync. Added a covered writer and metadata fixtures. Did not review other display or board logic."

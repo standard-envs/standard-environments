@@ -941,13 +941,18 @@ async def index_prepared_bundles(
             )
         if (refusal := refusals.get(item.digest)) is not None:
             raise TaskOrgRefused(refusal)
-    if member_families:
-        from ge_api.services.canonical_task_counts import lock_task_writes
-
-        # After the identity and org locks, as an ingest batch takes them, and before
-        # the first write (`lock_order.py`).
-        await lock_task_writes(
+    repairs = [
+        existing[item.digest]
+        for item in prepared
+        if item.digest in existing
+        and TEAM_HARNESS in item.metadata.tags
+        and TEAM_HARNESS not in existing[item.digest].tags
+    ]
+    if member_families or repairs:
+        # Take all member locks after the identity and org locks, before writes.
+        await lock_and_tag_teams(
             session,
+            repairs,
             tasks=[
                 *(task.task_id for task in existing.values()),
                 *await session.scalars(identity_versions(pairs)),
@@ -1115,15 +1120,33 @@ async def index_prepared_bundles(
     return results
 
 
-def retain_team_tag(task: Task, has_team: bool) -> None:
-    """Promote a stored roster without dropping an existing classification."""
-    if has_team and TEAM_HARNESS not in task.tags:
-        task.tags = [*task.tags, TEAM_HARNESS]
+async def lock_and_tag_teams(
+    session: AsyncSession,
+    repairs: Sequence[Task],
+    *,
+    tasks: Sequence[UUID] = (),
+    families: Sequence[tuple[str, str]] = (),
+) -> None:
+    """Lock the batch before rereading labels that concurrent edits may change."""
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    await lock_task_writes(
+        session, tasks=tasks or [row.task_id for row in repairs], families=families
+    )
+    if not repairs:
+        return
+    stored = await session.scalars(
+        sa.select(Task)
+        .where(Task.task_id == sa.any_(uuid_array(row.task_id for row in repairs)))
+        .execution_options(populate_existing=True)
+    )
+    for task in stored:
+        if TEAM_HARNESS not in task.tags:
+            task.tags = [*task.tags, TEAM_HARNESS]
 
 
 def _refresh_indexed(task: Task, metadata: BundleMetadata) -> None:
     """Rewrite what an already indexed digest derives from its bundle's metadata."""
-    retain_team_tag(task, TEAM_HARNESS in metadata.tags)
     task.review_metadata = metadata.review_metadata
     task.runtime_verifier_environment_mode = metadata.runtime_verifier_environment_mode
     task.runtime_has_explicit_steps = metadata.runtime_has_explicit_steps
