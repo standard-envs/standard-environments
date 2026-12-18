@@ -1636,9 +1636,13 @@ relay `/api/internal/gateway/saved-keys` (the API listens only on the VM). The A
 answers 404 unless the owner can sign in and has a saved API key by that name that a run could use
 (`credential_health` in `RUNNABLE_HEALTH`, so a revoked or expired key is refused, and Settings shows
 it no gateway lines), and otherwise
-does what a task's first use does: records the key in `gateway_key_credentials`, reads it from the
-vault, writes the named credential, and reads the key again in case it moved meanwhile. A key never
-called never leaves the vault.
+records the key in `gateway_key_credentials` and sets its tracked name only if it is NULL. It writes
+the current name on the live gateway only when that name matches the tracked name; a pending rename
+therefore waits for the worker before the new name resolves. The callback carries no gateway identity,
+so first use on a retained gateway is not repaired by this path. After its write, the API rereads the
+key and blanks its written name on live if the name changed or the key was revoked; a failed blank is reported. If the worker
+has already advanced the tracked name, its ask carries no superseded name to retry that failed blank.
+A key never called never leaves the vault.
 
 **Edits and stops** (`services/api/src/ge_api/services/se_key_access.py`). Triggers append a
 `gateway_sync_asks` row in the writing commit: a saved API key's secret, fingerprint, name or revoke
@@ -1648,10 +1652,11 @@ worker's `run_gateway_sync` wakes on `queue:gateway-sync`, settles each subject 
 asks it read; a failure keeps them and backs off from 1 s, doubling with no ceiling. A new ask
 does not cut that wait short; `remote-lane-reconcile`'s `wake_gateway_sync_asks` step (every 5 minutes
 at default reconcile cadence, while an ask waits) ends it. A saved key with no
-`gateway_key_credentials` row on this gateway needs nothing. Otherwise the settle writes its current
-state (a rename blanks the old name and commits the new one before the value lands under it, so a
+`gateway_key_credentials` row needs nothing. Otherwise the worker writes its current state to the live
+gateway and each configured retained gateway, attempting every target and keeping the ask on a failure.
+A rename blanks the old name everywhere before recording the new one and writing its value, so a
 rename that fails halfway is finished by the next, and a settle overtaken by another blanks the name
-it wrote; a revoke blanks it), then reads it again and writes again while it moved, up to three
+it wrote; a revoke blanks it. The worker reads it again and writes again while it moved, up to three
 times, with no lock: a later edit has its own ask. A write that fails, and the last write of a settle
 that ran out of rounds, is left blank, since either may land after a newer settle that nothing
 repeats; the next call then asks the API again. A lock was tried and dropped, as its waiters held

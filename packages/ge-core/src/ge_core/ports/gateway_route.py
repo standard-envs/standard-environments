@@ -380,12 +380,19 @@ class GatewayRouteLifecycle(Protocol):
         ...
 
     async def hold_saved_key(
-        self, name: str, route: SavedKeyRoute, api_key: SecretStr
+        self,
+        name: str,
+        route: SavedKeyRoute,
+        api_key: SecretStr,
+        *,
+        gateway_id: str | None = None,
     ) -> None:
         """Create or overwrite the credential *name* with this saved key."""
         ...
 
-    async def retire_saved_key(self, name: str) -> None:
+    async def retire_saved_key(
+        self, name: str, *, gateway_id: str | None = None
+    ) -> None:
         """Overwrite the credential *name* with a dead value; it is never deleted."""
         ...
 

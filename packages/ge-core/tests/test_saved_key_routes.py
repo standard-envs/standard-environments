@@ -225,6 +225,39 @@ async def test_retiring_blanks_the_credential_and_never_deletes_it(
     assert seen[0][2]["credential_values"] == {"api_key": REVOKED_CREDENTIAL_VALUE}
 
 
+async def test_saved_key_writes_use_the_selected_gateway(tmp_path: Path) -> None:
+    """Hold and retire reach the requested retained gateway, not the live proxy."""
+    hosts: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Record the gateway contacted and accept its write."""
+        assert request.url.host is not None
+        hosts.append(request.url.host)
+        return httpx.Response(200, json={"success": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://live.test", master_key="key", http=http
+            ),
+            retired_proxies=[
+                LiteLlmProxyClient(
+                    base_url="https://old.test", master_key="key", http=http
+                )
+            ],
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        )
+        await lifecycle.hold_saved_key(
+            CREDENTIAL_NAME,
+            _route(),
+            SecretStr("test-value"),
+            gateway_id="https://old.test",
+        )
+        await lifecycle.retire_saved_key(CREDENTIAL_NAME, gateway_id="https://old.test")
+
+    assert hosts == ["old.test", "old.test"]
+
+
 @pytest.mark.parametrize(("on", "value"), [(False, "off"), (True, "on")])
 async def test_the_record_switch_is_one_valued_credential_per_person(
     tmp_path: Path, on: bool, value: str
