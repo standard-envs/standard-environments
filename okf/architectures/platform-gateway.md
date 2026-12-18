@@ -560,9 +560,12 @@ Gradiated is the third (STA-1082, 2026-12-18): `https://api.gradiated.com/v1`,
 prices: `GradiatedModelsCatalog` joins the key's `/v1/models` ids to Gradiated's
 public priced catalog (`https://api.gradiated.com/api/v1/models`, no key, followed
 by `next_cursor`), whose `cost` is USD per billion tokens. It keeps entries whose
-`type` is `chat` and whose `supported_uses` has `serving`, takes the context window
+`type` is `chat`, whose `status` is `available` and whose `supported_uses` has `serving`, takes the context window
 from `max_context_length` and efforts from `reasoning.supported_efforts`, and lists an
-id only the key returns (a deployed fine-tune) unpriced. Ids are author-namespaced
+id only the key returns (a deployed fine-tune) unpriced. When the public catalog
+cannot be read, every id the key returns is listed unpriced, so the key is never
+refused for it. A `grad_` token of 16 or more characters is a masked key shape
+(`sensitive-key-policy.json`) and is never admitted as a model id. Ids are author-namespaced
 (`gradiated/Qwen/Qwen3.8-27B`); the own-key judge route keeps the second slash.
 `OpenAICompatibleModelsCatalog`
 (`provider_http_catalogs.py`) lists any such row: it reads each entry's `name`,

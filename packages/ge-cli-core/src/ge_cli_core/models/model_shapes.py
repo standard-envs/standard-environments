@@ -9,6 +9,8 @@ import hashlib
 import re
 from uuid import UUID
 
+from ge_cli_core.scrubber import credential_shape_in
+
 __all__ = [
     "gateway_selection_id",
     "login_deployment_alias",
@@ -291,7 +293,10 @@ def is_deepseek_model_id(value: str) -> bool:
 
 def is_gradiated_model_id(value: str) -> bool:
     """Admissible model id from a Gradiated key's `/v1/models` listing."""
-    return bool(_GRADIATED_MODEL_ID.fullmatch(value)) and "grad_" not in value
+    return (
+        bool(_GRADIATED_MODEL_ID.fullmatch(value))
+        and credential_shape_in(value) is None
+    )
 
 
 def is_grok_model_id(value: str) -> bool:

@@ -39,6 +39,7 @@ from ge_core.ports.model_gateway import (
     ModelCatalog,
     ModelCredentialRef,
     ModelPrice,
+    bound_price,
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
@@ -816,8 +817,16 @@ def _gradiated_costs(modalities: object) -> dict[str, Decimal]:
             continue
         kind, cost = entry.get("type"), entry.get("cost")
         if isinstance(kind, str) and isinstance(cost, int | float) and cost >= 0:
-            costs[kind] = Decimal(str(cost)) / _GRADIATED_COST_SCALE
+            costs[kind] = bound_price(Decimal(str(cost)) / _GRADIATED_COST_SCALE)
     return costs
+
+
+def _gradiated_facts(item: Mapping[str, Any]) -> dict[str, Any] | None:
+    """An entry's `properties` with its top-level `status`, or None without them."""
+    properties = item.get("properties")
+    if not isinstance(properties, dict):
+        return None
+    return {**properties, "status": item.get("status")}
 
 
 def _gradiated_model(
@@ -825,8 +834,10 @@ def _gradiated_model(
 ) -> CatalogModel | None:
     """*model* with its Gradiated price, context and efforts; None if not chat."""
     uses = properties.get("supported_uses")
-    if properties.get("type") != "chat" or (
-        isinstance(uses, list) and "serving" not in uses
+    if (
+        properties.get("type") != "chat"
+        or properties.get("status") not in (None, "available")
+        or (isinstance(uses, list) and "serving" not in uses)
     ):
         return None
     inputs = properties.get("input_modalities")
@@ -844,7 +855,10 @@ def _gradiated_model(
         )
     context = None
     if isinstance(inputs, list) and inputs and isinstance(inputs[0], dict):
-        limit = (inputs[0].get("supported_inputs") or {}).get("max_context_length")
+        supported = inputs[0].get("supported_inputs")
+        limit = (
+            supported.get("max_context_length") if isinstance(supported, dict) else None
+        )
         value = limit.get("value") if isinstance(limit, dict) else None
         if isinstance(value, int) and not isinstance(value, bool) and value > 0:
             context = value
@@ -877,7 +891,10 @@ class GradiatedModelsCatalog(_UpstreamListingCatalog):
         )
         document = _parse_catalog(body, secret)
         openai_shaped_model_ids(document)
-        listed = await self._priced_properties()
+        try:
+            listed = await self._priced_properties()
+        except _Failure:  # the public catalog failing says nothing about the key
+            listed = {}
         now = datetime.now(UTC)
         models: list[CatalogModel] = []
         for item in document["data"]:
@@ -886,8 +903,7 @@ class GradiatedModelsCatalog(_UpstreamListingCatalog):
             model = self._model(item["id"], str(item.get("name") or item["id"]))
             if model is None:
                 continue
-            own = item.get("properties")
-            properties = own if isinstance(own, dict) else listed.get(item["id"])
+            properties = _gradiated_facts(item) or listed.get(item["id"])
             if properties is None:
                 models.append(model)
             elif (priced := _gradiated_model(model, properties, now)) is not None:
@@ -905,8 +921,7 @@ class GradiatedModelsCatalog(_UpstreamListingCatalog):
                 await self._get(GRADIATED_PRICED_CATALOG, headers={}, params=params)
             )
             for item in openai_shaped_entries(document):
-                properties = item.get("properties")
-                if isinstance(properties, dict):
+                if (properties := _gradiated_facts(item)) is not None:
                     found[item["id"]] = properties
             cursor = document.get("next_cursor")
             if not cursor:

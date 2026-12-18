@@ -51,3 +51,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only for the one-word provider list change in llms.txt line 68 and the enum value in credential.py; searched both notes for provider lists and found none; not re-read in full."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1082-gradiated"
+  at: "2026-12-18T21:01:50.188231Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Gradiated paragraph against _gradiated_model, _gradiated_facts and GradiatedModelsCatalog._fetch after the review fixes."
+  details: "Adds the status filter, the unpriced fallback and the grad_ key shape."
