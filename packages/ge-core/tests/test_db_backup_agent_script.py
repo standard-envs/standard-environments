@@ -1236,6 +1236,32 @@ def test_a_reinstall_keeps_database_and_cas_identity(mac: Mac) -> None:
     assert not any(call.startswith("terraform ") for call in mac.calls())
 
 
+def test_install_lock_excludes_a_second_writer_through_commit(mac: Mac) -> None:
+    """A separate opener can take the installer lock only after the plist commit."""
+    lock = Path(mac.env["HOME"]) / "Library/Application Support/ge-backup/install.lock"
+    _fake(
+        mac.root / "bin",
+        "rm",
+        """#!/usr/bin/env python3
+import fcntl, os, sys
+from pathlib import Path
+if any(arg.endswith(".plist.initial") for arg in sys.argv):
+    lock = Path.home() / "Library/Application Support/ge-backup/install.lock"
+    with lock.open("a") as contender:
+        try:
+            fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            Path(os.environ["FAKE_ROOT"], "blocked").touch()
+os.execv("/bin/rm", sys.argv)
+""",
+    )
+    done = mac.run(INSTALL)
+    assert done.returncode == 0, done.stderr
+    assert (mac.root / "blocked").exists()
+    with lock.open("a") as contender:
+        fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def test_a_failed_bootstrap_restores_the_previous_agent(mac: Mac) -> None:
     """A rejected replacement restores and reloads the previous plist."""
     assert mac.run(INSTALL).returncode == 0
