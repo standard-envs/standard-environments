@@ -46,3 +46,10 @@
   status: pass
   method: "Compared the main-vm log collector entry at 1628\u20131640 against scripts/prod_logs.py 336\u2013405, 409\u2013465, 476\u2013503 and 520\u2013567. No broader live-events reread."
   details: "Describe the first delivery, duplicate IDs, idle wait and resubscription events."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T21:38:19.445522Z"
+  kind: reread
+  status: pass
+  method: "Compared the upgrade instructions at 1140\u20131153 with scripts/prod_logs.py 197\u2013213, 251\u2013280, 301\u2013309, 362\u2013366 and 575\u2013579. This reread covers cursor recovery alone."
+  details: "First-use read I/O errors stop migration before the marker. Malformed JSON and stale offsets after migration affect the owner. The runbook explains backup and reconciliation."

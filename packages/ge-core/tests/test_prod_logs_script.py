@@ -926,6 +926,55 @@ def _legacy(path: Path, at: int, pending: dict[str, int]) -> None:
     path.write_text(json.dumps({"at": at, "seen": {}, "start": at, "pending": pending}))
 
 
+@pytest.mark.parametrize("operation", ["load", "append", "prune"])
+def test_migration_retries_cursor_io_before_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """A temporary read failure must leave rollback possible before B commits."""
+    mod = _load()
+    a = tmp_path / ".prod-logs-p.a.json"
+    b = tmp_path / ".prod-logs-p.b.json"
+    marker = tmp_path / ".prod-logs-migrated"
+    log = tmp_path / "prod-api-2026-09-29.log"
+    log.write_text("prior\npartial")
+    floor = mod.ns("2026-09-29T19:55:00Z")
+    _legacy(a, floor, {log.name: 6})
+    stamp = "2026-09-29T19:59:00Z"
+    source = FakeLogging(mod, [_entry("b", "api", stamp, stamp, "B")])
+    read = mod._read
+
+    def unreadable(path: Path) -> dict:
+        """Fail A's file read while leaving the marker and B readable."""
+        if path == a:
+            raise OSError("temporary read failure")
+        return read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mod, "_read", unreadable)
+        with pytest.raises(SystemExit, match=a.name):
+            if operation == "load":
+                mod.Cursor.load(b, floor)
+            elif operation == "append":
+                mod.poll(source, "p", "b", mod.Cursor(floor), mod.ns(NOON), tmp_path, b)
+            else:
+                mod.prune(tmp_path, 14, 0, date(2026, 9, 29))
+    assert not marker.exists()
+    assert not b.exists()
+    assert log.read_text() == "prior\npartial"
+    assert read(a)["pending"] == {log.name: 6}
+
+    mod.poll(source, "p", "b", mod.Cursor.load(b, floor), mod.ns(NOON), tmp_path, b)
+    assert read(marker) == {"version": 1}
+    assert "pending" not in read(a)
+    with monkeypatch.context() as patch:
+        patch.setattr(mod, "_read", unreadable)
+        assert mod.Cursor.load(b, floor).seen == {"b": mod.ns(stamp)}
+        assert mod.prune(tmp_path, 14, 1, date(2026, 9, 29)) == []
+        with pytest.raises(SystemExit, match=a.name):
+            mod.Cursor.load(a, floor)
+    assert _lines(log) == ["prior", f"{stamp} B"]
+
+
 def test_migration_precedes_other_writes_and_never_reuses_old_offsets(
     tmp_path: Path,
 ) -> None:
@@ -945,8 +994,11 @@ def test_migration_precedes_other_writes_and_never_reuses_old_offsets(
     a.write_bytes(saved)
     mod.prune(tmp_path, 14, 1, date(2026, 9, 29))
     assert _lines(log) == ["prior", f"{stamp} B"]
-    with pytest.raises(SystemExit, match=a.name):
+    with pytest.raises(SystemExit, match=a.name) as stopped:
         mod.Cursor.load(a, floor)
+    assert "delete" not in str(stopped.value).lower()
+    assert a.read_bytes() == saved
+    assert _lines(log) == ["prior", f"{stamp} B"]
     assert stat.S_IMODE((tmp_path / ".prod-logs-migrated").stat().st_mode) == 0o600
     assert (tmp_path / ".prod-logs.lock").read_bytes() == b""
 

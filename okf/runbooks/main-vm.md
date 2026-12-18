@@ -1140,10 +1140,17 @@ undo what was done, newest first:
   share `logs/.prod-logs.lock` because different projects and VMs write to the same dated files.
   Stop older collectors and back up interrupted output before upgrading. Old offsets cannot
   distinguish later writes by another collector. On first use the collector rolls back
-  pending writes in readable current cursors and records completion in `.prod-logs-migrated`.
-  Leave that marker in place. A restored cursor with old offsets stops its own stream.
-  A cursor the collector cannot read supplies no offsets and blocks its owner on load.
-  If it finds embedded offsets it cannot recover during migration, the command stops.
+  pending writes in current cursors before recording completion in `.prod-logs-migrated`.
+  A cursor read I/O error or a failure to recover embedded offsets stops the command
+  before it loads a stream, appends or prunes. Fix the reported file and rerun the
+  command. It retries migration under the shared lock. Malformed JSON supplies no
+  offsets and blocks only its own stream on load.
+  Leave the marker in place. After migration, a cursor read error or a restored cursor
+  with old offsets stops only its own stream. For old offsets, stop the collectors,
+  back up the cursors and dated logs, and compare the interrupted append with the
+  original log entries. Reconcile partial or duplicate lines and restore the matching
+  cursor without pending offsets before restarting. Applying old offsets can erase
+  later writes.
   Under the shared lock, the collector recovers `.prod-logs-*.*.json.pending` journals
   before loading a cursor, appending or pruning. It truncates unfinished writes to the
   saved sizes or finishes renaming a committed journal to the cursor. An unrecoverable

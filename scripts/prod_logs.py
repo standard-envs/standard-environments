@@ -200,7 +200,10 @@ class Cursor:
             try:
                 data = _read(path)
                 if "pending" in data:
-                    raise ValueError("legacy pending offsets after migration")
+                    raise SystemExit(
+                        f"prod_logs: {path} contains legacy pending offsets after "
+                        "migration. Back up the logs and reconcile interrupted writes."
+                    )
                 return cls.parse(data)
             except FileNotFoundError:
                 return cls(floor)
@@ -262,8 +265,10 @@ def _migrate(logs: Path) -> None:
             continue
         try:
             data = _read(path)
-        except (OSError, ValueError):
-            continue  # An unreadable cursor is reported to its owner on load.
+        except OSError as exc:
+            raise SystemExit(f"prod_logs: cannot read {path} ({exc})") from None
+        except ValueError:
+            continue  # The owner reports malformed cursor data on load.
         if "pending" in data:
             try:
                 cursor = Cursor.parse(data)
