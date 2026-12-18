@@ -1,0 +1,14 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "pi/agent10-public-litellm-readme-audit"
+  at: "2026-12-18T20:26:14.723376Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed sentence at platform-gateway.md:131-134 against packages/ge-core/src/ge_core/adapters/litellm_proxy.py:375-391 and packages/ge-core/tests/test_litellm_proxy.py:315-333. Searched both notes (case-insensitive grep) for budget|healthz|eight Secret|Secret Manager|api_base_url|record switch|call-record switch|FastAPI, then for wake, Pydantic, overlay and ge-rec. Read platform-gateway.md lines 1-90, 128-140, 330-360, 416-432, 1600-1650, 1800-1850 and 1856-1975; read platform-gateway-cloud-run.md lines 1-200, 258-288, 290-376 and 405-485; grep-only hits outside those ranges were not read in context. The rest of both notes was not read."
+  details: "Changed 'one budgeted virtual key per job' to 'one virtual key per job' to match the no-max_budget code and corrected README."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "pi/agent10-public-litellm-readme-audit"
+  at: "2026-12-18T20:26:17.117194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because infra/litellm/gcp/README.md corrected five claims against the code. Searched both notes (case-insensitive grep) for budget|healthz|eight Secret|Secret Manager|api_base_url|record switch|call-record switch|FastAPI, then for wake, Pydantic, overlay and ge-rec. Read platform-gateway-cloud-run.md lines 1-200, 258-288, 290-376 and 405-485, and platform-gateway.md lines 1-90, 128-140, 330-360, 416-432, 1600-1650, 1800-1850 and 1856-1975; grep-only hits outside those ranges were not read in context. The rest of both notes was not read."
+  details: "No note text changes; README.md corrected five wrong behavior claims."

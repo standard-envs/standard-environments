@@ -130,7 +130,7 @@ covers:
 
 The platform gateway is a LiteLLM proxy that turns operator upstream provider
 credentials (OpenRouter, CheaperInference and DeepSeek today, plus self-hosted servers through the relay) into one
-budgeted virtual key per job. A job's key lives 16 days (`VirtualKeyRequest.duration`,
+virtual key per job. A job's key lives 16 days (`VirtualKeyRequest.duration`,
 2026-10-29; it was 24 h and a 20 h task plus its queue wait reached it): Batch queues a job up
 to 2 days and runs it up to 14, and the job's own release step revokes the key when it ends (the
 terminal sweep still runs until the follow-up removes it). This document is about

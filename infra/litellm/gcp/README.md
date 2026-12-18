@@ -10,24 +10,26 @@ What it creates, all in the batch project:
 
 - Cloud Run v2 service `ge-litellm-<env>` running the digest-pinned `litellm-proxy`
   image in the `ge` Artifact Registry repo (the mirrored `litellm-database` image with
-  FastAPI replaced by `../uv.lock`'s), `--config /config/config.yaml` from
+  FastAPI, Pydantic, `pydantic-core`, `typing-inspection`, and `typing-extensions`
+  replaced by `../uv.lock`'s), `--config /config/config.yaml` from
   `../config.yaml`, min 1 instance so the
   worker's 10 s control-plane calls never hit a cold start.
 - Cloud Run v2 service `ge-litellm-<env>-runtime` with no secrets or database
-  access, min 0 instances: the worker sends it one `/healthz` request when it launches a
-  gateway job, so it is up before the agent's first call. It forwards only the reviewed inference route allowlist to LiteLLM.
+  access, min 0 instances: the worker sends it one `/` request when it launches a
+  gateway job, to start it while the VM boots; the request is best-effort and the agent's
+  first call waits out a cold start. It forwards only the reviewed inference route allowlist to LiteLLM.
 - Cloud SQL Postgres 16 (`db-f1-micro`, 10 GB) for LiteLLM's keys, budgets and
   registered models, reached over the Cloud SQL connector socket.
 - Secret Manager secrets for the master key (generated), Prisma and direct database URLs,
-  OpenRouter key and the rendered config; a service account that can read
-  exactly those and connect to the instance.
+  OpenRouter and CheaperInference keys, the rendered config, callbacks and gateway hook
+  token; a service account that can read all of them and connect to the instance.
 - A digest-pinned Cloud Run Job that refreshes CheaperInference registrations
   every six hours through Cloud Scheduler. Its identity can read only the
   LiteLLM master key and CheaperInference key.
 
 The management service requires Cloud Run IAM plus the LiteLLM master key.
 Only the runtime facade is public; job virtual keys still enforce model scope
-and budget inside LiteLLM.
+inside LiteLLM.
 
 ## Apply
 
@@ -143,7 +145,8 @@ routes minted on the old one; drain running jobs first, or list the old
 control plane under `GE_METER__LITELLM_RETIRED_GATEWAYS` until they close.
 Each person's call-record switch is not copied: a new gateway's callback asks the
 API for it on that person's first call and keeps no record until the API has written it.
-A gateway without `api_base_url` has no API to ask, so it keeps no call records.
+A gateway without `api_base_url` cannot ask the API for a missing switch, so that
+person keeps no call records there until one is saved; a saved switch still decides.
 
 ## Tear down
 
