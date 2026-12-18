@@ -119,11 +119,11 @@ from ge_core.harbor.task_env import (
 )
 from ge_core.harbor.team_environment import (
     GE_GATEWAY_FILE_KWARG,
-    TEAM_AGENT_IMPORT_PATH,
     TEAM_AGENT_NAME,
     TEAM_ENVIRONMENT_IMPORT_PATH,
     admit_team_agent_kwargs,
     is_team_job_config,
+    team_agent_import_path,
     team_environment_kwargs,
     team_inner_harness,
 )
@@ -724,7 +724,7 @@ class LocalHarborRunner:
             if ":" in agent["name"] or agent.get("import_path") is not None:
                 raise UnsafeModelRoute("User-supplied agent imports are not permitted")
             if agent["name"] == TEAM_AGENT_NAME:
-                agent["import_path"] = TEAM_AGENT_IMPORT_PATH
+                agent["import_path"] = team_agent_import_path(agent.get("kwargs"))
             else:
                 binding = custom_agent_binding(agent["name"])
                 if binding is not None:

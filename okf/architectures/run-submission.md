@@ -5588,3 +5588,42 @@ experiments are separate formats. The Bespoke submission route below remains sep
 
 - **Team launch options:** `require_valid_launch_options` (for `JobSubmitRequest`) and `launch_option_kwargs` admit `TEAM_AGENT_ADMITTED_KWARGS` (`harness`, `orchestration`, `agent_names`, `max_turns`) via `admit_team_agent_kwargs`, refusing `model_effort`. `submit_task_job` resolves `_platform_gateway_intent` / `_litellm_byok_intent` against the inner harness (`codex` or `claude-code`; `antigravity` is unsupported because upstream `multi-agent-harness` calls Gemini `/v1beta/models` while GE's platform gateway exposes OpenAI and Anthropic surfaces only), clears `compaction=()` on `PlatformGatewayIntent` for team launches so active-job replay agrees on `gateway_route`, and skips single-agent `gateway_option_models` lookups.
 - **Team sizing and budget (`JobSubmitRequest.team: TeamLaunchConfig`):** Optional `team` accepts `n_agents` (`ge=1`), `hub_cpus` (`ge=1`), `hub_memory_mb` (`ge=512`, matching upstream `environment.py:236`), `budget_usd` (`gt=0`), and `agent_budget_usd` (`gt=0`), with no artificial upper caps and no cross-field refusal between `agent_budget_usd` and `budget_usd`. Sending `team` on a non-`team-agent` job is rejected with 422 because team environment kwargs have no consumer on single-agent jobs. `submit_task_job` merges `team.as_env_kwargs()` into `config["environment"]["kwargs"]` (preserving `source_build_images`) and raises `base_estimated_usd` and `estimated_usd` to at least the effective per-trial budget (`team.budget_usd`, or upstream `DEFAULT_TEAM_BUDGET_USD = 5.0` from `environment.py:207` when omitted) times `trial_count` (plus `additional_estimated_usd`) before both the BYOK budget calculation and `enforce_ceiling`.
+
+### Sequential team roles
+
+Set `agent_options.orchestration` to `role-relay` and `team.n_agents` to the
+number of ordered roles in the task's `team/team.json`. GE maps the admitted
+name to the strategy installed with the runner. Launch options accept strategy
+names and refuse filesystem paths. Roles receive their own prompt and use the
+board for handoffs. A push to the trial hub may update main only within a
+role's declared folders, from its launch until the runner collects them. Before
+that collect, the runner kills every process in the role's sandbox whose parent
+chain reaches the sandbox's PID 1 (each parent read from `/proc/<pid>/status`,
+which escapes a newline in a process name), sparing PID 1, its own processes
+and any command in a live exec (whose chain ends outside the sandbox) and
+holding the harness's checkpoint lock meanwhile. It then commits on main from
+the hub; Git checks a push's old value of main as it lands, so that commit
+refuses every push the role sent before it and none lands during the collect.
+For both refresh and collection, the runner uses a fresh Git directory and the
+harness credential store. It ignores system and global Git settings and the
+seat's include file, including on repeat turns. The runner then empties the
+push policy and commits on main again, which
+refuses any push admitted during the collect. A role that
+runs as root in its sandbox can change what later commands there run (a binary,
+`/etc/ld.so.preload`) and so leave a process running, which can push only as
+the same role during that role's later turns. The task's verifier mode and artifact
+declarations determine how Harbor runs the grader.
+
+On every lane that runs a team trial (local and `gcpbatch`), the checker
+verdict counts only from the top level of a complete JSON object that the
+current checker run wrote (the runner removes the file before each checker run,
+under the same symlink and mount refusals as the clears below), and only as a
+JSON string or `true`/`false` (NaN, Infinity, JSON nested too deeply to read, a
+number anywhere in the file with an exponent too large to read, and a number,
+null, array or object at the key all count as missing); anything else
+shows as `missing` in `metadata.role_relay.phases` and does not pass. Before
+each role, the runner refuses to clear a workdir or hide path that is a symlink,
+is reached through one, or overlaps a non-root sandbox mount or harness seat
+folder. The check covers special files and matches paths using the mount
+table's escapes for whitespace and backslashes. A refusal fails the trial
+with `role-relay sync for <role> failed`.

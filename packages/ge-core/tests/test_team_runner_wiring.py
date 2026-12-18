@@ -116,8 +116,10 @@ async def _launch_team_job(
     return harness, handle, typed
 
 
+@pytest.mark.parametrize("strategy", ["fixed", "fixed-lead", "async", "role-relay"])
 def test_local_runner_renders_team_job_with_ge_docker_and_single_concurrency(
     tmp_path: Path,
+    strategy: str,
 ) -> None:
     """`LocalHarborRunner` wires `team-agent`, `GeTeamEnvironment`, and `at_once=1`."""
     runner = LocalHarborRunner(work_dir=tmp_path, n_concurrent_trials=4)
@@ -127,7 +129,7 @@ def test_local_runner_renders_team_job_with_ge_docker_and_single_concurrency(
             "agents": [
                 {
                     "name": TEAM_AGENT_NAME,
-                    "kwargs": {"harness": "codex", "orchestration": "lead"},
+                    "kwargs": {"harness": "codex", "orchestration": strategy},
                 }
             ],
             "tasks": [{"path": str(tmp_path / "hello-team")}],
@@ -137,10 +139,15 @@ def test_local_runner_renders_team_job_with_ge_docker_and_single_concurrency(
     )
     rendered = runner._render_config(spec)
 
-    assert rendered["agents"][0]["import_path"] == TEAM_AGENT_IMPORT_PATH
+    expected_agent = (
+        "ge_core.harbor.role_relay_agent:RoleRelayTeamAgent"
+        if strategy == "role-relay"
+        else TEAM_AGENT_IMPORT_PATH
+    )
+    assert rendered["agents"][0]["import_path"] == expected_agent
     assert rendered["agents"][0]["kwargs"] == {
         "harness": "codex",
-        "orchestration": "lead",
+        "orchestration": strategy,
     }
     assert rendered["environment"]["import_path"] == TEAM_ENVIRONMENT_IMPORT_PATH
     assert rendered["environment"]["kwargs"] == {

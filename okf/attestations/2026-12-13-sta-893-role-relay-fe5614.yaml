@@ -1,0 +1,348 @@
+- note: "okf/adrs/adr-0057-bundled-team-role-relay.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T14:57:56.940961Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR and changed team sections against LocalHarborRunner._render_config, team_agent_import_path, RoleRelayTeamAgent, RoleRelay and the hub receive hook. Checked pinned Harbor separate-verifier dispatch and artifact restore, and read the successful local Linux Docker relay with deterministic role commands. Other sections and GCP launch were not re-verified."
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T14:57:56.940961Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR and changed team sections against LocalHarborRunner._render_config, team_agent_import_path, RoleRelayTeamAgent, RoleRelay and the hub receive hook. Checked pinned Harbor separate-verifier dispatch and artifact restore, and read the successful local Linux Docker relay with deterministic role commands. Other sections and GCP launch were not re-verified."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T14:57:56.940961Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR and changed team sections against LocalHarborRunner._render_config, team_agent_import_path, RoleRelayTeamAgent, RoleRelay and the hub receive hook. Checked pinned Harbor separate-verifier dispatch and artifact restore, and read the successful local Linux Docker relay with deterministic role commands. Other sections and GCP launch were not re-verified."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T14:57:56.940961Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR and changed team sections against LocalHarborRunner._render_config, team_agent_import_path, RoleRelayTeamAgent, RoleRelay and the hub receive hook. Checked pinned Harbor separate-verifier dispatch and artifact restore, and read the successful local Linux Docker relay with deterministic role commands. Other sections and GCP launch were not re-verified."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T14:57:58.112043Z"
+  kind: reread
+  status: pass
+  method: "Read the local adapter, shared Docker and Batch config-rendering passages against LocalHarborRunner._render_config and GeTeamEnvironment. The new agent selector runs before existing environment and gateway wiring and does not change worker execution or cancellation. Other sections were not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T14:57:59.323622Z"
+  kind: reread
+  status: pass
+  method: "Read the checked-in guide format and Task format guidance against the edited task-format.json and its linked ADR and team-runner note. The new blocks share the existing guide and have no context target. Other seed sections were not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T14:58:00.575749Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the new team passages in lane-contract.md and run-submission.md. Searched the named notes for role-relay, team-agent, multi-sandbox team, separate verifier and Multi-agent team submission. Task QA mentions the unrelated host-authority admission rule for separate verifiers. The dependent notes were not re-verified."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T14:58:00.575749Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the new team passages in lane-contract.md and run-submission.md. Searched the named notes for role-relay, team-agent, multi-sandbox team, separate verifier and Multi-agent team submission. Task QA mentions the unrelated host-authority admission rule for separate verifiers. The dependent notes were not re-verified."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T14:58:00.575749Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the new team passages in lane-contract.md and run-submission.md. Searched the named notes for role-relay, team-agent, multi-sandbox team, separate verifier and Multi-agent team submission. Task QA mentions the unrelated host-authority admission rule for separate verifiers. The dependent notes were not re-verified."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T14:58:00.575749Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the new team passages in lane-contract.md and run-submission.md. Searched the named notes for role-relay, team-agent, multi-sandbox team, separate verifier and Multi-agent team submission. Task QA mentions the unrelated host-authority admission rule for separate verifiers. The dependent notes were not re-verified."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T14:58:00.575749Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the new team passages in lane-contract.md and run-submission.md. Searched the named notes for role-relay, team-agent, multi-sandbox team, separate verifier and Multi-agent team submission. Task QA mentions the unrelated host-authority admission rule for separate verifiers. The dependent notes were not re-verified."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-13T15:09:37.723895Z"
+  kind: reread
+  status: pass
+  method: "Read the updated Sequential roles paragraph against GCP phase resolve_job_config, materialise_bundle, and Harbor verifier dispatch. The runner materializes the full bundle and resolves the trial path to that root. GCP execution was not exercised."
+- note: "okf/adrs/adr-0057-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T03:47:00.324785Z"
+  kind: reread
+  status: unknown
+  method: "Read the relay ADR (now ADR-0057) in full and run-submission.md's Sequential team roles section against RoleRelay._verdict, _fence and _refresh_script after the round-1 redesign, plus Harbor's environment/ upload (environments/base.py) for the staging sentence. Other run-submission sections were not re-read."
+  details: "Verdict only from a complete top-level JSON object; workdir and hide clears refused through symlinks or over mounts and harness seat folders; team/ stays on the runner; ADR renumbered from 0042 (now 0057).\nRetraction: Retracted: this record claimed a read after the round-1 edits; the relay ADR (now ADR-0057) was last read in full, as adr-0042, before it was edited."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T03:47:00.324785Z"
+  kind: reread
+  status: unknown
+  method: "Read the relay ADR (now ADR-0057) in full and run-submission.md's Sequential team roles section against RoleRelay._verdict, _fence and _refresh_script after the round-1 redesign, plus Harbor's environment/ upload (environments/base.py) for the staging sentence. Other run-submission sections were not re-read."
+  details: "Verdict only from a complete top-level JSON object; workdir and hide clears refused through symlinks or over mounts and harness seat folders; team/ stays on the runner; ADR renumbered from 0042 (now 0057).\nRetraction: Retracted: this record claimed a read after the round-1 edits; run-submission.md was never read in full, and only its Sequential team roles section was grepped before the edit."
+- note: "okf/adrs/adr-0057-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T03:56:57.603602Z"
+  kind: reread
+  status: unknown
+  method: "Re-read the relay ADR (now ADR-0057) in full after the local review; checked the fast-forward sentence against the pinned harness (hubruntime.py:129 denyNonFastForwards/denyDeletes, gitserver.py:62-69) and role_relay_git_hook.main running the upstream hook first."
+  details: "The fast-forward claim now names the harness's enforcement.\nRetraction: Retracted: this record claimed a full re-read after the local-review edit, which had not happened when it was recorded."
+- note: "okf/adrs/adr-0057-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T04:01:44.280073Z"
+  kind: reread
+  status: pass
+  method: "Read the relay ADR (now ADR-0057) in full (lines 1-50) after its last edit. Checked the staging, verdict and clear paragraphs against RoleRelay._verdict, _fence and _refresh_script, and the fast-forward paragraph against the pinned harness hubruntime.py:129 and gitserver.py:62-69. The separate-verifier sentence from the first commit was not re-checked against GCP."
+  details: "Verdict only from a complete top-level JSON object; seat clears refused through symlinks or over mounts and harness seat folders; team/ stays on the runner; fast-forward enforcement named; renumbered from 0042 (now 0057)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T04:01:45.591848Z"
+  kind: reread
+  status: pass
+  method: "Read run-submission.md lines 5534-5549 (Sequential team roles) after its last edit, against RoleRelay._verdict, tick's missing label and _seat's failure message. Other sections were not re-read."
+  details: "Adds the lanes, the missing verdict label and the refused-clear failure."
+- note: "okf/adrs/adr-0057-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T04:42:25.423501Z"
+  kind: reread
+  status: pass
+  method: "Read the relay ADR (now ADR-0057) in full (lines 1-53) after its round-2 edits. Checked the clear paragraph against _fence (a path that is itself a symlink is refused) and the push paragraph against RoleRelay._authorize, _prepare and tick's revoke after the collect."
+  details: "Clear guard refuses a workdir or hide path that is itself a symlink; only the running role may push, withdrawn after its collect."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T04:42:26.625855Z"
+  kind: reread
+  status: pass
+  method: "Read run-submission.md lines 5534-5550 (Sequential team roles) after its round-2 edits, against RoleRelay._authorize and _fence. Other sections were not re-read."
+  details: "Push limited to the running role; refused clears include a path that is itself a symlink."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T04:42:27.836602Z"
+  kind: reread
+  status: pass
+  method: "Read two-vm-gcp-batch.md lines 1340-1350 (item 4, Sequential roles) after its round-2 edit, against RoleRelay._authorize. Other sections were not re-read; GCP execution was not exercised."
+  details: "The hub permits pushes only from the running role."
+- note: "okf/adrs/adr-0057-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T05:32:37.214327Z"
+  kind: reread
+  status: pass
+  method: "Read the relay ADR (now ADR-0057) in full (lines 1-57) after its round-3 edits. Checked the verdict paragraph against RoleRelay._prepare (verdict file removed in the checker's refresh) and _verdict's parse_constant, and the push paragraph against _authorize, _prepare and tick's revoke after the collect."
+  details: "Verdict counts only when this checker run writes it, and NaN/Infinity are invalid; the push guarantee now reads from launch until the folders are collected."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T05:32:38.416619Z"
+  kind: reread
+  status: pass
+  method: "Read run-submission.md lines 5534-5553 (Sequential team roles) after its round-3 edits, against RoleRelay._prepare, _verdict and _authorize. Other sections were not re-read."
+  details: "Push window restated; verdict removed before each checker run and strict JSON; non-root sandbox mount."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T05:32:39.621247Z"
+  kind: reread
+  status: pass
+  method: "Read two-vm-gcp-batch.md lines 1340-1351 (item 4, Sequential roles) after its round-3 edit, against RoleRelay._authorize and tick. Other sections were not re-read; GCP execution was not exercised."
+  details: "Push window restated: from a role's launch until its folders are collected."
+- note: "okf/adrs/adr-0057-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:42.501044Z"
+  kind: reread
+  status: pass
+  method: "Read the relay ADR (now ADR-0057) in full (lines 1-64) after its round-5 edits. Checked the verdict paragraph against _finite (parse_constant and parse_float) and the fence before the verdict rm in _refresh_script, and the push paragraph against tick's reap under team._ckpt_lock before the collect, _ORPHANS and _REAP, and the pinned harness (sandbox.py detached jobs at :250-254 and :604, agent.py _ckpt_lock at :459 and :1554, tick at :1201)."
+  details: "Round 5: the runner kills a role's leftover processes before each collect (replacing round 3's no-reaping wording), fences the verdict removal, and treats numbers past double range as invalid JSON."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:43.731275Z"
+  kind: reread
+  status: pass
+  method: "Read run-submission.md lines 5534-5557 (Sequential team roles) after its round-5 edits, against RoleRelay.tick's reap, _REAP, _finite and _refresh_script. Other sections were not re-read."
+  details: "Sequential team roles: leftover cleanup before the collect, fenced verdict removal, numbers past double range invalid."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:44.974993Z"
+  kind: reread
+  status: pass
+  method: "Read two-vm-gcp-batch.md lines 1340-1351 (item 4, Sequential roles) after its round-5 edit, against RoleRelay.tick's reap and _REAP. Other sections were not re-read; GCP execution was not exercised."
+  details: "Item 4: the runner kills a role's leftover processes before the collect, sparing PID 1 and live execs."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:46.205685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Sequential team roles section changed. Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's and worker-loop's hits are about control-plane worker child reaping, unrelated to the role-relay seat cleanup. The notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:46.205685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Sequential team roles section changed. Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's and worker-loop's hits are about control-plane worker child reaping, unrelated to the role-relay seat cleanup. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:46.205685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Sequential team roles section changed. Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's and worker-loop's hits are about control-plane worker child reaping, unrelated to the role-relay seat cleanup. The notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:46.205685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Sequential team roles section changed. Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's and worker-loop's hits are about control-plane worker child reaping, unrelated to the role-relay seat cleanup. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:46.205685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Sequential team roles section changed. Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's and worker-loop's hits are about control-plane worker child reaping, unrelated to the role-relay seat cleanup. The notes were not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T06:26:47.444320Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-format.json's role-relay blocks changed wording (verdict and push rules) without changing the guide format. Searched docs-authoring.md for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap and task-format: no hits. The note was not re-read."
+- note: "okf/adrs/adr-0057-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T07:29:04.746569Z"
+  kind: reread
+  status: pass
+  method: "Read the relay ADR (now ADR-0057) in full (lines 1-74) after its round-6 edit, against role_relay.py's _verdict, _collect_script, _boundary_script and tick."
+  details: "Round 6: the verdict counts only as a JSON string or true/false; the collect ignores Git config the role wrote; a hub commit after the policy is emptied refuses pushes still in flight; a role that is its sandbox's root can outlive its phase, pushing only as itself."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T07:29:05.998125Z"
+  kind: reread
+  status: pass
+  method: "Read lines 5534-5567 (Sequential team roles) after the round-6 edit, against role_relay.py's _verdict, _collect_script, _boundary_script and tick. Other sections were not re-read."
+  details: "Sequential team roles: collect without role Git config, hub boundary commit, sandbox-root limit, verdict only a string or true/false."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T07:29:07.227926Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1340-1354 (item 4, Sequential roles) after the round-6 edit, against _collect_script and _boundary_script. Other sections were not re-read; GCP execution was not exercised."
+  details: "Item 4: the collect ignores role Git config, and a hub commit after it refuses a push still in flight."
+- note: "okf/adrs/adr-0057-bundled-team-role-relay.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:11:46.507251Z"
+  kind: reread
+  status: pass
+  method: "Read the relay ADR (now ADR-0057) in full (lines 1-78) after its round-7 edit, against role_relay.py's _REAP, _boundary_script, tick and _verdict."
+  details: "Round 7: a hub commit before the collect refuses pushes the role sent earlier and a second follows the emptied policy; the cleanup reads parents from /proc/<pid>/status; a number with an exponent too large to read counts as missing."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:11:47.710227Z"
+  kind: reread
+  status: pass
+  method: "Read lines 5534-5571 (Sequential team roles) after the round-7 edit, against role_relay.py's _REAP, _boundary_script, tick and _verdict. Other sections were not re-read."
+  details: "Sequential team roles: hub commit before and after the collect, parents read from status, oversized exponents count as missing."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:11:48.904186Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1340-1355 (item 4, Sequential roles) after the round-7 edit, against tick and _boundary_script. Other sections were not re-read; GCP execution was not exercised."
+  details: "Item 4: a hub commit before the collect refuses a push still in flight, and another follows it."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:13:43.518827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round 7 changed run-submission.md's Sequential team roles section (hub commits before and after the collect, parents read from /proc/<pid>/status, oversized exponents count as missing). Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's 5 and worker-loop's 1 hits are about control-plane worker child reaping, unrelated to role relay. The notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:13:43.518827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round 7 changed run-submission.md's Sequential team roles section (hub commits before and after the collect, parents read from /proc/<pid>/status, oversized exponents count as missing). Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's 5 and worker-loop's 1 hits are about control-plane worker child reaping, unrelated to role relay. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:13:43.518827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round 7 changed run-submission.md's Sequential team roles section (hub commits before and after the collect, parents read from /proc/<pid>/status, oversized exponents count as missing). Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's 5 and worker-loop's 1 hits are about control-plane worker child reaping, unrelated to role relay. The notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:13:43.518827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round 7 changed run-submission.md's Sequential team roles section (hub commits before and after the collect, parents read from /proc/<pid>/status, oversized exponents count as missing). Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's 5 and worker-loop's 1 hits are about control-plane worker child reaping, unrelated to role relay. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:13:43.518827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round 7 changed run-submission.md's Sequential team roles section (hub commits before and after the collect, parents read from /proc/<pid>/status, oversized exponents count as missing). Searched each note for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: campaigns, human-review-artifacts and task-qa have no hits; temporal-orchestration's 5 and worker-loop's 1 hits are about control-plane worker child reaping, unrelated to role relay. The notes were not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-893-role-relay"
+  at: "2026-12-16T08:13:44.709728Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round 7 changed the wording of task-format.json's role-relay blocks (verdict and push rules) without changing the guide format. Searched docs-authoring.md for role-relay, role relay, sequential team, verdict.file, checkpoint lock, reap, boundary commit, /proc/, decimal and task-format: no hits. The note was not re-read."
+- note: "okf/adrs/adr-0057-bundled-team-role-relay.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:00.371240Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bundled-team-role-relay ADR in full, run-submission lines 5543\u20135580 and two-vm-gcp-batch lines 1340\u20131355 against role_relay.py 38\u201345 and 178\u2013263. Checked GE backend selection and expose_port. Other sections were not reread and GCP was not exercised."
+  details: "R8 isolates refresh and collection from seat Git settings, checks special files before clearing and compares mount paths in the kernel encoding."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:00.371240Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bundled-team-role-relay ADR in full, run-submission lines 5543\u20135580 and two-vm-gcp-batch lines 1340\u20131355 against role_relay.py 38\u201345 and 178\u2013263. Checked GE backend selection and expose_port. Other sections were not reread and GCP was not exercised."
+  details: "R8 isolates refresh and collection from seat Git settings, checks special files before clearing and compares mount paths in the kernel encoding."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:00.371240Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bundled-team-role-relay ADR in full, run-submission lines 5543\u20135580 and two-vm-gcp-batch lines 1340\u20131355 against role_relay.py 38\u201345 and 178\u2013263. Checked GE backend selection and expose_port. Other sections were not reread and GCP was not exercised."
+  details: "R8 isolates refresh and collection from seat Git settings, checks special files before clearing and compares mount paths in the kernel encoding."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:01.638338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The sequential roles section of run-submission changed. Searched these notes for STA-893, role-relay, role relay, GIT_INCLUDE, role_relay.py and verdict.file. No matches. Did not reread the notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:01.638338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The sequential roles section of run-submission changed. Searched these notes for STA-893, role-relay, role relay, GIT_INCLUDE, role_relay.py and verdict.file. No matches. Did not reread the notes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:01.638338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The sequential roles section of run-submission changed. Searched these notes for STA-893, role-relay, role relay, GIT_INCLUDE, role_relay.py and verdict.file. No matches. Did not reread the notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:01.638338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The sequential roles section of run-submission changed. Searched these notes for STA-893, role-relay, role relay, GIT_INCLUDE, role_relay.py and verdict.file. No matches. Did not reread the notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:03:01.638338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The sequential roles section of run-submission changed. Searched these notes for STA-893, role-relay, role relay, GIT_INCLUDE, role_relay.py and verdict.file. No matches. Did not reread the notes."
+- note: "okf/adrs/adr-0057-bundled-team-role-relay.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:08:07.196554Z"
+  kind: reread
+  status: pass
+  method: "Read the renamed ADR-0057 in full and checked task-format.json source_refs on disk. The relay implementation is unchanged from cf38ab0d46. No new runtime or cloud claims."
+  details: "Renumbered the relay decision and its references after main took its previous number. Historical read and retraction records refer to the same document by its current name."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-893-role-relay"
+  at: "2026-12-16T17:08:08.574479Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only the backing note path changed in task-format.json. Searched docs-authoring.md for role-relay, role_relay, docs_seed and source_refs. Did not reread the full note."

@@ -48,6 +48,10 @@ GE_DOCKER_BACKEND_NAME = "ge-docker"
 TEAM_AGENT_NAME = "team-agent"
 #: Upstream `TeamAgent` import path inside the batch-runner toolchain.
 TEAM_AGENT_IMPORT_PATH = "multi_agent_harness.harbor.agent:TeamAgent"
+#: Public name for the GE-bundled sequential strategy.
+ROLE_RELAY_STRATEGY = "role-relay"
+#: Trusted agent entry point used only for the sequential strategy.
+_ROLE_RELAY_AGENT_IMPORT_PATH = "ge_core.harbor.role_relay_agent:RoleRelayTeamAgent"
 #: GE environment import path that registers `ge-docker` before `TeamEnvironment`.
 TEAM_ENVIRONMENT_IMPORT_PATH = "ge_core.harbor.team_environment:GeTeamEnvironment"
 #: Default number of agent sandboxes in `TeamEnvironment` (`environment.py:207`).
@@ -147,6 +151,13 @@ def team_inner_harness(agent_entry: Mapping[str, Any] | None) -> str:
             if isinstance(harness, str) and harness.strip():
                 return harness.strip()
     return DEFAULT_TEAM_HARNESS
+
+
+def team_agent_import_path(kwargs: Mapping[str, Any] | None) -> str:
+    """Choose the GE adapter for the admitted sequential strategy name."""
+    if kwargs and kwargs.get("orchestration") == ROLE_RELAY_STRATEGY:
+        return _ROLE_RELAY_AGENT_IMPORT_PATH
+    return TEAM_AGENT_IMPORT_PATH
 
 
 def _read_gateway_file(raw_path: str) -> dict[str, Any]:
@@ -532,12 +543,14 @@ __all__ = [
     "GE_DOCKER_BACKEND_NAME",
     "GE_GATEWAY_FILE_KWARG",
     "GeTeamEnvironment",
+    "ROLE_RELAY_STRATEGY",
     "TEAM_AGENT_ADMITTED_KWARGS",
     "TEAM_AGENT_IMPORT_PATH",
     "TEAM_AGENT_NAME",
     "TEAM_ENVIRONMENT_IMPORT_PATH",
     "admit_team_agent_kwargs",
     "is_team_job_config",
+    "team_agent_import_path",
     "team_environment_kwargs",
     "team_inner_harness",
     "team_sizing_inputs",
