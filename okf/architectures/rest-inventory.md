@@ -71,9 +71,14 @@ and Task QA. The task detail response retains `bundle_url` as a nullable field a
 null. [Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)
 
 FORK-B-POLICY (2026-12-18) adds HTTP 402 to `POST /forks`,
-`POST /tasks/{task_id}/fork` and `POST /drafts/{draft_id}/versions` for an
-amount-free fork-creation policy refusal. Their rows keep the same kinds. The
-Task QA runtime tool route also documents 402 for a refused builder tool call.
+`POST /tasks/{task_id}/fork`, `POST /drafts/{draft_id}/versions` and
+`POST /review/submissions/{submission_id}/decision` for an amount-free
+fork-creation policy refusal. Their rows keep the same kinds; the review
+decision row stays a `write` with no `files`. On the REST lane, that decision
+answers 402 when approving seals a legacy fork draft that stored no
+organization and the bound policy refuses, naming the contributor's fork rather
+than the reviewer. The Task QA runtime tool route also documents 402 for a
+refused builder tool call.
 [CLI task fork roundtrip](../adrs/adr-0031-cli-task-fork-roundtrip.md)
 
 STA-852 adds four owner-scoped Settings operations for saved Tailscale keys.

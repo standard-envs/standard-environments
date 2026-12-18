@@ -829,13 +829,19 @@ naming that task, and the savepoint undoes the request's other forks.
 When a fork-creation policy is bound, `fork_for_user` asks it once for the batch after
 source authorization and before any copy: `SpendRefused` refuses the whole request with
 402 and no fork, while the policy's checked organization is carried into each fork and a
-new target benchmark. A builder build asks once before making a new target benchmark and
-passes that decision into its first fork batch; a per-parent `ForkRefused` retry asks again
-for the retry. An unbound policy asks nothing and keeps the caller's org. A named fork draft
+new target benchmark. A builder build asks once for a new target benchmark only after
+`_missing` and `catalog_tasks` show a catalog-eligible missing pick, and passes that
+decision into its first fork batch; an all-stale list returns `nothing_left` without asking
+or creating the benchmark, and a stale-only chunk before later picks stays `building`
+without asking. A per-parent `ForkRefused` retry asks again for the retry. An unbound policy
+asks nothing and keeps the caller's org. A named fork draft
 derives its bundle before locking and checks identity collisions and an org refusal before
 asking, so those stay 409, and an exact resume returns 200 without asking; it stores the
 checked organization, its owner's first private save asks the policy again as author, and
-the reviewer's seal carries the stored value without re-admitting. See
+the reviewer's seal carries a stored value without re-asking; a legacy fork draft with no
+stored organization re-admits at seal before the task insert. When that seal is refused with
+`SpendRefused`, the REST review decision route answers an amount-free 402 naming the
+contributor's refused fork rather than the reviewer. See
 `adr-0031-cli-task-fork-roundtrip.md`.
 
 After checking source access, the service reloads an existing target under its row lock.

@@ -48,8 +48,11 @@ The policy returns the checked organization, carried into the first task insert
 and any new benchmark made in the batch, or raises `SpendRefused`; REST answers
 an amount-free 402 and the builder rolls back any new benchmark instead of
 retrying per parent. A named draft stores the checked organization, its owner's
-first private save re-asks and updates it, and the review seal carries the stored
-value without re-admitting. A build that creates a new target benchmark asks once
+first private save re-asks and updates it, and the review seal carries a stored
+value without re-asking; a legacy draft with no stored organization re-admits at
+seal, and the REST review decision route
+(`POST /review/submissions/{submission_id}/decision`) answers an amount-free 402
+naming the contributor's fork when that policy refuses. A build that creates a new target benchmark asks once
 before making it and passes that decision into the first fork batch; when a
 parent's own `ForkRefused` drops it, `_fork` retries the remaining list as a new
 batch and asks the policy once for that retry. A policy refusal is never retried.

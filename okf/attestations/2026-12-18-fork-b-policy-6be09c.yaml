@@ -61,3 +61,45 @@
   status: unknown
   method: "Dependency-only: Searched for benchmark-builder, fork, 402, SpendRefused and build_benchmark; saw the benchmark-builder source entry and existing private-task/fork labels passage only. The rest of the note was not reread."
   details: "Named because benchmark-builder.md changed; the new policy paragraph does not alter catalog search."
+- note: "okf/architectures/rest-inventory.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T23:27:29.489475Z"
+  kind: reread
+  status: pass
+  method: "Read the edited FORK-B-POLICY paragraph (lines 73-82) against services/api/src/ge_api/routers/review.py:374-418 and services/api/src/ge_api/services/review.py:574-610, 820-830, and checked the review decision row in web/rest-inventory.json:285. The rest of the note was not reread."
+  details: "Adds HTTP 402 on the REST review decision route for a refused legacy fork draft at seal, stating the row keeps its write kind and names the contributor's fork."
+- note: "okf/architectures/task-orgs.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T23:27:31.930546Z"
+  kind: reread
+  status: pass
+  method: "Read the edited fork-creation policy paragraph (line 72) against services/api/src/ge_api/services/review.py:574-610, 820-830 and services/api/src/ge_api/routers/review.py:374-418. The rest of the note was not reread."
+  details: "Says a stored organization is carried without re-asking, a legacy draft with no stored organization re-admits at seal, and the REST review decision route answers an amount-free 402 naming the contributor's refused fork."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T23:27:34.375508Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraph (lines 829-842) against services/api/src/ge_api/services/review.py:574-610, 820-830 and services/api/src/ge_api/routers/review.py:374-418. The rest of the note was not reread."
+  details: "Says the seal carries a stored value without re-asking, re-admits a legacy draft with no stored organization, and names the REST review decision route's amount-free 402 contributor refusal."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T23:27:36.783887Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines 42-66 against services/api/src/ge_api/services/fork_admission.py, services/api/src/ge_api/services/review.py:574-610, 820-830 and services/api/src/ge_api/routers/review.py:374-418. Other ADR sections were not reread."
+  details: "Records legacy fork draft re-admission at review seal and the REST review decision route's amount-free 402 naming the contributor's fork when that policy refuses."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T23:30:56.470259Z"
+  kind: reread
+  status: pass
+  method: "Read the edited fork-creation policy paragraph (line 216) against services/api/src/ge_api/services/benchmark_builder_tools.py:1091-1208 and the two added tests in services/api/tests/test_benchmark_builder_build.py:773-870. Rest of the note was not reread."
+  details: "Says a new target asks the fork policy only after _missing and catalog_tasks show an eligible missing pick, an all-stale list returns nothing_left without asking or creating the benchmark, and a stale-only chunk stays building without asking."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T23:30:58.871814Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines 829-844 against services/api/src/ge_api/services/benchmark_builder_tools.py:1091-1208, services/api/src/ge_api/services/review.py:574-610 and 820-830, services/api/src/ge_api/routers/review.py:374-418 and the two added tests in test_benchmark_builder_build.py:773-870. Rest of note was not reread."
+  details: "Adds builder admission deferral for all-stale lists and stale-only chunks, and states the legacy draft seal re-admission and REST review decision 402."
