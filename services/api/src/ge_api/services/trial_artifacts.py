@@ -36,6 +36,7 @@ one shared public-task clause; see :func:`trial_traces_visible_to`.
 from __future__ import annotations
 
 import codecs
+import hashlib
 import io
 import json
 import logging
@@ -44,6 +45,7 @@ import re
 import stat
 import tarfile
 import threading
+from bisect import insort
 from collections import deque
 from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
@@ -900,23 +902,24 @@ def _member_candidate(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | N
 
 
 def _team_entries(
-    resolved: ResolvedTrialArtifacts, steps: set[str] | None = None
+    resolved: ResolvedTrialArtifacts, record_step: Callable[[str], None] | None = None
 ) -> Iterator[_Entry]:
     """Stream member candidates alongside step discovery for a stored tree."""
-    if resolved.agent_name != TEAM_HARNESS:
-        return
+    members_enabled = resolved.agent_name == TEAM_HARNESS
     if resolved.tree is not None:
         prefix = f"{resolved.trial_dir.as_posix()}/"
         agents = prefix + "agent/"
         step_prefix = prefix + "steps/"
         for path in resolved.tree.entries:
-            if path.startswith(agents):
+            if members_enabled and path.startswith(agents):
                 if path.endswith("/trajectory.json") and (
                     entry := _member_candidate(resolved, path[len(prefix) :])
                 ):
                     yield entry
-            elif steps is not None and path.startswith(step_prefix):
-                steps.add(path[len(step_prefix) :].split("/", 1)[0])
+            elif record_step is not None and path.startswith(step_prefix):
+                record_step(path[len(step_prefix) :].split("/", 1)[0])
+        return
+    if not members_enabled:
         return
     with suppress(OSError), os.scandir(Path(resolved.trial_dir) / "agent") as members:
         for member in members:
@@ -932,7 +935,7 @@ def _listed_entries(resolved: ResolvedTrialArtifacts) -> Iterator[_Entry]:
     """Discover members only for listings and display preparation."""
     if resolved.tree is not None and resolved.agent_name == TEAM_HARNESS:
         steps: set[str] = set()
-        yield from _team_entries(resolved, steps)
+        yield from _team_entries(resolved, steps.add)
         trajectories = _step_entries(resolved, steps)
         yield from _catalog(resolved, trajectories)
     else:
@@ -941,7 +944,10 @@ def _listed_entries(resolved: ResolvedTrialArtifacts) -> Iterator[_Entry]:
 
 
 def _catalog(
-    resolved: ResolvedTrialArtifacts, trajectories: list[_Entry]
+    resolved: ResolvedTrialArtifacts,
+    trajectories: list[_Entry],
+    *,
+    sequential: bool = False,
 ) -> list[_Entry]:
     """Non-member traces and reports for this trial."""
     entries = [
@@ -955,7 +961,7 @@ def _catalog(
             tree=resolved.tree,
         ),
     ]
-    if any(entry.segments != ("agent",) for entry in trajectories):
+    if sequential or any(entry.segments != ("agent",) for entry in trajectories):
         entries.append(
             _Entry(
                 name="agent/root-trajectory.json",
@@ -1433,10 +1439,69 @@ def list_grading_reports(resolved: ResolvedTrialArtifacts) -> dict[str, int]:
     }
 
 
-def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
-    """The trace and output entries that exist and are safe. Blocking."""
+# 2026-12-17: listing 10,000 steps allocated 25 MB per request. Page at
+# the original 1,000-step inventory budget and keep each step's files together.
+_ARTIFACT_PAGE_SIZE = 1_000
+
+
+def artifact_page(
+    resolved: ResolvedTrialArtifacts, cursor: str
+) -> tuple[list[TrialArtifactRead], str | None]:
+    """Select the next step and member groups without retaining the whole inventory."""
+    keys: list[str] = []
+    groups: dict[str, str | _Entry] = {}
+    has_steps = False
+
+    def offer(group: str | _Entry) -> None:
+        """Keep one page plus a lookahead in stable order without exposing raw names."""
+        nonlocal has_steps
+        if isinstance(group, str):
+            has_steps = True
+            path = f"steps/{group}"
+        else:
+            path = group.name
+        key = hashlib.sha256(path.encode("utf-8", "surrogateescape")).hexdigest()
+        if key <= cursor or key in groups:
+            return
+        if len(keys) > _ARTIFACT_PAGE_SIZE:
+            if key > keys[-1]:
+                return
+            del groups[keys.pop()]
+        insort(keys, key)
+        groups[key] = group
+
+    for member in _team_entries(resolved, offer):
+        offer(member)
+    if resolved.tree is None:
+        with (
+            suppress(OSError),
+            os.scandir(Path(resolved.trial_dir) / "steps") as entries,
+        ):
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    offer(entry.name)
+    more = len(keys) > _ARTIFACT_PAGE_SIZE
+    if more:
+        del groups[keys.pop()]
+    steps = {group for group in groups.values() if isinstance(group, str)}
+    members = (group for group in groups.values() if isinstance(group, _Entry))
+    trajectories = _step_entries(resolved, steps) if steps or not has_steps else []
+    catalog = _catalog(resolved, trajectories, sequential=has_steps)
+    if cursor:
+        catalog = [entry for entry in catalog if entry.name.startswith("steps/")]
+    rows = list_artifacts(resolved, chain(members, catalog), outputs=not cursor)
+    return rows, keys[-1] if more else None
+
+
+def list_artifacts(
+    resolved: ResolvedTrialArtifacts,
+    entries: Iterable[_Entry] | None = None,
+    *,
+    outputs: bool = True,
+) -> list[TrialArtifactRead]:
+    """The selected trace and output entries that exist and are safe. Blocking."""
     rows: list[TrialArtifactRead] = []
-    for entry in _listed_entries(resolved):
+    for entry in _listed_entries(resolved) if entries is None else entries:
         found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
         if found is None:
             continue
@@ -1456,6 +1521,8 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
                 ),
             )
         )
+    if not outputs:
+        return rows
     for entry in _output_catalog(resolved):
         found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
         if found is None or (

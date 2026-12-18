@@ -136,8 +136,8 @@ from ge_api.services.trial_artifacts import (
     TrialFileContent,
     TrialFileListing,
     TrialOutputMemberContent,
+    artifact_page,
     build_logs,
-    list_artifacts,
     list_grading_reports,
     list_run_files,
     open_artifact_download,
@@ -1547,18 +1547,11 @@ async def list_trial_artifacts(
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
     trial_id: UUID,
+    response: Response,
+    cursor: str = "",
 ) -> list[TrialArtifactRead]:
-    """Every catalogued run artifact on disk, whatever the grading outcome.
-
-    The principal's requirement is the whole design: "even if it doesnt grade
-    it should show the trajectory if it completed.. clickable and you see all
-    traces available in the run". So this lists what *exists* -- an ungraded
-    trial still has an agent transcript and a harbor log -- and never invents a
-    row for a file Harbor did not write.
-
-    Visibility: exactly the trial's (`trial_traces_visible_to` — own or
-    public task; rulings 7, 13-14).
-    """
+    """Return visible trace groups. Pass X-Next-Cursor as cursor for the next page,
+    including after an empty page. Trial-wide artifacts appear on the first page."""
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
@@ -1572,11 +1565,10 @@ async def list_trial_artifacts(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    # The session stays open, unlike `stream_trial`'s: these reads are bounded
-    # and finish in milliseconds, and closing a session the dependency still
-    # owns discards uncommitted work in the same request (it silently 404s the
-    # second call in a test that makes two).
-    return await _read_resolved_artifact(resolved, list_artifacts)
+    rows, following = await _read_resolved_artifact(resolved, artifact_page, cursor)
+    if following:
+        response.headers["X-Next-Cursor"] = following
+    return rows
 
 
 @router.get(

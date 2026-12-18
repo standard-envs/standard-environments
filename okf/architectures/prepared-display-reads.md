@@ -70,8 +70,13 @@ steps. A normal step fits one chunk; larger steps use ordered fragments, each no
 than 128 KiB of UTF-8. The browser requests eight chunks at a time and renders complete
 steps as they arrive. The root trajectory, retained step trajectories and each
 `team-harness` member's `agent/<member>/trajectory.json` use the same contract.
-Artifact listing and playback preparation stream member names from the retained
-manifest or local directory into their results. Stored member and step discovery
+The artifact API pages local and stored catalogs by step or member. Each request
+checks visibility, selects at most 1,000 groups plus one lookahead by path digest
+and stats only the selected groups and first-page trial files. A step's files
+travel together. The cursor contains a digest so it does not echo masked paths.
+The caller sends the X-Next-Cursor header value as the next cursor query parameter,
+even after an empty page. A missing header ends the listing. The browser joins
+those pages for the trial and workbench. Preparation streams member candidates. Stored member and step discovery
 share a single pass. Local and stored trajectory listings include every
 discovered step regardless of step count. A combined trajectory read keeps
 its existing 1,000-step limit. Neither reader builds a second sorted member list.

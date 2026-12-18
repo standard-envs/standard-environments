@@ -977,3 +977,39 @@ def test_single_step_and_report_reads_skip_trajectory_inventory(monkeypatch):
     )
     source = ta.read_trajectory_metrics_source(trial, step_names=["last"])
     assert source is not None
+
+
+def test_artifact_cursor_limits_step_work_without_hiding_long_trials(monkeypatch):
+    """A caller gets all groups exactly once, even if the next manifest reverses."""
+    from dataclasses import replace
+
+    files = {f"j/t/steps/s{i}/agent/trajectory.json": b"{}" for i in range(1001)}
+    files.update(
+        {
+            "j/t/agent/lead/trajectory.json": b"{}",
+            "j/t/agent/trajectory.json": b"{}",
+            "j/t/verifier/reward-details.json": b"{}",
+        }
+    )
+    original = ta._stat_entry
+    visited = set()
+
+    def counted(entry):
+        """Observe only groups opened by this page, including missing files."""
+        if entry.name.startswith("steps/"):
+            visited.add(entry.name.split("/")[1])
+        return original(entry)
+
+    monkeypatch.setattr(ta, "_stat_entry", counted)
+    trial, _ = _stored_resolved("j/t", files)
+    first, cursor = ta.artifact_page(replace(trial, agent_name="team-harness"), "")
+    assert cursor and len(visited) <= 1000
+    visited.clear()
+    trial, _ = _stored_resolved("j/t", dict(reversed(files.items())))
+    second, end = ta.artifact_page(replace(trial, agent_name="team-harness"), cursor)
+    assert end is None and len(visited) <= 2
+    names = [row.name for row in first + second]
+    assert len(names) == len(files)
+    assert set(names) == {path.removeprefix("j/t/") for path in files} - {
+        "agent/trajectory.json"
+    } | {"agent/root-trajectory.json"}

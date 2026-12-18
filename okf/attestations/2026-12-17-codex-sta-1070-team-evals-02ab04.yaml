@@ -298,3 +298,21 @@
   kind: reread
   status: pass
   method: "Read collection and point-read text against CommittedTasks, _servable_entry, _report_steps and playback. Compared masked paths and checked long step lists. No live provider flow or audit of unrelated routes."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T02:56:57.412899Z"
+  kind: reread
+  status: pass
+  method: "Read the relevant trace, artifact and discovery passages against parse_manifest, artifact_page, the trials router and fetchTrialTraces. Verified 10001 visible files, a two-page route and a browser fixture. Did not reread unrelated console features."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T02:56:57.412899Z"
+  kind: reread
+  status: pass
+  method: "Read the relevant trace, artifact and discovery passages against parse_manifest, artifact_page, the trials router and fetchTrialTraces. Verified 10001 visible files, a two-page route and a browser fixture. Did not reread unrelated console features."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T02:56:57.412899Z"
+  kind: reread
+  status: pass
+  method: "Read the relevant trace, artifact and discovery passages against parse_manifest, artifact_page, the trials router and fetchTrialTraces. Verified 10001 visible files, a two-page route and a browser fixture. Did not reread unrelated console features."

@@ -606,6 +606,20 @@ describe("trial traces", () => {
     });
   }
 
+  it("follows the artifact cursor even when the first page is masked", async () => {
+    const path = `/trials/${TRIAL}/artifacts`;
+    const name = "steps/last/agent/trajectory.json";
+    const fetchMock = routed({
+      [path]: Response.json([], { headers: { "X-Next-Cursor": "abcd" } }),
+      [`${path}?cursor=abcd`]: [
+        { name, kind: "agent-trajectory", media_type: "application/json", size_bytes: 2, modified_at: null, truncated: false },
+      ],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await fetchTrialTraces(TRIAL)).map((trace) => trace.name)).toEqual([name]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("lists traces and maps the wire shape to camel case", async () => {
     vi.stubGlobal(
       "fetch",

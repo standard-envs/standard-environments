@@ -132,3 +132,12 @@ def test_relative_collection_discovery(tmp_path: Path, monkeypatch, name: str) -
         Path(directory).mkdir()
         (Path(directory) / "task.toml").write_text("[task]")
     assert _push.task_dirs([Path(".")]) == [tmp_path.resolve() / "cases"]
+
+
+def test_float_schema_cannot_expand_collection_to_all_tasks(tmp_path):
+    """A floating point schema is malformed even beside a team table."""
+    (tmp_path / "se.toml").write_text("schema=2.0\n[team]\n")
+    (tmp_path / "unrelated").mkdir()
+    (tmp_path / "unrelated/task.toml").write_text("[task]")
+    with pytest.raises(_push.PushRefused, match="schema"):
+        _push.task_dirs([tmp_path])

@@ -234,7 +234,12 @@ def parse_manifest(raw: bytes) -> RepoManifest:
         document = tomllib.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ManifestInvalid(f"not TOML: {exc}") from None
-    if document.get("schema") == 2 and isinstance(document.get("team"), dict):
+    schema = document.get("schema")
+    if (
+        isinstance(schema, int)
+        and schema == 2
+        and isinstance(document.get("team"), dict)
+    ):
         raise WorkflowManifest("schema 2 describes a team plugin")
     try:
         return RepoManifest.model_validate(document)
