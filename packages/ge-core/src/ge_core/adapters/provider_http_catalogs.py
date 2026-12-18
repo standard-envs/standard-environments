@@ -893,7 +893,8 @@ class GradiatedModelsCatalog(_UpstreamListingCatalog):
         openai_shaped_model_ids(document)
         try:
             listed = await self._priced_properties()
-        except _Failure:  # the public catalog failing says nothing about the key
+        # The public catalog failing, by status or transport, says nothing of the key.
+        except (_Failure, httpx.HTTPError):
             listed = {}
         now = datetime.now(UTC)
         models: list[CatalogModel] = []

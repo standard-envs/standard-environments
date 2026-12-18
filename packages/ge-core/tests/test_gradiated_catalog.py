@@ -213,6 +213,23 @@ async def test_a_failing_public_catalog_lists_the_key_models_unpriced() -> None:
     assert model.price is None
 
 
+async def test_an_unreachable_public_catalog_lists_the_key_models_unpriced() -> None:
+    """A connection error on the keyless catalog keeps the key's models listed."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Drop the catalog connection, answer the key's listing."""
+        if str(request.url) == GRADIATED_PRICED_CATALOG:
+            raise httpx.ConnectError("unreachable", request=request)
+        return httpx.Response(200, content=_key_listing("Qwen/Qwen3.8-27B"))
+
+    result, _ = await _list(handler)
+
+    assert result.freshness is CatalogFreshness.FRESH
+    [model] = result.models
+    assert model.provider_model_id == "Qwen/Qwen3.8-27B"
+    assert model.price is None
+
+
 async def test_a_long_fractional_cost_rounds_up_instead_of_failing() -> None:
     """A float-noise cost is rounded up to the stored scale, never a crash."""
     entry = _chat_entry("Qwen/Qwen3.8-27B")
