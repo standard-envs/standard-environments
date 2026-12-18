@@ -2,20 +2,27 @@
   by: "agent1/sta-1058-s11-public-hard-3"
   at: "2026-12-18T17:05:58.874115Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read only the changed rollback sentences (lines 87-91) against infra/runner-builder/provision.sh at 2f98081ff: backup and record paths (signer-unit.previous, signer-rollback), the record published by mv -f before the first live change, trap restore_signer EXIT and trap exit 1 on HUP INT TERM around the link, install, daemon-reload, enable and restart, the is-enabled rule (only 'disabled' records disabled) and the is-active rule (3 or 4 records inactive), the replay's stop, disable, enable and restart conditions, and the startup restore_signer call before recording. The rest of the note was not re-read; no live host run."
-  details: "The signer rollback sentence now says the installer replays a saved record of the prior link, unit file, enablement and running state on failure or HUP, INT or TERM, that a failed query counts as enabled or running, and that a kill or failed replay keeps the record for the next install."
+  details: "The signer rollback sentence now says the installer replays a saved record of the prior link, unit file, enablement and running state on failure or HUP, INT or TERM, that a failed query counts as enabled or running, and that a kill or failed replay keeps the record for the next install.\nRetraction: Retracted: this reread described the is-enabled rule and the replay's systemctl enable, which the link-record redesign removed."
 - note: "okf/runbooks/temporal-server.md"
   by: "agent1/sta-1058-s11-public-hard-3"
   at: "2026-12-18T17:18:30.321047Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the changed rollback sentences (lines 88-91) against infra/runner-builder/provision.sh in the working tree on 74ad31a15 that becomes the review-fix commit: restore_signer is called right after flock 9 and before id ge-runner-builder, so before setup and before the prepare exit; is-active --quiet with statuses 3 and 4 recording stopped, any other status running; the EXIT trap prints the provision-failed line then replays. The rest of the note was not re-read; the earlier record of this file covers the other changed sentences."
-  details: "The kill sentence now says every run, prepare included, replays a surviving record right after taking the lock, before any setup."
+  details: "The kill sentence now says every run, prepare included, replays a surviving record right after taking the lock, before any setup.\nRetraction: Retracted: this reread described the is-enabled rule and the replay's systemctl enable, which the link-record redesign removed."
 - note: "okf/runbooks/temporal-server.md"
   by: "agent1/sta-1058-s11-public-hard-3"
   at: "2026-12-18T17:40:57.184009Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the reworded rollback sentence (lines 88-90) against infra/runner-builder/provision.sh in the working tree on 6ae0472dd: cache is /var/cache/ge-runner-release, backup and snapshot are signer-unit.previous and signer-rollback there, the unit copy and the record (link, file, enablement, activity) are written and published by mv -f before the first ln of the release link. The rest of the note was not re-read; earlier records of this file cover the other changed sentences."
-  details: "Wording only: the replay sentence now says the installer replays the prior checkout link, unit file, enablement and running state it saved before its first change, naming the two files in /var/cache/ge-runner-release."
+  details: "Wording only: the replay sentence now says the installer replays the prior checkout link, unit file, enablement and running state it saved before its first change, naming the two files in /var/cache/ge-runner-release.\nRetraction: Retracted: this reread described the is-enabled rule and the replay's systemctl enable, which the link-record redesign removed."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent1/sta-1058-s11-public-hard-3"
+  at: "2026-12-18T18:08:35.313261Z"
+  kind: reread
+  status: pass
+  method: "Reread the rollback sentences (lines 87-91) against infra/runner-builder/provision.sh in the working tree on 9b94bc46a with the link-record edit: cache /var/cache/ge-runner-release with signer-unit.previous and signer-rollback (lines 7, 14-15); cp -P -p unit copy, is-active statuses 3 and 4 record stopped and any other status running; the record holds link, file, activity and find's symlinks under /etc/systemd/system and /run/systemd/system whose target names ge-runner-image-builder.service, published by mv -f before the first ln; EXIT trap and HUP INT TERM trap; the replay restores the link, stops when recorded inactive and disables while a unit file is present, removes and copies back the unit, recreates the recorded links with ln -sfn, reloads and restarts when recorded active, with no systemctl enable; restore_signer runs right after flock 9, before the prepare exit. The rest of the note was not re-read; no live host run."
+  details: "The rollback sentence now says the installer replays the prior checkout link, unit file, unit symlinks and running state, recreating the recorded symlinks under /etc/systemd/system and /run/systemd/system instead of running systemctl enable, leaving masks out, and that a failed is-active query counts as running."

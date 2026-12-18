@@ -246,10 +246,10 @@ def test_provision_restarts_running_signer_with_updated_unit(provision_activatio
     )
     assert current.resolve() == Path(env["RELEASE"])
     assert {unit.name for unit in installed.iterdir()} == {
-        "ge-runner-image-builder.service"
+        "ge-runner-image-builder.service",
+        "multi-user.target.wants",
     }
     assert calls.read_text().splitlines() == [
-        "is-enabled ge-runner-image-builder",
         "is-active --quiet ge-runner-image-builder",
         "daemon-reload",
         "enable ge-runner-image-builder",
@@ -264,6 +264,7 @@ def _on_host(text, root):
     """Point provision.sh's host paths at the activation fixture's folders."""
     text = text.replace("/srv/ge-runner-release", str(root / "current"))
     text = text.replace("/etc/systemd/system", str(root / "installed"))
+    text = text.replace("/run/systemd/system", str(root / "runtime"))
     text = text.replace("/opt/ge-runner/bin/uv", str(root / "bin" / "uv"))
     return text.replace("mv -Tf ", "mv -fh ") if sys.platform == "darwin" else text
 
@@ -287,10 +288,10 @@ def provision_activation_host(tmp_path):
     candidate.mkdir()
     current = tmp_path / "current"
     current.symlink_to(old)
-    installed, units, cache, bindir = (
-        tmp_path / name for name in ("installed", "units", "cache", "bin")
+    installed, units, cache, bindir, runtime = (
+        tmp_path / name for name in ("installed", "units", "cache", "bin", "runtime")
     )
-    for directory in (installed, units, cache, bindir):
+    for directory in (installed, units, cache, bindir, runtime):
         directory.mkdir()
     for name in (
         "ge-runner-image-builder.service",
@@ -305,7 +306,7 @@ def provision_activation_host(tmp_path):
     calls, active = tmp_path / "calls", tmp_path / "active"
     active.write_text((installed / "ge-runner-image-builder.service").read_text())
     unit = installed / "ge-runner-image-builder.service"
-    wanted = tmp_path / "multi-user.target.wants" / unit.name
+    wanted = _wanted(installed)
     wanted.parent.mkdir()
     wanted.symlink_to(unit)
     control = bindir / "systemctl"
@@ -325,24 +326,20 @@ def provision_activation_host(tmp_path):
         '  [ "$2" = --quiet ] || echo "$state"\n'
         '  exit "$code"\n'
         "fi\n"
-        'if [ "$1" = is-enabled ]; then\n'
-        '  if [ "${FAIL_ENABLED_QUERY:-0}" = 1 ]; then exit 1; fi\n'
-        f'  if [ ! -f "{unit}" ]; then echo not-found; exit 4; fi\n'
-        f'  if [ -L "{wanted}" ]; then echo enabled; exit 0; fi\n'
-        "  echo disabled; exit 1\n"
-        "fi\n"
         'if [ "$1" = "${FAIL_RECOVERY:-}" ] && '
         f'[ "$(readlink "{current}")" != "$RELEASE" ]; then exit 1; fi\n'
         'if [ "$1" = "${FAIL_STEP:-}" ] && '
         f'[ "$(grep -c "^$1" "{calls}")" = 1 ]; then exit 1; fi\n'
-        # Like systemd: enable and disable need the unit file; stop needs it loaded.
+        # Like systemd: enable and disable need the unit file, disable removes every
+        # persistent link to it, and stop needs it loaded.
         'if [ "$1" = enable ]; then\n'
         f'  [ -f "{unit}" ] || exit 1\n'
         f'  exec {shutil.which("ln")} -sfn "{unit}" "{wanted}"\n'
         "fi\n"
         'if [ "$1" = disable ]; then\n'
         f'  [ -f "{unit}" ] || exit 1\n'
-        f'  exec {shutil.which("rm")} -f "{wanted}"\n'
+        f'  exec {shutil.which("find")} "{installed}" -type l '
+        f"-lname '*{unit.name}' -delete\n"
         "fi\n"
         'if [ "$1" = stop ]; then\n'
         f'  [ -f "{unit}" ] || [ -f "{active}" ] || exit 5\n'
@@ -447,21 +444,20 @@ def test_failed_provision_restores_previous_release_and_units(
     assert result.returncode == 1
     assert current.resolve() == old
     assert {unit.name for unit in installed.iterdir()} == {
-        "ge-runner-image-builder.service"
+        "ge-runner-image-builder.service",
+        "multi-user.target.wants",
     }
     assert (
         installed / "ge-runner-image-builder.service"
     ).read_text() == "previous ge-runner-image-builder.service"
     assert active.read_text() == "previous ge-runner-image-builder.service"
     assert calls.read_text().splitlines() == [
-        "is-enabled ge-runner-image-builder",
         "is-active --quiet ge-runner-image-builder",
         "daemon-reload",
         "enable ge-runner-image-builder",
         "restart ge-runner-image-builder",
         "disable ge-runner-image-builder",
         "daemon-reload",
-        "enable ge-runner-image-builder",
         "restart ge-runner-image-builder",
     ]
     assert _wanted(installed).is_symlink()
@@ -503,12 +499,10 @@ def test_failed_unit_activation_restores_previous_release_and_units(
     ).read_text() == "previous ge-runner-image-builder.service"
     assert active.read_text() == "previous ge-runner-image-builder.service"
     assert calls.read_text().splitlines() == [
-        "is-enabled ge-runner-image-builder",
         "is-active --quiet ge-runner-image-builder",
         *expected,
         "disable ge-runner-image-builder",
         "daemon-reload",
-        "enable ge-runner-image-builder",
         "restart ge-runner-image-builder",
     ]
     assert _wanted(installed).is_symlink()
@@ -518,9 +512,7 @@ def test_failed_unit_activation_restores_previous_release_and_units(
 
 def _wanted(installed):
     """The fixture's multi-user.target.wants link that enabling the signer creates."""
-    return (
-        installed.parent / "multi-user.target.wants" / "ge-runner-image-builder.service"
-    )
+    return installed / "multi-user.target.wants" / "ge-runner-image-builder.service"
 
 
 @pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
@@ -539,7 +531,7 @@ def test_failed_first_install_leaves_no_enablement(provision_activation_host):
     assert result.returncode == 1, result.stderr
     assert "restored previous configuration" in result.stderr
     assert not current.is_symlink()
-    assert not list(installed.iterdir())
+    assert not [path for path in installed.rglob("*") if not path.is_dir()]
     assert not _wanted(installed).is_symlink()
     assert active.read_text() == "stopped\n"
     assert calls.read_text().splitlines() == [
@@ -553,32 +545,49 @@ def test_failed_first_install_leaves_no_enablement(provision_activation_host):
     assert not list(cache.glob("signer-*"))
 
 
+def _links(root):
+    """Every symlink under root, by its path below root, with its target."""
+    return {
+        str(path.relative_to(root)): os.readlink(path)
+        for path in root.rglob("*")
+        if path.is_symlink()
+    }
+
+
 @pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
-@pytest.mark.parametrize("enablement", ["enabled", "disabled", "query-error"])
-def test_failed_update_restores_prior_enablement(provision_activation_host, enablement):
-    """Rollback re-applies the prior enablement; only a definite 'disabled' disables."""
+@pytest.mark.parametrize("form", ["enabled", "disabled", "runtime", "alias", "linked"])
+def test_failed_update_restores_the_prior_unit_links(provision_activation_host, form):
+    """Rollback recreates the prior links and unit form, never through enable."""
     executable, env, current, old, installed, active, calls, cache = (
         provision_activation_host
     )
+    unit = installed / "ge-runner-image-builder.service"
+    runtime = installed.parent / "runtime"
     previous = active.read_text()
-    if enablement == "disabled":
+    if form != "enabled":
         _wanted(installed).unlink()
-    elif enablement == "query-error":
-        _wanted(installed).unlink()
-        env["FAIL_ENABLED_QUERY"] = "1"
+    if form == "runtime":
+        (runtime / "multi-user.target.wants").mkdir()
+        (runtime / "multi-user.target.wants" / unit.name).symlink_to(unit)
+    elif form == "alias":
+        (installed / "ge-signer.service").symlink_to(unit.name)
+    elif form == "linked":
+        elsewhere = installed.parent / "linked" / unit.name
+        elsewhere.parent.mkdir()
+        unit.rename(elsewhere)
+        unit.symlink_to(elsewhere)
+    before = (_links(installed), _links(runtime))
     result = subprocess.run(
         ["bash", str(executable)], env=env, capture_output=True, text=True
     )
     assert result.returncode == 1, result.stderr
     assert current.resolve() == old
-    assert (installed / "ge-runner-image-builder.service").read_text() == previous
+    assert (_links(installed), _links(runtime)) == before
+    assert unit.read_text() == previous
     assert active.read_text() == previous
-    assert _wanted(installed).is_symlink() == (enablement != "disabled")
-    rollback = calls.read_text().splitlines()[5:]
-    assert rollback == [
+    assert calls.read_text().splitlines()[4:] == [
         "disable ge-runner-image-builder",
         "daemon-reload",
-        *(["enable ge-runner-image-builder"] if enablement != "disabled" else []),
         "restart ge-runner-image-builder",
     ]
     assert not list(cache.glob("signer-*"))
@@ -711,7 +720,7 @@ def test_interrupted_restart_restores_signer_activity(
         assert retry.returncode == 1, retry.stderr
         replay = {
             "absent": ["stop", "disable", "daemon-reload"],
-            "active": ["disable", "daemon-reload", "enable", "restart"],
+            "active": ["disable", "daemon-reload", "restart"],
         }[prior]
         assert calls.read_text().splitlines()[: len(replay)] == [
             step if step == "daemon-reload" else f"{step} ge-runner-image-builder"
@@ -765,7 +774,6 @@ def test_locked_prefix_replays_a_killed_install_before_setup(
     assert calls.read_text().splitlines() == [
         "disable ge-runner-image-builder",
         "daemon-reload",
-        "enable ge-runner-image-builder",
         "restart ge-runner-image-builder",
     ]
     assert not list(cache.glob("signer-*"))
@@ -830,11 +838,11 @@ def test_rollback_distinguishes_query_error_from_inactivity(
     assert current.resolve() == old
     assert active.read_text() == (previous if running else "stopped\n")
     steps = (
-        ["disable", "daemon-reload", "enable", "restart"]
+        ["disable", "daemon-reload", "restart"]
         if running
-        else ["stop", "disable", "daemon-reload", "enable"]
+        else ["stop", "disable", "daemon-reload"]
     )
-    assert calls.read_text().splitlines()[5:] == [
+    assert calls.read_text().splitlines()[4:] == [
         step if step == "daemon-reload" else f"{step} ge-runner-image-builder"
         for step in steps
     ]

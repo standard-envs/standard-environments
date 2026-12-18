@@ -20,12 +20,13 @@ finish_activation() {
   rm -f "${backup}"
 }
 
-# Replay the recorded link, unit file, enablement and activity. Each step repeats safely,
+# Replay the recorded link, unit file, activity and unit links. Each step repeats safely,
 # so a failed or killed replay keeps the record and the next locked run replays it.
 restore_signer() {
   [[ -f "${snapshot}" ]] || return 0
-  local link file enablement activity
-  { IFS= read -r link; read -r file; read -r enablement; read -r activity; } <"${snapshot}"
+  local record entry path
+  mapfile -t record <"${snapshot}"
+  local link=${record[0]} file=${record[1]} activity=${record[2]}
   if [[ -n "${link}" ]]; then
     ln -sfn "${link}" /srv/ge-runner-release.new
     mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
@@ -40,15 +41,18 @@ restore_signer() {
     fi
     systemctl disable ge-runner-image-builder
   fi
+  rm -f "${unit}"
   if [[ "${file}" == present ]]; then
-    cp -p "${backup}" "${unit}"
-  else
-    rm -f "${unit}"
+    cp -P -p "${backup}" "${unit}"
   fi
+  # Recreate the recorded links themselves, never through enable, so runtime and alias links
+  # and a linked unit come back as they were.
+  for entry in "${record[@]:3}"; do
+    path=${entry%% *}
+    mkdir -p "${path%/*}"
+    ln -sfn "${entry#* }" "${path}"
+  done
   systemctl daemon-reload
-  if [[ "${enablement}" == enabled ]]; then
-    systemctl enable ge-runner-image-builder
-  fi
   if [[ "${activity}" == active ]]; then
     systemctl restart ge-runner-image-builder
   fi
@@ -166,13 +170,10 @@ previous_release=
 if [[ -L /srv/ge-runner-release ]]; then
   previous_release=$(readlink -f /srv/ge-runner-release)
 fi
-prior_file=absent prior_enablement=disabled prior_activity=inactive
+prior_file=absent prior_activity=inactive
 if [[ -f "${unit}" ]]; then
-  cp -p "${unit}" "${backup}"
+  cp -P -p "${unit}" "${backup}"
   prior_file=present
-  # Only is-enabled's `disabled` records disabled, so a failed query keeps the signer serving.
-  enabled=$(systemctl is-enabled ge-runner-image-builder) || true
-  [[ "${enabled}" == disabled ]] || prior_enablement=enabled
   # Exit 3 also covers activating and auto-restart. Recording those as running would make the
   # replay restart a crash-looping release; that fails, and every later run stops at the replay.
   status=0
@@ -181,8 +182,13 @@ if [[ -f "${unit}" ]]; then
     prior_activity=active
   fi
 fi
-printf '%s\n' "${previous_release}" "${prior_file}" "${prior_enablement}" "${prior_activity}" \
-  >"${snapshot}.new"
+{
+  printf '%s\n' "${previous_release}" "${prior_file}" "${prior_activity}"
+  # Every persistent and runtime link to the unit (wants, requires, alias) but the unit itself.
+  find /etc/systemd/system /run/systemd/system -type l ! -path "${unit}" \
+    \( -lname ge-runner-image-builder.service -o -lname '*/ge-runner-image-builder.service' \) \
+    -printf '%p %l\n'
+} >"${snapshot}.new"
 # Publish the whole record by rename, under provision.lock, before the first link or unit change.
 mv -f "${snapshot}.new" "${snapshot}"
 trap 'echo "runner signer provision failed; restoring previous configuration" >&2; restore_signer' EXIT

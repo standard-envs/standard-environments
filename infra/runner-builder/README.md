@@ -116,24 +116,26 @@ second create. Duplicate hints cannot authorize or identify a build.
    bytecode, since the signer cannot write it into the release; then it switches the
    release link and restarts the signer. Systemd waits
    for its Temporal worker to start, with a 120-second deadline.
-   Before switching the link, the installer saves the prior service unit as
-   `/var/cache/ge-runner-release/signer-unit.previous` and records the prior link
-   target, whether the unit file existed, its enablement and its activity in
-   `signer-rollback` there, published by rename once complete.
+   Before switching the link, the installer copies the prior service unit to
+   `/var/cache/ge-runner-release/signer-unit.previous`, keeping a symlinked unit
+   as a symlink. It records in `signer-rollback` there the prior link target,
+   whether the unit file existed, its activity, and every symlink to the unit
+   under `/etc/systemd/system` and `/run/systemd/system` (wants, requires and
+   alias links), and publishes the record by rename once complete.
    If switching the link, installing the unit, reloading systemd, enabling the
    signer or starting it fails, or HUP, INT or TERM arrives meanwhile, the
    installer replays that record. It restores or removes the link. While a unit
    file is present, it stops the signer if the record says it was not running,
-   then disables it. It restores or removes the unit file and reloads systemd,
-   then enables the signer only if the record says enabled and restarts it only
-   if the record says running.
-   A missing unit file records the signer as disabled and stopped, and a missing
-   link records it as stopped. Otherwise the signer is recorded as disabled only
-   when `systemctl is-enabled` prints `disabled`. It is recorded as stopped only
-   when `systemctl is-active` exits 3 (inactive, starting, failed or
-   auto-restarting) or 4 (unit unknown). A failed query counts as enabled or
-   running, which keeps a serving signer up but can enable or start one an
-   operator had disabled or stopped.
+   then disables it. It restores or removes the unit file, recreates exactly the
+   recorded symlinks and reloads systemd, then restarts the signer only if the
+   record says running. The replay never runs `systemctl enable`, so an enabled,
+   disabled, runtime-enabled, aliased, linked or static unit comes back as it
+   was. A mask (a symlink to `/dev/null`) is not recorded or restored.
+   A missing unit file or a missing link records the signer as stopped.
+   Otherwise it is recorded as stopped only when `systemctl is-active` exits 3
+   (inactive, starting, failed or auto-restarting) or 4 (unit unknown). A failed
+   query counts as running, which keeps a serving signer up but can start one an
+   operator had stopped.
    If the installer was killed or a replay step failed, the record stays; address
    the service error and rerun this step. Every run, `prepare` included, replays
    a surviving record right after taking the lock, before any setup.
@@ -169,8 +171,9 @@ changing Git state. There is no background signer application updater.
 Reviewed `main` is trusted host deployment code. Its frozen installer runs as
 root; a malicious merged dependency or build backend can compromise this host,
 Temporal and signer trust. Caller-selected runner source executes only in the
-managed Cloud Build worker. Installer rollback covers the release link, unit file,
-enablement and running state; it does not undo host-tool, IAM or configuration changes.
+managed Cloud Build worker. Installer rollback covers the release link, the unit file
+and every symlink to it, and the running state; it does not undo host-tool, IAM or
+configuration changes.
 
 ## Activation record (2026-10-04)
 
