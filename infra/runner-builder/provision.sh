@@ -14,14 +14,14 @@ unit=/etc/systemd/system/ge-runner-image-builder.service
 backup="${cache}/signer-unit.previous"
 snapshot="${cache}/signer-rollback"
 
-# Retire the record before the unit copy it names.
+# Delete the record before the unit copy it names.
 finish_activation() {
   rm -f "${snapshot}"
   rm -f "${backup}"
 }
 
 # Replay the recorded link, unit file, enablement and activity. Each step repeats safely,
-# so a failed or killed replay keeps the record and the next locked run replays it again.
+# so a failed or killed replay keeps the record and the next locked run replays it.
 restore_signer() {
   [[ -f "${snapshot}" ]] || return 0
   local link file enablement activity
@@ -32,8 +32,8 @@ restore_signer() {
   else
     rm -f /srv/ge-runner-release /srv/ge-runner-release.new
   fi
-  # Stop and disable while a unit file is present: disable removes every link to it,
-  # and a missing file means no candidate was installed or this already ran.
+  # Stop and disable only while a unit file is present, since disable removes every link to it.
+  # A missing file means no candidate was installed or an earlier replay already removed it.
   if [[ -f "${unit}" ]]; then
     if [[ "${activity}" == inactive ]]; then
       systemctl stop ge-runner-image-builder
@@ -170,11 +170,11 @@ prior_file=absent prior_enablement=disabled prior_activity=inactive
 if [[ -f "${unit}" ]]; then
   cp -p "${unit}" "${backup}"
   prior_file=present
-  # Only definite answers record disabled or inactive: a failed query keeps the signer serving.
+  # Only is-enabled's `disabled` records disabled, so a failed query keeps the signer serving.
   enabled=$(systemctl is-enabled ge-runner-image-builder) || true
   [[ "${enabled}" == disabled ]] || prior_enablement=enabled
   # Exit 3 also covers activating and auto-restart. Recording those as running would make the
-  # replay restart a crash-looping release, fail, keep the record and stop every later run there.
+  # replay restart a crash-looping release; that fails, and every later run stops at the replay.
   status=0
   systemctl is-active --quiet ge-runner-image-builder || status=$?
   if [[ -n "${previous_release}" ]] && (( status != 3 && status != 4 )); then
@@ -183,7 +183,7 @@ if [[ -f "${unit}" ]]; then
 fi
 printf '%s\n' "${previous_release}" "${prior_file}" "${prior_enablement}" "${prior_activity}" \
   >"${snapshot}.new"
-# Publish the whole record by rename, under provision.lock, before the first live change.
+# Publish the whole record by rename, under provision.lock, before the first link or unit change.
 mv -f "${snapshot}.new" "${snapshot}"
 trap 'echo "runner signer provision failed; restoring previous configuration" >&2; restore_signer' EXIT
 # Bash runs these traps once a blocking systemctl call returns; a KILL meanwhile keeps the record.

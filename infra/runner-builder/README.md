@@ -128,11 +128,12 @@ second create. Duplicate hints cannot authorize or identify a build.
    then enables the signer only if the record says enabled and restarts it only
    if the record says running.
    A missing unit file records the signer as disabled and stopped, and a missing
-   link records it as stopped. Otherwise only `disabled` from
-   `systemctl is-enabled`, or status 3 (inactive, including starting, failed or
-   auto-restarting) or 4 (unit unknown) from `systemctl is-active`, records it as
-   disabled or stopped. A failed query counts as enabled or running, which keeps a
-   serving signer up but can enable or start one an operator had disabled or stopped.
+   link records it as stopped. Otherwise the signer is recorded as disabled only
+   when `systemctl is-enabled` prints `disabled`. It is recorded as stopped only
+   when `systemctl is-active` exits 3 (inactive, starting, failed or
+   auto-restarting) or 4 (unit unknown). A failed query counts as enabled or
+   running, which keeps a serving signer up but can enable or start one an
+   operator had disabled or stopped.
    If the installer was killed or a replay step failed, the record stays; address
    the service error and rerun this step. Every run, `prepare` included, replays
    a surviving record right after taking the lock, before any setup.
