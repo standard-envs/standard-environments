@@ -1,3 +1,4 @@
+import { BENCHMARK_PAGE_SIZES } from "@/components/page-size-select";
 import type { RunTargetSelection } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 
@@ -27,7 +28,7 @@ function wirePick(pick: SeatPick) {
 }
 
 /** The server owns authorization, runtime equivalence and the CLI export. */
-export async function preview(body: TeamRequest, signal: AbortSignal): Promise<Preview> {
+async function previewPage(body: TeamRequest, signal: AbortSignal): Promise<Preview> {
   const tasks = Object.fromEntries(Object.entries(body.tasks).map(([id, { seats }]) => [
     id, seats ? { seats: Object.fromEntries(Object.entries(seats).map(([name, pick]) => [name, wirePick(pick)])) } : {},
   ]));
@@ -38,4 +39,19 @@ export async function preview(body: TeamRequest, signal: AbortSignal): Promise<P
     throw new Error(response.status === 422 ? "Check the selected seats and profiles." : "Could not read the selected task versions.");
   }
   return response.json();
+}
+
+/** Preview full benchmarks in disjoint member pages with one exact trial total. */
+export async function preview(body: TeamRequest, signal: AbortSignal): Promise<Preview> {
+  const size = Math.max(...BENCHMARK_PAGE_SIZES);
+  const entries = Object.entries(body.tasks);
+  const tasks: Preview["tasks"] = {};
+  let trials = BigInt(0);
+  for (let start = 0; start < entries.length; start += size) {
+    const page = Object.fromEntries(entries.slice(start, start + size));
+    const result = await previewPage({ ...body, tasks: page }, signal);
+    Object.assign(tasks, result.tasks);
+    trials += BigInt(result.trials);
+  }
+  return { tasks, trials: String(trials) };
 }

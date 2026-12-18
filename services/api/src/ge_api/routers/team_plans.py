@@ -6,9 +6,10 @@ from uuid import UUID
 
 import tomlkit
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, PositiveInt
+from pydantic import BaseModel, Field, PositiveInt
 
 from ge_api.deps import CurrentUser, DbSession, Storage
+from ge_api.schemas import TASK_ID_PAGE_SIZE
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.task_tree import (
     MAX_CONCURRENT_MANIFEST_READS,
@@ -31,7 +32,7 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 class TeamPlanRequest(BaseModel, extra="forbid"):
     """Run-wide settings with separate choices for each immutable version."""
 
-    tasks: dict[UUID, LineupChoices]
+    tasks: dict[UUID, LineupChoices] = Field(max_length=TASK_ID_PAGE_SIZE)
     rounds: PositiveInt = 1
     concurrency: PositiveInt = 1
 

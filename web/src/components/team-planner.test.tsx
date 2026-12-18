@@ -123,3 +123,20 @@ it("retries unavailable team files without handing the selection to ordinary sub
   fireEvent.click(retry);
   expect(await screen.findByText("Ordinary submit")).toBeVisible();
 });
+
+it("previews a full benchmark in disjoint pages and preserves exact totals", async () => {
+  const { preview } = await import("@/data/team-plans-client");
+  const tasks = Object.fromEntries(Array.from({ length: 501 }, (_, i) => [String(i), {}]));
+  const pages: string[][] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, options: RequestInit) => {
+    const body = JSON.parse(options.body as string);
+    pages.push(Object.keys(body.tasks));
+    expect(body.rounds).toBe(2);
+    return Response.json({ tasks: body.tasks, trials: pages.length === 1 ? "9007199254740992" : "1" });
+  }));
+  const result = await preview({ tasks, rounds: 2, concurrency: 1 }, new AbortController().signal);
+  expect(pages.map((page) => page.length)).toEqual([500, 1]);
+  expect(pages.flat()).toEqual(Object.keys(tasks));
+  expect(Object.keys(result.tasks)).toEqual(Object.keys(tasks));
+  expect(result.trials).toBe("9007199254740993");
+});

@@ -208,3 +208,14 @@ def test_seat_binding_requires_an_existing_agent(name):
     )
     with pytest.raises(ValueError, match="seat"):
         team_plans.plan_version(TEAM, choices, 1, 1)
+
+
+def test_team_preview_uses_benchmark_member_pages():
+    """A direct preview request cannot ask for more than one benchmark page."""
+    from pydantic import ValidationError
+
+    tasks = {uuid4(): {} for _ in range(500)}
+    assert len(team_plans.TeamPlanRequest(tasks=tasks).tasks) == 500
+    tasks[uuid4()] = {}
+    with pytest.raises(ValidationError, match="500"):
+        team_plans.TeamPlanRequest(tasks=tasks)

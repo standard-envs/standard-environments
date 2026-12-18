@@ -232,3 +232,15 @@
   kind: reread
   status: pass
   method: "Read the team editor, route, CLI experiment and REST inventory sections against the new seat choices and AgentSelector. Checked the catalog, saved credential, reset and exported TOML in local Chrome and the CLI. No provider calls."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:40:41.728524Z"
+  kind: reread
+  status: pass
+  method: "Compared the benchmark task counts and runs schemas to TeamPlanRequest. Read the member paging and trial count behavior against the 501-version client test and the server-side page test."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:40:41.728524Z"
+  kind: reread
+  status: pass
+  method: "Compared the benchmark task counts and runs schemas to TeamPlanRequest. Read the member paging and trial count behavior against the 501-version client test and the server-side page test."

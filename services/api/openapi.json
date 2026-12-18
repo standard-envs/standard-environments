@@ -32490,6 +32490,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/LineupChoices"
             },
+            "maxProperties": 500,
             "propertyNames": {
               "format": "uuid"
             },
