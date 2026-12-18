@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-launch-judge"
+  at: "2026-12-18T21:08:46.321629Z"
+  kind: reread
+  status: pass
+  method: "Read the retained rubric and team launcher sections against authoring_criteria, task_workspace, the RewardKit judge registry and TeamSetup. Replayed the three imported task workspaces and ran the criteria tests. Other sections were not rechecked."
+  details: "Show batched criteria with per-criterion files and a launch-selected judge as read-only source. Accept all registered CLI judges and preserve the refusal for explicit incompatible judges."

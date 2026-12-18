@@ -205,3 +205,49 @@ def test_read_only_projection_uses_validated_weights(weight):
     assert projection.criteria[0].weight == float(weight.strip('"'))
     assert projection.criteria[0].config["criterion"]["points"] == 7
     assert projection.rubric_documents[0].content == source
+
+
+def test_batched_files_with_launch_judge_retain_source() -> None:
+    """A launch-selected CLI can read separate evidence for each criterion."""
+    path = "tests/rubric/quality/judge.toml"
+    source = (
+        '[judge]\ncwd = "/logs/artifacts"\n'
+        '[[criterion]]\nname = "handoff"\ndescription = "Evidence of handoff"\n'
+        'files = ["/logs/artifacts/coordination.json"]\n'
+    )
+    projection = project_criteria_sources([(path, source)])
+    (criterion,) = projection.criteria
+    assert criterion.id == "handoff"
+    assert criterion.config["criterion"]["files"] == [
+        "/logs/artifacts/coordination.json"
+    ]
+    assert not criterion.editable
+    assert projection.aggregation == "reported"
+    assert projection.rubric_documents[0].content == source
+
+
+def test_batched_files_with_registered_agent_judge() -> None:
+    """Every registered agent judge can read files in batched mode."""
+    source = (
+        '[judge]\njudge = "agy"\n'
+        '[[criterion]]\nname = "id"\ndescription = "Proof"\nfiles = ["proof.json"]'
+    )
+    projection = project_criteria_sources([("tests/quality/judge.toml", source)])
+    (criterion,) = projection.criteria
+    assert criterion.rubric and criterion.rubric.judge == "agy"
+    assert criterion.rubric.files == ("proof.json",)
+
+
+@pytest.mark.parametrize("judge", ["jev", "provider/model"])
+def test_batched_files_still_refuse_incompatible_judges(judge: str) -> None:
+    """Batching with a fixed model or JEV cannot use per-criterion files."""
+    from ge_api.services.authoring import AuthoringValidationError
+
+    source = (
+        f'[judge]\njudge = "{judge}"\n'
+        '[[criterion]]\nname = "id"\ndescription = "Proof"\nfiles = ["proof.json"]'
+    )
+    with pytest.raises(
+        AuthoringValidationError, match="criteria projection is invalid"
+    ):
+        project_criteria_sources([("tests/quality/judge.toml", source)])
