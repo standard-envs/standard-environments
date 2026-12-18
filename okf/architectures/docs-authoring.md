@@ -68,6 +68,7 @@ it describes the benchmark Runs tab and task runs, and trial reveals fall back t
 The Runs guide describes how browser history restores the benchmark tab and run group named in the address.
 Quickstart, Review and Retry and rerun direct readers to those scoped surfaces.
 Read a trial and Retry and rerun explain the replacement workbench action and its access recheck.
+The Workbench guide explains when a batched rubric with separate evidence files needs a CLI judge and why its source stays read-only.
 The Settings detail guides sit in tab order by `position`: `settings-credentials` 0, `settings-api-keys` 1, `settings-repositories` 2,
 `settings-billing-organizations` 3 (the Organizations tab, STA-65), `settings-organizations` 4 (Task orgs), `settings-plugins` 5 and `settings-admin` 6.
 The Organizations guide's What members share section (STA-598) lists what a shared organization's members can open and run, what stays hidden and what leaving changes; the Evaluations and Custom benchmarks guides link to it. The Runs guide's Runs in a shared organization says which of a teammate's runs you see.
