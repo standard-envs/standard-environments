@@ -408,7 +408,7 @@ REST until then.
 
 While the benchmark is published, the API refuses its owner's and editors' changes to its fields or
 members with 409 ("this benchmark is published; only an admin changes it now"). The refused changes are
-rename, reorder, remove, append, fork into it, archive, linking a repository, a repository import or Make
+rename, reorder, remove, append, archive, linking a repository, a repository import or Make
 current into its linked benchmark, and deleting a member task (the task delete names the published
 benchmark). A private save of a member task leaves the published benchmark pinned to the version it held.
 Admins can make every one of these changes, deleting a member task included, except that an append of a
@@ -427,6 +427,10 @@ shared organization, and more than one of the three is a 422. Reads carry `owner
 `published_at`, `can_launch`, `can_publish` and `locked` (published, and the caller is not an admin). `can_edit` and `can_share` keep
 meaning Edit and Share access while published; `locked` says the fields and members are frozen, and a
 client reads it before offering a change.
+
+Forking into a published benchmark is a separate 409 for every writer, including admins.
+The fork dialog uses `visibility` because admins can edit a published benchmark while
+`locked` is false. See [Forking](#forking).
 
 The Community page (`/benchmarks/custom`) lists them as cards naming their owner, with a search box and
 one domain and one capability select. The count (`N benchmarks`, `N found` under a filter) sits on a line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291). Cards sit three across from the `lg` breakpoint, two from `sm`, one below, the
@@ -786,7 +790,7 @@ trigger's upsert waits for a first pass creating the part at the same moment.
 ## Forking
 
 `POST /forks` takes up to `FORK_BATCH_LIMIT` (50) execution-authorized task ids and, optionally, a target: an
-existing live benchmark the caller owns (`benchmark_id`) or the fields to create
+existing live private benchmark the caller owns (`benchmark_id`) or the fields to create
 one (`new_benchmark`). Both `POST /forks` and `POST /tasks/{task_id}/fork` require execution-authorized sources. Benchmark-derived source access requires Edit on a live benchmark: View alone cannot create an owned runnable copy or fork draft. Public, owned, operator and independent task-share access retain their existing behavior. One request is one transaction. For each parent,
 `fork_for_user` runs the one-step `fork_task` under the caller's own org
 (`org = user_id`), which its first fork claims for the caller, since a fork outside
@@ -819,6 +823,12 @@ parent refuses the whole request with 404 and nothing is written; an archived or
 foreign benchmark is refused before any fork. A parent whose stored bundle cannot
 be forked (a legacy tarball or a corrupt object) refuses the request with 409
 naming that task, and the savepoint undoes the request's other forks.
+
+After checking source access, the service reloads an existing target under its row lock.
+A publish that won the lock makes this request fail with 409 before any copies or
+members are written. This protects the fork at creation on every lane. Private benchmark
+shares still apply to new members, subject to generated-task approval. See
+[ADR-0065](../adrs/adr-0065-private-forks.md).
 
 The web sends 25 ids per request, in order. Only the first request may carry
 `new_benchmark`; every later one targets the id the first returned, so a retry

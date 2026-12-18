@@ -1,0 +1,32 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/fork-a-private"
+  at: "2026-12-18T20:22:58.179675Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR against landing/public/llms.txt lines 1\u20134 and 77\u201391, landing/wrangler.jsonc lines 1\u201311 and landing/tests/landing-build.test.mjs lines 601\u2013612 for hand-written feature text, static routing and build coverage. Other landing sections were not reread."
+  details: "The Benchmarks paragraph describes private fork destinations and the restriction for admins."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/fork-a-private"
+  at: "2026-12-18T20:23:00.732989Z"
+  kind: reread
+  status: pass
+  method: "Compared the static llms.txt passage at lines 379\u2013384 with landing/public/llms.txt lines 77\u201391 and landing/wrangler.jsonc lines 1\u201311. Other runbook sections were not reread."
+  details: "The fork paragraph changes in the source asset. The Worker still serves that path as a static file."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/fork-a-private"
+  at: "2026-12-18T20:23:03.231258Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the custom-benchmarks note, /forks, fork_for_user, fork into, fork target, append_forks and published refusal. Checked member-change marking at 367\u2013375. The rest of the board pipeline was not reread. A refused target cannot reach append_forks."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/fork-a-private"
+  at: "2026-12-18T20:23:05.691186Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the custom-benchmarks note, /forks, fork_for_user, fork into, fork target, append_forks and published refusal. Checked lines 182\u2013188 and 209\u2013214 for the existing published refusal. The rest of the builder design was not reread."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/fork-a-private"
+  at: "2026-12-18T20:23:08.194366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the custom-benchmarks note, /forks, fork_for_user, fork into, fork target, append_forks and published refusal. Saw the dataset reference at line 19. The research findings and supporting files were not reread."

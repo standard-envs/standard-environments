@@ -61,15 +61,15 @@ from ge_api.services.bundles import (
 from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
+    CustomBenchmarkConflict,
     append_forks,
     create_custom_benchmark,
     load_owned,
     require_live,
     require_members,
-    require_unpublished,
 )
 from ge_api.services.orgs import fork_org
-from ge_api.services.task_access import public_benchmark
+from ge_api.services.task_access import is_published, public_benchmark
 from ge_api.services.task_images import inherit_image_bindings
 from ge_api.services.visibility import runnable_to
 from ge_core.bundle import (
@@ -497,7 +497,10 @@ async def fork_for_user(
                 session, principal, benchmark_id, for_update=True
             )
             require_live(benchmark)
-            require_unpublished(benchmark, principal)
+            if is_published(benchmark):
+                raise CustomBenchmarkConflict(
+                    "This benchmark is published. Choose a private benchmark."
+                )
             # Review (PR 1331): the builder is the only caller and always names a
             # benchmark, so this set never arrives without one and stays a parameter.
             if expected_task_ids is not None:

@@ -110,13 +110,13 @@ export function ForkDialog({
   const total = candidates.length;
   // Resolution drops a task a publication holds twice, so the heading follows it.
   const shown = status.kind === "resolving" || status.kind === "resolve-failed" ? count : total;
-  // A locked (published) benchmark refuses its owner's forks into it, so it is not offered.
-  const liveBenchmarks = benchmarks.data?.filter((item) => item.archivedAt === null && !item.locked) ?? [];
+  const liveBenchmarks =
+    benchmarks.data?.filter((item) => item.archivedAt === null && item.visibility === "private") ?? [];
   const ready =
     status.kind === "choosing" &&
     total > 0 &&
     (choice === "none" ||
-      // Checked against the live list, so one archived meanwhile is never resent.
+      // A refresh can remove a benchmark that was archived or published after selection.
       (choice === "existing" && liveBenchmarks.some((item) => item.benchmarkId === benchmarkId)) ||
       (choice === "new" && benchmarkFieldsReady(fields, registry.data)));
 
