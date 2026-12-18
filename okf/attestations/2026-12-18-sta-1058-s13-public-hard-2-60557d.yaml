@@ -18,3 +18,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for live-events, prod_logs, prod-logs, main-vm:logs, Cloud Logging, logging tail and logging read. Only the live-events source at line 9 matched. Read lines 1\u201357, not the remaining sections. The collector change does not alter documentation persistence or its live subjects."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T20:09:00.056644Z"
+  kind: reread
+  status: pass
+  method: "Compared lines 1154\u20131163 with scripts/prod_logs.py lines 33\u201339, 336\u2013405, 426\u2013445, 487\u2013501 and 519\u2013558. This reread covers the live collection paragraph."
+  details: "Describe the five-minute span of fresh deliveries, idle behavior and when history can drop old insert IDs."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T20:09:02.488532Z"
+  kind: reread
+  status: pass
+  method: "Compared lines 1628\u20131636 with scripts/prod_logs.py lines 33\u201339, 336\u2013405, 407\u2013445, 487\u2013501 and 519\u2013558. This reread covers the main-vm log collector entry."
+  details: "Document which fresh deliveries end a subscription and how the collector reaps the child before replay."

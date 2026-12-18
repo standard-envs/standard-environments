@@ -1626,9 +1626,11 @@ authorization and durable evidence rules.
   before checking its completion attribute. `packages/ge-core/src/ge_core/runner_bootstrap.py`
   installs checksum-pinned wheels and has no recurring wait loop.
 - `mise run main-vm:logs` runs `scripts/prod_logs.py`. It reads history at startup, then
-  waits on both pipes of `gcloud alpha logging tail`. A suppression diagnostic or the
-  end of the stream triggers one history pass before the next subscription. Only failures
-  cause a retry delay. The history cursor stays in place while the tail runs. Replay
+  waits on both pipes of `gcloud alpha logging tail`. When new entries in one subscription
+  span five minutes of receive time, the collector commits the batch and reaps the child.
+  It replays history before resubscribing, just as it does on suppression or stream exit.
+  Idle time and duplicate IDs do not trigger replay. Only failures delay retries.
+  The history cursor stays in place while the tail runs. Replay
   starts two minutes before that position or at the initial lookback floor, whichever
   is later. It skips saved insert IDs even when newer entries reached stdout before
   the warning reached stderr.

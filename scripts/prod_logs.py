@@ -339,18 +339,21 @@ def _write(
     logs: Path,
     state: Path | None,
     position: int | None = None,
-) -> None:
-    """Commit a history window or live batch under the shared output lock."""
+) -> list[int]:
+    """Commit under the output lock and return receive times of new live entries."""
     seen = cursor.seen.copy()
     fresh = []
+    live_times = []
     for entry in entries:
         key = str(entry["insertId"])
         received = ns(str(entry["receiveTimestamp"]))
         if key not in seen and (cursor.start is None or received > cursor.start):
             fresh.append(entry)
             seen[key] = received
+            if position is None:
+                live_times.append(received)
     if position is None and not fresh:
-        return
+        return []
     with output_lock(logs), deferred_stop():
         journal = None
         if state is not None and fresh:
@@ -361,7 +364,7 @@ def _write(
             journal = state.with_suffix(".json.pending")
             _save(journal, {"pending": offsets})
         append(fresh, logs)
-        if position is not None:
+        if position is not None and position > cursor.at:
             cursor.at = position
             horizon = position - _nanos(OVERLAP)
             seen = {k: v for k, v in seen.items() if v > horizon}
@@ -371,6 +374,7 @@ def _write(
             cursor.save(journal or state)
             if journal is not None:
                 os.replace(journal, state)
+    return live_times
 
 
 def poll(
@@ -436,6 +440,8 @@ def _tail_batches(
             continue
         buffer += text
         batch = []
+        # lstrip consumes the closing bracket and newline. The final assignment
+        # leaves an empty buffer at EOF for a complete array.
         while buffer := buffer.lstrip(" \t\r\n[,]"):
             try:
                 entry, end = decoder.raw_decode(buffer)
@@ -480,6 +486,7 @@ def tail(
     ]
     with subprocess.Popen(
         args,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env={**os.environ, "PYTHONUNBUFFERED": "1"},
@@ -527,8 +534,16 @@ def stream(
             if passes is not None:
                 return cursor
             with closing(tail(project, instance, zone)) as batches:
+                bounds: tuple[int, int] | None = None
                 for entries in batches:
-                    _write(entries, cursor, logs, state)
+                    times = _write(entries, cursor, logs, state)
+                    if not times:
+                        continue
+                    if bounds is not None:
+                        times.extend(bounds)
+                    bounds = min(times), max(times)
+                    if bounds[1] - bounds[0] >= _nanos(STEP):
+                        break
         except (
             subprocess.CalledProcessError,
             json.JSONDecodeError,

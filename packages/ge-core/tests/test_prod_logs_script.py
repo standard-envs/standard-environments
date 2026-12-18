@@ -1279,3 +1279,139 @@ def test_restart_after_live_delivery_replays_earlier_gap_once(
         f"{stamp} one",
         f"{earlier} two",
     ]
+
+
+def test_hour_of_fresh_entries_replays_only_after_a_full_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One entry per minute exercises ten complete live windows and an older gap."""
+    mod = _load()
+    start = mod.ns(NOON)
+    state = tmp_path / ".prod-logs-p.vm.json"
+    history = FakeLogging(mod, [])
+    minute = 0
+    subscriptions: list[int] = []
+    saved_counts: list[int] = []
+
+    def deliver(*args):
+        """Expose the missed entry in history while streaming each other ID once."""
+        nonlocal minute
+        subscriptions.append(minute)
+        saved_counts.append(len(mod.Cursor.load(state, start).seen))
+        while minute < 60:
+            minute += 1
+            stamp = mod.rfc3339(start + minute * 60 * 10**9)
+            entry = _entry(str(minute), "api", stamp, stamp, str(minute))
+            history.entries.append(entry)
+            if minute == 2:
+                continue
+            yield [entry]
+            saved_counts.append(len(mod.Cursor.load(state, start).seen))
+        raise _Stop
+
+    monkeypatch.setattr(mod, "tail", deliver)
+    with pytest.raises(_Stop):
+        mod.stream(
+            history,
+            "p",
+            "vm",
+            mod.Cursor(start),
+            tmp_path,
+            state=state,
+            interval=5,
+            sleep=lambda _: pytest.fail("healthy sleep"),
+            clock=lambda: start + (minute * 60 + 10) * 10**9,
+        )
+
+    assert subscriptions == list(range(0, 61, 6))
+    assert max(saved_counts) <= 7  # Two minutes of overlap and five live minutes.
+    lines = _lines(tmp_path / "prod-api-2026-09-29.log")
+    assert sorted(int(line.split()[-1]) for line in lines) == list(range(1, 61))
+    assert mod.Cursor.load(state, start).at == start + 3600 * 10**9
+
+
+def test_window_uses_only_fresh_receive_times_and_reaps_before_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A duplicate and idle time cannot trigger replay. An out-of-order batch can."""
+    mod = _load()
+    state = tmp_path / ".prod-logs-p.vm.json"
+    start = mod.ns(NOON)
+    prior = _entry("old", "api", NOON, NOON, "old")
+    late = _entry("late", "api", NOON, "2026-09-29T20:30:00Z", "late")
+    early = _entry("early", "api", NOON, "2026-09-29T20:25:00Z", "early")
+    extra = _entry("extra", "api", NOON, "2026-09-29T20:27:00Z", "extra")
+    history = FakeLogging(mod, [prior])
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.returncode = None
+    launch = MagicMock(return_value=process)
+    monkeypatch.setattr(subprocess, "Popen", launch)
+
+    def chunks(child):
+        """Deliver the boundary entry followed by another entry in the same chunk."""
+        yield False, json.dumps([late])
+        yield False, json.dumps([prior])
+        yield False, json.dumps([early, extra])
+        pytest.fail("kept reading the child after a complete window")
+
+    def interrupt(args):
+        """Stop at the next history request, before its position can advance."""
+        if not history.calls:
+            return history(args)
+        process.kill.assert_called_once()
+        process.wait.assert_called_once()
+        raise _Stop
+
+    monkeypatch.setattr(mod, "_chunks", chunks)
+    floor = start - 60 * 10**9
+    ticks = iter([start, mod.ns("2026-09-29T20:31:00Z")])
+    with pytest.raises(_Stop):
+        mod.stream(
+            interrupt,
+            "p",
+            "vm",
+            mod.Cursor(floor),
+            tmp_path,
+            state=state,
+            interval=5,
+            sleep=lambda _: pytest.fail("healthy sleep"),
+            clock=lambda: next(ticks),
+        )
+    saved = mod.Cursor.load(state, floor)
+    assert saved.at == start - 10 * 10**9
+    assert set(saved.seen) == {"old", "late", "early", "extra"}
+    assert launch.call_args.kwargs["stdin"] == subprocess.DEVNULL
+    history.entries.extend([early, extra, late])
+    mod.stream(
+        history,
+        "p",
+        "vm",
+        saved,
+        tmp_path,
+        state=state,
+        interval=5,
+        passes=1,
+        clock=lambda: mod.ns("2026-09-29T20:31:00Z"),
+    )
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == [
+        f"{NOON} {name}" for name in ("old", "late", "early", "extra")
+    ]
+
+
+def test_replay_without_history_progress_keeps_delayed_live_ids(tmp_path: Path) -> None:
+    """A reconnect inside the lag must not forget a late live entry yet."""
+    mod = _load()
+    start = mod.ns(NOON)
+    stamp = "2026-09-29T19:57:00Z"
+    late = _entry("late", "api", stamp, stamp, "late")
+    cursor = mod.Cursor(start, start=mod.ns("2026-09-29T19:55:00Z"))
+    state = tmp_path / ".prod-logs-p.vm.json"
+    history = FakeLogging(mod, [])
+
+    mod._write([late], cursor, tmp_path, state)
+    mod.poll(history, "p", "vm", cursor, start + 10**9, tmp_path, state, live=True)
+    saved = mod.Cursor.load(state, start)
+    mod._write([late], saved, tmp_path, state)
+
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == [f"{stamp} late"]
