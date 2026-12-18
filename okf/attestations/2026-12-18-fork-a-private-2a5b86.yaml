@@ -30,3 +30,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for the custom-benchmarks note, /forks, fork_for_user, fork into, fork target, append_forks and published refusal. Saw the dataset reference at line 19. The research findings and supporting files were not reread."
+- note: "okf/adrs/adr-0065-private-forks.md"
+  by: "codex/fork-a-private"
+  at: "2026-12-18T20:44:56.253252Z"
+  kind: reread
+  status: pass
+  method: "Compared the decision with routers/forks.py 87\u2013135, services/forks.py 284\u2013298 and 471\u2013512, custom_benchmarks.py 227\u2013256 and 804\u2013815, benchmark_publishing.py 32\u201363, task_access.py 60\u201373, 171\u2013197 and 210\u2013271. Checked CLI _task_io.py 331\u2013355, authoring.py 982\u2013999, private_versions.py 192\u2013221 and review.py 622\u2013660 for lineage, and fork-dialog.tsx 113\u2013121, 176\u2013187 and 345\u2013356 against forkInChunks. Compared the local PostgreSQL race and private saves on 606cd2028. No hosted verification."
+  details: "Publication won the row lock and the fork returned 409 without new copies. Billing setup and subsequent owner publication remain open."
