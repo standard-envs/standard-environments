@@ -44,6 +44,13 @@
   by: "agent1/sta-1058-s11-public-hard-3"
   at: "2026-12-18T19:39:58.539735Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the rollback sentences (lines 88-92) against infra/runner-builder/provision.sh in the working tree on f49e05643 with the round-3 edit: the recording removes any stale backup before cp -P -p, sets active when systemctl is-active exits other than 3 or 4 and then reads systemctl show -p InvocationID --value (empty on failure) into record line 4, with links from line 5; the replay, while a unit file is present, reads the current InvocationID only for an active record with no link and stops when the record says inactive or both IDs are non-empty and differ, then disables; it restarts only for an active record with a link and warns on failure. The rest of the note was not re-read; no live host run of this edit yet."
-  details: "The sentence now says that with no prior checkout link the replay stops a running signer only when its InvocationID differs from the recorded one, and leaves it when the ID matches or either ID could not be read."
+  details: "The sentence now says that with no prior checkout link the replay stops a running signer only when its InvocationID differs from the recorded one, and leaves it when the ID matches or either ID could not be read.\nRetraction: Retracted: this reread described the replay restarting every active record with a link; the round-4 change restarts only when the install moved the link or replaced the process."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent1/sta-1058-s11-public-hard-3"
+  at: "2026-12-18T20:17:59.790552Z"
+  kind: reread
+  status: pass
+  method: "Reread the rollback sentences (lines 88-92) against infra/runner-builder/provision.sh in the working tree on 5906a208a with the round-4 edit: the replay first reads readlink -f of the release link and, for an active record, systemctl show -p InvocationID --value (empty on failure); it stops when the record says inactive, or when no link was recorded and both IDs are non-empty and differ; it restarts an active record with a link only when the link it read differs from the recorded one or the current ID is empty or differs from the recorded ID, and warns on a failed restart; the recording removes a stale backup, cp -P -p copies the unit, and a failed is-active query records running. The rest of the note was not re-read; no live host run of this edit yet."
+  details: "The sentence now says that with a prior checkout link the replay restarts the signer only when the install moved that link or replaced the process, so a run killed before its first live change leaves the signer serving."

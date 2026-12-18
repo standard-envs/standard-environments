@@ -251,7 +251,7 @@ def test_provision_restarts_running_signer_with_updated_unit(provision_activatio
     }
     assert calls.read_text().splitlines() == [
         "is-active --quiet ge-runner-image-builder",
-        "show -p InvocationID --value ge-runner-image-builder",
+        _INVOCATION_QUERY,
         "daemon-reload",
         "enable ge-runner-image-builder",
         "restart ge-runner-image-builder",
@@ -259,6 +259,16 @@ def test_provision_restarts_running_signer_with_updated_unit(provision_activatio
     ]
     assert _wanted(installed).is_symlink()
     assert not list(Path(env["cache"]).glob("signer-*"))
+
+
+_INVOCATION_QUERY = "show -p InvocationID --value ge-runner-image-builder"
+
+
+def _call(step):
+    """The systemctl call the fake logs for a replay step name."""
+    if step == "show":
+        return _INVOCATION_QUERY
+    return step if step == "daemon-reload" else f"{step} ge-runner-image-builder"
 
 
 def _on_host(text, root):
@@ -462,10 +472,11 @@ def test_failed_provision_restores_previous_release_and_units(
     assert active.read_text() == "previous ge-runner-image-builder.service"
     assert calls.read_text().splitlines() == [
         "is-active --quiet ge-runner-image-builder",
-        "show -p InvocationID --value ge-runner-image-builder",
+        _INVOCATION_QUERY,
         "daemon-reload",
         "enable ge-runner-image-builder",
         "restart ge-runner-image-builder",
+        _INVOCATION_QUERY,
         "disable ge-runner-image-builder",
         "daemon-reload",
         "restart ge-runner-image-builder",
@@ -489,7 +500,7 @@ def test_failed_provision_restores_previous_release_and_units(
 def test_failed_unit_activation_restores_previous_release_and_units(
     provision_activation_host, step, expected
 ):
-    """A failure before the restart rolls back like a rejected ready check."""
+    """A failure before the restart rolls back; only a moved link restarts it."""
     executable, env, current, old, installed, active, calls, cache = (
         provision_activation_host
     )
@@ -508,13 +519,17 @@ def test_failed_unit_activation_restores_previous_release_and_units(
         installed / "ge-runner-image-builder.service"
     ).read_text() == "previous ge-runner-image-builder.service"
     assert active.read_text() == "previous ge-runner-image-builder.service"
-    assert calls.read_text().splitlines() == [
+    made = calls.read_text().splitlines()
+    moved = step not in ("ln", "mv")
+    assert ("restart ge-runner-image-builder" in made) == moved
+    assert made == [
         "is-active --quiet ge-runner-image-builder",
-        "show -p InvocationID --value ge-runner-image-builder",
+        _INVOCATION_QUERY,
         *expected,
+        _INVOCATION_QUERY,
         "disable ge-runner-image-builder",
         "daemon-reload",
-        "restart ge-runner-image-builder",
+        *(["restart ge-runner-image-builder"] if moved else []),
     ]
     assert _wanted(installed).is_symlink()
     assert not list(cache.glob("signer-*"))
@@ -597,6 +612,7 @@ def test_failed_update_restores_the_prior_unit_links(provision_activation_host, 
     assert unit.read_text() == previous
     assert active.read_text() == previous
     assert calls.read_text().splitlines()[5:] == [
+        _INVOCATION_QUERY,
         "disable ge-runner-image-builder",
         "daemon-reload",
         "restart ge-runner-image-builder",
@@ -730,11 +746,10 @@ def test_interrupted_restart_restores_signer_activity(
         assert retry.returncode == 1, retry.stderr
         replay = {
             "absent": ["stop", "disable", "daemon-reload"],
-            "active": ["disable", "daemon-reload", "restart"],
+            "active": ["show", "disable", "daemon-reload", "restart"],
         }[prior]
         assert calls.read_text().splitlines()[: len(replay)] == [
-            step if step == "daemon-reload" else f"{step} ge-runner-image-builder"
-            for step in replay
+            _call(step) for step in replay
         ]
     assert active.read_text() == (previous if prior == "active" else "stopped\n")
     if prior == "absent":
@@ -875,26 +890,64 @@ def test_locked_prefix_replays_a_killed_install_before_setup(
     )
     assert killed.returncode == -9, killed.stderr
     assert current.resolve() == Path(env["RELEASE"])
-    script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
-    prefix = script.read_text().split("releases=/srv/ge-runner-releases\n", 1)[1]
-    locked = prefix.split("id ge-runner-builder", 1)[0]
     calls.write_text("")
-    result = subprocess.run(
-        ["bash", "-c", "set -euo pipefail\n" + _on_host(locked, executable.parent)],
-        env=env,
-        capture_output=True,
-        text=True,
-    )
+    result = _run_locked_prefix(executable, env)
     assert result.returncode == 0, result.stderr
     assert current.resolve() == old
     assert (installed / "ge-runner-image-builder.service").read_text() == previous
     assert active.read_text() == previous
     assert _wanted(installed).is_symlink()
     assert calls.read_text().splitlines() == [
+        _INVOCATION_QUERY,
         "disable ge-runner-image-builder",
         "daemon-reload",
         "restart ge-runner-image-builder",
     ]
+    assert not list(cache.glob("signer-*"))
+
+
+def _run_locked_prefix(executable, env):
+    """Run provision.sh from its lock through setup's start, as prepare does."""
+    script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
+    prefix = script.read_text().split("releases=/srv/ge-runner-releases\n", 1)[1]
+    locked = prefix.split("id ge-runner-builder", 1)[0]
+    return subprocess.run(
+        ["bash", "-c", "set -euo pipefail\n" + _on_host(locked, executable.parent)],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+def test_replay_after_a_kill_before_the_link_moves_leaves_the_signer_serving(
+    provision_activation_host,
+):
+    """A kill after the record but before any live change replays with no restart."""
+    executable, env, current, old, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    previous = active.read_text()
+    tool = executable.parent / "bin" / "ln"
+    original = tool.read_text()
+    kill = f'case "$*" in *"{current}.new"*) kill -KILL "$PPID"; exit 1;; esac\n'
+    tool.write_text(original.replace("#!/bin/sh\n", "#!/bin/sh\n" + kill, 1))
+    killed = subprocess.run(
+        ["bash", str(executable)],
+        env={**env, "FAIL_CANDIDATE": "0"},
+        capture_output=True,
+        text=True,
+    )
+    assert killed.returncode == -9, killed.stderr
+    assert (cache / "signer-rollback").exists()
+    tool.write_text(original)
+    calls.write_text("")
+    result = _run_locked_prefix(executable, env)
+    assert result.returncode == 0, result.stderr
+    assert current.resolve() == old
+    assert active.read_text() == previous
+    assert _wanted(installed).is_symlink()
+    assert "restart ge-runner-image-builder" not in calls.read_text().splitlines()
     assert not list(cache.glob("signer-*"))
 
 
@@ -957,13 +1010,12 @@ def test_rollback_distinguishes_query_error_from_inactivity(
     assert current.resolve() == old
     assert active.read_text() == (previous if running else "stopped\n")
     steps = (
-        ["disable", "daemon-reload", "restart"]
+        ["show", "disable", "daemon-reload", "restart"]
         if running
         else ["stop", "disable", "daemon-reload"]
     )
     assert calls.read_text().splitlines()[4 + running :] == [
-        step if step == "daemon-reload" else f"{step} ge-runner-image-builder"
-        for step in steps
+        _call(step) for step in steps
     ]
     assert not list(cache.glob("signer-*"))
 

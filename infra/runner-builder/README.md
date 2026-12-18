@@ -130,7 +130,10 @@ second create. Duplicate hints cannot authorize or identify a build.
    file is present, it stops the signer if the record says it was not running,
    then disables it. It restores or removes the unit file, recreates exactly the
    recorded symlinks and reloads systemd, then restarts the signer only if the
-   record says running and names a release link. With no recorded link a
+   record says running and names a release link, and the install moved that
+   link or replaced the process (its `InvocationID` now differs from the
+   recorded one or cannot be read). A signer the install never touched, as
+   after a kill before the link moved, keeps serving. With no recorded link a
    restart could not start the signer, so one recorded as running is stopped
    only when its `InvocationID` now differs from the recorded one, meaning the
    install already started the candidate. With the same ID, or when either ID

@@ -24,9 +24,14 @@ finish_activation() {
 # safely; a kill or a failed step other than the restart keeps the record for the next run.
 restore_signer() {
   [[ -f "${snapshot}" ]] || return 0
-  local record entry path now=
+  local record entry path now= current=
   mapfile -t record <"${snapshot}"
   local link=${record[0]} file=${record[1]} activity=${record[2]} invocation=${record[3]}
+  # What the install changed: where the release link points and which process runs now.
+  current=$(readlink -f /srv/ge-runner-release) || current=
+  if [[ "${activity}" == active ]]; then
+    now=$(systemctl show -p InvocationID --value ge-runner-image-builder) || now=
+  fi
   if [[ -n "${link}" ]]; then
     ln -sfn "${link}" /srv/ge-runner-release.new
     mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
@@ -38,11 +43,8 @@ restore_signer() {
   if [[ -f "${unit}" ]]; then
     # With no link to restart from, stop a process the install started (a new InvocationID). An
     # unread ID keeps it running, as a failed is-active query does, so a serving signer stays up.
-    if [[ "${activity}" == active && -z "${link}" ]]; then
-      now=$(systemctl show -p InvocationID --value ge-runner-image-builder) || now=
-    fi
-    if [[ "${activity}" == inactive ||
-          ( -n "${now}" && -n "${invocation}" && "${now}" != "${invocation}" ) ]]; then
+    if [[ "${activity}" == inactive || ( -z "${link}" && -n "${now}" && -n "${invocation}" &&
+          "${now}" != "${invocation}" ) ]]; then
       systemctl stop ge-runner-image-builder
     fi
     systemctl disable ge-runner-image-builder
@@ -59,8 +61,10 @@ restore_signer() {
     ln -sfn "${entry#* }" "${path}"
   done
   systemctl daemon-reload
-  # A restart would fail without the recorded release link, so only a linked signer restarts.
-  if [[ "${activity}" == active && -n "${link}" ]]; then
+  # A restart needs the recorded release link, and runs only when the install moved that link or
+  # replaced the process (another or unread InvocationID), so an untouched signer keeps serving.
+  if [[ "${activity}" == active && -n "${link}" ]] &&
+     [[ "${current}" != "${link}" || -z "${now}" || "${now}" != "${invocation}" ]]; then
     systemctl restart ge-runner-image-builder || echo "runner signer rollback restart failed" >&2
   fi
   finish_activation
