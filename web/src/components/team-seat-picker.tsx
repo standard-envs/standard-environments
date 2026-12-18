@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo } from "react";
 
+import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 import { AgentSelector } from "@/components/agent-selector";
 import type { Credential } from "@/contracts";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
@@ -39,7 +40,7 @@ export function TeamSeatPicker({ user, credentials, vaultError, pick, change }: 
         </label>
         {vaultError && <span role="alert" className="text-err">Could not load credentials.</span>}
         {!vaultError && credentials && !credentials.some((item) => item.usable) &&
-          <Link className="text-accent hover:underline" href="/settings?section=credentials">Add a credential</Link>}
+          <Link className="text-accent hover:underline" href={settingsSectionHref("credentials")}>Add a credential</Link>}
       </div>}
       <AgentSelector agents={options} rows={agents.rows} rowErrors={agents.rowErrors}
         unreadable={agents.unreadable} targets={targets} onTargetsChange={(next) => change(next[0])}

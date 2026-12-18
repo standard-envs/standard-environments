@@ -132,7 +132,7 @@ it("links to credential settings when the vault has no usable key", async () => 
   setup();
   vault.credentials = [];
   fireEvent.click(await screen.findByLabelText("Configure lead"));
-  expect(screen.getByRole("link", { name: "Add a credential" })).toHaveAttribute("href", "/settings?section=credentials");
+  expect(screen.getByRole("link", { name: "Add a credential" })).toHaveAttribute("href", "/settings");
   expect(screen.getByRole("button", { name: "fixed" })).toBeDisabled();
 });
 
