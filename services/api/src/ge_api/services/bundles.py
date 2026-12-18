@@ -87,7 +87,7 @@ from ge_cli_core.harbor.task_instruction import (
     has_required_instruction,
 )
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
-from ge_cli_core.team import linked_path, plugin_sources
+from ge_cli_core.team import TEAM_HARNESS, linked_path, plugin_sources
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import REQUIRED_TASK_FILES, OpenedBundle, derive_bundle, parse_view
 from ge_core.file_digest import sha256_file
@@ -447,6 +447,9 @@ def parse_bundle(
         raise BundleError(f"invalid task image source: {exc}") from exc
     except InvalidHostKernelMin as exc:
         raise BundleError(str(exc)) from exc
+    tags = _string_list(metadata.get("tags"), task_table.get("keywords"))
+    if runtime.has_team:
+        tags = [*tags, TEAM_HARNESS]
     return BundleMetadata(
         org=org,
         name=name,
@@ -456,9 +459,7 @@ def parse_bundle(
         category=taxonomy.category,
         difficulty=_first_str(metadata.get("difficulty")),
         case_key=metadata_case_key(metadata),
-        tags=_semantic_tags(
-            _string_list(metadata.get("tags"), task_table.get("keywords"))
-        ),
+        tags=_semantic_tags(tags),
         profile_version=_first_str(profile.get("profile_version")),
         # Harbor's examples use both spellings; read whichever is present rather
         # than picking a winner they have not picked themselves.
@@ -940,13 +941,18 @@ async def index_prepared_bundles(
             )
         if (refusal := refusals.get(item.digest)) is not None:
             raise TaskOrgRefused(refusal)
-    if member_families:
-        from ge_api.services.canonical_task_counts import lock_task_writes
-
-        # After the identity and org locks, as an ingest batch takes them, and before
-        # the first write (`lock_order.py`).
-        await lock_task_writes(
+    repairs = [
+        existing[item.digest]
+        for item in prepared
+        if item.digest in existing
+        and TEAM_HARNESS in item.metadata.tags
+        and TEAM_HARNESS not in existing[item.digest].tags
+    ]
+    if member_families or repairs:
+        # Take all member locks after the identity and org locks, before writes.
+        await lock_and_tag_teams(
             session,
+            repairs,
             tasks=[
                 *(task.task_id for task in existing.values()),
                 *await session.scalars(identity_versions(pairs)),
@@ -1112,6 +1118,31 @@ async def index_prepared_bundles(
 
         await refresh_canonical_member_readiness(session, refreshed_ids)
     return results
+
+
+async def lock_and_tag_teams(
+    session: AsyncSession,
+    repairs: Sequence[Task],
+    *,
+    tasks: Sequence[UUID] = (),
+    families: Sequence[tuple[str, str]] = (),
+) -> None:
+    """Lock the batch before rereading labels that concurrent edits may change."""
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    await lock_task_writes(
+        session, tasks=tasks or [row.task_id for row in repairs], families=families
+    )
+    if not repairs:
+        return
+    stored = await session.scalars(
+        sa.select(Task)
+        .where(Task.task_id == sa.any_(uuid_array(row.task_id for row in repairs)))
+        .execution_options(populate_existing=True)
+    )
+    for task in stored:
+        if TEAM_HARNESS not in task.tags:
+            task.tags = [*task.tags, TEAM_HARNESS]
 
 
 def _refresh_indexed(task: Task, metadata: BundleMetadata) -> None:

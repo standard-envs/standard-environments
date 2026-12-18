@@ -8,17 +8,19 @@ import json
 import math
 import re
 import tomllib
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field, PositiveInt
+from pydantic import BaseModel, Field, FiniteFloat, PositiveInt
 
 TEAM_HARNESS = "team-harness"
 SEAT_PATH = re.compile(r"agent/([A-Za-z0-9][A-Za-z0-9_.-]*)/trajectory\.json")
 
 
-def _workflow(task: bytes) -> dict[str, Any]:
+def workflow(task: bytes) -> dict[str, Any]:
     """Read the frozen team declaration from a task file."""
     metadata = tomllib.loads(task.decode("utf-8")).get("metadata")
     team = metadata.get("team") if isinstance(metadata, dict) else None
@@ -38,7 +40,7 @@ def linked_path(root: Path, relative: str) -> bool:
 def plugin_sources(task: bytes) -> tuple[str, ...]:
     """Return declared plugin trees outside Harbor's standard folders."""
     try:
-        plugins = _workflow(task).get("plugins")
+        plugins = workflow(task).get("plugins")
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
         return ()
     if not isinstance(plugins, list):
@@ -76,25 +78,52 @@ class Profile(BaseModel, extra="forbid"):
     reasoning: str | None = None
 
 
-class Experiment(BaseModel, extra="forbid"):
-    """A union of explicit configurations and a product of linked seat choices."""
+class SeatCredential(BaseModel, extra="forbid"):
+    """Use a saved credential with the task's own runtime."""
 
-    rounds: PositiveInt = 1
-    concurrency: PositiveInt = 1
+    credential_id: UUID
+
+
+class SeatTarget(BaseModel, extra="forbid"):
+    """One catalog selection, including only references to credentials."""
+
+    harness: str = Field(min_length=1)
+    provider_model_id: str | None = None
+    credential_id: UUID | None = None
+    gateway: Literal["litellm"] | None = None
+    options: dict[str, str | bool | int | FiniteFloat] = Field(default_factory=dict)
+    compaction: bool | None = None
+
+
+class SeatChoices(BaseModel, extra="forbid"):
+    """One configuration per named seat. Omitted seats keep their defaults."""
+
+    seats: dict[str, SeatCredential | SeatTarget] = Field(default_factory=dict)
+
+
+class LineupChoices(SeatChoices):
+    """The CLI can also compare explicit configurations or linked groups."""
+
     authored: bool | None = None
     profiles: dict[str, Profile] = Field(default_factory=dict)
     uniform: list[str] = Field(default_factory=list)
     mixed: list[dict[str, str]] = Field(default_factory=list)
     axes: list[Axis] = Field(default_factory=list)
 
-    def explicit(self, seats: set[str]) -> Iterator[dict[str, str]]:
+
+class Experiment(LineupChoices):
+    """Apply the trial settings to one task's lineup choices."""
+
+    rounds: PositiveInt = 1
+    concurrency: PositiveInt = 1
+
+    def explicit(self) -> Iterator[str | dict[str, str]]:
         """Yield the selections outside the Cartesian grid in authored order."""
         if self.authored or (
             self.authored is None and not (self.uniform or self.mixed or self.axes)
         ):
             yield {}
-        for choice in self.uniform:
-            yield dict.fromkeys(seats, choice)
+        yield from self.uniform
         yield from self.mixed
 
 
@@ -105,6 +134,29 @@ _PUBLIC = ("name", "role", "start", "cli", "model", "reasoning")
 def _runtime(member: dict[str, Any]) -> dict[str, Any]:
     """Copy only fields that vary when a seat changes profile."""
     return {k: member[k] for k in _RUNTIME if k in member}
+
+
+def command_inputs(member: dict[str, Any]) -> tuple[bool, bool]:
+    """Return the direct model and reasoning inputs of a seat's command template."""
+    if member["cli"] == "script":
+        return False, False
+    command = member.get("command")
+    if not isinstance(command, str) or not command:
+        return True, False
+    return "{model}" in command, "{reasoning}" in command
+
+
+def _profile_key(runtime: dict[str, Any]) -> str:
+    """Count only bound inputs, including reasoning embedded in a model name."""
+    model, reasoning = command_inputs(runtime)
+    bound = runtime.copy()
+    if not model:
+        bound.pop("model", None)
+    elif isinstance(value := bound.get("model"), str) and "{reasoning}" in value:
+        bound["model"] = value.replace("{reasoning}", runtime.get("reasoning") or "")
+    if not reasoning:
+        bound.pop("reasoning", None)
+    return json.dumps(bound, sort_keys=True, allow_nan=False)
 
 
 def _public(member: dict[str, Any]) -> dict[str, Any]:
@@ -143,6 +195,50 @@ def _profiles(
     return profiles
 
 
+_Row = str | frozenset[tuple[str, str]]
+
+
+class _Grid:
+    """Index linked groups once so overlap checks visit only changed seats."""
+
+    def __init__(
+        self,
+        base: dict[str, str],
+        axes: list[tuple[list[str], tuple[str, ...]]],
+        fixed: set[str],
+    ) -> None:
+        """Record how many overrides each group needs to reach each option."""
+        self.groups: dict[str, int] = {}
+        self.needed: dict[tuple[int, str], int] = {}
+        self.invalid: set[int] = set()
+        self.uniform = Counter(base[s] for s in fixed)
+        self.required = len(axes) + len(fixed)
+        for index, (seats, options) in enumerate(axes):
+            self.groups.update(dict.fromkeys(seats, index))
+            counts = Counter(base[s] for s in seats)
+            self.uniform.update(options)
+            if not any(counts[v] == len(seats) for v in options):
+                self.invalid.add(index)
+            for v in options:
+                self.needed[index, v] = len(seats) - counts[v]
+
+    def contains(self, row: _Row) -> bool:
+        """Changed groups must agree and cover every invalid group."""
+        if isinstance(row, str):
+            return self.uniform[row] == self.required
+        choices: dict[int, str] = {}
+        counts: Counter[int] = Counter()
+        for seat, value in row:
+            group = self.groups.get(seat)
+            if group is None or choices.setdefault(group, value) != value:
+                return False
+            counts[group] += 1
+        return self.invalid.issubset(choices.keys()) and all(
+            self.needed.get((group, value)) == counts[group]
+            for group, value in choices.items()
+        )
+
+
 class LineupPlan:
     """Count the union of explicit choices and a grid without expanding the grid."""
 
@@ -152,12 +248,26 @@ class LineupPlan:
         members = team.get("members") or []
         self.profiles = _profiles(members, plan)
         seats = {m["name"] for m in members if m["cli"] != "script"}
+        if unknown := plan.seats.keys() - seats:
+            raise ValueError(f"unknown or scripted seats: {sorted(unknown)}")
+        if plan.seats and (plan.axes or plan.mixed or plan.uniform or plan.profiles):
+            raise ValueError("use seat selections or a profile experiment separately")
+        self.bindings = plan.model_dump(
+            mode="json", include={"seats"}, exclude_defaults=True, exclude_none=True
+        ).get("seats", {})
+        self.overrides = {
+            name: target
+            for name, target in plan.seats.items()
+            if isinstance(target, SeatTarget)
+        }
         self.seats = sorted(seats)
         canonical: dict[str, str] = {}
         aliases = {}
+        compare = plan.axes or plan.uniform or plan.mixed
         for name, runtime in self.profiles.items():
-            key = json.dumps(runtime, sort_keys=True, allow_nan=False)
-            aliases[name] = canonical.setdefault(key, name)
+            aliases[name] = (
+                canonical.setdefault(_profile_key(runtime), name) if compare else name
+            )
 
         def choice(name: str) -> str:
             """Look up a runtime before any output is emitted."""
@@ -182,39 +292,52 @@ class LineupPlan:
         self.count = (
             math.prod(len(options) for _, options in self.axes) if self.axes else 0
         )
-        self.explicit: dict[tuple[str, ...], None] = {}
-        for overrides in plan.explicit(seats):
-            if unknown := overrides.keys() - seats:
-                raise ValueError(f"unknown or scripted seats: {sorted(unknown)}")
-            row = self.base | {k: choice(v) for k, v in overrides.items()}
-            identity = tuple(row.values())
+        self.base_counts = Counter(self.base.values())
+        grid = _Grid(self.base, self.axes, fixed) if self.axes else None
+        self.explicit: dict[_Row, None] = {}
+        for overrides in plan.explicit():
+            if isinstance(overrides, str):
+                identity: _Row = choice(overrides)
+            else:
+                if unknown := overrides.keys() - seats:
+                    raise ValueError(f"unknown or scripted seats: {sorted(unknown)}")
+                identity = self._identity({k: choice(v) for k, v in overrides.items()})
             if identity in self.explicit:
                 continue
             self.explicit[identity] = None
-            in_grid = (
-                self.axes
-                and all(row[s] == self.base[s] for s in fixed)
-                and all(
-                    row[group[0]] in options
-                    and all(row[s] == row[group[0]] for s in group)
-                    for group, options in self.axes
-                )
-            )
-            if not in_grid:
+            if not grid or not grid.contains(identity):
                 self.count += 1
         if not self.count:
             raise ValueError("the experiment must select at least one lineup")
 
+    def _identity(self, row: dict[str, str]) -> _Row:
+        """Use one profile for a uniform lineup or just the changed seats."""
+        changes = frozenset((s, v) for s, v in row.items() if self.base[s] != v)
+        if not changes:
+            return (
+                next(iter(self.base_counts)) if len(self.base_counts) == 1 else changes
+            )
+        value = next(iter(changes))[1]
+        if self.base_counts[value] + len(changes) == len(self.base) and all(
+            v == value for _, v in changes
+        ):
+            return value
+        return changes
+
     def assignments(self) -> Iterator[dict[str, str]]:
         """Only explicit targets can overlap the normalized grid."""
         for row in self.explicit:
-            yield dict(zip(self.seats, row, strict=True))
+            yield (
+                dict.fromkeys(self.seats, row)
+                if isinstance(row, str)
+                else self.base | dict(row)
+            )
         if self.axes:
             for values in itertools.product(*(options for _, options in self.axes)):
                 assigned = self.base.copy()
                 for (group, _), value in zip(self.axes, values, strict=True):
                     assigned.update(dict.fromkeys(group, value))
-                if tuple(assigned.values()) not in self.explicit:
+                if self._identity(assigned) not in self.explicit:
                     yield assigned
 
     def targets(self) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -223,13 +346,23 @@ class LineupPlan:
             resolved = []
             for member in self.team["members"]:
                 name = member["name"]
-                if name in assignment:
+                if target := self.overrides.get(name):
+                    member = {
+                        **{k: v for k, v in member.items() if k not in _RUNTIME},
+                        "cli": target.harness,
+                        "model": target.provider_model_id,
+                        "reasoning": target.options.get("reasoning_effort"),
+                    }
+                elif name in assignment and assignment[name] != self.base[name]:
                     member = {
                         **{k: v for k, v in member.items() if k not in _RUNTIME},
                         **self.profiles[assignment[name]],
                     }
                 resolved.append(member)
             identity = {m["name"]: _runtime(m) for m in resolved}
+            if self.bindings:
+                for name, binding in self.bindings.items():
+                    identity[name]["selection"] = binding
             raw = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
             yield (
                 "sha256:" + hashlib.sha256(raw).hexdigest(),
@@ -246,7 +379,7 @@ def lineups(
 
 def preview(task: bytes, experiment: bytes, *, summary: bool = False) -> Iterator[str]:
     """Stream one JSON document. A summary never enters the product."""
-    team = _workflow(task)
+    team = workflow(task)
     plan = Experiment.model_validate(tomllib.loads(experiment.decode()))
     grid = LineupPlan(team, plan)
     for member in team["members"]:
@@ -265,6 +398,7 @@ def preview(task: bytes, experiment: bytes, *, summary: bool = False) -> Iterato
         target = {
             "digest": digest,
             "members": [_public(m) for m in effective["members"]],
+            **({"seats": grid.bindings} if grid.bindings else {}),
         }
         yield ("," if index else "") + json.dumps(target)
     yield "]}"

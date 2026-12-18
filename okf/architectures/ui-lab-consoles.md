@@ -460,6 +460,25 @@ filter text, server messages, or a dataset or benchmark identifier, which stay a
 The Benchmarks index shows only the published catalog, without a private "Mine"
 section. Custom collections remain in My tasks; access permissions are unchanged.
 
+In the task workbench, My tasks selection and My Benchmarks, a selected
+`team-harness` tag asks `POST /tasks/team-plans` for the visible task versions.
+A declared team opens Team lineup in place of the ordinary run form. A mixed
+selection counts only team tasks. Select ordinary tasks separately to run them.
+While reading a tagged version, the launcher waits for its workflow. An error
+offers Retry team setup. A tag with no team in the stored file restores the
+ordinary form. A team preview mounts no ordinary submission controls.
+Each team has independent choices. Copying them requires matching seat names,
+roles, start rules and runtime labels in the same order. Changing the selection
+starts a fresh plan. Reordering the same versions keeps edits. Editing the
+plan hides stale counts and downloads.
+The API reports which fields the command uses without exposing its text.
+Each workflow starts with its task defaults. Opening a seat leaves them intact.
+A saved credential alone preserves the command. A replacement opens one
+AgentSelector card with the viewer's catalog, model routes and launch options.
+Use task default removes just that seat's override. Scripts stay fixed.
+The page plans one trial per team version per round. Grids remain CLI-only.
+The preview cannot submit a job. The published dataset launch form is unchanged.
+
 My tasks also lists the caller's custom benchmarks and has a "Create custom
 benchmark" form; a create refetches that list, and a failed load shows a Retry. Beside
 it, an admin who can write gets Build with agent, which opens the chat at `/tasks/build`

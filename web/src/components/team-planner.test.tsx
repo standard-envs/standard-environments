@@ -1,0 +1,176 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { TeamSetup } from "./team-planner";
+
+const key = "c44d6bba-372d-4645-be3d-1867299e9067";
+const wire = { harness: "other", provider_model_id: "vendor/model", options: { reasoning_effort: "medium" }, credential_id: key, gateway: "litellm" };
+
+vi.mock("./team-seat-picker", () => ({
+  TeamSeatPicker: ({ change }: { change: (value: object) => void }) => <>
+    <button onClick={() => change({ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } })}>Pick alternate</button>
+    <button onClick={() => change({ credentialId: key })}>Bind key</button>
+  </>,
+}));
+
+const member = { name: "lead", cli: "cli-one", model: "one", start: "now", role: "lead", reasoning: "high", model_in_command: true, reasoning_in_command: true };
+const members = [member, { ...member, name: "worker", model: "two", reasoning_in_command: false }, { ...member, name: "fixed", cli: "script", model: null }];
+const task = { id: "first", title: "Alpha", version: 2, tags: ["team-harness"] };
+const second = { ...task, id: "second", title: "Beta" };
+
+/** Capture every request, including any accidental job submission. */
+function setup(tasks = [task]) {
+  const fetch = vi.fn<(path: string, opts: RequestInit) => Promise<Response>>(async () => {
+    const entry = { members, lineups: "1", trials: "1", experiment: "authored = true" };
+    return Response.json({ tasks: { first: entry, second: entry }, trials: String(tasks.length) });
+  });
+  vi.stubGlobal("fetch", fetch);
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TeamSetup tasks={tasks} devUserId="owner"><button>Run ordinary task</button></TeamSetup>
+  </QueryClientProvider>);
+  return fetch;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("leaves ordinary tasks alone", () => {
+  const fetch = setup([{ ...task, tags: [] }]);
+  expect(screen.getByText("Run ordinary task")).toBeVisible();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("opens the exact authored roster and changes one seat without expanding the lineup", async () => {
+  const fetch = setup([task, second]);
+  expect(await screen.findByText("2 trials")).toBeVisible();
+  expect(screen.queryByText("Run ordinary task")).toBeNull();
+  expect(screen.getAllByText("Download TOML")).toHaveLength(2);
+  for (const mode of ["Authored", "Uniform", "Mixed", "Grid"]) expect(screen.queryByText(mode)).toBeNull();
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("cli-one · one · high");
+  expect(screen.queryByLabelText("Configure fixed")).toBeNull();
+  fireEvent.click(screen.getByLabelText("Configure worker"));
+  expect(screen.getAllByText("Download TOML")).toHaveLength(2);
+  fireEvent.click(screen.getByText("Pick alternate"));
+  expect(screen.queryByText("Download TOML")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "3" } });
+  fireEvent.click(screen.getByText("Preview trials"));
+  await screen.findByText("2 trials");
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/ge/tasks/team-plans", "/api/ge/tasks/team-plans"]);
+  expect(JSON.parse(fetch.mock.calls[1][1].body as string)).toEqual({
+    rounds: 3, concurrency: 1, tasks: { first: { seats: { worker: wire } }, second: {} },
+  });
+});
+
+it("copies to matching teams and resets one seat independently", async () => {
+  const fetch = setup([task, second]);
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  fireEvent.click(screen.getByText("Apply to 2 matching teams"));
+  fireEvent.click(screen.getByText("Use task default"));
+  fireEvent.click(screen.getByText("Preview trials"));
+  await screen.findByText("2 trials");
+  expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: {}, second: { seats: { lead: wire } } });
+});
+
+it("keeps a task's edited plan when benchmark rows move", async () => {
+  const client = new QueryClient();
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    const entry = { members, lineups: "1", trials: "1", experiment: "rounds = 1" };
+    return Response.json({ tasks: { first: entry, second: entry }, trials: "2" });
+  }));
+  const view = (tasks: typeof task[]) => (
+    <QueryClientProvider client={client}>
+      <TeamSetup tasks={tasks} devUserId="owner">Ordinary</TeamSetup>
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view([task, second]));
+  fireEvent.click(await screen.findByLabelText("Configure worker"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "3" } });
+  rerender(view([second, task]));
+  expect(screen.getByLabelText("Rounds")).toHaveValue(3);
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent("other · vendor/model · medium");
+  expect(screen.getByText("Alpha · v2")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("keeps the authored harness when only the credential changes", async () => {
+  const fetch = setup();
+  fireEvent.click(await screen.findByLabelText("Configure worker"));
+  fireEvent.click(screen.getByText("Bind key"));
+  fireEvent.click(screen.getByText("Preview trials"));
+  await screen.findByText("1 trial");
+  expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: { seats: { worker: { credential_id: key } } } });
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent("cli-one · two · high");
+});
+
+it("keeps the ordinary launcher out of mixed previews", async () => {
+  const fetch = setup([task, { ...second, tags: [] }]);
+  expect(screen.queryByText("Run ordinary task")).toBeNull();
+  expect(await screen.findByText(/Select ordinary tasks separately/)).toBeVisible();
+  expect(screen.queryByText("Run ordinary task")).toBeNull();
+  expect(JSON.parse(fetch.mock.calls[0][1].body as string).tasks).toEqual({ first: {} });
+});
+
+it("retries unavailable team files without handing the selection to ordinary submission", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ tasks: { first: null }, trials: "0" }));
+  vi.stubGlobal("fetch", fetch);
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TeamSetup tasks={[task]} devUserId="owner"><button>Ordinary submit</button></TeamSetup>
+  </QueryClientProvider>);
+  const retry = await screen.findByText("Retry team setup");
+  expect(screen.queryByText("Ordinary submit")).toBeNull();
+  fireEvent.click(retry);
+  expect(await screen.findByText("Ordinary submit")).toBeVisible();
+});
+
+it("previews a full benchmark in disjoint pages and preserves exact totals", async () => {
+  const { preview } = await import("@/data/team-plans-client");
+  const tasks = Object.fromEntries(Array.from({ length: 501 }, (_, i) => [String(i), {}]));
+  const pages: string[][] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, options: RequestInit) => {
+    const body = JSON.parse(options.body as string);
+    pages.push(Object.keys(body.tasks));
+    expect(body.rounds).toBe(2);
+    return Response.json({ tasks: body.tasks, trials: pages.length === 1 ? "9007199254740992" : "1" });
+  }));
+  const result = await preview({ tasks, rounds: 2, concurrency: 1 }, new AbortController().signal);
+  expect(pages.map((page) => page.length)).toEqual([500, 1]);
+  expect(pages.flat()).toEqual(Object.keys(tasks));
+  expect(Object.keys(result.tasks)).toEqual(Object.keys(tasks));
+  expect(result.trials).toBe("9007199254740993");
+});
+
+it("resumes after a short roster page without duplicating the first task", async () => {
+  const { preview } = await import("@/data/team-plans-client");
+  const pages: string[][] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, options: RequestInit) => {
+    const ids = Object.keys(JSON.parse(options.body as string).tasks);
+    pages.push(ids);
+    return Response.json({ tasks: { [ids[0]]: null }, trials: "3", next_offset: ids.length > 1 ? 1 : null });
+  }));
+  const result = await preview({ tasks: { a: {}, b: {}, c: {} }, rounds: 3, concurrency: 1 }, new AbortController().signal);
+  expect(pages).toEqual([["a", "b", "c"], ["b"], ["c"]]);
+  expect(Object.keys(result.tasks)).toEqual(["a", "b", "c"]);
+  expect(result.trials).toBe("9");
+});
+
+it("splits oversized override requests at task boundaries and stops at one task", async () => {
+  const { preview } = await import("@/data/team-plans-client");
+  const pages: unknown[] = [];
+  const fetch = vi.fn(async (_url: string, options: RequestInit) => {
+    const { tasks } = JSON.parse(options.body as string);
+    pages.push(tasks);
+    if (Object.keys(tasks).length > 1 || tasks.c) return new Response(null, { status: 413 });
+    return Response.json({ tasks: { [Object.keys(tasks)[0]]: null }, trials: "2" });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const a = { seats: { lead: { credentialId: key } } };
+  const run = { rounds: 2, concurrency: 1 };
+  const signal = new AbortController().signal;
+  const result = await preview({ ...run, tasks: { a, b: {} } }, signal);
+  expect(result.trials).toEqual("4");
+  expect(pages.slice(1)).toEqual([{ a: { seats: { lead: { credential_id: key } } } }, { b: {} }]);
+  await expect(preview({ ...run, tasks: { c: a } }, signal)).rejects.toThrow(/too large/i);
+  expect(fetch).toHaveBeenCalledTimes(4);
+});

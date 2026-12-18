@@ -63,6 +63,7 @@ class TaskRuntimeRequirements:
     image_references: tuple[str, ...]
     image_policy: str | None = None
     declared_limits: DeclaredLimits = field(default_factory=DeclaredLimits)
+    has_team: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,9 +77,8 @@ class ComposeDockerfile:
     unset_args: frozenset[str] = frozenset()
 
 
-#: Bumped when inspection learns a new source or fact; the worker's runtime sweep
-#: re-inspects any task indexed under an older value.
-RUNTIME_INDEX_REVISION = 2
+#: Revision 3 adds team discovery. The offline backfill selects older revisions.
+RUNTIME_INDEX_REVISION = 3
 
 
 def registry_digest_reference(reference: str) -> bool:
@@ -331,6 +331,13 @@ def _image_references(
     return tuple(references)
 
 
+def _has_team(raw: Mapping[str, Any]) -> bool:
+    """Discover a team by its frozen roster in task.toml."""
+    metadata = raw.get("metadata")
+    team = metadata.get("team") if isinstance(metadata, dict) else None
+    return isinstance(team, dict) and bool(team.get("members"))
+
+
 def inspect_task_runtime(
     root: TaskPath, *, references: tuple[str, ...] | None = None
 ) -> TaskRuntimeRequirements:
@@ -340,6 +347,7 @@ def inspect_task_runtime(
     return TaskRuntimeRequirements(
         verifier_environment_mode=verifier_environment_mode(raw),
         has_explicit_steps=bool(raw.get("steps")),
+        has_team=_has_team(raw),
         image_references=(
             inspect_image_references(root, raw) if references is None else references
         ),
@@ -394,6 +402,7 @@ def inspect_task_runtime_files(
     return TaskRuntimeRequirements(
         verifier_environment_mode=verifier_environment_mode(raw),
         has_explicit_steps=bool(raw.get("steps")),
+        has_team=_has_team(raw),
         image_references=image_references(raw, dockerfiles, compose_files),
         image_policy=image_policy(raw),
     )

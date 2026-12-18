@@ -959,8 +959,10 @@ def test_fork_return_and_purge_triggers_cover_remaining_write_paths() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("team", [False, True])
 async def test_index_prepared_bundles_refreshes_canonical_member_readiness(
     monkeypatch: pytest.MonkeyPatch,
+    team: bool,
 ) -> None:
     """Re-indexing an existing bundle digest refreshes canonical member readiness."""
     from ge_api.services import bundles
@@ -972,6 +974,7 @@ async def test_index_prepared_bundles_refreshes_canonical_member_readiness(
         org="o",
         name="t",
         digest=digest,
+        tags=["prior"],
         review_metadata=None,
         runtime_verifier_environment_mode=None,
         runtime_has_explicit_steps=None,
@@ -987,11 +990,14 @@ async def test_index_prepared_bundles_refreshes_canonical_member_readiness(
     session.execute.return_value = drafted_res
     session.scalars.side_effect = [
         [existing_task],
+        *([[tid], [existing_task]] if team else []),
         [existing_gate],
     ]
     monkeypatch.setattr(bundles, "lock_task_identities", AsyncMock())
     monkeypatch.setattr(bundles, "org_refusals", AsyncMock(return_value=[]))
     monkeypatch.setattr(bundles, "resolve_taxonomies", AsyncMock(return_value=[]))
+    lock = AsyncMock()
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock)
     readiness = AsyncMock(return_value=1)
     monkeypatch.setattr(
         canonical_task_counts, "refresh_canonical_member_readiness", readiness
@@ -1000,6 +1006,7 @@ async def test_index_prepared_bundles_refreshes_canonical_member_readiness(
         org="o",
         name="t",
         qualified_name="o/t",
+        tags=["team-harness"] if team else [],
         review_metadata={},
         runtime_verifier_environment_mode="isolated",
         runtime_has_explicit_steps=False,
@@ -1022,3 +1029,10 @@ async def test_index_prepared_bundles_refreshes_canonical_member_readiness(
     assert len(out) == 1
     assert out[0].created is False
     readiness.assert_awaited_once_with(session, [tid])
+    if team:
+        lock.assert_awaited_once()
+        assert tid in lock.await_args.kwargs["tasks"]
+        assert existing_task.tags == ["prior", "team-harness"]
+    else:
+        lock.assert_not_awaited()
+        assert existing_task.tags == ["prior"]

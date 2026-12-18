@@ -12,12 +12,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetTask, Task
-from ge_api.services.bundles import metadata_case_key
+from ge_api.services.bundles import lock_and_tag_teams, metadata_case_key
 from ge_api.services.task_runtime import (
     RUNTIME_INDEX_REVISION,
     TaskRuntimeRequirements,
     inspect_task_runtime,
 )
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.bundle import admission_view
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_tree import ManifestPath
@@ -110,6 +111,15 @@ async def backfill_task_runtime(
             return f"{task.qualified_name}: {type(exc).__name__}: {exc}"[:300]
 
     results = await asyncio.gather(*(inspect(task) for task in tasks))
+    repairs = [
+        task
+        for task, result in zip(tasks, results, strict=True)
+        if not isinstance(result, str)
+        and result[0].has_team
+        and TEAM_HARNESS not in task.tags
+    ]
+    if repairs:
+        await lock_and_tag_teams(session, repairs, tasks=[t.task_id for t in tasks])
     updated_task_ids: list[UUID] = []
     for task, result in zip(tasks, results, strict=True):
         if isinstance(result, str):

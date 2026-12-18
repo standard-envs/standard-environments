@@ -1,5 +1,7 @@
 "use client";
 
+import { TeamSetup } from "@/components/team-planner";
+
 import { TranscriptReadContext, type TranscriptReadState } from "@/data/prepared-display-hooks";
 import { TranscriptReadStatus } from "@/components/transcript-read-status";
 
@@ -652,63 +654,65 @@ export function Workbench({
             />
             </TranscriptReadContext.Provider>
           ) : (
-            <EmptyRun
-              picker={picker}
-              agentsLoading={agentsLoading}
-              agentsError={agentsError}
-              /* The RAW pick, not the validated one: a fresh agent pick has
-                 no model yet (no defaults), which resolveRunTargets rejects
-                 -- feeding it back here made the select snap to empty, so
-                 "when i select an agent it does nothing" (principal,
-                 2026-08-26). Validation still gates the Run button. */
-              target={chosenTargets?.[0] ?? null}
-              onTargetChange={setTarget}
-              onCredentialListingsChange={setCredentialListings}
-              loadAgentModels={loadAgentModels}
-              devUserId={identity.userId}
-              credentials={vaultCredentials}
-              endpoints={endpoints}
-              sandboxProvider={sandboxProvider}
-              onPickSandbox={setSandboxProvider}
-              sandboxDiskGb={sandboxDiskGb}
-              onPickSandboxDiskGb={setSandboxDiskGb}
-              lanes={lanes}
-              lanesLoading={executionLanes.isPending}
-              lanesError={executionLanes.error}
-              readinessRecheck={{
-                disabled: executionLanes.isFetching,
-                onRecheck: /** Refresh the lane verdicts from the saved-task setup form. */ () => void executionLanes.refetch(),
-              }}
-              judgeCredentialId={judgeCredentialId}
-              onPickJudgeCredential={setJudgeCredentialId}
-              judgeBackend={judgeBackend}
-              onPickJudgeBackend={pickJudgeBackend}
-              judgeModel={judgeModel}
-              onPickJudgeModel={pickJudgeModel}
-              judgeEffort={judgeEffort}
-              onPickJudgeEffort={setJudgeEffort}
-              judgeChoices={judgeChoices}
-              judgeSources={judgeSources}
-              judgeCatalogLoading={judgeCatalogLoading}
-              judgeCatalogError={judgeCatalogError}
-              onRetryJudgeCatalog={() => void retryJudgeCatalog()}
-              judgeCredentialsLoading={judgeCredentialsLoading}
-              judgeCredentialsError={judgeCredentialsError}
-              onRetryJudgeCredentials={() => void retryJudgeCredentials()}
-              onRun={startRun}
-              disabled={
-                Boolean(taskRunRefusal) ||
-                selectedTargets.length === 0 ||
-                Boolean(targetRefusal) ||
-                runIsActive ||
-                run.isStarting ||
-                run.isResolvingTask ||
-                !run.canStart
-              }
-              status={run.isReentering ? "pending" : run.job?.status}
-              jobError={run.job?.lastError ?? null}
-              unavailableReason={taskRunRefusal ?? targetRefusal ?? run.unavailableReason}
-            />
+            <TeamSetup devUserId={identity.userId} tasks={[task]}>
+              <EmptyRun
+                picker={picker}
+                agentsLoading={agentsLoading}
+                agentsError={agentsError}
+                /* The RAW pick, not the validated one: a fresh agent pick has
+                   no model yet (no defaults), which resolveRunTargets rejects
+                   -- feeding it back here made the select snap to empty, so
+                   "when i select an agent it does nothing" (principal,
+                   2026-08-26). Validation still gates the Run button. */
+                target={chosenTargets?.[0] ?? null}
+                onTargetChange={setTarget}
+                onCredentialListingsChange={setCredentialListings}
+                loadAgentModels={loadAgentModels}
+                devUserId={identity.userId}
+                credentials={vaultCredentials}
+                endpoints={endpoints}
+                sandboxProvider={sandboxProvider}
+                onPickSandbox={setSandboxProvider}
+                sandboxDiskGb={sandboxDiskGb}
+                onPickSandboxDiskGb={setSandboxDiskGb}
+                lanes={lanes}
+                lanesLoading={executionLanes.isPending}
+                lanesError={executionLanes.error}
+                readinessRecheck={{
+                  disabled: executionLanes.isFetching,
+                  onRecheck: /** Refresh the lane verdicts from the saved-task setup form. */ () => void executionLanes.refetch(),
+                }}
+                judgeCredentialId={judgeCredentialId}
+                onPickJudgeCredential={setJudgeCredentialId}
+                judgeBackend={judgeBackend}
+                onPickJudgeBackend={pickJudgeBackend}
+                judgeModel={judgeModel}
+                onPickJudgeModel={pickJudgeModel}
+                judgeEffort={judgeEffort}
+                onPickJudgeEffort={setJudgeEffort}
+                judgeChoices={judgeChoices}
+                judgeSources={judgeSources}
+                judgeCatalogLoading={judgeCatalogLoading}
+                judgeCatalogError={judgeCatalogError}
+                onRetryJudgeCatalog={() => void retryJudgeCatalog()}
+                judgeCredentialsLoading={judgeCredentialsLoading}
+                judgeCredentialsError={judgeCredentialsError}
+                onRetryJudgeCredentials={() => void retryJudgeCredentials()}
+                onRun={startRun}
+                disabled={
+                  Boolean(taskRunRefusal) ||
+                  selectedTargets.length === 0 ||
+                  Boolean(targetRefusal) ||
+                  runIsActive ||
+                  run.isStarting ||
+                  run.isResolvingTask ||
+                  !run.canStart
+                }
+                status={run.isReentering ? "pending" : run.job?.status}
+                jobError={run.job?.lastError ?? null}
+                unavailableReason={taskRunRefusal ?? targetRefusal ?? run.unavailableReason}
+              />
+            </TeamSetup>
           )}
           </div>
           {/* task.toml shares the run pane, so the run stays in view while it is open. */}

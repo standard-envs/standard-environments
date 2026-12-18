@@ -1,0 +1,294 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:04.208546Z"
+  kind: reread
+  status: pass
+  method: "Read the team ADR, folder intake, My tasks, Runs, team submission and guide sections against parse_bundle, the team-plans router, TeamSetup, the CLI experiment and custom-benchmarks.json. Checked the two-version local browser flow and CLI replay. Did not reread other sections."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:04.208546Z"
+  kind: reread
+  status: pass
+  method: "Read the team ADR, folder intake, My tasks, Runs, team submission and guide sections against parse_bundle, the team-plans router, TeamSetup, the CLI experiment and custom-benchmarks.json. Checked the two-version local browser flow and CLI replay. Did not reread other sections."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:04.208546Z"
+  kind: reread
+  status: pass
+  method: "Read the team ADR, folder intake, My tasks, Runs, team submission and guide sections against parse_bundle, the team-plans router, TeamSetup, the CLI experiment and custom-benchmarks.json. Checked the two-version local browser flow and CLI replay. Did not reread other sections."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:04.208546Z"
+  kind: reread
+  status: pass
+  method: "Read the team ADR, folder intake, My tasks, Runs, team submission and guide sections against parse_bundle, the team-plans router, TeamSetup, the CLI experiment and custom-benchmarks.json. Checked the two-version local browser flow and CLI replay. Did not reread other sections."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:04.208546Z"
+  kind: reread
+  status: pass
+  method: "Read the team ADR, folder intake, My tasks, Runs, team submission and guide sections against parse_bundle, the team-plans router, TeamSetup, the CLI experiment and custom-benchmarks.json. Checked the two-version local browser flow and CLI replay. Did not reread other sections."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:04.208546Z"
+  kind: reread
+  status: pass
+  method: "Read the team ADR, folder intake, My tasks, Runs, team submission and guide sections against parse_bundle, the team-plans router, TeamSetup, the CLI experiment and custom-benchmarks.json. Checked the two-version local browser flow and CLI replay. Did not reread other sections."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:35.529203Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-harness, team-plans and custom-benchmarks.md in the board, builder and RandomBench notes. Only the team preview in the Runs section changed. Did not reread their analysis, creation or research procedures."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:35.529203Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-harness, team-plans and custom-benchmarks.md in the board, builder and RandomBench notes. Only the team preview in the Runs section changed. Did not reread their analysis, creation or research procedures."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:35.529203Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-harness, team-plans and custom-benchmarks.md in the board, builder and RandomBench notes. Only the team preview in the Runs section changed. Did not reread their analysis, creation or research procedures."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:29:27.400069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the compatibility and backfill paragraphs and searched for team-harness in two-vm-gcp-batch.md. Tag recovery uses the existing admission file read. Did not read other VM operations."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:29:28.796642Z"
+  kind: reread
+  status: pass
+  method: "Read the repair and reordering changes against _refresh_indexed, _has_team, backfill_task_runtime and the TeamSetup selection key. Verified the three failing examples after repair. Did not reread other sections."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:29:28.796642Z"
+  kind: reread
+  status: pass
+  method: "Read the repair and reordering changes against _refresh_indexed, _has_team, backfill_task_runtime and the TeamSetup selection key. Verified the three failing examples after repair. Did not reread other sections."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:38:04.751773Z"
+  kind: reread
+  status: pass
+  method: "Compared reindex and forced repair with lock_and_tag_teams, the trigger source audit, canonical_task_counts.lock_task_writes and the new concurrent label test. Did not reread unrelated import paths."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:38:05.922299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for test_member_lock_writers and test_canonical_task_counts. Read the trigger lock ordering section in analyze-board and the dependency in zero-display-sync. Added a covered writer and metadata fixtures. Did not review other display or board logic."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:38:05.922299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for test_member_lock_writers and test_canonical_task_counts. Read the trigger lock ordering section in analyze-board and the dependency in zero-display-sync. Added a covered writer and metadata fixtures. Did not review other display or board logic."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:46:28.783452Z"
+  kind: reread
+  status: pass
+  method: "Checked the command placeholder rules in TeamSeat and LineupPlan against the guides, roster editor and CLI tests. Read the REST mark rules, regenerated the inventory and verified that the preview is a read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:46:28.783452Z"
+  kind: reread
+  status: pass
+  method: "Checked the command placeholder rules in TeamSeat and LineupPlan against the guides, roster editor and CLI tests. Read the REST mark rules, regenerated the inventory and verified that the preview is a read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:46:28.783452Z"
+  kind: reread
+  status: pass
+  method: "Checked the command placeholder rules in TeamSeat and LineupPlan against the guides, roster editor and CLI tests. Read the REST mark rules, regenerated the inventory and verified that the preview is a read."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:46:28.783452Z"
+  kind: reread
+  status: pass
+  method: "Checked the command placeholder rules in TeamSeat and LineupPlan against the guides, roster editor and CLI tests. Read the REST mark rules, regenerated the inventory and verified that the preview is a read."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T15:05:17.359788Z"
+  kind: reread
+  status: pass
+  method: "Compared the team workflow sections to LineupPlan and plan_tasks. Checked sparse counts, linked groups, emitted targets and event loop isolation in CLI and API tests."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T15:05:17.359788Z"
+  kind: reread
+  status: pass
+  method: "Compared the team workflow sections to LineupPlan and plan_tasks. Checked sparse counts, linked groups, emitted targets and event loop isolation in CLI and API tests."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T15:38:24.263801Z"
+  kind: reread
+  status: pass
+  method: "Checked the runtime revision and paging sections against the compiled default query, CLI backfill and forced recovery test. Verified the ordinary, mixed, error and retry branches against TeamSetup tests."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T15:38:24.263801Z"
+  kind: reread
+  status: pass
+  method: "Checked the runtime revision and paging sections against the compiled default query, CLI backfill and forced recovery test. Verified the ordinary, mixed, error and retry branches against TeamSetup tests."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T15:38:24.263801Z"
+  kind: reread
+  status: pass
+  method: "Checked the runtime revision and paging sections against the compiled default query, CLI backfill and forced recovery test. Verified the ordinary, mixed, error and retry branches against TeamSetup tests."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:16:48.278759Z"
+  kind: reread
+  status: pass
+  method: "Read the team editor, route, CLI experiment and REST inventory sections against the new seat choices and AgentSelector. Checked the catalog, saved credential, reset and exported TOML in local Chrome and the CLI. No provider calls."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:16:48.278759Z"
+  kind: reread
+  status: pass
+  method: "Read the team editor, route, CLI experiment and REST inventory sections against the new seat choices and AgentSelector. Checked the catalog, saved credential, reset and exported TOML in local Chrome and the CLI. No provider calls."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:16:48.278759Z"
+  kind: reread
+  status: pass
+  method: "Read the team editor, route, CLI experiment and REST inventory sections against the new seat choices and AgentSelector. Checked the catalog, saved credential, reset and exported TOML in local Chrome and the CLI. No provider calls."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:16:48.278759Z"
+  kind: reread
+  status: pass
+  method: "Read the team editor, route, CLI experiment and REST inventory sections against the new seat choices and AgentSelector. Checked the catalog, saved credential, reset and exported TOML in local Chrome and the CLI. No provider calls."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:16:48.278759Z"
+  kind: reread
+  status: pass
+  method: "Read the team editor, route, CLI experiment and REST inventory sections against the new seat choices and AgentSelector. Checked the catalog, saved credential, reset and exported TOML in local Chrome and the CLI. No provider calls."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:40:41.728524Z"
+  kind: reread
+  status: pass
+  method: "Compared the benchmark task counts and runs schemas to TeamPlanRequest. Read the member paging and trial count behavior against the 501-version client test and the server-side page test."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:40:41.728524Z"
+  kind: reread
+  status: pass
+  method: "Compared the benchmark task counts and runs schemas to TeamPlanRequest. Read the member paging and trial count behavior against the 501-version client test and the server-side page test."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T17:10:55.638653Z"
+  kind: reread
+  status: pass
+  method: "Checked the finite-number rule in the team submission and CLI guide sections against SeatTarget and the nonfinite TOML cases."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T17:10:55.638653Z"
+  kind: reread
+  status: pass
+  method: "Checked the finite-number rule in the team submission and CLI guide sections against SeatTarget and the nonfinite TOML cases."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T17:28:10.080743Z"
+  kind: reread
+  status: pass
+  method: "Read the team plan schema, controller, and CLI projection against the team ADR and submission guide. Exercised rejection of profile inputs over HTTP and kept linked group coverage for CLI plans."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T17:28:10.080743Z"
+  kind: reread
+  status: pass
+  method: "Read the team plan schema, controller, and CLI projection against the team ADR and submission guide. Exercised rejection of profile inputs over HTTP and kept linked group coverage for CLI plans."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T17:47:27.161524Z"
+  kind: reread
+  status: pass
+  method: "Checked plan_tasks response order, byte and seat page boundaries and preview continuation in team-plans-client.ts against the two team preview sections."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T17:47:27.161524Z"
+  kind: reread
+  status: pass
+  method: "Checked plan_tasks response order, byte and seat page boundaries and preview continuation in team-plans-client.ts against the two team preview sections."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T18:06:28.187980Z"
+  kind: reread
+  status: pass
+  method: "Read team_preview request size rules against PreviewRoute, count_overrides and the browser's 413 handling in preview."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T18:06:28.187980Z"
+  kind: reread
+  status: pass
+  method: "Read team_preview request size rules against PreviewRoute, count_overrides and the browser's 413 handling in preview."

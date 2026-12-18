@@ -5556,6 +5556,32 @@ a pending or failed initial roster read with empty cached `verdicts`/`unreadable
 selector unpopulated (while a failed refetch preserves cached verdicts and catalog merges), and a
 pending or failed catalog read leaves the runtime roster intact without blocking launch.
 
+## Team workflow preview (STA-1070)
+
+`POST /tasks/team-plans` accepts one benchmark page of up to 500 versions.
+The route counts streamed bytes before parsing JSON. Requests over 2 MiB or
+16,384 seat overrides return 413 before individual seat models are built.
+The web client halves the number of tasks on a 413 and retries the same
+position. If one task alone is too large, the client shows the error.
+The API returns a prefix in request order, breaking before a task would take
+the page past 500 seats or 2 MiB of task files. A larger roster gets a page
+of its own. On a short page, `next_offset` counts the versions returned.
+The web client continues with the remaining versions and adds totals as integers.
+The API authorizes all requested versions in a page and releases the
+database connection before reading their manifests and task.toml files.
+Hidden tasks return 404, unavailable files 409, and invalid choices 422.
+Each team returns the public roster, the CLI experiment and decimal strings for
+lineups and trials. Ordinary versions return null and add no trials.
+A worker thread parses one lineup per version. The endpoint accepts named
+seat choices only. Profiles, linked axes and mixed experiments remain local
+CLI inputs. It creates no jobs, run groups or ledger entries.
+The web client sends a seats map keyed by the task's agent names.
+An entry contains a saved credential UUID alone or a catalog harness with
+its model, credential reference, gateway, compaction and launch options.
+Numeric options must be finite so the CLI can stream valid JSON.
+An omitted member keeps its task configuration. The seat map and profile
+experiments are separate formats. The Bespoke submission route below remains separate.
+
 ## Multi-agent team submission (2026-12-08, STA-571)
 
 `POST /jobs` (`JobSubmitRequest`, `services/api/src/ge_api/schemas.py`, `services/api/src/ge_api/services/jobs.py`) admits `agents=["team-agent"]` on `gateway="litellm"` (`POST /run-groups` team support is deferred to the run-group/UI phase):

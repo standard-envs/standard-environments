@@ -223,3 +223,96 @@ def test_streamed_targets_begin_before_the_last_combination(monkeypatch, tmp_pat
     monkeypatch.setattr(cli_main.typer, "echo", write)
     cli_main.team_plan(tmp_path, plan)
     assert len(json.loads("".join(output))["targets"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("command", "model", "expected"),
+    [
+        ("a {model}", "one", 1),
+        ("a {model} {reasoning}", "one", 2),
+        ("a {model}", "one-{reasoning}", 2),
+        ("a fixed", "one-{reasoning}", 1),
+    ],
+)
+def test_effort_only_counts_when_used(command, model, expected):
+    """An ignored reasoning setting must not multiply an axis."""
+    team = _team()
+    team["members"][0].update(command=command, model=model, reasoning="high")
+    plan = Experiment.model_validate(
+        {
+            "profiles": {"other": {"source": "lead", "reasoning": "low"}},
+            "axes": [{"seats": ["lead"], "choices": ["lead", "other"]}],
+        }
+    )
+    targets = list(lineups(team, plan))
+    assert len(targets) == expected
+    assert targets[0][1] == team
+
+
+def test_fixed_command_keeps_original_seat_metadata():
+    """Equivalent commands collapse without overwriting the authored roster."""
+    team = _team()
+    team["members"][0].update(command="a fixed", reasoning="high")
+    team["members"][1].update(cli="a", command="a fixed", reasoning="low")
+    plan = Experiment.model_validate(
+        {
+            "authored": True,
+            "uniform": ["lead", "left"],
+            "profiles": {"other": {"source": "lead", "model": "unused"}},
+            "mixed": [{"lead": "other"}],
+        }
+    )
+    targets = list(lineups(team, plan))
+    assert len(targets) == 2
+    assert targets[0][1] == team
+
+
+def test_sparse_choices_do_not_retain_roster_per_lineup():
+    """Keep only changed seats and one label per uniform choice while counting."""
+    from ge_cli_core.team import LineupPlan
+
+    names = [f"s{i}" for i in range(100)]
+    team = {"members": [{"name": name, "cli": name} for name in names]}
+    plan = LineupPlan(
+        team,
+        Experiment(uniform=names, mixed=[{}] * 100 + [{name: "s0"} for name in names]),
+    )
+    assert plan.count == 200
+    assert sum(1 if isinstance(row, str) else len(row) for row in plan.explicit) == 199
+
+
+def test_sparse_choices_overlap_linked_and_fixed_seats():
+    """Repair a split linked group or change a fixed seat and check the union."""
+    from ge_cli_core.team import LineupPlan
+
+    plan = LineupPlan(
+        _team(),
+        Experiment.model_validate(
+            {
+                "authored": True,
+                "uniform": ["right", "left"],
+                "axes": [
+                    {"seats": ["lead", "left"], "choices": ["lead", "left", "right"]}
+                ],
+                "mixed": [
+                    {"lead": "left"},
+                    {"right": "left"},
+                    {"lead": "right", "left": "right"},
+                    {"left": "lead"},
+                ],
+            }
+        ),
+    )
+    assert plan.count == 6
+    assert len({digest for digest, _ in plan.targets()}) == 6
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_nonfinite_seat_options_fail_before_streaming(value):
+    """A hand-written TOML plan cannot produce nonstandard JSON number tokens."""
+    from ge_cli_core.team import preview
+
+    task = b'[[metadata.team.members]]\nname="lead"\ncli="a"\n'
+    experiment = f'[seats.lead]\nharness="other"\noptions.reasoning_effort={value}\n'
+    with pytest.raises(ValueError, match="finite"):
+        next(preview(task, experiment.encode()))

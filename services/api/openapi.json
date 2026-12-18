@@ -20750,6 +20750,38 @@
         "title": "PersonRoleUpdate",
         "type": "object"
       },
+      "PlannedTask": {
+        "description": "Use decimal strings because a grid can exceed JavaScript's safe integers.",
+        "properties": {
+          "experiment": {
+            "title": "Experiment",
+            "type": "string"
+          },
+          "lineups": {
+            "title": "Lineups",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/TeamSeat"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "string"
+          }
+        },
+        "required": [
+          "members",
+          "experiment",
+          "lineups",
+          "trials"
+        ],
+        "title": "PlannedTask",
+        "type": "object"
+      },
       "PluginConversationFile": {
         "description": "One trace a conversation kept: its masked native log or the ATIF made from it.",
         "properties": {
@@ -29747,6 +29779,126 @@
         "title": "SandboxStage",
         "type": "string"
       },
+      "SeatChoices": {
+        "additionalProperties": false,
+        "description": "One configuration per named seat. Omitted seats keep their defaults.",
+        "properties": {
+          "seats": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SeatCredential"
+                },
+                {
+                  "$ref": "#/components/schemas/SeatTarget"
+                }
+              ]
+            },
+            "title": "Seats",
+            "type": "object"
+          }
+        },
+        "title": "SeatChoices",
+        "type": "object"
+      },
+      "SeatCredential": {
+        "additionalProperties": false,
+        "description": "Use a saved credential with the task's own runtime.",
+        "properties": {
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_id"
+        ],
+        "title": "SeatCredential",
+        "type": "object"
+      },
+      "SeatTarget": {
+        "additionalProperties": false,
+        "description": "One catalog selection, including only references to credentials.",
+        "properties": {
+          "compaction": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compaction"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "const": "litellm",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "harness": {
+            "minLength": 1,
+            "title": "Harness",
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "title": "Options",
+            "type": "object"
+          },
+          "provider_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Model Id"
+          }
+        },
+        "required": [
+          "harness"
+        ],
+        "title": "SeatTarget",
+        "type": "object"
+      },
       "SecurityReviewState": {
         "description": "The SPEC 5.4 two-stage intake.\n\n`task_scoped` is not an unreviewed backlog item -- it is a terminal, legal\nstate. A contributor-supplied MCP server pinned to a commit and built into\none task's image needs no review, because the blast radius is a task that\ncontributor already controls. Review is the price of becoming available to\neveryone else.",
         "enum": [
@@ -32209,6 +32361,157 @@
           }
         },
         "title": "TeamLaunchConfig",
+        "type": "object"
+      },
+      "TeamPlanRequest": {
+        "additionalProperties": false,
+        "description": "Run-wide settings with separate choices for each immutable version.",
+        "properties": {
+          "concurrency": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Concurrency",
+            "type": "integer"
+          },
+          "rounds": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Rounds",
+            "type": "integer"
+          },
+          "tasks": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SeatChoices"
+            },
+            "maxProperties": 500,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Tasks",
+            "type": "object"
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "title": "TeamPlanRequest",
+        "type": "object"
+      },
+      "TeamPreview": {
+        "description": "An ordinary task has no team plan and contributes no team trials.",
+        "properties": {
+          "next_offset": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "tasks": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlannedTask"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Tasks",
+            "type": "object"
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tasks",
+          "trials"
+        ],
+        "title": "TeamPreview",
+        "type": "object"
+      },
+      "TeamSeat": {
+        "description": "Public seat fields only. Prompts, commands and environment stay in the task.",
+        "properties": {
+          "cli": {
+            "title": "Cli",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "model_in_command": {
+            "title": "Model In Command",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "reasoning_in_command": {
+            "title": "Reasoning In Command",
+            "type": "boolean"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          }
+        },
+        "required": [
+          "name",
+          "cli",
+          "model_in_command",
+          "reasoning_in_command"
+        ],
+        "title": "TeamSeat",
         "type": "object"
       },
       "TraceFolderDetailRead": {
@@ -61577,6 +61880,48 @@
           }
         },
         "summary": "Distinct values and counts for one task column",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/team-plans": {
+      "post": {
+        "description": "Authorize the selection before reading verified task files in batches.",
+        "operationId": "planTasks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview team lineups without launching",
         "tags": [
           "tasks"
         ]

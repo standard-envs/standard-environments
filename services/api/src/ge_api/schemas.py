@@ -3053,13 +3053,16 @@ class CustomBenchmarkTaskRead(BaseModel):
     task: TaskRead
 
 
+# Matches the benchmark page size requested by the principal (2026-08-26).
+TASK_ID_PAGE_SIZE = 500
+
+
 class CustomBenchmarkTaskCountsRequest(BaseModel):
     """The visible-page member ids a custom benchmark Tasks view requests."""
 
     model_config = ConfigDict(extra="forbid")
 
-    # Matches ApiSettings.max_page_size (500, 2026-08-26) and UI BENCHMARK_PAGE_SIZES.
-    task_ids: list[UUID] = Field(min_length=1, max_length=500)
+    task_ids: list[UUID] = Field(min_length=1, max_length=TASK_ID_PAGE_SIZE)
     include_unrunnable: bool = False
 
 
@@ -5476,7 +5479,7 @@ class TaskRunBatchRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    task_ids: list[UUID] = Field(min_length=1, max_length=500)
+    task_ids: list[UUID] = Field(min_length=1, max_length=TASK_ID_PAGE_SIZE)
     limit: int = Field(default=20, ge=1, le=50)
     offset: int = Field(default=0, ge=0, le=2**63 - 1)
 

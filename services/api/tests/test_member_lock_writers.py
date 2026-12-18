@@ -85,6 +85,7 @@ CALLERS = "its callers lock (DELEGATED)"
 COVERED = {
     "benchmark_deletion.delete_benchmark": "lock_benchmark_writes",
     "benchmark_publishing.set_published": "lock_benchmark_writes",
+    "bundles.lock_and_tag_teams": "lock_task_writes",
     "controlled_taxonomy._write_labels": CALLERS,
     "controlled_taxonomy.persist_controlled_taxonomy": CALLERS,
     "custom_benchmarks._append_members": "lock_benchmark_writes",

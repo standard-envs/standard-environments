@@ -1,0 +1,174 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { type ReactNode, useState } from "react";
+
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } from "@/data/team-plans-client";
+import { TeamSeatPicker } from "./team-seat-picker";
+
+type Version = { id: string; title: string; version: number | string; tags?: readonly string[] };
+const input = "min-w-0 rounded border border-border bg-elev px-2 py-1 text-xs text-text";
+const caption = "font-mono text-[11px] text-muted";
+
+/** Avoid any extra requests for ordinary tasks. The tag is a discovery hint only. */
+export function TeamSetup({ tasks, devUserId, children }: {
+  tasks: readonly Version[]; devUserId: string; children: ReactNode;
+}) {
+  const teams = tasks.filter((task) => task.tags?.includes("team-harness"));
+  if (!teams.length) return children;
+  return <Planner key={JSON.stringify([devUserId, tasks.map((task) => task.id).sort(), teams.map((task) => task.id).sort()])}
+    versions={teams} user={devUserId} selection={tasks.length}>{children}</Planner>;
+}
+
+/** Keep edits separate from the last server-confirmed choices. */
+function Planner({ versions, user, children, selection }: {
+  versions: Version[]; user: string; children: ReactNode; selection: number;
+}) {
+  const [original] = useState<TeamRequest>(() => ({
+    tasks: Object.fromEntries(versions.map(({ id }) => [id, {}])), rounds: 1, concurrency: 1,
+  }));
+  const [draft, setDraft] = useState(original);
+  const [submitted, setSubmitted] = useState(original);
+  const [active, setActive] = useState(versions[0].id);
+  const [rounds, setRounds] = useState("1");
+  const [parallel, setParallel] = useState("1");
+  const query = (body: TeamRequest) => ({
+    queryKey: ["team-plans", user, body],
+    queryFn: ({ signal }: { signal: AbortSignal }) => preview(body, signal),
+    retry: false, staleTime: Infinity, gcTime: 0,
+  });
+  const initial = useQuery(query(original));
+  const result = useQuery(query(submitted));
+  // Review #4173: a failed read leaves the workflow unknown. Retry keeps the
+  // same selection. A verified non-team response restores ordinary submission.
+  if (!initial.data) return (
+    <div className="p-3 text-xs text-muted">
+      {initial.isError ? <Button type="button" onClick={() => void initial.refetch()}>Retry team setup</Button> : "Reading team workflows…"}
+    </div>
+  );
+  const plans = initial.data.tasks;
+  const teams = versions.filter(({ id }) => plans[id]);
+  if (!teams.length) return children;
+  const id = plans[active] ? active : teams[0].id;
+  const members = plans[id]!.members;
+  const choices = draft.tasks[id];
+  const compatible = teams.filter((task) => JSON.stringify(plans[task.id]?.members) === JSON.stringify(members));
+  const valid = [rounds, parallel].every((value) => Number.isSafeInteger(Number(value)) && Number(value) > 0);
+  const body = { ...draft, rounds: Number(rounds), concurrency: Number(parallel) };
+  const current = valid && JSON.stringify(submitted) === JSON.stringify(body);
+  const confirmed = current && !result.isError ? result.data : undefined;
+
+  /** Copy only across identical workflow seats, retaining task-specific rules. */
+  function update(next: Choices, ids = [id]) {
+    const tasks = { ...draft.tasks };
+    for (const key of ids) tasks[key] = next;
+    setDraft({ ...draft, tasks });
+  }
+
+  // Review #4173: the ordinary launcher cannot submit a team plan. Its children
+  // stay unmounted for the whole selection, including a mix with ordinary tasks.
+  return (
+    <section aria-label="Team lineup" className="@container min-h-0 min-w-0 overflow-auto border-y border-border bg-panel p-4 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="font-semibold text-text">Team lineup</h3>
+        <Chip tone="accent">Preview only</Chip>
+        <span className="ml-auto font-mono text-ok" aria-live="polite">
+          {confirmed ? `${confirmed.trials} trial${confirmed.trials === "1" ? "" : "s"}` : "Unconfirmed"}
+        </span>
+      </div>
+      {selection !== teams.length && <p className="mt-2 text-warn">Only the {teams.length} team tasks are included. Select ordinary tasks separately to run them.</p>}
+      <div className="my-3 grid gap-1">
+        {teams.map((task) => {
+          const plan = confirmed?.tasks[task.id];
+          return (
+            <div key={task.id} className="flex min-w-0 flex-wrap items-center gap-2">
+              <button type="button" aria-pressed={task.id === id} className="min-w-0 flex-1 truncate rounded border border-border px-2 py-1.5 text-left text-muted aria-pressed:border-accent aria-pressed:bg-accent-dim aria-pressed:text-accent"
+                onClick={() => setActive(task.id)}>{task.title} · v{task.version}</button>
+              {plan && <>
+                <span className={caption}>{plan.lineups} × {submitted.rounds} = {plan.trials}</span>
+                <a download={`team-${task.id}.toml`} className={buttonVariants({ size: "sm" })}
+                  href={`data:text/plain;charset=utf-8,${encodeURIComponent(plan.experiment)}`}>Download TOML</a>
+              </>}
+            </div>
+          );
+        })}
+      </div>
+      <Editor key={id} user={user} members={members} value={choices} change={update} />
+      {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
+        onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
+      <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
+        <label className="grid gap-1">Rounds<input className={input + " w-24"} type="number" min={1} value={rounds} onChange={(event) => setRounds(event.target.value)} /></label>
+        <label className="grid gap-1">Max concurrent trials<input className={input + " w-32"} type="number" min={1} value={parallel} onChange={(event) => setParallel(event.target.value)} /></label>
+        <Button type="button" variant="primary" disabled={!valid || (current && result.isFetching)}
+          onClick={() => current ? void result.refetch() : setSubmitted(body)}>Preview trials</Button>
+      </div>
+      {!valid && <p role="alert" className="mt-2 text-err">Enter positive whole numbers for rounds and concurrency.</p>}
+      {current && result.error && <p role="alert" className="mt-2 text-err">{result.error.message}</p>}
+    </section>
+  );
+}
+
+/** Display the actual selection or the member's task-defined command arguments. */
+function description(member: Seat, pick?: SeatPick) {
+  if (member.cli === "script") return "Fixed script";
+  const fields = pick && "harness" in pick
+    ? [pick.harness, pick.providerModelId, pick.options?.reasoning_effort]
+    : [member.cli, member.model, member.reasoning];
+  return fields.filter(Boolean).join(" · ");
+}
+
+/** Keep the whole roster visible while editing just one member. */
+function Editor({ user, members, value, change }: {
+  user: string; members: Seat[]; value: Choices; change: (next: Choices) => void;
+}) {
+  const [selected, setSelected] = useState<string>();
+  const active = members.find((member) => member.name === selected);
+  const seats = value.seats ?? {};
+
+  /** Only explicit picks travel with the plan. */
+  function edit(name: string, pick?: SeatPick) {
+    const next = { ...seats, ...(pick && { [name]: pick }) };
+    if (!pick) delete next[name];
+    change(Object.keys(next).length ? { seats: next } : {});
+  }
+
+  return <>
+    <div className="mb-2 flex items-center justify-between">
+      <h4 className="text-sm font-semibold">Team members</h4>
+      <span className={caption}>{members.length} seats · Fixed judge</span>
+    </div>
+    <div className={active ? "grid min-w-0 items-start gap-4 @[960px]:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]" : ""}>
+      <div className="min-w-0 divide-y divide-border-soft rounded border border-border">
+        {members.map((member) => {
+          const pick = Object.hasOwn(seats, member.name) ? seats[member.name] : undefined;
+          const fixed = member.cli === "script";
+          return <button type="button" key={member.name} disabled={fixed}
+            className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-3 text-left enabled:cursor-pointer enabled:hover:bg-elev aria-pressed:bg-accent-dim"
+            aria-label={fixed ? member.name : `Configure ${member.name}`}
+            aria-pressed={selected === member.name}
+            onClick={() => setSelected(selected === member.name ? undefined : member.name)}>
+            <span className="min-w-0 flex-1 break-words">
+              <strong>{member.name}</strong>
+              <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
+              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick)}</span>
+            </span>
+            {!fixed && <span className="text-accent">{pick ? "Configured" : "Task default"} ›</span>}
+          </button>;
+        })}
+      </div>
+      {active && <div className="grid min-w-0 gap-4 rounded border border-border bg-elev/30 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="break-all text-sm font-semibold">{active.name}</h4>
+          <Button size="sm" type="button" disabled={!Object.hasOwn(seats, active.name)}
+            onClick={() => edit(active.name)}>Use task default</Button>
+        </div>
+        <div className="break-all font-mono text-xs text-muted">Task default · {description(active)}</div>
+        <TeamSeatPicker key={active.name} user={user}
+          pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
+          change={(pick) => edit(active.name, pick)} />
+      </div>}
+    </div>
+  </>;
+}

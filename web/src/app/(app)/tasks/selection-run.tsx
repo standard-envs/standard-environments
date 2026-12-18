@@ -1,5 +1,7 @@
 "use client";
 
+import { TeamSetup } from "@/components/team-planner";
+
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -205,17 +207,19 @@ export function SelectionRun({
           </p>
           {/* Another create's navigation would drop a launch started under it. */}
           <fieldset disabled={locked} className="contents">
-            <BenchmarkRunLauncher
-              source={customBenchmarkSource(step.benchmark.benchmarkId)}
-              devUserId={devUserId}
-              // By id, never "all": a benchmark changed since the match is refused, not run.
-              taskSelection={{ mode: "subset", taskIds: tasks.map((task) => task.id) }}
-              selectedTaskCount={count}
-              totalTaskCount={count}
-              onLaunchingChange={setLaunching}
-              promptArms={promptArms}
-              onLaunched={onLaunched}
-            />
+            <TeamSetup devUserId={devUserId} tasks={tasks}>
+              <BenchmarkRunLauncher
+                source={customBenchmarkSource(step.benchmark.benchmarkId)}
+                devUserId={devUserId}
+                // By id, never "all": a benchmark changed since the match is refused, not run.
+                taskSelection={{ mode: "subset", taskIds: tasks.map((task) => task.id) }}
+                selectedTaskCount={count}
+                totalTaskCount={count}
+                onLaunchingChange={setLaunching}
+                promptArms={promptArms}
+                onLaunched={onLaunched}
+              />
+            </TeamSetup>
           </fieldset>
         </div>
       ) : null}
