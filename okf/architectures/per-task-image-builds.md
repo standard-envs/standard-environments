@@ -167,6 +167,25 @@ Harbor executes the original services and tests. Build output and image IDs are
 recorded in each trial's `image-build-environment.jsonl` or `image-build-tests.jsonl`.
 Credential-shaped values are scrubbed from this evidence.
 
+Each recipe's `buildx build` command row adds `builder`, `recipe` and
+`pull_candidates`. Recipes share a builder name. Step numbers belong to one
+command. Before trimming output to the last 1 MiB, the driver scans complete
+plain progress lines for a full SHA-256 digest and a current/total size pair.
+Each step and digest keeps the first occurrence of each observation in order.
+`zero` means a zero offset, `ingest` a positive offset and `commit` a blob
+status ending in `done`. Extraction, `CACHED` and vertex `DONE` add no observation.
+A failed command can still leave candidates.
+
+A `remote` hint requires the displayed repository and pin to match the
+recipe's approved source for the named context, stage or syntax frontend.
+A context can suggest a platform when its stage selectors agree. A stage
+can supply a declared or displayed platform. A frontend uses the host
+platform if the builder has learned it during dependency selection.
+A sibling context's `OCI load from client` identifies a `local_oci` hint.
+Conflicting source hints leave the source `unknown`. Missing reference and
+platform hints are null. Each candidate records `delivery` as `unknown`,
+even after a commit. An empty list gives no evidence of a cache hit.
+
 Cleanup removes only this builder, its local cache, runtime images, and OCI layouts.
 A private journal outside uploaded job output lets the VM runner retry cleanup after
 Harbor exits or is interrupted. Failed cleanup is surfaced alongside the original failure or cancellation; build

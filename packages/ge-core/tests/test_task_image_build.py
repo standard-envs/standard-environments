@@ -1257,3 +1257,56 @@ def test_pull_tracker_reassembles_fragments_after_run_output(tmp_path):
     (row,) = tracker.candidates()
     assert row["reference"] == _BASE
     assert row["observations"] == ["ingest", "commit"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parse_error", [False, True])
+async def test_build_pull_hints_do_not_change_execution(
+    tmp_path, monkeypatch, parse_error
+):
+    """Keep explicit targets independent of host probes and optional stage hints."""
+    import asyncio
+    from dataclasses import replace
+    from unittest.mock import AsyncMock, Mock
+
+    from ge_core.harbor import image_build
+    from ge_core.harbor.image_sources import ImageReferenceBudgetError
+
+    root = source_task(tmp_path / "task")
+    (root / "environment" / "Dockerfile").write_text(
+        "ARG BASE=alpine:3.22\nFROM --platform=$TARGETPLATFORM $BASE AS cross\n"
+    )
+    sources = inspect_image_sources(root)
+    builder = TaskImageBuilder(sources, "environment", tmp_path / "events.jsonl")
+    ref = builder.registry_images["alpine:3.22"]
+    recipe = replace(sources.ordered("environment")[0], platform="linux/arm64")
+    header = f"#1 [cross 1/3] FROM {ref}\n"
+    status = f"#1 {_LAYER} 0B / 11.80MB 0.1s\n"
+    build = Mock(returncode=0, wait=AsyncMock(return_value=0))
+    build.stdout.read = AsyncMock(side_effect=[(header + status).encode(), b""])
+    inspect = Mock(returncode=0, wait=AsyncMock(return_value=0))
+    inspect.stdout.read = AsyncMock(side_effect=[b"sha256:abc\n", b""])
+    spawn = AsyncMock(side_effect=[build, inspect])
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(
+        image_build, "build_client_environment", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(image_build, "host_platform", Mock(side_effect=AssertionError))
+    if parse_error:
+        monkeypatch.setattr(
+            image_build,
+            "dockerfile_stage_platforms",
+            Mock(side_effect=ImageReferenceBudgetError),
+        )
+    await builder.build_recipe(recipe, 10)
+    assert spawn.await_count == 2
+    events = [json.loads(line) for line in builder.evidence.read_text().splitlines()]
+    command, inspect_row, result = events[-3:]
+    assert command["output"] == header + status
+    (row,) = command["pull_candidates"]
+    assert row["reference"] == (None if parse_error else ref)
+    assert row["platform"] == (None if parse_error else "linux/arm64")
+    assert row["delivery"] == "unknown"
+    assert "pull_candidates" not in inspect_row
+    assert result["status"] == "built"
+    assert result["image_id"] == "sha256:abc"

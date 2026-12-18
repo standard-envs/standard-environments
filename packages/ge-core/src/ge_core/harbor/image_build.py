@@ -24,6 +24,7 @@ from ge_core.harbor.image_sources import (
     ImageRecipe,
     ImageSourceError,
     ImageSources,
+    dockerfile_stage_platforms,
     with_stage_arg,
 )
 from ge_core.harbor.local_image_staging import (
@@ -307,6 +308,7 @@ class TaskImageBuilder:
             self.images: dict[str, str] = {}
             self.layouts: dict[str, Path] = {}
             self.platforms: dict[str, str] = {}
+            self._builder_platform: str | None = None
             self.created = False
             self.network_created = False
             self._client_setup_pending = False
@@ -528,7 +530,7 @@ class TaskImageBuilder:
     async def _dependency_platform(self, recipe: ImageRecipe) -> str | None:
         """The one non-native platform the recipe's bases need, from their manifests
         (None on the central platform's host, or when every base is native)."""
-        host = host_platform()
+        host = self._builder_platform = host_platform()
         if host == CENTRAL_REGISTRY_PLATFORM:
             return None
         refs: set[str] = set()
@@ -607,6 +609,23 @@ class TaskImageBuilder:
             shutil.copyfile(ignore, path.with_name(f"{path.name}.dockerignore"))
         return path, args
 
+    def _pull_tracker(
+        self, recipe: ImageRecipe, dockerfile: Path, layouts: set[str]
+    ) -> _BuildPullTracker:
+        """Parse stage hints off the event loop without probing the host."""
+        try:
+            stages = dockerfile_stage_platforms(
+                dockerfile.read_text(encoding="utf-8"),
+                recipe.args,
+                build_platform=self._builder_platform,
+                target_platform=self.platforms[recipe.key],
+            )
+        except (OSError, ValueError):
+            stages = []
+        return _BuildPullTracker(
+            recipe, self.registry_images, layouts, self._builder_platform, stages
+        )
+
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
         """Build *recipe* to its tag and OCI layout within *timeout*, behind the build
         network, from tool_proxied's copy when its tools need the proxy passed."""
@@ -647,12 +666,14 @@ class TaskImageBuilder:
                 ]
             )
         layout_sources = []
+        layout_aliases: set[str] = set()
         for dep in recipe.dependencies:
             dependency = self.sources.aliases.get(dep)
             if dependency:
                 source = self.layouts[dependency.key]
                 index = json.loads((source / "index.json").read_text())
                 digest = index["manifests"][0]["digest"]
+                layout_aliases.add(dep)
                 layout_sources.append(f"oci-layout://*@{digest}")
                 args.extend(
                     ["--build-context", f"{dep}=oci-layout://{source}@{digest}"]
@@ -683,7 +704,10 @@ class TaskImageBuilder:
             args.extend([*self.network.build_args(), *proxy_args])
         args.append(str(recipe.context))
         try:
-            await self.command(*args, timeout=timeout)
+            pulls = await shielded_thread(
+                self._pull_tracker, recipe, dockerfile, layout_aliases
+            )
+            await self.command(*args, timeout=timeout, pulls=pulls)
         except BaseException as exc:
             self.record(
                 recipe=recipe.key,
