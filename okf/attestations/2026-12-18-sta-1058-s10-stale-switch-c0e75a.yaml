@@ -1,0 +1,7 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "deepseek/sta-1058-s10-stale-switch"
+  at: "2026-12-18T16:59:26.809365Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten Edits and stops and Switch passages against se_key_access.py (_apply, settle_saved_key, settle_record_switch at this working tree), litellm_route_lifecycle.py hold_saved_key/retire_saved_key/set_record_switch, gateway_route.py GatewayRouteLifecycle and the tests test_se_key_access_settle.py and test_saved_key_routes.py; verified gateway_ids includes retired proxies in litellm_route_lifecycle.py and factory.py. Rest of the note was not re-read."
+  details: "Saved-key and call-record switch gateway sync now writes every gateway in lifecycle.gateway_ids (current and retired reachable); a saved-key row recorded on any reachable gateway settles, and a failed gateway write raises so its ask retries idempotently."

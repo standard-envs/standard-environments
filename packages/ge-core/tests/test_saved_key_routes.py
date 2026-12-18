@@ -165,7 +165,10 @@ async def test_holding_stores_the_key_base_and_entry_on_the_credential(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         await _lifecycle(http, tmp_path).hold_saved_key(
-            CREDENTIAL_NAME, _route(), SecretStr("sk-ant-saved-key-0001")
+            CREDENTIAL_NAME,
+            _route(),
+            SecretStr("sk-ant-saved-key-0001"),
+            gateway_id="https://gateway.test",
         )
 
     assert [(method, path) for method, path, _ in seen] == [
@@ -199,7 +202,10 @@ async def test_two_first_calls_at_once_both_end_with_the_key_held(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         await _lifecycle(http, tmp_path).hold_saved_key(
-            CREDENTIAL_NAME, _route(), SecretStr("sk-ant-saved-key-0001")
+            CREDENTIAL_NAME,
+            _route(),
+            SecretStr("sk-ant-saved-key-0001"),
+            gateway_id="https://gateway.test",
         )
 
     assert [method for method, _, _ in seen] == ["PATCH", "POST", "PATCH"]
@@ -217,7 +223,9 @@ async def test_retiring_blanks_the_credential_and_never_deletes_it(
         return httpx.Response(200, json={"success": True})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        await _lifecycle(http, tmp_path).retire_saved_key(CREDENTIAL_NAME)
+        await _lifecycle(http, tmp_path).retire_saved_key(
+            CREDENTIAL_NAME, gateway_id="https://gateway.test"
+        )
 
     assert [(method, path) for method, path, _ in seen] == [
         ("PATCH", f"/credentials/{CREDENTIAL_NAME}")
@@ -243,7 +251,9 @@ async def test_the_record_switch_is_one_valued_credential_per_person(
         return httpx.Response(200, json={"success": True})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        await _lifecycle(http, tmp_path).set_record_switch("user-7", on=on)
+        await _lifecycle(http, tmp_path).set_record_switch(
+            "user-7", on=on, gateway_id="https://gateway.test"
+        )
 
     name = record_switch_credential_name("user-7")
     assert [(method, path) for method, path, _ in seen] == [
@@ -252,6 +262,52 @@ async def test_the_record_switch_is_one_valued_credential_per_person(
     ]
     assert seen[1][2]["credential_values"] == {RECORD_SWITCH_FIELD: value}
     assert name.startswith("ge-rec-") and "user-7" not in name
+
+
+async def test_a_write_goes_to_the_named_retired_gateway(tmp_path: Path) -> None:
+    """A saved-key or switch write reaches the retained proxy named by gateway_id."""
+    seen: list[tuple[str, str]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Accept every write and record where it went."""
+        seen.append(
+            (
+                request.method,
+                f"{request.url.scheme}://{request.url.host}{request.url.path}",
+            )
+        )
+        return httpx.Response(200, json={"success": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        old_proxy = LiteLlmProxyClient(
+            base_url="https://old-gateway.test", master_key="sk-master", http=http
+        )
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+            retired_proxies=[old_proxy],
+        )
+        await lifecycle.set_record_switch(
+            "user-7", on=False, gateway_id="https://old-gateway.test"
+        )
+        await lifecycle.hold_saved_key(
+            CREDENTIAL_NAME,
+            _route(),
+            SecretStr("sk-ant-saved-key-0001"),
+            gateway_id="https://old-gateway.test",
+        )
+        await lifecycle.retire_saved_key(
+            CREDENTIAL_NAME, gateway_id="https://old-gateway.test"
+        )
+
+    switch = record_switch_credential_name("user-7")
+    assert seen == [
+        ("PATCH", f"https://old-gateway.test/credentials/{switch}"),
+        ("PATCH", f"https://old-gateway.test/credentials/{CREDENTIAL_NAME}"),
+        ("PATCH", f"https://old-gateway.test/credentials/{CREDENTIAL_NAME}"),
+    ]
 
 
 @pytest.mark.parametrize(("days", "duration"), [(90, {"duration": "90d"}), (None, {})])

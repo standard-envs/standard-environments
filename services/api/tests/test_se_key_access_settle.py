@@ -31,6 +31,7 @@ from ge_core.models.saved_key_routes import (
 )
 
 GATEWAY = "https://gateway.test"
+OLD_GATEWAY = "https://old-gateway.test"
 USER = "owner"
 PREFIX = "abc123"
 KEY = "ge-sk-abc123.secret"
@@ -49,6 +50,7 @@ class _Lifecycle:
         self.events = events
         self.gateway_ids = frozenset({GATEWAY}) if ids is None else ids
         self.failing: set[str] = set()
+        self.failing_calls: set[tuple[str, str]] = set()
         self.after: Callable[[], None] | None = None
 
     async def _say(self, *call: Any) -> None:
@@ -56,20 +58,24 @@ class _Lifecycle:
         self.events.append(call)
         if self.after is not None:
             self.after()
-        if call[0] in self.failing:
+        if call[0] in self.failing or (call[0], call[1]) in self.failing_calls:
             raise RuntimeError(f"{call[0]} failed")
 
-    async def hold_saved_key(self, name: str, route: Any, api_key: Any) -> None:
-        """Log the value now held under *name*."""
-        await self._say("hold", name, api_key.get_secret_value())
+    async def hold_saved_key(
+        self, name: str, route: Any, api_key: Any, *, gateway_id: str
+    ) -> None:
+        """Log the value now held under *name* on *gateway_id*."""
+        await self._say("hold", gateway_id, name, api_key.get_secret_value())
 
-    async def retire_saved_key(self, name: str) -> None:
-        """Log that *name* was blanked."""
-        await self._say("retire", name)
+    async def retire_saved_key(self, name: str, *, gateway_id: str) -> None:
+        """Log that *name* was blanked on *gateway_id*."""
+        await self._say("retire", gateway_id, name)
 
-    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
-        """Log the call-record switch as written."""
-        await self._say("switch", user_id, on)
+    async def set_record_switch(
+        self, user_id: str, *, on: bool, gateway_id: str
+    ) -> None:
+        """Log the call-record switch as written on *gateway_id*."""
+        await self._say("switch", gateway_id, user_id, on)
 
     async def mint_se_key(
         self, *, prefix: str, bearer: str, user_id: str, days: int | None
@@ -449,7 +455,7 @@ async def test_a_live_key_commits_its_name_before_its_value_lands() -> None:
     )
 
     name = saved_key_credential_name(USER, "anthro")
-    assert events == [("commit",), ("hold", name, "s3cret")]
+    assert events == [("commit",), ("hold", GATEWAY, name, "s3cret")]
     store.get.assert_awaited_once_with("ref-1")
     assert held.synced_name == "anthro"
     assert held.synced_fingerprint == "fp-1"
@@ -488,10 +494,10 @@ async def test_a_rename_blanks_the_names_it_may_sit_under_before_the_new_one() -
         return saved_key_credential_name(USER, label)
 
     assert events == [
-        ("retire", name("mid_name")),
-        ("retire", name("old_name")),
+        ("retire", GATEWAY, name("mid_name")),
+        ("retire", GATEWAY, name("old_name")),
         ("commit",),
-        ("hold", name("new_name"), "s3cret"),
+        ("hold", GATEWAY, name("new_name"), "s3cret"),
     ]
     assert held.synced_name == "new_name"
 
@@ -521,7 +527,7 @@ async def test_a_revoked_key_blanks_every_name_it_may_sit_under() -> None:
     )
 
     assert events == [
-        ("retire", saved_key_credential_name(USER, label))
+        ("retire", GATEWAY, saved_key_credential_name(USER, label))
         for label in ("mid_name", "new_name", "old_name")
     ]
     store.get.assert_not_awaited()
@@ -543,7 +549,7 @@ async def test_a_key_with_no_gateway_route_is_blanked_like_a_revoked_one() -> No
         _session(events), _lifecycle(events), store, credential, held, None
     )
 
-    assert events == [("retire", saved_key_credential_name(USER, "anthro"))]
+    assert events == [("retire", GATEWAY, saved_key_credential_name(USER, "anthro"))]
     store.get.assert_not_awaited()
     assert held.retired_at is not None
 
@@ -565,7 +571,7 @@ async def test_a_failed_hold_blanks_its_name_and_raises_the_hold_error(
         )
 
     name = saved_key_credential_name(USER, "anthro")
-    assert events == [("hold", name, "s3cret"), ("retire", name)]
+    assert events == [("hold", GATEWAY, name, "s3cret"), ("retire", GATEWAY, name)]
     assert held.registered_at is None
 
 
@@ -610,7 +616,111 @@ async def test_with_own_keys_off_only_a_revoke_reaches_the_gateway(
 
     assert settled is True
     name = saved_key_credential_name(USER, "anthro")
-    assert events == ([("retire", name), ("commit",)] if revoked else [])
+    assert events == ([("retire", GATEWAY, name), ("commit",)] if revoked else [])
+
+
+async def test_a_saved_key_edit_reaches_every_reachable_gateway() -> None:
+    """A row recorded on a retained old gateway still settles every reachable one."""
+    events: Events = []
+    credential = _credential()
+    held = _held(credential, synced_name="anthro", gateway_id=OLD_GATEWAY)
+    lifecycle = _lifecycle(events, frozenset({GATEWAY, OLD_GATEWAY}))
+
+    settled = await se_key_access.settle_saved_key(
+        _vault(events, credential, held),
+        lifecycle,
+        _store(),
+        credential.credential_id,
+        byok_enabled=True,
+    )
+
+    assert settled is True
+    name = saved_key_credential_name(USER, "anthro")
+    assert events == [
+        ("hold", GATEWAY, name, "s3cret"),
+        ("hold", OLD_GATEWAY, name, "s3cret"),
+        ("commit",),
+    ]
+    assert held.gateway_id == GATEWAY
+
+
+async def test_a_saved_key_revoke_blanks_every_reachable_gateway() -> None:
+    """A revoke on a retained old row blanks the credential on both gateways."""
+    events: Events = []
+    credential = _credential(revoked_at=NOW)
+    held = _held(credential, synced_name="anthro", gateway_id=OLD_GATEWAY)
+    lifecycle = _lifecycle(events, frozenset({GATEWAY, OLD_GATEWAY}))
+
+    settled = await se_key_access.settle_saved_key(
+        _vault(events, credential, held),
+        lifecycle,
+        _store(),
+        credential.credential_id,
+        byok_enabled=True,
+    )
+
+    assert settled is True
+    name = saved_key_credential_name(USER, "anthro")
+    assert events == [
+        ("retire", GATEWAY, name),
+        ("retire", OLD_GATEWAY, name),
+        ("commit",),
+    ]
+
+
+async def test_a_failed_saved_key_write_keeps_the_ask_and_reruns_idempotently() -> None:
+    """One gateway failing keeps the ask; the retry rewrites every gateway's value."""
+    events: Events = []
+    credential = _credential()
+    held = _held(credential, synced_name="anthro")
+    lifecycle = _lifecycle(events, frozenset({GATEWAY, OLD_GATEWAY}))
+    lifecycle.failing_calls = {("hold", OLD_GATEWAY)}
+
+    async def drain_once():
+        """Run one drain over a saved-key ask with the test's scripted session."""
+        session = AsyncMock(spec=AsyncSession)
+        listing = MagicMock()
+        listing.all.return_value = [
+            ("saved_key", str(credential.credential_id), GATEWAY, [1])
+        ]
+        session.execute.side_effect = [listing, MagicMock()]
+        session.get.side_effect = lambda model, *_a, **_k: {
+            UserCredential: credential,
+            GatewayKeyCredential: held,
+        }[model]
+        for name in ("commit", "rollback", "flush"):
+            getattr(session, name).side_effect = lambda name=name: events.append(
+                (name,)
+            )
+        result = await se_key_access.drain_sync_asks(
+            _sessions(session), lifecycle, _store(), byok_enabled=True
+        )
+        return result, session
+
+    failed, session = await drain_once()
+
+    assert failed == (True, True)
+    session.execute.assert_awaited_once()
+    session.commit.assert_not_awaited()
+    assert events == [
+        ("hold", GATEWAY, saved_key_credential_name(USER, "anthro"), "s3cret"),
+        ("hold", OLD_GATEWAY, saved_key_credential_name(USER, "anthro"), "s3cret"),
+        ("retire", GATEWAY, saved_key_credential_name(USER, "anthro")),
+        ("retire", OLD_GATEWAY, saved_key_credential_name(USER, "anthro")),
+    ]
+
+    events.clear()
+    lifecycle.failing_calls.clear()
+    failed, retry = await drain_once()
+
+    assert failed == (True, False)
+    assert _deleted_ids(retry) == [[1]]
+    assert events == [
+        ("hold", GATEWAY, saved_key_credential_name(USER, "anthro"), "s3cret"),
+        ("hold", OLD_GATEWAY, saved_key_credential_name(USER, "anthro"), "s3cret"),
+        ("commit",),
+        ("commit",),
+    ]
 
 
 async def test_an_unchanged_key_is_written_once_and_settles() -> None:
@@ -649,7 +759,7 @@ async def test_a_key_that_keeps_moving_is_written_three_times_then_blanked() -> 
 
     assert settled is False
     assert _names(events).count("hold") == 3
-    assert events[-1] == ("retire", saved_key_credential_name(USER, "anthro"))
+    assert events[-1] == ("retire", GATEWAY, saved_key_credential_name(USER, "anthro"))
 
 
 async def test_no_live_saved_key_ends_the_read_and_holds_nothing() -> None:
@@ -736,7 +846,7 @@ async def test_a_steady_record_switch_is_written_once(
         _session(events, stored, stored), _lifecycle(events), USER
     )
 
-    assert events == [("switch", USER, on), ("commit",)]
+    assert events == [("switch", GATEWAY, USER, on), ("commit",)]
 
 
 async def test_a_record_switch_that_keeps_flipping_raises_after_three_writes() -> None:
@@ -749,6 +859,60 @@ async def test_a_record_switch_that_keeps_flipping_raises_after_three_writes() -
         )
 
     assert _names(events).count("switch") == 3
+
+
+async def test_a_record_switch_is_written_to_every_reachable_gateway() -> None:
+    """A reachable retained gateway gets the same switch, so moving back is current."""
+    events: Events = []
+    lifecycle = _lifecycle(events, frozenset({GATEWAY, OLD_GATEWAY}))
+
+    await se_key_access.settle_record_switch(
+        _session(events, True, True), lifecycle, USER
+    )
+
+    assert events == [
+        ("switch", GATEWAY, USER, True),
+        ("switch", OLD_GATEWAY, USER, True),
+        ("commit",),
+    ]
+
+
+async def test_a_failed_gateway_switch_keeps_the_ask_and_reruns_idempotently() -> None:
+    """One gateway failing leaves the ask unsettled; its retry rewrites both values."""
+    events: Events = []
+    lifecycle = _lifecycle(events, frozenset({GATEWAY, OLD_GATEWAY}))
+    lifecycle.failing_calls = {("switch", OLD_GATEWAY)}
+    rows = [("record_switch", USER, GATEWAY, [3])]
+    session = _drain_session(rows, 0)
+    session.scalar.return_value = True
+
+    failed = await se_key_access.drain_sync_asks(
+        _sessions(session), lifecycle, _store(), byok_enabled=True
+    )
+
+    assert failed == (True, True)
+    assert _deleted_ids(session) == []
+    session.commit.assert_not_awaited()
+    assert events == [
+        ("switch", GATEWAY, USER, True),
+        ("switch", OLD_GATEWAY, USER, True),
+    ]
+
+    events.clear()
+    lifecycle.failing_calls.clear()
+    retry = _drain_session(rows, 1)
+    retry.scalar.return_value = True
+    failed = await se_key_access.drain_sync_asks(
+        _sessions(retry), lifecycle, _store(), byok_enabled=True
+    )
+
+    assert failed == (True, False)
+    assert _deleted_ids(retry) == [[3]]
+    assert retry.commit.await_count == 2
+    assert events == [
+        ("switch", GATEWAY, USER, True),
+        ("switch", OLD_GATEWAY, USER, True),
+    ]
 
 
 def _drain_session(rows: list[tuple[Any, ...]], deletes: int) -> Any:

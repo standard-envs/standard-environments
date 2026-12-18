@@ -19,12 +19,18 @@ USER = "user-7"
 class _Lifecycle:
     """Keeps each switch written to the gateway."""
 
+    gateway_id = "https://gateway.test"
+    gateway_ids = frozenset({gateway_id})
+
     def __init__(self) -> None:
         """Start with no writes."""
         self.writes: list[tuple[str, bool]] = []
 
-    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
-        """Record one switch write."""
+    async def set_record_switch(
+        self, user_id: str, *, on: bool, gateway_id: str
+    ) -> None:
+        """Record one switch write on *gateway_id*."""
+        assert gateway_id == self.gateway_id
         self.writes.append((user_id, on))
 
 

@@ -264,33 +264,45 @@ async def _apply(
     stale = {each for each in (old, wrote) if each is not None and each != name}
     registered_at = held.registered_at
     now = datetime.now(UTC)
+    gateways = sorted(lifecycle.gateway_ids)
     route = saved_key_route(credential.credential_id, credential.provider)
     if revoked or route is None:
         # A key saved since under this name is held again on its next call. Skipping the
         # blank because another live key has the name would keep this revoked value
         # serving it: the hook asks the API only about a blank or missing credential.
         for each in sorted(stale | {name}):
-            await lifecycle.retire_saved_key(saved_key_credential_name(owner, each))
+            credential_name = saved_key_credential_name(owner, each)
+            for gateway_id in gateways:
+                await lifecycle.retire_saved_key(credential_name, gateway_id=gateway_id)
         held.retired_at = now
         return
     secret_ref = credential.secret_ref
     # A key saved since under an old name is held again on its next call.
     for each in sorted(stale):
-        await lifecycle.retire_saved_key(saved_key_credential_name(owner, each))
+        credential_name = saved_key_credential_name(owner, each)
+        for gateway_id in gateways:
+            await lifecycle.retire_saved_key(credential_name, gateway_id=gateway_id)
     if old != name:
         held.synced_name = name
         await session.commit()
     secret = await store.get(secret_ref)
     credential_name = saved_key_credential_name(owner, name)
     try:
-        await lifecycle.hold_saved_key(credential_name, route, SecretStr(secret))
+        for gateway_id in gateways:
+            await lifecycle.hold_saved_key(
+                credential_name,
+                route,
+                SecretStr(secret),
+                gateway_id=gateway_id,
+            )
     except Exception:
         # A write that lost its reply may land after a newer edit's settle, with nothing
         # left to blank it, so a failed write leaves its name blank for the next call to
         # ask the API (review 2026-11-10); a lock held pool connections its holder
         # needed, and no lock orders a write LiteLLM applies after a timeout.
-        with suppress(Exception):
-            await lifecycle.retire_saved_key(credential_name)
+        for gateway_id in gateways:
+            with suppress(Exception):
+                await lifecycle.retire_saved_key(credential_name, gateway_id=gateway_id)
         raise
     held.synced_fingerprint = fingerprint
     held.gateway_id = lifecycle.gateway_id
@@ -316,13 +328,13 @@ async def settle_saved_key(
         held = await session.get(
             GatewayKeyCredential, credential_id, populate_existing=True
         )
-        # Never used on this gateway: it never left the vault, and a first use reads it.
-        # Production lists no retired gateway (review 2026-11-10), so a held row is on
-        # this one; a gateway move must first blank its rows on the gateway it leaves.
+        # Never used on a reachable gateway: it never left the vault, and a first use
+        # reads it. A row recorded on a retained gateway still settles every reachable
+        # one, so no gateway that kept the key serves an older value after a move back.
         if (
             credential is None
             or held is None
-            or held.gateway_id != lifecycle.gateway_id
+            or held.gateway_id not in lifecycle.gateway_ids
         ):
             return True
         state = _saved_key_state(credential)
@@ -336,8 +348,9 @@ async def settle_saved_key(
         last = saved_key_credential_name(credential.user_id, state[0])
     # Edits kept landing, so the last write may have landed after a newer settle that
     # nothing re-reads; it is left blank for the next call to ask the API.
-    with suppress(Exception):
-        await lifecycle.retire_saved_key(last)
+    for gateway_id in sorted(lifecycle.gateway_ids):
+        with suppress(Exception):
+            await lifecycle.retire_saved_key(last, gateway_id=gateway_id)
     return False
 
 
@@ -411,7 +424,8 @@ async def settle_record_switch(
         )
         if on == applied:
             return
-        await lifecycle.set_record_switch(user_id, on=on)
+        for gateway_id in sorted(lifecycle.gateway_ids):
+            await lifecycle.set_record_switch(user_id, on=on, gateway_id=gateway_id)
         # Ends the read's transaction, so the re-read sees a settle landed meanwhile.
         await session.commit()
         applied = on

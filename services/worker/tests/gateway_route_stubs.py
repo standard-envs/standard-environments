@@ -14,14 +14,16 @@ class GatewayRouteLifecycleStubs:
     """No-op stubs for the saved-key, call-record and SE-key lifecycle methods."""
 
     async def hold_saved_key(
-        self, name: str, route: SavedKeyRoute, api_key: SecretStr
+        self, name: str, route: SavedKeyRoute, api_key: SecretStr, *, gateway_id: str
     ) -> None:
         """Unused saved-key registration stub on `GatewayRouteLifecycle`."""
 
-    async def retire_saved_key(self, name: str) -> None:
+    async def retire_saved_key(self, name: str, *, gateway_id: str) -> None:
         """Unused saved-key retirement stub on `GatewayRouteLifecycle`."""
 
-    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
+    async def set_record_switch(
+        self, user_id: str, *, on: bool, gateway_id: str
+    ) -> None:
         """Unused call-record switch stub on `GatewayRouteLifecycle`."""
 
     async def mint_se_key(
