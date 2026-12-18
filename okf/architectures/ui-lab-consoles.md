@@ -466,7 +466,17 @@ it, an admin who can write gets Build with agent, which opens the chat at `/task
 (`okf/architectures/benchmark-builder.md`). That page hosts `TaskQaWorkspace` with a
 `plugin`, which keys its history and last-conversation pointer by plugin; a session
 with `evidence` false shows no selection rail, refinement mode or sources. Tasks
-uploaded with `se push` land here as the caller's contributed versions; a private
+uploaded with `se push` land here as the caller's contributed versions.
+With `--benchmark NAME`, the CLI also looks up the exact name in My Benchmarks
+after all uploads and any requested trust receipts succeed. It appends distinct
+task IDs and digests to a private benchmark or creates one with the first batch.
+A public name cannot receive a private push. Creation uses the most frequent
+primary domain and capability, with ties going to the first task in upload order.
+`--benchmark-domain` and `--benchmark-capability` supply or override those keys
+on creation. A failed benchmark request leaves successful uploads in My Tasks.
+The usual version updates on save still apply.
+
+A private
 version that passed the schema check builds its images on demand with no trust step, and `POST
 /tasks/{task_id}/trust` (author only, `se push --trust`) only records local gate scores. Task reads carry `run_readiness`
 (run-submission.md), which the task tables render. On the task workbench the owner's current private version (the
