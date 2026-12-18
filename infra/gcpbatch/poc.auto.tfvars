@@ -34,3 +34,13 @@ regions = {
 # STA-325 step-2 canary (ADR-0036; principal, 2026-12-15): one job account and its jobs/<uuid>/ folder.
 job_identity_canaries          = ["a6a6ce6d-d048-4194-a982-06a48f9a3c8a"]
 retain_canary_job_objects_role = true
+
+# The runner signer on ge-dev-temporal consumes Cloud Build events (infra/runner-builder/README.md);
+# without its subscription the current signer refuses to start (2026-12-18).
+runner_build_event_instances = {
+  ge-dev-temporal = {
+    controller_service_account = "ge-runner-live-controller@general-envs-poc-20260824.iam.gserviceaccount.com"
+    build_service_account      = "ge-runner-live-build@general-envs-poc-20260824.iam.gserviceaccount.com"
+    deployment                 = "prod"
+  }
+}
