@@ -354,17 +354,21 @@ it("creates a prefilled benchmark on the first chunk and fills it in order", asy
 
 // Code review, PR 576: a chosen benchmark archived meanwhile was refused, the list
 // refreshed without it, and the form stayed ready to send the same refusal again.
-it("holds the fork once the chosen benchmark leaves the refreshed list", async () => {
+it.each(["archived", "published"])("holds the fork once the chosen benchmark is %s", async (state) => {
   let lists = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       if (url.startsWith(apiUrl("/custom-benchmarks?"))) {
         lists += 1;
-        const items = lists === 1 ? [benchmarkWire(0)] : [];
+        const items = lists === 1
+          ? [benchmarkWire(0)]
+          : state === "archived"
+            ? []
+            : [{ ...benchmarkWire(0), visibility: "public", published_at: "2026-10-01T12:00:00Z", locked: false }];
         return json(200, { items, total: items.length, limit: 200, offset: 0 });
       }
-      return json(409, { detail: "this benchmark is archived" });
+      return json(409, { detail: `this benchmark is ${state}` });
     }),
   );
   const user = userEvent.setup();
@@ -377,9 +381,47 @@ it("holds the fork once the chosen benchmark leaves the refreshed list", async (
   );
   await user.click(screen.getByRole("button", { name: "Fork 1 task" }));
 
-  expect(await screen.findByText(/this benchmark is archived/)).toBeInTheDocument();
+  expect(await screen.findByText(`this benchmark is ${state}`)).toBeInTheDocument();
   await waitFor(() => expect(lists).toBeGreaterThan(1));
   await waitFor(() => expect(screen.getByRole("button", { name: "Fork 1 task" })).toBeDisabled());
+});
+
+it("lets the user redirect only the remaining tasks after publication between chunks", async () => {
+  const benchmarks = [{ ...benchmarkWire(0), published_at: null as string | null, locked: false }];
+  const fetchMock = server({ benchmarks });
+  const answer = fetchMock.getMockImplementation()!;
+  let calls = 0;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url === apiUrl("/forks") && ++calls === 2) {
+      benchmarks[0] = {
+        ...benchmarkWire(25),
+        visibility: "public",
+        published_at: "2026-10-01T12:00:00Z",
+        locked: false,
+      };
+      return json(409, { detail: "This benchmark is published. Choose a private benchmark." });
+    }
+    return answer(url, init);
+  });
+  const user = userEvent.setup();
+  renderDialog(Array.from({ length: 26 }, (_, index) => candidate(index + 1)));
+  await user.click(await screen.findByRole("radio", { name: "Add to one of my benchmarks" }));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Benchmark" }), BENCHMARK_ID);
+  await user.click(screen.getByRole("button", { name: "Fork 26 tasks" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("This benchmark is published");
+  expect(screen.getByRole("status")).toHaveTextContent("25 of 26 forked.");
+  const redirect = await screen.findByRole("button", { name: "Choose another destination" });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Retry remaining" })).toBeNull());
+  await user.click(redirect);
+  await user.click(screen.getByRole("radio", { name: "Fork only" }));
+  await user.click(screen.getByRole("button", { name: "Fork 1 task" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("1 of 1 forked.");
+  expect(forkBodies(fetchMock).slice(1)).toEqual([
+    { task_ids: [taskId(26)], benchmark_id: BENCHMARK_ID },
+    { task_ids: [taskId(26)] },
+  ]);
 });
 
 it("stops on a failed chunk, names the task, and retries the rest", async () => {
@@ -532,7 +574,7 @@ it("aborts the task resolution when the dialog closes", async () => {
   expect(received?.aborted).toBe(true);
 });
 
-it("never offers a published benchmark its owner cannot change", async () => {
+it.each([true, false])("never offers a published benchmark (locked=%s)", async (locked) => {
   server({
     benchmarks: [
       benchmarkWire(0),
@@ -540,7 +582,8 @@ it("never offers a published benchmark its owner cannot change", async () => {
         ...benchmarkWire(0, "Published set"),
         benchmark_id: "5d0c1e2f-0000-4000-8000-00000000beef",
         visibility: "public",
-        locked: true,
+        published_at: "2026-09-30T12:00:00Z",
+        locked,
       },
     ],
   });

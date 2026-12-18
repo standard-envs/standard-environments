@@ -78,7 +78,7 @@ API keys made in **Settings → API keys** sign in the `se` CLI and act as you: 
 
 **Benchmarks** is the catalog. **Library** holds published benchmark suites: open benchmarks converted to Harbor's task format, split into tasks anyone signed in can open, fork and run. **Community** holds custom benchmarks an admin has published. Filter by domain and capability, or search names, descriptions and task text.
 
-Each benchmark has its evaluations, a leaderboard and its recorded rounds. A leaderboard row is one setup: a model on one harness release at one reasoning level with the same options. Fork one evaluation, a selection or a whole benchmark into a custom benchmark to get a private copy you can edit and run.
+Each benchmark has its evaluations, a leaderboard and its recorded rounds. A leaderboard row is one setup: a model on one harness release at one reasoning level with the same options. Fork one evaluation, a selection or a whole benchmark to get private copies you can edit and run. Keep them on their own or add them to a new or existing private benchmark you own. Published benchmarks cannot receive new forks, even from admins.
 
 Benchmarks an admin lists on the public site show their results to anyone, without signing in, at https://standardenvs.com/benchmarks/.
 

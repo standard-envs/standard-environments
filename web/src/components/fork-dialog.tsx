@@ -110,13 +110,13 @@ export function ForkDialog({
   const total = candidates.length;
   // Resolution drops a task a publication holds twice, so the heading follows it.
   const shown = status.kind === "resolving" || status.kind === "resolve-failed" ? count : total;
-  // A locked (published) benchmark refuses its owner's forks into it, so it is not offered.
-  const liveBenchmarks = benchmarks.data?.filter((item) => item.archivedAt === null && !item.locked) ?? [];
+  const liveBenchmarks =
+    benchmarks.data?.filter((item) => item.archivedAt === null && item.visibility === "private") ?? [];
   const ready =
     status.kind === "choosing" &&
     total > 0 &&
     (choice === "none" ||
-      // Checked against the live list, so one archived meanwhile is never resent.
+      // A refresh can remove a benchmark that was archived or published after selection.
       (choice === "existing" && liveBenchmarks.some((item) => item.benchmarkId === benchmarkId)) ||
       (choice === "new" && benchmarkFieldsReady(fields, registry.data)));
 
@@ -173,6 +173,19 @@ export function ForkDialog({
       : status.kind === "failed"
         ? status.error.progress
         : null;
+  const priorTarget = progress?.benchmark?.benchmarkId;
+  const canRetry = !priorTarget || liveBenchmarks.some((item) => item.benchmarkId === priorTarget);
+
+  /** Start a fresh choice for the uncommitted suffix, leaving earlier forks where they landed. */
+  function chooseRemaining(error: ForkChunkError) {
+    const remaining = candidates.slice(total - error.remaining.length);
+    setCandidates(remaining);
+    setFields({ ...EMPTY_BENCHMARK_FIELDS, ...prefillTaxonomy(remaining) });
+    setBenchmarkId("");
+    setChoice("none");
+    setStatus({ kind: "choosing" });
+  }
+
   const failedTasks =
     status.kind === "failed"
       ? candidates.filter((task) => status.error.message.includes(task.id))
@@ -329,12 +342,17 @@ export function ForkDialog({
                   ) : null}
                   {status.error.message}
                 </p>
-                <div>
-                  <Button
-                    onClick={() => void run(status.error.remaining, status.error.progress)}
-                  >
-                    Retry remaining
-                  </Button>
+                <div className="flex flex-wrap gap-2">
+                  {canRetry ? (
+                    <Button onClick={() => void run(status.error.remaining, status.error.progress)}>
+                      Retry remaining
+                    </Button>
+                  ) : null}
+                  {priorTarget ? (
+                    <Button onClick={() => chooseRemaining(status.error)}>
+                      Choose another destination
+                    </Button>
+                  ) : null}
                 </div>
               </>
             ) : null}

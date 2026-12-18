@@ -204,6 +204,9 @@ readers are served the stored Model groups page, lists each check and says which
 published, live benchmark skips (STA-880, 2026-12-17).
 The guide's Run scores paragraph explains when stored rounds can include a readable
 trial on a task version the reader cannot open and when the tab calculates scores live.
+The Benchmarks guide lists the three fork destinations. It and the Custom benchmarks
+guide explain why even admins cannot fork into a published benchmark. The Tasks and
+Custom benchmarks guides describe who can read a fork in a shared private benchmark.
 The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide
 describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
 Both guides explain how to retry a failed Prompts listing after an Edit-to-View downgrade.
