@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
@@ -816,7 +817,9 @@ def _gradiated_costs(modalities: object) -> dict[str, Decimal]:
         if not isinstance(entry, dict) or entry.get("unit") != "token":
             continue
         kind, cost = entry.get("type"), entry.get("cost")
-        if isinstance(kind, str) and isinstance(cost, int | float) and cost >= 0:
+        if not isinstance(cost, int | float) or isinstance(cost, bool):
+            continue
+        if isinstance(kind, str) and math.isfinite(cost) and cost >= 0:
             costs[kind] = bound_price(Decimal(str(cost)) / _GRADIATED_COST_SCALE)
     return costs
 
@@ -834,6 +837,9 @@ def _gradiated_model(
 ) -> CatalogModel | None:
     """*model* with its Gradiated price, context and efforts; None if not chat."""
     uses = properties.get("supported_uses")
+    # Review (STA-1082): an entry without `supported_uses` stays listed on purpose.
+    # The key's own /v1/models already says it can call the id; requiring the
+    # field would hide every model if Gradiated renamed it.
     if (
         properties.get("type") != "chat"
         or properties.get("status") not in (None, "available")

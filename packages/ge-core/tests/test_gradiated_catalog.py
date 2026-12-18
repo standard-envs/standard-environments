@@ -230,6 +230,27 @@ async def test_an_unreachable_public_catalog_lists_the_key_models_unpriced() -> 
     assert model.price is None
 
 
+async def test_a_boolean_or_infinite_cost_leaves_the_model_unpriced() -> None:
+    """A `true` or `Infinity` cost is no price, and never aborts the listing."""
+    flagged = _chat_entry("Qwen/Qwen3.8-27B")
+    flagged["properties"]["input_modalities"][0]["pricing"][0]["cost"] = True
+    endless = _chat_entry("Qwen/Qwen3-0.6B")
+    endless["properties"]["output_modalities"][0]["pricing"][0]["cost"] = float("inf")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve the malformed catalog and the key's listing."""
+        if str(request.url) == GRADIATED_PRICED_CATALOG:
+            return httpx.Response(200, content=_priced([flagged, endless]))
+        return httpx.Response(
+            200, content=_key_listing("Qwen/Qwen3.8-27B", "Qwen/Qwen3-0.6B")
+        )
+
+    result, _ = await _list(handler)
+
+    assert result.freshness is CatalogFreshness.FRESH
+    assert [m.price for m in result.models] == [None, None]
+
+
 async def test_a_long_fractional_cost_rounds_up_instead_of_failing() -> None:
     """A float-noise cost is rounded up to the stored scale, never a crash."""
     entry = _chat_entry("Qwen/Qwen3.8-27B")
