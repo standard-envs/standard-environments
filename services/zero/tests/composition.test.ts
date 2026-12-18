@@ -5,7 +5,7 @@ import {z} from 'zod';
 import {zeroEnvironment} from '../src/config.ts';
 import {createQueryRegistry, handleRequest, type QueryRegistry} from '../src/handler.ts';
 import {PUBLICATION_NAME, SERVER_READS, ZERO_SERVER_DB_LOGIN, publicationDocument} from '../src/publication.ts';
-import {CORE_KEYED_QUERIES, KEYED_QUERIES, coreQueryDefinitions, composeQueries, defineValidatedQuery, queries} from '../src/queries.ts';
+import {CORE_KEYED_QUERIES, KEYED_QUERIES, coreQueries, coreQueryDefinitions, composeQueries, defineValidatedQuery, queries} from '../src/queries.ts';
 import {composeSchema, coreRelationships, coreSchemaTables, coreTables, schema, type SyncContext} from '../src/schema.ts';
 import {KEYS, SECRET, TOKEN, access, signedToken} from './access.ts';
 
@@ -21,13 +21,9 @@ function transformRequest(name: string, args: unknown, token = TOKEN): Request {
   });
 }
 
-test('core schema tables, relationships and keyed queries have unique names and 1:1 parity', /** Assert core uniqueness and keyed-query parity without throwing at import time. */ () => {
-  const tableNames = coreTables.map(/** Read one client table name. */ entry => entry.schema.name);
-  assert.equal(new Set(tableNames).size, tableNames.length);
-  const relNames = coreRelationships.map(/** Read one relationship source table name. */ entry => entry.name);
-  assert.equal(new Set(relNames).size, relNames.length);
-
-  const treeNames = Object.entries(queries)
+/** Every dotted `namespace.query` name a `defineQueries` tree holds, sorted. */
+function treeNames(tree: object): string[] {
+  return Object.entries(tree)
     .filter(/** Drop Zero's internal marker. */ ([key]) => key !== '~')
     .flatMap(/** Expand namespace entries to dotted names. */ ([ns, entries]) =>
       Object.keys(entries as Record<string, unknown>)
@@ -35,8 +31,16 @@ test('core schema tables, relationships and keyed queries have unique names and 
         .map(/** Join namespace and query name. */ key => `${ns}.${key}`),
     )
     .sort();
-  assert.deepEqual(Object.keys(CORE_KEYED_QUERIES).sort(), treeNames);
-  assert.deepEqual(Object.keys(KEYED_QUERIES).sort(), treeNames);
+}
+
+test('core schema tables, relationships and keyed queries have unique names and 1:1 parity', /** Assert core uniqueness and keyed-query parity without throwing at import time. */ () => {
+  const tableNames = coreTables.map(/** Read one client table name. */ entry => entry.schema.name);
+  assert.equal(new Set(tableNames).size, tableNames.length);
+  const relNames = coreRelationships.map(/** Read one relationship source table name. */ entry => entry.name);
+  assert.equal(new Set(relNames).size, relNames.length);
+
+  assert.deepEqual(Object.keys(CORE_KEYED_QUERIES).sort(), treeNames(coreQueries));
+  assert.deepEqual(Object.keys(KEYED_QUERIES).sort(), treeNames(queries));
   for (const [namespace, definitions] of Object.entries(coreQueryDefinitions)) {
     for (const [name, definition] of Object.entries(definitions)) {
       const key = `${namespace}.${name}`;

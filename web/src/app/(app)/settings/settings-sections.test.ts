@@ -84,7 +84,7 @@ it("makes Charges accessible from Settings to read-only accounts", () => {
 it("keeps unique core section ids and composes extra sections without changing public defaults", /** Verify core uniqueness, extra section lookup, href round-trip, and public absence. */ () => {
   const coreIds = CORE_SETTINGS_SECTIONS.map(/** Extract section id. */ (section) => section.id);
   expect(new Set(coreIds).size).toBe(coreIds.length);
-  expect(SETTINGS_SECTIONS).toEqual(CORE_SETTINGS_SECTIONS);
+  expect(SETTINGS_SECTIONS.slice(0, CORE_SETTINGS_SECTIONS.length)).toEqual(CORE_SETTINGS_SECTIONS);
   expect(settingsSectionFrom("private-probe")).toBe("credentials");
 
   const composed = composeSettingsSections([

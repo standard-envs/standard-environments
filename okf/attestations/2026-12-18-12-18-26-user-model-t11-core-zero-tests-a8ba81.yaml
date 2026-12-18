@@ -1,0 +1,21 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/12-18-26-user-model-t11-core-zero-tests"
+  at: "2026-12-18T20:41:46.711670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because zero-display-sync.md changed. Searched the whole note for createQueryRegistry, composeQueries, CoreSchema, KEYED_QUERIES, coreQueries, extensions.ts, composeSchema, seam: no match. Did not read the rest of the note."
+  details: "CoreSchema constraint on composeQueries/createQueryRegistry; core-vs-core seam tests (zero, web nav, settings sections, docs targets)"
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/12-18-26-user-model-t11-core-zero-tests"
+  at: "2026-12-18T20:41:49.192296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because zero-display-sync.md changed. Searched the whole note for createQueryRegistry, composeQueries, CoreSchema, KEYED_QUERIES, coreQueries, extensions.ts, composeSchema, seam: no match. Did not read the rest of the note."
+  details: "CoreSchema constraint on composeQueries/createQueryRegistry; core-vs-core seam tests (zero, web nav, settings sections, docs targets)"
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/12-18-26-user-model-t11-core-zero-tests"
+  at: "2026-12-18T20:41:51.717112Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because web/src/lib/docs-context.test.tsx changed. Searched the whole note for SETTINGS_SECTIONS, CORE_SETTINGS_SECTIONS, settings section, seam: one match, line 124 (a target audience matches the settings section it opens), read with lines 118-126 and 190-194; it stays true. Did not read the rest of the note."
+  details: "docs-context.test.tsx now holds the core DOCS_TARGETS to CORE_SETTINGS_SECTIONS"
