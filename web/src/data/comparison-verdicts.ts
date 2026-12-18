@@ -72,8 +72,8 @@ export function groupVerdictsQuery(userId: string | undefined, groupId: string, 
   return queryOptions({
     queryKey: ["comparison-verdicts", userId, comparisonId ?? groupId] as const,
     queryFn: ({ signal }) => fetchGroupVerdicts(groupId, signal),
-    // Review note: an open card holds an empty answer until its next read, on focus or
-    // mount. A verdict sends the page no event, and nothing here polls per run by rule.
+    // Review note: an open card re-reads even an empty answer on a verdict event.
+    // The freshness window lets siblings share a read without polling per run.
     staleTime: 30_000,
   });
 }

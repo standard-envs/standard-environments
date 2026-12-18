@@ -1,0 +1,28 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-871-01-verdict-live-event"
+  at: "2026-12-17T14:01:33.196182Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison notices and subject rules against the new migration, live_changes SAME_RULE and sync_reads group loader, ComparisonVerdicts, groupVerdictsQuery and AnalyzeIssues. Other live subjects and infrastructure were not rechecked."
+  details: "Document verdict-triggered REST refresh for run group cards and issue lists, including baseline cascades and evidence access."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-871-01-verdict-live-event"
+  at: "2026-12-17T14:05:34.928948Z"
+  kind: reread
+  status: pass
+  method: "Checked the Runs guide paragraph against runs-section-0-trial-privacy in runs.json and the subscriptions in ComparisonVerdicts and AnalyzeIssues. Other guides were not rechecked."
+  details: "The guide describes automatic refresh when comparison results change."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-871-01-verdict-live-event"
+  at: "2026-12-17T14:05:37.288319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events.md, docs_drafts and the guide import section and checked the docs subject mappings in live_changes.py. Did not re-read the rest of the note or the authoring implementation."
+  details: "The new verdict subject leaves the docs and docs_drafts rules unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-871-01-verdict-live-event"
+  at: "2026-12-17T14:34:49.333990Z"
+  kind: reread
+  status: pass
+  method: "Checked the verdict refresh paragraph against ComparisonVerdicts, groupVerdictsQuery and the useLiveReads subscription and rerun key map. Other live subjects were not rechecked."
+  details: "A verdict event refreshes the matching comparison or group key. Sibling notices in one batch share one read when the comparison id is known."

@@ -66,6 +66,7 @@ context targets bind to the guide that explains them, and `DOCS_TARGETS` names t
 Since STA-700 the Runs guide remains in the reader without a site-wide Runs target:
 it describes the benchmark Runs tab and task runs, and trial reveals fall back to Evaluations.
 The Runs guide describes how browser history restores the benchmark tab and run group named in the address.
+It also explains when comparison verdicts update in an open Runs tab or Analyze issue list.
 Quickstart, Review and Retry and rerun direct readers to those scoped surfaces.
 Read a trial and Retry and rerun explain the replacement workbench action and its access recheck.
 The Settings detail guides sit in tab order by `position`: `settings-credentials` 0, `settings-api-keys` 1, `settings-repositories` 2,

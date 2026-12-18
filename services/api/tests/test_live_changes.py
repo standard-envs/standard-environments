@@ -19,6 +19,7 @@ from test_trial_stream_invalidation import _FakeListenerConnection, _wait_until
 import ge_api.services.task_share_invalidation as invalidation_module
 from ge_api.db.tables import (
     JobSubmission,
+    RunGroup,
     UserCredential,
 )
 from ge_api.schemas import UserCredentialUpdate
@@ -317,3 +318,58 @@ def test_gateway_call_deletion_wakes_from_every_generation_change(
     assert "OLD.generation IS DISTINCT FROM NEW.generation" in sql
     assert "IF TG_OP = 'DELETE' THEN r := OLD; ELSE r := NEW" in sql
     assert "pg_notify('ge_live_changes', 'gateway_call_deletion:' || r.user_id)" in sql
+
+
+async def test_verdict_subjects_require_the_groups_evidence_access() -> None:
+    """A viewer hears verdicts for their own private group alone."""
+    mine, hidden = uuid4(), uuid4()
+    session = Mock(spec=AsyncSession)
+    session.scalars.side_effect = [
+        [
+            RunGroup(group_id=mine, submitted_by="alice", owner_only=True),
+            RunGroup(group_id=hidden, submitted_by="bob", owner_only=True),
+        ],
+        [],
+    ]
+    heard = await live_changes.readable_subjects(
+        session,
+        Principal(user_id="alice", role=Role.CONTRIBUTOR),
+        [f"run_group_verdicts:{key}" for key in (mine, hidden, "malformed")],
+    )
+    assert heard == {f"run_group_verdicts:{mine}"}
+
+
+def test_verdict_writes_wake_siblings_and_the_origin_issue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cascade can remove the named group and the origin before the verdict."""
+    migration = MIGRATION.parent / "20261217_comparison_verdict_live_changes.py"
+    assert migration.is_file()
+    upgrade = _registry(migration, "upgrade")
+    operations = Mock()
+    monkeypatch.setitem(upgrade.__globals__, "op", operations)
+    upgrade()
+    sql = " ".join(
+        " ".join(call.args[0].split()) for call in operations.execute.call_args_list
+    )
+    assert "AFTER INSERT OR DELETE ON comparison_verdicts" in sql
+    assert "AFTER UPDATE ON comparison_verdicts" in sql
+    assert "OLD.* IS DISTINCT FROM NEW.*" in sql
+    assert "'run_group_verdicts:' || members.group_id" in sql
+    assert (
+        "FROM run_groups g WHERE g.comparison_id IN "
+        "(OLD.comparison_id, NEW.comparison_id)" in sql
+    )
+    for row in ("OLD", "NEW"):
+        for column in ("group_id", "baseline_group_id"):
+            assert f"UNION SELECT {row}.{column}" in sql
+    assert "JOIN improvement_issues i ON i.issue_id = o.issue_id" in sql
+    assert "o.comparison_id IN (OLD.comparison_id, NEW.comparison_id)" in sql
+    assert "AFTER DELETE ON comparison_origins" in sql
+    assert "WHERE i.issue_id = OLD.issue_id" in sql
+    assert (
+        sql.count(
+            "'benchmark_analyses:' || COALESCE(i.custom_benchmark_id, i.dataset_id)"
+        )
+        == 2
+    )
