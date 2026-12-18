@@ -10,6 +10,69 @@ install -d -m 0700 "${cache}"
 # Serialize shared setup, activation, rollback and pruning across attended installs.
 exec 9>"${cache}/provision.lock"
 flock 9
+unit=/etc/systemd/system/ge-runner-image-builder.service
+backup="${cache}/signer-unit.previous"
+snapshot="${cache}/signer-rollback"
+
+# Delete the record before the unit copy it names.
+finish_activation() {
+  rm -f "${snapshot}"
+  rm -f "${backup}"
+}
+
+# Replay the recorded release link, unit file, activity and unit symlinks. Each step repeats
+# safely; a kill or a failed step other than the restart keeps the record for the next run.
+restore_signer() {
+  [[ -f "${snapshot}" ]] || return 0
+  local record entry path now= current=
+  mapfile -t record <"${snapshot}"
+  local link=${record[0]} file=${record[1]} activity=${record[2]} invocation=${record[3]}
+  # What the install changed: where the release link points and which process runs now.
+  current=$(readlink -f /srv/ge-runner-release) || current=
+  if [[ "${activity}" == active ]]; then
+    now=$(systemctl show -p InvocationID --value ge-runner-image-builder) || now=
+  fi
+  if [[ -n "${link}" ]]; then
+    ln -sfn "${link}" /srv/ge-runner-release.new
+    mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
+  else
+    rm -f /srv/ge-runner-release /srv/ge-runner-release.new
+  fi
+  # Stop and disable only while a unit file is present, since disable removes every link to it.
+  # A missing file means no candidate was installed or an earlier replay already removed it.
+  if [[ -f "${unit}" ]]; then
+    # With no link to restart from, stop a process the install started (a new InvocationID). An
+    # unread ID keeps it running, as a failed is-active query does, so a serving signer stays up.
+    if [[ "${activity}" == inactive || ( -z "${link}" && -n "${now}" && -n "${invocation}" &&
+          "${now}" != "${invocation}" ) ]]; then
+      systemctl stop ge-runner-image-builder
+    fi
+    systemctl disable ge-runner-image-builder
+  fi
+  rm -f "${unit}"
+  if [[ "${file}" == present ]]; then
+    cp -P -p "${backup}" "${unit}"
+  fi
+  # Recreate the recorded symlinks directly, never through enable, so runtime and alias links
+  # come back as they were.
+  for entry in "${record[@]:4}"; do
+    path=${entry%% *}
+    mkdir -p "${path%/*}"
+    ln -sfn "${entry#* }" "${path}"
+  done
+  systemctl daemon-reload
+  # A restart needs the recorded release link, and runs only when the install moved that link or
+  # replaced the process (another or unread InvocationID), so an untouched signer keeps serving.
+  if [[ "${activity}" == active && -n "${link}" ]] &&
+     [[ "${current}" != "${link}" || -z "${now}" || "${now}" != "${invocation}" ]]; then
+    systemctl restart ge-runner-image-builder || echo "runner signer rollback restart failed" >&2
+  fi
+  finish_activation
+  echo "runner signer restored previous configuration" >&2
+}
+
+# Finish an interrupted install's rollback before setup, prepare included.
+restore_signer
 id ge-runner-builder >/dev/null 2>&1 || \
   useradd --system --home /var/lib/ge-runner-builder --shell /usr/sbin/nologin ge-runner-builder
 install -d -m 0750 -o root -g ge-runner-builder "${config}"
@@ -59,11 +122,11 @@ if [[ ${1:-} == prepare ]]; then
   echo "Register ${config}/{ge,harbor}-read-only.pub as read-only GitHub deploy keys."
   exit 0
 fi
-for unit in ge-runner-release.timer ge-runner-release.service; do
-  if systemctl cat "${unit}" >/dev/null 2>&1; then
-    systemctl disable --now "${unit}"
+for legacy in ge-runner-release.timer ge-runner-release.service; do
+  if systemctl cat "${legacy}" >/dev/null 2>&1; then
+    systemctl disable --now "${legacy}"
   fi
-  rm -f "/etc/systemd/system/${unit}"
+  rm -f "/etc/systemd/system/${legacy}"
 done
 systemctl daemon-reload
 : "${RELEASE:?set RELEASE to the reviewed Git checkout on this VM}"
@@ -118,37 +181,43 @@ previous_release=
 if [[ -L /srv/ge-runner-release ]]; then
   previous_release=$(readlink -f /srv/ge-runner-release)
 fi
-unit=/etc/systemd/system/ge-runner-image-builder.service
-backup=$(mktemp "${cache}/signer-unit.XXXXXX")
-trap 'rm -f "${backup}"' EXIT
-had_unit=0
+prior_file=absent prior_activity=inactive prior_invocation=
+# A mask (a link to /dev/null) is no unit file: install replaces it, as on main (out of scope).
 if [[ -f "${unit}" ]]; then
-  cp -p "${unit}" "${backup}"
-  had_unit=1
+  # A killed cleanup can leave a symlinked backup, which cp would write through.
+  rm -f "${backup}"
+  cp -P -p "${unit}" "${backup}"
+  prior_file=present
+  # Exit 3 also covers activating and auto-restart, recorded as stopped so the replay does not
+  # restart a crash-looping release that would only fail again.
+  status=0
+  systemctl is-active --quiet ge-runner-image-builder || status=$?
+  if (( status != 3 && status != 4 )); then
+    prior_activity=active
+    prior_invocation=$(systemctl show -p InvocationID --value ge-runner-image-builder) ||
+      prior_invocation=
+  fi
 fi
-if ! { ln -sfn "${RELEASE}" /srv/ge-runner-release.new &&
-  mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release &&
-  install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}" &&
-  systemctl daemon-reload && systemctl enable ge-runner-image-builder &&
-  systemctl restart ge-runner-image-builder; }; then
-  if [[ -n "${previous_release}" ]]; then
-    ln -sfn "${previous_release}" /srv/ge-runner-release.new
-    mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
-  else
-    rm -f /srv/ge-runner-release
-  fi
-  if [[ "${had_unit}" == 1 ]]; then
-    cp -p "${backup}" "${unit}"
-  else
-    rm -f "${unit}"
-  fi
-  systemctl daemon-reload
-  if [[ -n "${previous_release}" ]] && ! systemctl restart ge-runner-image-builder; then
-    echo "runner signer rollback restart failed" >&2
-  fi
-  echo "runner signer provision failed; restored previous configuration" >&2
-  exit 1
-fi
+{
+  printf '%s\n' "${previous_release}" "${prior_file}" "${prior_activity}" "${prior_invocation}"
+  # Every persistent and runtime link to the unit (wants, requires, alias) but the unit itself.
+  find /etc/systemd/system /run/systemd/system -type l ! -path "${unit}" \
+    \( -lname ge-runner-image-builder.service -o -lname '*/ge-runner-image-builder.service' \) \
+    -printf '%p %l\n'
+} >"${snapshot}.new"
+# Publish the whole record by rename, under provision.lock, before the first link or unit change.
+mv -f "${snapshot}.new" "${snapshot}"
+trap 'echo "runner signer provision failed; restoring previous configuration" >&2; restore_signer' EXIT
+# Bash runs these traps once a blocking systemctl call returns; a KILL meanwhile keeps the record.
+trap 'exit 1' HUP INT TERM
+ln -sfn "${RELEASE}" /srv/ge-runner-release.new
+mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
+install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}"
+systemctl daemon-reload
+systemctl enable ge-runner-image-builder
+systemctl restart ge-runner-image-builder
+finish_activation
+trap - EXIT HUP INT TERM
 if worktrees=$(git -C "${source}" worktree list --porcelain); then
   while IFS= read -r entry; do
     [[ "${entry}" == "worktree "* ]] || continue

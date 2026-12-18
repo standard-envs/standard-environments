@@ -1,6 +1,7 @@
 """Exercise Git's real private-fork URL rewriting used by production frozen setup."""
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -245,14 +246,38 @@ def test_provision_restarts_running_signer_with_updated_unit(provision_activatio
     )
     assert current.resolve() == Path(env["RELEASE"])
     assert {unit.name for unit in installed.iterdir()} == {
-        "ge-runner-image-builder.service"
+        "ge-runner-image-builder.service",
+        "multi-user.target.wants",
     }
     assert calls.read_text().splitlines() == [
+        "is-active --quiet ge-runner-image-builder",
+        _INVOCATION_QUERY,
         "daemon-reload",
         "enable ge-runner-image-builder",
         "restart ge-runner-image-builder",
         "uv cache prune",
     ]
+    assert _wanted(installed).is_symlink()
+    assert not list(Path(env["cache"]).glob("signer-*"))
+
+
+_INVOCATION_QUERY = "show -p InvocationID --value ge-runner-image-builder"
+
+
+def _call(step):
+    """The systemctl call the fake logs for a replay step name."""
+    if step == "show":
+        return _INVOCATION_QUERY
+    return step if step == "daemon-reload" else f"{step} ge-runner-image-builder"
+
+
+def _on_host(text, root):
+    """Point provision.sh's host paths at the activation fixture's folders."""
+    text = text.replace("/srv/ge-runner-release", str(root / "current"))
+    text = text.replace("/etc/systemd/system", str(root / "installed"))
+    text = text.replace("/run/systemd/system", str(root / "runtime"))
+    text = text.replace("/opt/ge-runner/bin/uv", str(root / "bin" / "uv"))
+    return text.replace("mv -Tf ", "mv -fh ") if sys.platform == "darwin" else text
 
 
 @pytest.fixture
@@ -265,16 +290,19 @@ def provision_activation_host(tmp_path):
         if "previous_release=" in content
         else 'ln -sfn "${RELEASE}"'
     )
-    activation = marker + content.split(marker, 1)[1]
+    recovery = content.split("flock 9\n", 1)[1].split("id ge-runner-builder", 1)[0]
+    loop = content.index("ge-runner-release.timer ge-runner-release.service; do")
+    legacy = content[content.rindex("\n", 0, loop) + 1 :].split("\ndone\n", 1)[0]
+    activation = recovery + legacy + "\ndone\n" + marker + content.split(marker, 1)[1]
     old, candidate = tmp_path / "old", tmp_path / "candidate"
     old.mkdir()
     candidate.mkdir()
     current = tmp_path / "current"
     current.symlink_to(old)
-    installed, units, cache, bindir = (
-        tmp_path / name for name in ("installed", "units", "cache", "bin")
+    installed, units, cache, bindir, runtime = (
+        tmp_path / name for name in ("installed", "units", "cache", "bin", "runtime")
     )
-    for directory in (installed, units, cache, bindir):
+    for directory in (installed, units, cache, bindir, runtime):
         directory.mkdir()
     for name in (
         "ge-runner-image-builder.service",
@@ -288,18 +316,64 @@ def provision_activation_host(tmp_path):
             (units / name).write_text("candidate legacy " + name)
     calls, active = tmp_path / "calls", tmp_path / "active"
     active.write_text((installed / "ge-runner-image-builder.service").read_text())
+    invocation = tmp_path / "invocation"
+    invocation.write_text("prior\n")
+    unit = installed / "ge-runner-image-builder.service"
+    wanted = _wanted(installed)
+    wanted.parent.mkdir()
+    wanted.symlink_to(unit)
     control = bindir / "systemctl"
     control.write_text(
         "#!/bin/sh\n"
+        # No legacy release units are loaded on the host any more.
+        'if [ "$1" = cat ]; then exit 1; fi\n'
         f'echo "$*" >> "{calls}"\n'
+        'if [ "$1" = is-active ]; then\n'
+        '  if [ "${FAIL_ACTIVITY_QUERY:-0}" = 1 ]; then exit 1; fi\n'
+        "  state=active code=0\n"
+        f'  if [ ! -f "{active}" ]; then state=inactive code=4\n'
+        f'  elif grep -qx stopped "{active}"; then state=inactive code=3\n'
+        f'  elif grep -qxE "failed|activating" "{active}"; then\n'
+        f'    state=$(cat "{active}") code=3\n'
+        "  fi\n"
+        '  [ "$2" = --quiet ] || echo "$state"\n'
+        '  exit "$code"\n'
+        "fi\n"
+        'if [ "$1" = show ]; then\n'
+        '  if [ "${FAIL_INVOCATION_QUERY:-0}" = 1 ]; then exit 1; fi\n'
+        f'  exec cat "{invocation}"\n'
+        "fi\n"
+        'if [ "$1" = "${FAIL_RECOVERY:-}" ] && '
+        f'[ "$(readlink "{current}")" != "$RELEASE" ]; then exit 1; fi\n'
         'if [ "$1" = "${FAIL_STEP:-}" ] && '
         f'[ "$(grep -c "^$1" "{calls}")" = 1 ]; then exit 1; fi\n'
+        # Like systemd: enable and disable need the unit file, disable removes every
+        # persistent link to it, and stop needs it loaded.
+        'if [ "$1" = enable ]; then\n'
+        f'  [ -f "{unit}" ] || exit 1\n'
+        f'  exec {shutil.which("ln")} -sfn "{unit}" "{wanted}"\n'
+        "fi\n"
+        'if [ "$1" = disable ]; then\n'
+        f'  [ -f "{unit}" ] || exit 1\n'
+        f'  exec {shutil.which("find")} "{installed}" -type l '
+        f"-lname '*{unit.name}' -delete\n"
+        "fi\n"
+        'if [ "$1" = stop ]; then\n'
+        f'  [ -f "{unit}" ] || [ -f "{active}" ] || exit 5\n'
+        f'  echo stopped > "{active}"\n'
+        "fi\n"
         'if [ "$1" = restart ]; then\n'
+        # Like systemd: every start attempt is a new invocation.
+        f'  grep -c "^restart" "{calls}" > "{invocation}"\n'
         '  if [ "${FAIL_CANDIDATE:-1}" = 1 ] && '
         f'[ "$(readlink "{current}")" = "$RELEASE" ]; then\n'
         f'    echo stopped > "{active}"; exit 1\n'
         "  fi\n"
-        f'  cp "{installed}/ge-runner-image-builder.service" "{active}"\n'
+        f'  cp "{unit}" "{active}"\n'
+        '  if [ -n "${AFTER_RESTART:-}" ] && '
+        f'[ "$(readlink "{current}")" = "$RELEASE" ]; then\n'
+        '    kill -"$AFTER_RESTART" "$PPID"\n'
+        "  fi\n"
         "fi\n"
     )
     control.chmod(0o755)
@@ -307,7 +381,8 @@ def provision_activation_host(tmp_path):
         link_step = bindir / name
         link_step.write_text(
             "#!/bin/sh\n"
-            f'if [ "${{FAIL_STEP:-}}" = {name} ] && [ ! -e "$0.failed" ]; then\n'
+            f'if [ "${{FAIL_STEP:-}}" = {name} ] && [ ! -e "$0.failed" ] && '
+            f'case "$*" in *"{current}.new"*) true;; *) false;; esac; then\n'
             '  : > "$0.failed"; exit 1\n'
             "fi\n"
             f'PATH=${{PATH#*:}}; exec {name} "$@"\n'
@@ -320,11 +395,10 @@ def provision_activation_host(tmp_path):
         'exit "${FAIL_PRUNE:-0}"\n'
     )
     uv.chmod(0o755)
-    activation = activation.replace("/srv/ge-runner-release", str(current))
-    activation = activation.replace("/etc/systemd/system", str(installed))
-    activation = activation.replace("/opt/ge-runner/bin/uv", str(uv))
     executable = tmp_path / "activate.sh"
-    executable.write_text("set -euo pipefail\n" + activation)
+    executable.write_text(
+        f"set -euo pipefail\ncd {tmp_path}\n" + _on_host(activation, tmp_path)
+    )
     source = tmp_path / "source.git"
     _git(tmp_path, "init", "--bare", "-q", str(source))
     env = {
@@ -349,7 +423,7 @@ def test_provision_owns_setup_through_cleanup_or_rollback(
     executable, env, current, old, _, _, calls, cache = provision_activation_host
     script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
     prefix = script.read_text().split("releases=/srv/ge-runner-releases\n", 1)[1]
-    setup = prefix.split("id ge-runner-builder", 1)[0]
+    setup = prefix.split("flock 9\n", 1)[0] + "flock 9\n"
     probe = """
 if flock -n "$cache/provision.lock" true; then
   echo "unlocked" >&2
@@ -389,20 +463,26 @@ def test_failed_provision_restores_previous_release_and_units(
     assert result.returncode == 1
     assert current.resolve() == old
     assert {unit.name for unit in installed.iterdir()} == {
-        "ge-runner-image-builder.service"
+        "ge-runner-image-builder.service",
+        "multi-user.target.wants",
     }
     assert (
         installed / "ge-runner-image-builder.service"
     ).read_text() == "previous ge-runner-image-builder.service"
     assert active.read_text() == "previous ge-runner-image-builder.service"
     assert calls.read_text().splitlines() == [
+        "is-active --quiet ge-runner-image-builder",
+        _INVOCATION_QUERY,
         "daemon-reload",
         "enable ge-runner-image-builder",
         "restart ge-runner-image-builder",
+        _INVOCATION_QUERY,
+        "disable ge-runner-image-builder",
         "daemon-reload",
         "restart ge-runner-image-builder",
     ]
-    assert not list(cache.glob("signer-unit.*"))
+    assert _wanted(installed).is_symlink()
+    assert not list(cache.glob("signer-*"))
     assert not (cache / "uv-calls").exists()
 
 
@@ -410,28 +490,17 @@ def test_failed_provision_restores_previous_release_and_units(
 @pytest.mark.parametrize(
     ("step", "expected"),
     [
-        ("ln", ["daemon-reload", "restart ge-runner-image-builder"]),
-        ("mv", ["daemon-reload", "restart ge-runner-image-builder"]),
-        ("install", ["daemon-reload", "restart ge-runner-image-builder"]),
-        (
-            "daemon-reload",
-            ["daemon-reload", "daemon-reload", "restart ge-runner-image-builder"],
-        ),
-        (
-            "enable",
-            [
-                "daemon-reload",
-                "enable ge-runner-image-builder",
-                "daemon-reload",
-                "restart ge-runner-image-builder",
-            ],
-        ),
+        ("ln", []),
+        ("mv", []),
+        ("install", []),
+        ("daemon-reload", ["daemon-reload"]),
+        ("enable", ["daemon-reload", "enable ge-runner-image-builder"]),
     ],
 )
 def test_failed_unit_activation_restores_previous_release_and_units(
     provision_activation_host, step, expected
 ):
-    """A failure before the restart rolls back like a rejected ready check."""
+    """A failure before the restart rolls back; only a moved link restarts it."""
     executable, env, current, old, installed, active, calls, cache = (
         provision_activation_host
     )
@@ -442,6 +511,7 @@ def test_failed_unit_activation_restores_previous_release_and_units(
         ["bash", str(executable)], env=env, capture_output=True, text=True
     )
     assert result.returncode == 1
+    assert "runner signer provision failed" in result.stderr
     assert "restored previous configuration" in result.stderr
     assert current.resolve() == old
     assert not Path(f"{current}.new").is_symlink()
@@ -449,9 +519,505 @@ def test_failed_unit_activation_restores_previous_release_and_units(
         installed / "ge-runner-image-builder.service"
     ).read_text() == "previous ge-runner-image-builder.service"
     assert active.read_text() == "previous ge-runner-image-builder.service"
-    assert calls.read_text().splitlines() == expected
-    assert not list(cache.glob("signer-unit.*"))
+    made = calls.read_text().splitlines()
+    moved = step not in ("ln", "mv")
+    assert ("restart ge-runner-image-builder" in made) == moved
+    assert made == [
+        "is-active --quiet ge-runner-image-builder",
+        _INVOCATION_QUERY,
+        *expected,
+        _INVOCATION_QUERY,
+        "disable ge-runner-image-builder",
+        "daemon-reload",
+        *(["restart ge-runner-image-builder"] if moved else []),
+    ]
+    assert _wanted(installed).is_symlink()
+    assert not list(cache.glob("signer-*"))
     assert not (cache / "uv-calls").exists()
+
+
+def _wanted(installed):
+    """The fixture's multi-user.target.wants link that enabling the signer creates."""
+    return installed / "multi-user.target.wants" / "ge-runner-image-builder.service"
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+def test_failed_first_install_leaves_no_enablement(provision_activation_host):
+    """A rejected first install stops, disables and removes its candidate unit."""
+    executable, env, current, _, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    current.unlink()
+    (installed / "ge-runner-image-builder.service").unlink()
+    _wanted(installed).unlink()
+    active.unlink()
+    result = subprocess.run(
+        ["bash", str(executable)], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 1, result.stderr
+    assert "restored previous configuration" in result.stderr
+    assert not current.is_symlink()
+    assert not [path for path in installed.rglob("*") if not path.is_dir()]
+    assert not _wanted(installed).is_symlink()
+    assert active.read_text() == "stopped\n"
+    assert calls.read_text().splitlines() == [
+        "daemon-reload",
+        "enable ge-runner-image-builder",
+        "restart ge-runner-image-builder",
+        "stop ge-runner-image-builder",
+        "disable ge-runner-image-builder",
+        "daemon-reload",
+    ]
+    assert not list(cache.glob("signer-*"))
+
+
+def _links(root):
+    """Every symlink under root, by its path below root, with its target."""
+    return {
+        str(path.relative_to(root)): os.readlink(path)
+        for path in root.rglob("*")
+        if path.is_symlink()
+    }
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize("form", ["enabled", "disabled", "runtime", "alias", "linked"])
+def test_failed_update_restores_the_prior_unit_links(provision_activation_host, form):
+    """Rollback recreates the prior links and unit form, never through enable."""
+    executable, env, current, old, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    unit = installed / "ge-runner-image-builder.service"
+    runtime = installed.parent / "runtime"
+    previous = active.read_text()
+    if form != "enabled":
+        _wanted(installed).unlink()
+    if form == "runtime":
+        (runtime / "multi-user.target.wants").mkdir()
+        (runtime / "multi-user.target.wants" / unit.name).symlink_to(unit)
+    elif form == "alias":
+        (installed / "ge-signer.service").symlink_to(unit.name)
+    elif form == "linked":
+        elsewhere = installed.parent / "linked" / unit.name
+        elsewhere.parent.mkdir()
+        unit.rename(elsewhere)
+        unit.symlink_to(elsewhere)
+    before = (_links(installed), _links(runtime))
+    result = subprocess.run(
+        ["bash", str(executable)], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 1, result.stderr
+    assert current.resolve() == old
+    assert (_links(installed), _links(runtime)) == before
+    assert unit.read_text() == previous
+    assert active.read_text() == previous
+    assert calls.read_text().splitlines()[5:] == [
+        _INVOCATION_QUERY,
+        "disable ge-runner-image-builder",
+        "daemon-reload",
+        "restart ge-runner-image-builder",
+    ]
+    assert not list(cache.glob("signer-*"))
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize(
+    ("signal", "step", "first_install"),
+    [
+        ("TERM", "install", False),
+        ("HUP", "daemon-reload", False),
+        ("INT", "daemon-reload", False),
+        ("TERM", "daemon-reload", True),
+        ("KILL", "daemon-reload", False),
+    ],
+)
+def test_interrupted_activation_restores_the_recorded_state(
+    provision_activation_host, signal, step, first_install
+):
+    """A signal mid-activation rolls back; a kill leaves the record for the retry."""
+    executable, env, current, old, installed, active, _, cache = (
+        provision_activation_host
+    )
+    unit = installed / "ge-runner-image-builder.service"
+    previous = unit.read_text()
+    if first_install:
+        current.unlink()
+        unit.unlink()
+        _wanted(installed).unlink()
+        active.unlink()
+    tool = executable.parent / "bin" / ("install" if step == "install" else "systemctl")
+    original = (
+        tool.read_text()
+        if tool.exists()
+        else f'#!/bin/sh\nexec {shutil.which("install")} "$@"\n'
+    )
+    argument = "-m" if step == "install" else step
+    interrupt = (
+        f'if [ "$(readlink "{current}")" = "$RELEASE" ] && '
+        f'[ "$1" = "{argument}" ]; then\n'
+        f'  kill -{signal} "$PPID"; exit 0\n'
+        "fi\n"
+    )
+    tool.write_text(original.replace("#!/bin/sh\n", "#!/bin/sh\n" + interrupt))
+    tool.chmod(0o755)
+    # Background test runners can ignore SIGINT. Model the attended install.
+    result = subprocess.run(
+        ["env", "--default-signal=INT", "bash", str(executable)],
+        env={**env, "FAIL_CANDIDATE": "0"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0, result.stderr
+    assert not (cache / "uv-calls").exists()
+    if signal != "KILL":
+        assert "runner signer provision failed" in result.stderr
+    if signal == "KILL":
+        assert result.returncode == -9
+        assert current.resolve() == Path(env["RELEASE"])
+        assert (cache / "signer-rollback").exists()
+        tool.write_text(original)
+        retry = subprocess.run(
+            ["bash", str(executable)], env=env, capture_output=True, text=True
+        )
+        assert retry.returncode == 1, retry.stderr
+        assert not (cache / "uv-calls").exists()
+    assert not list(cache.glob("signer-*"))
+    if first_install:
+        assert not current.is_symlink()
+        assert not unit.exists()
+        assert not _wanted(installed).is_symlink()
+    else:
+        assert current.resolve() == old
+        assert unit.read_text() == previous
+        assert active.read_text() == previous
+        assert _wanted(installed).is_symlink()
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize(
+    ("prior", "signal", "fail_recovery"),
+    [
+        ("absent", "TERM", False),
+        ("active", "TERM", False),
+        ("stopped", "TERM", False),
+        ("absent", "KILL", False),
+        ("active", "KILL", False),
+        ("absent", "TERM", True),
+    ],
+)
+def test_interrupted_restart_restores_signer_activity(
+    provision_activation_host, prior, signal, fail_recovery
+):
+    """Restore the running state even when recovery resumes on the next install."""
+    executable, env, current, old, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    unit = installed / "ge-runner-image-builder.service"
+    previous = unit.read_text()
+    if prior == "absent":
+        current.unlink()
+        unit.unlink()
+        _wanted(installed).unlink()
+        active.unlink()
+    elif prior == "stopped":
+        active.write_text("stopped\n")
+    recovery = "restart" if prior == "active" else "stop"
+    marker = cache / "signer-rollback"
+    result = subprocess.run(
+        ["bash", str(executable)],
+        env={
+            **env,
+            "FAIL_CANDIDATE": "0",
+            "AFTER_RESTART": signal,
+            "FAIL_RECOVERY": recovery if fail_recovery else "",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == (-9 if signal == "KILL" else 1), result.stderr
+    if signal == "KILL" or fail_recovery:
+        assert marker.exists()
+        assert active.read_text() == (Path(env["here"]) / unit.name).read_text()
+        calls.write_text("")
+        # The retry's candidate fails too, after the replay restored the prior state.
+        retry = subprocess.run(
+            ["bash", str(executable)], env=env, capture_output=True, text=True
+        )
+        assert retry.returncode == 1, retry.stderr
+        replay = {
+            "absent": ["stop", "disable", "daemon-reload"],
+            "active": ["show", "disable", "daemon-reload", "restart"],
+        }[prior]
+        assert calls.read_text().splitlines()[: len(replay)] == [
+            _call(step) for step in replay
+        ]
+    assert active.read_text() == (previous if prior == "active" else "stopped\n")
+    if prior == "absent":
+        assert not current.is_symlink()
+        assert not unit.exists()
+        assert not _wanted(installed).is_symlink()
+    else:
+        assert current.resolve() == old
+        assert unit.read_text() == previous
+        assert _wanted(installed).is_symlink()
+    assert not marker.exists()
+    assert not (cache / "uv-calls").exists()
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize("signal", ["TERM", "KILL"])
+def test_failed_rollback_restart_warns_and_frees_later_runs(
+    provision_activation_host, signal
+):
+    """A prior signer that cannot restart warns once; the record no longer blocks."""
+    executable, env, current, old, installed, active, _, cache = (
+        provision_activation_host
+    )
+    unit = installed / "ge-runner-image-builder.service"
+    previous = unit.read_text()
+    marker = cache / "signer-rollback"
+    env["FAIL_CANDIDATE"] = "0"
+    first = subprocess.run(
+        ["bash", str(executable)],
+        env={**env, "AFTER_RESTART": signal, "FAIL_RECOVERY": "restart"},
+        capture_output=True,
+        text=True,
+    )
+    if signal == "TERM":
+        assert first.returncode == 1, first.stderr
+        assert "runner signer rollback restart failed" in first.stderr
+        assert not marker.exists()
+        assert current.resolve() == old
+        assert unit.read_text() == previous
+        assert _wanted(installed).is_symlink()
+        return
+    assert first.returncode == -9, first.stderr
+    assert marker.exists()
+    retry = subprocess.run(
+        ["bash", str(executable)],
+        env={**env, "FAIL_RECOVERY": "restart"},
+        capture_output=True,
+        text=True,
+    )
+    assert retry.returncode == 0, retry.stderr
+    assert "runner signer rollback restart failed" in retry.stderr
+    assert current.resolve() == Path(env["RELEASE"])
+    assert active.read_text() == unit.read_text() != previous
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize(
+    ("failure", "unread", "stopped"),
+    [
+        ("enable", False, False),
+        ("after-restart", False, True),
+        ("after-restart", True, False),
+    ],
+)
+def test_rollback_without_a_release_link_stops_only_a_process_the_install_started(
+    provision_activation_host, failure, unread, stopped
+):
+    """With no release link, rollback stops a signer only on a new InvocationID."""
+    executable, env, current, _, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    unit = installed / "ge-runner-image-builder.service"
+    previous = unit.read_text()
+    current.unlink()
+    if failure == "enable":
+        env["FAIL_STEP"] = "enable"
+    else:
+        env.update(FAIL_CANDIDATE="0", AFTER_RESTART="TERM")
+    if unread:
+        env["FAIL_INVOCATION_QUERY"] = "1"
+    running = (
+        Path(env["here"]) / unit.name if failure != "enable" else unit
+    ).read_text()
+    result = subprocess.run(
+        ["bash", str(executable)], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 1, result.stderr
+    assert "restored previous configuration" in result.stderr
+    assert not current.is_symlink()
+    assert unit.read_text() == previous
+    assert _wanted(installed).is_symlink()
+    assert active.read_text() == ("stopped\n" if stopped else running)
+    replay = calls.read_text().splitlines()
+    assert replay.count("stop ge-runner-image-builder") == stopped
+    assert replay.count("restart ge-runner-image-builder") == (failure != "enable")
+    assert not list(cache.glob("signer-*"))
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize("fail", [False, True])
+def test_activation_replaces_a_stale_backup_link_instead_of_writing_through_it(
+    provision_activation_host, fail
+):
+    """A backup symlink left by a killed cleanup is replaced, not written through."""
+    executable, env, _, _, installed, _, _, cache = provision_activation_host
+    unit = installed / "ge-runner-image-builder.service"
+    previous = unit.read_text()
+    external = executable.parent / "external.service"
+    external.write_text("operator external unit")
+    (cache / "signer-unit.previous").symlink_to(external)
+    env["FAIL_CANDIDATE"] = str(int(fail))
+    result = subprocess.run(
+        ["bash", str(executable)], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == int(fail), result.stderr
+    assert external.read_text() == "operator external unit"
+    if fail:
+        assert not unit.is_symlink()
+        assert unit.read_text() == previous
+    assert not list(cache.glob("signer-*"))
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+def test_locked_prefix_replays_a_killed_install_before_setup(
+    provision_activation_host,
+):
+    """A rerun replays the record under the lock, before setup or prepare can fail."""
+    executable, env, current, old, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    previous = active.read_text()
+    killed = subprocess.run(
+        ["bash", str(executable)],
+        env={**env, "FAIL_CANDIDATE": "0", "AFTER_RESTART": "KILL"},
+        capture_output=True,
+        text=True,
+    )
+    assert killed.returncode == -9, killed.stderr
+    assert current.resolve() == Path(env["RELEASE"])
+    calls.write_text("")
+    result = _run_locked_prefix(executable, env)
+    assert result.returncode == 0, result.stderr
+    assert current.resolve() == old
+    assert (installed / "ge-runner-image-builder.service").read_text() == previous
+    assert active.read_text() == previous
+    assert _wanted(installed).is_symlink()
+    assert calls.read_text().splitlines() == [
+        _INVOCATION_QUERY,
+        "disable ge-runner-image-builder",
+        "daemon-reload",
+        "restart ge-runner-image-builder",
+    ]
+    assert not list(cache.glob("signer-*"))
+
+
+def _run_locked_prefix(executable, env):
+    """Run provision.sh from its lock through setup's start, as prepare does."""
+    script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
+    prefix = script.read_text().split("releases=/srv/ge-runner-releases\n", 1)[1]
+    locked = prefix.split("id ge-runner-builder", 1)[0]
+    return subprocess.run(
+        ["bash", "-c", "set -euo pipefail\n" + _on_host(locked, executable.parent)],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+def test_replay_after_a_kill_before_the_link_moves_leaves_the_signer_serving(
+    provision_activation_host,
+):
+    """A kill after the record but before any live change replays with no restart."""
+    executable, env, current, old, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    previous = active.read_text()
+    tool = executable.parent / "bin" / "ln"
+    original = tool.read_text()
+    kill = f'case "$*" in *"{current}.new"*) kill -KILL "$PPID"; exit 1;; esac\n'
+    tool.write_text(original.replace("#!/bin/sh\n", "#!/bin/sh\n" + kill, 1))
+    killed = subprocess.run(
+        ["bash", str(executable)],
+        env={**env, "FAIL_CANDIDATE": "0"},
+        capture_output=True,
+        text=True,
+    )
+    assert killed.returncode == -9, killed.stderr
+    assert (cache / "signer-rollback").exists()
+    tool.write_text(original)
+    calls.write_text("")
+    result = _run_locked_prefix(executable, env)
+    assert result.returncode == 0, result.stderr
+    assert current.resolve() == old
+    assert active.read_text() == previous
+    assert _wanted(installed).is_symlink()
+    assert "restart ge-runner-image-builder" not in calls.read_text().splitlines()
+    assert not list(cache.glob("signer-*"))
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+def test_successful_retry_reports_recovery_without_failure(provision_activation_host):
+    """After a killed install, report recovery without declaring the retry failed."""
+    executable, env, current, _, installed, active, _, cache = provision_activation_host
+    env["FAIL_CANDIDATE"] = "0"
+    killed = subprocess.run(
+        ["bash", str(executable)],
+        env={**env, "AFTER_RESTART": "KILL"},
+        capture_output=True,
+        text=True,
+    )
+    assert killed.returncode == -9, killed.stderr
+    assert (cache / "signer-rollback").exists()
+
+    retry = subprocess.run(
+        ["bash", str(executable)], env=env, capture_output=True, text=True
+    )
+
+    assert retry.returncode == 0, retry.stderr
+    assert current.resolve() == Path(env["RELEASE"])
+    assert (
+        active.read_text()
+        == (installed / "ge-runner-image-builder.service").read_text()
+    )
+    assert _wanted(installed).is_symlink()
+    assert not list(cache.glob("signer-*"))
+    assert "restored previous configuration" in retry.stderr
+    assert "failed" not in retry.stderr
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize(
+    "state", ["query-error", "inactive", "unknown", "failed", "activating"]
+)
+def test_rollback_distinguishes_query_error_from_inactivity(
+    provision_activation_host, state
+):
+    """A query error keeps a running signer; every exit-3 state records it stopped."""
+    executable, env, current, old, _, active, calls, cache = provision_activation_host
+    previous = active.read_text()
+    running = state == "query-error"
+    if state == "query-error":
+        env["FAIL_ACTIVITY_QUERY"] = "1"
+    elif state == "unknown":
+        active.unlink()
+    else:
+        active.write_text("stopped\n" if state == "inactive" else state)
+
+    result = subprocess.run(
+        ["bash", str(executable)],
+        env={**env, "FAIL_CANDIDATE": "1"},
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 1, result.stderr
+    assert current.resolve() == old
+    assert active.read_text() == (previous if running else "stopped\n")
+    steps = (
+        ["show", "disable", "daemon-reload", "restart"]
+        if running
+        else ["stop", "disable", "daemon-reload"]
+    )
+    assert calls.read_text().splitlines()[4 + running :] == [
+        _call(step) for step in steps
+    ]
+    assert not list(cache.glob("signer-*"))
 
 
 @pytest.mark.parametrize("failed", [False, True])
@@ -464,18 +1030,13 @@ def test_provision_prunes_uv_cache_only_after_success(
         provision_activation_host
     )
     current.unlink()
-    current.symlink_to(Path(env["RELEASE"]))
+    (installed / "ge-runner-image-builder.service").unlink()
+    _wanted(installed).unlink()
+    active.unlink()
     env["FAIL_CANDIDATE"] = "1" if failed else "0"
     env["FAIL_PRUNE"] = "1" if prune_failed else "0"
-    boundary = "systemctl restart ge-runner-image-builder; }; then"
-    tail = "if ! { " + boundary + executable.read_text().split(boundary, 1)[1]
     result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            "set -euo pipefail\nprevious_release=\nhad_unit=0\n"
-            f'unit="{installed}/ge-runner-image-builder.service"\n' + tail,
-        ],
+        ["bash", str(executable)],
         env=env,
         capture_output=True,
         text=True,
@@ -492,6 +1053,8 @@ def test_provision_prunes_uv_cache_only_after_success(
         else:
             assert result.stderr == ""
         assert calls.read_text().splitlines() == [
+            "daemon-reload",
+            "enable ge-runner-image-builder",
             "restart ge-runner-image-builder",
             "uv cache prune",
         ]
@@ -509,7 +1072,7 @@ def test_provision_quiesces_legacy_release_timer_before_git_setup(tmp_path):
     """The removed release automation is stopped before manual checkout mutation."""
     script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
     content = script.read_text()
-    marker = "for unit in ge-runner-release.timer ge-runner-release.service; do"
+    marker = "for legacy in ge-runner-release.timer ge-runner-release.service; do"
     migration = (
         marker + content.split(marker, 1)[1].split(': "${RELEASE:', 1)[0]
         if marker in content
@@ -614,26 +1177,15 @@ def test_provision_retains_only_current_and_previous_managed_worktrees(
     oldest, previous, candidate = generations
     previous_release = candidate if failure == "repeat" else previous
     current.unlink()
-    current.symlink_to(candidate)
+    current.symlink_to(previous_release)
     env["RELEASE"] = str(candidate)
     env["FAIL_CANDIDATE"] = "1" if failure == "readiness" else "0"
     if failure == "cleanup":
         _git(source, "worktree", "lock", str(oldest))
     if failure == "registry":
         env["source"] = str(tmp_path / "missing-source")
-    backup = tmp_path / "previous-unit"
-    backup.write_text((installed / "ge-runner-image-builder.service").read_text())
-    boundary = "systemctl restart ge-runner-image-builder; }; then"
-    tail = "if ! { " + boundary + executable.read_text().split(boundary, 1)[1]
     result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            "set -euo pipefail\nhad_unit=1\n"
-            f'previous_release="{previous_release}"\n'
-            f'unit="{installed}/ge-runner-image-builder.service"\n'
-            f'backup="{backup}"\n' + tail,
-        ],
+        ["bash", str(executable)],
         env=env,
         capture_output=True,
         text=True,
