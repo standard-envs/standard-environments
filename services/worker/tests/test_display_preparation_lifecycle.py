@@ -1557,11 +1557,13 @@ def _record_passes(monkeypatch) -> list:
     order: list = []
     created = asyncio.create_task
 
-    def record(coroutine):
+    def record(coroutine, **kwargs):
         """Keep the callback a supervised pass closes over."""
-        if coroutine.cr_code.co_name == "invoke":
+        if coroutine.cr_code.co_name == "invoke" and "callback" in (
+            coroutine.cr_frame.f_locals
+        ):
             order.append(coroutine.cr_frame.f_locals["callback"])
-        return created(coroutine)
+        return created(coroutine, **kwargs)
 
     monkeypatch.setattr(asyncio, "create_task", record)
     return order

@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "agent8/sta-1056-worker-hook"
+  at: "2026-12-18T23:57:44.794306Z"
+  kind: reread
+  status: pass
+  method: "Read registration.py identity fields, main.py identity startup selection, activities.py _reconcile_steps, and the edited passages of adr-0062, worker-loop.md and workos-identity-lifecycle.md against them. The rest of each note was not read."
+  details: "identity_startup and identity_recovery on WorkerRegistration replace the built-in identity startup pass and the workos_deletions and workos_revocations reconcile steps; leaving either unset keeps it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent8/sta-1056-worker-hook"
+  at: "2026-12-18T23:57:44.794306Z"
+  kind: reread
+  status: pass
+  method: "Read registration.py identity fields, main.py identity startup selection, activities.py _reconcile_steps, and the edited passages of adr-0062, worker-loop.md and workos-identity-lifecycle.md against them. The rest of each note was not read."
+  details: "identity_startup and identity_recovery on WorkerRegistration replace the built-in identity startup pass and the workos_deletions and workos_revocations reconcile steps; leaving either unset keeps it."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8/sta-1056-worker-hook"
+  at: "2026-12-18T23:57:44.794306Z"
+  kind: reread
+  status: pass
+  method: "Read registration.py identity fields, main.py identity startup selection, activities.py _reconcile_steps, and the edited passages of adr-0062, worker-loop.md and workos-identity-lifecycle.md against them. The rest of each note was not read."
+  details: "identity_startup and identity_recovery on WorkerRegistration replace the built-in identity startup pass and the workos_deletions and workos_revocations reconcile steps; leaving either unset keeps it."
