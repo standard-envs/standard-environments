@@ -75,7 +75,7 @@ _projection_semaphore_lock = Lock()
 
 @dataclass(frozen=True, slots=True)
 class TaskWorkspace:
-    """Task content with the caller’s edit, private-save and execution capabilities."""
+    """Task content with the caller’s edit, save, execution and gate capabilities."""
 
     task: Task
     validity_gate: ValidityGateResult | None
@@ -85,6 +85,7 @@ class TaskWorkspace:
     can_edit: bool
     can_save_private: bool = False
     can_run: bool = False
+    can_run_gate: bool = False
 
 
 def _read_text(path: TaskPath, *, label: str) -> str:
@@ -315,6 +316,7 @@ async def read_task_workspace(
         task_toml=task_toml,
         criteria=criteria,
         can_run=capabilities.can_run,
+        can_run_gate=capabilities.can_run_gate,
         can_save_private=capabilities.can_save_private,
         can_edit=(
             task.superseded_by_task_id is None

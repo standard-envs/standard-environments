@@ -307,6 +307,7 @@ class TaskWorkspaceRead(BaseModel):
     can_edit: bool
     can_save_private: bool = False
     can_run: bool = False
+    can_run_gate: bool = False
 
 
 class DraftCriterionUpdate(BaseModel):

@@ -285,6 +285,25 @@ it("shows every section to a viewer who may not run the task, with Run disabled"
   expect(runActions[0]).toHaveAttribute("title", "You do not have permission to run this task.");
 });
 
+const OFFERABLE_GATE: Task["gate"] = [
+  { id: "schema", label: "schema valid", kind: "check", status: "pass" },
+  { id: "nop", label: "nop 0.0", kind: "check", status: "not_run", offerable: true },
+  { id: "oracle", label: "oracle 1.0", kind: "check", status: "not_run", offerable: true },
+];
+
+it("hides Run nop → oracle from a non-author when the server withholds the gate capability", async () => {
+  const task = { ...TASK, gate: OFFERABLE_GATE, canRun: true, canRunGate: false } as Task;
+  renderTaskPage(task);
+  await screen.findByRole("region", { name: "Gate checks" });
+  expect(screen.queryByRole("button", { name: "Run nop → oracle" })).toBeNull();
+});
+
+it("offers Run nop → oracle when the server grants the gate capability", async () => {
+  const task = { ...TASK, gate: OFFERABLE_GATE, canRun: true, canRunGate: true } as Task;
+  renderTaskPage(task);
+  expect(await screen.findByRole("button", { name: "Run nop → oracle" })).toBeInTheDocument();
+});
+
 it("lets the reader resize the definition and run panes, keeping the split per browser", async () => {
   localStorage.removeItem("ge.task-pane-share");
   renderTaskPage();

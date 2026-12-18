@@ -23,6 +23,7 @@ from ge_api.services.task_access import (
     unapproved_origin,
     visible_to,
 )
+from ge_api.services.task_capabilities import read_task_capabilities
 from ge_core.models.task import SHARE_SCOPED, TaskProvenance
 from ge_core.ports.identity import Principal, Role
 
@@ -128,6 +129,46 @@ def test_may_run_task_checks_author_admin_or_benchmark_reference() -> None:
     assert may_run_task(author, private_task) is True
     assert may_run_task(stranger, private_task) is False
     assert may_run_task(stranger, imported_ref) is True
+
+
+async def test_read_task_capabilities_projects_gate_spend_separately() -> None:
+    """Execution access does not grant the gate; may_run_task decides can_run_gate."""
+
+    class _Session:
+        """Answer the execution predicate true, as for a visible org member."""
+
+        async def scalar(self, _statement: Any) -> bool:
+            """Return execution permission for the capability projection."""
+            return True
+
+    from ge_core.models.task import TaskVisibility
+
+    session = _Session()
+    author = Principal(user_id="author-1", role=Role.CONTRIBUTOR)
+    other = Principal(user_id="other-1", role=Role.CONTRIBUTOR)
+    admin = Principal(user_id="op-1", role=Role.ADMIN)
+    private_shared = Task(
+        contributor_id="author-1",
+        provenance=TaskProvenance.CONTRIBUTED,
+        visibility=TaskVisibility.BENCHMARK,
+    )
+    imported_ref = Task(
+        contributor_id="author-1",
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        visibility=TaskVisibility.BENCHMARK,
+    )
+
+    non_author = await read_task_capabilities(session, private_shared, other)
+    assert non_author.can_run is True
+    assert non_author.can_run_gate is False
+    for principal, task, expected in (
+        (author, private_shared, True),
+        (admin, private_shared, True),
+        (other, imported_ref, True),
+    ):
+        capabilities = await read_task_capabilities(session, task, principal)
+        assert capabilities.can_run is True
+        assert capabilities.can_run_gate is expected
 
 
 def _assert_contributor_common_branches(branches: list[str], scoped: str) -> None:

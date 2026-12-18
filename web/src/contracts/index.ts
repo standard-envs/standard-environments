@@ -891,6 +891,8 @@ export interface Task {
   readonly canEdit?: boolean;
   readonly canSavePrivate?: boolean;
   readonly canRun?: boolean;
+  /** `may_run_task`: the caller may start the task's nop/oracle gate. */
+  readonly canRunGate?: boolean;
   /** Where the task's bytes are stored; a draft untouched since this version has it as its manifest. */
   readonly archiveDigest?: string | null;
   /** The workspace read's raw task.toml and its parsed form; null when it no longer parses. */

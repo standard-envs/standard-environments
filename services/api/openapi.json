@@ -31080,6 +31080,11 @@
             "title": "Can Run",
             "type": "boolean"
           },
+          "can_run_gate": {
+            "default": false,
+            "title": "Can Run Gate",
+            "type": "boolean"
+          },
           "can_save_private": {
             "default": false,
             "title": "Can Save Private",
@@ -32154,6 +32159,11 @@
           "can_run": {
             "default": false,
             "title": "Can Run",
+            "type": "boolean"
+          },
+          "can_run_gate": {
+            "default": false,
+            "title": "Can Run Gate",
             "type": "boolean"
           },
           "can_save_private": {
