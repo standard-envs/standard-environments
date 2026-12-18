@@ -1089,49 +1089,75 @@ class BuilderTools:
             return _refused("not_confirmed")
         details = BenchmarkFields(**listing.experiment["fields"])
         created = self.conversation.built_benchmark_id is None
-        try:
-            target, checked_org, made_here = await self._target(lists, listing, details)
-        except SpendRefused:
-            await self.db.rollback()
-            raise
-        if isinstance(target, dict):
-            return target
-        benchmark_id = target.benchmark_id
-        live = await self._members(benchmark_id)
-        edited = await self._page_edit(lists, listing, benchmark_id, live)
-        if edited is not None:
-            return edited
-        # Review (PR 2801): this request reuses the lock's file verdicts, true or false;
-        # access is read once, as the route's check is not repeated after its wait.
-        # Review finding shown invalid (PR 2801): an Update writes files in place only
-        # when its merge equals the fork's hashed files, so only on a fork already
-        # edited from its origin. That fork is judged false before and after, so the
-        # lock's verdict cannot go stale across the wait.
-        files = None if self.lock is None else self.lock.files
-        statuses, missing = await _missing(
-            self.db, self.principal, self.storage, listing, live, files
+        fresh = created and not (
+            listing.result.get("benchmark_id") or listing.experiment["keep"]
         )
-        chunk = missing[:FORK_BATCH_LIMIT]
-        found = await catalog_tasks(self.db, chunk)
-        stale = await self._stale([item for item in chunk if item not in found])
-        try:
-            forks, refused = await self._fork(
-                benchmark_id,
-                [item for item in chunk if item in found],
-                list(live),
-                checked_organization=checked_org,
-                policy_checked=made_here,
+        # Fresh targets ask the fork policy only after _missing and catalog_tasks
+        # find an eligible pick; stale-only chunks stay building without the benchmark.
+        files = None if self.lock is None else self.lock.files
+        if fresh:
+            statuses, missing = await _missing(
+                self.db, self.principal, self.storage, listing, {}, files
             )
-        except MembersChanged:
-            written = [str(task_id) for task_id in live]
-            return await self._members_changed(
-                await self._members(benchmark_id), written
-            )
-        except CustomBenchmarkConflict:
-            return _refused("archived")
-        except SpendRefused:
-            await self.db.rollback()
-            raise
+            chunk = missing[:FORK_BATCH_LIMIT]
+            found = await catalog_tasks(self.db, chunk)
+            stale = await self._stale([item for item in chunk if item not in found])
+            eligible = [item for item in chunk if item in found]
+        if fresh and not eligible:
+            target: CustomBenchmark | dict[str, Any] | None = None
+            benchmark_id: UUID | None = None
+            checked_org: UUID | None = None
+            made_here = False
+            live: dict[UUID, sa.Row[Any]] = {}
+            created_benchmark: CustomBenchmark | None = None
+        else:
+            try:
+                target, checked_org, made_here = await self._target(
+                    lists, listing, details
+                )
+            except SpendRefused:
+                await self.db.rollback()
+                raise
+            if isinstance(target, dict):
+                return target
+            benchmark_id = target.benchmark_id
+            created_benchmark = target if made_here else None
+            live = await self._members(benchmark_id)
+            if not fresh:
+                edited = await self._page_edit(lists, listing, benchmark_id, live)
+                if edited is not None:
+                    return edited
+                # Review (PR 2801): reuse the lock's file verdicts; an Update changes
+                # files in place only on a fork edited from its origin, judged false.
+                statuses, missing = await _missing(
+                    self.db, self.principal, self.storage, listing, live, files
+                )
+                chunk = missing[:FORK_BATCH_LIMIT]
+                found = await catalog_tasks(self.db, chunk)
+                stale = await self._stale([item for item in chunk if item not in found])
+                eligible = [item for item in chunk if item in found]
+        if benchmark_id is None:
+            forks: dict[UUID, Task] = {}
+            refused: dict[str, dict[str, Any]] = {}
+        else:
+            try:
+                forks, refused = await self._fork(
+                    benchmark_id,
+                    eligible,
+                    list(live),
+                    checked_organization=checked_org,
+                    policy_checked=made_here,
+                )
+            except MembersChanged:
+                written = [str(task_id) for task_id in live]
+                return await self._members_changed(
+                    await self._members(benchmark_id), written
+                )
+            except CustomBenchmarkConflict:
+                return _refused("archived")
+            except SpendRefused:
+                await self.db.rollback()
+                raise
         added = {str(parent): fork.task_id for parent, fork in forks.items()}
         statuses |= stale | refused
         statuses |= {
@@ -1139,11 +1165,14 @@ class BuilderTools:
             for parent, fork_id in added.items()
         }
         remaining = len(missing) - len(chunk)
-        if created and not forks and remaining:
+        if created and not forks and remaining and created_benchmark is not None:
             # No fork marked this new benchmark and no finish follows, so its board,
             # which says it is empty, is marked here.
-            await mark_member_boards(self.db, target)
+            await mark_member_boards(self.db, created_benchmark)
         if not remaining:
+            if benchmark_id is None:
+                await self.db.rollback()
+                return _refused("nothing_left", picks=statuses)
             undone = await self._finish(
                 lists, listing, statuses, benchmark_id, list(live)
             )
@@ -1153,11 +1182,13 @@ class BuilderTools:
         listing.result = jsonable_encoder(
             {
                 "benchmark_id": benchmark_id,
-                "members": list(await self._members(benchmark_id)),
+                "members": list(await self._members(benchmark_id))
+                if benchmark_id is not None
+                else [],
                 "picks": statuses,
                 # A list's fields land when it makes the benchmark or finishes, never
                 # on a chunk between, so a later list must not read them as stored.
-                "fields_written": created
+                "fields_written": made_here
                 or not remaining
                 or listing.result.get("fields_written", False),
             }
