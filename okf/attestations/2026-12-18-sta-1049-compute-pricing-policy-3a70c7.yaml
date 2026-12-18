@@ -1,0 +1,135 @@
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:00.773457Z"
+  kind: reread
+  status: pass
+  method: "Read the full ADR before editing and re-read changed lines 68-100 and 112-135 after editing against ge_api.services.compute_accounting, create_app, cli.main, worker serve, metering and compute_usage. Other sections were not re-read after editing."
+  details: "Adds the STA-1049 ComputeAccounting split bullet and extends process binding to launch_admission plus compute_accounting, with public default unchanged and reconciliation outside the seam."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:03.240283Z"
+  kind: reread
+  status: pass
+  method: "Read the added covers path and edited lines 251-262 after editing, plus the surrounding launch, close and payer passages against compute_accounting.py, compute_usage.py, metering.py and run_group_retries.py; other sections were not re-read."
+  details: "Records the process-bound ComputeAccounting policy, bound behavior, unpriced ownership, public default unchanged, and write_estimates/billing job outside the seam until STA-1049-PRIVATE."
+- note: "okf/runbooks/worker-loop.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:05.769850Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines 470-478 after editing and the surrounding start/inspect section against worker/main.py, registration.py and compute_accounting.py; other sections were not re-read."
+  details: "Records compute_accounting= passed to worker main/run/serve, bound alongside admission before queues, with public default unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:13.626084Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/architectures/live-events.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:16.037939Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:18.481500Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:20.995988Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/architectures/run-submission.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:23.446995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:25.921369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:28.354127Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:30.778929Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:33.210572Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:35.633203Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/runbooks/incident-response.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:38.062299Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:40.469729Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:42.913073Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:45.385419Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/architectures/task-qa.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:47.886081Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:50.329352Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:52.788044Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:55.257757Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:36:57.686969Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."

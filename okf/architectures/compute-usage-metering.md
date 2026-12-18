@@ -57,6 +57,7 @@ covers:
   - "services/api/src/ge_api/db/tables/stripe_billing.py"
   - "services/api/src/ge_api/routers/charges.py"
   - "services/api/src/ge_api/routers/compute_usage.py"
+  - "services/api/src/ge_api/services/compute_accounting.py"
   - "services/api/src/ge_api/services/compute_charges.py"
   - "services/api/src/ge_api/services/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage_projection.py"
@@ -246,6 +247,19 @@ goes ahead, since the books never refuse a run; a failed Cloud Run close is logg
 same way and leaves the attempt open; Task QA backfill can close it when the
 generation has a broker heartbeat. A missed Batch record shows up as an
 unmatched bill line, and a missed Cloud Run record on the Cloud Run by day view.
+
+A deployment may bind a `ComputeAccounting` policy through
+`ge_api.main.create_app(compute_accounting=...)`,
+`ge_worker.main.main/run/serve(compute_accounting=...)` and
+`ge_api.cli.main(compute_accounting=...)` (`ge_api.services.compute_accounting`,
+STA-1049). With one bound, `_launch_rates` asks it for the launch-day cost and
+marked-up charge rates, `record_close` stores its payer decision and rule version
+and asks `record_close_accounting` for the winning close's estimate and ledger/Stripe
+writes, `current_markup` asks it for the markup row, and run-group retries read its
+payer. The policy owns the unpriced check and returns `(None, None)`; with no policy
+bound, the public pricing, markup, payer and close-accounting functions run unchanged.
+Public reconciliation and backfill (`write_estimates`, the billing job) stay outside
+this seam until STA-1049-PRIVATE replaces them.
 
 A close carries what the attempt used when its lane measured it. `record_launch` fixes
 `cost_micros_per_second` and `charge_micros_per_second` (exact `Numeric` micro-dollars per second,

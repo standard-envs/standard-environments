@@ -52,7 +52,8 @@ class ComputeAccounting(Protocol):
     async def launch_rates(
         self, session: AsyncSession, shape: AttemptShape, started_at: datetime
     ) -> tuple[Decimal | None, Decimal | None]:
-        """Cost and marked-up charge in micro-dollars per second at launch."""
+        """Cost and marked-up charge in micro-dollars per second at launch;
+        `(None, None)` when the shape is unpriced."""
         ...
 
     async def current_markup(self, session: AsyncSession, today: date) -> Markup | None:

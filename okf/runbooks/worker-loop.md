@@ -471,6 +471,12 @@ Pass `launch_admission=` to `ge_worker.main.main`, `run` or `serve` to use the
 [same admission policy as the API](../adrs/adr-0062-public-core-private-hosted-boundary.md).
 The worker binds it before selecting queues so background launches inherit it.
 
+Pass `compute_accounting=` to the same functions to bind the deployment's
+[`ComputeAccounting` policy](../architectures/compute-usage-metering.md) (STA-1049).
+The worker binds it alongside admission before selecting queues, so launches,
+closes and child tasks inherit it; with nothing bound, public pricing, markup,
+payer and close accounting run unchanged.
+
 To add handlers, pass `factory=` to `ge_worker.main.main`, `run` or `serve`.
 The factory takes a `WorkerContext` and returns an async context manager that
 yields a `WorkerRegistration` (both in `ge_worker.registration`). It opens once
