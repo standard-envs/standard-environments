@@ -135,3 +135,26 @@ def test_authored_download_includes_the_trial_settings():
 
     result = team_plans.plan_version(TEAM, team_plans.LineupChoices(), 1, 1)
     assert tomllib.loads(result.experiment) == {"rounds": 1, "concurrency": 1}
+
+
+async def test_plan_version_runs_outside_the_event_loop(monkeypatch, bundle_storage):
+    """Parsing and counting one workflow must leave the event loop available."""
+    import threading
+
+    task = uuid4()
+    digests = {task: await stored(bundle_storage, TEAM)}
+    monkeypatch.setattr(
+        team_plans, "read_visible_task_digests", AsyncMock(return_value=digests)
+    )
+    loop_thread = threading.get_ident()
+    original = team_plans.plan_version
+
+    def checked(*args):
+        """Check the thread at the point CPU work begins."""
+        assert threading.get_ident() != loop_thread
+        return original(*args)
+
+    monkeypatch.setattr(team_plans, "plan_version", checked)
+    plan = team_plans.TeamPlanRequest.model_validate({"tasks": {str(task): {}}})
+    result = await team_plans.plan_tasks(plan, object(), AsyncMock(), bundle_storage)
+    assert result.trials == "1"

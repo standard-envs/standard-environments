@@ -265,3 +265,43 @@ def test_fixed_command_keeps_original_seat_metadata():
     targets = list(lineups(team, plan))
     assert len(targets) == 2
     assert targets[0][1] == team
+
+
+def test_sparse_choices_do_not_retain_roster_per_lineup():
+    """Keep only changed seats and one label per uniform choice while counting."""
+    from ge_cli_core.team import LineupPlan
+
+    names = [f"s{i}" for i in range(100)]
+    team = {"members": [{"name": name, "cli": name} for name in names]}
+    plan = LineupPlan(
+        team,
+        Experiment(uniform=names, mixed=[{}] * 100 + [{name: "s0"} for name in names]),
+    )
+    assert plan.count == 200
+    assert sum(1 if isinstance(row, str) else len(row) for row in plan.explicit) == 199
+
+
+def test_sparse_choices_overlap_linked_and_fixed_seats():
+    """Repair a split linked group or change a fixed seat and check the union."""
+    from ge_cli_core.team import LineupPlan
+
+    plan = LineupPlan(
+        _team(),
+        Experiment.model_validate(
+            {
+                "authored": True,
+                "uniform": ["right", "left"],
+                "axes": [
+                    {"seats": ["lead", "left"], "choices": ["lead", "left", "right"]}
+                ],
+                "mixed": [
+                    {"lead": "left"},
+                    {"right": "left"},
+                    {"lead": "right", "left": "right"},
+                    {"left": "lead"},
+                ],
+            }
+        ),
+    )
+    assert plan.count == 6
+    assert len({digest for digest, _ in plan.targets()}) == 6

@@ -1,5 +1,6 @@
 """Read a private team's launch choices and count trials without creating jobs."""
 
+import asyncio
 from itertools import batched
 from uuid import UUID
 
@@ -139,8 +140,12 @@ async def plan_tasks(
                         storage, entry, max_bytes=MAX_FILE_BYTES
                     )
                     try:
-                        task = plan_version(
-                            raw, body.tasks[task_id], body.rounds, body.concurrency
+                        task = await asyncio.to_thread(
+                            plan_version,
+                            raw,
+                            body.tasks[task_id],
+                            body.rounds,
+                            body.concurrency,
                         )
                     except (ValueError, TypeError) as exc:
                         raise HTTPException(

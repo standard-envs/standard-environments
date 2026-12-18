@@ -5564,7 +5564,10 @@ Hidden tasks return 404, unavailable files 409, and invalid choices 422.
 Each team returns the public roster, the CLI experiment and decimal strings for
 lineups and trials. Ordinary versions return null and add no trials. A linked
 group varies as one axis. The total is the sum over versions of distinct
-lineups times rounds. This endpoint never creates jobs, run groups or ledger
+lineups times rounds. A worker thread parses and counts each version. The planner
+indexes linked groups once and stores only changed seats for mixed choices.
+A uniform lineup uses one profile name until the CLI expands it.
+This endpoint never creates jobs, run groups or ledger
 entries. The Bespoke submission route below remains separate.
 
 ## Multi-agent team submission (2026-12-08, STA-571)

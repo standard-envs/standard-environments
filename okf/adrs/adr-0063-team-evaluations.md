@@ -61,7 +61,8 @@ version and shows the sum of trial counts before anyone allocates a machine.
 The CLI previews one task's lineups. It groups identical runtimes on each axis
 before counting combinations. A command template counts only the model
 and reasoning arguments it consumes, including reasoning inside a model name.
-An implicit command takes a model. Preserve original fields on unchanged seats. It counts explicit choices outside the grid once.
+An implicit command takes a model. Preserve original fields on unchanged seats. It counts explicit choices outside the grid once. Count from changed seats and
+linked group membership. Build full rosters only when streaming CLI targets.
 `--summary` returns these counts directly. Full output streams each distinct target. Import, stored version identity, seat playback
 and grade display can be checked independently of a hosted run. The private runtime
 distribution, provider routing, Batch launch, experiment scheduling and comparison

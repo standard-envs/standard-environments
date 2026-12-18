@@ -172,3 +172,15 @@
   kind: reread
   status: pass
   method: "Checked the command placeholder rules in TeamSeat and LineupPlan against the guides, roster editor and CLI tests. Read the REST mark rules, regenerated the inventory and verified that the preview is a read."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T15:05:17.359788Z"
+  kind: reread
+  status: pass
+  method: "Compared the team workflow sections to LineupPlan and plan_tasks. Checked sparse counts, linked groups, emitted targets and event loop isolation in CLI and API tests."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T15:05:17.359788Z"
+  kind: reread
+  status: pass
+  method: "Compared the team workflow sections to LineupPlan and plan_tasks. Checked sparse counts, linked groups, emitted targets and event loop isolation in CLI and API tests."

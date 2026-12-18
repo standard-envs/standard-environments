@@ -8,6 +8,7 @@ import json
 import math
 import re
 import tomllib
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -92,14 +93,13 @@ class Experiment(LineupChoices):
     rounds: PositiveInt = 1
     concurrency: PositiveInt = 1
 
-    def explicit(self, seats: set[str]) -> Iterator[dict[str, str]]:
+    def explicit(self) -> Iterator[str | dict[str, str]]:
         """Yield the selections outside the Cartesian grid in authored order."""
         if self.authored or (
             self.authored is None and not (self.uniform or self.mixed or self.axes)
         ):
             yield {}
-        for choice in self.uniform:
-            yield dict.fromkeys(seats, choice)
+        yield from self.uniform
         yield from self.mixed
 
 
@@ -171,6 +171,50 @@ def _profiles(
     return profiles
 
 
+_Row = str | frozenset[tuple[str, str]]
+
+
+class _Grid:
+    """Index linked groups once so overlap checks visit only changed seats."""
+
+    def __init__(
+        self,
+        base: dict[str, str],
+        axes: list[tuple[list[str], tuple[str, ...]]],
+        fixed: set[str],
+    ) -> None:
+        """Record how many overrides each group needs to reach each option."""
+        self.groups: dict[str, int] = {}
+        self.needed: dict[tuple[int, str], int] = {}
+        self.invalid: set[int] = set()
+        self.uniform = Counter(base[s] for s in fixed)
+        self.required = len(axes) + len(fixed)
+        for index, (seats, options) in enumerate(axes):
+            self.groups.update(dict.fromkeys(seats, index))
+            counts = Counter(base[s] for s in seats)
+            self.uniform.update(options)
+            if not any(counts[v] == len(seats) for v in options):
+                self.invalid.add(index)
+            for v in options:
+                self.needed[index, v] = len(seats) - counts[v]
+
+    def contains(self, row: _Row) -> bool:
+        """Changed groups must agree and cover every invalid group."""
+        if isinstance(row, str):
+            return self.uniform[row] == self.required
+        choices: dict[int, str] = {}
+        counts: Counter[int] = Counter()
+        for seat, value in row:
+            group = self.groups.get(seat)
+            if group is None or choices.setdefault(group, value) != value:
+                return False
+            counts[group] += 1
+        return self.invalid.issubset(choices.keys()) and all(
+            self.needed.get((group, value)) == counts[group]
+            for group, value in choices.items()
+        )
+
+
 class LineupPlan:
     """Count the union of explicit choices and a grid without expanding the grid."""
 
@@ -210,39 +254,52 @@ class LineupPlan:
         self.count = (
             math.prod(len(options) for _, options in self.axes) if self.axes else 0
         )
-        self.explicit: dict[tuple[str, ...], None] = {}
-        for overrides in plan.explicit(seats):
-            if unknown := overrides.keys() - seats:
-                raise ValueError(f"unknown or scripted seats: {sorted(unknown)}")
-            row = self.base | {k: choice(v) for k, v in overrides.items()}
-            identity = tuple(row.values())
+        self.base_counts = Counter(self.base.values())
+        grid = _Grid(self.base, self.axes, fixed) if self.axes else None
+        self.explicit: dict[_Row, None] = {}
+        for overrides in plan.explicit():
+            if isinstance(overrides, str):
+                identity: _Row = choice(overrides)
+            else:
+                if unknown := overrides.keys() - seats:
+                    raise ValueError(f"unknown or scripted seats: {sorted(unknown)}")
+                identity = self._identity({k: choice(v) for k, v in overrides.items()})
             if identity in self.explicit:
                 continue
             self.explicit[identity] = None
-            in_grid = (
-                self.axes
-                and all(row[s] == self.base[s] for s in fixed)
-                and all(
-                    row[group[0]] in options
-                    and all(row[s] == row[group[0]] for s in group)
-                    for group, options in self.axes
-                )
-            )
-            if not in_grid:
+            if not grid or not grid.contains(identity):
                 self.count += 1
         if not self.count:
             raise ValueError("the experiment must select at least one lineup")
 
+    def _identity(self, row: dict[str, str]) -> _Row:
+        """Use one profile for a uniform lineup or just the changed seats."""
+        changes = frozenset((s, v) for s, v in row.items() if self.base[s] != v)
+        if not changes:
+            return (
+                next(iter(self.base_counts)) if len(self.base_counts) == 1 else changes
+            )
+        value = next(iter(changes))[1]
+        if self.base_counts[value] + len(changes) == len(self.base) and all(
+            v == value for _, v in changes
+        ):
+            return value
+        return changes
+
     def assignments(self) -> Iterator[dict[str, str]]:
         """Only explicit targets can overlap the normalized grid."""
         for row in self.explicit:
-            yield dict(zip(self.seats, row, strict=True))
+            yield (
+                dict.fromkeys(self.seats, row)
+                if isinstance(row, str)
+                else self.base | dict(row)
+            )
         if self.axes:
             for values in itertools.product(*(options for _, options in self.axes)):
                 assigned = self.base.copy()
                 for (group, _), value in zip(self.axes, values, strict=True):
                     assigned.update(dict.fromkeys(group, value))
-                if tuple(assigned.values()) not in self.explicit:
+                if self._identity(assigned) not in self.explicit:
                     yield assigned
 
     def targets(self) -> Iterator[tuple[str, dict[str, Any]]]:
