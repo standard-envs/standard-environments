@@ -414,43 +414,14 @@ async def fork_names(
     return names
 
 
-async def fork_for_user(
+async def lock_fork_sources(
     session: AsyncSession,
-    storage: ObjectStorage,
     principal: Principal,
     task_ids: Sequence[UUID],
     *,
     benchmark_id: UUID | None = None,
-    new_benchmark: BenchmarkFields | None = None,
-    expected_task_ids: Sequence[UUID] | None = None,
-    within: frozenset[tuple[str, str]] | None = None,
-    organization_id: UUID | None = None,
-    check_fork_policy: bool = True,
-) -> ForkBatch:
-    """Fork runnable tasks under the caller's org, optionally into a benchmark holding
-    exactly `expected_task_ids`. Accepted only from an accepted, ungenerated parent."""
-    sources = list(
-        await session.scalars(sa.select(Task).where(Task.task_id.in_(task_ids)))
-    )
-    names = await fork_names(
-        session, principal.user_id, [(task.task_id, task.name) for task in sources]
-    )
-    if within is not None:
-        outside = [
-            task
-            for task in sources
-            if (task.org, task.name) not in within
-            or (principal.user_id, names[task.task_id]) not in within
-        ]
-        if outside:
-            # A parent or fork name outside the caller's lock set fails the whole call;
-            # a retry locks again from what it reads then.
-            ids = ", ".join(sorted(str(task.task_id) for task in outside))
-            raise ForkSetChanged(f"tasks {ids} changed; build again")
-    identities = {(task.org, task.name) for task in sources}
-    identities.update((principal.user_id, name) for name in names.values())
-    await lock_task_identities(session, identities)
-    # Identity precedes task rows, matching deletion and authoring lock order.
+) -> dict[UUID, Task]:
+    """Lock source tasks, granting/target benchmarks, and recheck runnable access."""
     parents = {
         task.task_id: task
         for task in await session.scalars(
@@ -490,6 +461,49 @@ async def fork_for_user(
     missing = [str(task_id) for task_id in task_ids if task_id not in visible]
     if missing:
         raise ForkSourceMissing(f"no visible task {', '.join(missing)}")
+    return parents
+
+
+async def fork_for_user(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    task_ids: Sequence[UUID],
+    *,
+    benchmark_id: UUID | None = None,
+    new_benchmark: BenchmarkFields | None = None,
+    expected_task_ids: Sequence[UUID] | None = None,
+    within: frozenset[tuple[str, str]] | None = None,
+    organization_id: UUID | None = None,
+    check_fork_policy: bool = True,
+) -> ForkBatch:
+    """Fork runnable tasks under the caller's org, optionally into a benchmark holding
+    exactly `expected_task_ids`. Accepted only from an accepted, ungenerated parent."""
+    sources = list(
+        await session.scalars(sa.select(Task).where(Task.task_id.in_(task_ids)))
+    )
+    names = await fork_names(
+        session, principal.user_id, [(task.task_id, task.name) for task in sources]
+    )
+    if within is not None:
+        outside = [
+            task
+            for task in sources
+            if (task.org, task.name) not in within
+            or (principal.user_id, names[task.task_id]) not in within
+        ]
+        if outside:
+            # A parent or fork name outside the caller's lock set fails the whole call;
+            # a retry locks again from what it reads then.
+            ids = ", ".join(sorted(str(task.task_id) for task in outside))
+            raise ForkSetChanged(f"tasks {ids} changed; build again")
+    identities = {(task.org, task.name) for task in sources}
+    identities.update((principal.user_id, name) for name in names.values())
+    await lock_task_identities(session, identities)
+    # Identity precedes task rows, matching deletion and authoring lock order.
+    parents = await lock_fork_sources(
+        session, principal, task_ids, benchmark_id=benchmark_id
+    )
     if check_fork_policy:
         organization_id = await admit_fork(session, user_id=principal.user_id)
 

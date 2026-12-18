@@ -442,6 +442,8 @@ class _Store:
         db.undo.append(partial(setattr, self, "created", before))
         db.undo.append(partial(setattr, self, "organization_ids", before_orgs))
         self.created.append((details, mark))
+        # Review finding shown invalid: test_benchmark_builder_build.py:711 asserts
+        # organization_ids; writes() covers this call through created, undone above.
         self.organization_ids.append(organization_id)
         return self.benchmark
 

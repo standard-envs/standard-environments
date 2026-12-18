@@ -196,7 +196,12 @@ from ge_api.services.fork_admission import (
 )
 from ge_api.services.fork_run_returns import revalidate_returns
 from ge_api.services.fork_taxonomy_backfill import backfill_fork_taxonomy
-from ge_api.services.forks import ForkRefused, fork_task
+from ge_api.services.forks import (
+    ForkRefused,
+    ForkSourceMissing,
+    fork_task,
+    lock_fork_sources,
+)
 from ge_api.services.gate import (
     NOP_AGENT,
     GateRunRefused,
@@ -307,7 +312,6 @@ from ge_api.services.verifier_details_backfill import (
     backfill_verifier_details,
     preview_grader_refusals,
 )
-from ge_api.services.visibility import runnable_to
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.adapters.dev_identity import DevHeaderIdentity
@@ -5302,13 +5306,13 @@ async def _run_fork(args: argparse.Namespace) -> int:
         if parent is None:
             print(f"error: no task {args.task_id}", file=sys.stderr)
             return 2
-        if hosted and not await session.scalar(
-            sa.select(sa.literal(True)).where(
-                Task.task_id == parent.task_id, runnable_to(principal)
-            )
-        ):
-            print(f"error: no runnable task {args.task_id}", file=sys.stderr)
-            return 2
+        if hosted:
+            try:
+                parents = await lock_fork_sources(session, principal, [parent.task_id])
+            except ForkSourceMissing:
+                print(f"error: no runnable task {args.task_id}", file=sys.stderr)
+                return 2
+            parent = parents[parent.task_id]
         try:
             organization_id = await admit_fork(session, user_id=principal.user_id)
             result = await fork_task(

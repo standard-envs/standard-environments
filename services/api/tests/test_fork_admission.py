@@ -888,7 +888,7 @@ async def test_hosted_operator_requires_a_runnable_source(
 ) -> None:
     """A policy-bound operator fork refuses a source the subject cannot run."""
     parent = _task("alpha")
-    session = _Session(scalar=[None])
+    session = _Session(scalars=[[parent], []])
     fork_spy, _ensure_user = _hosted_operator(monkeypatch, session)
     session.gets[(Task, parent.task_id)] = parent
     monkeypatch.setattr(
@@ -899,6 +899,29 @@ async def test_hosted_operator_requires_a_runnable_source(
     policy = AsyncMock(side_effect=AssertionError("policy asked for unrunnable source"))
     with fork_admission_scope(policy):
         assert await cli._run_fork(_fork_args(parent)) == 2
+    fork_spy.assert_not_awaited()
+    policy.assert_not_awaited()
+
+
+async def test_hosted_operator_rechecks_runnable_under_source_locks_before_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A revoked source is refused at the locked recheck before policy or copy."""
+    parent = _task("alpha")
+    session = _Session(scalars=[[parent], []], scalar=[True])
+    session.gets[(Task, parent.task_id)] = parent
+    fork_spy, _ensure_user = _hosted_operator(monkeypatch, session)
+    monkeypatch.setattr(
+        cli.DatabasePrincipalRepository,
+        "read_principal",
+        AsyncMock(return_value=_principal()),
+    )
+    lock = AsyncMock()
+    monkeypatch.setattr(forks, "lock_in_id_order", lock)
+    policy = AsyncMock(side_effect=AssertionError("policy asked after locked refusal"))
+    with fork_admission_scope(policy):
+        assert await cli._run_fork(_fork_args(parent)) == 2
+    lock.assert_awaited_once()
     fork_spy.assert_not_awaited()
     policy.assert_not_awaited()
 
@@ -916,7 +939,7 @@ async def test_hosted_operator_passes_the_checked_org_and_denial_exits_2(
         visibility=TaskVisibility.PRIVATE,
         provenance=TaskProvenance.CONTRIBUTED,
     )
-    session = _Session(scalar=[True])
+    session = _Session(scalars=[[parent], [parent.task_id]] * 3)
     session.gets[(Task, parent.task_id)] = parent
     fork_spy, _ensure_user = _hosted_operator(monkeypatch, session)
     fork_spy.return_value = SimpleNamespace(
@@ -933,7 +956,6 @@ async def test_hosted_operator_passes_the_checked_org_and_denial_exits_2(
     assert fork_spy.await_args.kwargs["organization_id"] == organization_id
 
     fork_spy.reset_mock()
-    session.scalar_values.append(True)
     policy.side_effect = _refusal()
     with fork_admission_scope(policy):
         assert await cli._run_fork(_fork_args(parent)) == 2
@@ -943,7 +965,6 @@ async def test_hosted_operator_passes_the_checked_org_and_denial_exits_2(
     fork_spy.side_effect = cli.ForkRefused("name is taken")
     policy.side_effect = None
     policy.return_value = organization_id
-    session.scalar_values.append(True)
     with fork_admission_scope(policy):
         assert await cli._run_fork(_fork_args(parent)) == 2
     assert session.rollback_calls == 2
