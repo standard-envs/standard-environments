@@ -54281,6 +54281,9 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The contributor's fork was refused by the fork creation policy"
+          },
           "422": {
             "content": {
               "application/json": {

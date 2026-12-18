@@ -570,7 +570,7 @@ async def mint_task_from_revision(
     check_fork_policy: bool = True,
 ) -> tuple[Task, BundleMetadata]:
     """Build the immutable task a draft revision describes and supersede its base.
-    The save asks the fork policy; the seal reuses the draft's stored organization."""
+    Saves ask the fork policy; the seal re-admits a draft that stored no org."""
     await lock_task_identity(session, draft.org, draft.name)
     if await session.scalar(
         sa.select(Task.task_id).where(Task.digest == revision.harbor_digest)
@@ -601,7 +601,7 @@ async def mint_task_from_revision(
         if refusal is not None:
             raise IllegalTransition(refused_from, ReviewState.ACCEPTED, reason=refusal)
         if fork_parent is not None:
-            if check_fork_policy:
+            if check_fork_policy or draft.organization_id is None:
                 organization_id = await admit_fork(
                     session, user_id=draft.contributor_id
                 )

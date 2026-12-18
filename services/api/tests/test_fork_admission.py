@@ -22,7 +22,7 @@ from ge_api.services import authoring, bundles, forks, review
 from ge_api.services.bundles import BundleMetadata, PreparedBundle
 from ge_api.services.custom_benchmarks import BenchmarkFields
 from ge_api.services.fork_admission import admit_fork, fork_admission_scope
-from ge_core.models.review import ReviewState
+from ge_core.models.review import ReviewDecision, ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
@@ -629,6 +629,83 @@ async def test_review_approval_mint_does_not_consult_the_fork_policy(
     assert task.organization_id == stored
 
 
+async def test_review_approval_re_admits_a_legacy_fork_draft(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The seal asks the policy for a pre-migration fork draft with no stored org."""
+    parent = _task("alpha")
+    draft, revision = _draft_rows(parent=parent, contributor_id="author-1")
+    organization_id = uuid4()
+    policy = AsyncMock(return_value=organization_id)
+    with fork_admission_scope(policy):
+        task, session = await _mint(
+            monkeypatch,
+            draft=draft,
+            revision=revision,
+            parent=parent,
+            base_task=None,
+            check_fork_policy=False,
+        )
+    policy.assert_awaited_once_with(session, user_id="author-1")
+    assert (task.contributor_id, task.organization_id) == ("author-1", organization_id)
+    assert draft.organization_id == organization_id
+
+
+async def test_review_approval_refuses_a_legacy_fork_draft_when_the_policy_denies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A re-admitted legacy draft propagates the contributor's policy refusal."""
+    parent = _task("alpha")
+    draft, revision = _draft_rows(parent=parent, contributor_id="author-1")
+    policy = AsyncMock(side_effect=_refusal())
+    with (
+        fork_admission_scope(policy),
+        pytest.raises(SpendRefused, match="billing setup required") as denied,
+    ):
+        await _mint(
+            monkeypatch,
+            draft=draft,
+            revision=revision,
+            parent=parent,
+            base_task=None,
+            check_fork_policy=False,
+        )
+    policy.assert_awaited_once()
+    assert policy.await_args.kwargs["user_id"] == "author-1"
+    assert draft.organization_id is None
+    assert "12.34" not in str(denied.value)
+
+
+async def test_review_decision_maps_refused_legacy_fork_to_an_amount_free_402(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The approval handler says the contributor's fork was refused, without amounts."""
+    from fastapi import HTTPException
+
+    from ge_api.routers import review as review_router
+    from ge_api.schemas import DecisionCreate
+
+    submission_id = uuid4()
+    submission = SimpleNamespace(submission_id=submission_id)
+    monkeypatch.setattr(
+        review_router, "_get_submission", AsyncMock(return_value=submission)
+    )
+    monkeypatch.setattr(review_router, "decide", AsyncMock(side_effect=_refusal()))
+    with pytest.raises(HTTPException) as refused:
+        await review_router.create_decision(
+            reviewer=_principal(),
+            session=cast(AsyncSession, object()),
+            storage=_storage(),
+            submission_id=submission_id,
+            body=DecisionCreate(decision=ReviewDecision.APPROVE),
+        )
+    assert refused.value.status_code == 402
+    detail = str(refused.value.detail)
+    assert "contributor's fork was refused" in detail.lower()
+    assert "reviewer" not in detail.lower()
+    assert "12.34" not in detail and "$" not in detail
+
+
 async def test_first_mint_checks_org_refusal_before_asking_the_fork_policy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1040,3 +1117,11 @@ def test_openapi_names_the_fork_policy_402_on_creation_routes() -> None:
         response = document["paths"][path]["post"]["responses"]["402"]
         assert "refused" in response["description"].lower()
     assert "402" in document["paths"][tool_path]["post"]["responses"]
+
+
+def test_openapi_names_the_contributor_fork_402_on_review_decision() -> None:
+    """The approval contract names a contributor's refused fork as a 402."""
+    path = "/review/submissions/{submission_id}/decision"
+    document = scoped_openapi(create_app(), path)
+    response = document["paths"][path]["post"]["responses"]["402"]
+    assert "contributor's fork was refused" in response["description"].lower()
