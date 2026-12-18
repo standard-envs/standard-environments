@@ -9,9 +9,9 @@
   by: "claude/sta-1058-s13-public-3"
   at: "2026-12-18T18:38:39.373897Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read okf/runbooks/main-vm.md lines 1145-1157 (the prune and --since sentences in section 6) against scripts/prod_logs.py lines 56-59 (rfc3339 formats the year with strftime %Y), 321-336 (_prune_locked builds its file list from is_file() and not is_symlink(), and removed is drawn only from that list), 337-351 (_since refuses a negative delta and any bound whose rfc3339 text datetime.fromisoformat cannot parse, catching ValueError and OverflowError), 353-372 (_non_negative, then _days turns the OverflowError of today minus timedelta(days) into a usage error) and 388-394 (both flags are typed and parse_args runs before the prune call). The Linux Python 3.13.12 claim rests on my probe of rfc3339 text: years 1, 3, 99, 100 and 999 gave unpadded text that fromisoformat refused, and years 1000, 1001 and 9999 parsed; the other years, other platforms and other Python versions were not run. The rest of the note was not read."
-  details: "Section 6 now says prune counts and deletes regular files only, --days must reach a date the calendar holds, and --since takes 0 or more of 30s/10m/2h/1d whose first-run bound rfc3339 writes in a form Python reads back (Linux with Python 3.13: year 1000 or later); otherwise a usage error before anything is deleted or streamed."
+  details: "Section 6 now says prune counts and deletes regular files only, --days must reach a date the calendar holds, and --since takes 0 or more of 30s/10m/2h/1d whose first-run bound rfc3339 writes in a form Python reads back (Linux with Python 3.13: year 1000 or later); otherwise a usage error before anything is deleted or streamed.\nRetraction: Retracted: the passage and the line numbers it cites changed in the plain-wording commit f0d06d9cd (the note above _since grew by one line and the section text was rewritten); re-recorded below."
 - note: "okf/runbooks/cloud-sql-clone-drill.md"
   by: "claude/sta-1058-s13-public-3"
   at: "2026-12-18T18:39:35.219636Z"
@@ -19,3 +19,10 @@
   status: pass
   method: "Read okf/runbooks/cloud-sql-clone-drill.md lines 248-262 (the first-query sentence in section 6) against scripts/cloud_sql_clone_drill_check.py lines 286-290 (started is taken with time.monotonic() at the top of main), 313-341 (the two-attempt loop: connect_async returns, then out.setdefault stamps first_query_at_s as round(time.monotonic() - started, 1), and except Reconnect continues to the second attempt, which setdefault leaves alone; checks_seconds is stamped after the loop). The test test_a_reconnect_keeps_the_first_connections_query_time pins 1.0 against a second connection at 5.0. The rest of the note, including the refusal, grant and decrypt sentences in that paragraph, was not read against the code."
   details: "The check-program paragraph now says first_query_at_s is the seconds from the start of the run until the first connection opened, and that a reconnect after the read grant leaves it unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1058-s13-public-3"
+  at: "2026-12-18T18:52:21.813023Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/main-vm.md lines 1145-1154 (the prune, --days, --max-mb and --since sentences in section 6) against scripts/prod_logs.py lines 56-59 (rfc3339 formats the year with strftime %Y), 321-336 (_prune_locked builds its file list from is_file() and not is_symlink(), and removed is drawn only from that list), 337-352 (_since refuses a negative delta and any bound whose rfc3339 text datetime.fromisoformat cannot parse, catching ValueError and OverflowError), 354-374 (_non_negative, then _days turns the OverflowError of today minus timedelta(days) into a usage error) and 389-395 (both flags are typed and parse_args runs before the prune call). The Linux Python 3.13.12 claim rests on my probe of rfc3339 text: years 1, 3, 99, 100 and 999 gave unpadded text that fromisoformat refused, and years 1000, 1001 and 9999 parsed; the other years, other platforms and other Python versions were not run. The rest of the note was not read."
+  details: "Section 6 now says prune counts and deletes regular files only, --days needs a cutoff date that datetime.date can represent, and --since takes 0 or more of 30s/10m/2h/1d whose first-run bound rfc3339 writes in a form Python reads back (Linux with Python 3.13: year 1000 or later); anything else is a usage error before anything is deleted or streamed."
