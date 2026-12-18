@@ -76,15 +76,16 @@ an operator-level friend must not be able to spend them.
    true for `admin` only. Launching or retrying a run on the owner's keys needs
    `is_owner`, except for local `dev_header` fixtures; local OIDC has no exemption
    (`services/owner_key_spend.py`, `may_spend_owner_keys`; renamed from
-   `platform_spend.py` and `may_spend_platform` in #1581). Invitations always need
+   `platform_spend.py` and `may_spend_platform` in #1581). People invitations need
    `is_owner` (`deps.Owner`), and role changes (`PUT /admin/people/{user_id}/role`)
    require `deps.FreshOwner` (OIDC `auth_time` within `GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS`,
    900 s default, else `403 reauthentication_required`).
    Since 2026-12-12 (STA-830) an organization's owner may invite any email to it. The 201
    is the same whether or not the email has an account, and an email a member holds is a
-   409 "already a member". Only the platform owner's invitation to an email with no
-   account also has WorkOS send a sign-up. Nobody joins until they
-   accept ([Billing organizations](../architectures/organizations.md)).
+   409 "already a member". The platform owner's invitation also requests a WorkOS
+   sign-up if no account that can sign in has the email and no unexpired sign-up
+   invitation is on file. If WorkOS says the user already exists, the organization
+   invitation stands without a new sign-up. Nobody joins until they accept ([Billing organizations](../architectures/organizations.md)).
    People in Settings sends, resends and revokes WorkOS invitations and moves
    accounts only between `contributor` and `dev`. Since 2026-10-07 People lists each
    account by its saved name ("Unnamed" when it has none), its WorkOS email ("no
