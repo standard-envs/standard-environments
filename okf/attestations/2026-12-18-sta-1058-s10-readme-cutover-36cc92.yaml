@@ -1,0 +1,14 @@
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "hydrogen/12-18-26-user-model-sta-1058-s10-readme-cutover"
+  at: "2026-12-18T21:32:27.136802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with rg for legacy_public_management_enabled, Apply, terraform apply, and first apply. The runbook already puts TF_VAR_legacy_public_management_enabled=true before unsetting it at lines 179-186. The architecture note describes legacy_public_management_enabled default false at lines 871-872 and has no Apply snippet. Neither body was re-read in full."
+  details: "infra/litellm/gcp/README.md Apply: moved the live-cutover legacy_public_management_enabled instruction above the terraform apply snippet."
+- note: "okf/architectures/platform-gateway.md"
+  by: "hydrogen/12-18-26-user-model-sta-1058-s10-readme-cutover"
+  at: "2026-12-18T21:32:27.136802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with rg for legacy_public_management_enabled, Apply, terraform apply, and first apply. The runbook already puts TF_VAR_legacy_public_management_enabled=true before unsetting it at lines 179-186. The architecture note describes legacy_public_management_enabled default false at lines 871-872 and has no Apply snippet. Neither body was re-read in full."
+  details: "infra/litellm/gcp/README.md Apply: moved the live-cutover legacy_public_management_enabled instruction above the terraform apply snippet."

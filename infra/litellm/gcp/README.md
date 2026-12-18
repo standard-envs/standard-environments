@@ -33,10 +33,17 @@ inside LiteLLM.
 
 ## Apply
 
+For the live cutover of an existing public gateway, first apply with
+`export TF_VAR_legacy_public_management_enabled=true`, update the API and workers
+to use the new management IAM audience and runtime output, then unset the variable
+and apply again. The secure steady state (and default for fresh deployments) is
+`false`, which removes `allUsers` from the LiteLLM service after callers have moved.
+
 ```bash
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"
 export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
 # TF_VAR_control_plane_impersonator_members is required: set it from the root .env (.env.local.example).
+# export TF_VAR_legacy_public_management_enabled=true  # stage-1 cutover of an existing public gateway only
 GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"; export GOOGLE_OAUTH_ACCESS_TOKEN  # never print it
 cd infra/litellm/gcp
 terraform init -backend-config=bucket=<project>-tfstate
@@ -46,12 +53,6 @@ terraform apply
 Terraform reads the token as Deploy's gateway job does (`deploy.yml`); without it,
 it uses the machine's application-default login, which can be an impersonated service
 account that cannot read the state bucket (`okf/runbooks/platform-gateway-cloud-run.md`, section 1).
-
-For the live cutover, first apply with
-`TF_VAR_legacy_public_management_enabled=true`, update the API and workers to
-use the new management IAM audience and runtime output, then apply again with
-the switch unset. The secure steady state is `false`; it removes `allUsers`
-from the LiteLLM service after callers have moved.
 
 `catalog_sync_image` must point at the immutable Artifact Registry digest built
 from this checkout. The build script uses the same exact-pinned dependencies as
