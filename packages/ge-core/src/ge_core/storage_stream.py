@@ -64,6 +64,8 @@ class SharedUploads:
 
             def discard(completed: asyncio.Task[bool]) -> None:
                 """Release the write even if all its waiters were cancelled."""
+                # Credit belongs to callers sharing this write. After all cancel,
+                # an independent retry creates no bytes and cannot inherit a receipt.
                 self._active.pop(key, None)
                 if not completed.cancelled():
                     completed.exception()

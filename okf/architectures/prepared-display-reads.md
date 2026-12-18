@@ -75,8 +75,9 @@ manifest or local directory into their results. Stored member and step discovery
 share a single pass. Local and stored trajectory listings include every
 discovered step regardless of step count. A combined trajectory read keeps
 its existing 1,000-step limit. Neither reader builds a second sorted member list.
-Reading a report skips member discovery. Reading one seat looks up its
-path directly with the same masking and file checks. A team-only source revision
+A named step, report or seat uses its own path with the same masking and
+file checks. A root alias needs only the first step. Report listings stream
+local directories or match registered filenames in the stored manifest. A team-only source revision
 lets backfill discover members of older trials. A preserved root stays readable
 while a request for a missing member queues preparation. Once the root is current,
 a missing member returns `artifact_absent` when no preparation is active.

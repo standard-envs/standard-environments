@@ -666,6 +666,8 @@ def _archive_plugins(root: Path, sources: tuple[str, ...]) -> list[LayerEntry]:
     """Collect the declared files that the tar writer includes."""
     files: dict[str, LayerEntry] = {}
     for source in sources:
+        # The tar writer omits links and absent files. Fingerprint the stored
+        # content only. A new admission refusal would violate Code rule 14.
         if linked_path(root, source) or not (root / source).is_dir():
             continue
         for entry in tree_entries(root / source, archive_only=True):

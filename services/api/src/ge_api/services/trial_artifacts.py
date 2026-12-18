@@ -50,8 +50,9 @@ from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
+from itertools import chain
 from pathlib import Path, PurePath, PurePosixPath
-from typing import IO, Any
+from typing import IO, Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -821,7 +822,9 @@ def trial_present(resolved: ResolvedTrialArtifacts) -> bool:
 
 
 def _agent_trajectory_entries(
-    resolved: ResolvedTrialArtifacts, *, combined: bool = True
+    resolved: ResolvedTrialArtifacts,
+    *,
+    mode: Literal["combined", "list", "first"] = "combined",
 ) -> list[_Entry]:
     """Bound combined reads while keeping individual step files discoverable."""
     names: set[str] = set()
@@ -830,7 +833,9 @@ def _agent_trajectory_entries(
         for path in resolved.tree.entries:
             if path.startswith(prefix):
                 names.add(path[len(prefix) :].split("/")[0])
-                if combined and len(names) > 1_000:
+                if mode == "first":
+                    break
+                if mode == "combined" and len(names) > 1_000:
                     return []
     else:
         with (
@@ -839,10 +844,12 @@ def _agent_trajectory_entries(
         ):
             # Count raw entries before filtering for a combined read.
             for index, entry in enumerate(entries):
-                if combined and index >= 1_000:
+                if mode == "combined" and index >= 1_000:
                     return []
                 if entry.is_dir(follow_symlinks=False):
                     names.add(entry.name)
+                    if mode == "first":
+                        break
     return _step_entries(resolved, names)
 
 
@@ -929,16 +936,14 @@ def _listed_entries(resolved: ResolvedTrialArtifacts) -> Iterator[_Entry]:
         trajectories = _step_entries(resolved, steps)
         yield from _catalog(resolved, trajectories)
     else:
-        yield from _catalog(resolved)
+        yield from _catalog(resolved, _agent_trajectory_entries(resolved, mode="list"))
         yield from _team_entries(resolved)
 
 
 def _catalog(
-    resolved: ResolvedTrialArtifacts, trajectories: list[_Entry] | None = None
+    resolved: ResolvedTrialArtifacts, trajectories: list[_Entry]
 ) -> list[_Entry]:
     """Non-member traces and reports for this trial."""
-    if trajectories is None:
-        trajectories = _agent_trajectory_entries(resolved, combined=False)
     entries = [
         *trajectories,
         _Entry(
@@ -961,23 +966,15 @@ def _catalog(
                 tree=resolved.tree,
             )
         )
-    directories = {"verifier"}
-    directories.update(
-        "/".join((*entry.segments[:-1], "verifier"))
-        for entry in trajectories
-        if entry.segments != ("agent",)
-    )
     entries.extend(
-        _Entry(
-            name=f"{directory}/{row.filename}",
-            kind="reward-details",
-            root=resolved.trial_dir,
-            segments=tuple(directory.split("/")),
-            filename=row.filename,
-            tree=resolved.tree,
+        _report_entries(
+            resolved,
+            (
+                entry.segments[1]
+                for entry in trajectories
+                if entry.segments[0] == "steps"
+            ),
         )
-        for directory in sorted(directories)
-        for row in VERIFIER_DETAIL_FORMATS
     )
     entries.extend(
         [
@@ -1266,7 +1263,19 @@ def _servable_entry(resolved: ResolvedTrialArtifacts, name: str) -> _Entry | Non
         return None
     if SEAT_PATH.fullmatch(name):
         return _team_entry(resolved, name)
-    trace = next((entry for entry in _catalog(resolved) if entry.name == name), None)
+    trajectories = []
+    if name.startswith("steps/"):
+        step = name.split("/", 2)[1]
+        if not is_step_name(step):
+            return None
+        trajectories = _step_entries(resolved, {step})
+    elif name.startswith("agent/"):
+        # A single step distinguishes the preserved root from a solo trace.
+        trajectories = _agent_trajectory_entries(resolved, mode="first")
+    trace = next(
+        (entry for entry in _catalog(resolved, trajectories) if entry.name == name),
+        None,
+    )
     if trace is not None or not name.startswith("artifacts/"):
         return trace
     return next(
@@ -1375,14 +1384,52 @@ def open_output_member_download(
     )
 
 
+def _report_entries(
+    resolved: ResolvedTrialArtifacts, steps: Iterable[str]
+) -> Iterator[_Entry]:
+    """Yield registered files for each step and the trial's own verifier."""
+    for segments in chain(
+        (("steps", step, "verifier") for step in steps), [("verifier",)]
+    ):
+        for row in VERIFIER_DETAIL_FORMATS:
+            yield _Entry(
+                name="/".join((*segments, row.filename)),
+                kind="reward-details",
+                root=resolved.trial_dir,
+                segments=segments,
+                filename=row.filename,
+                tree=resolved.tree,
+            )
+
+
+def _report_steps(resolved: ResolvedTrialArtifacts) -> Iterator[str]:
+    """Inspect only report candidates in a retained tree, or stream local steps."""
+    if resolved.tree is None:
+        with (
+            suppress(OSError),
+            os.scandir(Path(resolved.trial_dir) / "steps") as entries,
+        ):
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    yield entry.name
+        return
+    prefix = f"{resolved.trial_dir.as_posix()}/steps/"
+    suffixes = tuple(f"/verifier/{row.filename}" for row in VERIFIER_DETAIL_FORMATS)
+    names = set()
+    for path in resolved.tree.entries:
+        if path.endswith(suffixes) and path.startswith(prefix):
+            step, _, rest = path[len(prefix) :].partition("/")
+            if f"/{rest}" in suffixes and is_step_name(step):
+                names.add(step)
+    yield from sorted(names)
+
+
 def list_grading_reports(resolved: ResolvedTrialArtifacts) -> dict[str, int]:
     """List registered grading reports without inspecting unrelated output archives."""
     return {
         entry.name: found[0]
-        for entry in _catalog(resolved)
-        if entry.kind == "reward-details"
-        and _unmasked(resolved, entry.name)
-        and (found := _stat_entry(entry)) is not None
+        for entry in _report_entries(resolved, _report_steps(resolved))
+        if _unmasked(resolved, entry.name) and (found := _stat_entry(entry)) is not None
     }
 
 
@@ -1839,9 +1886,7 @@ def read_trajectory_metrics_source(
         if member is None:
             return None
         entries = [member]
-    else:
-        entries = _agent_trajectory_entries(resolved)
-    if step_names:
+    elif step_names:
         if len(step_names) > 1000 or any(not is_step_name(name) for name in step_names):
             return None
         entries = [
@@ -1855,6 +1900,8 @@ def read_trajectory_metrics_source(
             )
             for name in step_names
         ]
+    else:
+        entries = _agent_trajectory_entries(resolved)
     root_only = len(entries) == 1 and entries[0].segments == ("agent",)
     raw = (
         read_live_control(resolved, "trajectory.json")

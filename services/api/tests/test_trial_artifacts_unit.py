@@ -940,8 +940,40 @@ def test_list_all_sequential_trajectories():
     from dataclasses import replace
 
     paths = {f"steps/s{index}/agent/trajectory.json" for index in range(1001)}
-    trial, _ = _stored_resolved("job/trial", {"job/trial/" + p: b"{}" for p in paths})
+    files = {"job/trial/" + p: b"{}" for p in paths}
+    files["job/trial/agent/trajectory.json"] = b"{}"
+    paths.add("agent/root-trajectory.json")
+    trial, _ = _stored_resolved("job/trial", files)
     for agent in ("team-harness", "codex"):
         resolved = replace(trial, agent_name=agent)
         assert set(ta.trajectory_paths(resolved)) == paths
         assert ta._servable_entry(resolved, "steps/s1000/agent/trajectory.json")
+        assert ta._servable_entry(resolved, "agent/root-trajectory.json")
+
+
+def test_single_step_and_report_reads_skip_trajectory_inventory(monkeypatch):
+    """A report listing or point lookup does not build all step trajectories."""
+    trace = "steps/last/agent/trajectory.json"
+    report = "steps/last/verifier/reward-details.json"
+    root = "verifier/reward-details.json"
+    paths = [trace, report, root, "steps/hidden/verifier/reward-details.json"]
+    trial, _ = _stored_resolved(
+        "j/t",
+        {"j/t/" + path: b"{}" for path in paths},
+        scrubber=lambda path: path.replace("hidden", "masked"),
+    )
+
+    def unexpected(*args, **kwargs):
+        """Refuse to build an inventory when the exact file is known."""
+        raise AssertionError("built a trajectory inventory")
+
+    monkeypatch.setattr(ta, "_agent_trajectory_entries", unexpected)
+    assert ta.list_grading_reports(trial) == {report: 2, root: 2}
+    for path in (trace, report, root):
+        assert ta._servable_entry(trial, path).name == path
+    assert ta._servable_entry(trial, "steps/../agent/trajectory.json") is None
+    assert (
+        ta._servable_entry(trial, "steps/hidden/verifier/reward-details.json") is None
+    )
+    source = ta.read_trajectory_metrics_source(trial, step_names=["last"])
+    assert source is not None

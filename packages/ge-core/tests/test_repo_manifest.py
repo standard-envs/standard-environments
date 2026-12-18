@@ -190,3 +190,16 @@ def test_committed_team_root_is_relative_and_has_one_source():
         parse_manifest(b"schema=1\n" + raw.replace(b"evals", b"../outside"))
     with pytest.raises(ManifestInvalid, match="generate"):
         parse_manifest(VALID + raw)
+
+
+def test_committed_collection_normalizes_windows_separators():
+    """Repository and CLI discovery share the same nested collection path."""
+    raw = b"""schema=1
+[tasks]
+kind="team"
+root='cases\\teams'
+"""
+    assert parse_manifest(raw).tasks_root == "cases/teams"
+    for root in (b"", b"C:", b".."):
+        with pytest.raises(ManifestInvalid, match="tasks.root"):
+            parse_manifest(raw.replace(b"cases", root))

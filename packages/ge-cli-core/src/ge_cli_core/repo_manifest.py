@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 import tomllib
-from pathlib import PurePosixPath
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -179,7 +179,13 @@ class CommittedTasks(BaseModel):
     root: str
     kind: Literal["team"]
 
-    _root = field_validator("root")(_normalised_repo_path)
+    @field_validator("root")
+    @classmethod
+    def _root(cls, value: str) -> str:
+        """Compare the same repository-relative path on disk and in Git trees."""
+        if PureWindowsPath(value).drive:
+            raise ValueError("must be a relative path inside the repository")
+        return _normalised_repo_path(value.replace("\\", "/"))
 
 
 class RepoManifest(BaseModel):
