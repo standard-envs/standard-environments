@@ -165,9 +165,8 @@ class LiteLlmRouteLifecycle:
     async def set_record_switch(
         self, user_id: str, *, on: bool, gateway_id: str
     ) -> None:
-        """Create or overwrite the person's switch credential on *gateway_id*; LiteLLM
-        refuses a credential with no values, so the switch is its one value (probe
-        2026-11-10)."""
+        """Write the person's switch credential on *gateway_id*; LiteLLM refuses
+        one with no values, so the switch is its one value (probe 2026-11-10)."""
         # The callback reads only RECORD_SWITCH_OFF; any other value records (review).
         value = "on" if on else RECORD_SWITCH_OFF
         await self._proxy_for(gateway_id).set_named_credential(

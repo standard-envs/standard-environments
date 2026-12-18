@@ -11,6 +11,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -246,6 +247,31 @@ def _saved_key_state(credential: UserCredential) -> tuple[str, str, bool]:
     return credential.label, credential.fingerprint, credential.revoked_at is not None
 
 
+def _gateways(lifecycle: GatewayRouteLifecycle) -> tuple[str, ...]:
+    """Every reachable gateway, the live one first, then retired ones by URL."""
+    live = lifecycle.gateway_id
+    return (
+        live,
+        *(gateway for gateway in sorted(lifecycle.gateway_ids) if gateway != live),
+    )
+
+
+async def _fan_out(
+    gateways: tuple[str, ...], write: Callable[..., Awaitable[None]]
+) -> tuple[set[str], Exception | None]:
+    """Call *write* on every gateway; return failed gateways and the first error."""
+    failed: set[str] = set()
+    first: Exception | None = None
+    for gateway_id in gateways:
+        try:
+            await write(gateway_id=gateway_id)
+        except Exception as exc:
+            failed.add(gateway_id)
+            if first is None:
+                first = exc
+    return failed, first
+
+
 async def _apply(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
@@ -264,7 +290,7 @@ async def _apply(
     stale = {each for each in (old, wrote) if each is not None and each != name}
     registered_at = held.registered_at
     now = datetime.now(UTC)
-    gateways = sorted(lifecycle.gateway_ids)
+    gateways = _gateways(lifecycle)
     route = saved_key_route(credential.credential_id, credential.provider)
     if revoked or route is None:
         # A key saved since under this name is held again on its next call. Skipping the
@@ -272,38 +298,36 @@ async def _apply(
         # serving it: the hook asks the API only about a blank or missing credential.
         for each in sorted(stale | {name}):
             credential_name = saved_key_credential_name(owner, each)
-            for gateway_id in gateways:
-                await lifecycle.retire_saved_key(credential_name, gateway_id=gateway_id)
+            _, error = await _fan_out(
+                gateways, partial(lifecycle.retire_saved_key, credential_name)
+            )
+            if error is not None:
+                raise error
         held.retired_at = now
         return
     secret_ref = credential.secret_ref
     # A key saved since under an old name is held again on its next call.
     for each in sorted(stale):
         credential_name = saved_key_credential_name(owner, each)
-        for gateway_id in gateways:
-            await lifecycle.retire_saved_key(credential_name, gateway_id=gateway_id)
+        _, error = await _fan_out(
+            gateways, partial(lifecycle.retire_saved_key, credential_name)
+        )
+        if error is not None:
+            raise error
     if old != name:
         held.synced_name = name
         await session.commit()
     secret = await store.get(secret_ref)
     credential_name = saved_key_credential_name(owner, name)
-    try:
-        for gateway_id in gateways:
-            await lifecycle.hold_saved_key(
-                credential_name,
-                route,
-                SecretStr(secret),
-                gateway_id=gateway_id,
-            )
-    except Exception:
-        # A write that lost its reply may land after a newer edit's settle, with nothing
-        # left to blank it, so a failed write leaves its name blank for the next call to
-        # ask the API (review 2026-11-10); a lock held pool connections its holder
-        # needed, and no lock orders a write LiteLLM applies after a timeout.
-        for gateway_id in gateways:
+    hold = partial(lifecycle.hold_saved_key, credential_name, route, SecretStr(secret))
+    failed, error = await _fan_out(gateways, hold)
+    if error is not None:
+        # A write that lost its reply may land after a newer settle; blank only the
+        # gateways whose hold failed, leaving successful ones with the current value.
+        for gateway_id in sorted(failed):
             with suppress(Exception):
                 await lifecycle.retire_saved_key(credential_name, gateway_id=gateway_id)
-        raise
+        raise error
     held.synced_fingerprint = fingerprint
     held.gateway_id = lifecycle.gateway_id
     held.registered_at = registered_at or now
@@ -328,9 +352,10 @@ async def settle_saved_key(
         held = await session.get(
             GatewayKeyCredential, credential_id, populate_existing=True
         )
-        # Never used on a reachable gateway: it never left the vault, and a first use
-        # reads it. A row recorded on a retained gateway still settles every reachable
-        # one, so no gateway that kept the key serves an older value after a move back.
+        # Never used on a reachable gateway: it never left the vault, and first use
+        # reads it; a retained gateway's row settles every reachable gateway.
+        # Review finding shown invalid: a row on an unreachable gateway has no client
+        # here, and test_a_key_never_held_on_this_gateway_needs_nothing covers it.
         if (
             credential is None
             or held is None
@@ -348,7 +373,7 @@ async def settle_saved_key(
         last = saved_key_credential_name(credential.user_id, state[0])
     # Edits kept landing, so the last write may have landed after a newer settle that
     # nothing re-reads; it is left blank for the next call to ask the API.
-    for gateway_id in sorted(lifecycle.gateway_ids):
+    for gateway_id in _gateways(lifecycle):
         with suppress(Exception):
             await lifecycle.retire_saved_key(last, gateway_id=gateway_id)
     return False
@@ -424,8 +449,12 @@ async def settle_record_switch(
         )
         if on == applied:
             return
-        for gateway_id in sorted(lifecycle.gateway_ids):
-            await lifecycle.set_record_switch(user_id, on=on, gateway_id=gateway_id)
+        _, error = await _fan_out(
+            _gateways(lifecycle),
+            partial(lifecycle.set_record_switch, user_id, on=on),
+        )
+        if error is not None:
+            raise error
         # Ends the read's transaction, so the re-read sees a settle landed meanwhile.
         await session.commit()
         applied = on
