@@ -33,3 +33,10 @@
   status: pass
   method: "Reread the rollback sentences (lines 88-91) against infra/runner-builder/provision.sh in the working tree on 573db6676 with the R1 edit: backup and snapshot are signer-unit.previous and signer-rollback in the cache; the record (link, file, activity, find's symlinks under /etc/systemd/system and /run/systemd/system naming ge-runner-image-builder.service) is published by mv -f before the first ln; EXIT and HUP INT TERM traps; the replay restores the link, stops when recorded inactive and disables while a unit file is present, removes and copies back the unit with cp -P -p, recreates the recorded links with ln -sfn, reloads, and on restart failure prints runner signer rollback restart failed and still runs finish_activation, with no systemctl enable; a failed is-active query records running; restore_signer runs right after flock 9, before the prepare exit. The rest of the note was not re-read; no live host run of this edit."
   details: "The rollback sentences now say a kill or a failed replay step other than the restart keeps the record, and a failed restart in the replay prints runner signer rollback restart failed and removes the record so later runs go on to install."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent1/sta-1058-s11-public-hard-3"
+  at: "2026-12-18T18:57:34.956761Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed rollback sentence (line 90) against infra/runner-builder/provision.sh in the working tree on b615ff411 with the A2 edit: the recording sets active whenever systemctl is-active exits other than 3 or 4, with no link condition, after cp -P -p of a present unit file; the replay stops only when the record says inactive and the unit file is present, and restarts only when the record says active and holds a non-empty release link, so an active record with no link gets neither. The rest of the note was not re-read; no live host run of this edit."
+  details: "The sentence now adds that a running signer with no prior checkout link is neither stopped nor restarted by the replay."

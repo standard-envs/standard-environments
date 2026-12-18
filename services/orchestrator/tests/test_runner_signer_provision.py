@@ -781,6 +781,40 @@ def test_failed_rollback_restart_warns_and_frees_later_runs(
 
 
 @pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize("failure", ["enable", "after-restart"])
+def test_rollback_leaves_a_running_signer_without_a_release_link(
+    provision_activation_host, failure
+):
+    """With no release link to restore, rollback leaves a running signer as it is."""
+    executable, env, current, _, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    unit = installed / "ge-runner-image-builder.service"
+    previous = unit.read_text()
+    current.unlink()
+    if failure == "enable":
+        env["FAIL_STEP"] = "enable"
+    else:
+        env.update(FAIL_CANDIDATE="0", AFTER_RESTART="TERM")
+    running = (
+        Path(env["here"]) / unit.name if failure != "enable" else unit
+    ).read_text()
+    result = subprocess.run(
+        ["bash", str(executable)], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 1, result.stderr
+    assert "restored previous configuration" in result.stderr
+    assert not current.is_symlink()
+    assert unit.read_text() == previous
+    assert _wanted(installed).is_symlink()
+    assert active.read_text() == running
+    replay = calls.read_text().splitlines()
+    assert "stop ge-runner-image-builder" not in replay
+    assert replay.count("restart ge-runner-image-builder") == (failure != "enable")
+    assert not list(cache.glob("signer-*"))
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
 def test_locked_prefix_replays_a_killed_install_before_setup(
     provision_activation_host,
 ):

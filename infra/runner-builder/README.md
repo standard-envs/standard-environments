@@ -128,13 +128,15 @@ second create. Duplicate hints cannot authorize or identify a build.
    file is present, it stops the signer if the record says it was not running,
    then disables it. It restores or removes the unit file, recreates exactly the
    recorded symlinks and reloads systemd, then restarts the signer only if the
-   record says running. Because the replay recreates the symlinks instead of
+   record says running and names a release link. A running signer with no
+   recorded link is neither stopped nor restarted, since nothing could start it
+   again. Because the replay recreates the symlinks instead of
    running `systemctl enable`, and the unit copy keeps a linked unit as a
    symlink, an enabled, disabled, runtime-enabled, aliased, linked or static unit
    comes back as it was. A mask (a symlink to `/dev/null`) is not recorded or
    restored.
-   A missing unit file or a missing link records the signer as stopped.
-   Otherwise it is recorded as stopped only when `systemctl is-active` exits 3
+   A missing unit file records the signer as stopped. Otherwise it is recorded
+   as stopped only when `systemctl is-active` exits 3
    (inactive, starting, failed or auto-restarting) or 4 (unit unknown). A failed
    query counts as running, which keeps a serving signer up but can start one an
    operator had stopped.
