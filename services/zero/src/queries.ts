@@ -11,7 +11,7 @@ import {
 import {z} from 'zod';
 import {isAdminRole, MEMBER_KEY} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
-import {zql, type Schema, type SyncContext} from './schema.ts';
+import {zql, type CoreSchema, type Schema, type SyncContext} from './schema.ts';
 import {createExtraQueries} from './queries-extensions.ts';
 import {isSearchWord, pinnedLower, splitSearchWords} from './search-words.ts';
 
@@ -1130,7 +1130,7 @@ export type CoreQueryHelpers = typeof coreQueryHelpers;
 
 /** Derive both the Zero query tree and argument validator map from core queries and paired extensions. */
 export function composeQueries<
-  TSchema extends Schema = Schema,
+  TSchema extends CoreSchema = Schema,
   const Extra extends ValidatedQueryNamespaces<TSchema> = ValidatedQueryNamespaces<TSchema>,
 >(
   extra: Extra & ExtraQueryNamespaces<Extra, TSchema>,

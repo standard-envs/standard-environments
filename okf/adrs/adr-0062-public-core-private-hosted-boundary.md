@@ -127,9 +127,13 @@ running product or its data.
    `composeSettingsSections` throws on duplicate section IDs across core and extensions,
    `settings-surface.tsx` verifies 1:1 section/body parity at module load (and
    `SettingsSurface` renders only the verified module-level composition),
-   `createQueryRegistry` constrains its schema to extend core `Schema`, and
+   `createQueryRegistry` and `composeQueries` constrain their schema to extend `CoreSchema`
+   (the schema core builds with no extensions, which a build's own `Schema` extends), and
    `composeQueries` throws on core `namespace.query` collisions; table/relationship
-   uniqueness and core keyed-query parity are checked by tests.
+   uniqueness and core keyed-query parity are checked by tests. Those tests compare
+   core with core (`CORE_NAV`, `CORE_SETTINGS_SECTIONS`, `CORE_KEYED_QUERIES`), and a
+   composed list only with the core list it must start with or the composed tree it must
+   match, so they hold with every `*-extensions.ts` filled.
 
 4. **One database.** Production keeps one database and one assembled Alembic head. The
    existing migration lineage is carried forward in the private build. Production is never

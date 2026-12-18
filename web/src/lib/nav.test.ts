@@ -52,7 +52,7 @@ describe("NAV", /** Group the Registry removal and MCP navigation checks on the 
   it("keeps unique core nav hrefs and composes private nav entries without changing public NAV", /** Verify core href uniqueness, private nav visibility gating, and public absence. */ () => {
     const coreHrefs = CORE_NAV.map(/** Read core nav href. */ (item) => item.href);
     expect(new Set(coreHrefs).size).toBe(coreHrefs.length);
-    expect(NAV).toEqual(CORE_NAV);
+    expect(NAV.slice(0, CORE_NAV.length)).toEqual(CORE_NAV);
     expect(NAV.some(/** Check private route absence. */ (item) => item.href === "/private-probe")).toBe(false);
 
     const composed = composeNav([

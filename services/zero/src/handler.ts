@@ -17,7 +17,7 @@ import {
   type RunCountReader,
   type ValidatedQueryNamespaces,
 } from './queries.ts';
-import {schema, type Schema, type SyncContext} from './schema.ts';
+import {schema, type CoreSchema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {tokenSubject} from './token.ts';
 
@@ -31,13 +31,13 @@ const QUERY_REGISTRY_BRAND: unique symbol = Symbol('QueryRegistry');
 /** Schema, Zero query registry, and derived argument validators built together by `createQueryRegistry`. */
 export type QueryRegistry = {
   readonly [QUERY_REGISTRY_BRAND]: true;
-  readonly schema: Schema;
+  readonly schema: CoreSchema;
   readonly queries: AnyQueryRegistry;
   readonly keyedQueries: Readonly<Record<string, z.ZodType>>;
 };
-/** Build a QueryRegistry whose query tree and validators derive from a schema extending core `Schema`. */
+/** Build a QueryRegistry whose query tree and validators derive from a schema extending `CoreSchema`. */
 export function createQueryRegistry<
-  TSchema extends Schema,
+  TSchema extends CoreSchema,
   const Extra extends ValidatedQueryNamespaces<TSchema>,
 >(
   targetSchema: TSchema,

@@ -6,7 +6,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
 import { DOCS_TARGETS, docsRouteTarget, docsTargetAccessible, docsTargetHostsPath, type DocsTargetKey } from "./docs-targets";
 import { SourceIntegration } from "@/app/(app)/harnesses/source-integration";
-import { SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
+import { CORE_SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
 import { SettingsSurface } from "@/app/(app)/settings/settings-surface";
 import { TaskPageSection } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary } from "@/components/trial-outputs";
@@ -882,8 +882,8 @@ it("connects seeded guide targets to registered DOCS_TARGETS and reveals real Ta
   expect(push).toHaveBeenCalledWith("/tasks");
 });
 
-it("gives every settings section a target gated like the section itself", /** Hold DOCS_TARGETS to the settings section registry. */ () => {
-  for (const section of SETTINGS_SECTIONS) {
+it("gives every core settings section a target gated like the section itself", /** Hold the core DOCS_TARGETS to the core settings section registry. */ () => {
+  for (const section of CORE_SETTINGS_SECTIONS) {
     const target = DOCS_TARGETS.find(/** Match the key the settings page derives. */ (item) => item.key === `settings-${section.id}`);
     expect(target, section.id).toBeDefined();
     expect(target && "audience" in target ? target.audience : "all", section.id).toBe(section.audience);

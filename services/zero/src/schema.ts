@@ -737,6 +737,8 @@ export function composeSchema<
   });
 }
 
+/** The Zero schema core builds with no extensions; every composed schema, this build's `Schema` included, extends it. */
+export type CoreSchema = ReturnType<typeof composeSchema<readonly [], readonly []>>;
 export const schema = composeSchema(extraTables, createExtraRelationships(coreSchemaTables));
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none, nor `runDrivers` (`queries.ts`).

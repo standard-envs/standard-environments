@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
 import {MAX_REQUEST_BYTES} from '../src/body.ts';
-import {KEYED_QUERIES, pageKey, queries, runDrivers, type RunCountReader, type RunWalk} from '../src/queries.ts';
+import {CORE_KEYED_QUERIES, KEYED_QUERIES, pageKey, queries, runDrivers, type RunCountReader, type RunWalk} from '../src/queries.ts';
 import type {Access} from '../src/handler.ts';
 import {ACCOUNT, KEYS, SECRET, TOKEN, access, handleRequest, signedToken} from './access.ts';
 
@@ -633,7 +633,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'canonicalBenchmarks.tasks', args: {datasetId: taskId, limit: 50}}, {name: 'canonicalBenchmarks.taskCount', args: {datasetId: taskId}},
     {name: 'canonicalBenchmarks.taskFacets', args: {datasetId: taskId, field: 'domain'}},
     {name: 'canonicalBenchmarks.membersByOrdinals', args: {datasetId: taskId, ordinals: [1]}}];
-  assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
+  assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(CORE_KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The People, Activity and compute usage tables filter `owner_key` directly; those tests are elsewhere, not an EXISTS on a key table.
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'apiKeys.runs', 'gatewayCallDeletions.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own',
