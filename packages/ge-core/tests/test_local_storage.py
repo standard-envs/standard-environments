@@ -627,29 +627,52 @@ async def test_concurrent_layer_writers_count_one_new_file(
     assert target.read_bytes() == payload
 
 
-async def test_surviving_writer_counts_a_shared_local_upload(storage, monkeypatch):
-    """Cancel an awaiting caller just after its thread created the file."""
-    payload = b"joined"
+@pytest.mark.parametrize("cancel_first", [True, False])
+async def test_surviving_writer_counts_a_shared_local_upload(
+    storage, monkeypatch, cancel_first
+):
+    """A full-size or cancelled first writer leaves creation credit available."""
+    payload = b"one local blob"
     write = storage._put_bytes_sync
-    linked = threading.Event()
-    release = threading.Event()
+    create = storage._uploads.create
+    linked, release = threading.Event(), threading.Event()
+    joined = asyncio.Event()
+
+    async def observe(*args, **kwargs):
+        """Signal when the follower joins after computing its digest."""
+        if linked.is_set():
+            joined.set()
+        return await create(*args, **kwargs)
 
     def hold(*args, **kwargs):
-        """Keep the writer in flight until cancellation has been delivered."""
+        """Keep the original writer in flight until the second caller joins."""
         result = write(*args, **kwargs)
-        linked.set()
-        assert release.wait(0.8)
+        if not linked.is_set():
+            linked.set()
+            assert release.wait(0.8)
         return result
 
     monkeypatch.setattr(storage, "_put_bytes_sync", hold)
-    first = asyncio.create_task(storage.put_bytes(payload, newly_stored=True))
+    monkeypatch.setattr(storage._uploads, "create", observe)
+    first = asyncio.create_task(
+        storage.put_bytes(payload, content_type="text/plain", newly_stored=cancel_first)
+    )
     try:
         assert await asyncio.to_thread(linked.wait, 0.8)
         second = asyncio.create_task(storage.put_bytes(payload, newly_stored=True))
-        first.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await first
+        await asyncio.wait_for(joined.wait(), 0.8)
+        if cancel_first:
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
     finally:
         release.set()
-    assert (await second).size_bytes == len(payload)
+    if not cancel_first:
+        regular = await first
+        assert (regular.size_bytes, regular.content_type) == (
+            len(payload),
+            "text/plain",
+        )
+    counted = await second
+    assert (counted.size_bytes, counted.content_type) == (len(payload), None)
     assert (await storage.put_bytes(payload, newly_stored=True)).size_bytes == 0

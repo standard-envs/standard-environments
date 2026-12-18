@@ -316,3 +316,9 @@
   kind: reread
   status: pass
   method: "Read the relevant trace, artifact and discovery passages against parse_manifest, artifact_page, the trials router and fetchTrialTraces. Verified 10001 visible files, a two-page route and a browser fixture. Did not reread unrelated console features."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T03:43:46.094871Z"
+  kind: reread
+  status: pass
+  method: "Read the put_bytes receipts against the local adapter, GCS and SharedUploads. Reproduced an overlapping default writer and counted caller, then verified the mixed receipts and cancellation tests. Did not reread the other storage sections."

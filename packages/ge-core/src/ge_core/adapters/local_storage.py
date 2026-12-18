@@ -197,11 +197,8 @@ class LocalFileStorage:
 
     # -- writes ----------------------------------------------------------
 
-    def _put_bytes_sync(
-        self, data: bytes, content_type: str | None, newly_stored: bool = False
-    ) -> StoredObject:
+    def _put_bytes_sync(self, data: bytes, digest: str) -> bool:
         """Link the complete sibling into CAS once, even across concurrent writers."""
-        digest = self.digest_of(data)
         target = self._path_for(digest)
         created = False
         if not target.exists():
@@ -215,8 +212,7 @@ class LocalFileStorage:
                     created = True
             finally:
                 Path(tmp_name).unlink(missing_ok=True)
-        size = len(data) if not newly_stored or created else 0
-        return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
+        return created
 
     async def put_bytes(
         self,
@@ -226,23 +222,14 @@ class LocalFileStorage:
         newly_stored: bool = False,
     ) -> StoredObject:
         """Report payload size or only the bytes this writer created."""
-        if not newly_stored:
-            return await asyncio.to_thread(self._put_bytes_sync, data, content_type)
-
-        async def publish() -> bool:
-            """Only the process that linked the new file can report its size."""
-            result = await asyncio.to_thread(
-                self._put_bytes_sync, data, content_type, True
-            )
-            return result.size_bytes > 0
-
-        digest = self.digest_of(data)
-        created = await self._uploads.create(digest, publish)
-        return StoredObject(
-            digest=digest,
-            size_bytes=len(data) if created else 0,
-            content_type=content_type,
+        digest = await asyncio.to_thread(self.digest_of, data)
+        created = await self._uploads.create(
+            digest,
+            lambda: asyncio.to_thread(self._put_bytes_sync, data, digest),
+            claim=newly_stored,
         )
+        size = len(data) if not newly_stored or created else 0
+        return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
 
     def _put_file_sync(
         self, source: Path, expected_digest: str, content_type: str | None
@@ -549,9 +536,10 @@ class LocalFileStorage:
             file_done()
 
         manifest = encode_layer_manifest(entries)
-        stored_manifest = self._put_bytes_sync(manifest, CONTENT_TYPE)
+        manifest_digest = self.digest_of(manifest)
+        self._put_bytes_sync(manifest, manifest_digest)
         return StoredObject(
-            digest=stored_manifest.digest,
+            digest=manifest_digest,
             size_bytes=stored_bytes,
             content_type=CONTENT_TYPE,
         )
