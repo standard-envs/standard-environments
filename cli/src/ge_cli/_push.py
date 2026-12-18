@@ -11,9 +11,11 @@ import re
 import tarfile
 import time
 import tomllib
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
+from itertools import batched
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -730,6 +732,92 @@ def _send(
         raise PushRefused(
             f"{path.name}: storage refused the upload: {_detail(response)}"
         )
+
+
+def _owned_benchmark(login: Login, http: httpx.Client, name: str) -> str | None:
+    """Look up a private destination by exact name across My Benchmarks."""
+    offset = 0
+    while True:
+        response = http.get(
+            f"{login.url}/custom-benchmarks",
+            headers=login.headers,
+            params={"offset": offset},
+        )
+        if not response.is_success:
+            raise PushRefused(_detail(response))
+        page = response.json()
+        for row in page["items"]:
+            if row["name"] == name:
+                if row["visibility"] != "private":
+                    raise PushRefused(
+                        f"{name!r} is public. Choose a private benchmark name."
+                    )
+                return str(row["benchmark_id"])
+        offset += len(page["items"])
+        if not page["items"] or offset >= page["total"]:
+            return None
+
+
+def _primary_key(tasks: Sequence[dict[str, Any]], field: str) -> str | None:
+    """Match the site's most frequent primary key, breaking ties in upload order."""
+    counts = Counter(
+        term["key"] for task in tasks for term in task.get(field, []) if term["primary"]
+    )
+    return counts.most_common(1)[0][0] if counts else None
+
+
+def _missing_labels(login: Login, http: httpx.Client, axes: list[str]) -> str:
+    """Show the missing creation options with the site's current taxonomy keys."""
+    flags = " and ".join(f"--benchmark-{axis}" for axis in axes)
+    message = f"To create this benchmark, supply {flags}."
+    try:
+        response = http.get(
+            f"{login.url}/custom-benchmarks/taxonomy", headers=login.headers
+        )
+        response.raise_for_status()
+        for group in response.json()["axes"]:
+            if group["axis"] in axes:
+                keys = ", ".join(term["key"] for term in group["terms"])
+                message += f"\n  --benchmark-{group['axis']}: {keys}"
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        message += " Could not load the available keys."
+    return message
+
+
+def to_benchmark(
+    login: Login,
+    http: httpx.Client,
+    name: str,
+    uploaded: list[dict[str, Any]],
+    domain: str | None,
+    capability: str | None,
+) -> str:
+    """Create or extend a private benchmark with the exact versions just uploaded."""
+    benchmark_id = _owned_benchmark(login, http, name)
+    tasks = list({task["task_id"]: task for task in uploaded}.values())
+    root = f"{login.url}/custom-benchmarks"
+    refs = ({"task_id": task["task_id"], "digest": task["digest"]} for task in tasks)
+    # CustomBenchmarkCreate and AppendOwnedTasks accept 1,000 versions per request.
+    for batch in batched(refs, 1000):
+        payload: dict[str, Any] = {"tasks": batch}
+        if benchmark_id is None:
+            labels = {
+                "domain": domain or _primary_key(tasks, "domains"),
+                "capability": capability or _primary_key(tasks, "capabilities"),
+            }
+            missing = [axis for axis, key in labels.items() if not key]
+            if missing:
+                raise PushRefused(_missing_labels(login, http, missing))
+            payload.update(name=name, visibility="private")
+            payload.update({f"{axis}_keys": [key] for axis, key in labels.items()})
+            url = root
+        else:
+            url = f"{root}/{benchmark_id}/tasks/append"
+        response = http.post(url, headers=login.headers, json=payload)
+        if not response.is_success:
+            raise PushRefused(_detail(response))
+        benchmark_id = response.json()["benchmark_id"]
+    return login.page_link(f"/benchmarks/custom/{benchmark_id}")
 
 
 def github_repo(url: str) -> str:

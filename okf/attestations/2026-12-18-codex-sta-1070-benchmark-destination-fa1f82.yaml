@@ -1,0 +1,36 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-benchmark-destination"
+  at: "2026-12-18T04:49:38.245568Z"
+  kind: reread
+  status: pass
+  method: "Read the My tasks section and ADR against push, _owned_benchmark, to_benchmark, prefillTaxonomy and the API create and append handlers. Did not re-read other consoles."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "codex/sta-1070-benchmark-destination"
+  at: "2026-12-18T04:49:38.245568Z"
+  kind: reread
+  status: pass
+  method: "Read the My tasks section and ADR against push, _owned_benchmark, to_benchmark, prefillTaxonomy and the API create and append handlers. Did not re-read other consoles."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-benchmark-destination"
+  at: "2026-12-18T04:50:45.289256Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI guide paragraph against the new cli.json and validate-and-push.json blocks and the three options in main.push. Did not re-read unrelated guides."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1070-benchmark-destination"
+  at: "2026-12-18T04:50:46.439078Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, the public CLI page and push in ADRs 0030, 0033 and main-vm. Read their static publishing and install references. Only the command descriptions changed. Did not read unrelated packaging or deployment steps."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1070-benchmark-destination"
+  at: "2026-12-18T04:50:46.439078Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, the public CLI page and push in ADRs 0030, 0033 and main-vm. Read their static publishing and install references. Only the command descriptions changed. Did not read unrelated packaging or deployment steps."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1070-benchmark-destination"
+  at: "2026-12-18T04:50:46.439078Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, the public CLI page and push in ADRs 0030, 0033 and main-vm. Read their static publishing and install references. Only the command descriptions changed. Did not read unrelated packaging or deployment steps."

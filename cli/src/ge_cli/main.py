@@ -682,6 +682,24 @@ def push(
             "repo's test fixtures; each one allowed is printed. Repeatable."
         ),
     ),
+    benchmark: str | None = typer.Option(
+        None,
+        "--benchmark",
+        metavar="NAME",
+        help="Use a private benchmark by exact name. Create it if missing.",
+    ),
+    benchmark_domain: str | None = typer.Option(
+        None,
+        "--benchmark-domain",
+        metavar="KEY",
+        help="Domain for a new benchmark. Defaults to the most common primary domain.",
+    ),
+    benchmark_capability: str | None = typer.Option(
+        None,
+        "--benchmark-capability",
+        metavar="KEY",
+        help="New benchmark capability. Defaults to the top primary capability.",
+    ),
     repo: str | None = typer.Option(
         None,
         "--repo",
@@ -692,7 +710,15 @@ def push(
         ),
     ),
 ) -> None:
-    """Validate, then upload task directories to your private My tasks."""
+    """Upload private tasks and optionally add them to My Benchmarks."""
+    if benchmark is not None:
+        benchmark = benchmark.strip()
+        if not benchmark:
+            raise typer.BadParameter("Provide a name for --benchmark.")
+    elif benchmark_domain is not None or benchmark_capability is not None:
+        raise typer.BadParameter(
+            "--benchmark-domain and --benchmark-capability require --benchmark."
+        )
     try:
         _push.check_allow(allow)
         full_name = None if repo is None else _push.github_repo(repo)
@@ -702,7 +728,7 @@ def push(
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2) from exc
     refused = 0
-    uploaded_any = False
+    uploaded: list[dict[str, Any]] = []
     with _push.client() as http:
         try:
             user = _push.whoami(login, http)
@@ -720,15 +746,45 @@ def push(
                     allow=allow,
                     user=user,
                 )
-                uploaded_any = True
+                uploaded.append(body["task"])
                 if evidence is not None:
                     _trust_one(login, http, body, evidence)
             except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
                 refused += 1
                 typer.secho(f"  refused: {exc}", fg=typer.colors.RED, err=True)
         # Nothing to refresh until a task has uploaded.
-        if full_name is not None and uploaded_any:
+        if full_name is not None and uploaded:
             _say_connected(login, http, full_name)
+        if benchmark is not None and refused:
+            typer.echo(
+                "Upload incomplete. Skipped benchmark creation or append.", err=True
+            )
+        elif benchmark is not None:
+            try:
+                link = _push.to_benchmark(
+                    login,
+                    http,
+                    benchmark,
+                    uploaded,
+                    benchmark_domain,
+                    benchmark_capability,
+                )
+            except (
+                _push.PushRefused,
+                httpx.HTTPError,
+                ValueError,
+                KeyError,
+                TypeError,
+            ) as exc:
+                typer.secho(
+                    "Tasks saved in My Tasks. "
+                    f"Benchmark update incomplete for {benchmark!r}: {exc}\n"
+                    "Retry the push to add any missing versions.",
+                    fg=typer.colors.RED,
+                    err=True,
+                )
+                raise typer.Exit(code=1) from exc
+            typer.echo(f"Benchmark {benchmark}: {link}")
     if refused:
         typer.secho(f"{refused} of {len(tasks)} refused", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)

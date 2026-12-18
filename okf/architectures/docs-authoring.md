@@ -85,6 +85,8 @@ The Task format guide covers API downloads by version UUID and distinguishes err
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
 STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP,
 Read a trial and Settings → Charges. The billing guide also explains zero-charge upload transfer.
+The CLI and Validate and push guides describe choosing a private benchmark with
+`se push --benchmark`. Validate and push covers label defaults, overrides and retries.
 The CLI guide explains trace group discovery, local masking, named-folder upload,
 and the trace folder listing (STA-174). Its layout paragraph names a Harbor trial's
 `agent/trajectory.json` or a step's `steps/<step>/agent/trajectory.json` as uploading

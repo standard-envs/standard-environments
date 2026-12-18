@@ -35,6 +35,7 @@ without importing Harbor; the monorepo-only `se registry` commands use Harbor.
 | `se trace exec --saved-key <name> [--model <id>] [--effort <level>] [--session <id>] -- <cmd>...` | Run a command with those variables and your SE key set, and exit with its status | — |
 | `se trace trial <trial_id> [--json]` | Follow a hosted trial's steps as they happen; exit 0 on complete, 1 otherwise | — |
 | `se push <dir>...` | Upload Harbor's publishable files of task dirs, or folders of them, to your private My tasks; refuses symlinks and credential-shaped content, including inside shipped archives | — |
+| `se push <dir>... --benchmark "Field Notes"` | Add versions to a private benchmark in My Benchmarks by exact name. Creates it if missing. To override or supply missing primary labels on creation, pass `--benchmark-domain <key>` and `--benchmark-capability <key>`. | — |
 | `se push --allow <glob> <dir>...` | Ship reported paths you checked hold no real credential (a repo's test fixtures); each one is printed | — |
 | `se push --repo <github-url> <dir>...` | Once a task has uploaded, say whether that GitHub repository is connected in Settings > Repositories, which lets Import evals refresh the tasks from its newest commit; it never connects one itself | — |
 | `se push --trust <dir>... [--judge <name>] [--judge-model <model>] [--judge-effort <level>] [--judge-env-file <file>]` | Record each private version's clean local nop/oracle gate as a trust receipt; judge options apply to this check | `harbor run -a nop`, `harbor run -a oracle` |
