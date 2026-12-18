@@ -4,6 +4,16 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { TeamSetup } from "./team-planner";
 
+const key = "c44d6bba-372d-4645-be3d-1867299e9067";
+const wire = { harness: "other", provider_model_id: "vendor/model", options: { reasoning_effort: "medium" }, credential_id: key, gateway: "litellm" };
+
+vi.mock("./team-seat-picker", () => ({
+  TeamSeatPicker: ({ change }: { change: (value: object) => void }) => <>
+    <button onClick={() => change({ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } })}>Pick alternate</button>
+    <button onClick={() => change({ credentialId: key })}>Bind key</button>
+  </>,
+}));
+
 const member = { name: "lead", cli: "cli-one", model: "one", start: "now", role: "lead", reasoning: "high", model_in_command: true, reasoning_in_command: true };
 const members = [member, { ...member, name: "worker", model: "two", reasoning_in_command: false }, { ...member, name: "fixed", cli: "script", model: null }];
 const task = { id: "first", title: "Alpha", version: 2, tags: ["team-harness"] };
@@ -30,47 +40,36 @@ it("leaves ordinary tasks alone", () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("links seats, keeps other tasks authored and invalidates a stale download", async () => {
+it("opens the exact authored roster and changes one seat without expanding the lineup", async () => {
   const fetch = setup([task, second]);
   expect(await screen.findByText("2 trials")).toBeVisible();
   expect(screen.queryByText("Run ordinary task")).toBeNull();
   expect(screen.getAllByText("Download TOML")).toHaveLength(2);
-  fireEvent.click(screen.getByText("Grid"));
-  fireEvent.click(screen.getByText("Add axis"));
-  fireEvent.click(screen.getByLabelText("Link worker"));
-  fireEvent.click(screen.getByLabelText("Use worker"));
-  expect(screen.queryByLabelText("Link fixed")).toBeNull();
+  for (const mode of ["Authored", "Uniform", "Mixed", "Grid"]) expect(screen.queryByText(mode)).toBeNull();
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("cli-one · one · high");
+  expect(screen.queryByLabelText("Configure fixed")).toBeNull();
+  fireEvent.click(screen.getByLabelText("Configure worker"));
+  expect(screen.getAllByText("Download TOML")).toHaveLength(2);
+  fireEvent.click(screen.getByText("Pick alternate"));
   expect(screen.queryByText("Download TOML")).toBeNull();
   fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "3" } });
   fireEvent.click(screen.getByText("Preview trials"));
   await screen.findByText("2 trials");
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/ge/tasks/team-plans", "/api/ge/tasks/team-plans"]);
   expect(JSON.parse(fetch.mock.calls[1][1].body as string)).toEqual({
-    rounds: 3, concurrency: 1,
-    tasks: { first: { axes: [{ seats: ["lead", "worker"], choices: ["lead", "worker"] }] }, second: {} },
+    rounds: 3, concurrency: 1, tasks: { first: { seats: { worker: wire } }, second: {} },
   });
 });
 
-it("does not preview an empty grid as the authored team", async () => {
-  setup();
-  fireEvent.click(await screen.findByText("Grid"));
-  expect(screen.getByText("Preview trials")).toBeDisabled();
-  expect(screen.queryByText("Download TOML")).toBeNull();
-});
-
-it("applies the chosen variant to matching teams and preserves fixed seats", async () => {
+it("copies to matching teams and resets one seat independently", async () => {
   const fetch = setup([task, second]);
-  fireEvent.click(await screen.findByText("Mixed"));
-  fireEvent.change(screen.getByLabelText("Model"), { target: { value: "other" } });
-  fireEvent.change(screen.getByLabelText("Reasoning"), { target: { value: "medium" } });
-  fireEvent.click(screen.getByText("Add profile"));
-  fireEvent.change(screen.getByLabelText("Profile for worker"), { target: { value: "variant-1" } });
-  expect(screen.queryByLabelText("Profile for fixed")).toBeNull();
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick alternate"));
   fireEvent.click(screen.getByText("Apply to 2 matching teams"));
+  fireEvent.click(screen.getByText("Use task default"));
   fireEvent.click(screen.getByText("Preview trials"));
   await screen.findByText("2 trials");
-  const choice = { profiles: { "variant-1": { source: "lead", model: "other", reasoning: "medium" } }, mixed: [{worker: "variant-1"}] };
-  expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: choice, second: choice });
+  expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: {}, second: { seats: { lead: wire } } });
 });
 
 it("keeps a task's edited plan when benchmark rows move", async () => {
@@ -85,26 +84,23 @@ it("keeps a task's edited plan when benchmark rows move", async () => {
     </QueryClientProvider>
   );
   const { rerender } = render(view([task, second]));
-  fireEvent.click(await screen.findByText("Uniform"));
-  fireEvent.change(screen.getByLabelText("Uniform profile"), { target: { value: "worker" } });
+  fireEvent.click(await screen.findByLabelText("Configure worker"));
+  fireEvent.click(screen.getByText("Pick alternate"));
   fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "3" } });
   rerender(view([second, task]));
   expect(screen.getByLabelText("Rounds")).toHaveValue(3);
-  expect(screen.getByLabelText("Uniform profile")).toHaveValue("worker");
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent("other · vendor/model · medium");
   expect(screen.getByText("Alpha · v2")).toHaveAttribute("aria-pressed", "true");
 });
 
-it("drops unused overrides when switching commands and supports effort in model templates", async () => {
-  setup();
-  fireEvent.click(await screen.findByText("Mixed"));
-  const effort = screen.getByLabelText("Reasoning");
-  fireEvent.change(effort, { target: { value: "low" } });
-  fireEvent.change(screen.getByLabelText("Source harness"), { target: { value: "worker" } });
-  expect(effort).toHaveValue("");
-  expect(effort).toBeDisabled();
-  expect(screen.getByText("Add profile")).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Model"), { target: { value: "model-{reasoning}" } });
-  expect(effort).toBeEnabled();
+it("keeps the authored harness when only the credential changes", async () => {
+  const fetch = setup();
+  fireEvent.click(await screen.findByLabelText("Configure worker"));
+  fireEvent.click(screen.getByText("Bind key"));
+  fireEvent.click(screen.getByText("Preview trials"));
+  await screen.findByText("1 trial");
+  expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: { seats: { worker: { credential_id: key } } } });
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent("cli-one · two · high");
 });
 
 it("keeps the ordinary launcher out of mixed previews", async () => {

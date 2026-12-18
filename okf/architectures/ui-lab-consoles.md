@@ -472,8 +472,11 @@ roles, start rules and runtime labels in the same order. Changing the selection
 starts a fresh plan. Reordering the same versions keeps edits. Editing the
 plan hides stale counts and downloads.
 The API reports which fields the command uses without exposing its text.
-The editor disables unused inputs. A model template can consume reasoning.
-Seats without an explicit command offer model changes only.
+Each workflow starts with its task defaults. Opening a seat leaves them intact.
+A saved credential alone preserves the command. A replacement opens one
+AgentSelector card with the viewer's catalog, model routes and launch options.
+Use task default removes just that seat's override. Scripts stay fixed.
+The page plans one trial per team version per round. Grids remain CLI-only.
 The preview cannot submit a job. The published dataset launch form is unchanged.
 
 My tasks also lists the caller's custom benchmarks and has a "Create custom

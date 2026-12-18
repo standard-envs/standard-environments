@@ -11,6 +11,8 @@ sources:
   - "services/api/src/ge_api/services/bundles.py"
   - "services/api/src/ge_api/routers/team_plans.py"
   - "web/src/components/team-planner.tsx"
+  - "web/src/components/team-seat-picker.tsx"
+  - "web/src/data/team-plans-client.ts"
   - "services/api/src/ge_api/services/reward_rules.py"
   - "services/api/src/ge_api/services/trial_artifacts.py"
 related:
@@ -35,7 +37,13 @@ The repository manifest locates the tasks. Bind declared plugin content to the
 stored task version so a loader change invalidates the Harbor lock digest.
 Preserve the task's role, prompts, startup, communication and stop rules.
 
-Treat a lineup as one target. Select the authored team, replace every model-backed
+Treat a lineup as one target. The web editor starts from the task and picks
+one runtime per named seat. A credential reference alone preserves the original
+command. A replacement uses the harness catalog and its supported settings.
+Keep credential secrets out of the plan. A preview cannot establish runtime
+compatibility or spend on providers.
+
+The CLI can also select the authored team, replace every model-backed
 seat, replace particular seats, or cross independent choices. Seats on one axis
 share a choice. Keep scripted members and every seat off the selected axes.
 Compare targets and determine pass status using the rubric's `reward`, even

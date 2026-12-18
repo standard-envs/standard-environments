@@ -11,7 +11,8 @@ import tomllib
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field, PositiveInt
 
@@ -77,9 +78,27 @@ class Profile(BaseModel, extra="forbid"):
     reasoning: str | None = None
 
 
+class SeatCredential(BaseModel, extra="forbid"):
+    """Use a saved credential with the task's own runtime."""
+
+    credential_id: UUID
+
+
+class SeatTarget(BaseModel, extra="forbid"):
+    """One catalog selection, including only references to credentials."""
+
+    harness: str = Field(min_length=1)
+    provider_model_id: str | None = None
+    credential_id: UUID | None = None
+    gateway: Literal["litellm"] | None = None
+    options: dict[str, str | bool | int | float] = Field(default_factory=dict)
+    compaction: bool | None = None
+
+
 class LineupChoices(BaseModel, extra="forbid"):
     """A union of explicit configurations and a product of linked seat choices."""
 
+    seats: dict[str, SeatCredential | SeatTarget] = Field(default_factory=dict)
     authored: bool | None = None
     profiles: dict[str, Profile] = Field(default_factory=dict)
     uniform: list[str] = Field(default_factory=list)
@@ -224,6 +243,18 @@ class LineupPlan:
         members = team.get("members") or []
         self.profiles = _profiles(members, plan)
         seats = {m["name"] for m in members if m["cli"] != "script"}
+        if unknown := plan.seats.keys() - seats:
+            raise ValueError(f"unknown or scripted seats: {sorted(unknown)}")
+        if plan.seats and (plan.axes or plan.mixed or plan.uniform or plan.profiles):
+            raise ValueError("use seat selections or a profile experiment separately")
+        self.bindings = plan.model_dump(
+            mode="json", include={"seats"}, exclude_defaults=True, exclude_none=True
+        ).get("seats", {})
+        self.overrides = {
+            name: target
+            for name, target in plan.seats.items()
+            if isinstance(target, SeatTarget)
+        }
         self.seats = sorted(seats)
         canonical: dict[str, str] = {}
         aliases = {}
@@ -308,13 +339,23 @@ class LineupPlan:
             resolved = []
             for member in self.team["members"]:
                 name = member["name"]
-                if name in assignment and assignment[name] != self.base[name]:
+                if target := self.overrides.get(name):
+                    member = {
+                        **{k: v for k, v in member.items() if k not in _RUNTIME},
+                        "cli": target.harness,
+                        "model": target.provider_model_id,
+                        "reasoning": target.options.get("reasoning_effort"),
+                    }
+                elif name in assignment and assignment[name] != self.base[name]:
                     member = {
                         **{k: v for k, v in member.items() if k not in _RUNTIME},
                         **self.profiles[assignment[name]],
                     }
                 resolved.append(member)
             identity = {m["name"]: _runtime(m) for m in resolved}
+            if self.bindings:
+                for name, binding in self.bindings.items():
+                    identity[name]["selection"] = binding
             raw = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
             yield (
                 "sha256:" + hashlib.sha256(raw).hexdigest(),
@@ -350,6 +391,7 @@ def preview(task: bytes, experiment: bytes, *, summary: bool = False) -> Iterato
         target = {
             "digest": digest,
             "members": [_public(m) for m in effective["members"]],
+            **({"seats": grid.bindings} if grid.bindings else {}),
         }
         yield ("," if index else "") + json.dumps(target)
     yield "]}"

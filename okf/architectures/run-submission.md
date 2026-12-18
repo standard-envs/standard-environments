@@ -5568,7 +5568,11 @@ lineups times rounds. A worker thread parses and counts each version. The planne
 indexes linked groups once and stores only changed seats for mixed choices.
 A uniform lineup uses one profile name until the CLI expands it.
 This endpoint never creates jobs, run groups or ledger
-entries. The Bespoke submission route below remains separate.
+entries. The web client sends a seats map keyed by the task's agent names.
+An entry contains a saved credential UUID alone or a catalog harness with
+its model, credential reference, gateway, compaction and launch options.
+An omitted member keeps its task configuration. The seat map and profile
+experiments are separate formats. The Bespoke submission route below remains separate.
 
 ## Multi-agent team submission (2026-12-08, STA-571)
 

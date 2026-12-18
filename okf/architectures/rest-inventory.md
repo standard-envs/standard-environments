@@ -85,8 +85,8 @@ STA-463-EARLYMINT (2026-12-16) adds `user_id`, `role` and `can_review` to the re
 early-mint script (`web/src/lib/early-mint.ts`), are outside `web/src/data`. [ADR-0057](../adrs/adr-0057-document-start-token-mint.md)
 
 STA-1070 marks `POST /tasks/team-plans` as a read. It takes versions and lineup
-choices in the request body. The caller in `web/src/components/team-planner.tsx`
-is outside the data directory.
+choices in the request body. The caller in `web/src/data/team-plans-client.ts`
+makes it a page read.
 
 ## Drift
 

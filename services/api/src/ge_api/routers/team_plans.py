@@ -88,7 +88,9 @@ def plan_version(
             {
                 "rounds": rounds,
                 "concurrency": concurrency,
-                **choices.model_dump(exclude_none=True, exclude_defaults=True),
+                **choices.model_dump(
+                    mode="json", exclude_none=True, exclude_defaults=True
+                ),
             }
         ),
         lineups=str(grid.count),

@@ -158,3 +158,53 @@ async def test_plan_version_runs_outside_the_event_loop(monkeypatch, bundle_stor
     plan = team_plans.TeamPlanRequest.model_validate({"tasks": {str(task): {}}})
     result = await team_plans.plan_tasks(plan, object(), AsyncMock(), bundle_storage)
     assert result.trials == "1"
+
+
+def test_named_seat_overrides_round_trip_without_expanding_the_team():
+    """Keep a credential-only choice beside a separate catalog pick."""
+    import json
+
+    from ge_cli_core.team import LineupChoices, preview
+
+    lead_id, worker_id = str(uuid4()), str(uuid4())
+    seats = {
+        "lead": {"credential_id": lead_id},
+        "worker": {
+            "harness": "alternate",
+            "provider_model_id": "provider/other",
+            "credential_id": worker_id,
+            "gateway": "litellm",
+            "options": {"reasoning_effort": "high", "max_turns": 7},
+        },
+    }
+    plan = team_plans.plan_version(
+        TEAM, LineupChoices.model_validate({"seats": seats}), 3, 1
+    )
+    assert plan.lineups == "1" and plan.trials == "3"
+    result = json.loads("".join(preview(TEAM, plan.experiment.encode())))
+    (target,) = result["targets"]
+    assert target["seats"] == seats
+    lead, worker, fixed = target["members"]
+    assert (lead["cli"], lead["model"], lead["reasoning"]) == ("a", "one", "low")
+    assert (worker["cli"], worker["model"], worker["reasoning"], worker["start"]) == (
+        "alternate",
+        "provider/other",
+        "high",
+        "on_message",
+    )
+    assert fixed["cli"] == "script"
+    assert "private-" not in json.dumps(result)
+    assert (
+        target["digest"]
+        != json.loads("".join(preview(TEAM, b"")))["targets"][0]["digest"]
+    )
+
+
+@pytest.mark.parametrize("name", ["missing", "clock"])
+def test_seat_binding_requires_an_existing_agent(name):
+    """A launch choice cannot add a seat or replace a fixed script."""
+    choices = team_plans.LineupChoices.model_validate(
+        {"seats": {name: {"harness": "new"}}}
+    )
+    with pytest.raises(ValueError, match="seat"):
+        team_plans.plan_version(TEAM, choices, 1, 1)

@@ -18227,6 +18227,20 @@
             "title": "Profiles",
             "type": "object"
           },
+          "seats": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SeatCredential"
+                },
+                {
+                  "$ref": "#/components/schemas/SeatTarget"
+                }
+              ]
+            },
+            "title": "Seats",
+            "type": "object"
+          },
           "uniform": {
             "items": {
               "type": "string"
@@ -29893,6 +29907,104 @@
         ],
         "title": "SandboxStage",
         "type": "string"
+      },
+      "SeatCredential": {
+        "additionalProperties": false,
+        "description": "Use a saved credential with the task's own runtime.",
+        "properties": {
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_id"
+        ],
+        "title": "SeatCredential",
+        "type": "object"
+      },
+      "SeatTarget": {
+        "additionalProperties": false,
+        "description": "One catalog selection, including only references to credentials.",
+        "properties": {
+          "compaction": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compaction"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "const": "litellm",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "harness": {
+            "minLength": 1,
+            "title": "Harness",
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "title": "Options",
+            "type": "object"
+          },
+          "provider_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Model Id"
+          }
+        },
+        "required": [
+          "harness"
+        ],
+        "title": "SeatTarget",
+        "type": "object"
       },
       "SecurityReviewState": {
         "description": "The SPEC 5.4 two-stage intake.\n\n`task_scoped` is not an unreviewed backlog item -- it is a terminal, legal\nstate. A contributor-supplied MCP server pinned to a commit and built into\none task's image needs no review, because the blast radius is a task that\ncontributor already controls. Review is the price of becoming available to\neveryone else.",

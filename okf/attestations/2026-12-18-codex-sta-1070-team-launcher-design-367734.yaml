@@ -202,3 +202,33 @@
   kind: reread
   status: pass
   method: "Checked the runtime revision and paging sections against the compiled default query, CLI backfill and forced recovery test. Verified the ordinary, mixed, error and retry branches against TeamSetup tests."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:16:48.278759Z"
+  kind: reread
+  status: pass
+  method: "Read the team editor, route, CLI experiment and REST inventory sections against the new seat choices and AgentSelector. Checked the catalog, saved credential, reset and exported TOML in local Chrome and the CLI. No provider calls."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:16:48.278759Z"
+  kind: reread
+  status: pass
+  method: "Read the team editor, route, CLI experiment and REST inventory sections against the new seat choices and AgentSelector. Checked the catalog, saved credential, reset and exported TOML in local Chrome and the CLI. No provider calls."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:16:48.278759Z"
+  kind: reread
+  status: pass
+  method: "Read the team editor, route, CLI experiment and REST inventory sections against the new seat choices and AgentSelector. Checked the catalog, saved credential, reset and exported TOML in local Chrome and the CLI. No provider calls."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:16:48.278759Z"
+  kind: reread
+  status: pass
+  method: "Read the team editor, route, CLI experiment and REST inventory sections against the new seat choices and AgentSelector. Checked the catalog, saved credential, reset and exported TOML in local Chrome and the CLI. No provider calls."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T16:16:48.278759Z"
+  kind: reread
+  status: pass
+  method: "Read the team editor, route, CLI experiment and REST inventory sections against the new seat choices and AgentSelector. Checked the catalog, saved credential, reset and exported TOML in local Chrome and the CLI. No provider calls."
