@@ -473,7 +473,10 @@ starts a fresh plan. Reordering the same versions keeps edits. Editing the
 plan hides stale counts and downloads.
 The API reports which fields the command uses without exposing its text.
 Each workflow starts with its task defaults. Opening a seat leaves them intact.
-A saved credential alone preserves the command. A replacement opens one
+The Credential field changes the saved sign-in, API key or proxy while
+preserving the command. Each editable row shows the selected credential
+label and provider or the applicable default. An unavailable key stays
+visible. An empty list of usable keys links to Settings. A replacement opens one
 AgentSelector card with the viewer's catalog, model routes and launch options.
 Use task default removes just that seat's override. Scripts stay fixed.
 The page plans one trial per team version per round. Grids remain CLI-only.
