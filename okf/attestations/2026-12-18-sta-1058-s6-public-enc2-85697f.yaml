@@ -1,0 +1,7 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agy/sta-1058-s6-public-enc2"
+  at: "2026-12-18T17:22:26.858541Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched body (lines 91-662) for verify_database_copy, client_encoding, encod, LATIN1, UTF, SQL_ASCII, sequence, fingerprint and test_migrate_ge_database; read Migration boundary (lines 203-225), which names table counts, content fingerprints and sequence positions without naming client_encoding, and stays accurate; rest of note was not re-read."
+  details: "verify_database_copy.sh now sets client_encoding to UTF8 in table_fingerprints_to_file and sequence_states_to_file; test_migrate_ge_database.sh asserts both sessions; cutover runbook updated."

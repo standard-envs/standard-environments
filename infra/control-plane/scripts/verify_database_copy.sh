@@ -54,6 +54,7 @@ table_fingerprints_to_file() {
   local database_url="$1"
   local output_file="$2"
   psql "${database_url}" -qXAt -v ON_ERROR_STOP=1 >"${output_file}" <<'SQL'
+SET client_encoding TO 'UTF8';
 SET TimeZone TO 'UTC';
 SET DateStyle TO 'ISO, YMD';
 SET IntervalStyle TO 'postgres';
@@ -88,6 +89,7 @@ sequence_states_to_file() {
   local database_url="$1"
   local output_file="$2"
   psql "${database_url}" -qXAt -v ON_ERROR_STOP=1 >"${output_file}" <<'SQL'
+SET client_encoding TO 'UTF8';
 SELECT format(
   $query$SELECT %L || E'\t' || last_value::text || E'\t' || is_called::text
     FROM %I.%I$query$,

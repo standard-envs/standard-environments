@@ -202,10 +202,12 @@ usernames, the private socket path, and no static password. `pg_dump` and
 the target. The locale check reads `pg_database.datlocprovider`, available from
 PostgreSQL 15. Use the same source versions for standalone verification, which
 skips that check. Servers before 12 can render identical floats differently.
-Each row's fingerprint hashes its text converted to UTF-8, so a source in an
-encoding PostgreSQL converts, such as LATIN1, still matches a correctly converted
-copy. A SQL_ASCII source is not converted: rows stored as valid UTF-8 still
-match, and any other byte sequence stops verification with an encoding error.
+Each row's fingerprint hashes its text converted to UTF-8, and both the
+table-fingerprint and sequence-state sessions set `client_encoding` to `UTF8`, so
+non-ASCII table names, sequence names, and row text in an encoding PostgreSQL
+converts, such as LATIN1, match a correctly converted UTF-8 copy. A SQL_ASCII
+source is not converted: rows stored as valid UTF-8 still match, and any other
+byte sequence stops verification with an encoding error.
 
 ## 3. Rehearse before the quiet window
 
