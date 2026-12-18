@@ -12,3 +12,9 @@
   status: pass
   method: "Compared lines 1628\u20131634 with scripts/prod_logs.py lines 35\u201338, 336\u2013355, 364\u2013369, 389\u2013418, 425\u2013435, 457\u2013460, 481\u2013494 and 512\u2013543 for the history floor, insert IDs, pipe events, suppression and failure delay. The rest of the architecture note was not reread."
   details: "Replace the periodic logging read description with the tail lifecycle and replay window."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T19:21:44.982864Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, prod_logs, prod-logs, main-vm:logs, Cloud Logging, logging tail and logging read. Only the live-events source at line 9 matched. Read lines 1\u201357, not the remaining sections. The collector change does not alter documentation persistence or its live subjects."
