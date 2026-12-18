@@ -133,3 +133,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched these notes for compute_accounting, ComputeAccounting, payer_for, current_markup, record_close, launch_admission, WorkerOptions, create_app, run_group_retries, markup and pricing; existing default behavior is unchanged and the new policy is unbound in public deployments. Did not reread the notes."
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:47:38.748753Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for compute_accounting, ComputeAccounting, record_close, record_launch, current_markup and transfer_metering; the metering.py change adds only the optional unbound policy seam and leaves the public default path unchanged. Did not reread these notes."
+  details: "Clears the source-drift and transitive freshness warnings introduced by the metering.py change."
+- note: "okf/adrs/adr-0041-terminal-compute-usage-recovery.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:47:38.748753Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for compute_accounting, ComputeAccounting, record_close, record_launch, current_markup and transfer_metering; the metering.py change adds only the optional unbound policy seam and leaves the public default path unchanged. Did not reread these notes."
+  details: "Clears the source-drift and transitive freshness warnings introduced by the metering.py change."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "pi/agent10-sta-1049"
+  at: "2026-12-18T22:47:38.748753Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for compute_accounting, ComputeAccounting, record_close, record_launch, current_markup and transfer_metering; the metering.py change adds only the optional unbound policy seam and leaves the public default path unchanged. Did not reread these notes."
+  details: "Clears the source-drift and transitive freshness warnings introduced by the metering.py change."
