@@ -964,6 +964,12 @@ the push first binds the new version to the superseded one's images it still nam
 
 ## Runs
 
+In My Benchmarks the launcher previews a selected team version through
+`POST /tasks/team-plans`. Select every task includes team versions across
+pages. The planner counts only team tasks when ordinary versions are selected
+alongside them. A preview saves no run group and starts no trial. Downloads
+contain the choices for one version at a time.
+
 Runs using private Task QA skill revisions retain owner-only groups and execution
 evidence. The ordinary admin override does not expose those revisions through
 benchmark run details, trial artifacts or derived reports.

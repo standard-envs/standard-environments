@@ -93,6 +93,7 @@ from ge_api.routers import (
     task_deletion,
     task_qa,
     tasks,
+    team_plans,
     traces,
     trials,
     uploads,
@@ -769,6 +770,7 @@ def create_app(
     app.include_router(mcp_catalog.router)
     app.include_router(bundles.router)
     app.include_router(uploads.router)
+    app.include_router(team_plans.router)
     app.include_router(tasks.router)
     app.include_router(datasets.router)
     app.include_router(custom_benchmarks.router)

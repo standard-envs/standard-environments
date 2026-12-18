@@ -1,5 +1,7 @@
 "use client";
 
+import { TeamSetup } from "@/components/team-planner";
+
 import { BenchmarkDetails } from "@/components/benchmark-details";
 import { BenchmarkSharing, canShareBenchmark } from "@/components/benchmark-sharing";
 import { TaskQa } from "@/components/task-qa";
@@ -957,15 +959,17 @@ function MemberTable({
       ) : null}
       {canLaunch && launcherShown ? (
         <div hidden={!launchable}>
-          <BenchmarkRunLauncher
-            source={customBenchmarkSource(benchmark.benchmarkId)}
-            devUserId={devUserId}
-            taskSelection={liveSelection}
-            selectedTaskCount={launchIds.length}
-            resultKey={nextHeld?.key ?? liveKey}
-            totalTaskCount={order.length}
-            onLaunchingChange={setLaunching}
-          />
+          <TeamSetup devUserId={devUserId} tasks={launchIds.flatMap((id) => byId.get(id)?.task ?? [])}>
+            <BenchmarkRunLauncher
+              source={customBenchmarkSource(benchmark.benchmarkId)}
+              devUserId={devUserId}
+              taskSelection={liveSelection}
+              selectedTaskCount={launchIds.length}
+              resultKey={nextHeld?.key ?? liveKey}
+              totalTaskCount={order.length}
+              onLaunchingChange={setLaunching}
+            />
+          </TeamSetup>
         </div>
       ) : null}
 

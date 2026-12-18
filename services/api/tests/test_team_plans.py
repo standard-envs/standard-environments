@@ -1,0 +1,133 @@
+"""Team setup reads only approved fields from the caller's versioned task manifests."""
+
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+
+from ge_api.routers import team_plans
+from ge_api.services.task_tree import TaskTreeNotFound
+from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+
+async def stored(storage, declaration):
+    """Store a manifest whose task declares the given workflow."""
+    task = await storage.put_bytes(b'[task]\nname="a/b"\n' + declaration)
+    entry = LayerEntry(path="task.toml", digest=task.digest, size=task.size_bytes)
+    return (await storage.put_bytes(encode_layer_manifest((entry,)))).digest
+
+
+TEAM = b"""
+[[metadata.team.members]]
+name="lead"
+cli="a"
+model="one"
+start="now"
+prompt="private-prompt"
+command="private-command"
+[[metadata.team.members]]
+name="worker"
+cli="b"
+model="two"
+start="on_message"
+[[metadata.team.members]]
+name="clock"
+cli="script"
+command="private-script"
+"""
+
+
+async def test_plan_exact_versions_and_linked_groups(monkeypatch, bundle_storage):
+    """Keep the full roster, count unique trials and omit all commands and prompts."""
+    task, ordinary = uuid4(), uuid4()
+    digests = {
+        task: await stored(bundle_storage, TEAM),
+        ordinary: await stored(bundle_storage, b""),
+    }
+    access = AsyncMock(return_value=digests)
+    monkeypatch.setattr(team_plans, "read_visible_task_digests", access)
+    plan = team_plans.TeamPlanRequest.model_validate(
+        {
+            "tasks": {
+                str(task): {
+                    "axes": [
+                        {
+                            "seats": ["lead", "worker"],
+                            "choices": ["lead", "worker", "lead"],
+                        }
+                    ]
+                },
+                str(ordinary): {},
+            },
+            "rounds": 3,
+            "concurrency": 2,
+        }
+    )
+    session = AsyncMock()
+    principal = object()
+    result = await team_plans.plan_tasks(plan, principal, session, bundle_storage)
+    access.assert_awaited_once_with(session, principal, [task, ordinary])
+    session.close.assert_awaited_once()
+    assert result.trials == "6"
+    assert result.tasks[task].lineups == "2"
+    assert [m.name for m in result.tasks[task].members] == ["lead", "worker", "clock"]
+    assert "private-" not in result.model_dump_json()
+    assert result.tasks[ordinary] is None
+
+
+async def test_invisible_task_stops_before_storage(monkeypatch):
+    """Never open storage before the caller's complete selection is authorized."""
+    read = AsyncMock(side_effect=TaskTreeNotFound("absent"))
+    monkeypatch.setattr(team_plans, "read_visible_task_digests", read)
+    plan = team_plans.TeamPlanRequest.model_validate({"tasks": {str(uuid4()): {}}})
+    storage = AsyncMock()
+    with pytest.raises(HTTPException) as error:
+        await team_plans.plan_tasks(plan, object(), AsyncMock(), storage)
+    assert error.value.status_code == 404
+    assert not storage.mock_calls
+
+
+async def test_scripted_seat_is_fixed(monkeypatch, bundle_storage):
+    """A proposal cannot move a scripted seat into the grid."""
+    task = uuid4()
+    read = AsyncMock(return_value={task: await stored(bundle_storage, TEAM)})
+    monkeypatch.setattr(team_plans, "read_visible_task_digests", read)
+    plan = team_plans.TeamPlanRequest.model_validate(
+        {"tasks": {str(task): {"axes": [{"seats": ["clock"], "choices": ["lead"]}]}}}
+    )
+    with pytest.raises(HTTPException) as error:
+        await team_plans.plan_tasks(plan, object(), AsyncMock(), bundle_storage)
+    assert error.value.status_code == 422
+
+
+def test_download_replays_the_same_profiles_and_counts():
+    """Count a duplicate model once and replay the exact experiment through the CLI."""
+    import json
+
+    from ge_cli_core.team import LineupChoices, preview
+
+    choices = LineupChoices.model_validate(
+        {
+            "profiles": {
+                "alt": {"source": "lead", "model": "variant", "reasoning": "high"}
+            },
+            "axes": [{"seats": ["lead"], "choices": ["lead", "alt", "lead"]}],
+        }
+    )
+    result = team_plans.plan_version(TEAM, choices, 3, 2)
+    assert result.trials == "6"
+    replay = json.loads(
+        "".join(preview(TEAM, result.experiment.encode(), summary=False))
+    )
+    assert replay["trials"] == 6 and replay["concurrency"] == 2
+    lead = replay["targets"][1]["members"][0]
+    assert (lead["cli"], lead["model"], lead["reasoning"]) == ("a", "variant", "high")
+
+
+def test_authored_download_includes_the_trial_settings():
+    """Even the default one-round plan should produce a recognizable file."""
+    import tomllib
+
+    result = team_plans.plan_version(TEAM, team_plans.LineupChoices(), 1, 1)
+    assert tomllib.loads(result.experiment) == {"rounds": 1, "concurrency": 1}

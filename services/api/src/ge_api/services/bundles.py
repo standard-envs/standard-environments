@@ -87,7 +87,7 @@ from ge_cli_core.harbor.task_instruction import (
     has_required_instruction,
 )
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
-from ge_cli_core.team import linked_path, plugin_sources
+from ge_cli_core.team import TEAM_HARNESS, linked_path, plugin_sources
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import REQUIRED_TASK_FILES, OpenedBundle, derive_bundle, parse_view
 from ge_core.file_digest import sha256_file
@@ -447,6 +447,9 @@ def parse_bundle(
         raise BundleError(f"invalid task image source: {exc}") from exc
     except InvalidHostKernelMin as exc:
         raise BundleError(str(exc)) from exc
+    tags = _string_list(metadata.get("tags"), task_table.get("keywords"))
+    if isinstance(metadata.get("team"), dict) and metadata["team"].get("members"):
+        tags = [*tags, TEAM_HARNESS]
     return BundleMetadata(
         org=org,
         name=name,
@@ -456,9 +459,7 @@ def parse_bundle(
         category=taxonomy.category,
         difficulty=_first_str(metadata.get("difficulty")),
         case_key=metadata_case_key(metadata),
-        tags=_semantic_tags(
-            _string_list(metadata.get("tags"), task_table.get("keywords"))
-        ),
+        tags=_semantic_tags(tags),
         profile_version=_first_str(profile.get("profile_version")),
         # Harbor's examples use both spellings; read whichever is present rather
         # than picking a winner they have not picked themselves.

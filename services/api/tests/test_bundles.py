@@ -727,3 +727,12 @@ def test_harbor_conformance_digest_matches_harbors_packager(
     # Harbor returns a bare hexdigest; we namespace ours with the algorithm so
     # a stored digest says what produced it.
     assert harbor_content_digest(root) == f"sha256:{theirs_hash}"
+
+
+def test_team_launcher_tag_comes_from_frozen_roster(tmp_path: Path) -> None:
+    """Expose team setup on imported versions without opening each bundle in the UI."""
+    root = write_bundle(tmp_path / "team", name="owner/team")
+    assert "team-harness" not in parse_bundle(root).tags
+    with (root / "task.toml").open("a") as stream:
+        stream.write('\n[[metadata.team.members]]\nname = "lead"\ncli = "agent"\n')
+    assert "team-harness" in parse_bundle(root).tags

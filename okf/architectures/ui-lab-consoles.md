@@ -460,6 +460,16 @@ filter text, server messages, or a dataset or benchmark identifier, which stay a
 The Benchmarks index shows only the published catalog, without a private "Mine"
 section. Custom collections remain in My tasks; access permissions are unchanged.
 
+In the task workbench, My tasks selection and My Benchmarks, a selected
+`team-harness` tag asks `POST /tasks/team-plans` for the visible task versions.
+A declared team opens Team lineup in place of the ordinary run form. A mixed
+selection counts only team tasks. Select ordinary tasks separately to run them.
+A tag with no team in the stored file leaves the ordinary form available.
+Each team has independent choices. Copying them requires matching seat names,
+roles, start rules and runtime labels in the same order. Changing the selection
+starts a fresh plan. Editing the plan hides stale counts and downloads.
+The preview cannot submit a job. The published dataset launch form is unchanged.
+
 My tasks also lists the caller's custom benchmarks and has a "Create custom
 benchmark" form; a create refetches that list, and a failed load shows a Retry. Beside
 it, an admin who can write gets Build with agent, which opens the chat at `/tasks/build`

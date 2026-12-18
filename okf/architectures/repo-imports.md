@@ -84,6 +84,11 @@ The commit tarball was probed and not used: it was 151 MB for `code_review_priva
 
 ## Reading the folders
 
+When indexing a new version, `parse_bundle` adds the semantic tag
+`team-harness` for a nonempty `metadata.team.members` in task.toml. Existing
+rows keep their tags. The tag opens the planner, which verifies the workflow
+from storage. The tag alone gives no access to a task or its runtime.
+
 A schema 1 `[tasks]` table with `kind = "team"` and a repository-relative
 `root` selects committed tasks in place of `[generate]` and `[pipeline]`.
 Both readers normalize backslashes in the collection root to forward

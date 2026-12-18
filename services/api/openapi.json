@@ -2902,6 +2902,34 @@
         "title": "AuthoringTreeRead",
         "type": "object"
       },
+      "Axis": {
+        "additionalProperties": false,
+        "description": "One choice shared by all seats on this grid axis.",
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Choices",
+            "type": "array"
+          },
+          "seats": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Seats",
+            "type": "array"
+          }
+        },
+        "required": [
+          "seats",
+          "choices"
+        ],
+        "title": "Axis",
+        "type": "object"
+      },
       "BehindForkPage": {
         "description": "Behind members from one candidate page, its next ordinal and revision.",
         "properties": {
@@ -18160,6 +18188,56 @@
         "title": "LeaderboardRoundUsage",
         "type": "object"
       },
+      "LineupChoices": {
+        "additionalProperties": false,
+        "description": "A union of explicit configurations and a product of linked seat choices.",
+        "properties": {
+          "authored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authored"
+          },
+          "axes": {
+            "items": {
+              "$ref": "#/components/schemas/Axis"
+            },
+            "title": "Axes",
+            "type": "array"
+          },
+          "mixed": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Mixed",
+            "type": "array"
+          },
+          "profiles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Profile"
+            },
+            "title": "Profiles",
+            "type": "object"
+          },
+          "uniform": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Uniform",
+            "type": "array"
+          }
+        },
+        "title": "LineupChoices",
+        "type": "object"
+      },
       "MatchedBenchmarkRead": {
         "description": "The caller's live benchmark holding exactly the asked versions, or none.",
         "properties": {
@@ -20750,6 +20828,38 @@
         "title": "PersonRoleUpdate",
         "type": "object"
       },
+      "PlannedTask": {
+        "description": "Use decimal strings because a grid can exceed JavaScript's safe integers.",
+        "properties": {
+          "experiment": {
+            "title": "Experiment",
+            "type": "string"
+          },
+          "lineups": {
+            "title": "Lineups",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/TeamSeat"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "string"
+          }
+        },
+        "required": [
+          "members",
+          "experiment",
+          "lineups",
+          "trials"
+        ],
+        "title": "PlannedTask",
+        "type": "object"
+      },
       "PluginConversationFile": {
         "description": "One trace a conversation kept: its masked native log or the ATIF made from it.",
         "properties": {
@@ -21890,6 +22000,43 @@
           "expected_revision_id"
         ],
         "title": "PrivateVersionCreate",
+        "type": "object"
+      },
+      "Profile": {
+        "additionalProperties": false,
+        "description": "Reuse a CLI and command with optional model and effort changes.",
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "Profile",
         "type": "object"
       },
       "ProfileRead": {
@@ -32209,6 +32356,134 @@
           }
         },
         "title": "TeamLaunchConfig",
+        "type": "object"
+      },
+      "TeamPlanRequest": {
+        "additionalProperties": false,
+        "description": "Run-wide settings with separate choices for each immutable version.",
+        "properties": {
+          "concurrency": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Concurrency",
+            "type": "integer"
+          },
+          "rounds": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Rounds",
+            "type": "integer"
+          },
+          "tasks": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LineupChoices"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Tasks",
+            "type": "object"
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "title": "TeamPlanRequest",
+        "type": "object"
+      },
+      "TeamPreview": {
+        "description": "An ordinary task has no team plan and contributes no team trials.",
+        "properties": {
+          "tasks": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlannedTask"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Tasks",
+            "type": "object"
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tasks",
+          "trials"
+        ],
+        "title": "TeamPreview",
+        "type": "object"
+      },
+      "TeamSeat": {
+        "description": "Public seat fields only. Prompts, commands and environment stay in the task.",
+        "properties": {
+          "cli": {
+            "title": "Cli",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          }
+        },
+        "required": [
+          "name",
+          "cli"
+        ],
+        "title": "TeamSeat",
         "type": "object"
       },
       "TraceFolderDetailRead": {
@@ -61577,6 +61852,48 @@
           }
         },
         "summary": "Distinct values and counts for one task column",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/team-plans": {
+      "post": {
+        "description": "Authorize the selection before reading verified task files in batches.",
+        "operationId": "planTasks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview team lineups without launching",
         "tags": [
           "tasks"
         ]

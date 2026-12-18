@@ -1,0 +1,141 @@
+"""Read a private team's launch choices and count trials without creating jobs."""
+
+from itertools import batched
+from uuid import UUID
+
+import tomlkit
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, PositiveInt
+
+from ge_api.deps import CurrentUser, DbSession, Storage
+from ge_api.services.authoring import MAX_FILE_BYTES
+from ge_api.services.task_tree import (
+    MAX_CONCURRENT_MANIFEST_READS,
+    ManifestReadBudget,
+    TaskTreeNotFound,
+    TaskTreeUnavailable,
+    read_visible_task_digests,
+)
+from ge_cli_core.team import Experiment, LineupChoices, LineupPlan, workflow
+
+router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+
+class TeamPlanRequest(BaseModel, extra="forbid"):
+    """Run-wide settings with separate choices for each immutable version."""
+
+    tasks: dict[UUID, LineupChoices]
+    rounds: PositiveInt = 1
+    concurrency: PositiveInt = 1
+
+
+class TeamSeat(BaseModel):
+    """Public seat fields only. Prompts, commands and environment stay in the task."""
+
+    name: str
+    cli: str
+    model: str | None = None
+    reasoning: str | None = None
+    start: str | None = None
+    role: str | None = None
+
+
+class PlannedTask(BaseModel):
+    """Use decimal strings because a grid can exceed JavaScript's safe integers."""
+
+    members: list[TeamSeat]
+    experiment: str
+    lineups: str
+    trials: str
+
+
+class TeamPreview(BaseModel):
+    """An ordinary task has no team plan and contributes no team trials."""
+
+    tasks: dict[UUID, PlannedTask | None]
+    trials: str
+
+
+def plan_version(
+    raw: bytes, choices: LineupChoices, rounds: int, concurrency: int
+) -> PlannedTask | None:
+    """Count unique runtimes with the CLI planner without expanding the grid."""
+    team = workflow(raw)
+    if not team:
+        return None
+    plan = Experiment(**choices.model_dump(), rounds=rounds, concurrency=concurrency)
+    grid = LineupPlan(team, plan)
+    return PlannedTask(
+        members=[TeamSeat.model_validate(member) for member in team["members"]],
+        experiment=tomlkit.dumps(
+            {
+                "rounds": rounds,
+                "concurrency": concurrency,
+                **choices.model_dump(exclude_none=True, exclude_defaults=True),
+            }
+        ),
+        lineups=str(grid.count),
+        trials=str(grid.count * rounds),
+    )
+
+
+@router.post(
+    "/team-plans",
+    response_model=TeamPreview,
+    summary="Preview team lineups without launching",
+)
+async def plan_tasks(
+    body: TeamPlanRequest, principal: CurrentUser, session: DbSession, storage: Storage
+) -> TeamPreview:
+    """Authorize the selection before reading verified task files in batches."""
+    output: dict[UUID, PlannedTask | None] = {}
+    trials = 0
+    try:
+        digests = await read_visible_task_digests(session, principal, list(body.tasks))
+        await session.close()
+        budget = ManifestReadBudget()
+        for batch in batched(digests, MAX_CONCURRENT_MANIFEST_READS):
+            with budget.working_set():
+                manifests = await budget.read(storage, [digests[k] for k in batch])
+                entries = {}
+                for task_id in batch:
+                    entry = next(
+                        (
+                            e
+                            for e in manifests[digests[task_id]]
+                            if e.path == "task.toml"
+                        ),
+                        None,
+                    )
+                    if (
+                        not entry
+                        or not entry.digest
+                        or entry.size is None
+                        or entry.link is not None
+                    ):
+                        raise TaskTreeUnavailable(f"Missing task.toml for {task_id}")
+                    entries[task_id] = entry
+                await budget.read_files(
+                    storage, list(entries.values()), max_bytes=MAX_FILE_BYTES
+                )
+                for task_id, entry in entries.items():
+                    raw = await budget.read_file(
+                        storage, entry, max_bytes=MAX_FILE_BYTES
+                    )
+                    try:
+                        task = plan_version(
+                            raw, body.tasks[task_id], body.rounds, body.concurrency
+                        )
+                    except (ValueError, TypeError) as exc:
+                        raise HTTPException(
+                            422,
+                            detail=f"Check seats and profiles for {task_id}",
+                        ) from exc
+                    output[task_id] = task
+                    if task:
+                        trials += int(task.trials)
+    except TaskTreeNotFound as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+    except TaskTreeUnavailable as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    return TeamPreview(tasks=output, trials=str(trials))

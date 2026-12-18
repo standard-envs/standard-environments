@@ -9,6 +9,8 @@ timestamp: "2026-12-17"
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/team.py"
   - "services/api/src/ge_api/services/bundles.py"
+  - "services/api/src/ge_api/routers/team_plans.py"
+  - "web/src/components/team-planner.tsx"
   - "services/api/src/ge_api/services/reward_rules.py"
   - "services/api/src/ge_api/services/trial_artifacts.py"
 related:
@@ -49,6 +51,12 @@ seat and verifier credentials separate. Restore the same version and lineup on
 retry with fresh external state.
 
 ## Implementation boundary
+
+The task workbench and My Benchmarks share a read-only planner. The importer
+adds a discovery tag so an ordinary selection needs no extra storage reads.
+The API reads the frozen workflow after checking task visibility. Both clients
+use the same lineup counter. The web planner exports one CLI experiment per
+version and shows the sum of trial counts before anyone allocates a machine.
 
 The CLI previews one task's lineups. It groups identical runtimes on each axis
 before counting combinations. It counts explicit choices outside the grid once.

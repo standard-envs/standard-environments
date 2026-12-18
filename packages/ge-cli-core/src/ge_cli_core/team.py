@@ -18,7 +18,7 @@ TEAM_HARNESS = "team-harness"
 SEAT_PATH = re.compile(r"agent/([A-Za-z0-9][A-Za-z0-9_.-]*)/trajectory\.json")
 
 
-def _workflow(task: bytes) -> dict[str, Any]:
+def workflow(task: bytes) -> dict[str, Any]:
     """Read the frozen team declaration from a task file."""
     metadata = tomllib.loads(task.decode("utf-8")).get("metadata")
     team = metadata.get("team") if isinstance(metadata, dict) else None
@@ -38,7 +38,7 @@ def linked_path(root: Path, relative: str) -> bool:
 def plugin_sources(task: bytes) -> tuple[str, ...]:
     """Return declared plugin trees outside Harbor's standard folders."""
     try:
-        plugins = _workflow(task).get("plugins")
+        plugins = workflow(task).get("plugins")
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
         return ()
     if not isinstance(plugins, list):
@@ -76,16 +76,21 @@ class Profile(BaseModel, extra="forbid"):
     reasoning: str | None = None
 
 
-class Experiment(BaseModel, extra="forbid"):
+class LineupChoices(BaseModel, extra="forbid"):
     """A union of explicit configurations and a product of linked seat choices."""
 
-    rounds: PositiveInt = 1
-    concurrency: PositiveInt = 1
     authored: bool | None = None
     profiles: dict[str, Profile] = Field(default_factory=dict)
     uniform: list[str] = Field(default_factory=list)
     mixed: list[dict[str, str]] = Field(default_factory=list)
     axes: list[Axis] = Field(default_factory=list)
+
+
+class Experiment(LineupChoices):
+    """Apply the trial settings to one task's lineup choices."""
+
+    rounds: PositiveInt = 1
+    concurrency: PositiveInt = 1
 
     def explicit(self, seats: set[str]) -> Iterator[dict[str, str]]:
         """Yield the selections outside the Cartesian grid in authored order."""
@@ -246,7 +251,7 @@ def lineups(
 
 def preview(task: bytes, experiment: bytes, *, summary: bool = False) -> Iterator[str]:
     """Stream one JSON document. A summary never enters the product."""
-    team = _workflow(task)
+    team = workflow(task)
     plan = Experiment.model_validate(tomllib.loads(experiment.decode()))
     grid = LineupPlan(team, plan)
     for member in team["members"]:

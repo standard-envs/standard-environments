@@ -5556,6 +5556,17 @@ a pending or failed initial roster read with empty cached `verdicts`/`unreadable
 selector unpopulated (while a failed refetch preserves cached verdicts and catalog merges), and a
 pending or failed catalog read leaves the runtime roster intact without blocking launch.
 
+## Team workflow preview (STA-1070)
+
+`POST /tasks/team-plans` authorizes all requested versions and releases the
+database connection before reading their manifests and task.toml files.
+Hidden tasks return 404, unavailable files 409, and invalid choices 422.
+Each team returns the public roster, the CLI experiment and decimal strings for
+lineups and trials. Ordinary versions return null and add no trials. A linked
+group varies as one axis. The total is the sum over versions of distinct
+lineups times rounds. This endpoint never creates jobs, run groups or ledger
+entries. The Bespoke submission route below remains separate.
+
 ## Multi-agent team submission (2026-12-08, STA-571)
 
 `POST /jobs` (`JobSubmitRequest`, `services/api/src/ge_api/schemas.py`, `services/api/src/ge_api/services/jobs.py`) admits `agents=["team-agent"]` on `gateway="litellm"` (`POST /run-groups` team support is deferred to the run-group/UI phase):

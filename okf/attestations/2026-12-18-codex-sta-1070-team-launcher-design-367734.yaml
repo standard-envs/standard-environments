@@ -1,0 +1,114 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:04.208546Z"
+  kind: reread
+  status: pass
+  method: "Read the team ADR, folder intake, My tasks, Runs, team submission and guide sections against parse_bundle, the team-plans router, TeamSetup, the CLI experiment and custom-benchmarks.json. Checked the two-version local browser flow and CLI replay. Did not reread other sections."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:04.208546Z"
+  kind: reread
+  status: pass
+  method: "Read the team ADR, folder intake, My tasks, Runs, team submission and guide sections against parse_bundle, the team-plans router, TeamSetup, the CLI experiment and custom-benchmarks.json. Checked the two-version local browser flow and CLI replay. Did not reread other sections."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:04.208546Z"
+  kind: reread
+  status: pass
+  method: "Read the team ADR, folder intake, My tasks, Runs, team submission and guide sections against parse_bundle, the team-plans router, TeamSetup, the CLI experiment and custom-benchmarks.json. Checked the two-version local browser flow and CLI replay. Did not reread other sections."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:04.208546Z"
+  kind: reread
+  status: pass
+  method: "Read the team ADR, folder intake, My tasks, Runs, team submission and guide sections against parse_bundle, the team-plans router, TeamSetup, the CLI experiment and custom-benchmarks.json. Checked the two-version local browser flow and CLI replay. Did not reread other sections."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:04.208546Z"
+  kind: reread
+  status: pass
+  method: "Read the team ADR, folder intake, My tasks, Runs, team submission and guide sections against parse_bundle, the team-plans router, TeamSetup, the CLI experiment and custom-benchmarks.json. Checked the two-version local browser flow and CLI replay. Did not reread other sections."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:04.208546Z"
+  kind: reread
+  status: pass
+  method: "Read the team ADR, folder intake, My tasks, Runs, team submission and guide sections against parse_bundle, the team-plans router, TeamSetup, the CLI experiment and custom-benchmarks.json. Checked the two-version local browser flow and CLI replay. Did not reread other sections."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:05.560653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team-harness, main.py, run-submission.md, selection-run.tsx and llms.txt in dependent notes. Only router registration, documentation and the selection form changed here. Did not reread deployment, startup, campaign, Task QA, event, human review or worker procedures."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:35.529203Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-harness, team-plans and custom-benchmarks.md in the board, builder and RandomBench notes. Only the team preview in the Runs section changed. Did not reread their analysis, creation or research procedures."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:35.529203Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-harness, team-plans and custom-benchmarks.md in the board, builder and RandomBench notes. Only the team preview in the Runs section changed. Did not reread their analysis, creation or research procedures."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T14:19:35.529203Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-harness, team-plans and custom-benchmarks.md in the board, builder and RandomBench notes. Only the team preview in the Runs section changed. Did not reread their analysis, creation or research procedures."
