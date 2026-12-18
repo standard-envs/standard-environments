@@ -738,3 +738,20 @@ async def test_a_trial_whose_job_row_is_gone_has_no_analysis_but_keeps_its_judge
     assert (detail.n_reasoning_tokens, detail.can_analyze) == (None, False)
     assert detail.judge is not None and detail.judge.backend == "claude"
     assert detail.harbor_payload == trial.harbor_payload
+
+
+async def test_team_detail_recomputes_pass_with_current_reward() -> None:
+    """A stale projected pass must not override the visible aggregate."""
+    trial = _trial(agent_name="team-harness")
+    session = _detail_session(
+        trial,
+        job=JobSubmission(job_id=trial.job_id),
+        rewards=(_reward(trial, "reward", 0.0), _reward(trial, "quality", 1.0)),
+        solved=True,
+    )
+    detail = await _detail(session, trial, OWNER)
+    assert (detail.reward_dimension, detail.reward, detail.solved) == (
+        "reward",
+        0.0,
+        False,
+    )

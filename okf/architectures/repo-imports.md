@@ -91,8 +91,8 @@ list omits `team/`. CLI discovery applies the same no-link rule to the manifest 
 A linked `se.toml` or `ge.toml` cannot trigger a repository-wide fallback. Plugin
 sources name directories under `team/` with POSIX separators and no parent
 or drive components. For those declared in `metadata.team.plugins`, the API
-hashes their sorted file manifest including
-paths, modes and content digests. It writes the fingerprint as a trailing
+hashes their sorted paths and content digests with a common 0644 mode.
+Executable bits alone do not change the task version. It writes the fingerprint as a trailing
 `# se-team-plugins-sha256=` comment in the stored task.toml, replacing its prior
 stamp even when the author appended settings below it. If no file matches a declared directory, direct import, stored
 import and curation remove any old stamp. Harbor hashes this file normally. The checkout stays unchanged.

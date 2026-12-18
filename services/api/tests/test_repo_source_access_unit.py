@@ -623,6 +623,8 @@ async def test_committed_team_collection_skips_plugin_manifests(keep):
         "plugins/example/se.toml": b'schema=2\n[team]\nlead="lead"',
         "suites/a/task/team/plugins/example/se.toml": b'schema=2\n[team]\nlead="lead"',
         "other/se.toml": b"schema=1",
+        "legacy/se.toml": b'schema=2\n[team]\nlead="lead"',
+        "legacy/ge.toml": b'schema=1\n[tasks]\nroot="cases"\nkind="team"',
     }
 
     async def read(token, name, path, commit, limit):
@@ -643,6 +645,7 @@ async def test_committed_team_collection_skips_plugin_manifests(keep):
         source_row(path="se.toml"), github, "token", "main", keep_manifests=keep
     )
     assert [(r.path, r.status, r.tasks_root()) for r in reports] == [
+        ("legacy/se.toml", "found", "cases"),
         ("other/se.toml", "invalid", "evals"),
         ("se.toml", "found", "suites"),
     ]

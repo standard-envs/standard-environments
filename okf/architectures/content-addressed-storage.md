@@ -231,7 +231,8 @@ only files already in the tree. A team task can therefore include its plugin
 fingerprint in the archived `task.toml` without copying or editing the checkout.
 The archive fingerprint reads only declared plugin subtrees, uses the tar
 writer's 0644 file mode and skips links and special files before counting
-entries or manifest bytes. Layered storage preserves executable bits.
+entries or manifest bytes. Layered storage preserves executable bits in the
+stored files, but uses 0644 for the same content fingerprint across all paths.
 A direct layered import counts the full replacement declaration once if absent
 from CAS. An import of an existing manifest adjusts the unpacked size by the
 difference between the replacement and the original.

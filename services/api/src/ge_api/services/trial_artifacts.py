@@ -828,18 +828,12 @@ def _agent_trajectory_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
         for path in resolved.tree.entries:
             if path.startswith(prefix):
                 names.add(path[len(prefix) :].split("/")[0])
-                if len(names) > 1_000:
-                    return []
     else:
         with (
             suppress(OSError),
             os.scandir(Path(resolved.trial_dir) / "steps") as entries,
         ):
-            # Bound raw entries before filtering: stray files or symlinks must not
-            # make directory discovery an unbounded scan.
-            for index, entry in enumerate(entries):
-                if index >= 1_000:
-                    return []
+            for entry in entries:
                 if entry.is_dir(follow_symlinks=False):
                     names.add(entry.name)
     return _step_entries(resolved, names)
@@ -907,11 +901,7 @@ def _team_entries(
                     entry := _member_candidate(resolved, path[len(prefix) :])
                 ):
                     yield entry
-            elif (
-                steps is not None
-                and path.startswith(step_prefix)
-                and len(steps) <= 1_000
-            ):
+            elif steps is not None and path.startswith(step_prefix):
                 steps.add(path[len(step_prefix) :].split("/", 1)[0])
         return
     with suppress(OSError), os.scandir(Path(resolved.trial_dir) / "agent") as members:
@@ -929,7 +919,7 @@ def _listed_entries(resolved: ResolvedTrialArtifacts) -> Iterator[_Entry]:
     if resolved.tree is not None and resolved.agent_name == TEAM_HARNESS:
         steps: set[str] = set()
         yield from _team_entries(resolved, steps)
-        trajectories = _step_entries(resolved, steps) if len(steps) <= 1_000 else []
+        trajectories = _step_entries(resolved, steps)
         yield from _catalog(resolved, trajectories)
     else:
         yield from _catalog(resolved)
@@ -1845,7 +1835,7 @@ def read_trajectory_metrics_source(
     else:
         entries = _agent_trajectory_entries(resolved)
     if step_names:
-        if len(step_names) > 1000 or any(not is_step_name(name) for name in step_names):
+        if any(not is_step_name(name) for name in step_names):
             return None
         entries = [
             _Entry(

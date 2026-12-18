@@ -655,6 +655,8 @@ async def test_archive_fingerprint_survives_mode_normalization(
     assert not (dest / "team/plugins/sample/a").stat().st_mode & 0o111
     again = await prepare_bundle(bundle_storage, dest)
     assert original.digest == again.digest
+    layered = await prepare_bundle(bundle_storage, root)
+    assert original.digest == layered.digest
 
 
 async def test_archive_fingerprint_hashes_only_plugin_files(

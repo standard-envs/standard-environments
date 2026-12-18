@@ -933,3 +933,15 @@ def test_team_listing_walks_the_retained_tree_once():
         rows = read(team)
         assert {r if isinstance(r, str) else r.name for r in rows} == paths
         assert entries.visits == 1
+
+
+def test_list_all_sequential_trajectories():
+    """A long workflow keeps its first and last steps visible and readable."""
+    from dataclasses import replace
+
+    paths = {f"steps/s{index}/agent/trajectory.json" for index in range(1001)}
+    trial, _ = _stored_resolved("job/trial", {"job/trial/" + p: b"{}" for p in paths})
+    for agent in ("team-harness", "codex"):
+        resolved = replace(trial, agent_name=agent)
+        assert set(ta.trajectory_paths(resolved)) == paths
+        assert ta._servable_entry(resolved, "steps/s1000/agent/trajectory.json")

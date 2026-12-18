@@ -187,6 +187,7 @@ def whoami(login: Login, client: httpx.Client) -> str:
 
 def _collection_path(path: Path, relative: str, field: str) -> Path:
     """Keep both parts of collection discovery on unlinked repository paths."""
+    # task_dirs resolves the CLI argument '.' before collection discovery.
     candidate = path / relative
     if linked_path(path, relative) or not candidate.resolve().is_relative_to(path):
         raise PushRefused(f"{field} must stay inside the repository without links")
@@ -204,7 +205,7 @@ def _collection_root(path: Path) -> Path:
         try:
             collection = parse_manifest(raw).tasks
         except WorkflowManifest:
-            return path
+            continue
         except ManifestInvalid as exc:
             raise PushRefused(f"{name}: {exc}") from exc
         if collection is None:

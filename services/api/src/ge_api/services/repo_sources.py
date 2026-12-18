@@ -25,7 +25,6 @@ from ge_cli_core.repo_manifest import (
     DEFAULT_TASKS_ROOT,
     MANIFEST_NAMES,
     MAX_MANIFEST_BYTES,
-    ManifestInvalid,
     RepoManifest,
     WorkflowManifest,
     canonical_manifest_path,
@@ -425,39 +424,33 @@ async def _read_set(
     there, among the files *tree* lists when one is given: found, missing, invalid."""
     listed = None if tree is None else {e.path for e in tree if e.kind == "blob"}
     names = [n for n in manifest_candidates(path) if listed is None or n in listed]
-    path, raw, missing = canonical_manifest_path(path), None, None
+    path = canonical_manifest_path(path)
+    missing = None
+    workflow = False
     for name in names:
         try:
             raw = await github.read_file(
                 token, source.full_name, name, commit, MAX_MANIFEST_BYTES
             )
+            manifest = parse_manifest(raw)
             break
         except GithubFileMissing as exc:
             missing = missing or exc
-        # Review note (PR 797): the one ValueError expected here is read_file's size
-        # cap. head_commit reads GitHub's commits API, which never answers non-JSON.
+        except WorkflowManifest:
+            workflow = True
         except ValueError as exc:
+            # read_file rejects oversized files and parse_manifest reports invalid sets.
             return ManifestReport(
                 "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
             )
-    if raw is None:
+    else:
         reason = str(missing) if missing else f"no {path} at {commit}"
-        return ManifestReport(
-            "missing", commit, _bounded_reason(reason), path=path, tree=tree
-        )
-    try:
-        manifest = parse_manifest(raw)
-    except WorkflowManifest:
         return ManifestReport(
             "missing",
             commit,
-            "team plugin metadata",
-            path=None if tree is not None else path,
+            "team plugin metadata" if workflow else _bounded_reason(reason),
+            path=None if workflow and tree is not None else path,
             tree=tree,
-        )
-    except ManifestInvalid as exc:
-        return ManifestReport(
-            "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
         )
     digest = "sha256:" + sha256(raw).hexdigest()
     tasks_root = manifest.tasks_root

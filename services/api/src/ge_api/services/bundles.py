@@ -663,7 +663,7 @@ def _unstamped(task: bytes) -> bytes:
 
 
 def _archive_plugins(root: Path, sources: tuple[str, ...]) -> list[LayerEntry]:
-    """Fingerprint declared directories using the tar writer's file mode."""
+    """Collect the declared files that the tar writer includes."""
     files: dict[str, LayerEntry] = {}
     for source in sources:
         if linked_path(root, source) or not (root / source).is_dir():
@@ -671,7 +671,7 @@ def _archive_plugins(root: Path, sources: tuple[str, ...]) -> list[LayerEntry]:
         for entry in tree_entries(root / source, archive_only=True):
             if not entry.directory:
                 path = f"{source}/{entry.path}"
-                files[path] = replace(entry, path=path, mode=REGULAR_MODE)
+                files[path] = replace(entry, path=path)
     return list(files.values())
 
 
@@ -740,8 +740,9 @@ def version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:
     prefixes = tuple(f"{source}/" for source in plugin_sources(original))
     if not prefixes:
         return original
+    # Harbor versions content. Legacy tar strips executable bits that layers retain.
     files = [
-        entry
+        replace(entry, mode=REGULAR_MODE) if entry.mode != REGULAR_MODE else entry
         for entry in entries
         if not entry.directory and entry.path.startswith(prefixes)
     ]

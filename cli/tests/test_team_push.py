@@ -4,6 +4,8 @@ import io
 import tarfile
 from pathlib import Path
 
+import pytest
+
 from ge_cli import _push
 
 
@@ -42,8 +44,6 @@ def test_bad_collection_never_falls_back_to_publishing_the_whole_checkout(
     tmp_path: Path,
 ) -> None:
     """The author intended to upload one folder, even if its path is invalid."""
-    import pytest
-
     (tmp_path / "se.toml").write_text(
         'schema=1\n[tasks]\nroot="../outside"\nkind="team"'
     )
@@ -55,8 +55,6 @@ def test_bad_collection_never_falls_back_to_publishing_the_whole_checkout(
 
 def test_nested_plugin_symlink_is_not_read(tmp_path: Path) -> None:
     """A symlink in a plugin cannot include the operator's files during packing."""
-    import pytest
-
     root = tmp_path / "task"
     directory = root / "team/plugins/example"
     directory.mkdir(parents=True)
@@ -71,8 +69,6 @@ def test_nested_plugin_symlink_is_not_read(tmp_path: Path) -> None:
 
 def test_linked_collection_never_traverses_another_checkout_folder(tmp_path: Path):
     """A link in an intermediate component cannot redirect collection discovery."""
-    import pytest
-
     (tmp_path / "se.toml").write_text(
         'schema=1\n[tasks]\nroot="alias/cases"\nkind="team"'
     )
@@ -112,8 +108,6 @@ def test_plugin_extension_under_team_is_packed_when_declared(tmp_path: Path):
 
 def test_linked_manifest_never_broadens_the_collection(tmp_path: Path) -> None:
     """A link in either manifest position must not expose an unrelated task."""
-    import pytest
-
     for name in ("se.toml", "ge.toml"):
         root = tmp_path / name.removesuffix(".toml")
         for folder in (root / "cases", root / "private"):
@@ -125,3 +119,16 @@ def test_linked_manifest_never_broadens_the_collection(tmp_path: Path) -> None:
         (root / name).symlink_to("collection.toml")
         with pytest.raises(_push.PushRefused, match=name):
             _push.task_dirs([root])
+
+
+@pytest.mark.parametrize("name", ["se.toml", "ge.toml"])
+def test_relative_collection_discovery(tmp_path: Path, monkeypatch, name: str) -> None:
+    """Push from '.' honors a collection even when a workflow owns se.toml."""
+    monkeypatch.chdir(tmp_path)
+    if name == "ge.toml":
+        Path("se.toml").write_text('schema=2\n[team]\nlead="lead"')
+    Path(name).write_text('schema=1\n[tasks]\nroot="cases"\nkind="team"')
+    for directory in ("cases", "other"):
+        Path(directory).mkdir()
+        (Path(directory) / "task.toml").write_text("[task]")
+    assert _push.task_dirs([Path(".")]) == [tmp_path.resolve() / "cases"]

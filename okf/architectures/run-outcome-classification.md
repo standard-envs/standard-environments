@@ -2737,7 +2737,9 @@ task's score dimension when scored (the reward map's `score`, `reward` by defaul
 `solved` is its pass dimension reaching 1 (the pass@k measure, `reward >= 1` by default);
 the runs table shows `display_reward`. For `team-harness` it shows the rubric's
 `reward`, leaving an absent or errored aggregate empty even if an individual dimension
-scored. The leaderboard and pass verdict use the same aggregate. A missing
+scored. The leaderboard and pass verdict use the same aggregate. The team
+detail reads the verdict from the same reward rows as the displayed score,
+even while saved outcomes await projection. A missing
 aggregate moves a ranked team trial to ungraded. The dataset's sentinel still
 applies to the aggregate. Other harnesses
 use `pick_reward`. A reward map
