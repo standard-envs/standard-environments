@@ -7,6 +7,7 @@ import argparse
 import codecs
 import fcntl
 import json
+import math
 import os
 import random
 import re
@@ -36,6 +37,8 @@ LAG = timedelta(seconds=10)
 OVERLAP = timedelta(minutes=2)
 #: Step through the backlog without a page limit on each history window.
 STEP = timedelta(minutes=5)
+# Multi-page reads use the default in scripts/trace_studio_spike/cloud_experiment.py.
+READ_TIMEOUT_SECONDS = 240
 #: The Logging retention; an explicit event-time floor keeps gcloud's default
 #: one-day --freshness from applying to a receive-time filter.
 RETENTION = timedelta(days=30)
@@ -44,8 +47,13 @@ Gcloud = Callable[[list[str]], str]
 
 
 def gcloud(args: list[str]) -> str:
+    """Run one history read with a deadline, including pagination."""
     return subprocess.run(
-        ["gcloud", *args], check=True, capture_output=True, text=True
+        ["gcloud", *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=READ_TIMEOUT_SECONDS,
     ).stdout
 
 
@@ -79,12 +87,16 @@ def read_window(
     run: Gcloud,
     project: str,
     instance: str,
-    after: int,
+    cursor: Cursor,
     until: int,
     zone: str | None = None,
 ) -> list[dict[str, object]]:
-    """Every entry received in (after, until]: receive time, since a late entry keeps
-    its own earlier timestamp and a timestamp cursor would skip it."""
+    """Read by receive time through `until`, overlapping history for late arrivals
+    without crossing the initial lookback floor."""
+    after = max(
+        cursor.at - _nanos(OVERLAP),
+        cursor.start if cursor.start is not None else cursor.at,
+    )
     query = (
         f"{_filter(project, instance, zone)} "
         f'AND timestamp>="{rfc3339(after - _nanos(RETENTION))}" '
@@ -402,11 +414,7 @@ def poll(
     if until <= cursor.at:
         return True
     end = min(until, cursor.at + _nanos(STEP)) if cursor.at < safe else until
-    after = max(
-        cursor.at - _nanos(OVERLAP),
-        cursor.start if cursor.start is not None else cursor.at,
-    )
-    entries = read_window(run, project, instance, after, end, zone)
+    entries = read_window(run, project, instance, cursor, end, zone)
     _write(entries, cursor, logs, state, max(cursor.at, min(safe, end)))
     return end == until
 
@@ -547,9 +555,7 @@ def stream(
                     if index == 0:
                         # Even a duplicate confirms delivery. Cover the handoff without
                         # moving the replay floor past a delayed suppression warning.
-                        gap = read_window(
-                            run, project, instance, snapshot, clock(), zone
-                        )
+                        gap = read_window(run, project, instance, cursor, clock(), zone)
                         _write(gap, cursor, logs, state)
                     if not times:
                         continue
@@ -560,10 +566,13 @@ def stream(
                         break
         except (
             subprocess.CalledProcessError,
+            subprocess.TimeoutExpired,
             json.JSONDecodeError,
             UnicodeDecodeError,
         ) as exc:
-            detail = getattr(exc, "stderr", None) or str(exc)
+            detail = str(exc)
+            if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+                detail = exc.stderr
             if passes is not None:
                 raise SystemExit(f"prod_logs: read failed: {detail.strip()}") from None
             print(
@@ -601,7 +610,7 @@ def _since(value: str) -> timedelta:
         delta = timedelta(**{units[value[-1]]: int(value[:-1])})
         if delta < timedelta(0):
             raise ValueError(value)
-        # Review, shown invalid: poll's `after` never falls below the first-run floor
+        # Review, shown invalid: read_window never reads below the first-run floor
         # (cursor.start), so this bound is the earliest one written. A fixed year is a
         # chosen number (Code rule 12); the round trip is the limit, and a host that
         # pads %Y accepts earlier years.
@@ -609,6 +618,14 @@ def _since(value: str) -> timedelta:
     except (KeyError, IndexError, ValueError, OverflowError):
         raise argparse.ArgumentTypeError(f"{value!r}: use 30s, 10m, 2h or 1d") from None
     return delta
+
+
+def _interval(value: str) -> float:
+    """Require a positive, finite retry delay in seconds."""
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("use a finite number greater than zero")
+    return seconds
 
 
 def _non_negative(value: str) -> int:
@@ -647,9 +664,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--interval",
-        type=float,
+        type=_interval,
         default=5.0,
-        help="retry failures after 50–100%% of this delay in seconds (default 5)",
+        help="retry after 50–100%% of this finite positive delay (seconds, default 5)",
     )
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--prune", action="store_true")

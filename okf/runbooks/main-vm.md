@@ -1161,8 +1161,10 @@ undo what was done, newest first:
   Live collection needs [gcloud live tailing](https://cloud.google.com/logging/docs/reference/tools/gcloud-logging#live-tailing)
   with the alpha component and gRPC. After reading history, the collector runs
   `gcloud alpha logging tail`. After committing the first batch, even a duplicate,
-  it reads once from the end of the previous history snapshot through the time of
-  that first delivery. The tail stays open and the replay position stays put.
+  it reads history once more through the time of that read. Like replay, this
+  starts two minutes before the saved position or at the initial lookback floor,
+  whichever is later. This catches entries that became readable after the initial
+  query. The tail stays open and the replay position stays put.
   If the tail stays idle, a line received between history and subscription can wait
   indefinitely for a delivery, suppression warning, exit or restart.
   The collector replays history before reconnecting on suppression, exit or once
@@ -1170,8 +1172,11 @@ undo what was done, newest first:
   The cursor keeps live insert IDs until history advances, then drops IDs
   at or before the start of the two-minute overlap. Bursts and slow history progress
   can still grow the cursor. The script's `--once` reads history
-  through ten seconds ago without starting a tail. In live mode, a failed read or nonzero
-  tail exit delays retry by 50–100% of `--interval` (default 5 seconds).
+  through ten seconds ago without starting a tail. Each `gcloud logging read`
+  has 240 seconds to finish. A timeout fails `--once` or closes any active tail
+  before retrying in live mode. A failed read or nonzero tail exit delays live
+  retries by 50–100% of `--interval` (default 5 seconds). The interval must be
+  finite and greater than zero. Fractional seconds are allowed.
 
   Pruning deletes dated production logs older than 14 days,
   then the oldest until the rest fit 2 GB. It counts and deletes regular files only: a

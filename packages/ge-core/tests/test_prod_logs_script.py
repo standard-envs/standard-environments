@@ -239,6 +239,77 @@ def test_a_one_shot_run_exits_on_a_failed_read(tmp_path: Path) -> None:
         )  # fmt: skip
 
 
+def test_once_reports_a_history_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Partial diagnostics must not hide a stalled history command."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    read = MagicMock(
+        side_effect=subprocess.TimeoutExpired(
+            ["gcloud", "logging", "read"], 240, stderr=b"warning"
+        )
+    )
+    monkeypatch.setattr(subprocess, "run", read)
+
+    with pytest.raises(SystemExit, match="read failed: .*timed out"):
+        mod.main(["p", "vm", "--once"])
+    assert read.call_args.kwargs["timeout"] == 240
+    assert not (tmp_path / ".prod-logs-p.vm.json").exists()
+
+
+def test_handoff_timeout_closes_tail_before_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Replay after a timeout must keep the first delivery and recover the gap."""
+    mod = _load()
+    start = mod.ns(NOON)
+    first = _entry("a", "api", NOON, NOON, "first")
+    late = _entry("b", "api", NOON, NOON, "late")
+    read = MagicMock(
+        side_effect=[
+            "[]",
+            subprocess.TimeoutExpired("gcloud", 240),
+            json.dumps([first, late]),
+        ]
+    )
+    closed = False
+    delays: list[float] = []
+
+    def deliver(*args):
+        """End the test on resubscription after replay."""
+        nonlocal closed
+        if closed:
+            raise _Stop
+        try:
+            yield [first]
+        finally:
+            closed = True
+
+    def backoff(seconds: float) -> None:
+        """The tail must be closed before the failure delay begins."""
+        assert closed
+        delays.append(seconds)
+
+    monkeypatch.setattr(mod, "tail", deliver)
+    with pytest.raises(_Stop):
+        mod.stream(
+            read,
+            "p",
+            "vm",
+            mod.Cursor(start - 60 * 10**9),
+            tmp_path,
+            clock=lambda: start,
+            interval=5,
+            sleep=backoff,
+        )
+    assert len(delays) == 1 and 2.5 <= delays[0] <= 5
+    assert _lines(tmp_path / "prod-api-2026-09-29.log") == [
+        f"{NOON} first",
+        f"{NOON} late",
+    ]
+
+
 def test_an_unreadable_cursor_stops_the_stream(tmp_path: Path) -> None:
     """Codex: a corrupt state file was taken for a first run, re-reading or skipping."""
     mod = _load()
@@ -599,6 +670,33 @@ def test_a_negative_retention_limit_is_a_usage_error_and_prunes_nothing(
     assert log.read_bytes() == b"x"
 
 
+@pytest.mark.parametrize("bad", ["-1", "0", "nan", "inf", "-inf", "1e999"])
+def test_invalid_interval_fails_before_streaming(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    """Invalid failure delays must not start a collector or create its lock."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    monkeypatch.setattr(mod, "stream", MagicMock())
+    with pytest.raises(SystemExit) as exited:
+        mod.main(["p", "vm", f"--interval={bad}"])
+    assert exited.value.code == 2
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(("options", "seconds"), [([], 5), (["--interval=.25"], 0.25)])
+def test_retry_delay_in_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str], seconds: float
+) -> None:
+    """Keep the default and allow positive fractional delays."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    stream = MagicMock()
+    monkeypatch.setattr(mod, "stream", stream)
+    assert mod.main(["p", "vm", *options]) == 0
+    assert stream.call_args.kwargs["interval"] == seconds
+
+
 @pytest.mark.parametrize("flag", ["--days", "--max-mb"])
 def test_zero_is_a_valid_retention_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
@@ -607,14 +705,23 @@ def test_zero_is_a_valid_retention_limit(
     mod = _load()
     monkeypatch.setattr(mod, "LOGS", tmp_path)
     monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
-    log = tmp_path / "prod-api-2999-12-31.log"
-    log.touch()
+    clock = MagicMock()
+    clock.now.return_value = datetime.fromisoformat(NOON)
+    monkeypatch.setattr(mod, "datetime", clock)
+    yesterday = tmp_path / "prod-api-2026-09-28.log"
+    today = tmp_path / "prod-api-2026-09-29.log"
+    empty = tmp_path / "prod-worker-2026-09-29.log"
+    yesterday.write_bytes(b"old")
+    today.write_bytes(b"new")
+    empty.touch()
 
     assert mod.main(["--prune", flag, "0"]) == 0
-    assert log.exists()
+    assert not yesterday.exists()
+    assert today.exists() == (flag == "--days")
+    assert empty.exists()
 
 
-@pytest.mark.parametrize("bad", ["-1m", "1000000000d", "999999999d", "730000d"])
+@pytest.mark.parametrize("bad", ["-1m", "1000000000d", "999999999d"])
 def test_a_negative_or_unrepresentable_since_is_a_usage_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -634,6 +741,30 @@ def test_a_negative_or_unrepresentable_since_is_a_usage_error(
     assert exited.value.code == 2
     assert "use 30s, 10m, 2h or 1d" in capsys.readouterr().err
     assert started == []
+
+
+@pytest.mark.parametrize("year", ["27", "0027"])
+def test_early_lookback_depends_on_year_padding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, year: str
+) -> None:
+    """Accept an early bound exactly when the host writes a readable year."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    monkeypatch.setattr(mod.time, "time_ns", lambda: mod.ns(NOON))
+    formatted = MagicMock(return_value=f"{year}-12-28T20:00:00.000000000Z")
+    monkeypatch.setattr(mod, "rfc3339", formatted)
+    stream = MagicMock()
+    monkeypatch.setattr(mod, "stream", stream)
+    args = ["p", "vm", "--since=730000d", "--once"]
+    if year == "0027":
+        assert mod.main(args) == 0
+        stream.assert_called_once()
+    else:
+        with pytest.raises(SystemExit) as exited:
+            mod.main(args)
+        assert exited.value.code == 2
+        stream.assert_not_called()
+    formatted.assert_called_once_with(-61_283_880_000_000_000_000)
 
 
 def test_zero_and_ordinary_lookbacks_still_parse() -> None:
@@ -1152,8 +1283,15 @@ def test_sdk_objects_arrive_before_the_next_delimiter(
 
 
 @pytest.mark.parametrize("duplicate", [False, True])
+@pytest.mark.parametrize(
+    ("lookback", "lower_bound"), [(60, "19:59:00"), (180, "19:57:50")]
+)
 def test_first_batch_recovers_handoff_before_eof(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duplicate: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    duplicate: bool,
+    lookback: int,
+    lower_bound: str,
 ) -> None:
     """Even a duplicate proves the tail is active. Do one catch-up and keep it open."""
     mod = _load()
@@ -1162,24 +1300,31 @@ def test_first_batch_recovers_handoff_before_eof(
     stamp = NOON if duplicate else mod.rfc3339(start + 3 * 10**9)
     first = _entry("first", "api", stamp, stamp, "first")
     gap = _entry("gap", "api", after, after, "gap")
+    earlier = "2026-09-29T19:59:48Z"
     history = FakeLogging(mod, [first, gap])
     state = tmp_path / ".prod-logs-p.vm.json"
-    floor = start - 60 * 10**9
+    floor = start - lookback * 10**9
     ticks = iter([start, start + 3 * 10**9])
 
     def deliver(*args):
         """Stay on the first subscription, with no close or suppression event."""
         assert len(history.calls) == 1
+        history.entries.append(_entry("late", "api", earlier, earlier, "late"))
         yield [first]
         assert _lines(tmp_path / "prod-api-2026-09-29.log") == [
             f"{stamp} first",
+            f"{earlier} late",
             f"{after} gap",
         ]
         saved = mod.Cursor.load(state, floor)
         assert saved.at == start - 10 * 10**9
-        assert set(saved.seen) == {"first", "gap"}
+        assert set(saved.seen) == {"first", "late", "gap"}
         yield [first]
         assert len(history.calls) == 2
+        assert (
+            f'receiveTimestamp>"2026-09-29T{lower_bound}.000000000Z"'
+            in history.queries[1]
+        )
         assert (
             'receiveTimestamp<="2026-09-29T20:00:03.000000000Z"' in history.queries[1]
         )

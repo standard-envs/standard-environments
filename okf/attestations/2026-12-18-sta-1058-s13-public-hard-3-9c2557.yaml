@@ -1,0 +1,20 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1058-s13-public-hard-3"
+  at: "2026-12-18T23:01:57.873525Z"
+  kind: reread
+  status: pass
+  method: "Compared the collector passages in live-events lines 1628\u20131642 and main-vm lines 1161\u20131179 to scripts/prod_logs.py lines 34\u201357, 86\u2013111, 360\u2013372, 386\u2013392, 409\u2013419, 501\u2013516, 536\u2013581, 623\u2013629 and 665\u2013672. Other sections were outside this reread."
+  details: "Describe the shared overlap and history deadline. The runbook also gives the retry interval requirements."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1058-s13-public-hard-3"
+  at: "2026-12-18T23:01:57.873525Z"
+  kind: reread
+  status: pass
+  method: "Compared the collector passages in live-events lines 1628\u20131642 and main-vm lines 1161\u20131179 to scripts/prod_logs.py lines 34\u201357, 86\u2013111, 360\u2013372, 386\u2013392, 409\u2013419, 501\u2013516, 536\u2013581, 623\u2013629 and 665\u2013672. Other sections were outside this reread."
+  details: "Describe the shared overlap and history deadline. The runbook also gives the retry interval requirements."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1058-s13-public-hard-3"
+  at: "2026-12-18T23:03:26.413048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, prod_logs, prod-logs, main-vm:logs, Cloud Logging, logging tail and logging read. Line 9 names live-events as a source. Read lines 1\u201333 and did not reread the rest. The collector changes do not affect documentation persistence."
