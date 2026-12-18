@@ -1,0 +1,7 @@
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent1/sta-1058-s11-public-hard-3"
+  at: "2026-12-18T17:05:58.874115Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed rollback sentences (lines 87-91) against infra/runner-builder/provision.sh at 2f98081ff: backup and record paths (signer-unit.previous, signer-rollback), the record published by mv -f before the first live change, trap restore_signer EXIT and trap exit 1 on HUP INT TERM around the link, install, daemon-reload, enable and restart, the is-enabled rule (only 'disabled' records disabled) and the is-active rule (3 or 4 records inactive), the replay's stop, disable, enable and restart conditions, and the startup restore_signer call before recording. The rest of the note was not re-read; no live host run."
+  details: "The signer rollback sentence now says the installer replays a saved record of the prior link, unit file, enablement and running state on failure or HUP, INT or TERM, that a failed query counts as enabled or running, and that a kill or failed replay keeps the record for the next install."
