@@ -79,7 +79,7 @@ from ge_api.services.jobs import (
     require_stored_archive,
     submit_task_job,
 )
-from ge_api.services.launch_gate import require_prepaid_launch_balance
+from ge_api.services.launch_admission import admit_launch
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.run_group_keys import store_group_keys
 from ge_api.services.run_group_lanes import (
@@ -620,7 +620,7 @@ async def submit_group(
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
     # Filed under the organization read, so a switch mid-request cannot move the bill.
-    organization_id = await require_prepaid_launch_balance(
+    organization_id = await admit_launch(
         session, user_id=principal.user_id, organization_id=organization_id
     )
     from ge_api.services.skill_refinement import benchmark_skill_default
@@ -833,7 +833,7 @@ async def submit_comparison(
     if any(entry.replayed for entry in prepared):
         raise RunGroupRefused("idempotency key belongs to another run intent")
     # Filed under the organization read, so a switch mid-request cannot move the bill.
-    organization_id = await require_prepaid_launch_balance(
+    organization_id = await admit_launch(
         session, user_id=principal.user_id, organization_id=organization_id
     )
     from ge_api.services.skill_refinement import benchmark_skill_default

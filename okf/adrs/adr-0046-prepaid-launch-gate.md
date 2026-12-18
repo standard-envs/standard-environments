@@ -7,6 +7,7 @@ tags: [adr, organizations, billing, launch-gate]
 timestamp: "2026-12-13"
 status: stable
 sources:
+  - "services/api/src/ge_api/services/launch_admission.py"
   - "services/api/src/ge_api/services/launch_gate.py"
   - "services/api/src/ge_api/services/compute_charges.py"
   - "services/api/migrations/versions/20261213_launch_gate_attribution.py"
@@ -52,7 +53,9 @@ attempt and `in_flight_charges` prices its running time; the balance moves only 
 
 ## Decision
 
-1. **One rule.** `require_prepaid_launch_balance` (`services/launch_gate.py`) reads the
+1. **One rule.** Launches and paid downloads call `admit_launch` through the
+   [application registration](adr-0062-public-core-private-hosted-boundary.md).
+   The default policy, `require_prepaid_launch_balance` in `services/launch_gate.py`, reads the
    organization's `charges_from`, plan and balance in one statement, keyed by the
    organization a caller names or else `launch_organization(user_id)`. When the organization
    is enrolled (`charges_from` at or before now) and its plan is `prepaid`, it also reads

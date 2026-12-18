@@ -28,6 +28,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import Response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
 from ge_api.db.background import run_beside, stop_beside
@@ -155,6 +156,7 @@ from ge_api.services.harness_releases import (
     cancel_inflight_harness_syncs,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.launch_admission import LaunchAdmission, admission_scope
 from ge_api.services.live_changes import (
     LIVE_CHANNEL,
     live_wakes,
@@ -705,8 +707,22 @@ def _redact(value: object) -> object:
 _RELAY_PLUGIN_PATH = re.compile(r"(/relay/plugin/)[^\s/?\"]+")
 
 
+def _launch_admission(app: ASGIApp, policy: LaunchAdmission | None) -> ASGIApp:
+    """ASGI starts the lifespan and each request in separate tasks."""
+
+    async def bound(scope: Scope, receive: Receive, send: Send) -> None:
+        """Keep the policy through response background work."""
+        with admission_scope(policy):
+            await app(scope, receive, send)
+
+    return bound
+
+
 def create_app(
-    api_settings: ApiSettings | None = None, *, oidc_factory: OidcFactory | None = None
+    api_settings: ApiSettings | None = None,
+    *,
+    oidc_factory: OidcFactory | None = None,
+    launch_admission: LaunchAdmission | None = None,
 ) -> FastAPI:
     """Build the API. Include additional routers before the first OpenAPI read."""
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
@@ -734,6 +750,7 @@ def create_app(
         allow_headers=["*"],
     )
     app.middleware("http")(_private_cache_boundary)
+    app.add_middleware(_launch_admission, policy=launch_admission)
 
     # Registered before the routers so nothing can 422 with an echoed body.
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)

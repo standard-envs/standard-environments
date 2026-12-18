@@ -637,7 +637,7 @@ async def test_trace_upload_transfer_stages_end_to_end(
     fin_db.scalars.return_value = file_rows
     monkeypatch.setattr(
         trace_upload_finalize,
-        "require_prepaid_launch_balance",
+        "admit_launch",
         AsyncMock(return_value=admitted_org),
     )
     result = await finalize(

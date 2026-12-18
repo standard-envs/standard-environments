@@ -23,7 +23,7 @@ from ge_api.main import create_app
 from ge_api.routers import tasks
 from ge_api.routers.tasks import download_task_archive
 from ge_api.schemas import CredentialProvenanceRead
-from ge_api.services import launch_gate, local_transfer, transfer_metering
+from ge_api.services import launch_admission, launch_gate, transfer_metering
 from ge_api.services.task_archive import _blob_chunks
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
 from ge_core.ports.identity import BillingPlan, Principal, Role
@@ -179,7 +179,7 @@ async def test_spent_prepaid_org_cannot_pull_task_archive(archives, monkeypatch)
         AsyncMock(return_value=SimpleNamespace(total_in_flight_cents=10)),
     )
     monkeypatch.setattr(
-        local_transfer,
+        launch_admission,
         "require_prepaid_launch_balance",
         launch_gate.require_prepaid_launch_balance,
     )
@@ -207,7 +207,7 @@ async def test_task_archive_meters_wire_bytes_against_the_checked_org(
         balance_cents=None,
     )
     monkeypatch.setattr(
-        local_transfer,
+        launch_admission,
         "require_prepaid_launch_balance",
         launch_gate.require_prepaid_launch_balance,
     )

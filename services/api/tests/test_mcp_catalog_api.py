@@ -15,7 +15,7 @@ from ge_api import deps
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.main import _apply_private_cache_boundary
 from ge_api.routers import harnesses, mcp_catalog
-from ge_api.services import launch_gate, local_transfer, transfer_metering
+from ge_api.services import launch_admission, launch_gate, transfer_metering
 from ge_cli_core.harness_package import pack
 from ge_core.ports.identity import BillingPlan, Principal, Role
 
@@ -361,7 +361,7 @@ async def test_prepaid_mcp_source_gate_applies_only_to_get_downloads(
         AsyncMock(return_value=SimpleNamespace(total_in_flight_cents=0)),
     )
     monkeypatch.setattr(
-        local_transfer,
+        launch_admission,
         "require_prepaid_launch_balance",
         launch_gate.require_prepaid_launch_balance,
     )

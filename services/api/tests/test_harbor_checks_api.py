@@ -169,7 +169,7 @@ def _checks_scene(monkeypatch, gate: AsyncMock) -> AsyncMock:
         ),
         "_checker_kwargs": AsyncMock(return_value={}),
         "enforce_ceiling": ceiling,
-        "require_prepaid_launch_balance": gate,
+        "admit_launch": gate,
     }.items():
         monkeypatch.setattr(harbor_checks, name, value)
     return ceiling

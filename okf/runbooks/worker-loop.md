@@ -467,6 +467,10 @@ gRPC C core's info lines, such as fork_posix on each subprocess, stay out of the
 lease's own connection goes through `ge_api.db.cloud_sql.connect_one`, so with
 `GE_API_CLOUD_SQL_INSTANCE` set it opens Cloud SQL in-process like the engine.
 
+Pass `launch_admission=` to `ge_worker.main.main`, `run` or `serve` to use the
+[same admission policy as the API](../adrs/adr-0062-public-core-private-hosted-boundary.md).
+The worker binds it before selecting queues so background launches inherit it.
+
 To add handlers, pass `factory=` to `ge_worker.main.main`, `run` or `serve`.
 The factory takes a `WorkerContext` and returns an async context manager that
 yields a `WorkerRegistration` (both in `ge_worker.registration`). It opens once

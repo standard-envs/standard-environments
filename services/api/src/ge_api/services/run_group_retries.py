@@ -92,7 +92,7 @@ from ge_api.services.jobs import (
     replacement_images,
     retry_grading_job,
 )
-from ge_api.services.launch_gate import require_prepaid_launch_balance
+from ge_api.services.launch_admission import admit_launch
 from ge_api.services.launch_organization import OrganizationCache, retry_organization
 from ge_api.services.owner_key_spend import (
     OWNER_KEYS_SPEND_REFUSAL,
@@ -3438,7 +3438,7 @@ async def _create_run_group_attempt_replacement(
         )
         if operator_request_id is None and payer is Payer.USER:
             try:
-                organization_id = await require_prepaid_launch_balance(
+                organization_id = await admit_launch(
                     session,
                     user_id=source.submitted_by,
                     organization_id=organization_id,
@@ -3640,7 +3640,7 @@ async def retry_run_group_failures(
                 .distinct()
             )
             for submitted_by, organization_id in payers.tuples():
-                await require_prepaid_launch_balance(
+                await admit_launch(
                     session, user_id=submitted_by, organization_id=organization_id
                 )
     return result

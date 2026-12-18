@@ -390,11 +390,11 @@ names = ["cli_home_root"]
 host = "SCRATCH"
 reason = "the listing consumer's start pass: one empty home per baked CLI's --version probe, removed on exit"
 
-# Review (pre-push), shown not a defect: rows key on module, function and name, so this
-# covers all of `serve`, as the runner_work_dir row above does; a reviewer reads each new use.
+# Review found no defect. Both worker rows match by module, function and name.
+# Each covers its name throughout `_serve`, so reviewers check each new use.
 [[allow]]
 module = "services/worker/src/ge_worker/main.py"
-function = "serve"
+function = "_serve"
 names = ["data_dir"]
 host = "SCRATCH"
 reason = "names the catalog search build's folder under GE_DATA_DIR; publish_catalog_index removes each version it builds there before it returns"
@@ -408,7 +408,7 @@ reason = "builds one index version (54.3 MB on 2026-11-09) in the worker's tmpfs
 
 [[allow]]
 module = "services/worker/src/ge_worker/main.py"
-function = "serve"
+function = "_serve"
 names = ["runner_work_dir"]
 host = "EH"
 reason = "host scope only: the host queue's marker and lock, made by a worker that serves `host`"

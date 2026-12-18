@@ -982,7 +982,7 @@ async def test_only_a_first_rung_reads_the_prepaid_balance(monkeypatch) -> None:
     """A spent organization refuses a new gate run, not the oracle chained behind it."""
     refused = SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
     gate = AsyncMock(side_effect=refused)
-    monkeypatch.setattr(gate_svc, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(gate_svc, "admit_launch", gate)
     task_id = uuid4()
     first = _session()
     first.execute.return_value = _ExecuteResult(rows=[])
@@ -1018,9 +1018,7 @@ async def test_a_first_rung_is_filed_under_the_organization_it_read(
     """A new gate run gets the organization the gate read; its oracle, not gated, gets
     the nop's, so switching organizations between rungs cannot move the bill."""
     checked, switched_to = uuid4(), uuid4()
-    monkeypatch.setattr(
-        gate_svc, "require_prepaid_launch_balance", AsyncMock(return_value=checked)
-    )
+    monkeypatch.setattr(gate_svc, "admit_launch", AsyncMock(return_value=checked))
     task_id = uuid4()
     first = _session()
     first.execute.return_value = _ExecuteResult(rows=[])
@@ -1037,9 +1035,7 @@ async def test_a_first_rung_is_filed_under_the_organization_it_read(
     )
     chained.execute.side_effect = [_ExecuteResult(), _ExecuteResult(rows=[])]
     # The submitter has switched organizations since the nop was admitted.
-    monkeypatch.setattr(
-        gate_svc, "require_prepaid_launch_balance", AsyncMock(return_value=switched_to)
-    )
+    monkeypatch.setattr(gate_svc, "admit_launch", AsyncMock(return_value=switched_to))
     result = await gate_svc.enqueue_gate_run_idempotent(
         chained,
         _subject(task_id=task_id),

@@ -90,7 +90,7 @@ async def test_a_spent_organization_queues_no_analysis(monkeypatch) -> None:
     gate = AsyncMock(
         side_effect=SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
     )
-    monkeypatch.setattr(trial_analysis, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(trial_analysis, "admit_launch", gate)
     scene = _gateway_scene()
 
     with pytest.raises(SpendRefused):
@@ -114,7 +114,7 @@ async def test_an_analysis_is_filed_under_the_organization_it_read(monkeypatch) 
     checked = uuid4()
     monkeypatch.setattr(
         trial_analysis,
-        "require_prepaid_launch_balance",
+        "admit_launch",
         AsyncMock(return_value=checked),
     )
     scene = _scene()

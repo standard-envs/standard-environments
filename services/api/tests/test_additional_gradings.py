@@ -58,7 +58,7 @@ def _press(monkeypatch: pytest.MonkeyPatch, gate: AsyncMock) -> SimpleNamespace:
         "grading_estimate_usd": lambda *a, **k: 1.0,
         "enforce_ceiling": AsyncMock(),
         "retry_organization": organization,
-        "require_prepaid_launch_balance": gate,
+        "admit_launch": gate,
         "retry_grading_job": retry,
     }.items():
         monkeypatch.setattr(additional_gradings, name, value)

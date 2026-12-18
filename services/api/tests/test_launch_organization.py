@@ -240,7 +240,7 @@ async def test_a_group_launch_reads_the_balance_once(
 ) -> None:
     """One prepaid read for the launch, under the payer its children are given."""
     gate = AsyncMock(return_value=None)
-    monkeypatch.setattr(group_router, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(group_router, "admit_launch", gate)
     await _launch(kind)
     gate.assert_awaited_once()
     assert gate.await_args.kwargs == {"user_id": "alice", "organization_id": None}
@@ -253,7 +253,7 @@ async def test_a_group_is_filed_under_the_organization_its_balance_was_read_for(
     """Every group gets the organization the gate read, not one the database resolves
     later, so switching organizations mid-request cannot move the bill."""
     gate = AsyncMock(return_value=ORGANIZATION)
-    monkeypatch.setattr(group_router, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(group_router, "admit_launch", gate)
     await _launch(kind)
     assert payers == [ORGANIZATION] * (2 if kind == "comparison" else 1)
 
@@ -268,9 +268,7 @@ async def test_a_spent_organization_launches_no_group(
     from ge_core.ports.meter import CeilingDecision, SpendRefused
 
     refused = SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
-    monkeypatch.setattr(
-        group_router, "require_prepaid_launch_balance", AsyncMock(side_effect=refused)
-    )
+    monkeypatch.setattr(group_router, "admit_launch", AsyncMock(side_effect=refused))
     with pytest.raises(HTTPException) as caught:
         await _launch(kind)
     assert caught.value.status_code == 402
@@ -282,7 +280,7 @@ async def test_a_rerun_reads_its_source_payers_balance(
 ) -> None:
     """A rerun kept under its source's organization reads that organization."""
     gate = AsyncMock(return_value=ORGANIZATION)
-    monkeypatch.setattr(group_router, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(group_router, "admit_launch", gate)
     await group_router.submit_group(
         ALICE,
         _session(),

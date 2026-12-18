@@ -700,7 +700,7 @@ async def test_finalize_bills_the_conversion_to_the_organization_the_gate_read(
         if credit_left
         else SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0)),
     )
-    monkeypatch.setattr(trace_upload_finalize, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(trace_upload_finalize, "admit_launch", gate)
     body = b'{"type": "user"}\n'
     storage = _MemoryStorage({upload_sessions.staged_name(SESSION_ID, 0): body})
     row = _trace_session_row(owner=OWNER, folder_name="My Traces")

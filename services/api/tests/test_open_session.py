@@ -149,7 +149,7 @@ async def test_opening_files_the_runtime_under_the_organization_read(
         asked.append(user_id)
         return LAB
 
-    monkeypatch.setattr(task_qa, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(task_qa, "admit_launch", gate)
     row = chat("benchmark-builder", "failed", "launch failed")
     await task_qa.open_session(None, None, row)
     assert (row.status, row.organization_id, asked) == ("queued", LAB, ["ann"])
@@ -165,7 +165,7 @@ async def test_a_spent_organization_does_not_queue_the_runtime(
         """The owner's organization has no prepaid credit left."""
         raise SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
 
-    monkeypatch.setattr(task_qa, "require_prepaid_launch_balance", refuse)
+    monkeypatch.setattr(task_qa, "admit_launch", refuse)
     row = chat("benchmark-builder", "idle", "old")
     with pytest.raises(HTTPException) as caught:
         await task_qa.open_session(None, None, row)
@@ -198,7 +198,7 @@ def _message_scene(
     monkeypatch.setattr(task_qa, "runtime_allowed", passes)
     monkeypatch.setattr(task_qa, "authorize_context", context)
     monkeypatch.setattr(task_qa, "append_event", passes)
-    monkeypatch.setattr(task_qa, "require_prepaid_launch_balance", refuse)
+    monkeypatch.setattr(task_qa, "admit_launch", refuse)
     row = chat("benchmark-builder", status)
     row.session_id, row.benchmark_id, row.context, row.context_revision = 1, 2, {}, 1
     db = SimpleNamespace(
