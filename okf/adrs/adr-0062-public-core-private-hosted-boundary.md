@@ -131,9 +131,9 @@ running product or its data.
    (the schema core builds with no extensions, which a build's own `Schema` extends), and
    `composeQueries` throws on core `namespace.query` collisions; table/relationship
    uniqueness and core keyed-query parity are checked by tests. Those tests compare
-   core with core (`CORE_NAV`, `CORE_SETTINGS_SECTIONS`, `CORE_KEYED_QUERIES`), and a
-   composed list only with the core list it must start with or the composed tree it must
-   match, so they hold with every `*-extensions.ts` filled.
+   core lists with core lists (`CORE_NAV`, `CORE_SETTINGS_SECTIONS`, `CORE_KEYED_QUERIES`).
+   They check a composed list only for starting with its core list or for matching its
+   composed query tree, so they hold with every `*-extensions.ts` filled.
 
 4. **One database.** Production keeps one database and one assembled Alembic head. The
    existing migration lineage is carried forward in the private build. Production is never

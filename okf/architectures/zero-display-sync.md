@@ -990,11 +990,11 @@ build time without editing public table or query declarations for each new featu
   `services/zero/src/handler.ts` keeps the module's composed registry as its default and
   accepts an optional `QueryRegistry` constructed via
   `createQueryRegistry(targetSchema, buildExtra)`, which constrains `targetSchema` to
-  extend `CoreSchema` (`schema.ts`: the schema `composeSchema` builds with no extensions,
-  which the build's own `Schema` extends), supplies a `createBuilder(targetSchema)`
-  builder to `buildExtra`, and enforces schema parity at compile time on `handleRequest`.
-  `composeQueries` takes the same `CoreSchema` constraint, so any schema built from core
-  tables fits it, with or without this build's own extension tables.
+  extend `CoreSchema`, supplies a `createBuilder(targetSchema)` builder to `buildExtra`,
+  and enforces schema parity at compile time on `handleRequest`. `CoreSchema` (in
+  `schema.ts`) is the schema `composeSchema` builds with no extensions. The build's own
+  `Schema` extends it. `composeQueries` takes the same constraint, so any schema built
+  from core tables fits it, with or without this build's own extension tables.
 - **Publication and web hooks:** `services/zero/src/publication.ts` reads
   `services/zero/src/publication-extensions.ts` (`EXTRA_SERVER_READS`,
   `PUBLICATION_OVERRIDES`) and accepts `PublicationDocumentOptions` on
@@ -1011,5 +1011,5 @@ build time without editing public table or query declarations for each new featu
   `namespace.query` key; uniqueness of table/relationship names and 1:1 parity between
   `coreQueries` and `CORE_KEYED_QUERIES`, and between `queries` and `KEYED_QUERIES`, are
   checked by tests (`services/zero/tests/composition.test.ts` for core sets, and hosted
-  tests for composed sets). The core test compares core with core, so it holds with the
-  `*-extensions.ts` seams filled.
+  tests for composed sets). The test compares the core sets with each other and the composed
+  query tree with the composed key map, so it holds with the `*-extensions.ts` seams filled.
