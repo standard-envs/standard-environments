@@ -83,7 +83,12 @@ from ge_api.services.regrade import (
     source_agent_requests,
     source_job_trial_counts,
 )
-from ge_api.services.reward_rules import display_reward, reward_rows, row_of
+from ge_api.services.reward_rules import (
+    display_reward,
+    display_solved,
+    reward_rows,
+    row_of,
+)
 from ge_api.services.run_group_retries import newer_version_task_ids
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.task_storage import TaskStorageUnreachable
@@ -97,6 +102,7 @@ from ge_api.services.trial_policy import (
     no_answer_counts,
 )
 from ge_api.services.visibility import trial_visible_to, viewer_owns
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -314,14 +320,21 @@ async def load_trial_detail(
     ]
     # Detail and list summaries use the same reward selection policy.
     rule = row_of(await reward_rows(session, [trial.task_id]), trial.task_id)
+    values = [(reward.dimension, reward.value) for reward in detail.rewards]
+    worked = agent_worked(trial.harbor_payload, trial.n_output_tokens)
     detail.reward_dimension, detail.reward = display_reward(
-        ((reward.dimension, reward.value) for reward in detail.rewards),
-        rule,
-        worked=agent_worked(trial.harbor_payload, trial.n_output_tokens),
+        values, rule, agent_name=trial.agent_name, worked=worked
     )
-    detail.solved = await session.scalar(
-        sa.select(TrialOutcome.solved).where(TrialOutcome.trial_id == trial.trial_id)
-    )
+    if trial.agent_name == TEAM_HARNESS:
+        detail.solved = display_solved(
+            values, rule, agent_name=trial.agent_name, worked=worked
+        )
+    else:
+        detail.solved = await session.scalar(
+            sa.select(TrialOutcome.solved).where(
+                TrialOutcome.trial_id == trial.trial_id
+            )
+        )
     detail.human_preference = (
         preferences.get(trial.trial_id)
         if preferences is not None

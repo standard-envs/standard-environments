@@ -29,7 +29,9 @@ from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trace_metrics import (
     authorized_trial,
     finished_trial,
-    source_revision,
+)
+from ge_api.services.trace_metrics import (
+    source_revision as trace_source_revision,
 )
 from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
@@ -44,6 +46,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_cli_core.harbor.task_instruction import is_step_name
 from ge_cli_core.scrubber import scrub, scrub_structure
+from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
@@ -82,11 +85,20 @@ def artifact_step_name(path: str) -> str | None:
 
 
 def valid_artifact_path(path: str) -> bool:
-    """Accept the existing combined, explicit root, and per-step playback scopes."""
+    """Recognize combined, root, step and team member playback paths."""
     return (
         path in {DEFAULT_ARTIFACT, "agent/root-trajectory.json"}
         or artifact_step_name(path) is not None
+        or SEAT_PATH.fullmatch(path) is not None
     )
+
+
+def source_revision(trial: Trial, job: JobSubmission) -> str:
+    """Revisit only team roots prepared before member discovery."""
+    source = trace_source_revision(trial, job)
+    if trial.agent_name == TEAM_HARNESS:
+        return hashlib.sha256(f"team-members-v1:{source}".encode()).hexdigest()
+    return source
 
 
 def display_revision(source: str, path: str, fingerprint: str) -> str:
@@ -156,6 +168,13 @@ def extract_playback(
     resolved: ResolvedTrialArtifacts, path: str, scrubber: Callable[[str], str]
 ) -> tuple[dict[str, Any], list[dict[str, Any]], int] | None:
     """Reuse the general artifact reader and its single-step native transcript fold."""
+    if SEAT_PATH.fullmatch(path):
+        member = read_trajectory_metrics_source(
+            resolved, member_path=path, max_bytes=MAX_PLAYBACK_BYTES
+        )
+        if member is None or member.document is None:
+            return None
+        return playback_chunks(member.document, scrubber)
     step_name = artifact_step_name(path)
     step_names = [step_name] if step_name else None
     if path == "agent/root-trajectory.json":
@@ -285,8 +304,10 @@ async def read_display(
         if preserved_ready_display(row):
             return projection_response(row)
         root = await session.get(TrialDisplayProjection, (trial_id, DEFAULT_ARTIFACT))
+        member = loaded[0].agent_name == TEAM_HARNESS and SEAT_PATH.fullmatch(path)
         if row is None and (
-            current_display(root, *loaded) or preserved_ready_display(root)
+            current_display(root, *loaded)
+            or (not member and preserved_ready_display(root))
         ):
             preparing = await session.scalar(
                 sa.select(DisplayProjectionJob).where(
@@ -318,6 +339,10 @@ async def read_display(
         stale_version = scrub_row is not None and (
             scrub_row.projector_version != PROJECTOR_VERSION
             or scrub_row.scrub_version != SCRUB_VERSION
+            or (
+                bool(member)
+                and scrub_row.source_revision == trace_source_revision(*loaded)
+            )
         )
         await enqueue_display(session, trial_id=trial_id, retry_failed=stale_version)
         return projection_response(None)

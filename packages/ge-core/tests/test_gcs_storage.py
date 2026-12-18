@@ -2484,3 +2484,70 @@ async def test_a_cancelled_file_download_counts_its_bytes_and_leaves_no_file(
 
     assert storage.bytes_read == len(payload)
     assert not target.exists()
+
+
+async def test_archive_overlay_keeps_the_source_unchanged(tmp_path: Path) -> None:
+    """The streamed archive substitutes a declaration without creating a second tree."""
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "task.toml").write_bytes(b"original")
+    (source / "other").write_bytes(b"keep")
+    stored = await storage.put_dir(
+        source, overrides={"task.toml": b"stored declaration"}
+    )
+    target = tmp_path / "download"
+    await storage.extract_dir(stored.digest, target)
+    assert (target / "task.toml").read_bytes() == b"stored declaration"
+    assert (target / "other").read_bytes() == b"keep"
+    assert (source / "task.toml").read_bytes() == b"original"
+
+
+async def test_counted_byte_writes_charge_only_the_winner() -> None:
+    """A single-flight follower and a later duplicate both reuse the same object."""
+    client = FakeStorageClient(delay_seconds=0.01)
+    storage = gcs_storage(client, BUCKET)
+    payload = b"shared task declaration"
+    writes = await asyncio.gather(
+        *(storage.put_bytes(payload, newly_stored=True) for _ in range(2))
+    )
+    assert sorted(row.size_bytes for row in writes) == [0, len(payload)]
+    assert (await storage.put_bytes(payload, newly_stored=True)).size_bytes == 0
+    assert (await storage.put_bytes(payload)).size_bytes == len(payload)
+
+
+async def test_surviving_writer_counts_a_shared_cloud_upload() -> None:
+    """The cancelled initiator cannot consume the creation result."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.block_uploads = True
+    storage = gcs_storage(client, BUCKET)
+    payload = b"joined"
+    first = asyncio.create_task(storage.put_bytes(payload, newly_stored=True))
+    try:
+        assert await asyncio.to_thread(bucket.block_started.wait, 0.8)
+        second = asyncio.create_task(storage.put_bytes(payload, newly_stored=True))
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+    finally:
+        bucket.block_release.set()
+    assert (await second).size_bytes == len(payload)
+    assert (await storage.put_bytes(payload, newly_stored=True)).size_bytes == 0
+    assert len(bucket.upload_calls) == 1
+
+
+async def test_counted_follower_of_a_full_size_upload_gets_the_creation() -> None:
+    """Only the waiter requesting new bytes claims them."""
+    client = FakeStorageClient(delay_seconds=0.01)
+    storage = gcs_storage(client, BUCKET)
+    data = b"new file"
+    regular, first, second = await asyncio.gather(
+        storage.put_bytes(data),
+        storage.put_bytes(data, newly_stored=True),
+        storage.put_bytes(data, newly_stored=True),
+    )
+    assert regular.size_bytes == len(data)
+    assert sorted([first.size_bytes, second.size_bytes]) == [0, len(data)]
+    assert len(client.bucket(BUCKET).upload_calls) == 1

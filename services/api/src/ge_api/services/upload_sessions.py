@@ -707,6 +707,13 @@ async def _finalize(
         sum(file.size for file in files if file.needed),
         upload_id=row.session_id,
     )
+    if prepared.archive_digest != manifest.digest:
+        # A retry reconstructs the prepared manifest. Meter the original upload above.
+        entries = await bundle_entries(storage, prepared.archive_digest)
+        declaration = next(entry for entry in entries if entry.path == "task.toml")
+        uploaded = next(file for file in files if file.path == declaration.path)
+        assert declaration.digest is not None and declaration.size is not None
+        uploaded.digest, uploaded.size = declaration.digest, declaration.size
     await session.commit()
     await _drop_staged(storage, staged)
     return result

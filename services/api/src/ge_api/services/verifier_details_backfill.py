@@ -232,7 +232,9 @@ async def _backfill_one(
     if attested is None:
         return False
     details, scrub = attested
-    rows = await storable_criterion_rows(session, trial.trial_id, details, scrub=scrub)
+    rows = await storable_criterion_rows(
+        session, trial.trial_id, details, scrub=scrub, agent_name=trial.agent_name
+    )
     existing = {
         (row.dimension, row.criterion_id): row
         for row in await session.scalars(

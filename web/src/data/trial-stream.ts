@@ -768,7 +768,7 @@ export interface TrialTraceContent extends TrialTrace {
 }
 
 /** Read trace JSON with optional cancellation shared by its caller; `emptyIs204` reads a 204 as null. */
-async function traceJson(path: string, signal?: AbortSignal, emptyIs204 = false): Promise<unknown> {
+async function traceResponse(path: string, signal?: AbortSignal, emptyIs204 = false): Promise<Response | null> {
   signal?.throwIfAborted();
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET", signal,
@@ -777,7 +777,13 @@ async function traceJson(path: string, signal?: AbortSignal, emptyIs204 = false)
   if (!response.ok) {
     throw new ApiRequestError(`Trial traces request failed with HTTP ${response.status}`, response.status);
   }
-  return (await response.json()) as unknown;
+  return response;
+}
+
+/** Decode one authorized JSON response. */
+async function traceJson(path: string, signal?: AbortSignal, emptyIs204 = false): Promise<unknown> {
+  const response = await traceResponse(path, signal, emptyIs204);
+  return response === null ? null : (await response.json()) as unknown;
 }
 
 function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
@@ -804,11 +810,19 @@ function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
 export async function fetchTrialTraces(
   trialId: string,
 ): Promise<readonly TrialTrace[]> {
-  const payload = await traceJson(
-    `/trials/${encodeURIComponent(trialId)}/artifacts`,
-  );
-  if (payload === null) return [];
-  return z.array(artifactSchema).parse(payload).map(toTrace);
+  const path = `/trials/${encodeURIComponent(trialId)}/artifacts`;
+  const traces: TrialTrace[] = [];
+  let cursor = "";
+  for (;;) {
+    const response = await traceResponse(cursor ? `${path}?cursor=${encodeURIComponent(cursor)}` : path);
+    if (!response) return [];
+    const rows = z.array(artifactSchema).parse(await response.json());
+    for (const row of rows) traces.push(toTrace(row));
+    const next = response.headers.get("x-next-cursor");
+    if (!next) return traces;
+    if (next <= cursor) throw new Error("Artifact cursor did not advance");
+    cursor = next;
+  }
 }
 
 /** One JSON read of a trace: whole, or its last 4 MiB with `truncated` set; null when the API has none (204) or is older (404). */

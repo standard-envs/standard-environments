@@ -728,3 +728,64 @@ def test_incomplete_batch_grader_retains_source_agent_usage(tmp_path, monkeypatc
     assert evidence.retained_metrics["total_trajectories"] == 2
     assert evidence.retained_metrics["known_prompt_tokens"] == 200
     assert evidence.atif_final_metrics["total_cost_usd"] == 1.0
+
+
+def test_only_the_team_rubric_sets_its_aggregate():
+    """New dimensions, partial grades and legacy single-agent fallback stay distinct."""
+    from ge_api.services.reward_rules import display_reward
+    from ge_core.reward_map import DEFAULT_ROW
+
+    partial = [("quality", 0.7), ("new_dimension", 1.0), ("reward", None)]
+    assert display_reward(
+        partial, DEFAULT_ROW, worked=True, agent_name="team-harness"
+    ) == (None, None)
+    assert display_reward(
+        [("reward", 0.0), ("quality", 1.0)],
+        DEFAULT_ROW,
+        worked=True,
+        agent_name="team-harness",
+    ) == ("reward", 0.0)
+    assert display_reward(
+        partial, DEFAULT_ROW, worked=True, agent_name="team-agent"
+    ) == ("new_dimension", 1.0)
+
+
+async def test_team_criteria_keep_every_weighted_occurrence():
+    """Keep all same-named checks while preserving explicit IDs in other leaves."""
+    from unittest.mock import AsyncMock
+
+    checks = [{"name": "shared", "weight": 0.5, "value": v} for v in (1, 0, 1)]
+    details = {
+        "verification": [
+            {"criteria": checks, "kind": "programmatic"},
+            {"criteria": [{"id": "shared#2", "name": "other", "value": 0.25}]},
+        ]
+    }
+    session = AsyncMock()
+    session.scalars.return_value = ["verification"]
+    rows = await results.storable_criterion_rows(
+        session, TRIAL_ID, details, scrub=Scrubber(), agent_name="team-harness"
+    )
+    assert [(r.criterion_id, r.criterion_name, r.score, r.weight) for r in rows] == [
+        ("shared", "shared", 1, 0.5),
+        ("shared#3", "shared", 0, 0.5),
+        ("shared#4", "shared", 1, 0.5),
+        ("shared#2", "other", 0.25, None),
+    ]
+
+
+def test_team_reward_sentinel_follows_the_work_rule():
+    """A configured score on a different dimension cannot hide the team sentinel."""
+    from ge_api.services.reward_rules import display_reward
+    from ge_core.reward_map import RewardMapRow
+
+    rule = RewardMapRow(score="quality", sentinel=-1.0)
+    entries = [("quality", 1.0), ("reward", -1.0)]
+    assert display_reward(entries, rule, worked=True, agent_name="team-harness") == (
+        "reward",
+        0.0,
+    )
+    assert display_reward(entries, rule, worked=False, agent_name="team-harness") == (
+        None,
+        None,
+    )

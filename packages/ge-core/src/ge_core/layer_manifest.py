@@ -211,6 +211,11 @@ def layered_source(source: Path, *, resolve_links: bool = False) -> LayeredSourc
     return LayeredSource(paths, left_out, links)
 
 
+def is_archive_member(mode: int) -> bool:
+    """Legacy tar bundles leave out links and special files."""
+    return stat.S_ISREG(mode) or stat.S_ISDIR(mode)
+
+
 def tree_entries(
     root: Path,
     *,
@@ -218,18 +223,10 @@ def tree_entries(
     max_entries: int | None = None,
     max_manifest_bytes: int | None = None,
     internal_symlinks: bool = False,
+    archive_only: bool = False,
 ) -> list[LayerEntry]:
-    """The layer entries `LocalManifestReader.snapshot_tree` would produce.
-
-    Same rule the reader applies: directories carry no metadata, files carry
-    content digest, size, and a mode normalised to 0644/0755 by the execute
-    bit alone.
-
-    Symlinks and other non-regular entries are refused (bar the fingerprint-only
-    `internal_symlinks` opt-in); the reader refuses them, so a writer reading
-    through one would describe a tree the reader will not accept -- and the tree
-    that produced it would no longer be the tree anyone could reconstruct.
-    """
+    """Hash a regular tree with normalized modes. Archive fingerprints skip what
+    the tar writer omits. Only internal_symlinks permits link fingerprints."""
     entries: list[LayerEntry] = []
     total = 0
     manifest_bytes = 0
@@ -238,6 +235,8 @@ def tree_entries(
     # sorted; empty files bypass the byte bound, hence the entry and manifest
     # bounds (Codex PR 397 r2/r3: path metadata is unbounded by file size).
     for path in root.rglob("*"):
+        if archive_only and not is_archive_member(path.lstat().st_mode):
+            continue
         if max_entries is not None and len(paths) >= max_entries:
             raise LayerManifestError(f"tree exceeds {max_entries} entries")
         if max_manifest_bytes is not None:
@@ -265,6 +264,8 @@ def tree_entries(
     for path in paths:
         relative = path.relative_to(root).as_posix()
         mode = path.lstat().st_mode
+        if archive_only and not is_archive_member(mode):
+            continue
         if stat.S_ISDIR(mode):
             entries.append(LayerEntry(path=relative, directory=True))
             continue

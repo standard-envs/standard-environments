@@ -52,7 +52,7 @@ import hashlib
 import re
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -87,8 +87,9 @@ from ge_cli_core.harbor.task_instruction import (
     has_required_instruction,
 )
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
+from ge_cli_core.team import linked_path, plugin_sources
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import REQUIRED_TASK_FILES
+from ge_core.bundle import REQUIRED_TASK_FILES, OpenedBundle, derive_bundle, parse_view
 from ge_core.file_digest import sha256_file
 from ge_core.gcp_batch.shape import (
     InvalidHostKernelMin,
@@ -97,7 +98,13 @@ from ge_core.gcp_batch.shape import (
 )
 from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceError
 from ge_core.harbor.task_compose import validate_task_compose
-from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry
+from ge_core.layer_manifest import (
+    CONTENT_TYPE,
+    REGULAR_MODE,
+    LayerEntry,
+    encode_layer_manifest,
+    tree_entries,
+)
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
@@ -633,6 +640,43 @@ class PreparedBundle:
         return self.stored.digest
 
 
+_PLUGIN_STAMP = re.compile(rb"(?m)^# se-team-plugins-sha256=[a-f0-9]{64}(?:\r?\n|\Z)")
+
+
+def _unstamped(task: bytes) -> bytes:
+    """Remove generated comments after edits, preserving TOML multiline strings."""
+    parts = []
+    start = 0
+    for match in _PLUGIN_STAMP.finditer(task):
+        end = match.start()
+        if match.end() != len(task):
+            try:
+                tomllib.loads(task[:end].decode())
+            except (ValueError, UnicodeDecodeError):
+                continue
+        before = task[start:end]
+        if before.endswith(b"\n\n") or match.end() == len(task):
+            before = before.removesuffix(b"\n")
+        parts.append(before)
+        start = match.end()
+    return b"".join([*parts, task[start:]])
+
+
+def _archive_plugins(root: Path, sources: tuple[str, ...]) -> list[LayerEntry]:
+    """Collect the declared files that the tar writer includes."""
+    files: dict[str, LayerEntry] = {}
+    for source in sources:
+        # The tar writer omits links and absent files. Fingerprint the stored
+        # content only. A new admission refusal would violate Code rule 14.
+        if linked_path(root, source) or not (root / source).is_dir():
+            continue
+        for entry in tree_entries(root / source, archive_only=True):
+            if not entry.directory:
+                path = f"{source}/{entry.path}"
+                files[path] = replace(entry, path=path)
+    return list(files.values())
+
+
 async def prepare_bundle(
     storage: ObjectStorage,
     source_dir: Path,
@@ -655,23 +699,82 @@ async def prepare_bundle(
     metadata = await parse_bundle_off_loop(
         source_dir, dataset=dataset, dataset_id=dataset_id
     )
-    digest = harbor_content_digest(source_dir)
     if layered and (
         link := next((p for p in sorted(source_dir.rglob("*")) if p.is_symlink()), None)
     ):
         # A layer manifest holds regular files; its ValueError answered a 500.
         raise BundleError(f"bundle contains a symlink: {link.relative_to(source_dir)}")
-    # Deterministic re-pack, so identical content lands on one blob.
-    stored = (
-        await storage.put_dir_layered(source_dir)
-        if layered
-        else await storage.put_dir(source_dir)
-    )
+    declaration = (source_dir / "task.toml").read_bytes()
+    sources = plugin_sources(declaration)
+    if not sources and not _PLUGIN_STAMP.search(declaration):
+        digest = harbor_content_digest(source_dir)
+        stored = (
+            await storage.put_dir_layered(source_dir)
+            if layered
+            else await storage.put_dir(source_dir)
+        )
+    elif not layered:
+        entries = await asyncio.to_thread(_archive_plugins, source_dir, sources)
+        versioned = await asyncio.to_thread(version_plugins, declaration, entries)
+        overrides = {"task.toml": versioned}
+        digest = harbor_content_digest(source_dir, captured_files=overrides)
+        stored = await storage.put_dir(source_dir, overrides=overrides)
+    else:
+        stored = await storage.put_dir_layered(source_dir)
+        async with parse_view(storage, stored.digest) as opened:
+            stored = await _store_plugin_version(
+                storage, opened, stored, newly_stored=True
+            )
+            digest = harbor_content_digest(opened.root)
     return PreparedBundle(
         metadata=metadata,
         digest=digest,
         stored=stored,
         catalog_dataset_id=dataset_id,
+    )
+
+
+def version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:
+    """Bind declared plugins to task.toml, which Harbor includes in its lock digest."""
+    original = _unstamped(task)
+    if not entries:
+        return original
+    prefixes = tuple(f"{source}/" for source in plugin_sources(original))
+    if not prefixes:
+        return original
+    # Harbor versions content. Legacy tar strips executable bits that layers retain.
+    files = [
+        replace(entry, mode=REGULAR_MODE) if entry.mode != REGULAR_MODE else entry
+        for entry in entries
+        if not entry.directory and entry.path.startswith(prefixes)
+    ]
+    if not files:
+        return original
+    fingerprint = hashlib.sha256(encode_layer_manifest(files)).hexdigest()
+    return original + f"\n# se-team-plugins-sha256={fingerprint}\n".encode()
+
+
+async def _store_plugin_version(
+    storage: ObjectStorage,
+    opened: OpenedBundle,
+    stored: StoredObject,
+    *,
+    newly_stored: bool = False,
+) -> StoredObject:
+    """Store a changed declaration and its manifest, reusing every plugin file."""
+    task = opened.files["task.toml"]
+    versioned = await asyncio.to_thread(version_plugins, task, opened.entries)
+    if versioned == task:
+        return stored
+    (opened.root / "task.toml").write_bytes(versioned)
+    derived, _ = await derive_bundle(
+        storage, opened.entries, opened.changes(), newly_stored=newly_stored
+    )
+    added = derived.size_bytes if newly_stored else derived.size_bytes - len(task)
+    return StoredObject(
+        digest=derived.digest,
+        size_bytes=stored.size_bytes + added,
+        content_type=CONTENT_TYPE,
     )
 
 
@@ -684,17 +787,17 @@ async def prepare_stored_bundle(
 ) -> PreparedBundle:
     """Parse and hash a bundle already stored as a layer manifest, reading only
     `PARSE_FILES` (and the Dockerfiles its compose names) into memory."""
-    from ge_core.bundle import parse_view
 
-    try:
-        async with parse_view(storage, manifest_digest) as opened:
-            metadata = await parse_bundle_off_loop(opened.root, review=review)
-            digest = harbor_content_digest(opened.root)
-    except ImageReferenceBudgetError as exc:
-        raise BundleError(f"invalid task image source: {exc}") from exc
     stored = StoredObject(
         digest=manifest_digest, size_bytes=unpacked_bytes, content_type=CONTENT_TYPE
     )
+    try:
+        async with parse_view(storage, manifest_digest) as opened:
+            metadata = await parse_bundle_off_loop(opened.root, review=review)
+            stored = await _store_plugin_version(storage, opened, stored)
+            digest = harbor_content_digest(opened.root)
+    except ImageReferenceBudgetError as exc:
+        raise BundleError(f"invalid task image source: {exc}") from exc
     return PreparedBundle(metadata=metadata, digest=digest, stored=stored)
 
 

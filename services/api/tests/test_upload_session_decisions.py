@@ -659,7 +659,7 @@ async def test_task_finalize_records_manifest_and_result(monkeypatch, frozen, cr
     store.staged[name] = ("v8", content)
     store.keep(DATA)
     version, gate = version_and_gate()
-    prepared = object()
+    prepared = SimpleNamespace()
     result = IngestResult(
         version,
         version.digest,
@@ -690,6 +690,7 @@ async def test_task_finalize_records_manifest_and_result(monkeypatch, frozen, cr
         """Require the checked manifest and listed size."""
         assert storage is store and checked == [digest]
         assert unpacked_bytes == first.size + second.size
+        prepared.archive_digest = digest
         return prepared
 
     index = AsyncMock(return_value=result)
@@ -872,3 +873,54 @@ async def test_drop_staged_keeps_failed_copy(caplog, monkeypatch):
         ("drop", "c", "earlier"),
     ]
     assert "left 1 staged upload files" in caplog.text
+
+
+async def test_team_finalize_retry_returns_the_prepared_manifest(
+    monkeypatch, frozen, bundle_storage
+):
+    """A lost response must not turn the original upload into the download receipt."""
+    row = upload_row()
+    version, gate = version_and_gate()
+    contents = {
+        "task.toml": (
+            b'[task]\nname="fixture/compose"\n'
+            b'[[metadata.team.plugins]]\nsource="team/plugins/sample"\n'
+        ),
+        "instruction.md": b"Do the thing.\n",
+        "environment/Dockerfile": b"FROM scratch\n",
+        "team/plugins/sample/a": b"first",
+    }
+    files = []
+    for index, (path, data) in enumerate(contents.items()):
+        files.append(upload_file(row, ordinal=index, path=path, data=data))
+        await bundle_storage.put_staged(
+            uploads.staged_name(row.session_id, index), io.BytesIO(data), size=len(data)
+        )
+    db = UploadRows(row, version, gate, *files)
+
+    async def index_task(session, principal, prepared):
+        """Return the task identity and the upload's own prepared archive."""
+        version.digest = prepared.digest
+        return IngestResult(
+            version,
+            version.digest,
+            prepared.archive_digest,
+            prepared.stored.size_bytes,
+            False,
+            gate,
+        )
+
+    monkeypatch.setattr(uploads, "index_prepared_bundle", index_task)
+    record = AsyncMock()
+    monkeypatch.setattr(uploads, "record_upload", record)
+    first = await uploads.finalize(
+        db, bundle_storage, OWNER, row.session_id, key_prefix="synthetic"
+    )
+    again = await uploads.finalize(
+        db, bundle_storage, OWNER, row.session_id, key_prefix="synthetic"
+    )
+    assert first.size_bytes > sum(map(len, contents.values()))
+    assert again.archive_digest == first.archive_digest
+    assert again.size_bytes == first.size_bytes
+    assert record.await_count == 1
+    assert record.await_args.args[4] == sum(map(len, contents.values()))

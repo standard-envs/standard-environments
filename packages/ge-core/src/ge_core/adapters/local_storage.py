@@ -49,6 +49,7 @@ from ge_core.layer_manifest import (
     decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
+    is_archive_member,
     layered_source,
     selected_entries,
 )
@@ -64,6 +65,7 @@ from ge_core.storage_stream import (
     STREAM_CHUNK_BYTES,
     CorruptObject,
     HashingReader,
+    SharedUploads,
     VerifyingReader,
 )
 from ge_core.thread_work import shielded_thread
@@ -155,6 +157,7 @@ class LocalFileStorage:
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)
         self._upload_concurrency = upload_concurrency
+        self._uploads = SharedUploads()
         self._bytes_read = 0
         self._bytes_read_lock = threading.Lock()
 
@@ -194,30 +197,39 @@ class LocalFileStorage:
 
     # -- writes ----------------------------------------------------------
 
-    def _put_bytes_sync(self, data: bytes, content_type: str | None) -> StoredObject:
-        digest = self.digest_of(data)
+    def _put_bytes_sync(self, data: bytes, digest: str) -> bool:
+        """Link the complete sibling into CAS once, even across concurrent writers."""
         target = self._path_for(digest)
+        created = False
         if not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
-            # Write-then-rename: a reader must never see a partial blob, and a
-            # crash mid-write must not leave one addressed by a digest it does
-            # not actually have.
             fd, tmp_name = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
             try:
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(data)
-                os.replace(tmp_name, target)
-            except BaseException:
+                with suppress(FileExistsError):
+                    os.link(tmp_name, target)
+                    created = True
+            finally:
                 Path(tmp_name).unlink(missing_ok=True)
-                raise
-        return StoredObject(
-            digest=digest, size_bytes=len(data), content_type=content_type
-        )
+        return created
 
     async def put_bytes(
-        self, data: bytes, *, content_type: str | None = None
+        self,
+        data: bytes,
+        *,
+        content_type: str | None = None,
+        newly_stored: bool = False,
     ) -> StoredObject:
-        return await asyncio.to_thread(self._put_bytes_sync, data, content_type)
+        """Report payload size or only the bytes this writer created."""
+        digest = await asyncio.to_thread(self.digest_of, data)
+        created = await self._uploads.create(
+            digest,
+            lambda: asyncio.to_thread(self._put_bytes_sync, data, digest),
+            claim=newly_stored,
+        )
+        size = len(data) if not newly_stored or created else 0
+        return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
 
     def _put_file_sync(
         self, source: Path, expected_digest: str, content_type: str | None
@@ -333,7 +345,9 @@ class LocalFileStorage:
         )
 
     @staticmethod
-    def _pack_dir_into(source: Path, sink: IO[bytes]) -> None:
+    def _pack_dir_into(
+        source: Path, sink: IO[bytes], overrides: Mapping[str, bytes] | None = None
+    ) -> None:
         """Write a reproducible tar.gz of *source* into *sink*.
 
         Every source of nondeterminism is pinned: entry order (sorted), mtime,
@@ -357,10 +371,7 @@ class LocalFileStorage:
             tarfile.open(fileobj=gz, mode="w") as tar,
         ):
             for path in sorted(source.rglob("*"), key=lambda p: p.as_posix()):
-                if path.is_symlink() or not (path.is_file() or path.is_dir()):
-                    # Symlinks and devices are not part of a task bundle's
-                    # contract; carrying them would make extraction a
-                    # security question for no benefit.
+                if not is_archive_member(path.lstat().st_mode):
                     continue
                 info = tar.gettarinfo(str(path), arcname=str(path.relative_to(source)))
                 info.mtime = 0
@@ -389,6 +400,10 @@ class LocalFileStorage:
                     info.size = path.stat().st_size
                 if path.is_dir():
                     tar.addfile(info)
+                elif overrides and info.name in overrides:
+                    data = overrides[info.name]
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
                 else:
                     with path.open("rb") as handle:
                         tar.addfile(info, handle)
@@ -404,7 +419,9 @@ class LocalFileStorage:
         LocalFileStorage._pack_dir_into(source, raw)
         return raw.getvalue()
 
-    def _put_dir_sync(self, source: Path) -> StoredObject:
+    def _put_dir_sync(
+        self, source: Path, overrides: Mapping[str, bytes] | None = None
+    ) -> StoredObject:
         """Pack, hash, and store a directory without ever holding it in memory.
 
         The obvious implementation is `put_bytes(archive_dir(source))`, and it
@@ -434,7 +451,7 @@ class LocalFileStorage:
                 # `_HashingWriter` deliberately exposes only the write/flush
                 # surface GzipFile uses; the cast narrows a typeshed mismatch,
                 # not the runtime contract documented on the class.
-                self._pack_dir_into(source, cast("IO[bytes]", counter))
+                self._pack_dir_into(source, cast("IO[bytes]", counter), overrides)
             digest = counter.digest
             size_bytes = counter.size_bytes
 
@@ -453,8 +470,11 @@ class LocalFileStorage:
             digest=digest, size_bytes=size_bytes, content_type="application/gzip"
         )
 
-    async def put_dir(self, source: Path) -> StoredObject:
-        return await asyncio.to_thread(self._put_dir_sync, source)
+    async def put_dir(
+        self, source: Path, *, overrides: Mapping[str, bytes] | None = None
+    ) -> StoredObject:
+        """Store the archive, substituting file contents during packing."""
+        return await asyncio.to_thread(self._put_dir_sync, source, overrides)
 
     # -- reads -----------------------------------------------------------
 
@@ -469,7 +489,7 @@ class LocalFileStorage:
         one identity and `archive_digest` stays meaningful (it just names a
         manifest rather than a tarball).
 
-        New blobs are copied through a temporary file and atomically renamed.
+        New blobs are staged and linked into CAS only when absent.
         Materialised workspaces are copies too: they must never share an inode
         with immutable CAS, or an editor save could mutate old revisions.
         """
@@ -494,11 +514,11 @@ class LocalFileStorage:
                         shutil.copyfileobj(source_file, stage)
                     if _sha256_file(Path(tmp_name)) != digest:
                         raise ValueError(f"source changed while layering: {path}")
-                    os.replace(tmp_name, target)
-                    stored_bytes += target.stat().st_size
-                except BaseException:
+                    with suppress(FileExistsError):
+                        os.link(tmp_name, target)
+                        stored_bytes += target.stat().st_size
+                finally:
                     Path(tmp_name).unlink(missing_ok=True)
-                    raise
             mode = (
                 EXECUTABLE_MODE
                 if stat.S_IMODE(path.stat().st_mode) & 0o111
@@ -516,9 +536,10 @@ class LocalFileStorage:
             file_done()
 
         manifest = encode_layer_manifest(entries)
-        stored_manifest = self._put_bytes_sync(manifest, CONTENT_TYPE)
+        manifest_digest = self.digest_of(manifest)
+        self._put_bytes_sync(manifest, manifest_digest)
         return StoredObject(
-            digest=stored_manifest.digest,
+            digest=manifest_digest,
             size_bytes=stored_bytes,
             content_type=CONTENT_TYPE,
         )

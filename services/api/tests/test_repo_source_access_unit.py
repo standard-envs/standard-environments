@@ -577,6 +577,8 @@ async def test_manifest_at_uses_requested_commit_and_reports_errors(case):
         }[case]
     )
     if case == "found":
+        assert report.manifest is not None
+        assert report.manifest.generate is not None
         assert report.manifest.generate.output == "tasks"
         assert report.tasks_root() == "tasks"
         assert report.commit == "a" * 40
@@ -611,3 +613,56 @@ async def test_unknown_snapshot_event_never_queries():
     session = SimpleNamespace(scalars=AsyncMock())
     assert await service.mark_snapshot_stale(session, "unrelated", {}) == []
     session.scalars.assert_not_awaited()
+
+
+@pytest.mark.parametrize("keep", [False, True])
+async def test_committed_team_collection_skips_plugin_manifests(keep):
+    """Retain independent sets and diagnostics while ignoring workflow metadata."""
+    docs = {
+        "se.toml": b'schema=1\n[tasks]\nroot="suites"\nkind="team"',
+        "plugins/example/se.toml": b'schema=2\n[team]\nlead="lead"',
+        "suites/a/task/team/plugins/example/se.toml": b'schema=2\n[team]\nlead="lead"',
+        "other/se.toml": b"schema=1",
+        "legacy/se.toml": b'schema=2\n[team]\nlead="lead"',
+        "legacy/ge.toml": b'schema=1\n[tasks]\nroot="cases"\nkind="team"',
+    }
+
+    async def read(token, name, path, commit, limit):
+        """Serve the exact path requested from the repository tree."""
+        return docs[path]
+
+    github = Mock(
+        head_commit=AsyncMock(return_value="a" * 40),
+        tree=AsyncMock(
+            return_value=[
+                TreeEntry(p, "100644", "blob", "b" * 40, len(v))
+                for p, v in docs.items()
+            ]
+        ),
+        read_file=read,
+    )
+    reports = await service.eval_sets(
+        source_row(path="se.toml"), github, "token", "main", keep_manifests=keep
+    )
+    assert [(r.path, r.status, r.tasks_root()) for r in reports] == [
+        ("legacy/se.toml", "found", "cases"),
+        ("other/se.toml", "invalid", "evals"),
+        ("se.toml", "found", "suites"),
+    ]
+
+
+async def test_root_workflow_manifest_uses_default_committed_tasks():
+    """A plugin repository with its own workflow at root still exports evals/."""
+    github = Mock(
+        head_commit=AsyncMock(return_value="a" * 40),
+        tree=AsyncMock(
+            return_value=[TreeEntry("se.toml", "100644", "blob", "b" * 40, 40)]
+        ),
+        read_file=AsyncMock(return_value=b'schema=2\n[team]\nlead="lead"'),
+    )
+    reports = await service.eval_sets(
+        source_row(path="se.toml"), github, "token", "main"
+    )
+    assert [(r.path, r.status, r.tasks_root()) for r in reports] == [
+        ("se.toml", "missing", "evals")
+    ]

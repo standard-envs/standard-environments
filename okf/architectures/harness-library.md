@@ -72,4 +72,9 @@ Since STA-470 (2026-12-09, amended 2026-12-12 in [ADR-0027](../adrs/adr-0027-har
 
 The harness-version migration follows revision `f928d610b154`; quota reservation revision `b79d42e8a016` follows it. The API and workers require the current schema head, which `alembic_head()` in `services/api/src/ge_api/db/schema_revision.py` reads from the migration scripts.
 
+A harness save checks the full archive size from `put_bytes`, including when CAS
+reuses a blob. Only callers requesting `newly_stored=True` get the size of new
+writes. Cancelling a harness save drains the active write before returning and
+leaves the version unpublished.
+
 Retained source saves default to 10 versions and 1 GiB of compressed archive bytes per owner, configured by `GE_API_HARNESS_MAX_VERSIONS` and `GE_API_HARNESS_MAX_BYTES`. Uploads, CLI pushes and connected repository imports share these limits. Short owner-row locks serialize capacity reservations across API processes; a committed reservation releases the database transaction before CAS writes. Existing versions and pending reservations both count, conservatively charging each provenance separately. Identical saved versions return without writing again, even if an operator lowered a limit. Interrupted or failed writes keep their charge because CAS may already contain the archive; retrying the identical save reuses that reservation. Successful publication atomically replaces it with the saved version. A full account receives HTTP 409 before any new storage write. Existing data is preserved; deletion and shared-CAS garbage collection remain separate work. Downgrading the quota migration refuses to discard pending charges.

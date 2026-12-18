@@ -27,6 +27,7 @@ from ge_cli_core.repo_manifest import (
     MAX_MANIFEST_BYTES,
     ManifestInvalid,
     RepoManifest,
+    WorkflowManifest,
     canonical_manifest_path,
     manifest_candidates,
     nameable_manifest_path,
@@ -308,14 +309,14 @@ class ManifestReport:
     #: The commit's tree when discovery listed it, so an import does not list it again.
     tree: list[TreeEntry] | None = None
     manifest_digest: str | None = None
-    #: `generate.output`, kept when only metadata is read and the manifest is dropped.
+    #: The tasks folder, kept when only metadata is read and the manifest is dropped.
     tasks_root_path: str | None = None
 
     def tasks_root(self) -> str:
-        """The folder this set's tasks are read under: `generate.output`, or `evals`."""
+        """The declared collection or generator output, defaulting to `evals`."""
         if self.tasks_root_path is not None:
             return self.tasks_root_path
-        return self.manifest.generate.output if self.manifest else DEFAULT_TASKS_ROOT
+        return self.manifest.tasks_root if self.manifest else DEFAULT_TASKS_ROOT
 
 
 class Headline(NamedTuple):
@@ -424,34 +425,41 @@ async def _read_set(
     there, among the files *tree* lists when one is given: found, missing, invalid."""
     listed = None if tree is None else {e.path for e in tree if e.kind == "blob"}
     names = [n for n in manifest_candidates(path) if listed is None or n in listed]
-    path, raw, missing = canonical_manifest_path(path), None, None
+    path = canonical_manifest_path(path)
+    missing = None
+    workflow = False
     for name in names:
         try:
             raw = await github.read_file(
                 token, source.full_name, name, commit, MAX_MANIFEST_BYTES
             )
-            break
         except GithubFileMissing as exc:
             missing = missing or exc
-        # Review note (PR 797): the one ValueError expected here is read_file's size
-        # cap. head_commit reads GitHub's commits API, which never answers non-JSON.
+            continue
         except ValueError as exc:
             return ManifestReport(
                 "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
             )
-    if raw is None:
+        try:
+            manifest = parse_manifest(raw)
+            break
+        except WorkflowManifest:
+            workflow = True
+        except ManifestInvalid as exc:
+            return ManifestReport(
+                "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
+            )
+    else:
         reason = str(missing) if missing else f"no {path} at {commit}"
         return ManifestReport(
-            "missing", commit, _bounded_reason(reason), path=path, tree=tree
-        )
-    try:
-        manifest = parse_manifest(raw)
-    except ManifestInvalid as exc:
-        return ManifestReport(
-            "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
+            "missing",
+            commit,
+            "team plugin metadata" if workflow else _bounded_reason(reason),
+            path=None if workflow and tree is not None else path,
+            tree=tree,
         )
     digest = "sha256:" + sha256(raw).hexdigest()
-    tasks_root = manifest.generate.output
+    tasks_root = manifest.tasks_root
     if not keep_manifest:
         return ManifestReport(
             "found",
@@ -534,19 +542,21 @@ async def eval_sets(
     # a cap is a new refusal, and none is added without a measured reason.
     # A truncated tree lists nothing, so only the root manifest is read.
     paths = [DEFAULT_MANIFEST_PATH] if tree is None else _manifests_listed(tree)
-    if not paths:
+    reports = [
+        await _read_set(
+            source, github, token, commit, p, tree, keep_manifest=keep_manifests
+        )
+        for p in paths
+    ]
+    sets = [report for report in reports if report.path is not None]
+    if not sets:
         reason = f"no {DEFAULT_MANIFEST_PATH} in the repository"
         return [
             ManifestReport(
                 "missing", commit, reason, path=DEFAULT_MANIFEST_PATH, tree=tree
             )
         ]
-    return [
-        await _read_set(
-            source, github, token, commit, p, tree, keep_manifest=keep_manifests
-        )
-        for p in paths
-    ]
+    return sets
 
 
 async def commit_tree(

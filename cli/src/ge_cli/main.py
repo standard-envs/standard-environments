@@ -136,6 +136,28 @@ def _report(title: str, findings: list[Finding]) -> bool:
 # --- se task init ------------------------------------------------------------
 
 
+@task_app.command("team-plan")
+def team_plan(
+    task: Path = typer.Argument(..., exists=True, file_okay=False),
+    experiment: Path | None = typer.Option(
+        None, "--experiment", exists=True, dir_okay=False
+    ),
+    summary: bool = False,
+) -> None:
+    """Preview team lineups. Use --summary to count trials without expanding them."""
+    from ge_cli_core.team import preview
+
+    try:
+        for part in preview(
+            (task / "task.toml").read_bytes(),
+            experiment.read_bytes() if experiment else b"",
+            summary=summary,
+        ):
+            typer.echo(part)
+    except (OSError, TypeError, ValueError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
 @task_app.command("init")
 def task_init(
     name: str = typer.Argument(..., help="Task name, as `org/name` or just `name`."),

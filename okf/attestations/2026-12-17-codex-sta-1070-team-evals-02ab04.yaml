@@ -1,0 +1,324 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:43:19.431975Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for team-harness, se push, reward, trajectory, llms.txt, seed, run-submission, task results and agent_name. Checked the diff for changes to their cited dependencies. Did not reread the full notes or verify their other claims."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:58:59.533202Z"
+  kind: reread
+  status: pass
+  method: "Checked the member playback section against valid_artifact_path, extract_playback, _team_entries and read_trajectory_metrics_source. Tested stored path masking, local seat replay and all eleven saved Rex traces. Did not reverify unrelated task projections or browser behavior."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T18:59:00.717062Z"
+  kind: reread
+  status: pass
+  method: "Read the decision against STA-1070, the roster planner, stored plugin digest, trial catalog and display_reward. Compared the offline Rex archives, ten effective lineups and retained criterion rows. The Batch lane, credentials and comparisons remain planned."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T19:12:40.913533Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0002 and the storage architecture against ObjectStorage.put_dir, both archive writers, _key_for and prepare_bundle's captured task.toml. Checked the GCS adapter test for the stored bytes and local archive digest parity. No live bucket or unrelated storage guarantees reverified."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T19:12:40.913533Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0002 and the storage architecture against ObjectStorage.put_dir, both archive writers, _key_for and prepare_bundle's captured task.toml. Checked the GCS adapter test for the stored bytes and local archive digest parity. No live bucket or unrelated storage guarantees reverified."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T20:19:33.726254Z"
+  kind: reread
+  status: pass
+  method: "Reviewed changed storage paragraphs against is_archive_member, tree_entries, LocalFileStorage._pack_dir_into, prepare_bundle, derive_bundle and the layered receipt. Ran the archive link and duplicate declaration cases and the local and GCS storage tests. Did not retest live cloud storage or unrelated storage claims."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:03:03.870521Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the STA-1070 passages against version_plugins, upload_sessions._finalize and _indexed, display_reward, _team_entry, read_display and backfill_display_jobs. Read the team ADR and the affected sections, not the unrelated lane histories. Ran 290 affected tests including red then green cases for all five reports."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:03:03.870521Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the STA-1070 passages against version_plugins, upload_sessions._finalize and _indexed, display_reward, _team_entry, read_display and backfill_display_jobs. Read the team ADR and the affected sections, not the unrelated lane histories. Ran 290 affected tests including red then green cases for all five reports."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:03:03.870521Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the STA-1070 passages against version_plugins, upload_sessions._finalize and _indexed, display_reward, _team_entry, read_display and backfill_display_jobs. Read the team ADR and the affected sections, not the unrelated lane histories. Ran 290 affected tests including red then green cases for all five reports."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:03:03.870521Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the STA-1070 passages against version_plugins, upload_sessions._finalize and _indexed, display_reward, _team_entry, read_display and backfill_display_jobs. Read the team ADR and the affected sections, not the unrelated lane histories. Ran 290 affected tests including red then green cases for all five reports."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:03:03.870521Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the STA-1070 passages against version_plugins, upload_sessions._finalize and _indexed, display_reward, _team_entry, read_display and backfill_display_jobs. Read the team ADR and the affected sections, not the unrelated lane histories. Ran 290 affected tests including red then green cases for all five reports."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:03:18.467809Z"
+  kind: reread
+  status: pass
+  method: "Read upload kind routing and retry behavior in upload_sessions.finalize against the trace finalize section and checked trace_upload_finalize.record_upload. Trace groups still return before task-only _finalize or _indexed. Did not reread the conversion sections."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:40:57.023342Z"
+  kind: reread
+  status: pass
+  method: "Checked team member discovery, catalog consumers and the one-member reader against the display and ADR passages. Compared both stores' creation outcomes with derive_bundle, tree_entries and _store_plugin_version for the CAS receipt and archive sections. Ran the controlled two-writer races, timed member discovery, and ran 505 affected tests. Did not recheck unrelated retrieval and transport paths."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:40:57.023342Z"
+  kind: reread
+  status: pass
+  method: "Checked team member discovery, catalog consumers and the one-member reader against the display and ADR passages. Compared both stores' creation outcomes with derive_bundle, tree_entries and _store_plugin_version for the CAS receipt and archive sections. Ran the controlled two-writer races, timed member discovery, and ran 505 affected tests. Did not recheck unrelated retrieval and transport paths."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:40:57.023342Z"
+  kind: reread
+  status: pass
+  method: "Checked team member discovery, catalog consumers and the one-member reader against the display and ADR passages. Compared both stores' creation outcomes with derive_bundle, tree_entries and _store_plugin_version for the CAS receipt and archive sections. Ran the controlled two-writer races, timed member discovery, and ran 505 affected tests. Did not recheck unrelated retrieval and transport paths."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T21:49:56.426099Z"
+  kind: reread
+  status: pass
+  method: "Read the harness archive and reservation sections against harness_versions, source_operation, LocalFileStorage.put_bytes and the two cancellation cases, both green with the new signature. No change to catalog UI or repository connection behavior, which I did not recheck."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T22:46:22.311471Z"
+  kind: reread
+  status: pass
+  method: "Read the affected STA-1070 sections against CLI discovery and plugin sources, legacy tar writer, curation digest cache, both CAS adapters, shared write cancellation, compute_family and the trial and runs projection callers. Reproduced archive, scoring, path and cancellation reports. The changed surfaces passed 510 tests. Did not test real cloud credentials or rebuild existing production scores."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T22:46:22.311471Z"
+  kind: reread
+  status: pass
+  method: "Read the affected STA-1070 sections against CLI discovery and plugin sources, legacy tar writer, curation digest cache, both CAS adapters, shared write cancellation, compute_family and the trial and runs projection callers. Reproduced archive, scoring, path and cancellation reports. The changed surfaces passed 510 tests. Did not test real cloud credentials or rebuild existing production scores."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T22:46:22.311471Z"
+  kind: reread
+  status: pass
+  method: "Read the affected STA-1070 sections against CLI discovery and plugin sources, legacy tar writer, curation digest cache, both CAS adapters, shared write cancellation, compute_family and the trial and runs projection callers. Reproduced archive, scoring, path and cancellation reports. The changed surfaces passed 510 tests. Did not test real cloud credentials or rebuild existing production scores."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T22:46:22.311471Z"
+  kind: reread
+  status: pass
+  method: "Read the affected STA-1070 sections against CLI discovery and plugin sources, legacy tar writer, curation digest cache, both CAS adapters, shared write cancellation, compute_family and the trial and runs projection callers. Reproduced archive, scoring, path and cancellation reports. The changed surfaces passed 510 tests. Did not test real cloud credentials or rebuild existing production scores."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T22:46:22.311471Z"
+  kind: reread
+  status: pass
+  method: "Read the affected STA-1070 sections against CLI discovery and plugin sources, legacy tar writer, curation digest cache, both CAS adapters, shared write cancellation, compute_family and the trial and runs projection callers. Reproduced archive, scoring, path and cancellation reports. The changed surfaces passed 510 tests. Did not test real cloud credentials or rebuild existing production scores."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-17T23:32:38.836294Z"
+  kind: reread
+  status: pass
+  method: "Compared the collection paragraph with _collection_root, _collection_path and task_dirs for both manifest names. The linked manifest case failed before the fix and passed with 112 other CLI push cases. Did not reread the remote workflow sections."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T00:19:18.819171Z"
+  kind: reread
+  status: pass
+  method: "Checked LineupPlan count and streaming against 13 CLI cases and both staged Rex previews, reran the catalog benchmark, checked stamp removal and shared upload claims, inspected team name collision behavior and captured the actual calibration join from diagnostics._calibration using a mocked session. No database, provider or production checks. Reread the affected sections only."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T00:19:18.819171Z"
+  kind: reread
+  status: pass
+  method: "Checked LineupPlan count and streaming against 13 CLI cases and both staged Rex previews, reran the catalog benchmark, checked stamp removal and shared upload claims, inspected team name collision behavior and captured the actual calibration join from diagnostics._calibration using a mocked session. No database, provider or production checks. Reread the affected sections only."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T00:19:18.819171Z"
+  kind: reread
+  status: pass
+  method: "Checked LineupPlan count and streaming against 13 CLI cases and both staged Rex previews, reran the catalog benchmark, checked stamp removal and shared upload claims, inspected team name collision behavior and captured the actual calibration join from diagnostics._calibration using a mocked session. No database, provider or production checks. Reread the affected sections only."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T00:19:18.819171Z"
+  kind: reread
+  status: pass
+  method: "Checked LineupPlan count and streaming against 13 CLI cases and both staged Rex previews, reran the catalog benchmark, checked stamp removal and shared upload claims, inspected team name collision behavior and captured the actual calibration join from diagnostics._calibration using a mocked session. No database, provider or production checks. Reread the affected sections only."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T00:19:18.819171Z"
+  kind: reread
+  status: pass
+  method: "Checked LineupPlan count and streaming against 13 CLI cases and both staged Rex previews, reran the catalog benchmark, checked stamp removal and shared upload claims, inspected team name collision behavior and captured the actual calibration join from diagnostics._calibration using a mocked session. No database, provider or production checks. Reread the affected sections only."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T01:07:28.496774Z"
+  kind: reread
+  status: pass
+  method: "Read the team passages against CLI task_dirs, _read_set, version_plugins, the curator, stored and local trajectory discovery and load_trial_detail. Checked mixed manifests, mode parity, 1001 steps and a stale verdict in focused tests. Did not audit the rest of these notes."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T01:07:28.496774Z"
+  kind: reread
+  status: pass
+  method: "Read the team passages against CLI task_dirs, _read_set, version_plugins, the curator, stored and local trajectory discovery and load_trial_detail. Checked mixed manifests, mode parity, 1001 steps and a stale verdict in focused tests. Did not audit the rest of these notes."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T01:07:28.496774Z"
+  kind: reread
+  status: pass
+  method: "Read the team passages against CLI task_dirs, _read_set, version_plugins, the curator, stored and local trajectory discovery and load_trial_detail. Checked mixed manifests, mode parity, 1001 steps and a stale verdict in focused tests. Did not audit the rest of these notes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T01:07:28.496774Z"
+  kind: reread
+  status: pass
+  method: "Read the team passages against CLI task_dirs, _read_set, version_plugins, the curator, stored and local trajectory discovery and load_trial_detail. Checked mixed manifests, mode parity, 1001 steps and a stale verdict in focused tests. Did not audit the rest of these notes."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T01:07:28.496774Z"
+  kind: reread
+  status: pass
+  method: "Read the team passages against CLI task_dirs, _read_set, version_plugins, the curator, stored and local trajectory discovery and load_trial_detail. Checked mixed manifests, mode parity, 1001 steps and a stale verdict in focused tests. Did not audit the rest of these notes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T01:07:28.496774Z"
+  kind: reread
+  status: pass
+  method: "Read the team passages against CLI task_dirs, _read_set, version_plugins, the curator, stored and local trajectory discovery and load_trial_detail. Checked mixed manifests, mode parity, 1001 steps and a stale verdict in focused tests. Did not audit the rest of these notes."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T01:16:48.824469Z"
+  kind: reread
+  status: pass
+  method: "Read the team discovery passages against _read_set and _agent_trajectory_entries callers. Looked at combined playback and named file listing separately, including the overflow assertions. Did not audit unrelated routes."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T01:16:48.824469Z"
+  kind: reread
+  status: pass
+  method: "Read the team discovery passages against _read_set and _agent_trajectory_entries callers. Looked at combined playback and named file listing separately, including the overflow assertions. Did not audit unrelated routes."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T02:06:52.444718Z"
+  kind: reread
+  status: pass
+  method: "Read collection and point-read text against CommittedTasks, _servable_entry, _report_steps and playback. Compared masked paths and checked long step lists. No live provider flow or audit of unrelated routes."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T02:06:52.444718Z"
+  kind: reread
+  status: pass
+  method: "Read collection and point-read text against CommittedTasks, _servable_entry, _report_steps and playback. Compared masked paths and checked long step lists. No live provider flow or audit of unrelated routes."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T02:56:57.412899Z"
+  kind: reread
+  status: pass
+  method: "Read the relevant trace, artifact and discovery passages against parse_manifest, artifact_page, the trials router and fetchTrialTraces. Verified 10001 visible files, a two-page route and a browser fixture. Did not reread unrelated console features."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T02:56:57.412899Z"
+  kind: reread
+  status: pass
+  method: "Read the relevant trace, artifact and discovery passages against parse_manifest, artifact_page, the trials router and fetchTrialTraces. Verified 10001 visible files, a two-page route and a browser fixture. Did not reread unrelated console features."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T02:56:57.412899Z"
+  kind: reread
+  status: pass
+  method: "Read the relevant trace, artifact and discovery passages against parse_manifest, artifact_page, the trials router and fetchTrialTraces. Verified 10001 visible files, a two-page route and a browser fixture. Did not reread unrelated console features."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T03:43:46.094871Z"
+  kind: reread
+  status: pass
+  method: "Read the put_bytes receipts against the local adapter, GCS and SharedUploads. Reproduced an overlapping default writer and counted caller, then verified the mixed receipts and cancellation tests. Did not reread the other storage sections."

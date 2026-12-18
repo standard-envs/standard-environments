@@ -22,6 +22,13 @@ import httpx
 
 from ge_cli import COMMAND, COMMAND_NAMES
 from ge_cli_core.harbor.publishable_files import collect_publishable_files
+from ge_cli_core.repo_manifest import (
+    MANIFEST_NAMES,
+    MAX_MANIFEST_BYTES,
+    ManifestInvalid,
+    WorkflowManifest,
+    parse_manifest,
+)
 
 # `key_prefix` is re-exported for `se push` and `se skills push`.
 from ge_cli_core.secret_scan import DEFAULT_KEY_PREFIX as DEFAULT_KEY_PREFIX
@@ -44,6 +51,7 @@ from ge_cli_core.task_layout import (
     SKILL_FILE,
     is_skill_folder,
 )
+from ge_cli_core.team import linked_path, plugin_sources
 
 #: Where `se auth` keeps the URL and key; `SE_CONFIG_HOME`, or the older
 #: `GE_CONFIG_HOME`, moves it (tests, CI).
@@ -177,6 +185,35 @@ def whoami(login: Login, client: httpx.Client) -> str:
     return user
 
 
+def _collection_path(path: Path, relative: str, field: str) -> Path:
+    """Keep both parts of collection discovery on unlinked repository paths."""
+    # task_dirs resolves the CLI argument '.' before collection discovery.
+    candidate = path / relative
+    if linked_path(path, relative) or not candidate.resolve().is_relative_to(path):
+        raise PushRefused(f"{field} must stay inside the repository without links")
+    return candidate
+
+
+def _collection_root(path: Path) -> Path:
+    """Select a committed collection when the author declares one."""
+    for name in MANIFEST_NAMES:
+        manifest = _collection_path(path, name, name)
+        if not manifest.is_file():
+            continue
+        with manifest.open("rb") as stream:
+            raw = stream.read(MAX_MANIFEST_BYTES + 1)
+        try:
+            collection = parse_manifest(raw).tasks
+        except WorkflowManifest:
+            continue
+        except ManifestInvalid as exc:
+            raise PushRefused(f"{name}: {exc}") from exc
+        if collection is None:
+            return path
+        return _collection_path(path, collection.root, "tasks.root")
+    return path
+
+
 def task_dirs(paths: list[Path]) -> list[Path]:
     """Each task dir in *paths*: one with task.toml, or every one below it."""
     found: list[Path] = []
@@ -185,9 +222,15 @@ def task_dirs(paths: list[Path]) -> list[Path]:
         if (path / "task.toml").is_file():
             found.append(path)
             continue
-        below = sorted(p.parent for p in path.rglob("task.toml") if p.is_file())
-        # A task inside another task's tree is that task's data, not a second task.
-        found += [d for d in below if not any(o in d.parents for o in below)]
+        path = _collection_root(path)
+        for folder, children, files in os.walk(path):
+            if "task.toml" in files:
+                found.append(Path(folder))
+                children.clear()
+            else:
+                children[:] = sorted(
+                    d for d in children if d not in {".git", ".venv", ".eval-venv"}
+                )
     if not found:
         raise PushRefused("no task.toml under " + ", ".join(map(str, paths)))
     return list(dict.fromkeys(found))
@@ -272,7 +315,38 @@ class _CappedSink(io.BytesIO):
 
 def publishable_files(root: Path) -> list[Path]:
     """Harbor's publishable files under *root*, plus its `.gitignore`, in path order."""
-    files = collect_publishable_files(root)
+    root = root.resolve()
+    task = root / "task.toml"
+    plugins: tuple[str, ...] = ()
+    if (
+        task.is_file()
+        and not task.is_symlink()
+        and not task_toml_refusal(task.stat().st_size)
+    ):
+        data = task.read_bytes()
+        if not task_toml_refusal(len(data), data):
+            plugins = plugin_sources(data)
+    for name in plugins:
+        directory = root / name
+        if (
+            not directory.resolve().is_relative_to(root.resolve())
+            or not directory.is_dir()
+        ):
+            raise PushRefused(
+                f"team plugin must be a directory inside the task: {name}"
+            )
+        if linked_path(root, name):
+            raise PushRefused(f"team plugin cannot follow a link: {name}")
+    files = collect_publishable_files(root, extra_dirs=plugins)
+    for path in files:
+        if (
+            plugins
+            and path.is_symlink()
+            and any(path.is_relative_to(root / name) for name in plugins)
+        ):
+            raise PushRefused(
+                f"team plugin cannot follow a link: {path.relative_to(root)}"
+            )
     if (root / ".gitignore").is_file():
         # The server selects files by this policy too, so it travels with them.
         files = sorted([*files, root / ".gitignore"], key=lambda f: f.relative_to(root))

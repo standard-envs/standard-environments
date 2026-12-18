@@ -58,6 +58,45 @@ That flag grants task-controlled host-environment access, so use Harbor directly
 when interactive consent is intended; only the validity gate may auto-confirm
 through its sanitized launcher.
 
+## Preview a team experiment
+
+Run `se task team-plan path/to/task` to inspect the roster in `task.toml`.
+For a task with members named lead, left and right, save this as `plan.toml`.
+
+```toml
+rounds = 3
+concurrency = 3
+
+[[axes]]
+seats = ["lead"]
+choices = ["lead", "left"]
+
+[[axes]]
+seats = ["left", "right"]
+choices = ["lead", "left", "right"]
+```
+
+`se task team-plan path/to/task --experiment plan.toml` prints six targets
+and 18 trials. The two workers share a choice. The command plans locally
+without starting trials. The output omits prompts, commands and environment
+variables. Add `--summary` to count distinct lineups and trials without
+expanding the grid. The full JSON preview streams the targets after the counts.
+The requested concurrency appears in both forms.
+
+Each choice copies a member's CLI, command, image, model and reasoning
+settings. To vary a model or reasoning level, define
+`[profiles.fast]` with `source = "left"` and optional `model` and `reasoning`.
+Use `fast` as a choice. Set `authored = true` to include the original,
+`uniform = ["left"]` to replace all agent seats or
+`mixed = [{lead = "right"}]` to replace one. Put these top-level keys before
+the first table. Identical targets appear once. The workflow keeps all members.
+
+A root `se.toml` can declare `schema = 1` and a `[tasks]` table with
+`root = "evals"` and `kind = "team"`. Run `se push .` from that root.
+Use an unlinked manifest and collection root. Declare each extra plugin directory under
+`team/` in `[[metadata.team.plugins]]`, for example `source = "team/plugins/<name>"`.
+Use forward slashes. Keep service code and secrets outside those directories.
+
 ## Edit and push a private fork
 
 Sign in with `se auth` using a contributor API key. Fork a runnable task by

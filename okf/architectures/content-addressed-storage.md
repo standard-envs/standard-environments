@@ -73,7 +73,7 @@ Storage code passes objects as `sha256:<64 hex>` digest strings, and two modules
 ### `StoredObject` (`packages/ge-core/src/ge_core/ports/storage.py`)
 The receipt every write returns, a Pydantic model:
 - `digest`: `sha256:<hex>`, the same form as Harbor's `DatasetTaskRef.digest`.
-- `size_bytes`: method-specific. `put_bytes`, `put_file`, `put_stream` and `put_dir` report the object's full size, already stored or not; `put_dir_layered` reports only the bytes newly stored, so a tree that shares its files with an earlier one reports near zero.
+- `size_bytes` normally reports the full object size for `put_bytes`, `put_file`, `put_stream` and `put_dir`. `put_dir_layered` and `put_bytes(newly_stored=True)` count only file bytes this writer created. Concurrent put_bytes calls on the same adapter share the write for a digest, including callers requesting the full payload size. The local store hashes the payload off the event loop and links the complete temporary file into place. GCS creates the object with a generation-zero precondition. The first surviving caller requesting new bytes claims a shared write once. A full-size receipt leaves that claim available. If all waiters cancel, no receipt exists. A later duplicate reports zero new bytes.
 - `content_type`: optional MIME type.
 
 `ObjectStorage` is the `runtime_checkable` Protocol every adapter implements: `put_bytes`, `put_file`, `put_stream`, `put_dir`, `put_dir_layered`, `materialise_dir`, `extract_dir`, `open_reader`, `read_range`, `get_prefix`, `exists`, `all_exist`, `stat`, `delete`, `iter_digests`, `sweep_staging`, `url_for`, `upload_url`, `put_staged`, `open_staged`, `publish_staged`, `drop_staged` and `clear_staged`, plus the read-only `upload_concurrency` property: how many objects a caller may have in flight at once, the setting of that name on both adapters.
@@ -224,6 +224,19 @@ manifest and 3 tarball task archives in the dev database;
 `ge-ingest restore-layered` re-stores tarballs as manifests after re-checking the
 Harbor digest and repoints their rows; an archive it cannot read is reported as a
 failure and the rest are still restored.
+
+For legacy directory archives, `put_dir` accepts replacement bytes for named
+files. The local and GCS adapters share one streaming tar writer. It substitutes
+only files already in the tree. A team task can therefore include its plugin
+fingerprint in the archived `task.toml` without copying or editing the checkout.
+The archive fingerprint reads only declared plugin subtrees, uses the tar
+writer's 0644 file mode and skips links and special files before counting
+entries or manifest bytes. Layered storage preserves executable bits in the
+stored files, but uses 0644 for the same content fingerprint across all paths.
+A direct layered import counts the full replacement declaration once if absent
+from CAS. An import of an existing manifest adjusts the unpacked size by the
+difference between the replacement and the original.
+Layered imports use `derive_bundle` for the same edit.
 
 The authenticated archive endpoint streams a layered bundle from these same CAS
 objects or relays a legacy gzip tar. See [task bundle downloads](task-bundle-downloads.md).

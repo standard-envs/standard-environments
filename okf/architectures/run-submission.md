@@ -2386,8 +2386,10 @@ sha256 or size differs from the list (422) or that was never sent, runs the byte
 same pass, publishes the staged files, writes the layer manifest and then runs the same
 credential check, parse and index as `POST /bundles`, repointing the pusher's benchmarks
 as it does (201, or 200 when already indexed; a repeated finalize answers with the same
-task, size and archive digest, the digest being that of the session's own file list, which
-differs from the task's when the task was stored earlier with other file modes). The client can still write a staged file while finalize runs, so finalize
+task, size and archive digest, the digest being that of the session's prepared file list, which
+differs from the task's when the task was stored earlier with other file modes).
+If plugin versioning rewrites `task.toml`, finalize saves its prepared digest and
+size on the session file after accounting for the original transfer. The client can still write a staged file while finalize runs, so finalize
 publishes the version it read back and no other (`publish_staged(version=...)`): a file
 written again in between is refused (422) and its digest key is never written. Staged
 copies stay until the task is indexed and are then deleted, so a finalize that failed
@@ -3432,6 +3434,15 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 `read_handle`, `provider_metadata` and `discard_secrets` when they are coroutines.
 
 ## Where run files live (2026-10-05, #710)
+
+For `team-harness` the same trial tree can hold `agent/<member>/trajectory.json`
+for every member. The artifact catalog lists each member separately for playback
+and download, with the usual permission and masking rules. The records reader
+keeps hub diagnostics and uses fallback logs per member when its trajectory is
+absent or unreadable. No parallel trace joins the sequential step timeline.
+The worker refreshes older team copies with extractor version 4. Version 3
+remains current for other agents, whose file selection has not changed.
+
 
 A run's stored tree leaves out installed dependencies (2026-10-31, every lane, from the Harbor pin
 at `4402459d`). A directory artifact a task declares, such as `/app`, is collected without

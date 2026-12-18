@@ -73,6 +73,7 @@ from ge_core.storage_stream import (
     UPLOAD_CHUNK_BYTES,
     CorruptObject,
     HashingReader,
+    SharedUploads,
     VerifyingReader,
     read_exactly,
     run_blocking,
@@ -352,7 +353,7 @@ class GcsStorage:
         self._upload_concurrency = upload_concurrency
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
-        self._uploads: dict[str, asyncio.Task[bool]] = {}
+        self._uploads = SharedUploads()
         self._bytes_read = 0
         self._bytes_read_lock = threading.Lock()
         if native_client:
@@ -495,27 +496,6 @@ class GcsStorage:
     async def _finish_on_cancel(self, operation: Coroutine[Any, Any, _T]) -> _T:
         """Await *operation*; a cancel, however often repeated, waits for its end."""
         return await joined(asyncio.create_task(operation))
-
-    def _discard_upload(self, digest: str, task: asyncio.Task[bool]) -> None:
-        if self._uploads.get(digest) is task:
-            self._uploads.pop(digest, None)
-
-    async def _singleflight(
-        self, digest: str, operation: Callable[[], Coroutine[Any, Any, bool]]
-    ) -> tuple[bool, bool]:
-        task = self._uploads.get(digest)
-        leader = task is None
-        if task is None:
-            task = asyncio.create_task(operation())
-            self._uploads[digest] = task
-
-            def discard(completed: asyncio.Task[bool]) -> None:
-                self._discard_upload(digest, completed)
-                if not completed.cancelled():
-                    completed.exception()
-
-            task.add_done_callback(discard)
-        return await asyncio.shield(task), leader
 
     async def _reload(self, blob: Any, digest: str) -> int:
         try:
@@ -743,15 +723,21 @@ class GcsStorage:
         return True
 
     async def put_bytes(
-        self, data: bytes, *, content_type: str | None = None
+        self,
+        data: bytes,
+        *,
+        content_type: str | None = None,
+        newly_stored: bool = False,
     ) -> StoredObject:
+        """Report payload size or only the bytes this writer created."""
         digest = digest_bytes(data)
-        await self._singleflight(
-            digest, lambda: self._upload_bytes(digest, data, content_type)
+        created = await self._uploads.create(
+            digest,
+            lambda: self._upload_bytes(digest, data, content_type),
+            claim=newly_stored,
         )
-        return StoredObject(
-            digest=digest, size_bytes=len(data), content_type=content_type
-        )
+        size = len(data) if not newly_stored or created else 0
+        return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
 
     async def _put_staged_file(
         self,
@@ -759,13 +745,18 @@ class GcsStorage:
         source: Path,
         size: int,
         content_type: str | None = None,
+        *,
+        newly_stored: bool = False,
     ) -> tuple[StoredObject, bool]:
-        created, leader = await self._singleflight(
-            digest, lambda: self._upload_file(digest, source, size, content_type)
+        """Only a layered upload needs to claim the new file bytes."""
+        created = await self._uploads.create(
+            digest,
+            lambda: self._upload_file(digest, source, size, content_type),
+            claim=newly_stored,
         )
         return (
             StoredObject(digest=digest, size_bytes=size, content_type=content_type),
-            created and leader,
+            created,
         )
 
     async def put_file(
@@ -810,7 +801,10 @@ class GcsStorage:
             raise ValueError(f"staged source changed for {digest}")
         return stored
 
-    async def put_dir(self, source: Path) -> StoredObject:
+    async def put_dir(
+        self, source: Path, *, overrides: Mapping[str, bytes] | None = None
+    ) -> StoredObject:
+        """Stage the archive with file substitutions before hashing it."""
         source = Path(source)
         if not source.is_dir():
             raise NotADirectoryError(source)
@@ -818,7 +812,7 @@ class GcsStorage:
         os.close(fd)
         staged = Path(name)
         try:
-            await asyncio.to_thread(self._pack_archive, source, staged)
+            await asyncio.to_thread(self._pack_archive, source, staged, overrides)
             digest, size = await asyncio.to_thread(_digest_file, staged)
             stored, _created = await self._put_staged_file(
                 digest, staged, size, "application/gzip"
@@ -828,10 +822,15 @@ class GcsStorage:
             staged.unlink(missing_ok=True)
 
     @staticmethod
-    def _pack_archive(source: Path, target: Path) -> None:
+    def _pack_archive(
+        source: Path, target: Path, overrides: Mapping[str, bytes] | None = None
+    ) -> None:
+        """Use the same deterministic packer as the local store."""
         with target.open("wb") as handle:
             writer = _HashingWriter(handle)
-            LocalFileStorage._pack_dir_into(source, cast("IO[bytes]", writer))
+            LocalFileStorage._pack_dir_into(
+                source, cast("IO[bytes]", writer), overrides
+            )
 
     async def _layer_one_file(
         self, relative: str, path: Path
@@ -853,7 +852,9 @@ class GcsStorage:
                 )
                 if (staged_digest, staged_size) != (digest, size):
                     raise ValueError(f"source changed while layering: {path}")
-                _stored, created = await self._put_staged_file(digest, staged, size)
+                _stored, created = await self._put_staged_file(
+                    digest, staged, size, newly_stored=True
+                )
             finally:
                 staged.unlink(missing_ok=True)
             mode = (

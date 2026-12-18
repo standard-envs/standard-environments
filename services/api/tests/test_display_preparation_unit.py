@@ -29,6 +29,7 @@ async def test_record_failure_keeps_saved_chunks_and_fails_missing_step(monkeypa
     """Failure exhaustion restores a pending saved root while failing absent steps."""
     trial_id = uuid4()
     fake_trial = SimpleNamespace(
+        agent_name="codex",
         trial_id=trial_id,
         finished_at=datetime.now(UTC),
         artifacts_digest="sha256:" + "d" * 64,
@@ -117,6 +118,7 @@ async def test_record_failure_publishes_failed_when_only_stale_version_row_exist
     """Stale projector/scrub rows do not suppress publishing a bounded failed state."""
     trial_id = uuid4()
     fake_trial = SimpleNamespace(
+        agent_name="codex",
         trial_id=trial_id,
         finished_at=datetime.now(UTC),
         artifacts_digest=None,
@@ -291,6 +293,7 @@ async def test_save_trial_display_scrubs_regrade_source_agent_opaque_secret(
         output_dir=None,
     )
     fake_trial = SimpleNamespace(
+        agent_name="codex",
         trial_id=trial_id,
         job_id=regrade_job_id,
         finished_at=datetime.now(UTC),
@@ -364,6 +367,7 @@ async def test_save_trial_display_too_large_replaces_existing_ready_projection(
     trial_id = uuid4()
     job_id = uuid4()
     fake_trial = SimpleNamespace(
+        agent_name="codex",
         trial_id=trial_id,
         job_id=job_id,
         finished_at=datetime.now(UTC),
@@ -509,6 +513,7 @@ async def test_save_trial_display_reads_agent_tree_when_refused_regrade_has_none
         ),
     }
     fake_trial = SimpleNamespace(
+        agent_name="codex",
         trial_id=trial_id,
         job_id=job_id,
         finished_at=datetime.now(UTC),

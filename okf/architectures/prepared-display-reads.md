@@ -68,8 +68,25 @@ read-time validation and come directly from the stored projection.
 Completed trajectory playback stores scrubbed metadata separately from ordered ATIF
 steps. A normal step fits one chunk; larger steps use ordered fragments, each no more
 than 128 KiB of UTF-8. The browser requests eight chunks at a time and renders complete
-steps as they arrive. The root trajectory and each retained step trajectory use the
-same contract across harnesses and lanes. Live runs keep their streaming path.
+steps as they arrive. The root trajectory, retained step trajectories and each
+`team-harness` member's `agent/<member>/trajectory.json` use the same contract.
+The artifact API pages local and stored catalogs by step or member. Each request
+checks visibility, selects at most 1,000 groups plus one lookahead by path digest
+and stats only the selected groups and first-page trial files. A step's files
+travel together. The cursor contains a digest so it does not echo masked paths.
+The caller sends the X-Next-Cursor header value as the next cursor query parameter,
+even after an empty page. A missing header ends the listing. The browser joins
+those pages for the trial and workbench. Preparation streams member candidates. Stored member and step discovery
+share a single pass. Local and stored trajectory listings include every
+discovered step regardless of step count. A combined trajectory read keeps
+its existing 1,000-step limit. Neither reader builds a second sorted member list.
+A named step, report or seat uses its own path with the same masking and
+file checks. A root alias needs only the first step. Report listings stream
+local directories or match registered filenames in the stored manifest. A team-only source revision
+lets backfill discover members of older trials. A preserved root stays readable
+while a request for a missing member queues preparation. Once the root is current,
+a missing member returns `artifact_absent` when no preparation is active.
+Live runs keep their streaming path.
 Preparation caps each source and serialized artifact at 64 MiB and each artifact at
 4096 chunks, and retains at most 128 MiB of prepared metadata and chunk content per trial.
 It checks native source size before folding, checks complete input before scrubbing,
@@ -243,7 +260,7 @@ like any `unavailable` or `failed` display, it enables the legacy raw preview re
 is current or preserved and no preparation request is active; it reports saved rows, not
 whether a file exists, so no page skips the raw read on it. The raw preview
 `GET /trials/{id}/artifacts/{name}` takes `empty_if_unavailable=true` (default false). For
-the combined, explicit root or per-step trajectory it answers a bodyless 204 where an
+the combined, explicit root, member or per-step trajectory it answers a bodyless 204 where an
 authorized, resolved, unpurged trial's current scrubbed read returns the reader's one
 unavailable value (`read_artifact` answers not in the catalog, not on disk and refused by its
 safety checks alike, so an unreadable trajectory is a 204 too). An unresolved or denied trial,

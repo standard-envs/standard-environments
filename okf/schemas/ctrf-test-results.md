@@ -85,6 +85,17 @@ Since Harbor 0.24 (RewardKit 0.2.1), each criteria Python file or judge TOML is 
 
 Ingest (`parse_reward_details`) keys each criterion by its `id`. Harbor's RewardKit 0.1.8 writes `id` only when a criterion sets one and always writes `name`, so a criterion without an `id` is stored under its `name` and one with neither is skipped.
 
+For `team-harness`, several programmatic checks may share a name because only
+their first argument appears in the label. Ingest and historical repair keep
+each occurrence and its weight. For checks without an explicit ID, the first
+uses the name, then later occurrences use `#2`, `#3` and so on, skipping keys
+the dimension already declares. Explicit IDs keep their original values.
+The occurrence key distinguishes rows within a dimension. The label stays
+in `criterion_name`. Calibration joins a stored point directly to its human
+grade by grade ID, trial, criterion ID and score. A repeated name does not
+give the later occurrence an independent human grade.
+Other harnesses keep the first name-only occurrence.
+
 A programmatic criterion whose agent artifact is missing is written with `value: 0` and `raw: false`. So is one whose artifact is a symbolic link, resolves outside the workspace, sits under `tests/reference` or is not a regular file (`resolve_artifact` in `_sheets.py`, rules in `_evidence.py`). `resolve_artifact` opens the verified file once through `_evidence.open_regular` (`O_NOFOLLOW` + `fstat` `S_ISREG` anchored via `dir_fd` from `root`, shared with `verifier._probe_file`) and passes that open `OpenedArtifact` (streaming bytes via `stream()`, or chunk-copying verified files into a `0700` `tempfile.TemporaryDirectory(prefix="ge-criteria-")` in the OS/`TMPDIR` temp folder removed on exit for `.xls` conversion, PDF rasterization, and SQLite/DuckDB queries) to each reader so path swaps cannot hijack reads (STA-147). For HTML/MHT/CSS `.xls` conversions in programmatic spreadsheet criteria, `<stem>_files` companion staging reuses the pinned workspace `root_fd` and refuses symlinks, non-regular entries, MHT companions, nested MHT payloads, MHT MIME part paths or converter folder creations and file writes outside the temp conversion folder (`os.makedirs`/`open` write guards under `_offline_xls2xlsx_factory`, plus decoded preflight checks), and external or escaping HTML/CSS resource URLs before and during conversion (`_sheets._stage_xls_companions`, `_should_inspect_staged_file`, `_validate_mht_payload`, `_validate_staged_xls_tree`, `_offline_xls2xlsx_factory`; `RefusedArtifact` subclasses `MissingArtifact`, so any refused resource or write records `value: 0` and `raw: false`).
 
 A criterion that carries an `error` fails its whole dimension (`_score_error`): the dimension is written as `errored`, never as `scored`, and is left out of `reward.json`.

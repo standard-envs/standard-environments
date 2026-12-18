@@ -263,23 +263,22 @@ async def test_an_invalid_reason_is_bounded_while_reading(monkeypatch) -> None:
 
 
 @pytest.mark.anyio
-async def test_a_metadata_read_keeps_no_manifest(monkeypatch) -> None:
+async def test_a_metadata_read_keeps_no_manifest() -> None:
     """A snapshot refresh needs each set's status, not its parsed command strings."""
 
     class Github:
-        """A reader whose bytes parse to the sentinel below."""
+        """Serve a generated repository declaration."""
 
-        async def read_file(self, *_args):  # noqa: ANN002, ANN202
-            """The manifest bytes; parsing is replaced below."""
-            return b"x"
+        async def read_file(self, *_args):
+            """The metadata-only read must retain the declared output."""
+            return b"""schema=1
+[generate]
+command=["generate"]
+output="packages/plugins/code-review/evals"
+[pipeline]
+digest_command=["digest"]
+"""
 
-    monkeypatch.setattr(
-        repo_sources,
-        "parse_manifest",
-        lambda _raw: SimpleNamespace(
-            generate=SimpleNamespace(output="packages/plugins/code-review/evals")
-        ),
-    )
     source = SimpleNamespace(full_name="acme/widgets")
 
     report = await repo_sources._read_set(  # noqa: SLF001

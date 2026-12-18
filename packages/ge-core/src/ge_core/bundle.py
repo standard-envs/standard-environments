@@ -281,15 +281,22 @@ async def derive_bundle(
     changes: Mapping[str, bytes],
     *,
     modes: Mapping[str, int] | None = None,
+    newly_stored: bool = False,
 ) -> tuple[StoredObject, tuple[LayerEntry, ...]]:
     """A new layer manifest: *entries* with *changes* stored and swapped in, so
     no unchanged file is read or uploaded again; *modes* sets a changed file's mode."""
+    stored_bytes = 0
     derived = {entry.path: entry for entry in entries}
     for path, data in changes.items():
         previous = derived.get(path)
         if previous is not None and previous.directory:
             raise ValueError(f"{path} is a directory in the parent bundle")
-        stored = await storage.put_bytes(data)
+        stored = (
+            await storage.put_bytes(data, newly_stored=True)
+            if newly_stored
+            else await storage.put_bytes(data)
+        )
+        stored_bytes += stored.size_bytes
         mode = (modes or {}).get(path) or (
             previous.mode if previous is not None else REGULAR_MODE
         )
@@ -304,7 +311,7 @@ async def derive_bundle(
     return (
         StoredObject(
             digest=manifest.digest,
-            size_bytes=sum(len(data) for data in changes.values()),
+            size_bytes=stored_bytes,
             content_type=CONTENT_TYPE,
         ),
         tuple(sorted(derived.values(), key=lambda entry: entry.path)),

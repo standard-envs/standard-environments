@@ -1,0 +1,58 @@
+---
+type: adr
+title: "ADR-0063: One Harbor trial per team lineup"
+description: "A workflow declares its roster. An experiment varies the runtime of named seats and keeps the team's grade separate from member evidence."
+resource: "packages/ge-cli-core/src/ge_cli_core/team.py"
+tags: [adr, harbor, evaluations, teams]
+status: stable
+timestamp: "2026-12-17"
+sources:
+  - "packages/ge-cli-core/src/ge_cli_core/team.py"
+  - "services/api/src/ge_api/services/bundles.py"
+  - "services/api/src/ge_api/services/reward_rules.py"
+  - "services/api/src/ge_api/services/trial_artifacts.py"
+related:
+  - "okf/architectures/repo-imports.md"
+  - "okf/architectures/run-submission.md"
+  - "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-1070"
+---
+
+# ADR-0063: One Harbor trial per team lineup
+
+[STA-1070](https://linear.app/standard-environments/issue/STA-1070) records the
+decision and acceptance tests. The orchestrator can leave a member idle. Changing
+the number of containers to match the number of assignments would remove that
+choice from the evaluation.
+
+## Decision
+
+The author resolves the workflow into `metadata.team` in the committed task.
+The repository manifest locates the tasks. Bind declared plugin content to the
+stored task version so a loader change invalidates the Harbor lock digest.
+Preserve the task's role, prompts, startup, communication and stop rules.
+
+Treat a lineup as one target. Select the authored team, replace every model-backed
+seat, replace particular seats, or cross independent choices. Seats on one axis
+share a choice. Keep scripted members and every seat off the selected axes.
+Compare targets and determine pass status using the rubric's `reward`, even
+when the dataset maps other dimensions. A missing aggregate stays ungraded.
+Keep arbitrary dimensions, criteria and each member's own trajectory separately.
+
+The hosted design uses the private `team-harness` integration. Existing Bespoke
+`team-agent` jobs keep their current semantics. Each active team needs its own
+execution machine for the hub, member containers, service replicas and verifier.
+Harbor owns execution and grading. The operator supplies the runtime and its
+contract separately from user task files. Keep agent credentials scoped to their
+seat and verifier credentials separate. Restore the same version and lineup on
+retry with fresh external state.
+
+## Implementation boundary
+
+The CLI previews one task's lineups. It groups identical runtimes on each axis
+before counting combinations. It counts explicit choices outside the grid once.
+`--summary` returns these counts directly. Full output streams each distinct target. Import, stored version identity, seat playback
+and grade display can be checked independently of a hosted run. The private runtime
+distribution, provider routing, Batch launch, experiment scheduling and comparison
+UI are separate acceptance steps on STA-1070. A preview does not allocate compute.

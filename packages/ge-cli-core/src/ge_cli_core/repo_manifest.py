@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 import tomllib
-from pathlib import PurePosixPath
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -14,6 +14,7 @@ from pydantic import (
     Field,
     ValidationError,
     field_validator,
+    model_validator,
 )
 
 from ge_cli_core.human_review import ReviewSettings
@@ -172,19 +173,57 @@ class Scan(BaseModel):
         return value
 
 
+class CommittedTasks(BaseModel):
+    """A collection of already authored Harbor tasks."""
+
+    root: str
+    kind: Literal["team"]
+
+    @field_validator("root")
+    @classmethod
+    def _root(cls, value: str) -> str:
+        """Compare the same repository-relative path on disk and in Git trees."""
+        if PureWindowsPath(value).drive:
+            raise ValueError("must be a relative path inside the repository")
+        return _normalised_repo_path(value.replace("\\", "/"))
+
+
 class RepoManifest(BaseModel):
     """`se.toml` v1. Keys this version does not name are ignored, so a newer manifest
     still reads on an older platform."""
 
     schema_version: Literal[1] = Field(alias="schema")
-    generate: Generate
-    pipeline: Pipeline
+    generate: Generate | None = None
+    pipeline: Pipeline | None = None
+    tasks: CommittedTasks | None = None
     images: list[Image] = Field(default_factory=list)
     arms: list[Arm] = Field(default_factory=list)
     gate: Gate = Field(default_factory=Gate)
     prompts: Prompts = Field(default_factory=Prompts)
     review: ReviewSettings | None = None
     scan: Scan = Field(default_factory=Scan)
+
+    @model_validator(mode="after")
+    def one_source(self) -> RepoManifest:
+        """Keep committed collections distinct from regenerating pipelines."""
+        if self.tasks is None:
+            if self.generate is None or self.pipeline is None:
+                raise ValueError("provide generate and pipeline, or tasks")
+        elif self.generate is not None or self.pipeline is not None:
+            raise ValueError("tasks cannot be combined with generate or pipeline")
+        return self
+
+    @property
+    def tasks_root(self) -> str:
+        """The common discovery root for repository and local imports."""
+        if self.tasks is not None:
+            return self.tasks.root
+        assert self.generate is not None
+        return self.generate.output
+
+
+class WorkflowManifest(ManifestInvalid):
+    """A plugin's team loader declaration has its own schema."""
 
 
 def parse_manifest(raw: bytes) -> RepoManifest:
@@ -195,6 +234,13 @@ def parse_manifest(raw: bytes) -> RepoManifest:
         document = tomllib.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ManifestInvalid(f"not TOML: {exc}") from None
+    schema = document.get("schema")
+    if (
+        isinstance(schema, int)
+        and schema == 2
+        and isinstance(document.get("team"), dict)
+    ):
+        raise WorkflowManifest("schema 2 describes a team plugin")
     try:
         return RepoManifest.model_validate(document)
     except ValidationError as exc:

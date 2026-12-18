@@ -1,0 +1,143 @@
+"""Team exports are nested below a wrapper that can also hold an installed CLI."""
+
+import io
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from ge_cli import _push
+
+
+def test_team_discovery_ignores_installed_templates(tmp_path: Path) -> None:
+    """Only the task inside the requested collection is eligible for upload."""
+    (tmp_path / "se.toml").write_text('schema=1\n[tasks]\nroot="cases"\nkind="team"\n')
+    root = tmp_path / "cases" / "rex"
+    for folder in (
+        root / "task",
+        root / ".eval-venv" / "lib" / "template",
+        tmp_path / "other",
+    ):
+        folder.mkdir(parents=True)
+        (folder / "task.toml").write_text('[task]\nname="a/b"')
+    assert _push.task_dirs([root]) == [root / "task"]
+    assert _push.task_dirs([tmp_path]) == [root / "task"]
+
+
+def test_team_plugin_files_travel_with_the_declaring_task(tmp_path: Path) -> None:
+    """Keep the plugin selected by the group without collecting neighboring files."""
+    (tmp_path / "task.toml").write_text(
+        '[[metadata.team.plugins]]\nname="example"\nsource="team/plugins/example"\n'
+    )
+    plugin = tmp_path / "team/plugins/example"
+    plugin.mkdir(parents=True)
+    (plugin / "se.toml").write_text("schema = 2")
+    (tmp_path / "team/private.env").write_text("local")
+    with tarfile.open(fileobj=io.BytesIO(_push.pack(tmp_path))) as archive:
+        assert sorted(archive.getnames()) == [
+            "task.toml",
+            "team/plugins/example/se.toml",
+        ]
+
+
+def test_bad_collection_never_falls_back_to_publishing_the_whole_checkout(
+    tmp_path: Path,
+) -> None:
+    """The author intended to upload one folder, even if its path is invalid."""
+    (tmp_path / "se.toml").write_text(
+        'schema=1\n[tasks]\nroot="../outside"\nkind="team"'
+    )
+    (tmp_path / "private").mkdir()
+    (tmp_path / "private/task.toml").write_text("[task]")
+    with pytest.raises(_push.PushRefused, match="tasks.root"):
+        _push.task_dirs([tmp_path])
+
+
+def test_nested_plugin_symlink_is_not_read(tmp_path: Path) -> None:
+    """A symlink in a plugin cannot include the operator's files during packing."""
+    root = tmp_path / "task"
+    directory = root / "team/plugins/example"
+    directory.mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[[metadata.team.plugins]]\nsource="team/plugins/example"'
+    )
+    (tmp_path / "other").write_text("local")
+    (directory / "link").symlink_to(tmp_path / "other")
+    with pytest.raises(_push.PushRefused, match="link"):
+        _push.pack(root)
+
+
+def test_linked_collection_never_traverses_another_checkout_folder(tmp_path: Path):
+    """A link in an intermediate component cannot redirect collection discovery."""
+    (tmp_path / "se.toml").write_text(
+        'schema=1\n[tasks]\nroot="alias/cases"\nkind="team"'
+    )
+    tasks = tmp_path / "other/cases"
+    tasks.mkdir(parents=True)
+    (tasks / "task.toml").write_text("[task]")
+    (tmp_path / "alias").symlink_to("other", target_is_directory=True)
+    with pytest.raises(_push.PushRefused, match="tasks.root"):
+        _push.task_dirs([tmp_path])
+
+
+def test_plugin_native_separators_never_leave_the_declared_tree():
+    """A POSIX declaration cannot turn into a parent traversal on Windows."""
+    from ge_cli_core.team import plugin_sources
+
+    raw = b"""[[metadata.team.plugins]]
+source='team/plugins/x\\..\\..\\docs'
+"""
+    assert plugin_sources(raw) == ()
+
+
+def test_plugin_extension_under_team_is_packed_when_declared(tmp_path: Path):
+    """Take the authored plugin subtree and leave neighboring files alone."""
+    (tmp_path / "task.toml").write_text(
+        '[[metadata.team.plugins]]\nsource="team/extensions/sample"'
+    )
+    folder = tmp_path / "team/extensions/sample"
+    folder.mkdir(parents=True)
+    (folder / "run.sh").write_bytes(b"exit 0")
+    (folder.parent / "notes").write_bytes(b"private")
+    with tarfile.open(fileobj=io.BytesIO(_push.pack(tmp_path))) as archive:
+        assert sorted(archive.getnames()) == [
+            "task.toml",
+            "team/extensions/sample/run.sh",
+        ]
+
+
+def test_linked_manifest_never_broadens_the_collection(tmp_path: Path) -> None:
+    """A link in either manifest position must not expose an unrelated task."""
+    for name in ("se.toml", "ge.toml"):
+        root = tmp_path / name.removesuffix(".toml")
+        for folder in (root / "cases", root / "private"):
+            folder.mkdir(parents=True)
+            (folder / "task.toml").write_text("[task]")
+        (root / "collection.toml").write_text(
+            'schema=1\n[tasks]\nroot="cases"\nkind="team"'
+        )
+        (root / name).symlink_to("collection.toml")
+        with pytest.raises(_push.PushRefused, match=name):
+            _push.task_dirs([root])
+
+
+@pytest.mark.parametrize("name", ["se.toml", "ge.toml"])
+def test_relative_collection_discovery(tmp_path: Path, monkeypatch, name: str) -> None:
+    """Push from '.' honors a collection even when a workflow owns se.toml."""
+    monkeypatch.chdir(tmp_path)
+    if name == "ge.toml":
+        Path("se.toml").write_text('schema=2\n[team]\nlead="lead"')
+    Path(name).write_text('schema=1\n[tasks]\nroot="cases"\nkind="team"')
+    for directory in ("cases", "other"):
+        Path(directory).mkdir()
+        (Path(directory) / "task.toml").write_text("[task]")
+    assert _push.task_dirs([Path(".")]) == [tmp_path.resolve() / "cases"]
+
+
+def test_float_schema_cannot_expand_collection_to_all_tasks(tmp_path):
+    """A floating point schema is malformed even beside a team table."""
+    (tmp_path / "se.toml").write_text("schema=2.0\n[team]\n")
+    (tmp_path / "unrelated").mkdir()
+    (tmp_path / "unrelated/task.toml").write_text("[task]")
+    with pytest.raises(_push.PushRefused, match="schema"):
+        _push.task_dirs([tmp_path])

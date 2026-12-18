@@ -990,8 +990,6 @@ async def test_saved_groups_name_the_tasks_their_definitions_hold_in_order():
 
 async def test_a_backfill_asks_for_trials_not_current_on_this_version(monkeypatch):
     """The record's extractor and scrub versions decide stale, among complete copies."""
-    # The expected versions are the live constants, so a bump moves both sides; a
-    # dropped key or another value still fails.
     stale = AsyncMock(return_value=[uuid4()])
     monkeypatch.setattr(trial_records, "stale_trial_ids", stale)
     session, task = _session(), uuid4()
@@ -1005,12 +1003,12 @@ async def test_a_backfill_asks_for_trials_not_current_on_this_version(monkeypatc
     assert args == (
         session,
         TrialRecord,
-        {
-            "extractor_version": RECORD_VERSION,
-            "scrub_version": file_scrub.SCRUB_VERSION,
-        },
+        {"scrub_version": file_scrub.SCRUB_VERSION},
     )
-    assert kwargs["current"] is TrialRecord.complete
+    predicate = str(kwargs["current"].compile(compile_kwargs={"literal_binds": True}))
+    assert ".complete AND " in predicate
+    assert ".extractor_version = CASE " in predicate
+    assert ".agent_name WHEN 'team-harness' THEN 4 ELSE 3 END" in predicate
     assert (kwargs["task_ids"], kwargs["limit"], kwargs["stored_only"]) == (
         [task],
         7,
@@ -1611,3 +1609,44 @@ async def test_a_run_lost_mid_copy_drops_the_copy_and_still_releases_the_bucket(
     assert session.commit.await_count == 2
     session.rollback.assert_awaited_once()
     reference.close.assert_awaited_once()
+
+
+def test_team_members_keep_distinct_trajectories_and_failed_logs():
+    """A working seat's trace replaces only its own fallback logs."""
+    first = f"{TRIAL}/agent/lead"
+    second = f"{TRIAL}/agent/peer"
+    paths = [
+        f"{first}/trajectory.json",
+        f"{first}/session.jsonl",
+        f"{second}/session.jsonl",
+    ]
+    assert recorded(paths, TRIAL, "team-harness") == {
+        paths[0]: "trajectory",
+        paths[2]: "log",
+    }
+    assert (
+        recorded(paths, TRIAL, "team-harness", unreadable={paths[0]})[paths[1]] == "log"
+    )
+    assert (
+        record_kind(f"{TRIAL}/agent/hub/lifecycle.json", TRIAL, "team-harness") == "log"
+    )
+    assert paths[0] not in recorded(paths, TRIAL, "codex")
+
+
+async def test_team_copy_replaces_version_three_without_recopying_other_agents(
+    monkeypatch,
+):
+    """Only v3 team records lack member trajectories."""
+    for agent, expected in (("team-harness", 4), ("codex", 3)):
+        trial, job = _trial_and_job()
+        trial.agent_name = agent
+        _finished(monkeypatch, (trial, job), (trial, job))
+        _located(monkeypatch, scrubber=None, resolved=None)
+        session = _saves()
+        await save_trial_records(
+            session, trial.trial_id, secrets=cast(SecretStore, None)
+        )
+        marker = session.add.call_args.args[0]
+        assert marker.extractor_version == expected
+        query = session.scalar.await_args_list[0].args[0].compile()
+        assert query.params["extractor_version_1"] == expected

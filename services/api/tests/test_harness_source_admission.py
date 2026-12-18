@@ -387,13 +387,13 @@ async def test_cancelled_cas_write_finishes_without_publishing(
     loop = asyncio.get_running_loop()
     original_write = LocalFileStorage._put_bytes_sync
 
-    def write(self, data, content_type):
+    def write(self, data, digest):
         """Block the real store's thread before completing its atomic CAS write."""
         loop.call_soon_threadsafe(started.set)
         assert release.wait(5), "write was not released"
         if write_fails:
             raise OSError("CAS write failed after cancellation")
-        return original_write(self, data, content_type)
+        return original_write(self, data, digest)
 
     def get_storage():
         """Use the real local adapter through the route's storage dependency."""

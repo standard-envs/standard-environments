@@ -10,6 +10,7 @@ import pytest
 from harbor_dataset_test_support import admin_principal, write_base_fixture
 
 from ge_api.services.bundles import (
+    BundleError,
     TaskComposeRefused,
     harbor_content_digest,
     parse_bundle,
@@ -507,3 +508,207 @@ async def test_import_admits_a_dataset_with_dedicated_privileged_verifier(tmp_pa
     snapshots.mkdir()
     report = await _dry_run(root, digest, snapshots)
     assert report.status == "dry_run_valid", report.diagnostics
+
+
+async def test_team_plugin_content_versions_stored_tasks(tmp_path, bundle_storage):
+    """A plugin edit alone changes the downloadable Harbor version."""
+    root = _task(tmp_path, DEALBENCH_NETWORKS)
+    task = root / "task.toml"
+    task.write_text(
+        task.read_text() + '[[metadata.team.plugins]]\nsource="team/plugins/sample"\n'
+    )
+    plugin = root / "team/plugins/sample/se.toml"
+    plugin.parent.mkdir(parents=True)
+    results = []
+    for data in ("first", "second"):
+        plugin.write_text(data)
+        stored = await bundle_storage.put_dir_layered(root)
+        results.append(
+            await prepare_stored_bundle(
+                bundle_storage, stored.digest, unpacked_bytes=stored.size_bytes
+            )
+        )
+    first, second = results
+    assert first.digest != second.digest
+    repeated = await prepare_stored_bundle(
+        bundle_storage, second.stored.digest, unpacked_bytes=second.stored.size_bytes
+    )
+    assert repeated == second
+    async with admission_view(bundle_storage, second.stored.digest) as opened:
+        assert harbor_content_digest(opened) == second.digest
+
+
+@pytest.mark.parametrize("layered", [False, True])
+async def test_direct_team_version_matches_stored_import(
+    tmp_path, bundle_storage, layered
+):
+    """Direct ingestion versions stored bytes and preserves the checkout."""
+    root = _team_tree(tmp_path)
+    task = root / "task.toml"
+    authored = task.read_bytes()
+    plugin = root / "team/plugins/sample/a"
+    first = await prepare_bundle(bundle_storage, root, layered=layered)
+    plugin.write_bytes(b"second")
+    second = await prepare_bundle(bundle_storage, root, layered=layered)
+    assert first.digest != second.digest
+    assert task.read_bytes() == authored
+    destination = tmp_path / "download"
+    if layered:
+        await bundle_storage.materialise_dir(second.archive_digest, destination)
+    else:
+        await bundle_storage.extract_dir(second.archive_digest, destination)
+    assert harbor_content_digest(destination) == second.digest
+    uploaded = await bundle_storage.put_dir_layered(root)
+    prepared = await prepare_stored_bundle(
+        bundle_storage, uploaded.digest, unpacked_bytes=uploaded.size_bytes
+    )
+    assert second.digest == prepared.digest
+
+
+def _team_tree(tmp_path):
+    """A team declaration with one plugin file outside Harbor's hash roots."""
+    root = _task(tmp_path / "source", DEALBENCH_NETWORKS)
+    task = root / "task.toml"
+    task.write_text(
+        task.read_text() + '[[metadata.team.plugins]]\nsource="team/plugins/sample"\n'
+    )
+    plugin = root / "team/plugins/sample/a"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_bytes(b"first")
+    return root
+
+
+async def test_team_archive_skips_links_like_the_tar_writer(tmp_path, bundle_storage):
+    """An excluded link cannot change the plugin digest or enter the archive."""
+    root = _team_tree(tmp_path)
+    clean = await prepare_bundle(bundle_storage, root, layered=False)
+    (root / "team/plugins/sample/alias").symlink_to("a")
+    (root / "elsewhere").symlink_to("missing")
+    linked = await prepare_bundle(bundle_storage, root, layered=False)
+    assert linked.archive_digest == clean.archive_digest
+    assert linked.digest == clean.digest
+    with pytest.raises(BundleError, match="symlink"):
+        await prepare_bundle(bundle_storage, root, layered=True)
+
+
+async def test_layered_team_receipt_counts_new_declaration_once(
+    tmp_path, bundle_storage
+):
+    """Only the replacement declaration is new when the authored tree is in CAS."""
+    root = _team_tree(tmp_path)
+    uploaded = await bundle_storage.put_dir_layered(root)
+    direct = await prepare_bundle(bundle_storage, root)
+    dest = tmp_path / "download"
+    await bundle_storage.materialise_dir(direct.archive_digest, dest)
+    assert direct.stored.size_bytes == (dest / "task.toml").stat().st_size
+    repeat = await prepare_bundle(bundle_storage, root)
+    assert repeat.stored.size_bytes == 0
+    logical = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+    imported = await prepare_stored_bundle(
+        bundle_storage, uploaded.digest, unpacked_bytes=logical
+    )
+    assert imported.stored.size_bytes == sum(
+        p.stat().st_size for p in dest.rglob("*") if p.is_file()
+    )
+
+
+async def test_team_receipts_race_for_one_declaration(
+    tmp_path, bundle_storage, monkeypatch
+):
+    """Two prepares sharing the authored tree pay for one declaration between them."""
+    import asyncio
+
+    root = _team_tree(tmp_path)
+    await bundle_storage.put_dir_layered(root)
+    publish = bundle_storage.put_bytes
+    ready = asyncio.Barrier(2)
+
+    async def together(data, **kwargs):
+        """Align the two preparations just before publishing the replacement."""
+        if b"\n# se-team-plugins-sha256=" in data:
+            await ready.wait()
+        return await publish(data, **kwargs)
+
+    monkeypatch.setattr(bundle_storage, "put_bytes", together)
+    async with asyncio.timeout(0.9):
+        first, second = await asyncio.gather(
+            prepare_bundle(bundle_storage, root), prepare_bundle(bundle_storage, root)
+        )
+    assert first.archive_digest == second.archive_digest
+    dest = tmp_path / "download"
+    await bundle_storage.materialise_dir(first.archive_digest, dest)
+    assert sorted([first.stored.size_bytes, second.stored.size_bytes]) == [
+        0,
+        (dest / "task.toml").stat().st_size,
+    ]
+
+
+async def test_archive_fingerprint_survives_mode_normalization(
+    tmp_path, bundle_storage
+):
+    """An executable in a source tree becomes a regular file in a legacy archive."""
+    root = _team_tree(tmp_path)
+    (root / "team/plugins/sample/a").chmod(0o755)
+    original = await prepare_bundle(bundle_storage, root, layered=False)
+    dest = tmp_path / "download"
+    await bundle_storage.extract_dir(original.archive_digest, dest)
+    assert not (dest / "team/plugins/sample/a").stat().st_mode & 0o111
+    again = await prepare_bundle(bundle_storage, dest)
+    assert original.digest == again.digest
+    layered = await prepare_bundle(bundle_storage, root)
+    assert original.digest == layered.digest
+
+
+async def test_archive_fingerprint_hashes_only_plugin_files(
+    tmp_path, bundle_storage, monkeypatch
+):
+    """Exclude world data and linked plugin directories from the extra hashing pass."""
+    from ge_core import layer_manifest
+
+    root = _team_tree(tmp_path)
+    (root / "world").write_bytes(b"large world")
+    seen = []
+    original = layer_manifest.sha256_file
+
+    def record(path):
+        """Record every file read by the archive fingerprint pass."""
+        seen.append(path.relative_to(root).as_posix())
+        return original(path)
+
+    monkeypatch.setattr(layer_manifest, "sha256_file", record)
+    await prepare_bundle(bundle_storage, root, layered=False)
+    assert seen == ["team/plugins/sample/a"]
+
+
+@pytest.mark.parametrize("layered", [True, False])
+async def test_last_plugin_removal_clears_stored_stamp(
+    tmp_path, bundle_storage, layered
+):
+    """A downloaded task that loses its plugin returns to its unstamped identity."""
+    import shutil
+
+    root = _team_tree(tmp_path)
+    clean = (root / "task.toml").read_bytes()
+    original = await prepare_bundle(bundle_storage, root)
+    dest = tmp_path / "download"
+    await bundle_storage.materialise_dir(original.archive_digest, dest)
+    assert (dest / "task.toml").read_bytes() != clean
+    shutil.rmtree(dest / "team")
+    without = await prepare_bundle(bundle_storage, dest, layered=layered)
+    (dest / "task.toml").write_bytes(clean)
+    assert without.digest == harbor_content_digest(dest)
+
+
+def test_appended_toml_cannot_keep_an_old_stamp(tmp_path):
+    """Reimporting after appending a comment is independent of editing order."""
+    from ge_api.services.bundles import version_plugins
+
+    root = _team_tree(tmp_path)
+    raw = (root / "task.toml").read_bytes()
+    entries = tree_entries(root)
+    exported = version_plugins(raw, entries)
+    edit = b"# author note\n"
+    assert version_plugins(exported + edit, entries) == version_plugins(
+        raw + edit, entries
+    )
+    assert version_plugins(exported + edit, []) == raw + edit

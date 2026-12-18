@@ -128,6 +128,7 @@ async def trial_gradings(
         dimension, value = display_reward(
             ((reward.dimension, reward.value) for reward in rewards[graded.trial_id]),
             row_of(rules, graded.task_id),
+            agent_name=graded.agent_name,
             worked=agent_worked(graded.harbor_payload, graded.n_output_tokens),
         )
         gradings.append(

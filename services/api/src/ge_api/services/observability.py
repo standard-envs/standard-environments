@@ -451,10 +451,16 @@ def _project_trial(
     detail.criterion_results = criteria
     worked = agent_worked(trial.harbor_payload, trial.n_output_tokens)
     detail.reward_dimension, detail.reward = display_reward(
-        ((r.dimension, r.value) for r in detail.rewards), rule, worked=worked
+        ((r.dimension, r.value) for r in detail.rewards),
+        rule,
+        agent_name=trial.agent_name,
+        worked=worked,
     )
     detail.solved = display_solved(
-        ((r.dimension, r.value) for r in detail.rewards), rule, worked=worked
+        ((r.dimension, r.value) for r in detail.rewards),
+        rule,
+        worked=worked,
+        agent_name=trial.agent_name,
     )
     detail.judge = judge
     # Unlike trial detail, this snapshot keeps only chart timing and step fields.

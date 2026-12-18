@@ -255,3 +255,32 @@ async def test_an_outage_or_unmaskable_credentials_stay_a_503(
     )
     assert response.status_code == 503
     assert response.json() == {"detail": refusal.detail}
+
+
+@pytest.mark.asyncio
+async def test_artifact_pages_reauthorize_and_list_local_groups(monkeypatch, tmp_path):
+    """Follow the route cursor with a real step and team member in separate pages."""
+    from ge_api.services import trial_artifacts
+
+    trial = tmp_path / "trial"
+    paths = {"steps/one/agent/trajectory.json", "agent/lead/trajectory.json"}
+    for path in paths:
+        (trial / path).parent.mkdir(parents=True)
+        (trial / path).write_bytes(b"{}")
+        (trial / path).chmod(0o600)
+    resolved = ResolvedTrialArtifacts(uuid4(), trial, tmp_path, "team-harness")
+    resolver = AsyncMock(return_value=resolved)
+    monkeypatch.setattr(trials, "_resolve_trial_artifacts", resolver)
+    monkeypatch.setattr(trial_artifacts, "_ARTIFACT_PAGE_SIZE", 1)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_make_app()), base_url="http://test"
+    ) as client:
+        url = f"/trials/{resolved.trial_id}/artifacts"
+        first = await client.get(url)
+        second = await client.get(
+            url, params={"cursor": first.headers["X-Next-Cursor"]}
+        )
+    assert "X-Next-Cursor" not in second.headers
+    assert len(first.json()) == len(second.json()) == 1
+    assert {row["name"] for row in first.json() + second.json()} == paths
+    assert resolver.await_count == 2
