@@ -1,0 +1,14 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent10/fix-zero-npm-pin"
+  at: "2026-12-18T19:47:39.329556Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/zero/package.json and README.md changed (packageManager npm@10.9.9 to npm@11.19.1). Searched this note for packageManager, npm, 10.9.9, 11.19.1, Node, package.json and libc; the runtime sentence records npm 10.9.9 and remains accurate because the pin changes Dependabot only. The rest of the note was not re-read."
+  details: "packageManager pin changed from npm@10.9.9 to npm@11.19.1; Zero runtime image npm 10.9.9 and display-sync behavior unchanged."
+- note: "okf/runbooks/coverage-map.md"
+  by: "agent10/fix-zero-npm-pin"
+  at: "2026-12-18T19:47:41.832994Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/zero/package.json changed (packageManager pin only; npm scripts unchanged). Searched this note for packageManager, npm, npm@, 10.9.9, package.json and coverage-zero; it lists services/zero/package.json as a source and coverage-zero runs npm script test:coverage, which this pin does not alter. The rest of the note was not re-read."
+  details: "packageManager pin changed from npm@10.9.9 to npm@11.19.1; coverage commands and scripts unchanged."

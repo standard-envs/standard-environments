@@ -8,7 +8,7 @@ tags:
   - security
   - dependencies
   - aikido
-timestamp: "2026-11-05T21:00:00Z"
+timestamp: "2026-12-18T19:53:56Z"
 status: draft
 sources:
   - "cli/tests/test_aikido_dependency_floors.py"
@@ -116,7 +116,7 @@ Run it as `uv run --frozen pytest cli/tests/test_aikido_dependency_floors.py`: a
 
 Regenerate each lockfile with its own package manager, never by hand: `uv lock`, `pnpm install --ignore-scripts` in each pnpm root, `npx --yes npm@11.21.1 install --ignore-scripts` in `services/zero`.
 Zero's lock is written by npm 11 because npm 10 drops each Linux binding's `libc`, and the musl image's `npm ci` then installs the glibc binding as well (PR 1582); `test_npm_locks_keep_the_libc_of_each_linux_binding` fails on such a lock.
-The frozen check runs the image's npm, `npx --yes npm@10.9.9 ci --ignore-scripts`, which `packageManager` names and which honours the field.
+The frozen check still runs the image's npm, `npx --yes npm@10.9.9 ci --ignore-scripts`, which honours the lock's `libc` field; `packageManager` pins npm 11.19.1, the release Node 24.22.1 bundles, so Dependabot's lock rewrites use an npm that keeps it.
 A transitive Python copy moves with `uv lock --upgrade-package '<package>==<version>'` (and `--project infra/litellm` for that lock); a bare `--upgrade-package <package>` takes the newest release the cutoff allows instead, so name the version and read the lock entry back.
 Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile --ignore-scripts`, `npm ci --ignore-scripts`) and read the installed versions back.
 Lifecycle scripts stay off because a new release is publisher code nobody has reviewed; #1439's frozen installs ran with them disabled.

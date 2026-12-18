@@ -724,6 +724,15 @@ def test_npm_locks_keep_the_libc_of_each_linux_binding() -> None:
     assert locks and not missing, missing
 
 
+def test_services_zero_package_manager_keeps_libc_in_dependabot_locks() -> None:
+    """Dependabot uses packageManager's npm for lock rewrites; npm before 11.11.0
+    drops each Linux binding's `libc` (npm/cli #8514, PR #9025), so pin it or newer."""
+    manifest = json.loads((ROOT / "services/zero/package.json").read_text())
+    locator = manifest["packageManager"]
+    assert locator.startswith("npm@"), locator
+    assert Version(locator.removeprefix("npm@")) >= Version("11.11.0"), locator
+
+
 def test_dependabot_moves_both_zero_pins_in_one_pull_request() -> None:
     """One npm update spans /web, /landing and /services/zero and groups Zero, so a Zero
     bump never reaches a client alone; the base image tag moves by hand in that PR."""
