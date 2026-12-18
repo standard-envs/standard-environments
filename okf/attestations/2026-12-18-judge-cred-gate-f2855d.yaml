@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "agy/judge-cred-gate"
+  at: "2026-12-18T23:34:05.009738Z"
+  kind: reread
+  status: pass
+  method: "Read the added ADR-0066 and boundary sections against owner_trust.py, credentials.py, jobs.py, routers/jobs.py, run_groups.py, run_group_retries.py, gate.py, harbor_checks.py, routers/harbor_checks.py, and ge_worker/service.py; verified with 51 new API+worker unit tests and 216 affected existing tests. Other sections of security-threat-model.md and run-submission.md were not re-read."
+  details: "Enforce raw judge credential boundary across API submit/retry/regrade/gate/harbor-checks and worker launch (ADR-0066)"
+- note: "okf/architectures/security-threat-model.md"
+  by: "agy/judge-cred-gate"
+  at: "2026-12-18T23:34:05.009738Z"
+  kind: reread
+  status: pass
+  method: "Read the added ADR-0066 and boundary sections against owner_trust.py, credentials.py, jobs.py, routers/jobs.py, run_groups.py, run_group_retries.py, gate.py, harbor_checks.py, routers/harbor_checks.py, and ge_worker/service.py; verified with 51 new API+worker unit tests and 216 affected existing tests. Other sections of security-threat-model.md and run-submission.md were not re-read."
+  details: "Enforce raw judge credential boundary across API submit/retry/regrade/gate/harbor-checks and worker launch (ADR-0066)"
+- note: "okf/architectures/run-submission.md"
+  by: "agy/judge-cred-gate"
+  at: "2026-12-18T23:34:05.009738Z"
+  kind: reread
+  status: pass
+  method: "Read the added ADR-0066 and boundary sections against owner_trust.py, credentials.py, jobs.py, routers/jobs.py, run_groups.py, run_group_retries.py, gate.py, harbor_checks.py, routers/harbor_checks.py, and ge_worker/service.py; verified with 51 new API+worker unit tests and 216 affected existing tests. Other sections of security-threat-model.md and run-submission.md were not re-read."
+  details: "Enforce raw judge credential boundary across API submit/retry/regrade/gate/harbor-checks and worker launch (ADR-0066)"
+- note: "okf/architectures/campaigns.md"
+  by: "agy/judge-cred-gate"
+  at: "2026-12-18T23:35:01.449173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 6 notes for raw_judge, judge_credential, settings-credentials, API_PROXY, and owner_trust; the only hits are unrelated docs-authoring tab-order/conversation-expiry references (lines 72, 317, 321) and task-qa line 966. The bodies were not re-read."
+  details: "Dependency-only (ADR-0066 raw judge credential boundary): run-submission.md and settings-credentials.json added the raw judge credential boundary paragraph; these dependent notes were not changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agy/judge-cred-gate"
+  at: "2026-12-18T23:35:01.449173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 6 notes for raw_judge, judge_credential, settings-credentials, API_PROXY, and owner_trust; the only hits are unrelated docs-authoring tab-order/conversation-expiry references (lines 72, 317, 321) and task-qa line 966. The bodies were not re-read."
+  details: "Dependency-only (ADR-0066 raw judge credential boundary): run-submission.md and settings-credentials.json added the raw judge credential boundary paragraph; these dependent notes were not changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/judge-cred-gate"
+  at: "2026-12-18T23:35:01.449173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 6 notes for raw_judge, judge_credential, settings-credentials, API_PROXY, and owner_trust; the only hits are unrelated docs-authoring tab-order/conversation-expiry references (lines 72, 317, 321) and task-qa line 966. The bodies were not re-read."
+  details: "Dependency-only (ADR-0066 raw judge credential boundary): run-submission.md and settings-credentials.json added the raw judge credential boundary paragraph; these dependent notes were not changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agy/judge-cred-gate"
+  at: "2026-12-18T23:35:01.449173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 6 notes for raw_judge, judge_credential, settings-credentials, API_PROXY, and owner_trust; the only hits are unrelated docs-authoring tab-order/conversation-expiry references (lines 72, 317, 321) and task-qa line 966. The bodies were not re-read."
+  details: "Dependency-only (ADR-0066 raw judge credential boundary): run-submission.md and settings-credentials.json added the raw judge credential boundary paragraph; these dependent notes were not changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agy/judge-cred-gate"
+  at: "2026-12-18T23:35:01.449173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 6 notes for raw_judge, judge_credential, settings-credentials, API_PROXY, and owner_trust; the only hits are unrelated docs-authoring tab-order/conversation-expiry references (lines 72, 317, 321) and task-qa line 966. The bodies were not re-read."
+  details: "Dependency-only (ADR-0066 raw judge credential boundary): run-submission.md and settings-credentials.json added the raw judge credential boundary paragraph; these dependent notes were not changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/judge-cred-gate"
+  at: "2026-12-18T23:35:01.449173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 6 notes for raw_judge, judge_credential, settings-credentials, API_PROXY, and owner_trust; the only hits are unrelated docs-authoring tab-order/conversation-expiry references (lines 72, 317, 321) and task-qa line 966. The bodies were not re-read."
+  details: "Dependency-only (ADR-0066 raw judge credential boundary): run-submission.md and settings-credentials.json added the raw judge credential boundary paragraph; these dependent notes were not changed."

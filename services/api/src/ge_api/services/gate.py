@@ -95,10 +95,15 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
     assert_usable_for_run,
+    raw_judge_credential_refusal,
     select_credentials_for_job,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.launch_admission import admit_launch
+from ge_api.services.owner_trust import (
+    raw_judge_credential_admitted,
+    raw_judge_credential_admitted_for_job,
+)
 from ge_api.services.quality import QUALITY_AGENT
 from ge_cli_core.harbor.errors import classify_exception
 from ge_cli_core.harbor.reward_errors import reward_error_category
@@ -116,8 +121,9 @@ from ge_core.bundle import (  # noqa: F401 -- re-exported for callers
 )
 from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import CredentialRole
+from ge_core.models.review import ReviewState
 from ge_core.models.task import RUNG_TARGETS as _RUNG_TARGETS
-from ge_core.models.task import GateError, GateRung
+from ge_core.models.task import GateError, GateRung, TaskVisibility
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
@@ -197,6 +203,33 @@ class _GateSubject:
     archive_digest: str
     org: str
     name: str
+    contributor_id: str | None = None
+    state: ReviewState | None = None
+    visibility: TaskVisibility | None = None
+
+
+async def _gate_subject_admits_raw_judge(
+    session: AsyncSession, subject: _GateSubject, submitted_by: str | None
+) -> bool:
+    """Whether *subject* qualifies for raw non-proxied judge credentials."""
+    if (
+        subject.contributor_id is None
+        and subject.state is None
+        and subject.visibility is None
+    ):
+        return await raw_judge_credential_admitted_for_job(
+            session,
+            submitted_by=submitted_by,
+            kind=GATE_KIND,
+            task_id=subject.task_id,
+            draft_revision_id=subject.draft_revision_id,
+        )
+    return raw_judge_credential_admitted(
+        submitted_by=submitted_by,
+        contributor_id=subject.contributor_id,
+        state=subject.state,
+        visibility=subject.visibility,
+    )
 
 
 def _run_matches_subject(run: ValidityGateRun, subject: _GateSubject) -> bool:
@@ -295,6 +328,9 @@ async def enqueue_draft_gate_run_idempotent(
         archive_digest=revision.manifest_digest,
         org=draft.org,
         name=draft.name,
+        contributor_id=draft.contributor_id,
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
     )
     active_quality = await session.scalar(
         sa.select(DraftQualityCheckRun)
@@ -417,6 +453,9 @@ async def enqueue_gate_run_idempotent(
             archive_digest=locked_task.archive_digest or "",
             org=locked_task.org,
             name=locked_task.name,
+            contributor_id=locked_task.contributor_id,
+            state=locked_task.state,
+            visibility=locked_task.visibility,
         )
     if not task.archive_digest:
         raise GateRunRefused(
@@ -498,6 +537,17 @@ async def enqueue_gate_run_idempotent(
                 role=CredentialRole.JUDGE,
                 task_default_judge=task_default_judge,
             )
+            judge_selector = next(
+                (row.value for row in env_rows if row.name == "REWARDKIT_JUDGE"), None
+            )
+            if refusal := raw_judge_credential_refusal(
+                judge,
+                judge_selector,
+                admitted=await _gate_subject_admits_raw_judge(
+                    session, task, submitted_by
+                ),
+            ):
+                raise GateRunRefused(refusal)
             bindings[CredentialRole.JUDGE] = judge.credential_id
 
     requested_env = {row.name: row.value for row in env_rows}
@@ -726,6 +776,9 @@ async def _locked_run_subject(
             archive_digest=task.archive_digest,
             org=task.org,
             name=task.name,
+            contributor_id=task.contributor_id,
+            state=task.state,
+            visibility=task.visibility,
         )
     else:
         revision = await session.scalar(
@@ -750,6 +803,9 @@ async def _locked_run_subject(
             archive_digest=revision.manifest_digest,
             org=draft.org,
             name=draft.name,
+            contributor_id=draft.contributor_id,
+            state=ReviewState.DRAFT,
+            visibility=TaskVisibility.PRIVATE,
         )
     if subject.digest != run.digest:
         raise GateRunRefused(

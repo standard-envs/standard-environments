@@ -19,9 +19,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
+    DraftRevision,
+    DraftRevisionRun,
     Task,
+    TaskDraft,
     TaskOwnerTrust,
     ValidityGateResult,
+    ValidityGateRun,
 )
 from ge_api.services.task_storage import task_storage_reachable
 from ge_core.bundle import CorruptBundleObject, LegacyTarballBundle, admission_view
@@ -180,4 +184,67 @@ async def privileged_verifier_approved(
             )
         )
         is not None
+    )
+
+
+def raw_judge_credential_admitted(
+    *,
+    submitted_by: str | None,
+    contributor_id: str | None,
+    state: ReviewState | None,
+    visibility: TaskVisibility | None,
+) -> bool:
+    """Whether a raw non-proxied judge credential may reach this subject's verifier.
+    Only owned, review-accepted, or curated benchmark tasks qualify; no admin bypass."""
+    if submitted_by is not None and contributor_id == submitted_by:
+        return True
+    return state is ReviewState.ACCEPTED or visibility is TaskVisibility.BENCHMARK
+
+
+async def raw_judge_credential_admitted_for_job(
+    session: AsyncSession,
+    *,
+    submitted_by: str | None,
+    kind: str,
+    job_id: UUID | None = None,
+    task_id: UUID | None = None,
+    draft_revision_id: UUID | None = None,
+) -> bool:
+    """Resolve a job or gate subject from storage and check raw judge admission.
+    Draft bytes take precedence over any base task_id so drafts cannot inherit trust."""
+    if kind == "validity_gate" and job_id is not None:
+        gate_run = await session.get(ValidityGateRun, job_id)
+        if gate_run is None:
+            return False
+        task_id = gate_run.task_id
+        draft_revision_id = gate_run.draft_revision_id
+    elif job_id is not None and draft_revision_id is None:
+        draft_run = await session.get(DraftRevisionRun, job_id)
+        if draft_run is not None:
+            draft_revision_id = draft_run.revision_id
+    if draft_revision_id is not None:
+        revision = await session.get(DraftRevision, draft_revision_id)
+        draft = (
+            await session.get(TaskDraft, revision.draft_id)
+            if revision is not None
+            else None
+        )
+        if draft is None:
+            return False
+        return raw_judge_credential_admitted(
+            submitted_by=submitted_by,
+            contributor_id=draft.contributor_id,
+            state=ReviewState.DRAFT,
+            visibility=TaskVisibility.PRIVATE,
+        )
+    if task_id is None:
+        return False
+    task = await session.get(Task, task_id)
+    if task is None:
+        return False
+    return raw_judge_credential_admitted(
+        submitted_by=submitted_by,
+        contributor_id=task.contributor_id,
+        state=task.state,
+        visibility=task.visibility,
     )

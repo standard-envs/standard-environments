@@ -33,6 +33,7 @@ from ge_api.services.analyze_judging import judge_label
 from ge_api.services.credentials import (
     CredentialUnusable,
     assert_usable_for_run,
+    raw_judge_credential_refusal,
     read_credential,
     select_credentials_for_job,
 )
@@ -44,6 +45,7 @@ from ge_api.services.gate import (
     GateRunRefused,
     RungResult,
     _gate_projection,
+    _gate_subject_admits_raw_judge,
     _GateSubject,
     _locked_run_subject,
     _read_rungs,
@@ -102,7 +104,8 @@ from ge_core.harbor_checks import (
     line_items,
 )
 from ge_core.models.credential import CredentialRole
-from ge_core.models.task import GateRung
+from ge_core.models.review import ReviewState
+from ge_core.models.task import GateRung, TaskVisibility
 from ge_core.pinned_clis import plugin_harnesses_for
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
@@ -542,7 +545,16 @@ async def enqueue_harbor_checks(
         # read); the owner accepted a pick's credential in the task's throwaway VM
         # (2026-11-12).
         if judge_env is not None:
-            env, judge_credential_id = {**(env or {}), **judge_env}, credential_id
+            admitted = await _gate_subject_admits_raw_judge(
+                session, subject, submitted_by
+            )
+            if (
+                raw_judge_credential_refusal(
+                    credential, judge_env.get(JUDGE_SELECTOR), admitted=admitted
+                )
+                is None
+            ):
+                env, judge_credential_id = {**(env or {}), **judge_env}, credential_id
     task_default_judge = names_no_judge_selector(env)
     try:
         if through_gateway:
@@ -594,6 +606,14 @@ async def enqueue_harbor_checks(
             role=CredentialRole.JUDGE,
             task_default_judge=task_default_judge,
         )
+        if refusal := raw_judge_credential_refusal(
+            judge,
+            (env or {}).get(JUDGE_SELECTOR),
+            admitted=await _gate_subject_admits_raw_judge(
+                session, subject, submitted_by
+            ),
+        ):
+            raise HarborChecksRefused(refusal)
         bindings[CredentialRole.JUDGE] = judge.credential_id
     try:
         env_rows = build_job_env(with_default_judge_effort(env))
@@ -693,6 +713,9 @@ async def locked_draft_subject(
         archive_digest=revision.manifest_digest,
         org=draft.org,
         name=draft.name,
+        contributor_id=draft.contributor_id,
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
     )
 
 

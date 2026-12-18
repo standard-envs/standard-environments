@@ -113,10 +113,12 @@ from ge_api.services.credentials import (
     TaskSecretMissing,
     credential_health,
     current_secrets,
+    is_raw_judge_credential,
     live_secrets,
     lock_credential_admission_scope,
     lock_secret_registry,
     orphaned_secrets,
+    raw_judge_credential_refusal,
     refresh_due_sign_ins,
     resolve_gateway_api_key,
     resolve_job_credentials,
@@ -201,7 +203,10 @@ from ge_api.services.jobs import (
     shipped_regrade_root,
     stored_estimate_rose,
 )
-from ge_api.services.owner_trust import privileged_verifier_approved
+from ge_api.services.owner_trust import (
+    privileged_verifier_approved,
+    raw_judge_credential_admitted_for_job,
+)
 from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.platform_catalogs import (
     refresh_platform_catalogs,
@@ -2842,6 +2847,34 @@ class JobService:
                 failure_retryable=False,
             )
             return job
+
+        if CredentialRole.JUDGE in bindings:
+            judge_cred = await session.get(
+                UserCredential, bindings[CredentialRole.JUDGE]
+            )
+            if judge_cred is not None and is_raw_judge_credential(
+                judge_cred, judge_selector
+            ):
+                admitted = await raw_judge_credential_admitted_for_job(
+                    session,
+                    submitted_by=job.submitted_by,
+                    kind=job.kind,
+                    job_id=job.job_id,
+                    task_id=job.task_id,
+                )
+                if refusal := raw_judge_credential_refusal(
+                    judge_cred, judge_selector, admitted=admitted
+                ):
+                    await self._discard_grading_retry_wrapper(job)
+                    await store.fail_unstarted_launch(
+                        session,
+                        job,
+                        error=f"credential unusable: {refusal}",
+                        failure_reason="credential_unusable",
+                        failure_retryable=False,
+                        failure_stage=retry_failure_stage(job),
+                    )
+                    return job
 
         credentials: dict[CredentialRole, CredentialMaterial] = {}
         if bindings and job.submitted_by is not None:

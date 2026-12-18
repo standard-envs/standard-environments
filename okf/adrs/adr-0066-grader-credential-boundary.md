@@ -1,0 +1,76 @@
+---
+type: adr
+title: "ADR-0066: Grader credential boundary"
+description: "Isolate raw judge credentials at the verifier boundary while keeping public run errors and grading outputs transparent."
+resource: "services/api/src/ge_api/services/owner_trust.py"
+tags: [adr, security, credentials, judge, verifier]
+status: stable
+timestamp: "2026-12-18"
+sources:
+  - "services/api/src/ge_api/services/owner_trust.py"
+  - "services/api/src/ge_api/services/credentials.py"
+  - "services/api/src/ge_api/services/jobs.py"
+  - "services/api/src/ge_api/routers/jobs.py"
+  - "services/api/src/ge_api/services/run_groups.py"
+  - "services/api/src/ge_api/services/run_group_retries.py"
+  - "services/api/src/ge_api/services/gate.py"
+  - "services/api/src/ge_api/services/harbor_checks.py"
+  - "services/api/src/ge_api/routers/harbor_checks.py"
+  - "services/worker/src/ge_worker/service.py"
+related:
+  - "okf/adrs/adr-0040-cli-api-proxy.md"
+  - "okf/architectures/security-threat-model.md"
+  - "okf/architectures/run-submission.md"
+---
+
+# ADR-0066: Grader credential boundary
+
+## Decision
+
+Keep public run errors (`last_error`) and succeeding-run grading outputs
+(`criterion_results`, `TrialReward`, catalogued `artifacts/verifier/*`)
+transparent, and isolate reusable judge credentials at the verifier boundary:
+
+1. **Raw non-proxied judge credentials** (`OAUTH_SUBSCRIPTION`, non-gateway
+   `API_KEY`, and public `API_PROXY` without a private Tailscale `tailnet_id`)
+   are admitted only when the submitter owns the task or draft
+   (`contributor_id == submitted_by`), the task is review-accepted
+   (`ReviewState.ACCEPTED`), or the task is a curated benchmark
+   (`TaskVisibility.BENCHMARK`). There is no admin bypass.
+2. **Gateway-routed BYOK API judges** (`own_key_judge_row` or task-default
+   `API_KEY` routed through LiteLLM) and **private signed `API_PROXY`**
+   credentials (`tailnet_id` set, routed through `/api/cli-proxy/{id}`) remain
+   allowed on all runnable tasks.
+3. **Host-side / VM-side verifier proxy (Phase 2):** moving gateway virtual
+   keys and public `API_PROXY` client keys off the verifier container onto a
+   per-verify host-side proxy is tracked separately as PR 2 so Phase 1 closes
+   raw OAuth and raw key exposure immediately with zero bundle churn.
+
+## Why not hide `last_error`
+
+A scrubber or redacted `last_error` cannot stop attacker-controlled grader
+code (`tests/test.sh`), which can also exfiltrate secrets through succeeding
+grading outputs, shared job logs, and direct internet egress
+(`network_mode = "public"`). Refusing raw credentials on unowned unreviewed
+tasks closes all four channels without reversing the 2026-10-27 public
+`last_error` ruling.
+
+## Enforcement
+
+- **API admission:** `raw_judge_credential_admitted` (`owner_trust.py`) and
+  `is_raw_judge_credential` / `raw_judge_credential_refusal` (`credentials.py`)
+  are enforced across every `CredentialRole.JUDGE` submission path on every
+  lane (`docker`, `gke`, `gcpbatch`): `jobs.submit_task_job` (also covering run
+  groups, reruns, round completions, and campaigns), `jobs.retry_agent_job`,
+  `jobs.retry_grading_job` (also covering additional gradings and run-group
+  trial regrades), `run_group_retries._create_run_group_attempt_replacement`,
+  `gate.enqueue_gate_run_idempotent`, and `harbor_checks.enqueue_harbor_checks`.
+- **Harbor checks auto-pick:** when an unowned unreviewed task is pressed with
+  no explicit `judge_credential_id`, Harbor checks skips auto-picking a raw
+  judge credential from the saved checker pick so the press still runs with
+  Oracle void; an explicit raw `judge_credential_id` is refused.
+- **Worker defense-in-depth:** before `resolve_job_credentials`,
+  `ge_worker/service.py` re-checks `raw_judge_credential_admitted_for_job`
+  (checking `DraftRevisionRun` before any base `task_id` so draft bytes never
+  inherit `BENCHMARK` or `ACCEPTED` trust) and fails unstarted with
+  `failure_reason="credential_unusable"`.
