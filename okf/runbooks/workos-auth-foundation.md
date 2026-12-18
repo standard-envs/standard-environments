@@ -532,7 +532,7 @@ for local fixtures.
 
 The pending list follows WorkOS's `after` cursor, up to ten pages of 100, so older pending invitations are not dropped.
 
-Since 2026-12-07 (STA-65) `POST /organizations/{organization_id}/invitations` sends the same WorkOS invitation when the owner invites an email with no account to an organization they own ([Billing organizations](../architectures/organizations.md)).
+Since 2026-12-07 (STA-65) `POST /organizations/{organization_id}/invitations` also requests a sign-up when the platform owner invites someone to a shared organization they own, no account that can sign in has that email and no unexpired WorkOS invitation is on file. If WorkOS says the user already exists, the organization invitation still goes through without a new People entry ([Billing organizations](../architectures/organizations.md)). A direct invitation from People still reports the refusal.
 
 ## Custom benchmark routes (2026-09-30)
 

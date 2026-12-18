@@ -34,6 +34,11 @@ class Invitation(BaseModel):
 class InvitationRefused(Exception):
     """WorkOS refused the request; the message is WorkOS's own, safe to show."""
 
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        """Keep WorkOS's error code separate from the message shown in People."""
+        super().__init__(message)
+        self.code = code
+
 
 class InvitationsUnavailable(Exception):
     """WorkOS could not be reached or did not accept GE's key."""
@@ -102,7 +107,7 @@ class WorkOSInvitations:
         if status >= 500 or status in (301, 302, 307, 308):
             raise InvitationsUnavailable(f"WorkOS answered HTTP {status}")
         if status >= 400:
-            raise InvitationRefused(_refusal(document, status))
+            raise _refusal(document, status)
         return document
 
 
@@ -129,15 +134,17 @@ def _json_object(body: bytes) -> dict[str, Any]:
     return document if isinstance(document, dict) else {}
 
 
-def _refusal(document: dict[str, Any], status: int) -> str:
+def _refusal(document: dict[str, Any], status: int) -> InvitationRefused:
+    """Keep the first field error's detail when WorkOS wraps a validation failure."""
+    code = document.get("code")
     errors = document.get("errors")
     if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+        if code in (None, "invalid_request_parameters"):
+            code = errors[0].get("code") or code
         message = errors[0].get("message")
         if isinstance(message, str) and message:
-            return message
+            return InvitationRefused(message, code=code)
     message = document.get("message")
-    return (
-        message
-        if isinstance(message, str) and message
-        else f"WorkOS refused (HTTP {status})"
-    )
+    if not isinstance(message, str) or not message:
+        message = f"WorkOS refused (HTTP {status})"
+    return InvitationRefused(message, code=code)

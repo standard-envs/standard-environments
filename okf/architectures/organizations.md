@@ -587,17 +587,20 @@ what joins or deletes.
 
 **Any owner may invite any email.** The 201 is the same whether or not the email has an
 account, so a successful invitation never reveals one. An email a member already holds is
-a 409 "that person is already a member". The platform owner's invite of an email with no
-account asks WorkOS, so its 400 or 503 comes only for such an email; the platform owner
-sees every account in People anyway.
+a 409 "that person is already a member".
 
-Accounts remain invite-only in Staging; Production open sign-up is planned in [ADR-0051](../adrs/adr-0051-open-self-signup.md).
-When the platform owner invites an email with no account, to an organization they own,
-the route also sends the WorkOS invitation People sends, unless one is still open.
-Any other owner's invitation to such an email is stored with no email sent. Once an
+Accounts remain invite-only in Staging. Production open sign-up is planned in [ADR-0051](../adrs/adr-0051-open-self-signup.md).
+When the platform owner invites someone to a shared organization they own, the route
+requests a sign-up if no account that can sign in has that email and People has no
+unexpired invitation for it. If WorkOS reports `user_already_exists`, the route skips
+the People write and records the organization invitation as usual. For a refusal
+without a code, only the exact message `User already exists.` has this effect.
+Other refusals return 400. If sign-up is unavailable the route returns 503.
+The platform owner can already see the app's accounts in People.
+An invitation from any other owner sends no email. Once an
 account holds that email, its owner sees the invitation, until it is accepted, declined
 or withdrawn, or expires after 7 days.
-Withdrawing the organization's invitation does not revoke that one; People does.
+Withdrawing the organization's invitation leaves any WorkOS invitation open. People can revoke it.
 
 ## Live reads (step 3, STA-65)
 

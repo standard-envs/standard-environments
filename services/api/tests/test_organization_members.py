@@ -13,6 +13,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import UUID
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
@@ -28,6 +29,7 @@ from ge_api.services.identity import (
     DatabasePrincipalRepository,
     join_invited_organizations,
 )
+from ge_api.services.workos_invitations import WorkOSInvitations
 from ge_api.services.workos_users import WorkOSUser
 from ge_core.ports.identity import OrganizationKind, OrganizationRole, Principal, Role
 
@@ -579,9 +581,76 @@ async def test_any_owner_invites_any_email_and_only_the_platform_owner_sends_wor
             MagicMock(),
         )
 
-    assert check.await_args.args[-1] == "eve@example.com"
+    check.assert_awaited_once_with(session, "ann", ORGANIZATION, "eve@example.com")
     assert client.send.await_count == stored.await_count == sent
     invited.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("status", "refusal", "error"),
+    [
+        (400, {"message": "User already exists."}, None),
+        (400, {"code": "user_already_exists", "message": "Account exists"}, None),
+        (
+            400,
+            {"code": "email_already_invited", "message": "User already exists."},
+            400,
+        ),
+        (
+            422,
+            {
+                "code": "invalid_request_parameters",
+                "message": "Validation failed",
+                "errors": [
+                    {"code": "email_required", "message": "User already exists."}
+                ],
+            },
+            400,
+        ),
+        (400, {"message": "User already exists elsewhere."}, 400),
+        (503, {"code": "user_already_exists"}, 503),
+    ],
+)
+async def test_existing_workos_user_needs_no_signup_to_be_invited(
+    status: int, refusal: dict[str, object], error: int | None
+) -> None:
+    """An existing sign-in skips the People write. Other failures stop both writes."""
+    session, invited, stored = AsyncMock(), AsyncMock(), AsyncMock()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Refuse the sign-up after the route has released its connection."""
+        session.commit.assert_awaited_once()
+        assert request.content == b'{"email":"eve@example.com"}'
+        return httpx.Response(status, json=refusal)
+
+    client = WorkOSInvitations("test", transport=httpx.MockTransport(respond))
+    state = SimpleNamespace(workos_invitations=client)
+    with (
+        patch.object(organizations, "check_invite", AsyncMock(return_value=False)),
+        patch.object(organizations, "invite", invited),
+        patch.object(routes, "invitation_pending", AsyncMock(return_value=False)),
+        patch.object(routes, "store_invitation", stored),
+        pytest.raises(HTTPException) if error else nullcontext() as raised,
+    ):
+        await routes.invite_to_organization(
+            ORGANIZATION,
+            OrganizationInvitationCreate(email=" Eve@Example.com ", role=MEMBER),
+            SimpleNamespace(app=SimpleNamespace(state=state)),  # type: ignore[arg-type]
+            session,
+            _person(Role.ADMIN),
+            MagicMock(),
+            MagicMock(),
+        )
+
+    stored.assert_not_awaited()
+    session.commit.assert_awaited_once()
+    if raised is not None:
+        assert raised.value.status_code == error
+        invited.assert_not_awaited()
+    else:
+        invited.assert_awaited_once_with(
+            session, "ann", ORGANIZATION, "eve@example.com", MEMBER
+        )
 
 
 @pytest.mark.parametrize(
@@ -597,7 +666,11 @@ async def test_accepting_needs_an_email_workos_verifies_now(
 ) -> None:
     """Nothing is joined unless WorkOS answers that the invited email is verified."""
     user = (
-        WorkOSUser(id="user_ann", email="Ann@Example.com", **profile)
+        WorkOSUser(
+            id="user_ann",
+            email="Ann@Example.com",
+            email_verified=profile["email_verified"],
+        )
         if profile
         else None
     )
@@ -676,7 +749,11 @@ async def test_declining_needs_an_email_workos_verifies_now(
 ) -> None:
     """Only the email WorkOS verifies at that moment can turn an invitation down."""
     user = (
-        WorkOSUser(id="user_ann", email="Ann@Example.com", **profile)
+        WorkOSUser(
+            id="user_ann",
+            email="Ann@Example.com",
+            email_verified=profile["email_verified"],
+        )
         if profile
         else None
     )

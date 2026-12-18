@@ -29,6 +29,11 @@ from ge_api.schemas import (
 from ge_api.services import organizations
 from ge_api.services.organizations import OrganizationNotFound, OrganizationRefused
 from ge_api.services.people import invitation_pending, store_invitation
+from ge_api.services.workos_invitations import (
+    Invitation,
+    InvitationRefused,
+    WorkOSInvitations,
+)
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
 
@@ -90,6 +95,20 @@ async def read_organization_members(
         raise _refused(exc) from exc
 
 
+async def _send_signup(client: WorkOSInvitations, email: str) -> Invitation | None:
+    """Existing WorkOS users need no sign-up to receive an organization invite."""
+    try:
+        return await client.send(email)
+    except InvitationRefused as exc:
+        # Send Invitation documents no error code for this case. Use the exact
+        # message seen on Staging only when WorkOS supplies no code.
+        if exc.code == "user_already_exists" or (
+            exc.code is None and str(exc) == "User already exists."
+        ):
+            return None
+        raise
+
+
 @router.post(
     "/{organization_id}/invitations",
     status_code=status.HTTP_201_CREATED,
@@ -127,17 +146,19 @@ async def invite_to_organization(
             client = get_workos_invitations(request)
             # The connection goes back to the pool while WorkOS is asked.
             await session.commit()
-            await store_invitation(
-                session,
-                await workos_call(client.send(body.email)),
-                identity=services.settings.identity,
-                interval_seconds=api.identity_sync_interval_seconds,
-            )
-            # The email has gone out, so a refusal below must not undo its record.
-            # Review finding (that leaves the WorkOS invitation open), left as is:
-            # it is the platform owner's own, People can revoke it, and a retry
-            # sends no second email.
-            await session.commit()
+            signup = await workos_call(_send_signup(client, body.email))
+            if signup is not None:
+                await store_invitation(
+                    session,
+                    signup,
+                    identity=services.settings.identity,
+                    interval_seconds=api.identity_sync_interval_seconds,
+                )
+                # The email has gone out, so a refusal below must not undo its record.
+                # Review finding (that leaves the WorkOS invitation open), left as is:
+                # it is the platform owner's own, People can revoke it, and a retry
+                # sends no second email.
+                await session.commit()
         # Review finding (invitations are unbounded), left as is: no measured incident
         # calls for a count cap, a purge would be a new recurring timer, and only a
         # signed-in owner of a shared organization invites, the exposure every
