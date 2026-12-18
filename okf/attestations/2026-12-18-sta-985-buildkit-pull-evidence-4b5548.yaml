@@ -1,0 +1,21 @@
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "codex/sta-985"
+  at: "2026-12-18T22:37:30.155023Z"
+  kind: reread
+  status: pass
+  method: "Compared the BuildKit evidence paragraphs with image_build.py progress matching, stage hints, command drain and scrubbed rows. Scope excludes other build and pricing rules."
+  details: "Record per-command layer candidates with unknown delivery."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "codex/sta-985"
+  at: "2026-12-18T22:37:30.155023Z"
+  kind: reread
+  status: pass
+  method: "Compared the BuildKit evidence paragraphs with image_build.py progress matching, stage hints, command drain and scrubbed rows. Scope excludes other build and pricing rules."
+  details: "Record per-command layer candidates with unknown delivery."
+- note: "okf/architectures/source-build-network.md"
+  by: "codex/sta-985"
+  at: "2026-12-18T22:38:48.699509Z"
+  kind: reread
+  status: pass
+  method: "Compared the source dependency and image-only imports paragraph with buildx create, recipe dispatch, contexts, output flags and network selection in image_build.py. Other network rules were not reread."
+  details: "The progress tracker observes existing builds and leaves the BuildKit imports and exports unchanged."
