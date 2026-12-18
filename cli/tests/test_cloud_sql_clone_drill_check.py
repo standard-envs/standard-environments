@@ -219,6 +219,25 @@ async def test_one_reconnect_after_the_grant_reads_the_schema_and_newest_row(
     assert edges["connector"].opened == 2
 
 
+async def test_a_reconnect_keeps_the_first_connections_query_time(
+    edges: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The first query began on the first connection, not on the retry."""
+    ticks = iter([100.0, 101.0, 105.0, 106.0])
+    clock = types.SimpleNamespace(monotonic=lambda: next(ticks))
+    monkeypatch.setattr(drill, "time", clock)
+    edges["conns"] = [
+        FakeConn(asyncpg.InsufficientPrivilegeError("denied")),
+        FakeConn(HEAD, tables={"runs": datetime(2026, 12, 3, 20, 42, 23)}),
+    ]
+    await drill.main(["app", "proj", "acct", APP_CLONE, POINT])
+    printed = json.loads(capsys.readouterr().out)
+    assert (printed["first_query_at_s"], printed["checks_seconds"]) == (1.0, 6.0)
+    assert edges["connector"].opened == 2
+
+
 async def test_the_newest_row_is_the_latest_across_every_created_at_table(
     edges: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:

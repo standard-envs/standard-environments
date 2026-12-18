@@ -320,7 +320,8 @@ def prune(logs: Path, days: int, max_mb: int, today: date) -> list[Path]:
 
 def _prune_locked(logs: Path, days: int, max_mb: int, today: date) -> list[Path]:
     """Keep the file set and sizes stable from selection through deletion."""
-    files = sorted(logs.glob(LOG_PATTERN), key=lambda p: (p.stem[-10:], p))
+    regular = (p for p in logs.glob(LOG_PATTERN) if p.is_file() and not p.is_symlink())
+    files = sorted(regular, key=lambda p: (p.stem[-10:], p))
     removed = [p for p in files if p.stem[-10:] < (today - timedelta(days)).isoformat()]
     kept = [p for p in files if p not in removed]
     total = sum(p.stat().st_size for p in kept)
@@ -334,11 +335,16 @@ def _prune_locked(logs: Path, days: int, max_mb: int, today: date) -> list[Path]
 
 
 def _since(value: str) -> timedelta:
+    """A lookback of 0 or more whose first-run bound datetime can format and parse."""
     units = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
     try:
-        return timedelta(**{units[value[-1]]: int(value[:-1])})
-    except (KeyError, IndexError, ValueError):
+        delta = timedelta(**{units[value[-1]]: int(value[:-1])})
+        if delta < timedelta(0):
+            raise ValueError(value)
+        datetime.fromisoformat(rfc3339(time.time_ns() - _nanos(delta + RETENTION)))
+    except (KeyError, IndexError, ValueError, OverflowError):
         raise argparse.ArgumentTypeError(f"{value!r}: use 30s, 10m, 2h or 1d") from None
+    return delta
 
 
 def _non_negative(value: str) -> int:
@@ -349,6 +355,18 @@ def _non_negative(value: str) -> int:
     except ValueError:
         pass
     raise argparse.ArgumentTypeError(f"{value!r}: use a whole number of 0 or more")
+
+
+def _days(value: str) -> int:
+    """A `--days` value: `_non_negative`, with a cutoff date the calendar can hold."""
+    days = _non_negative(value)
+    try:
+        datetime.now(UTC).date() - timedelta(days)
+    except OverflowError:
+        raise argparse.ArgumentTypeError(
+            f"{value!r}: no date that many days ago"
+        ) from None
+    return days
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -366,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--interval", type=float, default=5.0)
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--prune", action="store_true")
-    parser.add_argument("--days", type=_non_negative, default=14)
+    parser.add_argument("--days", type=_days, default=14)
     parser.add_argument("--max-mb", type=_non_negative, default=2048)
     args = parser.parse_args(argv)
     if args.prune:

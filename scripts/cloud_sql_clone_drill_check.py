@@ -322,7 +322,7 @@ async def main(argv: list[str]) -> None:
                 password=password,
                 db=spec.database,
             )
-            out["first_query_at_s"] = round(time.monotonic() - started, 1)
+            out.setdefault("first_query_at_s", round(time.monotonic() - started, 1))
             try:
                 await (
                     gateway(conn, out, master) if kind == "gateway" else app(conn, out)

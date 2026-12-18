@@ -595,6 +595,62 @@ def test_zero_is_a_valid_retention_limit(
     assert log.exists()
 
 
+@pytest.mark.parametrize("bad", ["-1m", "1000000000d", "999999999d", "730000d"])
+def test_a_negative_or_unrepresentable_since_is_a_usage_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    bad: str,
+) -> None:
+    """CodeRabbit: `--since=-1m` read nothing, the larger ones raised or wrote a bad
+    timestamp; each is now refused before any stream starts."""
+    mod = _load()
+    started: list[object] = []
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    monkeypatch.setattr(mod, "stream", lambda *args, **kwargs: started.append(args))
+
+    with pytest.raises(SystemExit) as exited:
+        mod.main(["p", "vm", f"--since={bad}", "--once"])
+
+    assert exited.value.code == 2
+    assert "use 30s, 10m, 2h or 1d" in capsys.readouterr().err
+    assert started == []
+
+
+def test_zero_and_ordinary_lookbacks_still_parse() -> None:
+    """The new limits leave `0s` and the usual `10m`, `2h` and `1d` alone."""
+    mod = _load()
+
+    assert [mod._since(v) for v in ("0s", "10m", "2h", "1d")] == [
+        timedelta(0),
+        timedelta(minutes=10),
+        timedelta(hours=2),
+        timedelta(days=1),
+    ]
+
+
+@pytest.mark.parametrize("days", ["99999999999", "999999999"])
+def test_a_days_value_the_calendar_cannot_hold_is_a_usage_error_and_prunes_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    days: str,
+) -> None:
+    """CodeRabbit: `--days` past timedelta or before year 1 raised OverflowError."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
+    log = tmp_path / f"prod-api-{datetime.now(UTC).date().isoformat()}.log"
+    log.write_bytes(b"x")
+
+    with pytest.raises(SystemExit) as exited:
+        mod.main(["--prune", "--days", days])
+
+    assert exited.value.code == 2
+    assert days in capsys.readouterr().err
+    assert log.read_bytes() == b"x"
+
+
 def test_a_crash_inside_the_append_is_undone_on_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -662,6 +718,45 @@ def test_prune_drops_old_days_then_the_oldest_until_under_the_cap(
         "prod-api-2026-09-29.log",
         "prod-worker-2026-09-28.log",
     ]
+
+
+def test_prune_leaves_a_folder_named_like_a_log_alone(tmp_path: Path) -> None:
+    """CodeRabbit: a folder with a log's name raised IsADirectoryError mid-prune."""
+    mod = _load()
+    folder = tmp_path / "prod-api-2020-01-01.log"
+    folder.mkdir()
+    old = tmp_path / "prod-api-2019-01-01.log"
+    old.write_bytes(b"x")
+    new = tmp_path / "prod-api-2026-12-18.log"
+    new.write_bytes(b"x")
+
+    removed = mod.prune(tmp_path, days=14, max_mb=1, today=date(2026, 12, 18))
+
+    assert removed == [old]
+    assert folder.is_dir()
+    assert new.exists()
+
+
+def test_a_symlink_does_not_count_its_targets_bytes_toward_the_cap(
+    tmp_path: Path,
+) -> None:
+    """CodeRabbit: a link to a big file made prune drop real logs, then the link."""
+    mod = _load()
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    target = tmp_path / "big.bin"
+    target.write_bytes(b"x" * 1_500_000)
+    link = logs / "prod-api-2026-12-17.log"
+    link.symlink_to(target)
+    real = logs / "prod-api-2026-12-16.log"
+    real.write_bytes(b"x" * 15)
+
+    removed = mod.prune(logs, days=14, max_mb=1, today=date(2026, 12, 18))
+
+    assert removed == []
+    assert link.is_symlink()
+    assert real.exists()
+    assert target.stat().st_size == 1_500_000
 
 
 def test_restart_preserves_another_streams_committed_lines(tmp_path: Path) -> None:
