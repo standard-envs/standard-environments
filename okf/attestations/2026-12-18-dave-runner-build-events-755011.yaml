@@ -1,0 +1,42 @@
+- note: "okf/architectures/network-topology.md"
+  by: "claude/runner-build-events"
+  at: "2026-12-18T23:36:35.818516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for infra/gcpbatch/README.md, infra/main-vm/env.example and infra/runner-builder/env.example. Searched each note for the recovery topic, runner_build_event_instances, the signer account names and the events subscription; none states them, so no text needed changing. Bodies not re-read in full."
+  details: "Example env values filled in (worker recovery topic, live signer account names) and a fresh-project override line in the gcpbatch README; no note text changed."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/runner-build-events"
+  at: "2026-12-18T23:36:35.818516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for infra/gcpbatch/README.md, infra/main-vm/env.example and infra/runner-builder/env.example. Searched each note for the recovery topic, runner_build_event_instances, the signer account names and the events subscription; none states them, so no text needed changing. Bodies not re-read in full."
+  details: "Example env values filled in (worker recovery topic, live signer account names) and a fresh-project override line in the gcpbatch README; no note text changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/runner-build-events"
+  at: "2026-12-18T23:36:35.818516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for infra/gcpbatch/README.md, infra/main-vm/env.example and infra/runner-builder/env.example. Searched each note for the recovery topic, runner_build_event_instances, the signer account names and the events subscription; none states them, so no text needed changing. Bodies not re-read in full."
+  details: "Example env values filled in (worker recovery topic, live signer account names) and a fresh-project override line in the gcpbatch README; no note text changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/runner-build-events"
+  at: "2026-12-18T23:36:35.818516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for infra/gcpbatch/README.md, infra/main-vm/env.example and infra/runner-builder/env.example. Searched each note for the recovery topic, runner_build_event_instances, the signer account names and the events subscription; none states them, so no text needed changing. Bodies not re-read in full."
+  details: "Example env values filled in (worker recovery topic, live signer account names) and a fresh-project override line in the gcpbatch README; no note text changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/runner-build-events"
+  at: "2026-12-18T23:36:35.818516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for infra/gcpbatch/README.md, infra/main-vm/env.example and infra/runner-builder/env.example. Searched each note for the recovery topic, runner_build_event_instances, the signer account names and the events subscription; none states them, so no text needed changing. Bodies not re-read in full."
+  details: "Example env values filled in (worker recovery topic, live signer account names) and a fresh-project override line in the gcpbatch README; no note text changed."
+- note: "okf/runbooks/temporal-server.md"
+  by: "claude/runner-build-events"
+  at: "2026-12-18T23:36:35.818516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for infra/gcpbatch/README.md, infra/main-vm/env.example and infra/runner-builder/env.example. Searched each note for the recovery topic, runner_build_event_instances, the signer account names and the events subscription; none states them, so no text needed changing. Bodies not re-read in full."
+  details: "Example env values filled in (worker recovery topic, live signer account names) and a fresh-project override line in the gcpbatch README; no note text changed."

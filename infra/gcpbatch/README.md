@@ -16,6 +16,7 @@ terraform output            # names -> GE_GCPBATCH__* (see below)
 Before a fresh project's first root apply (`bootstrap` creates only `<project>-tfstate`), ensure:
 - `<project>-cas` exists (`main.tf` reads it as a data source) and `<project>-gateway-calls` exists (created by `infra/litellm/gcp`).
 - The dataset and kernel boot image families in `poc.auto.tfvars` exist in the project, or override `datasets` and `kernel_boot_images` (for example `-var datasets='{}' -var kernel_boot_images='{}'` or a project-specific tfvars file).
+- The runner signer hosts in `poc.auto.tfvars` belong to the poc project, so override them (`-var runner_build_event_instances='{}'`) until the new project has its own signer host.
 
 That is a new project's first bring-up. After it, every release's Deploy applies this root
 (`infra/terraform-roots.toml`, okf/runbooks/main-vm.md "After a merge that changes the VM's
