@@ -464,7 +464,9 @@ In the task workbench, My tasks selection and My Benchmarks, a selected
 `team-harness` tag asks `POST /tasks/team-plans` for the visible task versions.
 A declared team opens Team lineup in place of the ordinary run form. A mixed
 selection counts only team tasks. Select ordinary tasks separately to run them.
-A tag with no team in the stored file leaves the ordinary form available.
+While reading a tagged version, the launcher waits for its workflow. An error
+offers Retry team setup. A tag with no team in the stored file restores the
+ordinary form. A team preview mounts no ordinary submission controls.
 Each team has independent choices. Copying them requires matching seat names,
 roles, start rules and runtime labels in the same order. Changing the selection
 starts a fresh plan. Reordering the same versions keeps edits. Editing the

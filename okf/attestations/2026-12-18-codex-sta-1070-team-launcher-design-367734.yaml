@@ -184,3 +184,21 @@
   kind: reread
   status: pass
   method: "Compared the team workflow sections to LineupPlan and plan_tasks. Checked sparse counts, linked groups, emitted targets and event loop isolation in CLI and API tests."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T15:38:24.263801Z"
+  kind: reread
+  status: pass
+  method: "Checked the runtime revision and paging sections against the compiled default query, CLI backfill and forced recovery test. Verified the ordinary, mixed, error and retry branches against TeamSetup tests."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T15:38:24.263801Z"
+  kind: reread
+  status: pass
+  method: "Checked the runtime revision and paging sections against the compiled default query, CLI backfill and forced recovery test. Verified the ordinary, mixed, error and retry branches against TeamSetup tests."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T15:38:24.263801Z"
+  kind: reread
+  status: pass
+  method: "Checked the runtime revision and paging sections against the compiled default query, CLI backfill and forced recovery test. Verified the ordinary, mixed, error and retry branches against TeamSetup tests."

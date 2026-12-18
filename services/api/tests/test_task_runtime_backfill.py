@@ -269,3 +269,21 @@ async def test_stored_team_backfill_recovers_launcher(monkeypatch) -> None:
     assert not report.failures
     lock.assert_awaited_once_with(session, tasks=[version.task_id], families=())
     assert version.tags == ["prior", "team-harness"]
+
+
+async def test_default_backfill_selects_pre_team_revision():
+    """Include rows already indexed before the team marker was introduced."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects import postgresql
+
+    session = AsyncMock()
+    session.scalars.return_value = []
+    await task_runtime_backfill.backfill_task_runtime(session, AsyncMock())
+    stmt = session.scalars.await_args.args[0]
+    sql = str(
+        stmt.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "runtime_index_revision IS DISTINCT FROM 3" in sql

@@ -73,6 +73,8 @@ function Planner({ versions, user, children, selection }: {
   });
   const initial = useQuery(query(original));
   const result = useQuery(query(submitted));
+  // Review #4173: a failed read leaves the workflow unknown. Retry keeps the
+  // same selection. A verified non-team response restores ordinary submission.
   if (!initial.data) return (
     <div className="p-3 text-xs text-muted">
       {initial.isError ? <Button type="button" onClick={() => void initial.refetch()}>Retry team setup</Button> : "Reading team workflows…"}
@@ -98,6 +100,8 @@ function Planner({ versions, user, children, selection }: {
     setDraft({ ...draft, tasks });
   }
 
+  // Review #4173: the ordinary launcher cannot submit a team plan. Its children
+  // stay unmounted for the whole selection, including a mix with ordinary tasks.
   return (
     <section aria-label="Team lineup" className="@container min-h-0 min-w-0 overflow-auto border-y border-border bg-panel p-4 text-xs">
       <div className="flex flex-wrap items-center gap-2">

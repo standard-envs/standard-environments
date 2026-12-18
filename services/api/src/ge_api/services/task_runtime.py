@@ -77,9 +77,8 @@ class ComposeDockerfile:
     unset_args: frozenset[str] = frozenset()
 
 
-#: Bumped when inspection learns a new source or fact; the worker's runtime sweep
-#: re-inspects any task indexed under an older value.
-RUNTIME_INDEX_REVISION = 2
+#: Revision 3 adds team discovery. The offline backfill selects older revisions.
+RUNTIME_INDEX_REVISION = 3
 
 
 def registry_digest_reference(reference: str) -> bool:

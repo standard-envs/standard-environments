@@ -106,3 +106,24 @@ it("drops unused overrides when switching commands and supports effort in model 
   fireEvent.change(screen.getByLabelText("Model"), { target: { value: "model-{reasoning}" } });
   expect(effort).toBeEnabled();
 });
+
+it("keeps the ordinary launcher out of mixed previews", async () => {
+  const fetch = setup([task, { ...second, tags: [] }]);
+  expect(screen.queryByText("Run ordinary task")).toBeNull();
+  expect(await screen.findByText(/Select ordinary tasks separately/)).toBeVisible();
+  expect(screen.queryByText("Run ordinary task")).toBeNull();
+  expect(JSON.parse(fetch.mock.calls[0][1].body as string).tasks).toEqual({ first: {} });
+});
+
+it("retries unavailable team files without handing the selection to ordinary submission", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ tasks: { first: null }, trials: "0" }));
+  vi.stubGlobal("fetch", fetch);
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TeamSetup tasks={[task]} devUserId="owner"><button>Ordinary submit</button></TeamSetup>
+  </QueryClientProvider>);
+  const retry = await screen.findByText("Retry team setup");
+  expect(screen.queryByText("Ordinary submit")).toBeNull();
+  fireEvent.click(retry);
+  expect(await screen.findByText("Ordinary submit")).toBeVisible();
+});

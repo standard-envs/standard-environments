@@ -85,8 +85,9 @@ The commit tarball was probed and not used: it was 151 MB for `code_review_priva
 ## Reading the folders
 
 When indexing a new version, `parse_bundle` adds the semantic tag
-`team-harness` for a nonempty `metadata.team.members` in task.toml. Reimporting an existing digest or running
-`ge-ingest task-runtime-backfill --force` also adds this tag while retaining
+`team-harness` for a nonempty `metadata.team.members` in task.toml. Runtime index revision 3 records this fact.
+Reimporting an existing digest or running `ge-ingest task-runtime-backfill`
+on older revisions also adds this tag while retaining
 existing labels. To repair an existing version, take the batch member locks
 and reread its labels before adding the marker. The tag opens the planner, which verifies the workflow
 from storage. The tag alone gives no access to a task or its runtime.

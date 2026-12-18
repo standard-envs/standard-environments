@@ -313,6 +313,13 @@ task was indexed under. Import stamps it, and no worker sweep re-inspects rows s
 value (the `task-runtime-index` sweep was retired with the reconcile): a revision bump runs
 `ge-ingest task-runtime-backfill` (`_run_task_runtime_backfill` in `services/api/src/ge_api/cli.py`, which calls `backfill_task_runtime`).
 
+### Team discovery (revision 3, 2026-12-18)
+
+The default backfill includes revision 2 rows. It adds the `team-harness` tag
+to versions declaring team members and keeps the existing labels. Use the
+same `--limit` and `--after` paging as for declared limits. Reimporting a
+task also repairs its discovery tag.
+
 ### Declared limits (revision 2, 2026-10-30)
 
 `inspect_task_runtime` also returns `DeclaredLimits`, held in the `tasks.declared_*` columns for
