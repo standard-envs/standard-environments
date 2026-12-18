@@ -1,10 +1,12 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { useVault } from "@/data/hooks";
+import { providerLabel } from "@/lib/credential-catalog";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } from "@/data/team-plans-client";
 import { TeamSeatPicker } from "./team-seat-picker";
 
@@ -126,6 +128,10 @@ function Editor({ user, members, value, change }: {
   const [selected, setSelected] = useState<string>();
   const active = members.find((member) => member.name === selected);
   const seats = value.seats ?? {};
+  const credentialPrefix = useId();
+  const vault = useVault(user);
+  const credentials = vault.resources.credentials;
+  const saved = new Map(credentials?.map((item) => [item.id, item]));
 
   /** Only explicit picks travel with the plan. */
   function edit(name: string, pick?: SeatPick) {
@@ -141,12 +147,16 @@ function Editor({ user, members, value, change }: {
     </div>
     <div className={active ? "grid min-w-0 items-start gap-4 @[960px]:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]" : ""}>
       <div className="min-w-0 divide-y divide-border-soft rounded border border-border">
-        {members.map((member) => {
+        {members.map((member, index) => {
           const pick = Object.hasOwn(seats, member.name) ? seats[member.name] : undefined;
           const fixed = member.cli === "script";
+          const credential = pick?.credentialId ? saved.get(pick.credentialId) : undefined;
+          const labelId = credentialPrefix + index;
+          const unavailable = pick?.credentialId && !credential?.usable;
           return <button type="button" key={member.name} disabled={fixed}
             className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-3 text-left enabled:cursor-pointer enabled:hover:bg-elev aria-pressed:bg-accent-dim"
             aria-label={fixed ? member.name : `Configure ${member.name}`}
+            aria-describedby={fixed ? undefined : labelId}
             aria-pressed={selected === member.name}
             onClick={() => setSelected(selected === member.name ? undefined : member.name)}>
             <span className="min-w-0 flex-1 break-words">
@@ -154,7 +164,14 @@ function Editor({ user, members, value, change }: {
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
               <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick)}</span>
             </span>
-            {!fixed && <span className="text-accent">{pick ? "Configured" : "Task default"} ›</span>}
+            {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
+              <span className={caption}>Credential</span>
+              <span className={unavailable ? "break-words text-warn" : "break-words text-accent"}>
+                {credential && <>{credential.label} · {providerLabel(credential.provider)}{!credential.usable && " · Unavailable"}</>}
+                {!credential && pick?.credentialId && (vault.isLoading ? "Loading…" : "Unavailable")}
+                {!pick?.credentialId && (pick ? "Harness default" : "Task default")} ›
+              </span>
+            </span>}
           </button>;
         })}
       </div>
@@ -165,7 +182,7 @@ function Editor({ user, members, value, change }: {
             onClick={() => edit(active.name)}>Use task default</Button>
         </div>
         <div className="break-all font-mono text-xs text-muted">Task default · {description(active)}</div>
-        <TeamSeatPicker key={active.name} user={user}
+        <TeamSeatPicker key={active.name} user={user} credentials={credentials} vaultError={Boolean(vault.error)}
           pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
           change={(pick) => edit(active.name, pick)} />
       </div>}

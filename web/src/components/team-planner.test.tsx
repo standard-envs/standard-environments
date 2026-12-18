@@ -7,11 +7,15 @@ import { TeamSetup } from "./team-planner";
 const key = "c44d6bba-372d-4645-be3d-1867299e9067";
 const wire = { harness: "other", provider_model_id: "vendor/model", options: { reasoning_effort: "medium" }, credential_id: key, gateway: "litellm" };
 
-vi.mock("./team-seat-picker", () => ({
-  TeamSeatPicker: ({ change }: { change: (value: object) => void }) => <>
-    <button onClick={() => change({ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } })}>Pick alternate</button>
-    <button onClick={() => change({ credentialId: key })}>Bind key</button>
-  </>,
+const vault = vi.hoisted(() => ({ credentials: [] as { id: string; label: string; usable: boolean; provider: string; kind: string }[] }));
+vi.mock("@/data/hooks", () => ({
+  useVault: () => ({ resources: vault }),
+  usePickerRoster: () => ({ verdicts: [], unreadable: [], isPending: false }),
+}));
+vi.mock("@/data/agent-catalog-hooks", () => ({ useAgentCatalog: () => ({}) }));
+vi.mock("./agent-selector", () => ({
+  AgentSelector: ({ onTargetsChange }: { onTargetsChange: (value: object[]) => void }) =>
+    <button onClick={() => onTargetsChange([{ harness: "other", providerModelId: "vendor/model", credentialId: key, gateway: "litellm", options: { reasoning_effort: "medium" } }])}>Pick alternate</button>,
 }));
 
 const member = { name: "lead", cli: "cli-one", model: "one", start: "now", role: "lead", reasoning: "high", model_in_command: true, reasoning_in_command: true };
@@ -21,6 +25,7 @@ const second = { ...task, id: "second", title: "Beta" };
 
 /** Capture every request, including any accidental job submission. */
 function setup(tasks = [task]) {
+  vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   const fetch = vi.fn<(path: string, opts: RequestInit) => Promise<Response>>(async () => {
     const entry = { members, lineups: "1", trials: "1", experiment: "authored = true" };
     return Response.json({ tasks: { first: entry, second: entry }, trials: String(tasks.length) });
@@ -96,11 +101,49 @@ it("keeps a task's edited plan when benchmark rows move", async () => {
 it("keeps the authored harness when only the credential changes", async () => {
   const fetch = setup();
   fireEvent.click(await screen.findByLabelText("Configure worker"));
-  fireEvent.click(screen.getByText("Bind key"));
+  const credential = screen.getByRole("combobox", { name: "Credential" });
+  expect(credential).toHaveValue("");
+  fireEvent.change(credential, { target: { value: key } });
+  fireEvent.click(screen.getByLabelText("Configure worker"));
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent("Lab key");
+  expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("Lab key");
   fireEvent.click(screen.getByText("Preview trials"));
   await screen.findByText("1 trial");
   expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: { seats: { worker: { credential_id: key } } } });
   expect(screen.getByLabelText("Configure worker")).toHaveTextContent("cli-one · two · high");
+});
+
+it("names the replacement credential when closed and removes it on reset", async () => {
+  setup();
+  const lead = await screen.findByLabelText("Configure lead");
+  fireEvent.click(lead);
+  fireEvent.click(screen.getByText("Pick alternate"));
+  fireEvent.click(lead);
+  expect(lead).toHaveTextContent("Lab key");
+  expect(lead).not.toHaveTextContent(key);
+  expect(lead).toHaveAccessibleDescription(/Credential.*Lab key/);
+  fireEvent.click(lead);
+  fireEvent.click(screen.getByRole("button", { name: "Use task default" }));
+  expect(lead).not.toHaveTextContent("Lab key");
+  expect(lead).toHaveTextContent("cli-one · one · high");
+});
+
+it("links to credential settings when the vault has no usable key", async () => {
+  setup();
+  vault.credentials = [];
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  expect(screen.getByRole("link", { name: "Add a credential" })).toHaveAttribute("href", "/settings?section=credentials");
+  expect(screen.getByRole("button", { name: "fixed" })).toBeDisabled();
+});
+
+it("warns when a selected credential stops being usable", async () => {
+  setup();
+  const lead = await screen.findByLabelText("Configure lead");
+  fireEvent.click(lead);
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  vault.credentials[0].usable = false;
+  fireEvent.click(lead);
+  expect(lead).toHaveTextContent(/Lab key.*unavailable/i);
 });
 
 it("keeps the ordinary launcher out of mixed previews", async () => {

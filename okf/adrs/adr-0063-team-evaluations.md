@@ -40,7 +40,8 @@ Preserve the task's role, prompts, startup, communication and stop rules.
 Treat a lineup as one target. The web editor starts from the task and picks
 one runtime per named seat. A credential reference alone preserves the original
 command. A replacement uses the harness catalog and its supported settings.
-Keep credential secrets out of the plan. A preview cannot establish runtime
+The roster displays the saved label and provider from the viewer's vault.
+Only the credential ID enters the plan. A preview cannot establish runtime
 compatibility or spend on providers.
 
 The CLI can also select the authored team, replace every model-backed
