@@ -1634,19 +1634,14 @@ worker's `run_gateway_sync` wakes on `queue:gateway-sync`, settles each subject 
 asks it read; a failure keeps them and backs off from 1 s, doubling with no ceiling. A new ask
 does not cut that wait short; `remote-lane-reconcile`'s `wake_gateway_sync_asks` step (every 5 minutes
 at default reconcile cadence, while an ask waits) ends it. A saved key with no
-`gateway_key_credentials` row on any reachable gateway needs nothing. Otherwise the settle writes its
-current state to the live gateway first and then every retired gateway the deployment can still reach
-(`lifecycle.gateway_ids`), a row recorded on a retained gateway included, so no gateway that kept an
-older credential serves it stale after traffic moves back (a rename blanks the old name and commits
-the new one before the value lands under it, so a rename that fails halfway is finished by the next,
-and a settle overtaken by another blanks the name it wrote; a revoke blanks it). It then reads it
-again and writes again while it moved, up to three times, with no lock: a later edit has its own ask.
-The fan-out attempts every gateway even when one fails and raises the first error, so the ask stays
-for its normal retry, which rewrites every gateway's value idempotently with no extra timer or loop.
-A failed hold blanks only the gateways whose hold failed, leaving successful ones current; the last
-write of a settle that ran out of rounds is left blank on every gateway, since either may land after
-a newer settle that nothing repeats, and the next call then asks the API again. A lock was tried and
-dropped, as its waiters held pool connections the holder needed.
+`gateway_key_credentials` row on this gateway needs nothing. Otherwise the settle writes its current
+state (a rename blanks the old name and commits the new one before the value lands under it, so a
+rename that fails halfway is finished by the next, and a settle overtaken by another blanks the name
+it wrote; a revoke blanks it), then reads it again and writes again while it moved, up to three
+times, with no lock: a later edit has its own ask. A write that fails, and the last write of a settle
+that ran out of rounds, is left blank, since either may land after a newer settle that nothing
+repeats; the next call then asks the API again. A lock was tried and dropped, as its waiters held
+pool connections the holder needed.
 With own-key routing off only revokes reach the gateway. An SE key is revoked on LiteLLM only once
 the key no longer works; a revoke that lands while the key is being made may be settled before the
 key exists, so the grant's own re-check writes the ask and leaves a released row released; a key
@@ -1839,7 +1834,7 @@ The worker writes a change to the live gateway first and then every retired gate
 can still reach (`lifecycle.gateway_ids`), attempts them all even when one fails, and raises the first
 error so the ask stays for its normal retry, which rewrites every gateway idempotently with no extra
 timer or loop; a gateway that still holds an older credential is updated before traffic moves back.
-A deleted person's switch is written
+The callback route writes only the live gateway, as before. A deleted person's switch is written
 off. One switch covers SE, job and plugin keys. It is not on the key's metadata because
 `/key/update` replaces a key's whole metadata and would wipe `ge_user_id` (probe 2026-11-10).
 

@@ -63,7 +63,7 @@ async def write_record_switch(
     lifecycle = services.gateway_route_lifecycle
     if lifecycle is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "no gateway")
-    await settle_record_switch(session, lifecycle, body.user_id)
+    await settle_record_switch(session, lifecycle, body.user_id, all_gateways=False)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

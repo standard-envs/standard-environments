@@ -69,17 +69,13 @@ class _Gateway:
         """The calls of one kind, in order."""
         return [call for call in self.calls if call[0] == name]
 
-    async def hold_saved_key(
-        self, name: str, route, api_key, *, gateway_id: str
-    ) -> None:
-        """Note the value now held under this credential name on *gateway_id*."""
-        await self._say(
-            "hold", name, route.credential_id, api_key.get_secret_value(), gateway_id
-        )
+    async def hold_saved_key(self, name: str, route, api_key) -> None:
+        """Note the value now held under this credential name."""
+        await self._say("hold", name, route.credential_id, api_key.get_secret_value())
 
-    async def retire_saved_key(self, name: str, *, gateway_id: str) -> None:
-        """Note the credential was blanked on *gateway_id*."""
-        await self._say("retire", name, gateway_id)
+    async def retire_saved_key(self, name: str) -> None:
+        """Note the credential was blanked."""
+        await self._say("retire", name)
 
     async def set_record_switch(
         self, user_id: str, *, on: bool, gateway_id: str
