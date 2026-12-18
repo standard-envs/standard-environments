@@ -1,10 +1,4 @@
-"""Parse RewardKit's normalized per-criterion evidence.
-
-Pinned ``harbor-rewardkit==0.1.7`` writes a mapping from reward dimension to
-either one detail object or a list of component detail objects.  Criterion ids
-are durable identities: this module never normalizes or redacts them because
-``gt_grades`` joins on the exact upstream value.
-"""
+"""Keep explicit RewardKit IDs verbatim and retain each team's name-only checks."""
 
 from __future__ import annotations
 
@@ -208,6 +202,9 @@ def parse_reward_details(
                         "criterion id contains credential material; "
                         "refusing identity rewrite"
                     )
+                # Review (PR 4166): diagnostics._calibration joins human grades to
+                # calibration points, never these rows. Only a name-only occurrence
+                # needs a local key. Its upstream name stays in criterion_name.
                 if criterion.get("id") is None and keep_repeated_names:
                     name = criterion_id
                     index = occurrences.get(name, 0) + 1

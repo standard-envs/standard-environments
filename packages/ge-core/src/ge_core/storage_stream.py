@@ -49,9 +49,13 @@ class SharedUploads:
         self._active: dict[tuple[asyncio.AbstractEventLoop, str], _Upload] = {}
 
     async def create(
-        self, digest: str, operation: Callable[[], Coroutine[Any, Any, bool]]
+        self,
+        digest: str,
+        operation: Callable[[], Coroutine[Any, Any, bool]],
+        *,
+        claim: bool = True,
     ) -> bool:
-        """Give the first surviving waiter the write's creation result once."""
+        """Give creation credit to the first surviving waiter that requests it."""
         key = asyncio.get_running_loop(), digest
         upload = self._active.get(key)
         if upload is None:
@@ -66,7 +70,7 @@ class SharedUploads:
 
             upload.task.add_done_callback(discard)
         created = await asyncio.shield(upload.task)
-        if not created or upload.claimed:
+        if not claim or not created or upload.claimed:
             return False
         upload.claimed = True
         return True

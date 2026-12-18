@@ -141,3 +141,85 @@ def test_invalid_team_plan_describes_the_expected_roster(
     result = CliRunner().invoke(app, ["task", "team-plan", str(tmp_path)])
     assert result.exit_code == 2
     assert "metadata.team.members" in result.output
+
+
+@pytest.mark.parametrize("field", ["start", "model"])
+def test_team_plan_date_is_a_parameter_error(tmp_path, field):
+    """TOML dates cannot be written as JSON values in a preview."""
+    (tmp_path / "task.toml").write_text(
+        f'[[metadata.team.members]]\nname="seat"\ncli="a"\n{field}=2026-12-17'
+    )
+    result = CliRunner().invoke(app, ["task", "team-plan", str(tmp_path)])
+    assert result.exit_code == 2
+    assert "date" in result.output.lower()
+    assert not result.stdout.startswith("{")
+
+
+def test_team_summary_counts_without_expanding_the_product(tmp_path, monkeypatch):
+    """Count a billion targets without visiting them."""
+    from types import SimpleNamespace
+
+    from ge_cli_core import team
+
+    def forbidden(*args):
+        """Any Cartesian iteration here would defeat the summary."""
+        raise AssertionError("enumerated grid")
+
+    monkeypatch.setattr(team, "itertools", SimpleNamespace(product=forbidden))
+    (tmp_path / "task.toml").write_text(
+        "".join(
+            f'[[metadata.team.members]]\nname="s{i}"\ncli="c{i}"\n' for i in range(30)
+        )
+    )
+    plan = tmp_path / "plan.toml"
+    plan.write_text(
+        'rounds=3\nauthored=true\nuniform=["s0","s1"]\n'
+        '[profiles.alias]\nsource="s0"\n'
+        + "".join(
+            f'[[axes]]\nseats=["s{i}"]\nchoices=["s0","alias","s1"]\n'
+            for i in range(30)
+        )
+    )
+    result = CliRunner().invoke(
+        app,
+        ["task", "team-plan", str(tmp_path), "--experiment", str(plan), "--summary"],
+    )
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["lineups"] == 2**30 + 1
+    assert payload["trials"] == 3 * (2**30 + 1)
+    assert "targets" not in payload
+
+
+def test_streamed_targets_begin_before_the_last_combination(monkeypatch, tmp_path):
+    """The CLI can deliver a target while subsequent grid combinations are pending."""
+    import itertools
+    from types import SimpleNamespace
+
+    from ge_cli_core import team
+
+    (tmp_path / "task.toml").write_text(
+        '[[metadata.team.members]]\nname="x"\ncli="a"\n'
+        '[[metadata.team.members]]\nname="y"\ncli="b"\n'
+    )
+    plan = tmp_path / "plan.toml"
+    plan.write_text('[[axes]]\nseats=["x"]\nchoices=["x","y"]\n')
+    output = []
+
+    def interleave(*args):
+        """The first target must reach the output before producing the second."""
+        pairs = itertools.product(*args)
+        yield next(pairs)
+        assert '"digest"' in "".join(output)
+        yield from pairs
+
+    def write(data, **kwargs):
+        """Record the actual output boundaries."""
+        output.append(data)
+
+    monkeypatch.setattr(team, "itertools", SimpleNamespace(product=interleave))
+    from ge_cli import main as cli_main
+
+    monkeypatch.setattr(cli_main.typer, "echo", write)
+    cli_main.team_plan(tmp_path, plan)
+    assert len(json.loads("".join(output))["targets"]) == 2

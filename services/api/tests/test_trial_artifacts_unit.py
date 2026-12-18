@@ -907,3 +907,29 @@ def test_member_discovery_streams_without_sorting_or_buffering_other_seats():
     tree = replace(resolved.tree, entries=StreamingManifest(resolved.tree.entries))
     team = replace(resolved, agent_name="team-harness", tree=tree)
     assert next(iter(ta._team_entries(team))).name == "agent/lead/trajectory.json"
+
+
+def test_team_listing_walks_the_retained_tree_once():
+    """A single manifest walk preserves both steps and member traces."""
+    from dataclasses import replace
+
+    class Once(dict):
+        """Detect a second traversal of the same retained manifest."""
+
+        visits = 0
+
+        def __iter__(self):
+            """Count whole-tree walks, excluding named lookups."""
+            self.visits += 1
+            return super().__iter__()
+
+    paths = {"steps/001/agent/trajectory.json", "agent/lead/trajectory.json"}
+    trial, _ = _stored_resolved("job/trial", {"job/trial/" + p: b"{}" for p in paths})
+    for read in (ta.list_artifacts, ta.trajectory_paths):
+        entries = Once(trial.tree.entries)
+        team = replace(
+            trial, agent_name="team-harness", tree=replace(trial.tree, entries=entries)
+        )
+        rows = read(team)
+        assert {r if isinstance(r, str) else r.name for r in rows} == paths
+        assert entries.visits == 1

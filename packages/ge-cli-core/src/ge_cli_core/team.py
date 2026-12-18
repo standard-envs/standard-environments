@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import math
 import re
 import tomllib
 from collections.abc import Iterator
@@ -86,8 +87,8 @@ class Experiment(BaseModel, extra="forbid"):
     mixed: list[dict[str, str]] = Field(default_factory=list)
     axes: list[Axis] = Field(default_factory=list)
 
-    def assignments(self, seats: set[str]) -> Iterator[dict[str, str]]:
-        """Yield sparse overrides in stable order."""
+    def explicit(self, seats: set[str]) -> Iterator[dict[str, str]]:
+        """Yield the selections outside the Cartesian grid in authored order."""
         if self.authored or (
             self.authored is None and not (self.uniform or self.mixed or self.axes)
         ):
@@ -95,30 +96,26 @@ class Experiment(BaseModel, extra="forbid"):
         for choice in self.uniform:
             yield dict.fromkeys(seats, choice)
         yield from self.mixed
-        if not self.axes:
-            return
-        axes = sorted(self.axes, key=lambda axis: sorted(axis.seats))
-        names = [name for axis in axes for name in axis.seats]
-        if len(names) != len(set(names)):
-            raise ValueError("a seat can appear only once across grid axes")
-        for choices in itertools.product(
-            *(dict.fromkeys(axis.choices) for axis in axes)
-        ):
-            yield {
-                name: choice
-                for axis, choice in zip(axes, choices, strict=True)
-                for name in axis.seats
-            }
 
 
 _RUNTIME = ("cli", "model", "reasoning", "command", "image", "dockerfile")
+_PUBLIC = ("name", "role", "start", "cli", "model", "reasoning")
 
 
-def lineups(
-    team: dict[str, Any], plan: Experiment
-) -> Iterator[tuple[str, dict[str, Any]]]:
-    """Deduplicate by the effective runtime of every named seat."""
-    members = team.get("members") or []
+def _runtime(member: dict[str, Any]) -> dict[str, Any]:
+    """Copy only fields that vary when a seat changes profile."""
+    return {k: member[k] for k in _RUNTIME if k in member}
+
+
+def _public(member: dict[str, Any]) -> dict[str, Any]:
+    """Keep commands, prompts and environment variables out of the preview."""
+    return {k: member[k] for k in _PUBLIC if k in member}
+
+
+def _profiles(
+    members: list[dict[str, Any]], plan: Experiment
+) -> dict[str, dict[str, Any]]:
+    """Validate the roster and resolve named profiles against the original seats."""
     if (
         not isinstance(members, list)
         or not members
@@ -132,11 +129,7 @@ def lineups(
     names = {m["name"] for m in members}
     if len(names) != len(members):
         raise ValueError("team member names must be unique")
-    profiles = {
-        m["name"]: {k: m[k] for k in _RUNTIME if k in m}
-        for m in members
-        if m["cli"] != "script"
-    }
+    profiles = {m["name"]: _runtime(m) for m in members if m["cli"] != "script"}
     seats = set(profiles)
     for label, profile in plan.profiles.items():
         if label in names or profile.source not in seats:
@@ -147,53 +140,131 @@ def lineups(
             **profiles[profile.source],
             **profile.model_dump(exclude={"source"}, exclude_none=True),
         }
-    seen: set[str] = set()
-    for overrides in plan.assignments(seats):
-        if unknown := overrides.keys() - seats:
-            raise ValueError(f"unknown or scripted seats: {sorted(unknown)}")
-        if missing := set(overrides.values()) - profiles.keys():
-            raise ValueError(f"unknown profiles: {sorted(missing)}")
-        resolved = []
-        for member in members:
-            name = member["name"]
-            if name in overrides:
-                member = {
-                    **{k: v for k, v in member.items() if k not in _RUNTIME},
-                    **profiles[overrides[name]],
-                }
-            resolved.append(member)
-        identity = {m["name"]: {k: m[k] for k in _RUNTIME if k in m} for m in resolved}
-        digest = hashlib.sha256(
-            json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest()
-        if digest not in seen:
-            seen.add(digest)
-            yield "sha256:" + digest, {**team, "members": resolved}
-    if not seen:
-        raise ValueError("the experiment must select at least one lineup")
+    return profiles
 
 
-def preview(task: bytes, experiment: bytes) -> dict[str, Any]:
-    """List public fields only. Keep prompts, commands and env local."""
+class LineupPlan:
+    """Count the union of explicit choices and a grid without expanding the grid."""
+
+    def __init__(self, team: dict[str, Any], plan: Experiment) -> None:
+        """Collapse identical runtimes before multiplying independent axes."""
+        self.team = team
+        members = team.get("members") or []
+        self.profiles = _profiles(members, plan)
+        seats = {m["name"] for m in members if m["cli"] != "script"}
+        self.seats = sorted(seats)
+        canonical: dict[str, str] = {}
+        aliases = {}
+        for name, runtime in self.profiles.items():
+            key = json.dumps(runtime, sort_keys=True, allow_nan=False)
+            aliases[name] = canonical.setdefault(key, name)
+
+        def choice(name: str) -> str:
+            """Look up a runtime before any output is emitted."""
+            if name not in aliases:
+                raise ValueError(f"unknown profile: {name!r}")
+            return aliases[name]
+
+        self.base = {seat: choice(seat) for seat in self.seats}
+        self.axes: list[tuple[list[str], tuple[str, ...]]] = []
+        fixed = seats.copy()
+        for axis in sorted(plan.axes, key=lambda a: sorted(a.seats)):
+            for seat in axis.seats:
+                if seat not in fixed:
+                    raise ValueError(
+                        f"unknown, scripted or repeated grid seat: {seat!r}"
+                    )
+                fixed.remove(seat)
+            self.axes.append(
+                (axis.seats, tuple(dict.fromkeys(map(choice, axis.choices))))
+            )
+
+        self.count = (
+            math.prod(len(options) for _, options in self.axes) if self.axes else 0
+        )
+        self.explicit: dict[tuple[str, ...], None] = {}
+        for overrides in plan.explicit(seats):
+            if unknown := overrides.keys() - seats:
+                raise ValueError(f"unknown or scripted seats: {sorted(unknown)}")
+            row = self.base | {k: choice(v) for k, v in overrides.items()}
+            identity = tuple(row.values())
+            if identity in self.explicit:
+                continue
+            self.explicit[identity] = None
+            in_grid = (
+                self.axes
+                and all(row[s] == self.base[s] for s in fixed)
+                and all(
+                    row[group[0]] in options
+                    and all(row[s] == row[group[0]] for s in group)
+                    for group, options in self.axes
+                )
+            )
+            if not in_grid:
+                self.count += 1
+        if not self.count:
+            raise ValueError("the experiment must select at least one lineup")
+
+    def assignments(self) -> Iterator[dict[str, str]]:
+        """Only explicit targets can overlap the normalized grid."""
+        for row in self.explicit:
+            yield dict(zip(self.seats, row, strict=True))
+        if self.axes:
+            for values in itertools.product(*(options for _, options in self.axes)):
+                assigned = self.base.copy()
+                for (group, _), value in zip(self.axes, values, strict=True):
+                    assigned.update(dict.fromkeys(group, value))
+                if tuple(assigned.values()) not in self.explicit:
+                    yield assigned
+
+    def targets(self) -> Iterator[tuple[str, dict[str, Any]]]:
+        """Produce one full roster at a time with the existing stable digest."""
+        for assignment in self.assignments():
+            resolved = []
+            for member in self.team["members"]:
+                name = member["name"]
+                if name in assignment:
+                    member = {
+                        **{k: v for k, v in member.items() if k not in _RUNTIME},
+                        **self.profiles[assignment[name]],
+                    }
+                resolved.append(member)
+            identity = {m["name"]: _runtime(m) for m in resolved}
+            raw = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+            yield (
+                "sha256:" + hashlib.sha256(raw).hexdigest(),
+                {**self.team, "members": resolved},
+            )
+
+
+def lineups(
+    team: dict[str, Any], plan: Experiment
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Iterate distinct effective rosters in experiment order."""
+    yield from LineupPlan(team, plan).targets()
+
+
+def preview(task: bytes, experiment: bytes, *, summary: bool = False) -> Iterator[str]:
+    """Stream one JSON document. A summary never enters the product."""
     team = _workflow(task)
     plan = Experiment.model_validate(tomllib.loads(experiment.decode()))
-    targets = [
-        {
-            "digest": digest,
-            "members": [
-                {
-                    k: m[k]
-                    for k in ("name", "role", "start", "cli", "model", "reasoning")
-                    if k in m
-                }
-                for m in effective["members"]
-            ],
-        }
-        for digest, effective in lineups(team, plan)
-    ]
-    return {
-        "targets": targets,
+    grid = LineupPlan(team, plan)
+    for member in team["members"]:
+        json.dumps([_runtime(member), _public(member)], allow_nan=False)
+    counts = {
+        "lineups": grid.count,
         "rounds": plan.rounds,
         "concurrency": plan.concurrency,
-        "trials": len(targets) * plan.rounds,
+        "trials": grid.count * plan.rounds,
     }
+    if summary:
+        yield json.dumps(counts)
+        return
+    yield json.dumps(counts)[:-1] + ', "targets": ['
+    for index, (digest, effective) in enumerate(grid.targets()):
+        target = {
+            "digest": digest,
+            "members": [_public(m) for m in effective["members"]],
+        }
+        yield ("," if index else "") + json.dumps(target)
+    yield "]}"

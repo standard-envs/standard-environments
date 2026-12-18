@@ -79,7 +79,9 @@ choices = ["lead", "left", "right"]
 `se task team-plan path/to/task --experiment plan.toml` prints six targets
 and 18 trials. The two workers share a choice. The command plans locally
 without starting trials. The output omits prompts, commands and environment
-variables. The requested concurrency appears in the preview.
+variables. Add `--summary` to count distinct lineups and trials without
+expanding the grid. The full JSON preview streams the targets after the counts.
+The requested concurrency appears in both forms.
 
 Each choice copies a member's CLI, command, image, model and reasoning
 settings. To vary a model or reasoning level, define

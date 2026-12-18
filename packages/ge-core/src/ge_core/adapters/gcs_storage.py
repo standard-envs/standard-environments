@@ -732,7 +732,9 @@ class GcsStorage:
         """Report payload size or only the bytes this writer created."""
         digest = digest_bytes(data)
         created = await self._uploads.create(
-            digest, lambda: self._upload_bytes(digest, data, content_type)
+            digest,
+            lambda: self._upload_bytes(digest, data, content_type),
+            claim=newly_stored,
         )
         size = len(data) if not newly_stored or created else 0
         return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
@@ -743,9 +745,14 @@ class GcsStorage:
         source: Path,
         size: int,
         content_type: str | None = None,
+        *,
+        newly_stored: bool = False,
     ) -> tuple[StoredObject, bool]:
+        """Only a layered upload needs to claim the new file bytes."""
         created = await self._uploads.create(
-            digest, lambda: self._upload_file(digest, source, size, content_type)
+            digest,
+            lambda: self._upload_file(digest, source, size, content_type),
+            claim=newly_stored,
         )
         return (
             StoredObject(digest=digest, size_bytes=size, content_type=content_type),
@@ -845,7 +852,9 @@ class GcsStorage:
                 )
                 if (staged_digest, staged_size) != (digest, size):
                     raise ValueError(f"source changed while layering: {path}")
-                _stored, created = await self._put_staged_file(digest, staged, size)
+                _stored, created = await self._put_staged_file(
+                    digest, staged, size, newly_stored=True
+                )
             finally:
                 staged.unlink(missing_ok=True)
             mode = (

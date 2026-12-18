@@ -142,18 +142,20 @@ def team_plan(
     experiment: Path | None = typer.Option(
         None, "--experiment", exists=True, dir_okay=False
     ),
+    summary: bool = False,
 ) -> None:
-    """Preview full team lineups and trial counts without launching a job."""
+    """Preview team lineups. Use --summary to count trials without expanding them."""
     from ge_cli_core.team import preview
 
     try:
-        result = preview(
+        for part in preview(
             (task / "task.toml").read_bytes(),
             experiment.read_bytes() if experiment else b"",
-        )
-    except (OSError, ValueError) as exc:
+            summary=summary,
+        ):
+            typer.echo(part)
+    except (OSError, TypeError, ValueError) as exc:
         raise typer.BadParameter(str(exc)) from exc
-    typer.echo(json.dumps(result, indent=2))
 
 
 @task_app.command("init")

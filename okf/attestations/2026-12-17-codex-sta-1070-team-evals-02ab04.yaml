@@ -208,3 +208,33 @@
   kind: reread
   status: pass
   method: "Compared the collection paragraph with _collection_root, _collection_path and task_dirs for both manifest names. The linked manifest case failed before the fix and passed with 112 other CLI push cases. Did not reread the remote workflow sections."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T00:19:18.819171Z"
+  kind: reread
+  status: pass
+  method: "Checked LineupPlan count and streaming against 13 CLI cases and both staged Rex previews, reran the catalog benchmark, checked stamp removal and shared upload claims, inspected team name collision behavior and captured the actual calibration join from diagnostics._calibration using a mocked session. No database, provider or production checks. Reread the affected sections only."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T00:19:18.819171Z"
+  kind: reread
+  status: pass
+  method: "Checked LineupPlan count and streaming against 13 CLI cases and both staged Rex previews, reran the catalog benchmark, checked stamp removal and shared upload claims, inspected team name collision behavior and captured the actual calibration join from diagnostics._calibration using a mocked session. No database, provider or production checks. Reread the affected sections only."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T00:19:18.819171Z"
+  kind: reread
+  status: pass
+  method: "Checked LineupPlan count and streaming against 13 CLI cases and both staged Rex previews, reran the catalog benchmark, checked stamp removal and shared upload claims, inspected team name collision behavior and captured the actual calibration join from diagnostics._calibration using a mocked session. No database, provider or production checks. Reread the affected sections only."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T00:19:18.819171Z"
+  kind: reread
+  status: pass
+  method: "Checked LineupPlan count and streaming against 13 CLI cases and both staged Rex previews, reran the catalog benchmark, checked stamp removal and shared upload claims, inspected team name collision behavior and captured the actual calibration join from diagnostics._calibration using a mocked session. No database, provider or production checks. Reread the affected sections only."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T00:19:18.819171Z"
+  kind: reread
+  status: pass
+  method: "Checked LineupPlan count and streaming against 13 CLI cases and both staged Rex previews, reran the catalog benchmark, checked stamp removal and shared upload claims, inspected team name collision behavior and captured the actual calibration join from diagnostics._calibration using a mocked session. No database, provider or production checks. Reread the affected sections only."

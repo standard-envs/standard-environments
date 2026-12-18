@@ -640,7 +640,26 @@ class PreparedBundle:
         return self.stored.digest
 
 
-_PLUGIN_STAMP = re.compile(rb"\n# se-team-plugins-sha256=[a-f0-9]{64}\n\Z")
+_PLUGIN_STAMP = re.compile(rb"(?m)^# se-team-plugins-sha256=[a-f0-9]{64}(?:\r?\n|\Z)")
+
+
+def _unstamped(task: bytes) -> bytes:
+    """Remove generated comments after edits, preserving TOML multiline strings."""
+    parts = []
+    start = 0
+    for match in _PLUGIN_STAMP.finditer(task):
+        end = match.start()
+        if match.end() != len(task):
+            try:
+                tomllib.loads(task[:end].decode())
+            except (ValueError, UnicodeDecodeError):
+                continue
+        before = task[start:end]
+        if before.endswith(b"\n\n") or match.end() == len(task):
+            before = before.removesuffix(b"\n")
+        parts.append(before)
+        start = match.end()
+    return b"".join([*parts, task[start:]])
 
 
 def _archive_plugins(root: Path, sources: tuple[str, ...]) -> list[LayerEntry]:
@@ -715,7 +734,7 @@ async def prepare_bundle(
 
 def version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:
     """Bind declared plugins to task.toml, which Harbor includes in its lock digest."""
-    original = _PLUGIN_STAMP.sub(b"", task)
+    original = _unstamped(task)
     if not entries:
         return original
     prefixes = tuple(f"{source}/" for source in plugin_sources(original))

@@ -842,6 +842,11 @@ def _agent_trajectory_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
                     return []
                 if entry.is_dir(follow_symlinks=False):
                     names.add(entry.name)
+    return _step_entries(resolved, names)
+
+
+def _step_entries(resolved: ResolvedTrialArtifacts, names: set[str]) -> list[_Entry]:
+    """Build the root or sequential trajectories from the discovered step names."""
     directories = (
         [f"steps/{name}/agent" for name in sorted(names)] if names else ["agent"]
     )
@@ -860,13 +865,23 @@ def _agent_trajectory_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
 
 def _team_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
     """Look up one visible member without enumerating the trial tree."""
+    if resolved.agent_name != TEAM_HARNESS or not _unmasked(resolved, path):
+        return None
+    entry = _member_candidate(resolved, path)
     if (
-        resolved.agent_name != TEAM_HARNESS
-        or not (match := SEAT_PATH.fullmatch(path))
-        or not _unmasked(resolved, path)
+        entry
+        and resolved.tree is not None
+        and resolved.tree.file(entry.stored_path) is None
     ):
         return None
-    entry = _Entry(
+    return entry
+
+
+def _member_candidate(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
+    """Build a trace candidate. Listing and direct readers check visibility."""
+    if not (match := SEAT_PATH.fullmatch(path)):
+        return None
+    return _Entry(
         name=path,
         kind="agent-trajectory",
         root=resolved.trial_dir,
@@ -874,43 +889,59 @@ def _team_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
         filename="trajectory.json",
         tree=resolved.tree,
     )
-    if resolved.tree is not None and resolved.tree.file(entry.stored_path) is None:
-        return None
-    return entry
 
 
-def _team_entries(resolved: ResolvedTrialArtifacts) -> Iterator[_Entry]:
-    """Stream visible member paths from the manifest or local agent directory."""
+def _team_entries(
+    resolved: ResolvedTrialArtifacts, steps: set[str] | None = None
+) -> Iterator[_Entry]:
+    """Stream member candidates alongside step discovery for a stored tree."""
     if resolved.agent_name != TEAM_HARNESS:
         return
     if resolved.tree is not None:
         prefix = f"{resolved.trial_dir.as_posix()}/"
         agents = prefix + "agent/"
+        step_prefix = prefix + "steps/"
         for path in resolved.tree.entries:
-            if (
-                path.startswith(agents)
-                and path.endswith("/trajectory.json")
-                and (entry := _team_entry(resolved, path[len(prefix) :]))
+            if path.startswith(agents):
+                if path.endswith("/trajectory.json") and (
+                    entry := _member_candidate(resolved, path[len(prefix) :])
+                ):
+                    yield entry
+            elif (
+                steps is not None
+                and path.startswith(step_prefix)
+                and len(steps) <= 1_000
             ):
-                yield entry
+                steps.add(path[len(step_prefix) :].split("/", 1)[0])
         return
     with suppress(OSError), os.scandir(Path(resolved.trial_dir) / "agent") as members:
         for member in members:
             if member.is_dir(follow_symlinks=False) and (
-                entry := _team_entry(resolved, f"agent/{member.name}/trajectory.json")
+                entry := _member_candidate(
+                    resolved, f"agent/{member.name}/trajectory.json"
+                )
             ):
                 yield entry
 
 
 def _listed_entries(resolved: ResolvedTrialArtifacts) -> Iterator[_Entry]:
     """Discover members only for listings and display preparation."""
-    yield from _catalog(resolved)
-    yield from _team_entries(resolved)
+    if resolved.tree is not None and resolved.agent_name == TEAM_HARNESS:
+        steps: set[str] = set()
+        yield from _team_entries(resolved, steps)
+        trajectories = _step_entries(resolved, steps) if len(steps) <= 1_000 else []
+        yield from _catalog(resolved, trajectories)
+    else:
+        yield from _catalog(resolved)
+        yield from _team_entries(resolved)
 
 
-def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
+def _catalog(
+    resolved: ResolvedTrialArtifacts, trajectories: list[_Entry] | None = None
+) -> list[_Entry]:
     """Non-member traces and reports for this trial."""
-    trajectories = _agent_trajectory_entries(resolved)
+    if trajectories is None:
+        trajectories = _agent_trajectory_entries(resolved)
     entries = [
         *trajectories,
         _Entry(

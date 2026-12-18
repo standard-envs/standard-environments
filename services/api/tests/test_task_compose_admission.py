@@ -695,3 +695,18 @@ async def test_last_plugin_removal_clears_stored_stamp(
     without = await prepare_bundle(bundle_storage, dest, layered=layered)
     (dest / "task.toml").write_bytes(clean)
     assert without.digest == harbor_content_digest(dest)
+
+
+def test_appended_toml_cannot_keep_an_old_stamp(tmp_path):
+    """Reimporting after appending a comment is independent of editing order."""
+    from ge_api.services.bundles import version_plugins
+
+    root = _team_tree(tmp_path)
+    raw = (root / "task.toml").read_bytes()
+    entries = tree_entries(root)
+    exported = version_plugins(raw, entries)
+    edit = b"# author note\n"
+    assert version_plugins(exported + edit, entries) == version_plugins(
+        raw + edit, entries
+    )
+    assert version_plugins(exported + edit, []) == raw + edit

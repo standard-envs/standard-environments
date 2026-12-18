@@ -2536,3 +2536,18 @@ async def test_surviving_writer_counts_a_shared_cloud_upload() -> None:
     assert (await second).size_bytes == len(payload)
     assert (await storage.put_bytes(payload, newly_stored=True)).size_bytes == 0
     assert len(bucket.upload_calls) == 1
+
+
+async def test_counted_follower_of_a_full_size_upload_gets_the_creation() -> None:
+    """Only the waiter requesting new bytes claims them."""
+    client = FakeStorageClient(delay_seconds=0.01)
+    storage = gcs_storage(client, BUCKET)
+    data = b"new file"
+    regular, first, second = await asyncio.gather(
+        storage.put_bytes(data),
+        storage.put_bytes(data, newly_stored=True),
+        storage.put_bytes(data, newly_stored=True),
+    )
+    assert regular.size_bytes == len(data)
+    assert sorted([first.size_bytes, second.size_bytes]) == [0, len(data)]
+    assert len(client.bucket(BUCKET).upload_calls) == 1

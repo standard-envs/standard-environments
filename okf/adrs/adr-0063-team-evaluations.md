@@ -50,7 +50,9 @@ retry with fresh external state.
 
 ## Implementation boundary
 
-The CLI previews one task's lineups. Import, stored version identity, seat playback
+The CLI previews one task's lineups. It groups identical runtimes on each axis
+before counting combinations. It counts explicit choices outside the grid once.
+`--summary` returns these counts directly. Full output streams each distinct target. Import, stored version identity, seat playback
 and grade display can be checked independently of a hosted run. The private runtime
 distribution, provider routing, Batch launch, experiment scheduling and comparison
 UI are separate acceptance steps on STA-1070. A preview does not allocate compute.
