@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CORE_SETTINGS_SECTIONS,
   SETTINGS_SECTIONS,
+  composeSettingsSections,
   pluginSettingsHref,
   sectionVisibleTo,
   settingsSectionFrom,
   settingsSectionHref,
+  type SettingsSectionMeta,
 } from "./settings-sections";
 
 describe("settings sections", () => {
@@ -76,4 +79,35 @@ it("makes Charges accessible from Settings to read-only accounts", () => {
   const section = SETTINGS_SECTIONS.find((each) => String(each.id) === "charges");
   expect(section).toBeDefined();
   expect(sectionVisibleTo(section!.audience, { isAdmin: false, isOwner: false, canWrite: false })).toBe(true);
+});
+
+it("keeps unique core section ids and composes extra sections without changing public defaults", /** Verify core uniqueness, extra section lookup, href round-trip, and public absence. */ () => {
+  const coreIds = CORE_SETTINGS_SECTIONS.map(/** Extract section id. */ (section) => section.id);
+  expect(new Set(coreIds).size).toBe(coreIds.length);
+  expect(SETTINGS_SECTIONS).toEqual(CORE_SETTINGS_SECTIONS);
+  expect(settingsSectionFrom("private-probe")).toBe("credentials");
+
+  const composed = composeSettingsSections([
+    { id: "private-probe", label: "Private probe", audience: "owner" },
+    { id: "billing&plan#1", label: "Billing & Plan", audience: "owner" },
+  ] as const);
+  expect(settingsSectionFrom("private-probe", composed)).toBe("private-probe");
+  expect(settingsSectionHref("private-probe")).toBe("/settings?section=private-probe");
+  const encodedHref = settingsSectionHref("billing&plan#1");
+  expect(encodedHref).toBe("/settings?section=billing%26plan%231");
+  const encodedQuery = new URL(encodedHref, "http://x").searchParams;
+  expect(settingsSectionFrom(encodedQuery.get("section") ?? undefined, composed)).toBe("billing&plan#1");
+  expect(settingsSectionFrom("missing", [{ id: "custom-only", label: "Custom only", audience: "owner" }] as const)).toBe("custom-only");
+  expect(new Set(composed.map(/** Extract composed id. */ (section) => section.id)).size).toBe(composed.length);
+
+  const widenedCoreCollision: readonly SettingsSectionMeta[] = [
+    { id: "profile", label: "Private profile", audience: "owner" },
+  ];
+  expect(() => composeSettingsSections(widenedCoreCollision)).toThrow("Duplicate settings section id: profile");
+
+  const widenedExtraDuplicate: readonly SettingsSectionMeta[] = [
+    { id: "custom-dup", label: "First", audience: "all" },
+    { id: "custom-dup", label: "Second", audience: "owner" },
+  ];
+  expect(() => composeSettingsSections(widenedExtraDuplicate)).toThrow("Duplicate settings section id: custom-dup");
 });

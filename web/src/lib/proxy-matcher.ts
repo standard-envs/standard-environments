@@ -1,0 +1,23 @@
+/** Core path regex fragments excluded from `web/src/proxy.ts`, mirrored in its static literal matcher. */
+export const CORE_PROXY_EXCLUSIONS = [
+  "_next/static",
+  "_next/image",
+  "favicon.ico",
+  "icon$",
+  "opengraph-image$",
+  "api/blog/",
+  "api/workos/webhook$",
+  "api/stripe/webhook$",
+  "api/slack/interactions$",
+  "api/github/review-runners$",
+  "api/github/repo-sources$",
+  "api/internal/gateway/(?:saved-keys|record-switch)$",
+  "api/cli-proxy/[0-9a-f-]{36}/v1/[a-z_/]+$",
+  "api/ge/(?:harnesses/versions|mcp-catalog/servers|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|uploads/[^/]+/files/\\d+)$",
+] as const;
+
+/** Build the Next.js negative-lookahead proxy matcher string from core and extra exclusions. */
+export function buildProxyMatcher(extraExclusions: readonly string[] = []): string {
+  const exclusions = [...CORE_PROXY_EXCLUSIONS, ...extraExclusions];
+  return `/((?!${exclusions.join("|")}).*)`;
+}

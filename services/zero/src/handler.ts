@@ -1,9 +1,23 @@
-import {mustGetQuery} from '@rocicorp/zero';
+import {
+  createBuilder,
+  mustGetQuery,
+  type AnyCustomQuery,
+  type AnyQueryRegistry,
+  type SchemaQuery,
+} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
-import {KEYED_QUERIES, queries, runDrivers, type RunCountReader} from './queries.ts';
-import {schema, type SyncContext} from './schema.ts';
+import {
+  KEYED_QUERIES,
+  composeQueries,
+  queries,
+  runDrivers,
+  type ExtraQueryNamespaces,
+  type RunCountReader,
+  type ValidatedQueryNamespaces,
+} from './queries.ts';
+import {schema, type Schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {tokenSubject} from './token.ts';
 
@@ -13,6 +27,26 @@ export type PermissionsReader = (userId: string) => Promise<ViewerAccess>;
 /** How the handler knows a viewer: the secret its token is signed with, the reader of its stored list and role, and that read's deadline;
  *  `counts` reads what chooses where a run list starts, and a handler without it leaves Zero's planner to choose. */
 export type Access = {secret: string; held: PermissionsReader; counts?: RunCountReader; deadlineMs?: number};
+const QUERY_REGISTRY_BRAND: unique symbol = Symbol('QueryRegistry');
+/** Schema, Zero query registry, and derived argument validators built together by `createQueryRegistry`. */
+export type QueryRegistry = {
+  readonly [QUERY_REGISTRY_BRAND]: true;
+  readonly schema: Schema;
+  readonly queries: AnyQueryRegistry;
+  readonly keyedQueries: Readonly<Record<string, z.ZodType>>;
+};
+/** Build a QueryRegistry whose query tree and validators derive from a schema extending core `Schema`. */
+export function createQueryRegistry<
+  TSchema extends Schema,
+  const Extra extends ValidatedQueryNamespaces<TSchema>,
+>(
+  targetSchema: TSchema,
+  buildExtra: (zql: SchemaQuery<TSchema>) => Extra & ExtraQueryNamespaces<Extra, TSchema>,
+): QueryRegistry {
+  const composed = composeQueries<TSchema, Extra>(buildExtra(createBuilder(targetSchema)));
+  return {[QUERY_REGISTRY_BRAND]: true, schema: targetSchema, queries: composed.queries, keyedQueries: composed.keyedQueries};
+}
+const DEFAULT_REGISTRY: QueryRegistry = {[QUERY_REGISTRY_BRAND]: true, schema, queries, keyedQueries: KEYED_QUERIES};
 /** How long the list read may take before the request answers 503. */
 export const HELD_DEADLINE_MS = 10000;
 /** The viewer's stored list and role, or null when the read fails or outlasts its deadline; the log names the error and its database code, no token and no row. */
@@ -110,7 +144,7 @@ async function handlePublicRequest(request: Request): Promise<Response> {
 }
 
 /** Answer the named queries filtered to the viewer's stored permission list; no query asks the API. */
-export async function handleRequest(request: Request, access: Access): Promise<Response> {
+export async function handleRequest(request: Request, access: Access, registry: QueryRegistry = DEFAULT_REGISTRY): Promise<Response> {
   const entered = performance.now();
   if (request.method !== 'POST') return new Response(null, {status: 405});
   const bearer = request.headers.get('authorization');
@@ -122,11 +156,15 @@ export async function handleRequest(request: Request, access: Access): Promise<R
   if (text === null) return Response.json({error: 'Request too large'}, {status: 413});
   let json: unknown;
   try {json = JSON.parse(text);} catch {return Response.json({error: 'Invalid JSON'}, {status: 400});}
-  // A name with no row in `KEYED_QUERIES` is refused here, so a query added without its arguments is never served.
-  const body = wireRequest(Object.keys(KEYED_QUERIES)).safeParse(json);
+  // A name with no row in `keyedQueries` is refused here, so a query added without its arguments is never served.
+  const body = wireRequest(Object.keys(registry.keyedQueries)).safeParse(json);
   if (!body.success) return Response.json({error: 'Invalid query request'}, {status: 400});
+  // Review finding (discarded parsed Zod value) shown invalid: line 164 is the pre-auth 400 gate,
+  // while `mustGetQuery(...).fn` runs Zero's `validateInput` (`~standard.validate`, `validate-input.js:29`)
+  // and passes the transformed/defaulted Zod output to `definition.fn`, keeping wire args for `.nameAndArgs`;
+  // `runDrivers` (`queries.ts:479`) also parses `runListArgs` itself.
   for (const query of body.data[1]) {
-    if (!KEYED_QUERIES[query.name].safeParse(query.args[0]).success) return Response.json({error: 'Invalid query arguments'}, {status: 400});
+    if (!registry.keyedQueries[query.name].safeParse(query.args[0]).success) return Response.json({error: 'Invalid query arguments'}, {status: 400});
   }
   // The token is the API's own, checked here with the secret both hold; the stored list is empty for no account or a deactivated one.
   const userId = tokenSubject(bearer, access.secret);
@@ -148,9 +186,10 @@ export async function handleRequest(request: Request, access: Access): Promise<R
     // unsent, with that timeout not yet started, while its connection opens or every connection is full, as `readerClient`'s note says.
     ctx.runDrivers = await runListDrivers({...access, counts: access.counts && timedCounts(access.counts, phases)}, asked, ctx);
     start = performance.now();
-    const response = await handleQueryRequest({schema, userID: userId,
+    const response = await handleQueryRequest({schema: registry.schema, userID: userId,
       body: JSON.parse(text), query: new URL(request.url).searchParams,
-      handler: /** Build the named query with this request's context. */ (name, args) => mustGetQuery(queries, name).fn({args, ctx})});
+      handler: /** Build the named query with this request's context. */ (name, args) =>
+        (mustGetQuery(registry.queries as Parameters<typeof mustGetQuery>[0], name) as AnyCustomQuery).fn({args, ctx})});
     phases.build = elapsed(start);
     return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
   } finally {

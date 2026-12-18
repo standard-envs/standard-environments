@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { Identity } from "@/contracts";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { capabilitiesFor } from "@/lib/identity";
-import { NAV, visibleNav } from "@/lib/nav";
+import { CORE_NAV, NAV, composeNav, visibleNav } from "@/lib/nav";
 
 const identities: readonly Identity[] = [
   { userId: "admin", displayName: "Admin", role: "admin", canReview: false },
@@ -47,5 +47,35 @@ describe("NAV", /** Group the Registry removal and MCP navigation checks on the 
       const shown = visibleNav(identity, capabilitiesFor(identity)).map(/** Read each shown route. */ (item) => item.href);
       expect(shown).toContain("/mcp");
     }
+  });
+
+  it("keeps unique core nav hrefs and composes private nav entries without changing public NAV", /** Verify core href uniqueness, private nav visibility gating, and public absence. */ () => {
+    const coreHrefs = CORE_NAV.map(/** Read core nav href. */ (item) => item.href);
+    expect(new Set(coreHrefs).size).toBe(coreHrefs.length);
+    expect(NAV).toEqual(CORE_NAV);
+    expect(NAV.some(/** Check private route absence. */ (item) => item.href === "/private-probe")).toBe(false);
+
+    const composed = composeNav([
+      {
+        href: "/private-probe",
+        label: "Private probe",
+        visible: /** Show the private route to owners only. */ (_identity, capabilities) => capabilities.isOwner,
+      },
+    ]);
+    const duplicate = {...CORE_NAV[0]!, label: "Conflicting link"};
+    expect(composeNav([duplicate])).toEqual(CORE_NAV);
+    expect(composeNav([composed.at(-1)!, composed.at(-1)!])).toEqual(composed);
+    const restricted = composed.at(-1)!;
+    const unrestricted = {...restricted, visible: /** Available to every viewer. */ () => true};
+    for (const entries of [[unrestricted, restricted], [restricted, unrestricted]]) {
+      const links = composeNav(entries).filter(/** Select the conflicting extension route. */ item => item.href === restricted.href);
+      expect(links).toHaveLength(1);
+      expect(links[0]!.visible(identities[3]!, capabilitiesFor(identities[3]!))).toBe(false);
+      expect(links[0]!.visible(identities[0]!, capabilitiesFor(identities[0]!))).toBe(true);
+    }
+    const ownerNav = visibleNav(identities[0]!, capabilitiesFor(identities[0]!), composed).map(/** Read owner nav hrefs. */ (item) => item.href);
+    const labNav = visibleNav(identities[3]!, capabilitiesFor(identities[3]!), composed).map(/** Read lab nav hrefs. */ (item) => item.href);
+    expect(ownerNav).toContain("/private-probe");
+    expect(labNav).not.toContain("/private-probe");
   });
 });

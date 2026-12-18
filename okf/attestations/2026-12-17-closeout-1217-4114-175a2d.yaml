@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "codex/closeout-4114"
+  at: "2026-12-17T22:38:34.767237Z"
+  kind: reread
+  status: pass
+  method: "Checked the composition sections against composeNav, defineValidatedQuery, handleRequest, publicationDocument and their probe tests. Did not verify the private build or unrelated sections."
+  details: "Core navigation wins duplicate hrefs. Extension queries supply a viewer policy and server grants are additive."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/closeout-4114"
+  at: "2026-12-17T22:38:34.767237Z"
+  kind: reread
+  status: pass
+  method: "Checked the composition sections against composeNav, defineValidatedQuery, handleRequest, publicationDocument and their probe tests. Did not verify the private build or unrelated sections."
+  details: "Core navigation wins duplicate hrefs. Extension queries supply a viewer policy and server grants are additive."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "codex/closeout-4114"
+  at: "2026-12-17T23:39:08.865530Z"
+  kind: reread
+  status: pass
+  method: "Checked the composition sections against the core definitions, handler and nav tests. No private build or unrelated sections checked."
+  details: "The handler uses the validator on each core query. Repeated private links require all their visibility predicates."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/closeout-4114"
+  at: "2026-12-17T23:39:08.865530Z"
+  kind: reread
+  status: pass
+  method: "Checked the composition sections against the core definitions, handler and nav tests. No private build or unrelated sections checked."
+  details: "The handler uses the validator on each core query. Repeated private links require all their visibility predicates."

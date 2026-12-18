@@ -1,8 +1,18 @@
-import {defineQueries, defineQuery, type Query, type Row} from '@rocicorp/zero';
+import {
+  defineQueries,
+  defineQuery,
+  type AnyQueryDefinition,
+  type Query,
+  type QueryDefinition,
+  type ReadonlyJSONValue,
+  type Row,
+  type Schema as ZeroSchema,
+} from '@rocicorp/zero';
 import {z} from 'zod';
 import {isAdminRole, MEMBER_KEY} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
 import {zql, type Schema, type SyncContext} from './schema.ts';
+import {createExtraQueries} from './queries-extensions.ts';
 import {isSearchWord, pinnedLower, splitSearchWords} from './search-words.ts';
 
 const taskId = z.object({taskId: z.uuid()});
@@ -57,7 +67,7 @@ const sourceRows = (args: z.output<typeof groupListArgs>, keys: string[] | undef
 };
 const runStatus = z.enum(['pending', 'running', 'succeeded', 'failed', 'cancelled']);
 /** A UUID in the lower case the replica stores, whatever case its caller wrote it in, as REST parses one in any case. */
-const lowerUuid = z.uuid().transform(id => id.toLowerCase());
+export const lowerUuid = z.uuid().transform(id => id.toLowerCase());
 /** One existing REST history page, with the extra row that tells the client another page exists. */
 const PLUGIN_HISTORY_WINDOW = PLUGIN_HISTORY_PAGE_SIZE + 1;
 /** Exact plugin selection and an exclusive cursor in the projection's canonical UTC microsecond form. */
@@ -110,7 +120,7 @@ const datasetArgs = z.object({datasetId: lowerUuid}).strict();
 // The browser splits long keywords into chunks; Code rule 12 ties server length limits to measured incidents.
 const searchWordArgs = z.strictObject({word: z.string().refine(isSearchWord)});
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
-const viewerArgs = z.strictObject({});
+export const viewerArgs = z.strictObject({});
 /** One SE key's summaries; the verified context supplies the owner. */
 const apiKeyRunsArgs = z.strictObject({prefix: z.string()});
 /** One plugin's stored source display; authority always comes from the verified context. */
@@ -279,45 +289,12 @@ function readyForkFacts(facts: Query<'benchmarkMemberForkFacts', Schema, Row<Sch
   });
 }
 /** Picks a shared organization that *userId* owns now. */
-const ownedBy = (userId: string) => /** Never a personal or the internal one. */ (organization: Query<'billingOrganizations', Schema>) => organization
+export const ownedBy = (userId: string) => /** Never a personal or the internal one. */ (organization: Query<'billingOrganizations', Schema>) => organization
   .where('kind', 'shared').whereExists('members', /** Their own row. */ member => member.where('userId', userId).where('role', 'owner'));
 /** Picks a personal or shared organization that *userId* owns now; never the internal one (ADR-0043). */
-const billingOwnedBy = (userId: string) => /** Allow only billable organization kinds with a current owner row. */ (organization: Query<'billingOrganizations', Schema>) => organization
+export const billingOwnedBy = (userId: string) => /** Allow only billable organization kinds with a current owner row. */ (organization: Query<'billingOrganizations', Schema>) => organization
   .where('kind', 'IN', ['personal', 'shared']).whereExists('members', /** Their own owner row. */ member => member.where('userId', userId).where('role', 'owner'));
-export const KEYED_QUERIES: Record<string, z.ZodType> = {
-  'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
-  'datasetPipelines.runs': pipelineRunsArgs, 'datasetPipelines.runCount': viewerArgs,
-  'runs.list': runListArgs, 'runs.active': runActiveArgs, 'runs.byIds': runByIdsArgs, 'runs.byFamily': runFamilyArgs,
-  'jobs.viewport': jobViewportArgs,
-  'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
-  'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
-  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'apiKeys.runs': apiKeyRunsArgs, 'gatewayCallDeletions.own': viewerArgs, 'repoSources.own': viewerArgs, 'repoSources.imports': repoImportsArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
-  'billingOrganizations.usable': viewerArgs, 'billingOrganizations.detail': billingOrganizationArgs, 'billingOrganizations.received': viewerArgs,
-  'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
-  'agentVerdicts.list': agentVerdictArgs, 'agentPickCards.own': viewerArgs,
-  'plugins.sources': pluginSourcesArgs, 'plugins.cards': viewerArgs, 'plugins.picks': viewerArgs, 'plugins.settings': viewerArgs, 'plugins.roleSettings': viewerArgs,
-  'plugins.runs': pluginHistoryArgs, 'plugins.conversations': pluginHistoryArgs,
-  'harnesses.catalog': viewerArgs,
-  'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
-  'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
-  'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
-  'people.accounts': viewerArgs, 'people.invitations': viewerArgs, 'people.state': viewerArgs,
-  'activity.inFlight': viewerArgs, 'activity.inFlightDeltas': viewerArgs, 'activity.launches': viewerArgs,
-  'computeUsage.index': viewerArgs, 'computeUsage.month': usageMonthArgs, 'computeUsage.markups': viewerArgs,
-  'computeUsage.pendingMonths': usageMonthArgs, 'computeUsage.pendingViews': usageMonthArgs,
-  'computeUsage.attempts': usageAttemptsArgs,
-  'charges.mine': viewerArgs, 'charges.organization': billingOrganizationArgs, 'charges.runs': chargeRunsArgs, 'charges.balance': billingOrganizationArgs,
-  'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
-  'customBenchmarks.members': customMemberArgs, 'customBenchmarks.memberCount': customMemberArgs,
-  'customBenchmarks.memberDocuments': customMemberDocumentsArgs,
-  'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
-  'datasets.facets': viewerArgs, 'datasets.facetSummaries': viewerArgs,
-  'datasets.facetCounts': datasetFacetCountsArgs, 'datasets.facetState': viewerArgs,
-  'datasets.viewerOnlyFacetMemberCount': viewerArgs, 'datasets.searchWord': searchWordArgs, 'datasets.rounds': datasetArgs,
-  'canonicalBenchmarks.tasks': canonicalTaskArgs, 'canonicalBenchmarks.taskCount': canonicalTaskArgs,
-  'canonicalBenchmarks.membersByOrdinals': memberOrdinalArgs,
-  'canonicalBenchmarks.taskFacets': taskFacetArgs,
-};
+
 // Review note (STA-220): mirrors `ACTIVITY_WINDOW_DAYS = 30` in `ge_api/services/activity.py`
 // and `WINDOWS = [7, 30]` in `activity.tsx`; Node cannot share Python constants without a generated JSON artifact.
 /** Widest rolling plugin-launch window served to the owner's Activity section (30 days). */
@@ -494,7 +471,7 @@ function keyJoins(driver: string | null | undefined): (key?: string) => KeyJoin 
 }
 // Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names`, `datasetPipelines` and
 // `datasets.rounds`, open to any signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
-export const queries = defineQueries({
+export const coreQueryDefinitions = {
   datasetPipelines: {
     definitions: defineQuery(pipelineDefinitionsArgs, /** Active catalog rows, available to every signed-in account as REST is. */ ({args}) => {
       const rows = zql.datasetPipelineDefinitions.where('active', true).orderBy('catalogDatasetId', 'asc')
@@ -1075,4 +1052,108 @@ export const queries = defineQueries({
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
     }),
   },
-});
+};
+export const coreQueries = defineQueries(coreQueryDefinitions);
+
+/** The handler checks the same Zod instances Zero uses when it runs each query. */
+export const CORE_KEYED_QUERIES: Record<string, z.ZodType> = {};
+for (const [namespace, definitions] of Object.entries(coreQueryDefinitions)) {
+  for (const [name, definition] of Object.entries(definitions)) {
+    CORE_KEYED_QUERIES[`${namespace}.${name}`] = definition.validator as z.ZodType;
+  }
+}
+
+const scopedQuery = Symbol('viewer-scoped query');
+
+/** A Zero query definition paired with its required Zod validator and bound schema type. */
+export type ValidatedQueryDefinition<
+  TDef extends AnyQueryDefinition = AnyQueryDefinition,
+  TSchema extends ZeroSchema = ZeroSchema,
+> = TDef & {
+  readonly validator: z.ZodType;
+  readonly [scopedQuery]: true;
+  readonly $schema?: (schema: TSchema) => TSchema;
+};
+
+/** Two-level namespace map of validated extension query definitions (`namespace.query`) for one schema. */
+export type ValidatedQueryNamespaces<TSchema extends ZeroSchema = Schema> = {
+  readonly [namespace: string]: {
+    readonly [query: string]: ValidatedQueryDefinition<AnyQueryDefinition, TSchema>;
+  };
+};
+
+type CoreQueryTree = typeof coreQueries;
+
+/** Extension namespaces whose `namespace.query` keys match one schema and cannot collide with `coreQueries`. */
+export type ExtraQueryNamespaces<
+  T extends ValidatedQueryNamespaces<TSchema>,
+  TSchema extends ZeroSchema = Schema,
+> = {
+  readonly [NS in keyof T]: NS extends keyof CoreQueryTree
+    ? {readonly [K in keyof T[NS]]: K extends keyof CoreQueryTree[NS] ? never : ValidatedQueryDefinition<AnyQueryDefinition, TSchema>}
+    : {readonly [K in keyof T[NS]]: ValidatedQueryDefinition<AnyQueryDefinition, TSchema>};
+};
+
+/** Define one Zero query with its Zod argument validator and schema type bound on the returned definition. */
+export function defineValidatedQuery<
+  TInput extends ReadonlyJSONValue | undefined,
+  TOutput extends ReadonlyJSONValue | undefined,
+  TTable extends string,
+  TSchema extends ZeroSchema,
+  TReturn,
+>(
+  args: z.ZodType<TOutput, TInput>,
+  fn: (options: {args: TOutput; ctx: SyncContext}) => Query<TTable, TSchema, TReturn>,
+  authorize: (rows: Query<TTable, TSchema, TReturn>, ctx: SyncContext) => Query<TTable, TSchema, TReturn>,
+): QueryDefinition<TTable, TInput, TOutput, TReturn, SyncContext> & {
+  readonly validator: z.ZodType<TOutput, TInput>;
+  readonly [scopedQuery]: true;
+  readonly $schema?: (schema: TSchema) => TSchema;
+} {
+  /** Apply the extension's viewer policy on every transform, including after revocation. */
+  const scoped = (options: {args: TOutput; ctx: SyncContext}) => authorize(fn(options), options.ctx);
+  const definition = defineQuery(args, scoped as never) as QueryDefinition<TTable, TInput, TOutput, TReturn, SyncContext>;
+  return {...definition, validator: args, [scopedQuery]: true};
+}
+
+/** Shared core query builders and predicates supplied to private query extensions. */
+const coreQueryHelpers = {
+  /** Read the active query builder lazily so test mocks of `schema.ts` without `zql` stay loadable. */
+  get zql() { return zql; },
+  defineValidatedQuery,
+  viewerArgs,
+  lowerUuid,
+  ownedBy,
+  billingOwnedBy,
+};
+export type CoreQueryHelpers = typeof coreQueryHelpers;
+
+/** Derive both the Zero query tree and argument validator map from core queries and paired extensions. */
+export function composeQueries<
+  TSchema extends Schema = Schema,
+  const Extra extends ValidatedQueryNamespaces<TSchema> = ValidatedQueryNamespaces<TSchema>,
+>(
+  extra: Extra & ExtraQueryNamespaces<Extra, TSchema>,
+) {
+  const extraKeyed: Record<string, z.ZodType> = {};
+  for (const [namespace, entries] of Object.entries(extra)) {
+    for (const [name, definition] of Object.entries(entries)) {
+      const key = `${namespace}.${name}`;
+      if (Object.hasOwn(CORE_KEYED_QUERIES, key)) {
+        throw new Error(`Duplicate Zero query name: ${key}`);
+      }
+      extraKeyed[key] = definition.validator;
+    }
+  }
+  return {
+    queries: defineQueries(coreQueries, extra),
+    keyedQueries: {...CORE_KEYED_QUERIES, ...extraKeyed} as Readonly<Record<string, z.ZodType>>,
+  };
+}
+
+const extraQueries = createExtraQueries(coreQueryHelpers);
+const composedQueries = composeQueries<Schema, typeof extraQueries>(extraQueries);
+/** Active query argument validators for every authenticated query in this build. */
+export const KEYED_QUERIES: Readonly<Record<string, z.ZodType>> = composedQueries.keyedQueries;
+/** Active Zero query registry, composed from core queries and build-time private extensions. */
+export const queries = composedQueries.queries;

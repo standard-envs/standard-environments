@@ -310,7 +310,7 @@ export function useZeroListChange(): number | undefined {
   return useContext(ZeroListChangedContext);
 }
 
-type DisplayView = { addListener(listener: (row: unknown, resultType?: string) => void): () => void; destroy(): void };
+export type DisplayView = { addListener(listener: (row: unknown, resultType?: string) => void): () => void; destroy(): void };
 
 // Review (viewer-key follow-up), shown invalid: the key is only compared with itself, and a read with no id is disabled before it keys a snapshot,
 // so neither its name nor the old `null` against `""` changes what a read does; renaming it would touch every caller for no difference.
@@ -331,7 +331,7 @@ function useRestUntilZero<Answer>(key: string, { answer, reason }: { answer: Ans
 }
 
 /** A display read that REST answers once its replica has been silent past the deadline. */
-function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, scopeToListener = false, seenScope?: string) {
+export function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false, scopeToListener = false, seenScope?: string) {
   const key = useDeadlineKey(resourceKey);
   return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read, fallbackOnDisconnect, scopeToListener, seenScope), key, false, read);
 }
@@ -436,7 +436,7 @@ export type ZeroCustomBenchmark = {
   readonly behindForks?: { readonly ownerId: string; readonly hasUpdates: boolean } | null;
 };
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Check whether a Zero display answer is a revocation marker rather than a row. */
 export function isZeroRevoked(value: unknown): value is { zeroReadRevokedAt: number } {
@@ -1203,7 +1203,7 @@ export function useZeroReplica(): boolean {
 /** How a list read takes an empty or changing answer; each is off unless a list names it, and an empty answer is pending or an answer, never both.
  *  `read` names a read whose REST fallback is reported; an overlay that REST always answers beside leaves it out.
  *  Review finding shown invalid: names are free strings declared beside their query (ticket 02), so a lane adding a read edits no shared list. */
-type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string, toId: string) => boolean); readonly read?: string;
+export type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string, toId: string) => boolean); readonly read?: string;
   /** Stable per-query scope for client-level seen tracking when `read` is absent or shared across variants. */ readonly seenScope?: string;
   /** A list with an event-backed fallback must re-read after its replica disconnects. */ readonly fallbackOnDisconnect?: boolean;
   /** Accept only the current listener's rows and mark even a first complete absence for a fresh REST read. */ readonly scopeToListener?: boolean;

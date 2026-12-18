@@ -104,6 +104,27 @@ running product or its data.
    registrations. STA-1044 owns the private repository and pin, and STA-1046 owns
    web and Zero composition.
 
+   Web and Zero build-time seams (STA-1046) keep core definitions in place and pair each
+   surface with an empty extension module (`settings-extensions.ts`,
+   `settings-surface-extensions.tsx`, `nav-extensions.ts`, `schema-extensions.ts`,
+   `queries-extensions.ts`, `publication-extensions.ts`) and pure compose helpers
+   (`composeSettingsSections`, `composeSectionBodies`, `composeNav`, `buildProxyMatcher`,
+   `composeSchema`, `defineValidatedQuery`, `composeQueries`, `publicationDocument` options,
+   and an optional schema-bound `QueryRegistry` built via `createQueryRegistry(schema, buildExtra)` on `handleRequest`). `web/src/proxy.ts` keeps its Next.js static
+   `config.matcher` literal pinned to `buildProxyMatcher()`, `web/src/lib/zero-reads.tsx`
+   exports `useZeroDisplay`, `DisplayView`, `ZeroRowsOptions`, and `UUID_PATTERN`, and
+   `services/zero/src/schema.ts` and `queries.ts` build one typed Zero schema, `zql`
+   builder, `DefaultTypes`, query tree, and `publication.json` per build.
+   Navigation preserves core routes. Repeated extension links share one entry that
+   requires every registered visibility predicate. Each extension query supplies a viewer
+   policy that the query builder applies on every transform. Publication grants combine core and extension columns.
+   `composeSettingsSections` throws on duplicate section IDs across core and extensions,
+   `settings-surface.tsx` verifies 1:1 section/body parity at module load (and
+   `SettingsSurface` renders only the verified module-level composition),
+   `createQueryRegistry` constrains its schema to extend core `Schema`, and
+   `composeQueries` throws on core `namespace.query` collisions; table/relationship
+   uniqueness and core keyed-query parity are checked by tests.
+
 4. **One database.** Production keeps one database and one assembled Alembic head. The
    existing migration lineage is carried forward in the private build. Production is never
    restamped, and customer data is never recreated: identifiers, memberships, historical
