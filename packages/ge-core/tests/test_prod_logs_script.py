@@ -12,7 +12,7 @@ import stat
 import subprocess
 import sys
 from collections.abc import Iterator
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -57,11 +57,14 @@ class FakeLogging:
         """Record queries against the supplied entries after any simulated failures."""
         self.mod, self.entries, self.fail = mod, entries, fail
         self.queries: list[str] = []
+        self.calls: list[list[str]] = []
 
     def __call__(self, args: list[str]) -> str:
+        """Answer one gcloud read from the entries, keeping its full arguments."""
         if self.fail:
             self.fail -= 1
             raise subprocess.CalledProcessError(1, ["gcloud"], "", "token expired")
+        self.calls.append(args)
         query = args[2]
         self.queries.append(query)
         after = self.mod.ns(query.split('receiveTimestamp>"')[1].split('"')[0])
@@ -354,6 +357,7 @@ def test_a_burst_sharing_one_receive_time_is_read_in_one_call(tmp_path: Path) ->
 
     assert len(_lines(tmp_path / "prod-api-2026-09-29.log")) == 1500
     assert len(fake.queries) == 1
+    assert not [a for call in fake.calls for a in call if a.startswith("--limit")]
 
 
 def test_a_backlog_drains_before_the_stream_sleeps(
@@ -481,13 +485,17 @@ def test_a_stop_during_the_write_still_saves_the_cursor(
     # Ctrl-C must reach Python's own handler whatever a sibling test left behind.
     previous = signal.signal(signal.SIGINT, signal.default_int_handler)
     blocked = signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
-    floor = mod.ns("2026-09-29T19:50:00Z")
+    # The window reaches the 19:59:01 entry, so the interrupt hits a nonempty append.
+    floor = mod.ns("2026-09-29T19:58:00Z")
     with pytest.raises(KeyboardInterrupt):
         mod.poll(fake, "p", "vm", mod.Cursor.load(state, floor), mod.ns(NOON),
                  tmp_path, state)  # fmt: skip
     signal.signal(signal.SIGINT, previous)
     signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
     monkeypatch.setattr(mod, "append", write)
+    saved = json.loads(state.read_text())
+    assert "a" in saved["seen"]
+    assert "pending" not in saved
 
     mod.poll(fake, "p", "vm", mod.Cursor.load(state, floor), mod.ns(NOON), tmp_path)
 
@@ -547,6 +555,44 @@ def test_a_bad_since_is_a_usage_error(
             mod.main(["p", "vm", "--since", bad, "--once"])
         assert exited.value.code == 2
     assert "use 30s, 10m, 2h or 1d" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", ["--days", "--max-mb"])
+def test_a_negative_retention_limit_is_a_usage_error_and_prunes_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+) -> None:
+    """CodeRabbit: `--days -1` or `--max-mb -1` made `--prune` delete today's logs."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
+    log = tmp_path / f"prod-api-{datetime.now(UTC).date().isoformat()}.log"
+    log.write_bytes(b"x")
+
+    for bad in ("-1", "2.5", "x"):
+        with pytest.raises(SystemExit) as exited:
+            mod.main(["--prune", flag, bad])
+        assert exited.value.code == 2
+
+    assert "0 or more" in capsys.readouterr().err
+    assert log.read_bytes() == b"x"
+
+
+@pytest.mark.parametrize("flag", ["--days", "--max-mb"])
+def test_zero_is_a_valid_retention_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    """CodeRabbit: `--days 0` keeps today's logs and `--max-mb 0` keeps empty ones."""
+    mod = _load()
+    monkeypatch.setattr(mod, "LOGS", tmp_path)
+    monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
+    log = tmp_path / "prod-api-2999-12-31.log"
+    log.touch()
+
+    assert mod.main(["--prune", flag, "0"]) == 0
+    assert log.exists()
 
 
 def test_a_crash_inside_the_append_is_undone_on_restart(

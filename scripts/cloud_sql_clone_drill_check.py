@@ -186,6 +186,10 @@ async def app(conn: Any, out: dict[str, Any]) -> None:
     except asyncpg.UndefinedTableError:
         out["read_grant"] = "not tried: public has no alembic_version"
     except asyncpg.InsufficientPrivilegeError:
+        # Review, shown invalid: the login joins cloudsqlsuperuser; the 2026-12-03 drill
+        # ran this grant on its clone, then read the Alembic head (clone-drill runbook).
+        # A refused grant is kept in read_grant, and failure() fails the run when the
+        # Alembic head is missing or empty.
         try:
             await conn.execute("GRANT pg_read_all_data TO CURRENT_USER")
             granted = True
