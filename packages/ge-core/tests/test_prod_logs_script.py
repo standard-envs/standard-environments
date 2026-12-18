@@ -60,6 +60,7 @@ class FakeLogging:
         self.calls: list[list[str]] = []
 
     def __call__(self, args: list[str]) -> str:
+        """Answer one gcloud read from the entries, keeping its full arguments."""
         if self.fail:
             self.fail -= 1
             raise subprocess.CalledProcessError(1, ["gcloud"], "", "token expired")

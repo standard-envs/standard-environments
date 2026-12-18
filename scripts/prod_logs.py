@@ -352,6 +352,7 @@ def _non_negative(value: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Prune old logs with `--prune`, else stream one instance's logs into LOGS."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", nargs="?")
     parser.add_argument("instance", nargs="?")
