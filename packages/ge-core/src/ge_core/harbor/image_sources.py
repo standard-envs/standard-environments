@@ -27,6 +27,7 @@ from ge_core.task_tree import TaskPath
 POLICY = IMAGE_POLICY_ON_DEMAND
 EXECUTED_COMPOSE_FILE = "docker-compose.yaml"
 _FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
+_LITERAL_PLATFORM = re.compile(r"[a-z0-9_.-]+(?:/[a-z0-9_.-]+){1,2}")
 _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))")
 _ARG_REFERENCE = re.compile(
     r"\$(?:\{([A-Za-z_][A-Za-z_0-9_]*)|([A-Za-z_][A-Za-z_0-9]*))"
@@ -331,6 +332,29 @@ def contained[P: TaskPath](root: P, path: P) -> P:
     if not resolved.is_relative_to(root.resolve()):
         raise ImageSourceError(f"build path escapes task bundle: {path.name}")
     return resolved
+
+
+def dockerfile_stage_platforms(
+    text: str,
+) -> list[tuple[int, str | None, str, str | None]]:
+    """Return each FROM's index, alias, raw source and literal platform, if any."""
+    stages: list[tuple[int, str | None, str, str | None]] = []
+    with image_work_budget() as budget:
+        for line in _dockerfile_instructions(text):
+            match = _FROM.match(line)
+            if not match:
+                continue
+            source, alias = match.groups()
+            budget.candidate(source)
+            if alias:
+                budget.candidate(alias)
+            # The optional platform flag precedes the scanner's first capture.
+            raw = line[: match.start(1)].partition("=")[2].strip()
+            if raw:
+                budget.candidate(raw)
+            platform = raw if _LITERAL_PLATFORM.fullmatch(raw) else None
+            stages.append((len(stages), alias, source, platform))
+    return stages
 
 
 def dockerfile_dependencies(

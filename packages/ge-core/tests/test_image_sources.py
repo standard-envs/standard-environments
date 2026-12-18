@@ -5,10 +5,13 @@ import pytest
 import yaml
 
 from ge_core.harbor.image_sources import (
+    ImageReferenceBudgetError,
     ImageSourceError,
     compose_builds,
     dockerfile_bases,
     dockerfile_dependencies,
+    dockerfile_stage_platforms,
+    image_work_budget,
     inspect_image_sources,
 )
 from ge_core.harbor.source_environment import task_build_role
@@ -842,6 +845,100 @@ def test_compose_builds_names_each_build_service_with_its_args_and_target() -> N
         ("collector", "environment/collector/Dockerfile", {}, None),
         ("side", "environment/side/x.Dockerfile", {"BASE": "b:1", "N": "2"}, "final"),
     ]
+
+
+def test_a_stage_records_its_index_alias_source_and_stated_platform() -> None:
+    """Each FROM keeps its stage index, alias, source and only a platform it states."""
+    text = "FROM --platform=linux/arm64 alpine:3 AS base\nFROM base AS app\n"
+    assert dockerfile_stage_platforms(text) == [
+        (0, "base", "alpine:3", "linux/arm64"),
+        (1, "app", "base", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "linux",
+        "linux/amd64/v8/extra",
+        "linux//amd64",
+        "/amd64",
+        "linux/amd64/",
+        "linux/arm64!",
+        "linux/AMD64",
+        'linux/"arm64"/v8',
+    ],
+)
+def test_stage_platform_requires_two_or_three_literal_parts(invalid: str) -> None:
+    """Malformed flags leave the stage intact and the following variant independent."""
+    text = f"FROM --platform={invalid} app AS build\nFROM --platform=linux/arm/v7 build"
+    assert dockerfile_stage_platforms(text) == [
+        (0, "build", "app", None),
+        (1, None, "build", "linux/arm/v7"),
+    ]
+
+
+def test_stage_arguments_remain_raw_in_sources_and_unknown_in_platforms() -> None:
+    """Even a declared default cannot turn a variable into a literal platform."""
+    text = (
+        "ARG BASE=alpine:3\nARG P=linux/amd64\nARG P=linux/arm64\n"
+        "ARG NESTED=${P}\nARG SUFFIX=\n"
+        "FROM --platform=$P ${BASE} AS chosen\n"
+        "FROM --platform=${NESTED} chosen\n"
+        "FROM --platform=linux/arm64${SUFFIX} alpine${SUFFIX}:3\n"
+        "FROM --platform=$BUILDPLATFORM native\n"
+        "FROM --platform=$TARGETOS/$TARGETARCH target\n"
+        "FROM --platform=${MISSING} $UNKNOWN\n"
+    )
+    assert dockerfile_stage_platforms(text) == [
+        (0, "chosen", "${BASE}", None),
+        (1, None, "chosen", None),
+        (2, None, "alpine${SUFFIX}:3", None),
+        (3, None, "native", None),
+        (4, None, "target", None),
+        (5, None, "$UNKNOWN", None),
+    ]
+
+
+def test_stage_platforms_follow_logical_instructions() -> None:
+    """A continued FROM counts once and a heredoc body contributes no stages."""
+    text = (
+        "from --platform=linux/x86_64 \\\n  image as Build\n"
+        "RUN cat <<EOF\nFROM --platform=linux/amd64 fake\nEOF\n"
+        "FROM --platform=os-1/arch_2/v1.0 Build\n"
+    )
+    assert dockerfile_stage_platforms(text) == [
+        (0, "Build", "image", "linux/x86_64"),
+        (1, None, "Build", "os-1/arch_2/v1.0"),
+    ]
+
+
+def test_a_quoted_platform_is_kept_unresolved() -> None:
+    """Quotes around a platform are not a platform, so the stage records none."""
+    text = 'FROM --platform="linux/arm64" alpine:3 AS base\n'
+    assert dockerfile_stage_platforms(text) == [(0, "base", "alpine:3", None)]
+
+
+@pytest.mark.parametrize(
+    "stage", ["FROM app AS builder", "FROM alpine", "FROM --platform=linux/arm app"]
+)
+def test_stage_fields_use_the_candidate_budget(stage: str, monkeypatch) -> None:
+    """An oversized alias, source or platform exceeds the shared reference budget."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_REF_BYTES", 3)
+    with (
+        pytest.raises(ImageReferenceBudgetError, match="byte budget"),
+        image_work_budget(),
+    ):
+        dockerfile_stage_platforms(stage)
+
+
+def test_dockerfile_bases_names_the_image_when_a_platform_is_stated() -> None:
+    """A platform flag does not change the image the existing scan reports."""
+    assert dockerfile_bases("FROM --platform=linux/arm64 a:1 AS s\nFROM s\n") == (
+        "a:1",
+    )
 
 
 def test_dockerfile_bases_falls_back_to_the_from_scan() -> None:

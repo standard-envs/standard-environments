@@ -1,0 +1,7 @@
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "codex/sta-990-dockerfile-stage-platforms"
+  at: "2026-12-18T21:23:00.149431Z"
+  kind: reread
+  status: pass
+  method: "Compared the stage paragraph with _FROM, _LITERAL_PLATFORM, dockerfile_stage_platforms and the candidate byte checks in image_sources.py. This reread covers that paragraph alone."
+  details: "The parser preserves source tokens and records a literal platform with two or three matching components, leaving other platforms unknown."
