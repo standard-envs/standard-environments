@@ -1638,7 +1638,8 @@ answers 404 unless the owner can sign in and has a saved API key by that name th
 it no gateway lines), and otherwise
 records the key in `gateway_key_credentials` and sets its tracked name only if it is NULL. It writes
 the current name on the live gateway only when that name matches the tracked name; a pending rename
-therefore waits for the worker before the new name resolves. The callback carries no gateway identity,
+therefore queues another worker ask; the new name resolves after the worker processes it. The callback
+carries no gateway identity,
 so first use on a retained gateway is not repaired by this path. After its write, the API rereads the
 key and blanks its written name on live if the name changed or the key was revoked; a failed blank is reported. If the worker
 has already advanced the tracked name, its ask carries no superseded name to retry that failed blank.

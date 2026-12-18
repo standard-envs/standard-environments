@@ -355,6 +355,8 @@ async def settle_saved_key(
         ):
             return True
         if first_use and held.synced_name != credential.label:
+            session.add(GatewaySyncAsk(kind="saved_key", subject=str(credential_id)))
+            await session.commit()
             return True
         state = _saved_key_state(credential)
         # With own-key routing off only a revoke reaches the gateway.

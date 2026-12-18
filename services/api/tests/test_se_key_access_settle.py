@@ -946,6 +946,31 @@ async def test_live_first_use_does_not_lose_the_retained_gateways_old_name(
     assert ("retire", A_OLD_GATEWAY, old) in calls
 
 
+async def test_first_use_with_a_pending_rename_asks_the_worker_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rename drained before registration must still reach the worker."""
+    credential = _credential(label="new_name")
+    held = _held(credential, synced_name="old_name")
+    session = _vault([], credential, held)
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
+    )
+
+    assert await se_key_access.hold_on_first_use(
+        session, _lifecycle([]), _store(), user_id=USER, name="old_name"
+    )
+
+    asks = _added(session)
+    assert len(asks) == 1
+    assert isinstance(asks[0], GatewaySyncAsk)
+    assert (asks[0].kind, asks[0].subject) == (
+        "saved_key",
+        str(credential.credential_id),
+    )
+    assert session.commit.await_count == 2
+
+
 @pytest.mark.parametrize("worker_first", [False, True])
 async def test_first_use_and_worker_preserve_the_old_name_until_all_retirements(
     monkeypatch: pytest.MonkeyPatch, worker_first: bool
