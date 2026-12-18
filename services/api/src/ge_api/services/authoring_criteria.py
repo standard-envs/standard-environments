@@ -372,6 +372,7 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     if not isinstance(judge_table, Mapping) or not isinstance(criterion_tables, list):
         raise ValueError("judge rubric is invalid")
     # The pinned RewardKit refuses unknown keys at discovery; refuse them here first.
+    from rewardkit.agents import known_agents
     from rewardkit.models import JudgeTomlConfig, normalize_aggregation
     from rewardkit.reward import _validate_weights
     from rewardkit.runner import _build_criteria_from_toml
@@ -384,15 +385,19 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
         (item.weight for item in validated.criterion),
         normalize_aggregation(validated.scoring.aggregation),
     )
-    if (
-        validated.scoring.aggregation.replace("-", "_") == "required_pass"
-        and all(item.optional for item in runtime_criteria)
-    ) or (
-        validated.judge.judge not in {"claude-code", "codex"}
-        and validated.judge.mode == "batched"
-        and any(item.files for item in validated.criterion)
+    if validated.scoring.aggregation.replace("-", "_") == "required_pass" and all(
+        item.optional for item in runtime_criteria
     ):
         raise ValueError("judge rubric is invalid")
+    if validated.judge.mode == "batched" and any(
+        item.files for item in validated.criterion
+    ):
+        # RewardKit resolves an omitted judge at launch. Preserve its files without
+        # inventing a model judge that cannot read per-criterion files in a batch.
+        if validated.judge.judge is None:
+            return _source_judge_criteria(validated, runtime_criteria, path)
+        if validated.judge.judge not in known_agents():
+            raise ValueError("judge rubric is invalid")
     if validated.scoring.aggregation.replace("-", "_") not in _AGGREGATIONS or any(
         item.type == "rubric" or item.weight < 0 for item in validated.criterion
     ):
