@@ -273,7 +273,11 @@ async def test_task_detail_returns_null_for_the_legacy_bundle_url(
     monkeypatch.setattr(
         tasks,
         "read_task_capabilities",
-        AsyncMock(return_value=SimpleNamespace(can_run=True, can_save_private=True)),
+        AsyncMock(
+            return_value=SimpleNamespace(
+                can_run=True, can_run_gate=True, can_save_private=True
+            )
+        ),
     )
     monkeypatch.setattr(
         tasks,

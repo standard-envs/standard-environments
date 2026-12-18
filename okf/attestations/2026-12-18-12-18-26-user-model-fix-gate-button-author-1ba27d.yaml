@@ -1,0 +1,77 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent10/12-18-26-user-model-fix-gate-button-author"
+  at: "2026-12-18T18:05:13.211060Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because okf/architectures/run-submission.md changed (one sentence on can_run_gate). Searched this note for can_run, can_run_gate, can_save_private, task_capabilities, TaskDetail, TaskWorkspace, Run gate, gate button and Run nop: no hits. The 4 run-submission.md links are unrelated citations. The rest of the note was not read."
+  details: "Gate capability can_run_gate added to task reads and the workbench gate button; this note does not describe it."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent10/12-18-26-user-model-fix-gate-button-author"
+  at: "2026-12-18T18:05:15.666439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because okf/architectures/run-submission.md changed (one sentence on can_run_gate). Searched this note for can_run, can_run_gate, can_save_private, task_capabilities, TaskDetail, TaskWorkspace, Run gate, gate button and Run nop: no hits. The single run-submission.md hit is a shared run_scrubber citation at line 94. The rest of the note was not read."
+  details: "Gate capability can_run_gate added to task reads and the workbench gate button; this note does not describe it."
+- note: "okf/architectures/task-qa.md"
+  by: "agent10/12-18-26-user-model-fix-gate-button-author"
+  at: "2026-12-18T18:05:18.133614Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because okf/architectures/run-submission.md changed (one sentence on can_run_gate). Searched this note for can_run, can_run_gate, can_save_private, task_capabilities, TaskDetail, TaskWorkspace, Run gate, gate button and Run nop: hits only at lines 124, 146, 1078 and 1108 for workspace_errors.py, task-qa workspace.tsx, and draft/workspace transactions with no gate capability text. The 3 run-submission.md links are unrelated. The rest of the note was not read."
+  details: "Gate capability can_run_gate added to task reads and the workbench gate button; this note does not describe it."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent10/12-18-26-user-model-fix-gate-button-author"
+  at: "2026-12-18T18:05:20.584344Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because okf/architectures/run-submission.md changed (one sentence on can_run_gate). Searched this note for can_run, can_run_gate, can_save_private, task_capabilities, TaskDetail, TaskWorkspace, Run gate, gate button and Run nop: no hits; run-submission.md appears only as a source link and prior attestation text. The rest of the note was not read."
+  details: "Gate capability can_run_gate added to task reads and the workbench gate button; this note does not describe it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent10/12-18-26-user-model-fix-gate-button-author"
+  at: "2026-12-18T18:05:23.081922Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because okf/architectures/run-submission.md changed (one sentence on can_run_gate). Searched this note for can_run, can_run_gate, can_save_private, task_capabilities, TaskDetail, TaskWorkspace, Run gate, gate button and Run nop: no hits; run-submission.md appears only as a source link and prior attestation text. The rest of the note was not read."
+  details: "Gate capability can_run_gate added to task reads and the workbench gate button; this note does not describe it."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent10/12-18-26-user-model-fix-gate-button-author"
+  at: "2026-12-18T18:05:25.550849Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because okf/datasets/custom-benchmarks.md changed (added can_run_gate to the shared task_capabilities projection). Searched this note for can_run, can_run_gate, can_save_private, task_capabilities, TaskDetail, TaskWorkspace, Run gate, gate button and Run nop: no hits; custom-benchmarks.md hits are leaderboard/listing citations. The rest of the note was not read."
+  details: "Task capability projection gained can_run_gate; this note does not describe it."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent10/12-18-26-user-model-fix-gate-button-author"
+  at: "2026-12-18T18:05:28.005946Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because okf/datasets/custom-benchmarks.md changed (added can_run_gate to the shared task_capabilities projection). Searched this note for can_run, can_run_gate, can_save_private, task_capabilities, TaskDetail, TaskWorkspace, Run gate, gate button and Run nop: no hits; the custom-benchmarks.md hit is fork-lineage text. The rest of the note was not read."
+  details: "Task capability projection gained can_run_gate; this note does not describe it."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent10/12-18-26-user-model-fix-gate-button-author"
+  at: "2026-12-18T18:05:30.525787Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because okf/datasets/custom-benchmarks.md changed (added can_run_gate to the shared task_capabilities projection). Searched this note for can_run, can_run_gate, can_save_private, task_capabilities, TaskDetail, TaskWorkspace, Run gate, gate button and Run nop: no hits; custom-benchmarks.md appears only as a source resource. The rest of the note was not read."
+  details: "Task capability projection gained can_run_gate; this note does not describe it."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "agent10/12-18-26-user-model-fix-gate-button-author"
+  at: "2026-12-18T18:05:32.997315Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because services/api/tests/test_task_archive.py changed (its read_task_capabilities mock gained can_run_gate). Searched this note for can_run, can_run_gate, can_save_private, task_capabilities, TaskDetail, TaskWorkspace, Run gate, gate button and Run nop: no hits; test_task_archive.py appears only in covers at line 18. Read lines 1-80; the archive download text is unchanged. The rest of the note was not read."
+  details: "Test mock only; archive download behavior unchanged."
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "agent10/12-18-26-user-model-fix-gate-button-author"
+  at: "2026-12-18T18:05:35.455092Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because web/src/data/authoring-client.ts changed (accepted and mapped can_run_gate in loadTaskPreviewWorkspace). Searched this note for can_run, can_run_gate, can_save_private, TaskDetail, TaskWorkspace, Run gate and gate button: no hits; authoring-client.ts appears only in sources at line 11. Read lines 1-60; the retired app selector path is unchanged. The rest of the note was not read."
+  details: "Workspace read gained can_run_gate; ADR-0050 selector retirement unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/12-18-26-user-model-fix-gate-button-author"
+  at: "2026-12-18T18:13:49.191612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because services/api/src/ge_api/docs_seed/workbench.json changed (Run gate paragraph gained who may run it). Searched this note for gate, Run gate, nop, oracle, workbench-gate-checks, settings-billing-organizations and who may: hits are unrelated gateway/Workbench guide content at lines 70-136, 224 and 330-347; no sentence describes who may run Run gate or the edited Settings block. Read the Workbench guide paragraphs at lines 330-348. The rest of the note was not read."
+  details: "Workbench and Settings in-app guides now state the author/admin rule with the benchmark-reference exception; docs-authoring prose does not describe that text."

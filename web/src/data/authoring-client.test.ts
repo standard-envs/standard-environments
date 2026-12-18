@@ -404,6 +404,49 @@ it("carries the task's continuation default to the launch toggle", async () => {
   expect(workspace.task.canRun).toBe(false);
 });
 
+it("carries the server's gate-spend permission separately from task execution", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        task: {
+          task_id: TASK_ID,
+          org: "acme",
+          name: "ledger",
+          version: 1,
+          digest: `sha256:${"a".repeat(64)}`,
+          state: "accepted",
+          provenance: "contributed",
+          visibility: "private",
+          contributor_id: "author",
+          title: "Ledger reconciliation",
+          domain: null,
+          task_format_version: "1.4",
+          profile_version: null,
+          app_slugs: [],
+          created_at: "2026-08-21T12:00:00Z",
+          validity_gate: null,
+          author_run_status: "not_applicable",
+        },
+        validity_gate: null,
+        instruction: "Reconcile the ledger.",
+        task_toml: "[environment]\ncpus = 2\n",
+        config: { environment: { cpus: 2 } },
+        verifier_modes: { task: "shared", steps: [] },
+        criteria: { aggregation: "weighted_mean", criteria: [] },
+        can_edit: false,
+        can_run: true,
+        can_run_gate: false,
+      }),
+    ),
+  );
+
+  const { task } = await loadTaskPreviewWorkspace(TASK_ID);
+
+  expect(task.canRun).toBe(true);
+  expect(task.canRunGate).toBe(false);
+});
+
 it("carries the raw task.toml and its parsed config for the task.toml panel", async () => {
   vi.stubGlobal(
     "fetch",

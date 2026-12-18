@@ -246,7 +246,7 @@ edit or delete them. A `personal` or `internal` organization opens nothing.
   benchmark is also open to that benchmark's owner and the people it is shared with, as any
   run on it is.
 - **Unsaved drafts stay hidden**, and only a task's author or an admin starts its gate or
-  Harbor checks.
+  Harbor checks (anyone, on a benchmark reference task).
 
 The rule is written twice, and the two must agree:
 

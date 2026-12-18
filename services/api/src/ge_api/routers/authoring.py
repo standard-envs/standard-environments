@@ -298,6 +298,7 @@ async def read_task_workspace(
         can_edit=workspace.can_edit,
         can_save_private=workspace.can_save_private,
         can_run=workspace.can_run,
+        can_run_gate=workspace.can_run_gate,
     )
 
 

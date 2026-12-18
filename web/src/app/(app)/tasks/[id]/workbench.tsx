@@ -732,7 +732,7 @@ export function Workbench({
       <GatePanel
         checks={task.gate}
         outcome={task.gateOutcome ?? null}
-        canRun={capabilities.canWrite && gateOfferable && runGate !== undefined}
+        canRun={task.canRunGate === true && gateOfferable && runGate !== undefined}
         onRunGate={runGate}
         runError={run.error?.message ?? null}
       />

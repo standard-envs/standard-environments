@@ -450,6 +450,7 @@ class TaskDetail(TaskRead):
 
     can_save_private: bool = False
     can_run: bool = False
+    can_run_gate: bool = False
 
     validity_gate: ValidityGateRead | None = None
     credential_provenance: CredentialProvenanceRead = Field(

@@ -435,6 +435,7 @@ async def get_task(
     detail = TaskDetail.model_validate(task)
     capabilities = await read_task_capabilities(session, task, principal)
     detail.can_run = capabilities.can_run
+    detail.can_run_gate = capabilities.can_run_gate
     detail.can_save_private = capabilities.can_save_private
     await attach_task_taxonomy(session, [detail])
     await attach_run_readiness(session, [task], [detail])
