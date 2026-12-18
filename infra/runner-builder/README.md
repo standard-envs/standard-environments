@@ -121,24 +121,29 @@ second create. Duplicate hints cannot authorize or identify a build.
    as a symlink. It records in `signer-rollback` there the prior link target,
    whether the unit file existed, its activity, and every symlink to the unit
    under `/etc/systemd/system` and `/run/systemd/system` (wants, requires and
-   alias links), and publishes the record by rename once complete.
+   alias links). It publishes the record by rename once complete.
    If switching the link, installing the unit, reloading systemd, enabling the
    signer or starting it fails, or HUP, INT or TERM arrives meanwhile, the
    installer replays that record. It restores or removes the link. While a unit
    file is present, it stops the signer if the record says it was not running,
    then disables it. It restores or removes the unit file, recreates exactly the
    recorded symlinks and reloads systemd, then restarts the signer only if the
-   record says running. The replay never runs `systemctl enable`, so an enabled,
-   disabled, runtime-enabled, aliased, linked or static unit comes back as it
-   was. A mask (a symlink to `/dev/null`) is not recorded or restored.
+   record says running. Because the replay recreates the symlinks instead of
+   running `systemctl enable`, and the unit copy keeps a linked unit as a
+   symlink, an enabled, disabled, runtime-enabled, aliased, linked or static unit
+   comes back as it was. A mask (a symlink to `/dev/null`) is not recorded or
+   restored.
    A missing unit file or a missing link records the signer as stopped.
    Otherwise it is recorded as stopped only when `systemctl is-active` exits 3
    (inactive, starting, failed or auto-restarting) or 4 (unit unknown). A failed
    query counts as running, which keeps a serving signer up but can start one an
    operator had stopped.
-   If the installer was killed or a replay step failed, the record stays; address
-   the service error and rerun this step. Every run, `prepare` included, replays
-   a surviving record right after taking the lock, before any setup.
+   If the installer was killed or a replay step other than the restart failed,
+   the record stays; address the error and rerun this step. Every run, `prepare`
+   included, replays a surviving record right after taking the lock, before any
+   setup. A failed restart in the replay prints `runner signer rollback restart
+   failed` and removes the record, so later runs go on to setup and install.
+   The operator must repair a failed rollback restart.
    Activating a different revision retains the current and preceding managed
    checkouts and removes older registered revision worktrees. Reinstalling the
    active revision skips worktree removal, so older registered checkouts remain.

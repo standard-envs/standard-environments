@@ -88,7 +88,8 @@ seconds on 2026-10-07 and the builder looped on that deadline while runs waited.
 If switching the release link, installing the unit, reloading systemd, enabling it or starting it fails, or HUP, INT or TERM arrives,
 the installer replays the prior checkout link, unit file, unit symlinks and running state it saved before its first change,
 in `/var/cache/ge-runner-release` (`signer-rollback` and `signer-unit.previous`). It recreates the recorded symlinks under `/etc/systemd/system` and `/run/systemd/system` itself instead of running `systemctl enable`, and does not record or restore a mask. A failed `is-active` query counts as running.
-A kill or a failed replay step keeps the record, and the next run, `prepare` included, replays it right after taking the lock, before any setup. Successful activation of a different revision keeps
+A kill or a failed replay step other than the restart keeps the record, and the next run, `prepare` included, replays it right after taking the lock, before any setup.
+A failed restart in the replay prints `runner signer rollback restart failed` and removes the record, so later runs go on to install; the operator repairs the signer. Successful activation of a different revision keeps
 current and preceding managed checkouts and removes older registered revisions.
 Reinstalling the active revision skips worktree removal, so older registered
 checkouts remain. Both cases prune the uv cache; cleanup failure warns without

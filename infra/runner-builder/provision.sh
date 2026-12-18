@@ -20,8 +20,8 @@ finish_activation() {
   rm -f "${backup}"
 }
 
-# Replay the recorded link, unit file, activity and unit links. Each step repeats safely,
-# so a failed or killed replay keeps the record and the next locked run replays it.
+# Replay the recorded release link, unit file, activity and unit symlinks. Each step repeats
+# safely; a kill or a failed step other than the restart keeps the record for the next run.
 restore_signer() {
   [[ -f "${snapshot}" ]] || return 0
   local record entry path
@@ -45,8 +45,8 @@ restore_signer() {
   if [[ "${file}" == present ]]; then
     cp -P -p "${backup}" "${unit}"
   fi
-  # Recreate the recorded links themselves, never through enable, so runtime and alias links
-  # and a linked unit come back as they were.
+  # Recreate the recorded symlinks directly, never through enable, so runtime and alias links
+  # come back as they were.
   for entry in "${record[@]:3}"; do
     path=${entry%% *}
     mkdir -p "${path%/*}"
@@ -54,7 +54,7 @@ restore_signer() {
   done
   systemctl daemon-reload
   if [[ "${activity}" == active ]]; then
-    systemctl restart ge-runner-image-builder
+    systemctl restart ge-runner-image-builder || echo "runner signer rollback restart failed" >&2
   fi
   finish_activation
   echo "runner signer restored previous configuration" >&2
@@ -171,11 +171,12 @@ if [[ -L /srv/ge-runner-release ]]; then
   previous_release=$(readlink -f /srv/ge-runner-release)
 fi
 prior_file=absent prior_activity=inactive
+# A mask (a link to /dev/null) is no unit file: install replaces it, as on main (out of scope).
 if [[ -f "${unit}" ]]; then
   cp -P -p "${unit}" "${backup}"
   prior_file=present
-  # Exit 3 also covers activating and auto-restart. Recording those as running would make the
-  # replay restart a crash-looping release; that fails, and every later run stops at the replay.
+  # Exit 3 also covers activating and auto-restart, recorded as stopped so the replay does not
+  # restart a crash-looping release that would only fail again.
   status=0
   systemctl is-active --quiet ge-runner-image-builder || status=$?
   if [[ -n "${previous_release}" ]] && (( status != 3 && status != 4 )); then

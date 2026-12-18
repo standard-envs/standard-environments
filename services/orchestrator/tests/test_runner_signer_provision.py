@@ -676,7 +676,6 @@ def test_interrupted_activation_restores_the_recorded_state(
         ("absent", "KILL", False),
         ("active", "KILL", False),
         ("absent", "TERM", True),
-        ("active", "TERM", True),
     ],
 )
 def test_interrupted_restart_restores_signer_activity(
@@ -737,6 +736,48 @@ def test_interrupted_restart_restores_signer_activity(
         assert _wanted(installed).is_symlink()
     assert not marker.exists()
     assert not (cache / "uv-calls").exists()
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize("signal", ["TERM", "KILL"])
+def test_failed_rollback_restart_warns_and_frees_later_runs(
+    provision_activation_host, signal
+):
+    """A prior signer that cannot restart warns once; the record no longer blocks."""
+    executable, env, current, old, installed, active, _, cache = (
+        provision_activation_host
+    )
+    unit = installed / "ge-runner-image-builder.service"
+    previous = unit.read_text()
+    marker = cache / "signer-rollback"
+    env["FAIL_CANDIDATE"] = "0"
+    first = subprocess.run(
+        ["bash", str(executable)],
+        env={**env, "AFTER_RESTART": signal, "FAIL_RECOVERY": "restart"},
+        capture_output=True,
+        text=True,
+    )
+    if signal == "TERM":
+        assert first.returncode == 1, first.stderr
+        assert "runner signer rollback restart failed" in first.stderr
+        assert not marker.exists()
+        assert current.resolve() == old
+        assert unit.read_text() == previous
+        assert _wanted(installed).is_symlink()
+        return
+    assert first.returncode == -9, first.stderr
+    assert marker.exists()
+    retry = subprocess.run(
+        ["bash", str(executable)],
+        env={**env, "FAIL_RECOVERY": "restart"},
+        capture_output=True,
+        text=True,
+    )
+    assert retry.returncode == 0, retry.stderr
+    assert "runner signer rollback restart failed" in retry.stderr
+    assert current.resolve() == Path(env["RELEASE"])
+    assert active.read_text() == unit.read_text() != previous
+    assert not marker.exists()
 
 
 @pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
