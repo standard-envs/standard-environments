@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import ComputeMarkup, ComputePrice, TransferUsageEvent
 from ge_api.routers import skill_overlays
+from ge_api.services.compute_accounting import Markup, compute_accounting_scope
 from ge_api.services.local_transfer import LocalTransfer, record_upload
 from ge_api.services.transfer_metering import (
     MeteredResponse,
@@ -362,6 +363,26 @@ async def test_recorder_rejects_negative_bytes() -> None:
     with pytest.raises(ValueError, match="non-negative"):
         await record_transfer_event(session, _meta(), -1)
     session.scalar.assert_not_awaited()
+
+
+async def test_transfer_charge_ignores_a_bound_compute_accounting_markup() -> None:
+    """A bound compute policy does not change transfer pricing; the stored public
+    markup applies until STA-1050 moves transfer pricing and charges."""
+    session = _FakeSession(prices=[_price_row()], markup=_markup_row("1.25"))
+    policy = SimpleNamespace(
+        current_markup=AsyncMock(
+            return_value=Markup(UUID(int=9), Decimal("9"), date(2026, 12, 18))
+        )
+    )
+
+    with compute_accounting_scope(cast(Any, policy)):
+        recorded = await record_transfer_event(
+            cast(AsyncSession, session), _meta(), ONE_GIB, occurred_at=NOW
+        )
+
+    assert recorded.cost_micros == Decimal("120000")
+    assert recorded.charge_micros == Decimal("150000")
+    assert policy.current_markup.await_count == 0
 
 
 async def test_transfer_rate_query_filters_by_transfer_sku_prefixes() -> None:

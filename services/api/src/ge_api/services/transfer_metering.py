@@ -26,7 +26,7 @@ from ge_api.db.tables import (
     TransferLedgerWatermark,
     TransferUsageEvent,
 )
-from ge_api.services.compute_usage import current_markup
+from ge_api.services.compute_usage import public_markup
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
@@ -150,7 +150,7 @@ async def _transfer_rates(
     cost_rate = transfer_rate_micros(kind, region, prices, on)
     if cost_rate is None:
         return None, None
-    markup = await current_markup(session, on)
+    markup = await public_markup(session, on)
     charge_rate = cost_rate * markup.multiplier if markup is not None else None
     return cost_rate, charge_rate
 

@@ -591,11 +591,8 @@ def user_paid(view: AttemptView) -> bool:
     )
 
 
-async def current_markup(session: AsyncSession, today: date) -> Markup | None:
-    """The markup row in effect *today*."""
-    policy = current_compute_accounting()
-    if policy is not None:
-        return await policy.current_markup(session, today)
+async def public_markup(session: AsyncSession, today: date) -> Markup | None:
+    """The stored public markup row in effect *today*, ignoring any bound policy."""
     row = await session.scalar(
         sa.select(ComputeMarkup)
         .where(ComputeMarkup.effective_from <= today)
@@ -607,6 +604,14 @@ async def current_markup(session: AsyncSession, today: date) -> Markup | None:
         if row
         else None
     )
+
+
+async def current_markup(session: AsyncSession, today: date) -> Markup | None:
+    """The markup row in effect *today*: the bound policy's, else the stored row."""
+    policy = current_compute_accounting()
+    if policy is not None:
+        return await policy.current_markup(session, today)
+    return await public_markup(session, today)
 
 
 def _month_bounds(month: str) -> tuple[datetime, datetime]:
