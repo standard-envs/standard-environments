@@ -602,8 +602,8 @@ def test_a_negative_or_unrepresentable_since_is_a_usage_error(
     capsys: pytest.CaptureFixture[str],
     bad: str,
 ) -> None:
-    """CodeRabbit: `--since=-1m` read nothing, the larger ones raised or wrote a bad
-    timestamp; each is now refused before any stream starts."""
+    """CodeRabbit: `--since=-1m` read nothing, and a lookback past `timedelta` or with
+    an unreadable bound raised or wrote a bad timestamp. Each must exit 2."""
     mod = _load()
     started: list[object] = []
     monkeypatch.setattr(mod, "LOGS", tmp_path)
@@ -618,7 +618,7 @@ def test_a_negative_or_unrepresentable_since_is_a_usage_error(
 
 
 def test_zero_and_ordinary_lookbacks_still_parse() -> None:
-    """The new limits leave `0s` and the usual `10m`, `2h` and `1d` alone."""
+    """`0s`, `10m`, `2h` and `1d` still parse to their timedeltas."""
     mod = _load()
 
     assert [mod._since(v) for v in ("0s", "10m", "2h", "1d")] == [

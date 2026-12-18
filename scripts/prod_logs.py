@@ -342,8 +342,9 @@ def _since(value: str) -> timedelta:
         if delta < timedelta(0):
             raise ValueError(value)
         # Review, shown invalid: poll's `after` never falls below the first-run floor
-        # (cursor.start), so this is the earliest bound written. The round trip, not a
-        # fixed year, is the limit (Code rule 12): a host that pads %Y accepts earlier.
+        # (cursor.start), so this bound is the earliest one written. A fixed year is a
+        # chosen number (Code rule 12); the round trip is the limit, and a host that
+        # pads %Y accepts earlier years.
         datetime.fromisoformat(rfc3339(time.time_ns() - _nanos(delta + RETENTION)))
     except (KeyError, IndexError, ValueError, OverflowError):
         raise argparse.ArgumentTypeError(f"{value!r}: use 30s, 10m, 2h or 1d") from None
@@ -361,7 +362,7 @@ def _non_negative(value: str) -> int:
 
 
 def _days(value: str) -> int:
-    """A `--days` value: `_non_negative`, with a cutoff date the calendar can hold."""
+    """A `--days` value: `_non_negative`, and a cutoff that `date` can represent."""
     days = _non_negative(value)
     try:
         datetime.now(UTC).date() - timedelta(days)
