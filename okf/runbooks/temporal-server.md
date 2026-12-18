@@ -84,8 +84,11 @@ installing or updating its host files; Temporal server provisioning stays separa
 Systemd waits for the signer to enter its Temporal worker context before startup
 succeeds, with a 120-second deadline. The provisioner precompiles the signer's bytecode,
 since the signer cannot write it into its release; uncompiled, its imports took 117
-seconds on 2026-10-07 and the builder looped on that deadline while runs waited. The signer imports none of the API's services: the Temporal helpers it shares with the API live in the leaf module `ge_api.temporal_client`. Importing `ge_api.services` pulled in litellm and held 336 MB of this 2 GB VM at idle (measured 2026-10-18); the signer now imports in 95 MB, and `test_runner_main_does_not_import_the_api` keeps it there. Its source archive streams each Git bundle and hashes in chunks (`ge_core.file_digest`), so a build no longer holds the 144 MB repository bundle in memory. Host-file updates explicitly restart it and restore the prior checkout
-and unit if switching the release link, installing the unit, reloading systemd, enabling it or starting it fails. Successful activation of a different revision keeps
+seconds on 2026-10-07 and the builder looped on that deadline while runs waited. The signer imports none of the API's services: the Temporal helpers it shares with the API live in the leaf module `ge_api.temporal_client`. Importing `ge_api.services` pulled in litellm and held 336 MB of this 2 GB VM at idle (measured 2026-10-18); the signer now imports in 95 MB, and `test_runner_main_does_not_import_the_api` keeps it there. Its source archive streams each Git bundle and hashes in chunks (`ge_core.file_digest`), so a build no longer holds the 144 MB repository bundle in memory. Host-file updates explicitly restart it.
+If switching the release link, installing the unit, reloading systemd, enabling it or starting it fails, or HUP, INT or TERM arrives,
+the installer replays what it saved first in `/var/cache/ge-runner-release` (`signer-rollback` and `signer-unit.previous`):
+the prior checkout link, unit file, enablement and running state. A failed `is-enabled` or `is-active` query counts as enabled or running.
+A kill or a failed replay step keeps the record, and the next install replays it before recording its own. Successful activation of a different revision keeps
 current and preceding managed checkouts and removes older registered revisions.
 Reinstalling the active revision skips worktree removal, so older registered
 checkouts remain. Both cases prune the uv cache; cleanup failure warns without

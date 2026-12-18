@@ -115,40 +115,83 @@ chmod -R a+rX,go-w "${RELEASE}"/services/*/src "${RELEASE}"/packages/*/src
 git config --system --add safe.directory "${RELEASE}"
 git config --system --add safe.directory "$(git -C "${RELEASE}" rev-parse --absolute-git-dir)"
 previous_release=
-if [[ -L /srv/ge-runner-release ]]; then
-  previous_release=$(readlink -f /srv/ge-runner-release)
-fi
 unit=/etc/systemd/system/ge-runner-image-builder.service
-backup=$(mktemp "${cache}/signer-unit.XXXXXX")
-trap 'rm -f "${backup}"' EXIT
-had_unit=0
-if [[ -f "${unit}" ]]; then
-  cp -p "${unit}" "${backup}"
-  had_unit=1
-fi
-if ! { ln -sfn "${RELEASE}" /srv/ge-runner-release.new &&
-  mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release &&
-  install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}" &&
-  systemctl daemon-reload && systemctl enable ge-runner-image-builder &&
-  systemctl restart ge-runner-image-builder; }; then
-  if [[ -n "${previous_release}" ]]; then
-    ln -sfn "${previous_release}" /srv/ge-runner-release.new
+backup="${cache}/signer-unit.previous"
+snapshot="${cache}/signer-rollback"
+
+# Retire the record before the unit copy it names.
+finish_activation() {
+  rm -f "${snapshot}"
+  rm -f "${backup}"
+}
+
+# Replay the recorded link, unit file, enablement and activity. Each step repeats safely,
+# so a failed or killed replay keeps the record and the next install runs it again.
+restore_signer() {
+  [[ -f "${snapshot}" ]] || return 0
+  local link file enablement activity
+  { IFS= read -r link; read -r file; read -r enablement; read -r activity; } <"${snapshot}"
+  if [[ -n "${link}" ]]; then
+    ln -sfn "${link}" /srv/ge-runner-release.new
     mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
   else
-    rm -f /srv/ge-runner-release
+    rm -f /srv/ge-runner-release /srv/ge-runner-release.new
   fi
-  if [[ "${had_unit}" == 1 ]]; then
+  # Stop and disable while a unit file is present: disable removes every link to it,
+  # and a missing file means no candidate was installed or this already ran.
+  if [[ -f "${unit}" ]]; then
+    if [[ "${activity}" == inactive ]]; then
+      systemctl stop ge-runner-image-builder
+    fi
+    systemctl disable ge-runner-image-builder
+  fi
+  if [[ "${file}" == present ]]; then
     cp -p "${backup}" "${unit}"
   else
     rm -f "${unit}"
   fi
   systemctl daemon-reload
-  if [[ -n "${previous_release}" ]] && ! systemctl restart ge-runner-image-builder; then
-    echo "runner signer rollback restart failed" >&2
+  if [[ "${enablement}" == enabled ]]; then
+    systemctl enable ge-runner-image-builder
   fi
-  echo "runner signer provision failed; restored previous configuration" >&2
-  exit 1
+  if [[ "${activity}" == active ]]; then
+    systemctl restart ge-runner-image-builder
+  fi
+  finish_activation
+  echo "runner signer restored previous configuration" >&2
+}
+
+restore_signer
+if [[ -L /srv/ge-runner-release ]]; then
+  previous_release=$(readlink -f /srv/ge-runner-release)
 fi
+prior_file=absent prior_enablement=disabled prior_activity=inactive
+if [[ -f "${unit}" ]]; then
+  cp -p "${unit}" "${backup}"
+  prior_file=present
+  # Only definite answers record disabled or inactive: a failed query keeps the signer serving.
+  enabled=$(systemctl is-enabled ge-runner-image-builder) || true
+  [[ "${enabled}" == disabled ]] || prior_enablement=enabled
+  status=0
+  systemctl is-active --quiet ge-runner-image-builder || status=$?
+  if [[ -n "${previous_release}" ]] && (( status != 3 && status != 4 )); then
+    prior_activity=active
+  fi
+fi
+printf '%s\n' "${previous_release}" "${prior_file}" "${prior_enablement}" "${prior_activity}" \
+  >"${snapshot}.new"
+# Publish the whole record by rename, under provision.lock, before the first live change.
+mv -f "${snapshot}.new" "${snapshot}"
+trap restore_signer EXIT
+trap 'exit 1' HUP INT TERM
+ln -sfn "${RELEASE}" /srv/ge-runner-release.new
+mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
+install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}"
+systemctl daemon-reload
+systemctl enable ge-runner-image-builder
+systemctl restart ge-runner-image-builder
+finish_activation
+trap - EXIT HUP INT TERM
 if worktrees=$(git -C "${source}" worktree list --porcelain); then
   while IFS= read -r entry; do
     [[ "${entry}" == "worktree "* ]] || continue
