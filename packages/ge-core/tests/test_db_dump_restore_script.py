@@ -15,7 +15,7 @@ RESTORE = ROOT / "infra" / "db-dumps" / "restore.sh"
 
 # psql and pg_restore as restore.sh calls them: each logs its arguments.
 FAKE = """#!/bin/sh
-if [ -n "${PGHOSTADDR-}${PGSERVICE-}${PGSERVICEFILE-}" ]; then
+if [ -n "${PGPORT-}${PGHOSTADDR-}${PGSERVICE-}${PGSERVICEFILE-}" ]; then
   echo "inherited destination" >>"$FAKE_LOG"
 fi
 echo "$(basename "$0") $*" >>"$FAKE_LOG"
@@ -253,16 +253,18 @@ def test_restore_refuses_missing_python3_before_creating_database(
     assert not (tmp_path / "calls").exists()
 
 
+@pytest.mark.parametrize("port", ["", ":5432"])
 @pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "[::1]"])
 def test_restore_ignores_libpq_destination_overrides(
-    tools: dict[str, str], tmp_path: Path, host: str
+    tools: dict[str, str], tmp_path: Path, host: str, port: str
 ) -> None:
     """Neither a direct override nor a service can redirect a local restore."""
     service = tmp_path / "pg_service.conf"
     service.write_text("[other]\nhostaddr=192.0.2.2\n")
-    server = f"postgresql://ge@{host}:5432"
+    server = f"postgresql://ge@{host}{port}"
     tools.update(
         GE_DB_DUMP_RESTORE_SERVER=server,
+        PGPORT="6543",
         PGHOSTADDR="192.0.2.1",
         PGSERVICE="other",
         PGSERVICEFILE=str(service),

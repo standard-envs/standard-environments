@@ -5,6 +5,8 @@
 # disposable PostgreSQL integration test.
 bind_ge_dev_target() {
   local operation="$1"
+  source "${repo_root}/infra/db-dumps/libpq.sh"
+  clear_libpq_destination_overrides
   GE_DB_LOCAL_TEST_TARGET_ACTIVE=false
 
   if [[ "${GE_DB_ALLOW_LOCAL_TEST_TARGET:-}" == "local-integration-test" ]]; then

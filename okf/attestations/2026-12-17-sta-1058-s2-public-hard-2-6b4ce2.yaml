@@ -1,0 +1,21 @@
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "codex/sta-1058-s2-public-hard-2"
+  at: "2026-12-17T14:32:41.079161Z"
+  kind: reread
+  status: pass
+  method: "Compared the install and restore passages with installer recovery, the file copies and bootstrap, the dump instance branch, restore URI and shared libpq list. Other sections outside scope. No launchd or Cloud SQL run."
+  details: "The installer saves the accepted plist during replacement. The proxy dump and restore clear inherited destination overrides."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "codex/sta-1058-s2-public-hard-2"
+  at: "2026-12-17T14:32:43.526884Z"
+  kind: reread
+  status: pass
+  method: "Compared section 2 with the shared libpq list, bind_ge_dev_target and its callers, and the printed commands for each mode. Other sections outside scope. No live cutover."
+  details: "The source URI supplies the port. The connection scripts and evaluated output clear destination overrides."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1058-s2-public-hard-2"
+  at: "2026-12-17T14:33:54.149835Z"
+  kind: reread
+  status: pass
+  method: "Compared the operator socket, ownership and transactional restore passages with database_target.sh, libpq.sh and the new destination cases in test_migrate_ge_database.sh. Other passages and live infrastructure outside scope."
+  details: "Operator connections ignore inherited host address, service and port overrides. The socket, ownership and transaction requirements stand."

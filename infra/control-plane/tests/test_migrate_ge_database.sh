@@ -293,6 +293,39 @@ if grep -Fq 'TARGET_DATABASE_URL=' <<<"${runtime_env}"; then
   exit 1
 fi
 
+# Check the first local probe, proxy users and the shell evaluating the printed commands.
+leaks=0
+for binding in local cutover verification rollback all migrator runtime; do
+  (
+    export PGHOSTADDR=192.0.2.1 PGSERVICE=other PGSERVICEFILE=other.conf PGPORT=6543
+    export GE_DB_PROXY_IDENTITY_FILE="${test_dir}/proxy.identity"
+    export GE_DB_TARGET_IDENTITY_FILE="${test_dir}/target.env"
+    case "${binding}" in
+      local)
+        # Stand in for SHOW data_directory and record the connection environment.
+        psql() {
+          printf '%s' "${PGHOSTADDR-}${PGSERVICE-}${PGSERVICEFILE-}${PGPORT-}" >"${test_dir}/probe"
+          echo "${test_dir}/cluster"
+        }
+        mkdir "${test_dir}/cluster"
+        GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test GE_DB_LOCAL_TEST_CLUSTER_ROOT="${test_dir}" \
+          TARGET_DATABASE_URL=postgresql://tester@localhost:6544/ge bind_ge_dev_target verification
+        [[ -f "${test_dir}/probe" && ! -s "${test_dir}/probe" ]] || exit 1
+        ;;
+      cutover|verification|rollback) bind_ge_dev_target "${binding}" ;;
+      *)
+        commands="$(GE_DB_ENV_MODE="${binding}" "${repo_root}/infra/control-plane/scripts/print_database_env.sh")" || exit 1
+        eval "${commands}"
+        ;;
+    esac
+    [[ -z "${PGHOSTADDR-}${PGSERVICE-}${PGSERVICEFILE-}${PGPORT-}" ]]
+  ) || {
+    echo "inherited libpq destination in ${binding}" >&2
+    leaks=1
+  }
+done
+((leaks == 0))
+
 # Model the transaction boundaries PostgreSQL 18 emits for a large object before an index.
 pg_restore() {
   local single=false

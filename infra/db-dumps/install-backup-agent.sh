@@ -7,15 +7,53 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 label="com.general-environments.ge-backup"
 agents="${HOME}/Library/LaunchAgents"
 plist="${agents}/${label}.plist"
-# Every tool is found first: the settings checks below already run python3.
+# Recovery needs Python for the install lock before checking the other tools.
+python_path="$(command -v python3)" || { echo "python3 is not on PATH" >&2; exit 2; }
+support="${HOME}/Library/Application Support/ge-backup"
+mkdir -p "${support}"
+# Review: flock belongs to the open file description shared with Bash. On macOS a second
+# opener still got EWOULDBLOCK after Python exited, until Bash closed fd 9.
+exec 9>>"${support}/install.lock"
+python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+
+# Review: marker removal commits the install after bootstrap. A kill between those steps leaves
+# the previous settings in force for the next install, even if launchd loaded the proposal.
+previous="${plist}.previous"
+initial="${plist}.initial"
+# Undo an interrupted or rejected proposal before reading settings or reloading the agent.
+restore_accepted_plist() {
+  if [[ -f "${previous}" ]]; then
+    cp -p "${previous}" "${plist}.new"
+    mv -f "${plist}.new" "${plist}"
+  elif [[ -f "${initial}" ]]; then
+    rm -f "${plist}"
+    rm -f "${initial}"
+  fi
+}
+domain="gui/$(id -u)"
+if [[ -f "${previous}" || -f "${initial}" ]]; then
+  # A terminated installer may have loaded the proposal before committing it.
+  if ! launchctl bootout "${domain}/${label}" 2>/dev/null &&
+     launchctl print "${domain}/${label}" >/dev/null 2>&1; then
+    echo "could not unload the interrupted backup agent" >&2
+    exit 1
+  fi
+  restore_accepted_plist
+  if [[ -f "${previous}" ]]; then
+    launchctl bootstrap "${domain}" "${plist}"
+    rm -f "${previous}"
+  fi
+fi
+
 search=""
-for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do
+for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql; do
   found="$(command -v "${tool}")" || {
     echo "${tool} is not on PATH (cloud-sql-proxy comes from mise)" >&2
     exit 2
   }
   search="${search}$(dirname "${found}"):"
 done
+search="${search}$(dirname "${python_path}"):"
 
 # A reinstall keeps what the installed agent uses unless the caller sets it again.
 if [[ -f "${plist}" ]]; then
@@ -109,8 +147,8 @@ min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
   exit 2
 }
 
-support="${HOME}/Library/Application Support/ge-backup"
-mkdir -p "${support}" "${agents}" "${HOME}/Library/Logs"
+mkdir -p "${agents}" "${HOME}/Library/Logs"
+install -m 0644 "${here}/libpq.sh" "${support}/libpq.sh"
 install -m 0755 "${here}/dump.sh" "${support}/dump.sh"
 install -m 0755 "${here}/nightly.sh" "${support}/nightly.sh"
 # The default folders are created here; a custom one (an external drive) never is.
@@ -125,11 +163,11 @@ for pair in "GE_DB_DUMP_DEST:${db_dest}" "GE_BACKUP_CAS_DEST:${cas_dest}" \
   fi
 done
 
-previous="${plist}.previous"
-has_previous=0
 if [[ -f "${plist}" ]]; then
-  cp -p "${plist}" "${previous}"
-  has_previous=1
+  cp -p "${plist}" "${previous}.new"
+  mv -f "${previous}.new" "${previous}"
+else
+  : >"${initial}"
 fi
 python3 - "${plist}" "${label}" "${support}/nightly.sh" "${hour}" \
   "${search}/usr/bin:/bin" "${HOME}/Library/Logs/ge-backup.log" \
@@ -155,12 +193,12 @@ with open(f"{path}.new", "wb") as handle:
 os.replace(f"{path}.new", path)  # a failed write never leaves the installed plist empty
 PY
 
-domain="gui/$(id -u)"
 launchctl bootout "${domain}/${label}" 2>/dev/null || true
 if ! launchctl bootstrap "${domain}" "${plist}"; then
-  if ((has_previous)); then
-    mv -f "${previous}" "${plist}"
+  restore_accepted_plist
+  if [[ -f "${plist}" ]]; then
     if launchctl bootstrap "${domain}" "${plist}"; then
+      rm -f "${previous}"
       echo "replacement failed; restored the previous agent ${plist}" >&2
     else
       echo "replacement failed; restored ${plist}, but could not reload the previous agent" >&2
@@ -170,6 +208,6 @@ if ! launchctl bootstrap "${domain}" "${plist}"; then
   fi
   exit 1
 fi
-rm -f "${previous}"
+rm -f "${previous}" "${initial}"
 echo "installed ${label}: daily at ${hour}:00 into ${db_dest}, ${cas_dest} and ${mirror_dest}"
 echo "log: ~/Library/Logs/ge-backup.log"

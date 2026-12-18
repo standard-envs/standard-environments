@@ -171,9 +171,9 @@ this Mac is the copy that survives that.
    a plain `gcloud auth application-default login` before step 2, since only your own login may
    impersonate the dump account.
 2. `mise run db-dumps:install` reads the instance, dump account and database user from
-   `terraform output`, copies `dump.sh` and `nightly.sh` to
+   `terraform output`, copies `dump.sh`, `libpq.sh` and `nightly.sh` to
    `~/Library/Application Support/ge-backup/` (a branch switch does not change what runs; rerun
-   the install after either script changes), creates `~/Backups/ge-db`, `~/Backups/ge-cas` and `~/Backups/ge-mirror`,
+   the install whenever you change a script), creates `~/Backups/ge-db`, `~/Backups/ge-cas` and `~/Backups/ge-mirror`,
    and loads `com.general-environments.ge-backup`. It needs `gcloud`, `cloud-sql-proxy` (from
    mise), `pg_dump`, `pg_restore`, `psql` and `python3` on PATH and refuses otherwise.
 3. Run it once now with `mise run db-dumps:run`, then read `~/Library/Logs/ge-backup.log`.
@@ -199,14 +199,25 @@ directory you reinstall in.
 
 `GE_BACKUP_HOUR` (0 to 23) moves the schedule and `GE_BACKUP_MIN_FREE_GB` the free-space floor;
 both are written into the agent at install. A reinstall keeps the installed agent's folders,
-hour, floor, database identity and CAS bucket unless you set them again. If loading a replacement
-fails, the installer restores and attempts to reload the previous plist. A kill or power loss during
-installation can still leave the agent unloaded. A bad value is refused before the agent changes. Remove the
-agent, so it does not load again at the next login, with:
+hour, floor, database identity and CAS bucket unless you set them again. The installer checks
+the hour and free-space floor before writing a replacement.
+
+If installation stops, rerun `mise run db-dumps:install`. One installer runs at a time.
+It keeps the accepted plist beside the proposal with a `.previous` suffix, or writes an
+`.initial` marker for a first install. The installer commits the new settings when it removes
+that file after `launchctl bootstrap` succeeds.
+If the file remains, the next install unloads the proposal before checking new settings.
+It reloads the previous agent or removes the proposal if this was the first install.
+If launchd rejects a replacement, the installer restores the previous plist and tries to reload it.
+In both cases it keeps `.previous` until the reload succeeds. A failed or interrupted reload can
+leave the agent unloaded until the next attempt.
+
+These commands remove the agent and its recovery files so it stays unloaded at the next login.
 
 ```sh
 launchctl bootout gui/$(id -u)/com.general-environments.ge-backup
-rm ~/Library/LaunchAgents/com.general-environments.ge-backup.plist
+plist=~/Library/LaunchAgents/com.general-environments.ge-backup.plist
+rm -f "$plist" "$plist.previous" "$plist.initial" "$plist.new" "$plist.previous.new"
 rm -r ~/Library/Application\ Support/ge-backup
 ```
 
@@ -237,8 +248,10 @@ Restore into a new local `ge_test_*` database, never into Cloud SQL directly;
 mise run db-dumps:restore ~/Backups/ge-db/current/ge.dump ge_test_restore
 ```
 
-The restore ignores `PGHOSTADDR`, `PGSERVICE` and `PGSERVICEFILE` so inherited libpq settings
-cannot redirect the connection. The server URI must use `localhost`, `127.0.0.1` or `[::1]`.
+The restore and a dump with `GE_DB_DUMP_INSTANCE` set clear `PGHOSTADDR`, `PGSERVICE`,
+`PGSERVICEFILE` and `PGPORT` so inherited settings cannot redirect the connection.
+A direct dump without an instance keeps those settings. The restore server URI must use
+`localhost`, `127.0.0.1` or `[::1]`. Put a nondefault port in `GE_DB_DUMP_RESTORE_SERVER`.
 Each of its three `psql` calls passes `-X`, so a `~/.psqlrc` never runs against the restore.
 
 It prints the restored database's Alembic head, which must equal `alembic_head` in

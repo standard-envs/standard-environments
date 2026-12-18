@@ -1236,6 +1236,32 @@ def test_a_reinstall_keeps_database_and_cas_identity(mac: Mac) -> None:
     assert not any(call.startswith("terraform ") for call in mac.calls())
 
 
+def test_install_lock_excludes_a_second_writer_through_commit(mac: Mac) -> None:
+    """A separate opener can take the installer lock only after the plist commit."""
+    lock = Path(mac.env["HOME"]) / "Library/Application Support/ge-backup/install.lock"
+    _fake(
+        mac.root / "bin",
+        "rm",
+        """#!/usr/bin/env python3
+import fcntl, os, sys
+from pathlib import Path
+if any(arg.endswith(".plist.initial") for arg in sys.argv):
+    lock = Path.home() / "Library/Application Support/ge-backup/install.lock"
+    with lock.open("a") as contender:
+        try:
+            fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            Path(os.environ["FAKE_ROOT"], "blocked").touch()
+os.execv("/bin/rm", sys.argv)
+""",
+    )
+    done = mac.run(INSTALL)
+    assert done.returncode == 0, done.stderr
+    assert (mac.root / "blocked").exists()
+    with lock.open("a") as contender:
+        fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def test_a_failed_bootstrap_restores_the_previous_agent(mac: Mac) -> None:
     """A rejected replacement restores and reloads the previous plist."""
     assert mac.run(INSTALL).returncode == 0
@@ -1536,3 +1562,208 @@ def test_a_missing_tool_refuses_before_installing_anything(mac: Mac) -> None:
     assert done.returncode == 2
     assert "cloud-sql-proxy is not on PATH" in done.stderr
     assert not (Path(mac.env["HOME"]) / "Library/LaunchAgents").exists()
+
+
+@pytest.mark.parametrize("stop", ["bootout", "bootstrap", "rollback", "commit"])
+def test_interrupted_reinstall_keeps_the_accepted_agent(mac: Mac, stop: str) -> None:
+    """A rejected retry reloads the accepted settings after interruption."""
+    mac.env["GE_BACKUP_HOUR"] = "6"
+    assert mac.run(INSTALL).returncode == 0
+    accepted = _agent(mac)
+    mac.env.update(GE_BACKUP_HOUR="7", STOP_AT=stop)
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER
+        + """
+if [[ "$1" == "$STOP_AT" ]]; then kill -KILL "$PPID"; fi
+if [[ "$1" == bootstrap && "$STOP_AT" == rollback ]]; then exit 1; fi
+""",
+    )
+    _fake(
+        mac.root / "bin",
+        "mv",
+        """#!/bin/sh
+if [ "$STOP_AT" = rollback ] && [ "$2" = "$3.new" ] && [ -f "$3.previous" ]; then
+  kill -KILL "$PPID"
+else
+  exec /bin/mv "$@"
+fi
+""",
+    )
+    _fake(
+        mac.root / "bin",
+        "rm",
+        """#!/bin/sh
+if [ "$STOP_AT" = commit ]; then kill -KILL "$PPID"; else exec /bin/rm "$@"; fi
+""",
+    )
+    assert mac.run(INSTALL).returncode == -signal.SIGKILL
+    assert _agent(mac)["StartCalendarInterval"]["Hour"] == 7
+
+    del mac.env["GE_BACKUP_HOUR"]
+    mac.env["STOP_AT"] = ""
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER
+        + """
+if [[ "$1" == bootstrap && -f "$3.previous" && ! -f "$FAKE_ROOT/recovered" ]]; then
+  cp "$3" "$FAKE_ROOT/recovered"
+elif [[ "$1" == bootstrap && ! -f "$FAKE_ROOT/proposal" ]]; then
+  cp "$3" "$FAKE_ROOT/proposal"
+  exit 1
+elif [[ "$1" == bootstrap ]]; then
+  cp "$3" "$FAKE_ROOT/reload"
+fi
+""",
+    )
+    rejected = mac.run(INSTALL)
+    assert rejected.returncode == 1, rejected.stderr
+    assert _agent(mac) == accepted
+    assert plistlib.loads((mac.root / "recovered").read_bytes()) == accepted
+    assert plistlib.loads((mac.root / "proposal").read_bytes()) == accepted
+    assert plistlib.loads((mac.root / "reload").read_bytes()) == accepted
+
+
+def test_failed_rollback_retries_before_new_settings(mac: Mac) -> None:
+    """A second bootstrap failure must leave the accepted schedule recoverable."""
+    plist = Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
+    plist.parent.mkdir(parents=True)
+    accepted = plistlib.dumps({"StartCalendarInterval": {"Hour": 6}})
+    plist.write_bytes(accepted)
+    mac.env["GE_BACKUP_HOUR"] = "7"
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER + 'if [[ "$1" == bootstrap ]]; then exit 1; fi\n',
+    )
+    rejected = mac.run(INSTALL)
+    assert rejected.returncode == 1
+    assert "could not reload" in rejected.stderr
+    mac.env["GE_BACKUP_HOUR"] = "invalid"
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER + 'if [[ "$1" == bootstrap ]]; then cp "$3" "$FAKE_ROOT/loaded"; fi\n',
+    )
+    assert mac.run(INSTALL).returncode == 2
+    assert (mac.root / "loaded").read_bytes() == accepted
+    assert not Path(f"{plist}.previous").exists()
+
+
+@pytest.mark.parametrize("replacement", [True, False])
+def test_interrupted_agent_is_unloaded_before_invalid_retry(
+    mac: Mac, replacement: bool
+) -> None:
+    """A rejected retry cannot leave launchd running an uncommitted schedule."""
+    plist = Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
+    plist.parent.mkdir(parents=True)
+    accepted = plistlib.dumps({"StartCalendarInterval": {"Hour": 6}})
+    if replacement:
+        Path(f"{plist}.previous").write_bytes(accepted)
+    else:
+        Path(f"{plist}.initial").touch()
+    plist.write_bytes(plistlib.dumps({"StartCalendarInterval": {"Hour": 7}}))
+    loaded = mac.root / "loaded"
+    loaded.write_bytes(plist.read_bytes())
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER
+        + """
+case "$1" in
+    bootout) rm -f "$FAKE_ROOT/loaded";;
+    bootstrap) cp "$3" "$FAKE_ROOT/loaded";;
+esac
+""",
+    )
+    mac.env["GE_BACKUP_HOUR"] = "invalid"
+    assert mac.run(INSTALL).returncode == 2
+    if replacement:
+        assert loaded.read_bytes() == accepted
+    else:
+        assert not loaded.exists()
+
+
+@pytest.mark.parametrize("interrupt", [True, False])
+def test_unaccepted_first_install_does_not_supply_defaults(
+    mac: Mac, interrupt: bool
+) -> None:
+    """A first proposal that never loaded cannot supply the next install's hour."""
+    mac.env["GE_BACKUP_HOUR"] = "7"
+    action = 'kill -KILL "$PPID"' if interrupt else "exit 1"
+    _fake(
+        mac.root / "bin",
+        "launchctl",
+        RECORDER + f'if [[ "$1" == bootstrap ]]; then {action}; fi\n',
+    )
+    assert mac.run(INSTALL).returncode == (-signal.SIGKILL if interrupt else 1)
+    if not interrupt:
+        assert not (
+            Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
+        ).exists()
+    del mac.env["GE_BACKUP_HOUR"]
+    _fake(mac.root / "bin", "launchctl")
+    assert mac.run(INSTALL).returncode == 0
+    assert _agent(mac)["StartCalendarInterval"]["Hour"] == 4
+
+
+@pytest.mark.parametrize("proxy", [True, False])
+def test_installed_dump_binds_only_the_configured_proxy(mac: Mac, proxy: bool) -> None:
+    """Probes and dump use the proxy or keep the direct caller's settings."""
+    mac.env.update(GE_DB_DUMP_INSTANCE="p:r:i", GE_DB_DUMP_USER="reader")
+    assert mac.run(INSTALL).returncode == 0
+    mac.env.update(_agent(mac)["EnvironmentVariables"])
+    mac.env.update(
+        PGHOSTADDR="192.0.2.1",
+        PGSERVICE="other",
+        PGSERVICEFILE="other.conf",
+        PGPORT="6543",
+        PGHOST="direct",
+        PGUSER="local",
+        GE_DB_DUMP_SOCKET_ROOT=".",
+    )
+    if not proxy:
+        del mac.env["GE_DB_DUMP_INSTANCE"]
+    # Put a real socket in the allocated proxy directory before the script checks it.
+    _fake(
+        mac.root / "bin",
+        "mktemp",
+        """#!/bin/sh
+dir=$(/usr/bin/mktemp "$@") || exit 1
+case "$dir" in
+  */ge-sql.*)
+    mkdir "$dir/p:r:i"
+    python3 - "$dir/p:r:i/.s.PGSQL.5432" <<'PYTHON'
+import socket, sys
+socket.socket(socket.AF_UNIX).bind(sys.argv[1])
+PYTHON
+    ;;
+esac
+echo "$dir"
+""",
+    )
+    client = """#!/bin/sh
+dest="${PGHOSTADDR-}:${PGSERVICE-}:${PGSERVICEFILE-}:${PGPORT-}"
+echo "${PGHOST##*/} $PGUSER $PGDATABASE $dest" >>"$FAKE_ROOT/clients"
+"""
+    _fake(
+        mac.root / "bin",
+        "psql",
+        client + 'case "$*" in *server_version_num*) echo 180000 ;; esac\n',
+    )
+    _fake(
+        mac.root / "bin",
+        "pg_dump",
+        client + '[ "$1" = --version ] || exit 42\necho "pg_dump (PostgreSQL) 18.7"\n',
+    )
+    installed = Path(mac.env["HOME"]) / "Library/Application Support/ge-backup/dump.sh"
+    done = mac.run(installed, cwd=mac.root)
+    assert done.returncode == 42, done.stderr
+    expected = (
+        "p:r:i reader ge :::"
+        if proxy
+        else "direct local ge 192.0.2.1:other:other.conf:6543"
+    )
+    assert (mac.root / "clients").read_text().splitlines() == [expected] * 4
