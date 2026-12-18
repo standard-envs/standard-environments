@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any, cast
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -49,6 +50,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     MembersChanged,
 )
+from ge_api.services.fork_admission import fork_admission_scope
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.storage import ObjectStorage
 
@@ -686,6 +688,36 @@ async def test_a_fork_that_finds_the_benchmark_changed_writes_nothing(
 
     assert {key: answer[key] for key in expected} == expected
     assert (store.writes(), listing.status) == (([], [], [], [], []), "proposed")
+
+
+async def test_a_new_build_benchmark_carries_the_policy_checked_organization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The builder asks the policy once for its new benchmark and first fork batch."""
+    pick = _task("ledger")
+    benchmark = _benchmark()
+    store = _Store(monkeypatch, catalog=[pick], benchmark=benchmark)
+    store.forks = {pick.task_id: _fork(pick)}
+    chat = _conversation()
+    listing = _stored_list(chat, [pick])
+    organization_id = uuid4()
+    policy = AsyncMock(return_value=organization_id)
+
+    with fork_admission_scope(policy):
+        answer, _ = await _build(store, chat, [listing], listing)
+
+    assert answer["status"] == "built"
+    assert policy.await_count == 1
+    assert store.organization_ids == [organization_id]
+    assert store.fork_options == [
+        {
+            "benchmark_id": benchmark.benchmark_id,
+            "expected_task_ids": [],
+            "within": None,
+            "organization_id": organization_id,
+            "check_fork_policy": False,
+        }
+    ]
 
 
 async def test_a_denied_fork_policy_rolls_back_the_new_target_without_retry(

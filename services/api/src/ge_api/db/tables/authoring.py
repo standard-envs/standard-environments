@@ -69,6 +69,12 @@ class TaskDraft(Base):
         ),
     )
     current_revision_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    #: The fork policy's checked billing organization, carried into the first mint.
+    organization_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = created_at()
 
 

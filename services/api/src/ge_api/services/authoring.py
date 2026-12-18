@@ -935,6 +935,18 @@ async def create_or_resume_fork_draft(
             created=False,
         )
 
+    try:
+        stored, harbor_digest = await _derive_fork_bundle(
+            storage,
+            parent_archive_digest,
+            parent_digest=parent_digest,
+            qualified_name=f"{resolved_org}/{resolved_name}",
+        )
+    except OSError as exc:
+        raise AuthoringStorageUnavailable(
+            "parent bundle is unavailable for fork authoring"
+        ) from exc
+
     await lock_task_identities(
         session, {(parent.org, parent.name), (resolved_org, resolved_name)}
     )
@@ -970,19 +982,8 @@ async def create_or_resume_fork_draft(
             created=False,
         )
 
-    # Decide once on the insert path, before copying the fork bundle.
-    await admit_fork(session, user_id=principal.user_id)
-    try:
-        stored, harbor_digest = await _derive_fork_bundle(
-            storage,
-            parent_archive_digest,
-            parent_digest=parent_digest,
-            qualified_name=f"{resolved_org}/{resolved_name}",
-        )
-    except OSError as exc:
-        raise AuthoringStorageUnavailable(
-            "parent bundle is unavailable for fork authoring"
-        ) from exc
+    # Decide once after the locks and checks, before inserting the draft row.
+    organization_id = await admit_fork(session, user_id=principal.user_id)
 
     draft_id, revision_id = uuid4(), uuid4()
     draft = TaskDraft(
@@ -993,6 +994,7 @@ async def create_or_resume_fork_draft(
         base_task_id=None,
         forked_from_digest=parent_digest,
         current_revision_id=revision_id,
+        organization_id=organization_id,
     )
     revision = DraftRevision(
         revision_id=revision_id,

@@ -570,7 +570,7 @@ async def mint_task_from_revision(
     check_fork_policy: bool = True,
 ) -> tuple[Task, BundleMetadata]:
     """Build the immutable task a draft revision describes and supersede its base.
-    Shared by the reviewed seal and the owner's private save; only the save rechecks."""
+    The save asks the fork policy; the seal reuses the draft's stored organization."""
     await lock_task_identity(session, draft.org, draft.name)
     if await session.scalar(
         sa.select(Task.task_id).where(Task.digest == revision.harbor_digest)
@@ -591,8 +591,6 @@ async def mint_task_from_revision(
                 ReviewState.ACCEPTED,
                 reason=f"{draft.org}/{draft.name} already exists; edit the saved task",
             )
-        if fork_parent is not None and check_fork_policy:
-            organization_id = await admit_fork(session, user_id=draft.contributor_id)
         refusal = await org_refusal(
             session,
             draft.contributor_id,
@@ -602,6 +600,14 @@ async def mint_task_from_revision(
         )
         if refusal is not None:
             raise IllegalTransition(refused_from, ReviewState.ACCEPTED, reason=refusal)
+        if fork_parent is not None:
+            if check_fork_policy:
+                organization_id = await admit_fork(
+                    session, user_id=draft.contributor_id
+                )
+                draft.organization_id = organization_id
+            else:
+                organization_id = draft.organization_id
         version = 1
     else:
         # Review note (PR 811): edit drafts keep `may_edit`, not the org guard. A

@@ -164,6 +164,7 @@ def _draft_rows(
     name: str = "copy",
     contributor_id: str = "user-1",
     base_task_id: UUID | None = None,
+    organization_id: UUID | None = None,
 ) -> tuple[TaskDraft, DraftRevision]:
     """A draft and its current revision matching the tested fork parent or base."""
     revision = DraftRevision(
@@ -184,6 +185,7 @@ def _draft_rows(
         base_task_id=base_task_id,
         forked_from_digest=parent.digest if base_task_id is None else None,
         current_revision_id=revision.revision_id,
+        organization_id=organization_id,
         created_at=datetime.now(UTC),
     )
     return draft, revision
@@ -424,19 +426,76 @@ async def test_a_new_benchmark_in_the_batch_carries_the_checked_organization(
     assert created.await_args.kwargs["organization_id"] == organization_id
 
 
-async def test_a_denying_fork_policy_refuses_a_new_named_draft_before_copying(
+async def test_a_prechecked_batch_org_is_carried_without_asking_the_policy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The named draft decision runs before the fork bundle is derived or stored."""
+    """A builder-created target's checked organization is reused by its first batch."""
+    parent = _task("alpha")
+    organization_id = uuid4()
+    session = _Session(
+        scalars=[[parent], [], [parent], [parent.task_id]],
+    )
+    policy = AsyncMock(side_effect=AssertionError("policy asked a second time"))
+    copies: list[dict[str, Any]] = []
+
+    async def copy(
+        _session: object,
+        _storage: object,
+        _principal: object,
+        _parent: Task,
+        **kwargs: object,
+    ) -> Any:
+        """Record the copy's carried organization."""
+        copies.append(kwargs)
+        return SimpleNamespace(task=_task(str(kwargs["name"]), org="user-1"))
+
+    monkeypatch.setattr(forks, "lock_task_identities", AsyncMock())
+    monkeypatch.setattr(forks, "fork_task", copy)
+    with fork_admission_scope(policy):
+        await forks.fork_for_user(
+            cast(AsyncSession, session),
+            _storage(),
+            _principal(),
+            [parent.task_id],
+            organization_id=organization_id,
+            check_fork_policy=False,
+        )
+    policy.assert_not_awaited()
+    assert [item["organization_id"] for item in copies] == [organization_id]
+
+
+async def test_a_denying_fork_policy_refuses_a_new_named_draft_before_storing_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bundle copies before locks; checks and policy refuse before insert."""
     parent = _task("alpha")
     session = _Session(scalar=[None])
-    policy = AsyncMock(side_effect=_refusal())
+    events: list[str] = []
+
+    async def derive(*_args: object, **_kwargs: object) -> tuple[Any, str]:
+        """Record the bundle copy before the locks."""
+        events.append("derive")
+        return SimpleNamespace(digest="sha256:m"), "sha256:h"
+
+    async def lock(*_args: object, **_kwargs: object) -> None:
+        """Record the identity locks after the copy."""
+        events.append("lock")
+
+    async def org_check(*_args: object, **_kwargs: object) -> None:
+        """Pass the org check before the policy."""
+        events.append("org")
+
+    async def denied(*_args: object, **_kwargs: object) -> UUID | None:
+        """Record the final policy refusal."""
+        events.append("policy")
+        raise _refusal()
+
+    policy = AsyncMock(side_effect=denied)
     monkeypatch.setattr(
         authoring, "_runnable_fork_parent", AsyncMock(return_value=parent)
     )
-    monkeypatch.setattr(authoring, "lock_task_identities", AsyncMock())
-    monkeypatch.setattr(authoring, "org_refusal", AsyncMock(return_value=None))
-    derive = AsyncMock(side_effect=AssertionError("derived after denial"))
+    monkeypatch.setattr(authoring, "lock_task_identities", lock)
+    monkeypatch.setattr(authoring, "org_refusal", org_check)
     monkeypatch.setattr(authoring, "_derive_fork_bundle", derive)
     session.add_all = Mock()
     with (
@@ -452,7 +511,7 @@ async def test_a_denying_fork_policy_refuses_a_new_named_draft_before_copying(
             org="acme",
         )
     policy.assert_awaited_once_with(session, user_id="user-1")
-    derive.assert_not_awaited()
+    assert events == ["derive", "lock", "org", "policy"]
     session.add_all.assert_not_called()
 
 
@@ -544,14 +603,18 @@ async def test_first_mint_re_resolves_the_policy_as_author_and_stores_its_org(
         )
     policy.assert_awaited_once_with(session, user_id="author-1")
     assert (task.contributor_id, task.organization_id) == ("author-1", organization_id)
+    assert draft.organization_id == organization_id
 
 
 async def test_review_approval_mint_does_not_consult_the_fork_policy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The reviewer's seal does not re-admit a fork draft already admitted on save."""
+    """The reviewer's seal carries the organization stored on the draft."""
     parent = _task("alpha")
-    draft, revision = _draft_rows(parent=parent, contributor_id="author-1")
+    stored = uuid4()
+    draft, revision = _draft_rows(
+        parent=parent, contributor_id="author-1", organization_id=stored
+    )
     policy = AsyncMock(side_effect=AssertionError("policy asked on approval"))
     with fork_admission_scope(policy):
         task, _session = await _mint(
@@ -563,7 +626,37 @@ async def test_review_approval_mint_does_not_consult_the_fork_policy(
             check_fork_policy=False,
         )
     policy.assert_not_awaited()
-    assert task.organization_id is None
+    assert task.organization_id == stored
+
+
+async def test_first_mint_checks_org_refusal_before_asking_the_fork_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unauthorized task org stays a refusal without consuming a policy decision."""
+    parent = _task("alpha")
+    draft, revision = _draft_rows(parent=parent, contributor_id="author-1")
+    session = _TaskSession(scalar=[None, None])
+    monkeypatch.setattr(review, "lock_task_identity", AsyncMock())
+    monkeypatch.setattr(
+        review, "org_refusal", AsyncMock(return_value="org 'acme' is not yours")
+    )
+    policy = AsyncMock(side_effect=AssertionError("policy asked before org refusal"))
+    with (
+        fork_admission_scope(policy),
+        pytest.raises(review.IllegalTransition) as refused,
+    ):
+        await review.mint_task_from_revision(
+            cast(AsyncSession, session),
+            cast(ObjectStorage, object()),
+            draft,
+            revision,
+            base_task=None,
+            fork_parent=parent,
+            state=ReviewState.DRAFT,
+            refused_from=ReviewState.DRAFT,
+        )
+    assert refused.value.reason == "org 'acme' is not yours"
+    policy.assert_not_awaited()
 
 
 async def test_ordinary_edit_mint_does_not_consult_the_fork_policy(

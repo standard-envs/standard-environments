@@ -333,6 +333,7 @@ class _Store:
         self.refuse: set[UUID] = set()
         self.errors: dict[str, Exception] = {}
         self.created: list[tuple[BenchmarkFields, bool]] = []
+        self.organization_ids: list[UUID | None] = []
         self.orders: list[list[UUID]] = []
         self.updates: list[BenchmarkFields] = []
         self.marked: list[CustomBenchmark] = []
@@ -432,12 +433,16 @@ class _Store:
         details: BenchmarkFields,
         *,
         mark: bool = True,
+        organization_id: UUID | None = None,
     ) -> CustomBenchmark | None:
-        """Make the benchmark, recording the fields and whether it marked its board."""
+        """Make the benchmark, recording its fields, marks and checked organization."""
         self._raise("create_custom_benchmark")
         before = list(self.created)
+        before_orgs = list(self.organization_ids)
         db.undo.append(partial(setattr, self, "created", before))
+        db.undo.append(partial(setattr, self, "organization_ids", before_orgs))
         self.created.append((details, mark))
+        self.organization_ids.append(organization_id)
         return self.benchmark
 
     async def set_member_order(

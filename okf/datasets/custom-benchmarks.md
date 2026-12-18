@@ -299,9 +299,9 @@ The benchmark has no converter, licence or upstream source; individual member
 tasks retain their own provenance and licensing.
 
 A new benchmark records the billing organization its owner launches under
-(`organization_id`), and keeps it when the owner joins or leaves one. A benchmark a fork
-batch creates records the organization the fork-creation policy checked (`admit_fork`),
-not the caller's default. If that is a shared
+(`organization_id`), and keeps it when the owner joins or leaves one. A benchmark created
+for a fork batch, including the builder's new target, records the organization the
+fork-creation policy checked (`admit_fork`), not the caller's default. If that is a shared
 organization, its current members read and launch the benchmark as they would a published
 one, until it is archived or its deletion starts. Each task in it still goes by the task's own
 organization (`okf/architectures/organizations.md`, What members can use).
@@ -829,10 +829,14 @@ naming that task, and the savepoint undoes the request's other forks.
 When a fork-creation policy is bound, `fork_for_user` asks it once for the batch after
 source authorization and before any copy: `SpendRefused` refuses the whole request with
 402 and no fork, while the policy's checked organization is carried into each fork and a
-new target benchmark. An unbound policy asks nothing and keeps the caller's org. A named
-fork draft checks identity collisions and an org refusal before asking, so those stay 409,
-and an exact resume returns 200 without asking; its owner's first private save asks the
-policy, and the reviewer's seal does not. See `adr-0031-cli-task-fork-roundtrip.md`.
+new target benchmark. A builder build asks once before making a new target benchmark and
+passes that decision into its first fork batch; a per-parent `ForkRefused` retry asks again
+for the retry. An unbound policy asks nothing and keeps the caller's org. A named fork draft
+derives its bundle before locking and checks identity collisions and an org refusal before
+asking, so those stay 409, and an exact resume returns 200 without asking; it stores the
+checked organization, its owner's first private save asks the policy again as author, and
+the reviewer's seal carries the stored value without re-admitting. See
+`adr-0031-cli-task-fork-roundtrip.md`.
 
 After checking source access, the service reloads an existing target under its row lock.
 A publish that won the lock makes this request fail with 409 before any copies or

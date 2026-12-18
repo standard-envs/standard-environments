@@ -228,11 +228,8 @@ async def fork_task(
     org: str | None = None,
     organization_id: UUID | None = None,
 ) -> IngestResult:
-    """Copy `parent`'s bundle under a new name and index it as a fork.
-
-    `org` defaults to the parent's, the common same-task copy and re-orging is
-    separate; `organization_id` is the policy's checked billing org.
-    """
+    """Copy `parent`'s bundle under a new name as a fork; `org` defaults to the
+    parent's and `organization_id` is the policy's checked billing org."""
     if not parent.archive_digest:
         raise ForkRefused(
             f"task {parent.task_id} has no archive_digest; there are no bytes to fork"
@@ -427,6 +424,8 @@ async def fork_for_user(
     new_benchmark: BenchmarkFields | None = None,
     expected_task_ids: Sequence[UUID] | None = None,
     within: frozenset[tuple[str, str]] | None = None,
+    organization_id: UUID | None = None,
+    check_fork_policy: bool = True,
 ) -> ForkBatch:
     """Fork runnable tasks under the caller's org, optionally into a benchmark holding
     exactly `expected_task_ids`. Accepted only from an accepted, ungenerated parent."""
@@ -491,7 +490,8 @@ async def fork_for_user(
     missing = [str(task_id) for task_id in task_ids if task_id not in visible]
     if missing:
         raise ForkSourceMissing(f"no visible task {', '.join(missing)}")
-    organization_id = await admit_fork(session, user_id=principal.user_id)
+    if check_fork_policy:
+        organization_id = await admit_fork(session, user_id=principal.user_id)
 
     # A savepoint, so a refused parent undoes this call's benchmark and forks.
     async with session.begin_nested():

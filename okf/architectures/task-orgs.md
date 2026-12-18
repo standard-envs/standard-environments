@@ -69,7 +69,7 @@ A task's identity is `org/name`, and `org` is the group whose members may publis
 | `create_or_resume_new_draft`, `create_or_resume_fork_draft` | When a new-task or fork draft is created | `AuthoringConflict` (409) |
 | `mint_task_from_revision`, new-task branch | When a new-task, fork or Skill2Env draft is sealed | `IllegalTransition` |
 
-A fork-creation policy's checked organization is passed as `organization_id` into the first version insert and a new benchmark made in the same batch, so the display-organization triggers cannot fill a different one after the check. The first mint re-resolves the policy as the draft's author and passes that organization. Fork creation asks once per batch before copying, and a new fork draft asks before deriving its bundle while an exact resume remains a read. Ordinary edit saves, pushes and fork Updates do not ask the fork policy.
+A fork-creation policy's checked organization is passed as `organization_id` into the first version insert, a new benchmark made in the same batch, and a builder-created new target benchmark, so the display-organization triggers cannot fill a different one after the check. A named fork draft stores it, its owner's first private save re-asks the policy as the draft's author and updates it, and the review seal carries the stored value without re-admitting. Fork creation asks once per batch before copying; a new fork draft derives its bundle before locking and asks after identity collisions, org refusal and an exact resume, so those stay 409 or 200 without a decision. Ordinary edit saves, pushes and fork Updates do not ask.
 
 For an existing `org/name`:
 

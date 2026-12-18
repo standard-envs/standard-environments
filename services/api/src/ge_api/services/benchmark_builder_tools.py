@@ -49,6 +49,7 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.dataset_filters import PublicationFilters
 from ge_api.services.dataset_reads import list_publications
+from ge_api.services.fork_admission import admit_fork
 from ge_api.services.fork_lineage import unedited_forks
 from ge_api.services.forks import ForkRefused, fork_for_user, fork_names
 from ge_api.services.score_projection import project_before_locks
@@ -868,22 +869,42 @@ class BuilderTools:
         }
 
     async def _fork(
-        self, benchmark_id: UUID, task_ids: list[UUID], expected: list[UUID]
+        self,
+        benchmark_id: UUID,
+        task_ids: list[UUID],
+        expected: list[UUID],
+        *,
+        checked_organization: UUID | None = None,
+        policy_checked: bool = False,
     ) -> tuple[dict[UUID, Task], dict[str, dict[str, Any]]]:
         """Fork what can be, dropping each parent that refuses and running the rest."""
         refused: dict[str, dict[str, Any]] = {}
         remaining = list(task_ids)
         while remaining:
             try:
-                batch = await fork_for_user(
-                    self.db,
-                    self.storage,
-                    self.principal,
-                    remaining,
-                    benchmark_id=benchmark_id,
-                    expected_task_ids=expected,
-                    within=None if self.lock is None else self.lock.identities,
-                )
+                if policy_checked:
+                    batch = await fork_for_user(
+                        self.db,
+                        self.storage,
+                        self.principal,
+                        remaining,
+                        benchmark_id=benchmark_id,
+                        expected_task_ids=expected,
+                        within=None if self.lock is None else self.lock.identities,
+                        organization_id=checked_organization,
+                        check_fork_policy=False,
+                    )
+                    policy_checked = False
+                else:
+                    batch = await fork_for_user(
+                        self.db,
+                        self.storage,
+                        self.principal,
+                        remaining,
+                        benchmark_id=benchmark_id,
+                        expected_task_ids=expected,
+                        within=None if self.lock is None else self.lock.identities,
+                    )
             except ForkRefused as exc:
                 assert exc.task_id is not None
                 refused[str(exc.task_id)] = {"status": "refused", "detail": str(exc)}
@@ -917,27 +938,34 @@ class BuilderTools:
         lists: list[TaskQaProposal],
         listing: TaskQaProposal,
         details: BenchmarkFields,
-    ) -> CustomBenchmark | dict[str, Any]:
-        """The benchmark this chat builds, made on the first call, or a refusal."""
+    ) -> tuple[CustomBenchmark | dict[str, Any], UUID | None, bool]:
+        """The benchmark this chat builds, its checked org and whether made now."""
         built = self.conversation.built_benchmark_id
         if built is None:
             # A kept member can only be of a benchmark that was there when the list was
             # shown, so a new target could not hold what this list showed.
             if listing.result.get("benchmark_id") or listing.experiment["keep"]:
-                return _refused("deleted")
+                return _refused("deleted"), None, False
             try:
+                organization_id = await admit_fork(
+                    self.db, user_id=self.principal.user_id
+                )
                 # Marked by this call's forks and `set_member_order`, after the scores
                 # the forks queue project.
                 benchmark = await create_custom_benchmark(
-                    self.db, self.principal, details, mark=False
+                    self.db,
+                    self.principal,
+                    details,
+                    mark=False,
+                    organization_id=organization_id,
                 )
             except CustomBenchmarkConflict:
-                return _refused("name_taken", name=details.name)
+                return _refused("name_taken", name=details.name), None, False
             self.conversation.built_benchmark_id = benchmark.benchmark_id
-            return benchmark
+            return benchmark, organization_id, True
         existing = await self._editable(built)
         if isinstance(existing, dict):
-            return existing
+            return existing, None, False
         name = (await self._revised(lists, listing, built)).name
         if name != existing.name:
             taken = await self.db.scalar(
@@ -948,8 +976,8 @@ class BuilderTools:
                 )
             )
             if taken is not None:
-                return _refused("name_taken", name=name)
-        return existing
+                return _refused("name_taken", name=name), None, False
+        return existing, None, False
 
     async def _page_edit(
         self,
@@ -1061,7 +1089,11 @@ class BuilderTools:
             return _refused("not_confirmed")
         details = BenchmarkFields(**listing.experiment["fields"])
         created = self.conversation.built_benchmark_id is None
-        target = await self._target(lists, listing, details)
+        try:
+            target, checked_org, made_here = await self._target(lists, listing, details)
+        except SpendRefused:
+            await self.db.rollback()
+            raise
         if isinstance(target, dict):
             return target
         benchmark_id = target.benchmark_id
@@ -1084,7 +1116,11 @@ class BuilderTools:
         stale = await self._stale([item for item in chunk if item not in found])
         try:
             forks, refused = await self._fork(
-                benchmark_id, [item for item in chunk if item in found], list(live)
+                benchmark_id,
+                [item for item in chunk if item in found],
+                list(live),
+                checked_organization=checked_org,
+                policy_checked=made_here,
             )
         except MembersChanged:
             written = [str(task_id) for task_id in live]

@@ -42,20 +42,25 @@ destination uses the server's fork name and is checked during checkout.
 Each fork creation runs under one optional deployment policy, accepted as
 `fork_admission=` by `ge_api.main.create_app` and `ge_api.cli.main` and bound for
 the request or command. `admit_fork` in `ge_api.services.fork_admission` runs once
-per batch after source authorization and before any copy, and once when a new
-fork draft is created or first minted (the mint resolves it again as the draft's
-author). The policy returns the checked organization, carried into the first task
-insert, or raises `SpendRefused`; REST answers an amount-free 402 and the builder
-rolls back its new benchmark instead of retrying per parent. A build that drops
-a parent on a per-parent `ForkRefused` retries the remaining list as a new batch,
-asking the policy once for that retried batch; a policy refusal is never
-retried. A deployment policy must be a side-effect-free decision or idempotent
-per call, and its refusal reason is user-facing and amount-free. A new named
-draft checks identity collisions and org refusal before asking the policy, so
-those stay 409 and an exact resume returns 200 without a decision; a batch asks
-after source authorization and before copies, so a refusal answers 402 before a
-later per-parent collision. The review seal does not re-admit a fork draft; the
-owner's first private save does. With no policy bound creation is unchanged.
+per batch after source authorization and before any copy, once when a new fork
+draft is created, and once when its owner first mints it as the draft's author.
+The policy returns the checked organization, carried into the first task insert
+and any new benchmark made in the batch, or raises `SpendRefused`; REST answers
+an amount-free 402 and the builder rolls back any new benchmark instead of
+retrying per parent. A named draft stores the checked organization, its owner's
+first private save re-asks and updates it, and the review seal carries the stored
+value without re-admitting. A build that creates a new target benchmark asks once
+before making it and passes that decision into the first fork batch; when a
+parent's own `ForkRefused` drops it, `_fork` retries the remaining list as a new
+batch and asks the policy once for that retry. A policy refusal is never retried.
+A deployment policy must be a side-effect-free decision or idempotent per call,
+and its refusal reason is user-facing and amount-free. A new named draft derives
+its bundle before locking, then checks identity collisions, org refusal and exact
+resume before asking the policy, so those stay 409 and exact resume returns 200
+without a decision; it asks after those checks and before inserting the draft.
+A batch asks after source authorization and before copies, so a refusal answers
+402 before a later per-parent collision. With no policy bound creation is
+unchanged.
 
 ## Consequences
 
@@ -68,4 +73,5 @@ directs the caller to their existing forks before trying again, since each
 POST can allocate another name. The server still refuses unrunnable versions
 and legacy tarball sources. A policy-bound operator fork requires an existing
 signable user and a runnable source, and exits 2 on refusal; the unbound
-development command keeps creating its missing admin.
+development command skips both checks, keeps creating its missing admin, and
+forks without a runnable check.

@@ -5296,6 +5296,7 @@ async def _run_fork(args: argparse.Namespace) -> int:
                 print(f"error: no signable user {args.as_user}", file=sys.stderr)
                 return 2
         else:
+            # Unbound public dev keeps its legacy admin creation and no runnable check.
             principal = await _ensure_user(session, args.as_user)
         parent = await session.get(Task, UUID(args.task_id))
         if parent is None:
