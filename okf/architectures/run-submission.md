@@ -5573,6 +5573,7 @@ This endpoint never creates jobs, run groups or ledger
 entries. The web client sends a seats map keyed by the task's agent names.
 An entry contains a saved credential UUID alone or a catalog harness with
 its model, credential reference, gateway, compaction and launch options.
+Numeric options must be finite so the CLI can stream valid JSON.
 An omitted member keeps its task configuration. The seat map and profile
 experiments are separate formats. The Bespoke submission route below remains separate.
 

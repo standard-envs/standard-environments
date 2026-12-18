@@ -305,3 +305,14 @@ def test_sparse_choices_overlap_linked_and_fixed_seats():
     )
     assert plan.count == 6
     assert len({digest for digest, _ in plan.targets()}) == 6
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_nonfinite_seat_options_fail_before_streaming(value):
+    """A hand-written TOML plan cannot produce nonstandard JSON number tokens."""
+    from ge_cli_core.team import preview
+
+    task = b'[[metadata.team.members]]\nname="lead"\ncli="a"\n'
+    experiment = f'[seats.lead]\nharness="other"\noptions.reasoning_effort={value}\n'
+    with pytest.raises(ValueError, match="finite"):
+        next(preview(task, experiment.encode()))

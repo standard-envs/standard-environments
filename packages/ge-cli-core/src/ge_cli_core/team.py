@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, PositiveInt
+from pydantic import BaseModel, Field, FiniteFloat, PositiveInt
 
 TEAM_HARNESS = "team-harness"
 SEAT_PATH = re.compile(r"agent/([A-Za-z0-9][A-Za-z0-9_.-]*)/trajectory\.json")
@@ -91,7 +91,7 @@ class SeatTarget(BaseModel, extra="forbid"):
     provider_model_id: str | None = None
     credential_id: UUID | None = None
     gateway: Literal["litellm"] | None = None
-    options: dict[str, str | bool | int | float] = Field(default_factory=dict)
+    options: dict[str, str | bool | int | FiniteFloat] = Field(default_factory=dict)
     compaction: bool | None = None
 
 
