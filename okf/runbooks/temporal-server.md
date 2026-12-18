@@ -88,7 +88,7 @@ seconds on 2026-10-07 and the builder looped on that deadline while runs waited.
 If switching the release link, installing the unit, reloading systemd, enabling it or starting it fails, or HUP, INT or TERM arrives,
 the installer replays what it saved first in `/var/cache/ge-runner-release` (`signer-rollback` and `signer-unit.previous`):
 the prior checkout link, unit file, enablement and running state. A failed `is-enabled` or `is-active` query counts as enabled or running.
-A kill or a failed replay step keeps the record, and the next install replays it before recording its own. Successful activation of a different revision keeps
+A kill or a failed replay step keeps the record, and the next run, `prepare` included, replays it right after taking the lock, before any setup. Successful activation of a different revision keeps
 current and preceding managed checkouts and removes older registered revisions.
 Reinstalling the active revision skips worktree removal, so older registered
 checkouts remain. Both cases prune the uv cache; cleanup failure warns without

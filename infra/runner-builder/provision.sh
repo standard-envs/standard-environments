@@ -10,6 +10,54 @@ install -d -m 0700 "${cache}"
 # Serialize shared setup, activation, rollback and pruning across attended installs.
 exec 9>"${cache}/provision.lock"
 flock 9
+unit=/etc/systemd/system/ge-runner-image-builder.service
+backup="${cache}/signer-unit.previous"
+snapshot="${cache}/signer-rollback"
+
+# Retire the record before the unit copy it names.
+finish_activation() {
+  rm -f "${snapshot}"
+  rm -f "${backup}"
+}
+
+# Replay the recorded link, unit file, enablement and activity. Each step repeats safely,
+# so a failed or killed replay keeps the record and the next locked run replays it again.
+restore_signer() {
+  [[ -f "${snapshot}" ]] || return 0
+  local link file enablement activity
+  { IFS= read -r link; read -r file; read -r enablement; read -r activity; } <"${snapshot}"
+  if [[ -n "${link}" ]]; then
+    ln -sfn "${link}" /srv/ge-runner-release.new
+    mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
+  else
+    rm -f /srv/ge-runner-release /srv/ge-runner-release.new
+  fi
+  # Stop and disable while a unit file is present: disable removes every link to it,
+  # and a missing file means no candidate was installed or this already ran.
+  if [[ -f "${unit}" ]]; then
+    if [[ "${activity}" == inactive ]]; then
+      systemctl stop ge-runner-image-builder
+    fi
+    systemctl disable ge-runner-image-builder
+  fi
+  if [[ "${file}" == present ]]; then
+    cp -p "${backup}" "${unit}"
+  else
+    rm -f "${unit}"
+  fi
+  systemctl daemon-reload
+  if [[ "${enablement}" == enabled ]]; then
+    systemctl enable ge-runner-image-builder
+  fi
+  if [[ "${activity}" == active ]]; then
+    systemctl restart ge-runner-image-builder
+  fi
+  finish_activation
+  echo "runner signer restored previous configuration" >&2
+}
+
+# Finish an interrupted install's rollback before setup, prepare included.
+restore_signer
 id ge-runner-builder >/dev/null 2>&1 || \
   useradd --system --home /var/lib/ge-runner-builder --shell /usr/sbin/nologin ge-runner-builder
 install -d -m 0750 -o root -g ge-runner-builder "${config}"
@@ -115,53 +163,6 @@ chmod -R a+rX,go-w "${RELEASE}"/services/*/src "${RELEASE}"/packages/*/src
 git config --system --add safe.directory "${RELEASE}"
 git config --system --add safe.directory "$(git -C "${RELEASE}" rev-parse --absolute-git-dir)"
 previous_release=
-unit=/etc/systemd/system/ge-runner-image-builder.service
-backup="${cache}/signer-unit.previous"
-snapshot="${cache}/signer-rollback"
-
-# Retire the record before the unit copy it names.
-finish_activation() {
-  rm -f "${snapshot}"
-  rm -f "${backup}"
-}
-
-# Replay the recorded link, unit file, enablement and activity. Each step repeats safely,
-# so a failed or killed replay keeps the record and the next install runs it again.
-restore_signer() {
-  [[ -f "${snapshot}" ]] || return 0
-  local link file enablement activity
-  { IFS= read -r link; read -r file; read -r enablement; read -r activity; } <"${snapshot}"
-  if [[ -n "${link}" ]]; then
-    ln -sfn "${link}" /srv/ge-runner-release.new
-    mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
-  else
-    rm -f /srv/ge-runner-release /srv/ge-runner-release.new
-  fi
-  # Stop and disable while a unit file is present: disable removes every link to it,
-  # and a missing file means no candidate was installed or this already ran.
-  if [[ -f "${unit}" ]]; then
-    if [[ "${activity}" == inactive ]]; then
-      systemctl stop ge-runner-image-builder
-    fi
-    systemctl disable ge-runner-image-builder
-  fi
-  if [[ "${file}" == present ]]; then
-    cp -p "${backup}" "${unit}"
-  else
-    rm -f "${unit}"
-  fi
-  systemctl daemon-reload
-  if [[ "${enablement}" == enabled ]]; then
-    systemctl enable ge-runner-image-builder
-  fi
-  if [[ "${activity}" == active ]]; then
-    systemctl restart ge-runner-image-builder
-  fi
-  finish_activation
-  echo "runner signer restored previous configuration" >&2
-}
-
-restore_signer
 if [[ -L /srv/ge-runner-release ]]; then
   previous_release=$(readlink -f /srv/ge-runner-release)
 fi
@@ -172,6 +173,8 @@ if [[ -f "${unit}" ]]; then
   # Only definite answers record disabled or inactive: a failed query keeps the signer serving.
   enabled=$(systemctl is-enabled ge-runner-image-builder) || true
   [[ "${enabled}" == disabled ]] || prior_enablement=enabled
+  # Exit 3 also covers activating and auto-restart. Recording those as running would make the
+  # replay restart a crash-looping release, fail, keep the record and stop every later run there.
   status=0
   systemctl is-active --quiet ge-runner-image-builder || status=$?
   if [[ -n "${previous_release}" ]] && (( status != 3 && status != 4 )); then
@@ -182,7 +185,8 @@ printf '%s\n' "${previous_release}" "${prior_file}" "${prior_enablement}" "${pri
   >"${snapshot}.new"
 # Publish the whole record by rename, under provision.lock, before the first live change.
 mv -f "${snapshot}.new" "${snapshot}"
-trap restore_signer EXIT
+trap 'echo "runner signer provision failed; restoring previous configuration" >&2; restore_signer' EXIT
+# Bash runs these traps once a blocking systemctl call returns; a KILL meanwhile keeps the record.
 trap 'exit 1' HUP INT TERM
 ln -sfn "${RELEASE}" /srv/ge-runner-release.new
 mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release

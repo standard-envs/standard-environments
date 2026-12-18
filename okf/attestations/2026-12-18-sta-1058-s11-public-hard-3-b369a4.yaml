@@ -5,3 +5,10 @@
   status: pass
   method: "Read only the changed rollback sentences (lines 87-91) against infra/runner-builder/provision.sh at 2f98081ff: backup and record paths (signer-unit.previous, signer-rollback), the record published by mv -f before the first live change, trap restore_signer EXIT and trap exit 1 on HUP INT TERM around the link, install, daemon-reload, enable and restart, the is-enabled rule (only 'disabled' records disabled) and the is-active rule (3 or 4 records inactive), the replay's stop, disable, enable and restart conditions, and the startup restore_signer call before recording. The rest of the note was not re-read; no live host run."
   details: "The signer rollback sentence now says the installer replays a saved record of the prior link, unit file, enablement and running state on failure or HUP, INT or TERM, that a failed query counts as enabled or running, and that a kill or failed replay keeps the record for the next install."
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent1/sta-1058-s11-public-hard-3"
+  at: "2026-12-18T17:18:30.321047Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed rollback sentences (lines 88-91) against infra/runner-builder/provision.sh in the working tree on 74ad31a15 that becomes the review-fix commit: restore_signer is called right after flock 9 and before id ge-runner-builder, so before setup and before the prepare exit; is-active --quiet with statuses 3 and 4 recording stopped, any other status running; the EXIT trap prints the provision-failed line then replays. The rest of the note was not re-read; the earlier record of this file covers the other changed sentences."
+  details: "The kill sentence now says every run, prepare included, replays a surviving record right after taking the lock, before any setup."

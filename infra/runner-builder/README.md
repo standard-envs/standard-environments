@@ -129,12 +129,13 @@ second create. Duplicate hints cannot authorize or identify a build.
    if the record says running.
    A missing unit file records the signer as disabled and stopped, and a missing
    link records it as stopped. Otherwise only `disabled` from
-   `systemctl is-enabled`, or status 3 (inactive) or 4 (unit unknown) from
-   `systemctl is-active`, records it as disabled or stopped. A failed query
-   counts as enabled or running, which keeps a serving signer up but can enable
-   or start one an operator had disabled or stopped.
+   `systemctl is-enabled`, or status 3 (inactive, including starting, failed or
+   auto-restarting) or 4 (unit unknown) from `systemctl is-active`, records it as
+   disabled or stopped. A failed query counts as enabled or running, which keeps a
+   serving signer up but can enable or start one an operator had disabled or stopped.
    If the installer was killed or a replay step failed, the record stays; address
-   the service error and rerun this step, which replays it before recording anew.
+   the service error and rerun this step. Every run, `prepare` included, replays
+   a surviving record right after taking the lock, before any setup.
    Activating a different revision retains the current and preceding managed
    checkouts and removes older registered revision worktrees. Reinstalling the
    active revision skips worktree removal, so older registered checkouts remain.
