@@ -46,6 +46,7 @@ from ge_api.services.bundles import (
     lock_task_identity,
     parse_bundle_off_loop,
 )
+from ge_api.services.fork_admission import admit_fork
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
 from ge_api.services.orgs import fork_org, org_refusal
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
@@ -934,18 +935,6 @@ async def create_or_resume_fork_draft(
             created=False,
         )
 
-    try:
-        stored, harbor_digest = await _derive_fork_bundle(
-            storage,
-            parent_archive_digest,
-            parent_digest=parent_digest,
-            qualified_name=f"{resolved_org}/{resolved_name}",
-        )
-    except OSError as exc:
-        raise AuthoringStorageUnavailable(
-            "parent bundle is unavailable for fork authoring"
-        ) from exc
-
     await lock_task_identities(
         session, {(parent.org, parent.name), (resolved_org, resolved_name)}
     )
@@ -980,6 +969,20 @@ async def create_or_resume_fork_draft(
             draft=_snapshot(existing, await _current_revision(session, existing)),
             created=False,
         )
+
+    # Decide once on the insert path, before copying the fork bundle.
+    await admit_fork(session, user_id=principal.user_id)
+    try:
+        stored, harbor_digest = await _derive_fork_bundle(
+            storage,
+            parent_archive_digest,
+            parent_digest=parent_digest,
+            qualified_name=f"{resolved_org}/{resolved_name}",
+        )
+    except OSError as exc:
+        raise AuthoringStorageUnavailable(
+            "parent bundle is unavailable for fork authoring"
+        ) from exc
 
     draft_id, revision_id = uuid4(), uuid4()
     draft = TaskDraft(

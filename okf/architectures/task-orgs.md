@@ -69,6 +69,8 @@ A task's identity is `org/name`, and `org` is the group whose members may publis
 | `create_or_resume_new_draft`, `create_or_resume_fork_draft` | When a new-task or fork draft is created | `AuthoringConflict` (409) |
 | `mint_task_from_revision`, new-task branch | When a new-task, fork or Skill2Env draft is sealed | `IllegalTransition` |
 
+A fork-creation policy's checked organization is passed as `organization_id` into the first version insert and a new benchmark made in the same batch, so the display-organization triggers cannot fill a different one after the check. The first mint re-resolves the policy as the draft's author and passes that organization. Fork creation asks once per batch before copying, and a new fork draft asks before deriving its bundle while an exact resume remains a read. Ordinary edit saves, pushes and fork Updates do not ask the fork policy.
+
 For an existing `org/name`:
 
 - An admin (`Role.ADMIN` or `Role.DEV`) may always add a version.

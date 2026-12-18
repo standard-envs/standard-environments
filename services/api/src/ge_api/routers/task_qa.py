@@ -246,7 +246,11 @@ async def _until_caller_leaves(request: Request, work: Coroutine[Any, Any, Any])
     return task.result()
 
 
-@router.post("/runtime/{session_id}/{generation}/tools", name="runtime_tool")
+@router.post(
+    "/runtime/{session_id}/{generation}/tools",
+    name="runtime_tool",
+    responses={402: PAYMENT_REQUIRED},
+)
 async def runtime_tool_while_listening(
     request: Request,
     session_id: UUID,

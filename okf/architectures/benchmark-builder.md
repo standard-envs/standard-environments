@@ -213,6 +213,8 @@ the card names them, so what a list needs does not rest on the agent's reason.
 | `refused`, `nothing_left` | No task on the list can be added, so nothing is written; `picks` says why. |
 | `conflict` | The members moved on the page. Nothing is written. |
 
+A fork-creation policy runs once per `fork_for_user` batch. When a parent's own `ForkRefused` drops it, `_fork` retries the remaining list as a new batch and asks the policy once for that retry; the policy must be a side-effect-free decision or idempotent per call. A policy refusal (`SpendRefused`) is not a `refused` result and does not drop a parent or retry: `build_benchmark` rolls back the newly created benchmark and re-raises, `BuilderTools.call` answers HTTP 402 without exposing an amount, and no partial build is recorded.
+
 A `conflict` returns what was added and removed since this chat last wrote, and the live set's
 `member_digest`. The same stale-save refusal guards `PUT /custom-benchmarks/{id}/tasks`, and
 `fork_for_user` applies it under the benchmark lock through `expected_task_ids`, which a build sets to the

@@ -72,6 +72,16 @@ running product or its data.
      session, user ID and optional organization ID. It returns the named payer or
      resolves one when omitted. A refusal raises `SpendRefused` without exposing
      a balance. Resource access checks stay with the caller.
+   - Fork creation calls `admit_fork` in `ge_api.services.fork_admission`. This is a
+     separate policy because a launch call names no operation and a hosted fork rule
+     may allow a billing-enabled user to fork without parent permission while
+     refusing before copying. The policy receives the caller's session and user ID and returns the
+     checked organization ID (or `None`), or raises `SpendRefused`; callers map the
+     refusal to an amount-free 402. It is a decision hook and must be side-effect-free
+     or idempotent per call. `create_app(fork_admission=)` and
+     `cli.main(fork_admission=)` bind it per request or command, including the
+     builder's inherited task context. With none bound the public build performs no
+     lookup and adds no refusal.
 
    Transfer settlement still needs a separate interface.
    `record_transfer_event` in `services/api/src/ge_api/services/transfer_metering.py`

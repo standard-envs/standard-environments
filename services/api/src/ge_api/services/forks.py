@@ -68,6 +68,7 @@ from ge_api.services.custom_benchmarks import (
     require_live,
     require_members,
 )
+from ge_api.services.fork_admission import admit_fork
 from ge_api.services.orgs import fork_org
 from ge_api.services.task_access import is_published, public_benchmark
 from ge_api.services.task_images import inherit_image_bindings
@@ -225,11 +226,12 @@ async def fork_task(
     *,
     name: str,
     org: str | None = None,
+    organization_id: UUID | None = None,
 ) -> IngestResult:
     """Copy `parent`'s bundle under a new name and index it as a fork.
 
-    `org` defaults to the parent's, because the common fork is "the same task,
-    my version of it" and re-orging is a separate decision.
+    `org` defaults to the parent's, the common same-task copy and re-orging is
+    separate; `organization_id` is the policy's checked billing org.
     """
     if not parent.archive_digest:
         raise ForkRefused(
@@ -289,6 +291,7 @@ async def fork_task(
             prepared,
             forked_from_digest=parent.digest,
             provenance=parent.provenance,
+            organization_id=organization_id,
         )
     except TaskOrgRefused as exc:
         raise ForkRefused(str(exc)) from exc
@@ -488,6 +491,7 @@ async def fork_for_user(
     missing = [str(task_id) for task_id in task_ids if task_id not in visible]
     if missing:
         raise ForkSourceMissing(f"no visible task {', '.join(missing)}")
+    organization_id = await admit_fork(session, user_id=principal.user_id)
 
     # A savepoint, so a refused parent undoes this call's benchmark and forks.
     async with session.begin_nested():
@@ -508,7 +512,11 @@ async def fork_for_user(
         elif new_benchmark is not None:
             # Marked by append_forks below, once the forks' queued scores are projected.
             benchmark = await create_custom_benchmark(
-                session, principal, new_benchmark, mark=False
+                session,
+                principal,
+                new_benchmark,
+                mark=False,
+                organization_id=organization_id,
             )
             # Review finding (STA-70 pre-push: this insert holds the owner's account row
             # until the batch commits) stands: stored keys change in the writer's own
@@ -535,6 +543,7 @@ async def fork_for_user(
                         parent,
                         name=name,
                         org=principal.user_id,
+                        organization_id=organization_id,
                     )
                 ).task
             except ForkRefused as exc:

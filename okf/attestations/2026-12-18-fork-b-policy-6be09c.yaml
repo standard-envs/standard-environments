@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T21:25:42.893594Z"
+  kind: reread
+  status: pass
+  method: "Read the whole edited ADR and compared it with fork_admission.py, create_app(fork_admission=), cli.main(fork_admission=), _run_fork, fork_for_user, create_custom_benchmark, routers/forks.py and routers/authoring.py."
+  details: "Documents one optional fork policy, side-effect-free or idempotent decisions, amount-free 402 replies, named draft checks before policy, builder batch retries, approval seal exclusion, exact-resume 200 and policy-bound operator checks."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T21:25:45.265140Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-130 and 155-180 against fork_admission.py, main.py, cli.py and the fork callers in services/forks.py and services/authoring.py. Other sections were not reread."
+  details: "Adds the distinct public ForkAdmission hook used by hosted bindings, alongside LaunchAdmission, stated side-effect-free or idempotent per call."
+- note: "okf/architectures/task-orgs.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T21:25:47.634069Z"
+  kind: reread
+  status: pass
+  method: "Read lines 55-95 against fork_task, fork_for_user, create_custom_benchmark, index_prepared_bundle's Task insert and mint_task_from_revision. Other sections were not reread."
+  details: "Records the carried checked organization on tasks and the batch's new benchmark, first-mint re-resolution and which fork paths do not ask the policy."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T21:25:55.584010Z"
+  kind: reread
+  status: pass
+  method: "Read lines 180-290 against build_benchmark rollback, BuilderTools.call, _fork retries and fork_for_user. Earlier builder sections were not reread."
+  details: "Records one idempotent policy call per fork batch, retries as new batches, and SpendRefused as a 402 rollback rather than a refused result."
+- note: "okf/architectures/run-submission.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T21:25:55.588236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for fork_admission, fork_task, ForkAdmission, 402, fork_for_user and cli.py; saw only existing fork-copy, CLI-routing and 402 passages. The rest of the note was not reread."
+  details: "Named through the cli.py registration change; no fork-admission behavior is already described there."
+- note: "okf/architectures/rest-inventory.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T21:25:57.989547Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-90 and checked the generated openapi.json responses for the three fork creation routes and the Task QA tools route. Other inventory paragraphs were not reread."
+  details: "Adds the 402 response change for fork creation and the Task QA runtime tools route."
+- note: "okf/architectures/task-qa.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T21:25:58.014920Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for create_app, launch_admission, middleware, main.py, 402 and fork; saw the main.py source entry and existing launch 402 passages only. The rest of the note was not reread."
+  details: "Named through main.py and routers/task_qa.py; builder denial is documented on benchmark-builder."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T21:26:00.464569Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for benchmark-builder, fork, 402, SpendRefused and build_benchmark; saw the benchmark-builder source entry and existing private-task/fork labels passage only. The rest of the note was not reread."
+  details: "Named because benchmark-builder.md changed; the new policy paragraph does not alter catalog search."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "pi/agent10-fork-b-policy"
+  at: "2026-12-18T21:28:15.414881Z"
+  kind: reread
+  status: pass
+  method: "Read lines 286-326 and 780-840 against create_custom_benchmark(organization_id=), fork_for_user, admit_fork, authoring.create_or_resume_fork_draft and review.mint_task_from_revision. Other passages were not reread."
+  details: "Records the checked organization carried into a new target benchmark and the fork policy's batch, draft, resume and seal behavior."

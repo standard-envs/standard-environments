@@ -188,6 +188,12 @@ from ge_api.services.docker_output_backfill import (
     remove_shipped_docker_run_outputs,
 )
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+from ge_api.services.fork_admission import (
+    ForkAdmission,
+    admit_fork,
+    fork_admission_bound,
+    fork_admission_scope,
+)
 from ge_api.services.fork_run_returns import revalidate_returns
 from ge_api.services.fork_taxonomy_backfill import backfill_fork_taxonomy
 from ge_api.services.forks import ForkRefused, fork_task
@@ -301,6 +307,7 @@ from ge_api.services.verifier_details_backfill import (
     backfill_verifier_details,
     preview_grader_refusals,
 )
+from ge_api.services.visibility import runnable_to
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.adapters.dev_identity import DevHeaderIdentity
@@ -5280,12 +5287,29 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
 async def _run_fork(args: argparse.Namespace) -> int:
     settings = get_settings()
     async with session_scope() as session:
-        principal = await _ensure_user(session, args.as_user)
+        hosted = fork_admission_bound()
+        if hosted:
+            principal = await DatabasePrincipalRepository.read_principal(
+                session, args.as_user
+            )
+            if principal is None:
+                print(f"error: no signable user {args.as_user}", file=sys.stderr)
+                return 2
+        else:
+            principal = await _ensure_user(session, args.as_user)
         parent = await session.get(Task, UUID(args.task_id))
         if parent is None:
             print(f"error: no task {args.task_id}", file=sys.stderr)
             return 2
+        if hosted and not await session.scalar(
+            sa.select(sa.literal(True)).where(
+                Task.task_id == parent.task_id, runnable_to(principal)
+            )
+        ):
+            print(f"error: no runnable task {args.task_id}", file=sys.stderr)
+            return 2
         try:
+            organization_id = await admit_fork(session, user_id=principal.user_id)
             result = await fork_task(
                 session,
                 build_object_storage(settings),
@@ -5293,8 +5317,14 @@ async def _run_fork(args: argparse.Namespace) -> int:
                 parent,
                 name=args.name,
                 org=args.org,
+                organization_id=organization_id,
             )
+        except SpendRefused as exc:
+            await session.rollback()
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         except (ForkRefused, BundleError) as exc:
+            await session.rollback()
             print(f"error: {exc}", file=sys.stderr)
             return 2
         fork = result.task
@@ -5966,10 +5996,13 @@ async def _main(argv: list[str] | None = None) -> int:
 
 
 def main(
-    argv: list[str] | None = None, *, launch_admission: LaunchAdmission | None = None
+    argv: list[str] | None = None,
+    *,
+    launch_admission: LaunchAdmission | None = None,
+    fork_admission: ForkAdmission | None = None,
 ) -> int:
-    """Run an operator command with this deployment's admission policy."""
-    with admission_scope(launch_admission):
+    """Run an operator command with this deployment's admission policies."""
+    with admission_scope(launch_admission), fork_admission_scope(fork_admission):
         return asyncio.run(_main(argv))
 
 

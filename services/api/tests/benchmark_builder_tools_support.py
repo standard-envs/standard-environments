@@ -427,7 +427,7 @@ class _Store:
 
     async def create_custom_benchmark(
         self,
-        _db: object,
+        db: _Session,
         _principal: object,
         details: BenchmarkFields,
         *,
@@ -435,6 +435,8 @@ class _Store:
     ) -> CustomBenchmark | None:
         """Make the benchmark, recording the fields and whether it marked its board."""
         self._raise("create_custom_benchmark")
+        before = list(self.created)
+        db.undo.append(partial(setattr, self, "created", before))
         self.created.append((details, mark))
         return self.benchmark
 

@@ -70,6 +70,12 @@ STA-958 adds HTTP 402 to paid file and archive GETs across tasks, harnesses, MCP
 and Task QA. The task detail response retains `bundle_url` as a nullable field and returns
 null. [Transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)
 
+FORK-B-POLICY (2026-12-18) adds HTTP 402 to `POST /forks`,
+`POST /tasks/{task_id}/fork` and `POST /drafts/{draft_id}/versions` for an
+amount-free fork-creation policy refusal. Their rows keep the same kinds. The
+Task QA runtime tool route also documents 402 for a refused builder tool call.
+[CLI task fork roundtrip](../adrs/adr-0031-cli-task-fork-roundtrip.md)
+
 STA-852 adds four owner-scoped Settings operations for saved Tailscale keys.
 The web client reads the names and IDs when a network control opens. Creating,
 replacing and removing a key use POST, PUT and DELETE. The gateway's private

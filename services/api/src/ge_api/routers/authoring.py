@@ -143,6 +143,13 @@ _GATE_ERRORS = {
     **_ERROR_RESPONSES,
     402: {"model": AuthoringErrorRead, "description": "Spending limit exceeded"},
 }
+_FORK_ERRORS = {
+    **_NEW_DRAFT_ERRORS,
+    402: {
+        "model": AuthoringErrorRead,
+        "description": "The fork creation policy refused the request",
+    },
+}
 
 
 @router.get(
@@ -417,7 +424,7 @@ async def create_authoring_draft(
     response_model=AuthoringDraftDetailRead,
     status_code=status.HTTP_201_CREATED,
     responses={
-        **_NEW_DRAFT_ERRORS,
+        **_FORK_ERRORS,
         200: {
             "model": AuthoringDraftDetailRead,
             "description": "Exact idempotent fork draft resumed",
@@ -434,14 +441,21 @@ async def fork_authoring_draft(
     task_id: UUID,
 ) -> AuthoringDraftDetailRead:
     """Create or resume a private fork draft from an execution-authorized task."""
-    result = await create_or_resume_fork_draft(
-        session,
-        storage,
-        principal,
-        task_id,
-        name=body.name,
-        org=body.org,
-    )
+    try:
+        result = await create_or_resume_fork_draft(
+            session,
+            storage,
+            principal,
+            task_id,
+            name=body.name,
+            org=body.org,
+        )
+    except SpendRefused as exc:
+        raise AuthoringActionRefused(
+            str(exc),
+            code="spend_refused",
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+        ) from exc
     if not result.created:
         response.status_code = status.HTTP_200_OK
     return await _draft_detail_response(
@@ -848,7 +862,7 @@ async def get_draft_revision_gate(
     "/drafts/{draft_id}/versions",
     response_model=TaskRead,
     status_code=status.HTTP_201_CREATED,
-    responses=_NEW_DRAFT_ERRORS,
+    responses=_FORK_ERRORS,
     summary="Save an edited private task as its next version, without review",
 )
 async def save_private_task_version(
@@ -859,13 +873,20 @@ async def save_private_task_version(
     draft_id: UUID,
 ) -> TaskRead:
     """The next private version of the caller's fork, from its draft; no review."""
-    task = await save_private_version(
-        session,
-        storage,
-        principal,
-        draft_id,
-        expected_revision_id=body.expected_revision_id,
-    )
+    try:
+        task = await save_private_version(
+            session,
+            storage,
+            principal,
+            draft_id,
+            expected_revision_id=body.expected_revision_id,
+        )
+    except SpendRefused as exc:
+        raise AuthoringActionRefused(
+            str(exc),
+            code="spend_refused",
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+        ) from exc
     await session.commit()
     (read,) = await task_reads(session, [task], principal=principal)
     return read

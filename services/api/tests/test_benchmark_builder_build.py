@@ -49,6 +49,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     MembersChanged,
 )
+from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -685,6 +686,56 @@ async def test_a_fork_that_finds_the_benchmark_changed_writes_nothing(
 
     assert {key: answer[key] for key in expected} == expected
     assert (store.writes(), listing.status) == (([], [], [], [], []), "proposed")
+
+
+async def test_a_denied_fork_policy_rolls_back_the_new_target_without_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A policy refusal refuses the whole build once, undoing its new benchmark."""
+    first, second = _task("first"), _task("second")
+    store = _Store(monkeypatch, catalog=[first, second], benchmark=_benchmark())
+    store.errors["fork_for_user"] = SpendRefused(
+        CeilingDecision(
+            allowed=False, estimated_usd=0.0, reason="billing setup required"
+        )
+    )
+    chat = _conversation()
+    listing = _stored_list(chat, [first, second])
+    session = _Session(scalars=[[listing]])
+
+    with pytest.raises(SpendRefused, match="billing setup required"):
+        await _builder(session, chat).build_benchmark(
+            {"list_id": str(listing.proposal_id)}
+        )
+
+    assert session.rolled_back is True
+    assert (chat.built_benchmark_id, store.created) == (None, [])
+    assert len(store.fork_options) == 1
+    assert (store.orders, store.updates, store.events) == ([], [], [])
+
+
+async def test_a_denied_fork_policy_answers_the_tool_call_with_402(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The builder broker answers a policy refusal as 402 without retrying parents."""
+    pick = _task("ledger")
+    store = _Store(monkeypatch, catalog=[pick], benchmark=_benchmark())
+    store.errors["fork_for_user"] = SpendRefused(
+        CeilingDecision(
+            allowed=False, estimated_usd=0.0, reason="billing setup required"
+        )
+    )
+    chat = _conversation()
+    listing = _stored_list(chat, [pick])
+    session = _Session(scalars=[[listing]])
+    tools = _builder(session, chat)
+
+    with pytest.raises(HTTPException) as refused:
+        await tools.call("build_benchmark", {"list_id": str(listing.proposal_id)})
+
+    assert refused.value.status_code == 402
+    assert len(store.fork_options) == 1
+    assert session.rolled_back is True
 
 
 async def test_a_build_that_adds_and_keeps_nothing_is_undone(
