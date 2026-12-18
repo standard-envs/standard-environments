@@ -63850,7 +63850,7 @@
     },
     "/trials/{trial_id}/artifacts": {
       "get": {
-        "description": "Every catalogued run artifact on disk, whatever the grading outcome.\n\nThe principal's requirement is the whole design: \"even if it doesnt grade\nit should show the trajectory if it completed.. clickable and you see all\ntraces available in the run\". So this lists what *exists* -- an ungraded\ntrial still has an agent transcript and a harbor log -- and never invents a\nrow for a file Harbor did not write.\n\nVisibility: exactly the trial's (`trial_traces_visible_to` \u2014 own or\npublic task; rulings 7, 13-14).",
+        "description": "Return visible trace groups. Pass X-Next-Cursor as cursor for the next page,\nincluding after an empty page. Trial-wide artifacts appear on the first page.",
         "operationId": "listTrialArtifacts",
         "parameters": [
           {
@@ -63860,6 +63860,16 @@
             "schema": {
               "format": "uuid",
               "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Cursor",
               "type": "string"
             }
           }
