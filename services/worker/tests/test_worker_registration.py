@@ -118,3 +118,28 @@ def test_entrypoint_forwards_factory_under_watchdog(monkeypatch):
     assert serve.await_args.kwargs["factory"] is bind
     watchdog.start.assert_called_once()
     watchdog.stop.assert_called_once()
+
+
+async def test_worker_admission_reaches_child_tasks_and_unwinds(monkeypatch):
+    """A launch from a child task uses the policy of its worker until shutdown."""
+    import asyncio
+    from uuid import UUID
+
+    from ge_api.services.launch_admission import admit_launch
+
+    session = AsyncMock()
+    payer = UUID(int=8)
+    policy = AsyncMock(return_value=payer)
+
+    async def serve_scores(*args):
+        """Launch from a task started while serving this scope."""
+        await asyncio.create_task(
+            admit_launch(session, user_id="ann", organization_id=payer)
+        )
+
+    monkeypatch.setattr(main, "served_queues", lambda *args: {"scores": "scores"})
+    monkeypatch.setattr(main, "serve_scores", serve_scores)
+    await main.serve(WorkerSettings(), launch_admission=policy)
+    policy.assert_awaited_once_with(session, user_id="ann", organization_id=payer)
+    assert await admit_launch(session, user_id=None) is None
+    policy.assert_awaited_once()

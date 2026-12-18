@@ -60,7 +60,6 @@ running product or its data.
 
 2. **Split areas.** Where a public contract stays and its implementation moves, the
    interface and every public caller stay here, and the policy or provider moves.
-   Two such interfaces exist today:
    - The identity port, `IdentityProvider` in `packages/ge-core/src/ge_core/ports/identity.py`,
      stays public. The WorkOS implementation, its sessions, webhooks and account lifecycle
      move.
@@ -68,15 +67,16 @@ running product or its data.
      (`packages/ge-core/src/ge_core/ports/runner.py`), `LaneSpec.meters_compute`
      (`packages/ge-core/src/ge_core/lanes.py`), and the attempt, start, close and
      measurement records. Prices, markups, charges and ledger postings move.
+   - Launches and paid downloads call `admit_launch` in
+     `ge_api.services.launch_admission` (STA-1051). The policy receives the caller's
+     session, user ID and optional organization ID. It returns the named payer or
+     resolves one when omitted. A refusal raises `SpendRefused` without exposing
+     a balance. Resource access checks stay with the caller.
 
-   Two more are still to be made, because the public code calls the commercial policy
-   directly:
-   - The launch entry points the prepaid gate covers call `require_prepaid_launch_balance`
-     (`services/api/src/ge_api/services/launch_gate.py`) by name today. STA-1051 gives
-     them a public admission hook and moves the policy behind it.
-   - `record_transfer_event` in `services/api/src/ge_api/services/transfer_metering.py`
-     records a transfer and posts its ledger debit in one call. STA-1050 keeps the byte
-     measurement public and moves transfer pricing and charges.
+   Transfer settlement still needs a separate interface.
+   `record_transfer_event` in `services/api/src/ge_api/services/transfer_metering.py`
+   records a transfer and posts its ledger debit in one call. STA-1050 keeps the byte
+   measurement public and moves transfer pricing and charges.
 
 3. **Composition.** A private hosted repository pins a reviewed public commit in
    `core.lock`. Its build fetches that revision with the private source and the pinned
@@ -103,6 +103,12 @@ running product or its data.
    for the scopes the process serves. Omitting these arguments keeps the built-in
    registrations. STA-1044 owns the private repository and pin, and STA-1046 owns
    web and Zero composition.
+
+   Pass the same `launch_admission=` callable to `ge_api.main.create_app`,
+   `ge_worker.main.main` and `ge_api.cli.main`. Each ASGI scope, worker or command
+   binds its policy for the duration of its work. Child tasks inherit the callable,
+   including those that open a fresh session. Omitting it keeps the
+   [prepaid gate](adr-0046-prepaid-launch-gate.md) during the transition.
 
    Web and Zero build-time seams (STA-1046) keep core definitions in place and pair each
    surface with an empty extension module (`settings-extensions.ts`,

@@ -121,7 +121,7 @@ from ge_api.services.evaluation_config import (
 )
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
-from ge_api.services.launch_gate import require_prepaid_launch_balance
+from ge_api.services.launch_admission import admit_launch
 from ge_api.services.launch_organization import OrganizationCache, retry_organization
 from ge_api.services.model_catalogs import (
     ListingVersionRefused,
@@ -2312,7 +2312,7 @@ async def retry_agent_job(
                 submitted_by=submitted_by,
             )
         organization_id = await retry_organization(session, source, submitted_by)
-        organization_id = await require_prepaid_launch_balance(
+        organization_id = await admit_launch(
             session, user_id=submitted_by, organization_id=organization_id
         )
     except BaseException:
@@ -2808,7 +2808,7 @@ async def retry_grading_job(
     if checked_organizations is not None:
         organization_id = checked_organizations[organization_id]
     elif not balance_checked:
-        organization_id = await require_prepaid_launch_balance(
+        organization_id = await admit_launch(
             session, user_id=submitted_by, organization_id=organization_id
         )
     # Another version's or lane's images were admitted and probed just above.
@@ -5527,7 +5527,7 @@ async def submit_task_job(
         await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
     if not balance_checked:
         try:
-            organization_id = await require_prepaid_launch_balance(
+            organization_id = await admit_launch(
                 session, user_id=submitted_by, organization_id=organization_id
             )
         except SpendRefused:

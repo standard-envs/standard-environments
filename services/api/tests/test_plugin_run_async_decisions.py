@@ -1021,7 +1021,7 @@ def _jobs_launch(monkeypatch, gate: AsyncMock, probe: object) -> tuple:
         skill_refinement, "active_plugin_overlay", lambda *a: _answer(None)
     )
     monkeypatch.setattr(plugin_runs, "CredentialPreflight", probe)
-    monkeypatch.setattr(plugin_runs, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(plugin_runs, "admit_launch", gate)
     return spec, session
 
 

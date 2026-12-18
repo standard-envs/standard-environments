@@ -245,7 +245,7 @@ async def test_automatic_retry_of_a_customer_paid_failure_is_gated(monkeypatch, 
     gate = AsyncMock(
         side_effect=SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
     )
-    monkeypatch.setattr(retries, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(retries, "admit_launch", gate)
     with pytest.raises(retries.RunGroupRefused):
         await call()
     gate.assert_awaited_once_with(ANY, user_id="alice", organization_id=UUID(int=1))
@@ -260,7 +260,7 @@ async def test_automatic_retry_is_filed_under_the_organization_it_read(
     resolves later, so a switch mid-request cannot move the bill."""
     call, builder, _ = _replacement_harness(monkeypatch, allowed)
     gate = AsyncMock(return_value=CHECKED)
-    monkeypatch.setattr(retries, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(retries, "admit_launch", gate)
     with pytest.raises(RuntimeError, match="captured"):
         await call()
     gate.assert_awaited_once_with(ANY, user_id="alice", organization_id=allowed)
@@ -297,7 +297,7 @@ async def test_a_regrade_retry_is_paid_as_its_failed_grading_says(
     monkeypatch.setattr(retries, "_agent_run_source", AsyncMock(return_value=(run, 0)))
     refused = SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
     gate = AsyncMock(side_effect=refused)
-    monkeypatch.setattr(retries, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(retries, "admit_launch", gate)
     if gated:
         with pytest.raises(retries.RunGroupRefused):
             await call()
@@ -319,7 +319,7 @@ async def test_automatic_retry_of_a_platform_paid_failure_is_not_gated(
     """Recovery from the platform's own failure never reads the balance."""
     call, builder, entitlement = _replacement_harness(monkeypatch, UUID(int=1), reason)
     gate = AsyncMock()
-    monkeypatch.setattr(retries, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(retries, "admit_launch", gate)
     with pytest.raises(RuntimeError, match="captured"):
         await call()
     gate.assert_not_awaited()
@@ -544,7 +544,7 @@ async def test_submitted_child_job_writes_organization(monkeypatch, balance_chec
     monkeypatch.setattr(jobs, "plan_continuation", lambda *_: None)
     monkeypatch.setattr(jobs, "enforce_ceiling", ceiling)
     gate = AsyncMock(return_value=CHECKED)
-    monkeypatch.setattr(jobs, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(jobs, "admit_launch", gate)
 
     with pytest.raises(RuntimeError, match="captured"):
         await jobs.submit_task_job(
@@ -653,7 +653,7 @@ async def test_individual_agent_retry_writes_source_organization(monkeypatch, al
     monkeypatch.setattr(jobs, "_retry_gateway_route", AsyncMock(return_value=None))
     monkeypatch.setattr(jobs, "replacement_images", images)
     gate = AsyncMock(return_value=CHECKED)
-    monkeypatch.setattr(jobs, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(jobs, "admit_launch", gate)
 
     await jobs.retry_agent_job(
         session,
@@ -748,7 +748,7 @@ async def test_individual_regrade_uses_its_submitters_organization(
     monkeypatch.setattr(jobs, "_regrade_source_judge_route", gateway)
     monkeypatch.setattr(jobs, "source_agent_provenance", AsyncMock(return_value=None))
     gate = AsyncMock(return_value=CHECKED)
-    monkeypatch.setattr(jobs, "require_prepaid_launch_balance", gate)
+    monkeypatch.setattr(jobs, "admit_launch", gate)
     given = {
         "itself": {},
         "fan-out": {"balance_checked": True},

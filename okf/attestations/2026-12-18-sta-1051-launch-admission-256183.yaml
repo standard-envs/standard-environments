@@ -1,0 +1,138 @@
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/runbooks/incident-response.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:01:48.684692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."

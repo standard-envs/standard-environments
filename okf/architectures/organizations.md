@@ -422,8 +422,9 @@ stay outside Zero.
 
 ## Prepaid launch gate (STA-950)
 
-[ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md): `require_prepaid_launch_balance`
-(`services/launch_gate.py`) reads the payer organization's `charges_from`, plan and balance
+Launches and downloads subject to [ADR-0046](../adrs/adr-0046-prepaid-launch-gate.md)
+call `admit_launch` in `services/launch_admission.py`. The default policy
+`require_prepaid_launch_balance` in `services/launch_gate.py` reads the payer organization's `charges_from`, plan and balance
 in one statement (`organizations` left-joined to `organization_billing`, no lock), keyed by
 the organization the caller names or else `launch_organization(user_id)`, and returns that
 organization, or the named one when it finds none. Every caller stores the returned

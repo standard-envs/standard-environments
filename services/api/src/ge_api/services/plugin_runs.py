@@ -81,7 +81,7 @@ from ge_api.services.jobs import (
     own_key_request_cost,
     validate_models_for_selected_credential,
 )
-from ge_api.services.launch_gate import require_prepaid_launch_balance
+from ge_api.services.launch_admission import admit_launch
 from ge_api.services.task_tree import TaskFileNotFound
 from ge_api.settings import ApiSettings
 from ge_cli_core.models.credential import GATEWAY_KINDS
@@ -1127,9 +1127,7 @@ async def launch_plugin_run(
     if active is not None:
         return active
     try:
-        organization_id = await require_prepaid_launch_balance(
-            session, user_id=principal.user_id
-        )
+        organization_id = await admit_launch(session, user_id=principal.user_id)
     except SpendRefused as exc:
         raise PluginRunRefused(str(exc), code=BALANCE_EXHAUSTED) from exc
     if spec.kind is AnalysisTarget.COMPARISON:

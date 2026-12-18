@@ -43,6 +43,7 @@ from ge_api.services.harness_releases import (
     cancel_inflight_harness_syncs,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.launch_admission import admission_scope
 from ge_api.services.platform_catalogs import PlatformCatalogUnavailable
 from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
@@ -546,6 +547,12 @@ async def _consume(
 
 
 async def serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> None:
+    """Bind admission before starting tasks for any queue scope."""
+    with admission_scope(options.get("launch_admission")):
+        await _serve(settings, **options)
+
+
+async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> None:
     """Start the worker: take the queue locks, check the schema and serve its queues; a
     control worker also asks, once per start, each listing pass a part or shape owes."""
     if not settings.kinds:

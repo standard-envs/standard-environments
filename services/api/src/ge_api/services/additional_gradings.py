@@ -35,7 +35,7 @@ from ge_api.services.jobs import (
     retry_grading_job,
     run_scored,
 )
-from ge_api.services.launch_gate import require_prepaid_launch_balance
+from ge_api.services.launch_admission import admit_launch
 from ge_api.services.launch_organization import OrganizationCache, retry_organization
 from ge_api.services.regrade import RegradeEligibilityUnavailable
 from ge_api.services.run_group_retries import GradingRegrade
@@ -265,7 +265,7 @@ async def add_judge_to_run_group(
             )
         # Each grading is filed under the organization read for it, not resolved again.
         checked = {
-            organization_id: await require_prepaid_launch_balance(
+            organization_id: await admit_launch(
                 session, user_id=principal.user_id, organization_id=organization_id
             )
             for organization_id in organizations

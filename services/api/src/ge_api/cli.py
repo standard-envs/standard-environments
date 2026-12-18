@@ -250,6 +250,7 @@ from ge_api.services.jobs import (
     require_stored_archive,
     submit_task_job,
 )
+from ge_api.services.launch_admission import LaunchAdmission, admission_scope
 from ge_api.services.mcp_catalog import sync_catalog
 from ge_api.services.pass_timing import timed_pass
 from ge_api.services.reasoning_effort_backfill import (
@@ -5964,8 +5965,12 @@ async def _main(argv: list[str] | None = None) -> int:
         await dispose_engine()
 
 
-def main(argv: list[str] | None = None) -> int:
-    return asyncio.run(_main(argv))
+def main(
+    argv: list[str] | None = None, *, launch_admission: LaunchAdmission | None = None
+) -> int:
+    """Run an operator command with this deployment's admission policy."""
+    with admission_scope(launch_admission):
+        return asyncio.run(_main(argv))
 
 
 if __name__ == "__main__":  # pragma: no cover

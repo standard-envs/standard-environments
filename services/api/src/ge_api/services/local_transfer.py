@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.services.launch_gate import require_prepaid_launch_balance
+from ge_api.services.launch_admission import admit_launch
 from ge_api.services.transfer_metering import TransferMeta, record_transfer_event
 from ge_core.metering.pricing import TransferKind
 from ge_core.ports.meter import SpendRefused
@@ -59,7 +59,7 @@ async def paid_download(
     # Review note: ADR-0046 and STA-741 decision 3 use point-read admission.
     # Admitted downloads can finish after the balance falls below zero.
     try:
-        organization_id = await require_prepaid_launch_balance(session, user_id=user_id)
+        organization_id = await admit_launch(session, user_id=user_id)
     except SpendRefused as exc:
         raise HTTPException(402, _DOWNLOAD_REFUSAL) from exc
     feature, subject_kind = transfer.value
