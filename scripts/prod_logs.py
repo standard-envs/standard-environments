@@ -341,6 +341,9 @@ def _since(value: str) -> timedelta:
         delta = timedelta(**{units[value[-1]]: int(value[:-1])})
         if delta < timedelta(0):
             raise ValueError(value)
+        # Review, shown invalid: poll's `after` never falls below the first-run floor
+        # (cursor.start), so this is the earliest bound written. The round trip, not a
+        # fixed year, is the limit (Code rule 12): a host that pads %Y accepts earlier.
         datetime.fromisoformat(rfc3339(time.time_ns() - _nanos(delta + RETENTION)))
     except (KeyError, IndexError, ValueError, OverflowError):
         raise argparse.ArgumentTypeError(f"{value!r}: use 30s, 10m, 2h or 1d") from None

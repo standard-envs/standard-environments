@@ -1148,8 +1148,9 @@ undo what was done, newest first:
   `--max-mb` take a whole number of 0 or more, and `--days` must reach a date the calendar
   holds; a negative, non-integer or too large value is a usage error before anything is
   deleted. `--since` (`GE_LOGS_SINCE`) takes 0 or more of `30s`, `10m`, `2h` or `1d`, and a
-  lookback that puts the first run's bound before year 1000 (a timestamp Python cannot read
-  back) is a usage error before anything streams. Cloud Logging keeps what a
+  lookback whose first-run bound `rfc3339` writes as a timestamp Python cannot read back
+  (on Linux with Python 3.13, any year before 1000, which it leaves unpadded) is a usage
+  error before anything streams. Cloud Logging keeps what a
   deploy's container replacement drops from `docker logs`.
 - Shell: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap`.
 - Release state: `gcloud compute instances get-guest-attributes ge-dev-main --zone us-east1-b --query-path=ge/`.
