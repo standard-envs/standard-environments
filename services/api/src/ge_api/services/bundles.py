@@ -448,7 +448,7 @@ def parse_bundle(
     except InvalidHostKernelMin as exc:
         raise BundleError(str(exc)) from exc
     tags = _string_list(metadata.get("tags"), task_table.get("keywords"))
-    if isinstance(metadata.get("team"), dict) and metadata["team"].get("members"):
+    if runtime.has_team:
         tags = [*tags, TEAM_HARNESS]
     return BundleMetadata(
         org=org,
@@ -1115,8 +1115,15 @@ async def index_prepared_bundles(
     return results
 
 
+def retain_team_tag(task: Task, has_team: bool) -> None:
+    """Promote a stored roster without dropping an existing classification."""
+    if has_team and TEAM_HARNESS not in task.tags:
+        task.tags = [*task.tags, TEAM_HARNESS]
+
+
 def _refresh_indexed(task: Task, metadata: BundleMetadata) -> None:
     """Rewrite what an already indexed digest derives from its bundle's metadata."""
+    retain_team_tag(task, TEAM_HARNESS in metadata.tags)
     task.review_metadata = metadata.review_metadata
     task.runtime_verifier_environment_mode = metadata.runtime_verifier_environment_mode
     task.runtime_has_explicit_steps = metadata.runtime_has_explicit_steps

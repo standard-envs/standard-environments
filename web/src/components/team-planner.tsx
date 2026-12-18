@@ -48,7 +48,7 @@ export function TeamSetup({ tasks, devUserId, children }: {
 }) {
   const teams = tasks.filter((task) => task.tags?.includes("team-harness"));
   if (!teams.length) return children;
-  return <Planner key={JSON.stringify([devUserId, tasks.map((task) => task.id)])}
+  return <Planner key={JSON.stringify([devUserId, tasks.map((task) => task.id).sort(), teams.map((task) => task.id).sort()])}
     versions={teams} user={devUserId} selection={tasks.length}>{children}</Planner>;
 }
 

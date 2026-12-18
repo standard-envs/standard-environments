@@ -238,3 +238,31 @@ async def test_the_case_key_is_parsed_off_the_event_loop(monkeypatch) -> None:
 
     assert case == "c1"
     assert threads and threads[0] != threading.get_ident()
+
+
+async def test_stored_team_backfill_recovers_launcher(monkeypatch) -> None:
+    """Repair pre-tag versions from the existing admission view."""
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.db.tables import Task
+    from ge_api.services import canonical_task_counts
+
+    task_toml = b'[task]\nname = "a/b"\n[[metadata.team.members]]\nname="a"\ncli="b"'
+    entry = LayerEntry(
+        path="task.toml", digest=digest_bytes(task_toml), size=len(task_toml)
+    )
+    manifest = encode_layer_manifest([entry])
+    archive = digest_bytes(manifest)
+    storage = _storage({archive: manifest, digest_bytes(task_toml): task_toml})
+    version = Task(task_id=uuid4(), archive_digest=archive, tags=["prior"])
+    session = AsyncMock()
+    session.scalars.return_value = [version]
+    monkeypatch.setattr(
+        canonical_task_counts, "refresh_canonical_member_readiness", AsyncMock()
+    )
+    report = await task_runtime_backfill.backfill_task_runtime(
+        session, storage, force=True
+    )
+    assert not report.failures
+    assert version.tags == ["prior", "team-harness"]

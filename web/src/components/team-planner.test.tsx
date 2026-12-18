@@ -72,3 +72,24 @@ it("applies the chosen variant to matching teams and preserves fixed seats", asy
   const choice = { profiles: { "variant-1": { source: "lead", model: "other", reasoning: "medium" } }, mixed: [{worker: "variant-1"}] };
   expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: choice, second: choice });
 });
+
+it("keeps a task's edited plan when benchmark rows move", async () => {
+  const client = new QueryClient();
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    const entry = { members, lineups: "1", trials: "1", experiment: "rounds = 1" };
+    return Response.json({ tasks: { first: entry, second: entry }, trials: "2" });
+  }));
+  const view = (tasks: typeof task[]) => (
+    <QueryClientProvider client={client}>
+      <TeamSetup tasks={tasks} devUserId="owner">Ordinary</TeamSetup>
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view([task, second]));
+  fireEvent.click(await screen.findByText("Uniform"));
+  fireEvent.change(screen.getByLabelText("Uniform profile"), { target: { value: "worker" } });
+  fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "3" } });
+  rerender(view([second, task]));
+  expect(screen.getByLabelText("Rounds")).toHaveValue(3);
+  expect(screen.getByLabelText("Uniform profile")).toHaveValue("worker");
+  expect(screen.getByText("Alpha · v2")).toHaveAttribute("aria-pressed", "true");
+});

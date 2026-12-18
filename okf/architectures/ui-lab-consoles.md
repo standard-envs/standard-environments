@@ -467,7 +467,8 @@ selection counts only team tasks. Select ordinary tasks separately to run them.
 A tag with no team in the stored file leaves the ordinary form available.
 Each team has independent choices. Copying them requires matching seat names,
 roles, start rules and runtime labels in the same order. Changing the selection
-starts a fresh plan. Editing the plan hides stale counts and downloads.
+starts a fresh plan. Reordering the same versions keeps edits. Editing the
+plan hides stale counts and downloads.
 The preview cannot submit a job. The published dataset launch form is unchanged.
 
 My tasks also lists the caller's custom benchmarks and has a "Create custom

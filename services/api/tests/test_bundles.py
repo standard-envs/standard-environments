@@ -736,3 +736,17 @@ def test_team_launcher_tag_comes_from_frozen_roster(tmp_path: Path) -> None:
     with (root / "task.toml").open("a") as stream:
         stream.write('\n[[metadata.team.members]]\nname = "lead"\ncli = "agent"\n')
     assert "team-harness" in parse_bundle(root).tags
+
+
+def test_existing_team_version_refresh_preserves_other_tags(tmp_path: Path) -> None:
+    """Repeating the same import should repair the marker without a new version."""
+    from ge_api.db.tables import Task
+    from ge_api.services.bundles import _refresh_indexed
+
+    root = write_bundle(tmp_path / "team", name="owner/team")
+    with (root / "task.toml").open("a") as stream:
+        stream.write('\n[[metadata.team.members]]\nname = "lead"\ncli = "agent"\n')
+    version = Task(tags=["kept"])
+    for _ in range(2):
+        _refresh_indexed(version, parse_bundle(root))
+    assert version.tags == ["kept", "team-harness"]

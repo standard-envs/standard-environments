@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetTask, Task
-from ge_api.services.bundles import metadata_case_key
+from ge_api.services.bundles import metadata_case_key, retain_team_tag
 from ge_api.services.task_runtime import (
     RUNTIME_INDEX_REVISION,
     TaskRuntimeRequirements,
@@ -123,6 +123,7 @@ async def backfill_task_runtime(
         task.runtime_index_revision = RUNTIME_INDEX_REVISION
         runtime.declared_limits.retain(task)
         task.case_key = case_key
+        retain_team_tag(task, runtime.has_team)
         updated_task_ids.append(task.task_id)
         report.updated += 1
     await session.flush()
