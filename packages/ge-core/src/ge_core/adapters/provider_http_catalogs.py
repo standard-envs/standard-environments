@@ -823,7 +823,7 @@ def _gradiated_costs(modalities: object) -> dict[str, Decimal]:
 def _gradiated_model(
     model: CatalogModel, properties: Mapping[str, Any], now: datetime
 ) -> CatalogModel | None:
-    """*model* with Gradiated's facts, or None for one that serves no chat call."""
+    """*model* with its Gradiated price, context and efforts; None if not chat."""
     uses = properties.get("supported_uses")
     if properties.get("type") != "chat" or (
         isinstance(uses, list) and "serving" not in uses
@@ -862,9 +862,8 @@ def _gradiated_model(
 
 
 class GradiatedModelsCatalog(_UpstreamListingCatalog):
-    """The models a Gradiated key can call (`/v1/models`), each with the facts its
-    priced catalog lists; a model only the key lists, such as a deployed fine-tune,
-    stays unpriced."""
+    """The models a Gradiated key can call, priced from Gradiated's public catalog;
+    an id only the key lists, such as a deployed fine-tune, stays unpriced."""
 
     _PREFER_SUPPLIED_CREDENTIAL = True
 
