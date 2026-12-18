@@ -84,6 +84,10 @@ STA-463-EARLYMINT (2026-12-16) adds `user_id`, `role` and `can_review` to the re
 `files`: its callers, `ZeroReadProvider` (`web/src/lib/zero-reads.tsx`) and the verified layout's
 early-mint script (`web/src/lib/early-mint.ts`), are outside `web/src/data`. [ADR-0057](../adrs/adr-0057-document-start-token-mint.md)
 
+STA-1070 marks `POST /tasks/team-plans` as a read. It takes versions and lineup
+choices in the request body. The caller in `web/src/components/team-planner.tsx`
+is outside the data directory.
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.

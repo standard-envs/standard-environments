@@ -32441,6 +32441,10 @@
             ],
             "title": "Model"
           },
+          "model_in_command": {
+            "title": "Model In Command",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -32455,6 +32459,10 @@
               }
             ],
             "title": "Reasoning"
+          },
+          "reasoning_in_command": {
+            "title": "Reasoning In Command",
+            "type": "boolean"
           },
           "role": {
             "anyOf": [
@@ -32481,7 +32489,9 @@
         },
         "required": [
           "name",
-          "cli"
+          "cli",
+          "model_in_command",
+          "reasoning_in_command"
         ],
         "title": "TeamSeat",
         "type": "object"

@@ -25,7 +25,8 @@ cli="a"
 model="one"
 start="now"
 prompt="private-prompt"
-command="private-command"
+command="private-command {model} {reasoning}"
+reasoning="low"
 [[metadata.team.members]]
 name="worker"
 cli="b"
@@ -72,6 +73,9 @@ async def test_plan_exact_versions_and_linked_groups(monkeypatch, bundle_storage
     assert result.trials == "6"
     assert result.tasks[task].lineups == "2"
     assert [m.name for m in result.tasks[task].members] == ["lead", "worker", "clock"]
+    assert [
+        (m.model_in_command, m.reasoning_in_command) for m in result.tasks[task].members
+    ] == [(True, True), (True, False), (False, False)]
     assert "private-" not in result.model_dump_json()
     assert result.tasks[ordinary] is None
 

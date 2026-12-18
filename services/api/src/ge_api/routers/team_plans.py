@@ -16,7 +16,13 @@ from ge_api.services.task_tree import (
     TaskTreeUnavailable,
     read_visible_task_digests,
 )
-from ge_cli_core.team import Experiment, LineupChoices, LineupPlan, workflow
+from ge_cli_core.team import (
+    Experiment,
+    LineupChoices,
+    LineupPlan,
+    command_inputs,
+    workflow,
+)
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -34,10 +40,20 @@ class TeamSeat(BaseModel):
 
     name: str
     cli: str
+    model_in_command: bool
+    reasoning_in_command: bool
     model: str | None = None
     reasoning: str | None = None
     start: str | None = None
     role: str | None = None
+
+    @classmethod
+    def from_member(cls, member: dict[str, object]) -> "TeamSeat":
+        """Describe editable fields without exposing the template."""
+        model, reasoning = command_inputs(member)
+        return cls.model_validate(
+            {**member, "model_in_command": model, "reasoning_in_command": reasoning}
+        )
 
 
 class PlannedTask(BaseModel):
@@ -66,7 +82,7 @@ def plan_version(
     plan = Experiment(**choices.model_dump(), rounds=rounds, concurrency=concurrency)
     grid = LineupPlan(team, plan)
     return PlannedTask(
-        members=[TeamSeat.model_validate(member) for member in team["members"]],
+        members=[TeamSeat.from_member(member) for member in team["members"]],
         experiment=tomlkit.dumps(
             {
                 "rounds": rounds,

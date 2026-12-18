@@ -4,8 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { TeamSetup } from "./team-planner";
 
-const member = { name: "lead", cli: "cli-one", model: "one", start: "now", role: "lead", reasoning: "high" };
-const members = [member, { ...member, name: "worker", model: "two" }, { ...member, name: "fixed", cli: "script", model: null }];
+const member = { name: "lead", cli: "cli-one", model: "one", start: "now", role: "lead", reasoning: "high", model_in_command: true, reasoning_in_command: true };
+const members = [member, { ...member, name: "worker", model: "two", reasoning_in_command: false }, { ...member, name: "fixed", cli: "script", model: null }];
 const task = { id: "first", title: "Alpha", version: 2, tags: ["team-harness"] };
 const second = { ...task, id: "second", title: "Beta" };
 
@@ -92,4 +92,17 @@ it("keeps a task's edited plan when benchmark rows move", async () => {
   expect(screen.getByLabelText("Rounds")).toHaveValue(3);
   expect(screen.getByLabelText("Uniform profile")).toHaveValue("worker");
   expect(screen.getByText("Alpha · v2")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("drops unused overrides when switching commands and supports effort in model templates", async () => {
+  setup();
+  fireEvent.click(await screen.findByText("Mixed"));
+  const effort = screen.getByLabelText("Reasoning");
+  fireEvent.change(effort, { target: { value: "low" } });
+  fireEvent.change(screen.getByLabelText("Source harness"), { target: { value: "worker" } });
+  expect(effort).toHaveValue("");
+  expect(effort).toBeDisabled();
+  expect(screen.getByText("Add profile")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Model"), { target: { value: "model-{reasoning}" } });
+  expect(effort).toBeEnabled();
 });

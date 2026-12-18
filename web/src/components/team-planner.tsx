@@ -13,6 +13,8 @@ type Seat = {
   role: string | null;
   start: string | null;
   cli: string;
+  model_in_command: boolean;
+  reasoning_in_command: boolean;
   model: string | null;
   reasoning: string | null;
 };
@@ -149,6 +151,9 @@ function Editor({ members, value, change }: { members: Seat[]; value: Choices; c
   const [source, setSource] = useState(agents[0]?.name);
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
+  const seat = agents.find((m) => m.name === source);
+  const canModel = seat?.model_in_command;
+  const canReason = seat?.reasoning_in_command || (canModel && (model.trim() || seat?.model)?.includes("{reasoning}"));
   const { profiles, axes, uniform, mixed } = value;
   const options = [
     ...agents.map((m) => ({ key: m.name, text: [m.name, m.cli, m.model, m.reasoning].filter(Boolean).join(" · ") })),
@@ -163,7 +168,7 @@ function Editor({ members, value, change }: { members: Seat[]; value: Choices; c
   function addProfile() {
     let index = 1;
     while (members.some((m) => m.name === `variant-${index}`) || profiles?.[`variant-${index}`]) index++;
-    const profile = { source, model: model.trim() || undefined, reasoning: effort.trim() || undefined };
+    const profile = { source, model: model.trim() || undefined, reasoning: canReason && effort.trim() || undefined };
     change({ ...value, profiles: { ...profiles, [`variant-${index}`]: profile } });
     setModel("");
     setEffort("");
@@ -182,12 +187,12 @@ function Editor({ members, value, change }: { members: Seat[]; value: Choices; c
     {mode !== "Authored" && <details className="my-2">
       <summary className="cursor-pointer text-accent">Add a model or reasoning variant</summary>
       <div className="mt-2 grid gap-2">
-        <select aria-label="Source harness" className={input} value={source} onChange={(e) => setSource(e.target.value)}>
+        <select aria-label="Source harness" className={input} value={source} onChange={(e) => { setSource(e.target.value); setModel(""); setEffort(""); }}>
           {agents.map((m) => <option value={m.name} key={m.name}>{m.name} · {m.cli} · {m.model} · {m.reasoning}</option>)}
         </select>
-        <input aria-label="Model" className={input} placeholder="Model (inherit if blank)" value={model} onChange={(e) => setModel(e.target.value)} />
-        <input aria-label="Reasoning" className={input} placeholder="Reasoning (inherit if blank)" value={effort} onChange={(e) => setEffort(e.target.value)} />
-        <Button type="button" disabled={!model.trim() && !effort.trim()} onClick={addProfile}>Add profile</Button>
+        <input aria-label="Model" className={input} disabled={!canModel} placeholder={canModel ? "Model (inherit if blank)" : "Model fixed by command"} value={model} onChange={(e) => setModel(e.target.value)} />
+        <input aria-label="Reasoning" className={input} disabled={!canReason} placeholder={canReason ? "Reasoning (inherit if blank)" : "Reasoning fixed by command"} value={canReason ? effort : ""} onChange={(e) => setEffort(e.target.value)} />
+        <Button type="button" disabled={!model.trim() && !(canReason && effort.trim())} onClick={addProfile}>Add profile</Button>
       </div>
     </details>}
     {uniform && <select aria-label="Uniform profile" className={input + " mt-2 w-full"} value={uniform[0]}

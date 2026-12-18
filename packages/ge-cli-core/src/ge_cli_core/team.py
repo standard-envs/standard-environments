@@ -112,6 +112,29 @@ def _runtime(member: dict[str, Any]) -> dict[str, Any]:
     return {k: member[k] for k in _RUNTIME if k in member}
 
 
+def command_inputs(member: dict[str, Any]) -> tuple[bool, bool]:
+    """Return the direct model and reasoning inputs of a seat's command template."""
+    if member["cli"] == "script":
+        return False, False
+    command = member.get("command")
+    if not isinstance(command, str) or not command:
+        return True, False
+    return "{model}" in command, "{reasoning}" in command
+
+
+def _profile_key(runtime: dict[str, Any]) -> str:
+    """Count only bound inputs, including reasoning embedded in a model name."""
+    model, reasoning = command_inputs(runtime)
+    bound = runtime.copy()
+    if not model:
+        bound.pop("model", None)
+    elif isinstance(value := bound.get("model"), str) and "{reasoning}" in value:
+        bound["model"] = value.replace("{reasoning}", runtime.get("reasoning") or "")
+    if not reasoning:
+        bound.pop("reasoning", None)
+    return json.dumps(bound, sort_keys=True, allow_nan=False)
+
+
 def _public(member: dict[str, Any]) -> dict[str, Any]:
     """Keep commands, prompts and environment variables out of the preview."""
     return {k: member[k] for k in _PUBLIC if k in member}
@@ -161,7 +184,7 @@ class LineupPlan:
         canonical: dict[str, str] = {}
         aliases = {}
         for name, runtime in self.profiles.items():
-            key = json.dumps(runtime, sort_keys=True, allow_nan=False)
+            key = _profile_key(runtime)
             aliases[name] = canonical.setdefault(key, name)
 
         def choice(name: str) -> str:
@@ -228,7 +251,7 @@ class LineupPlan:
             resolved = []
             for member in self.team["members"]:
                 name = member["name"]
-                if name in assignment:
+                if name in assignment and assignment[name] != self.base[name]:
                     member = {
                         **{k: v for k, v in member.items() if k not in _RUNTIME},
                         **self.profiles[assignment[name]],

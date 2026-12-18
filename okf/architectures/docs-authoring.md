@@ -86,7 +86,7 @@ from interrupted downloads. It directs clients to verify the gzip trailer before
 STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP,
 Read a trial and Settings → Charges. The billing guide also explains zero-charge upload transfer.
 Custom benchmarks describes the team lineup modes, linked axes, per-task
-settings and CLI experiment download. The guide distinguishes counting trials
+settings and CLI experiment download. Both guides explain which model and reasoning changes affect the count. The guide distinguishes counting trials
 from verifying provider access and starting a run.
 
 The CLI and Validate and push guides describe choosing a private benchmark with

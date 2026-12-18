@@ -223,3 +223,45 @@ def test_streamed_targets_begin_before_the_last_combination(monkeypatch, tmp_pat
     monkeypatch.setattr(cli_main.typer, "echo", write)
     cli_main.team_plan(tmp_path, plan)
     assert len(json.loads("".join(output))["targets"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("command", "model", "expected"),
+    [
+        ("a {model}", "one", 1),
+        ("a {model} {reasoning}", "one", 2),
+        ("a {model}", "one-{reasoning}", 2),
+        ("a fixed", "one-{reasoning}", 1),
+    ],
+)
+def test_effort_only_counts_when_used(command, model, expected):
+    """An ignored reasoning setting must not multiply an axis."""
+    team = _team()
+    team["members"][0].update(command=command, model=model, reasoning="high")
+    plan = Experiment.model_validate(
+        {
+            "profiles": {"other": {"source": "lead", "reasoning": "low"}},
+            "axes": [{"seats": ["lead"], "choices": ["lead", "other"]}],
+        }
+    )
+    targets = list(lineups(team, plan))
+    assert len(targets) == expected
+    assert targets[0][1] == team
+
+
+def test_fixed_command_keeps_original_seat_metadata():
+    """Equivalent commands collapse without overwriting the authored roster."""
+    team = _team()
+    team["members"][0].update(command="a fixed", reasoning="high")
+    team["members"][1].update(cli="a", command="a fixed", reasoning="low")
+    plan = Experiment.model_validate(
+        {
+            "authored": True,
+            "uniform": ["lead", "left"],
+            "profiles": {"other": {"source": "lead", "model": "unused"}},
+            "mixed": [{"lead": "other"}],
+        }
+    )
+    targets = list(lineups(team, plan))
+    assert len(targets) == 2
+    assert targets[0][1] == team
