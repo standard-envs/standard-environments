@@ -1,7 +1,7 @@
 """A deployment chooses the admission policy for each launch."""
 
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
 import httpx
@@ -10,12 +10,19 @@ from fastapi import BackgroundTasks
 
 from ge_api import cli
 from ge_api.main import create_app
+from ge_api.performance import TimedFastAPI
 from ge_api.services.launch_admission import admit_launch
 from ge_api.services.local_transfer import LocalTransfer, paid_download
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 
 
-async def test_download_uses_the_registered_payer_and_redacts_refusals():
+@pytest.fixture
+def isolated_routes(monkeypatch):
+    """Keep the app's middleware and register just the routes these tests exercise."""
+    monkeypatch.setattr(TimedFastAPI, "include_router", Mock())
+
+
+async def test_download_uses_the_registered_payer_and_redacts_refusals(isolated_routes):
     """Meter the admitted organization and keep the policy's amounts out of 402s."""
     payer = UUID(int=7)
     session = AsyncMock()
@@ -43,7 +50,7 @@ async def test_download_uses_the_registered_payer_and_redacts_refusals():
     session.execute.assert_not_awaited()
 
 
-async def test_each_app_keeps_its_policy_through_background_work():
+async def test_each_app_keeps_its_policy_through_background_work(isolated_routes):
     """A background launch on a fresh session stays with the app serving its request."""
 
     async def exercise(payer: UUID) -> None:
