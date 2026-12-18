@@ -34,6 +34,7 @@ from ge_api.db.session import dispose_engine, get_sessionmaker
 from ge_api.db.tables import Analysis
 from ge_api.plugin_inputs import run_reads
 from ge_api.services.analyze_rebuild import ask_owed_beside, set_rebuild_starter
+from ge_api.services.compute_accounting import compute_accounting_scope
 from ge_api.services.gateway_cleanup import (
     ask_cleanup_beside,
     set_gateway_cleanup_starter,
@@ -547,8 +548,11 @@ async def _consume(
 
 
 async def serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> None:
-    """Bind admission before starting tasks for any queue scope."""
-    with admission_scope(options.get("launch_admission")):
+    """Bind admission and accounting before starting tasks for any queue scope."""
+    with (
+        admission_scope(options.get("launch_admission")),
+        compute_accounting_scope(options.get("compute_accounting")),
+    ):
         await _serve(settings, **options)
 
 

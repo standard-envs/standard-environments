@@ -145,6 +145,10 @@ from ge_api.services.catalog_search import (
     set_catalog_search,
 )
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+from ge_api.services.compute_accounting import (
+    ComputeAccounting,
+    compute_accounting_scope,
+)
 from ge_api.services.credential_vault_options import (
     persist_deployment_credential_options,
 )
@@ -731,12 +735,24 @@ def _fork_admission(app: ASGIApp, policy: ForkAdmission | None) -> ASGIApp:
     return bound
 
 
+def _compute_accounting(app: ASGIApp, policy: ComputeAccounting | None) -> ASGIApp:
+    """ASGI starts the lifespan and each request in separate tasks."""
+
+    async def bound(scope: Scope, receive: Receive, send: Send) -> None:
+        """Keep the policy through response background work."""
+        with compute_accounting_scope(policy):
+            await app(scope, receive, send)
+
+    return bound
+
+
 def create_app(
     api_settings: ApiSettings | None = None,
     *,
     oidc_factory: OidcFactory | None = None,
     launch_admission: LaunchAdmission | None = None,
     fork_admission: ForkAdmission | None = None,
+    compute_accounting: ComputeAccounting | None = None,
 ) -> FastAPI:
     """Build the API. Include additional routers before the first OpenAPI read."""
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
@@ -766,6 +782,7 @@ def create_app(
     app.middleware("http")(_private_cache_boundary)
     app.add_middleware(_launch_admission, policy=launch_admission)
     app.add_middleware(_fork_admission, policy=fork_admission)
+    app.add_middleware(_compute_accounting, policy=compute_accounting)
 
     # Registered before the routers so nothing can 422 with an echoed body.
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)

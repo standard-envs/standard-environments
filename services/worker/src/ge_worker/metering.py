@@ -33,6 +33,10 @@ from ge_api.db.tables import (
     Organization,
     StripeUsageDelivery,
 )
+from ge_api.services.compute_accounting import (
+    current_compute_accounting,
+    payer_decision_for,
+)
 from ge_api.services.compute_usage import current_markup
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT
 from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as BATCH_JOB_PREFIX
@@ -46,12 +50,7 @@ from ge_core.bundle import task_reference_digest
 from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.metering.charges import charge_cents
-from ge_core.metering.payer import (
-    PAYER_RULE_VERSION,
-    AttemptOutcome,
-    Payer,
-    payer_for,
-)
+from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_core.metering.pricing import (
     CLOUD_RUN_LANE,
     GLOBAL_REGION,
@@ -112,6 +111,9 @@ async def _launch_rates(
     session: AsyncSession, shape: AttemptShape, started_at: datetime
 ) -> tuple[Decimal | None, Decimal | None]:
     """Cost and marked-up charge in micro-dollars per second for *shape* at launch."""
+    policy = current_compute_accounting()
+    if policy is not None:
+        return await policy.launch_rates(session, shape, started_at)
     if not has_priced_parts(shape):
         return None, None
     on = started_at.astimezone(BILL_DAY).date()
@@ -447,9 +449,12 @@ async def record_close(
     )
     if attempt is None:
         return False
-    payer = payer_for(outcome, failure_reason)
-    if attempt.user_id is None:
-        payer = payer_for(AttemptOutcome.NEVER_STARTED)
+    decision = (
+        payer_decision_for(AttemptOutcome.NEVER_STARTED)
+        if attempt.user_id is None
+        else payer_decision_for(outcome, failure_reason)
+    )
+    payer = decision.payer
     if running_at is not None and running_at > ended_at:
         running_at = ended_at
     closed_id = await session.scalar(
@@ -461,7 +466,7 @@ async def record_close(
             outcome=outcome,
             reason=failure_reason,
             payer=payer,
-            payer_rule_version=PAYER_RULE_VERSION,
+            payer_rule_version=decision.rule_version,
             machine_type=machine_type,
             execution_name=execution_name,
             approximations=list(approximations),
@@ -472,15 +477,26 @@ async def record_close(
     # Review note (PR 3162): live close estimate writes are covered by mock unit tests
     # in test_metering_shadow_charges.py; DB-backed tests are barred by Tests rule 9.
     if closed_id is not None:
-        await _record_estimate(
-            session,
-            attempt,
-            payer,
-            running_at,
-            ended_at,
-            closed_months=closed_months,
-        )
-        await _record_charge(session, attempt, payer, running_at, ended_at)
+        policy = current_compute_accounting()
+        if policy is not None:
+            await policy.record_close_accounting(
+                session,
+                attempt,
+                payer=payer,
+                running_at=running_at,
+                ended_at=ended_at,
+                closed_months=closed_months,
+            )
+        else:
+            await _record_estimate(
+                session,
+                attempt,
+                payer,
+                running_at,
+                ended_at,
+                closed_months=closed_months,
+            )
+            await _record_charge(session, attempt, payer, running_at, ended_at)
     if usage:
         await _record_measurement(session, attempt, PhaseUsage.model_validate(usage))
     return True

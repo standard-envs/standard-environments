@@ -102,6 +102,10 @@ from ge_api.services.cli_run_import import (
     apply_cli_run_import,
     plan_cli_run_import,
 )
+from ge_api.services.compute_accounting import (
+    ComputeAccounting,
+    compute_accounting_scope,
+)
 from ge_api.services.content_store_sweep import (
     SweepRefused,
     configured_content_stores,
@@ -6016,9 +6020,14 @@ def main(
     *,
     launch_admission: LaunchAdmission | None = None,
     fork_admission: ForkAdmission | None = None,
+    compute_accounting: ComputeAccounting | None = None,
 ) -> int:
-    """Run an operator command with this deployment's admission policies."""
-    with admission_scope(launch_admission), fork_admission_scope(fork_admission):
+    """Run an operator command with this deployment's admission policies and accounting."""
+    with (
+        admission_scope(launch_admission),
+        fork_admission_scope(fork_admission),
+        compute_accounting_scope(compute_accounting),
+    ):
         return asyncio.run(_main(argv))
 
 
