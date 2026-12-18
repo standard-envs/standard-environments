@@ -209,6 +209,8 @@ through the job-scoped gateway key instead of receiving the user's provider key.
 so DeepSeek keys are stored, probed against DeepSeek's `/models` at
 registration, and refused by `env_for` exactly as CheaperInference's are.
 Migration `460a1b2c3d4e` added the `deepseek` label to `credential_provider`.
+Gradiated keys (STA-1082, migration `1082a1b2c3d4`) follow the same path, probed
+against `https://api.gradiated.com/v1/models`.
 A judge on any saved API key takes the same path. The key stays on the gateway and the
 grader holds a job-scoped virtual key (Own-key judges in [platform gateway](platform-gateway.md)).
 

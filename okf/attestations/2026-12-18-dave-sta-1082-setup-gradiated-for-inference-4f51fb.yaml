@@ -1,0 +1,53 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1082-gradiated"
+  at: "2026-12-18T20:55:11.487700Z"
+  kind: reread
+  status: pass
+  method: "Read the DeepSeek own-key passage, the funding-CHECK migration list and the own-key judge text against provider_upstreams.py, model_providers.py, provider_http_catalogs.py and migration 1082a1b2c3d4 on this branch."
+  details: "Adds Gradiated as the third own-key upstream row: its catalog adapter, priced-catalog join and migration."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "claude/sta-1082-gradiated"
+  at: "2026-12-18T20:55:11.487700Z"
+  kind: reread
+  status: pass
+  method: "Read the DeepSeek own-key passage, the funding-CHECK migration list and the own-key judge text against provider_upstreams.py, model_providers.py, provider_http_catalogs.py and migration 1082a1b2c3d4 on this branch."
+  details: "Adds Gradiated as the third own-key upstream row: its catalog adapter, priced-catalog join and migration."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1082-gradiated"
+  at: "2026-12-18T20:55:13.937387Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key route passage against own_key_catalogs.py and the Gradiated row in model_providers.py."
+  details: "Names Gradiated among own-key providers with stored per-key lists."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1082-gradiated"
+  at: "2026-12-18T20:55:19.710428Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway-only exception passage against gateway_only_credential_providers and the save-time probe in services/credentials.py."
+  details: "Gradiated keys take the gateway-only path, probed at registration."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1082-gradiated"
+  at: "2026-12-18T20:55:21.768174Z"
+  kind: reread
+  status: pass
+  method: "Read the Credentials guide model-list sentence against settings-credentials.json on this branch."
+  details: "Adds Gradiated to the per-key stored-list providers."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1082-gradiated"
+  at: "2026-12-18T20:55:23.106622Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only for the one-word provider list change in llms.txt line 68 and the enum value in credential.py; searched both notes for provider lists and found none; not re-read in full."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1082-gradiated"
+  at: "2026-12-18T20:55:23.106622Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only for the one-word provider list change in llms.txt line 68 and the enum value in credential.py; searched both notes for provider lists and found none; not re-read in full."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1082-gradiated"
+  at: "2026-12-18T20:55:23.106622Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only for the one-word provider list change in llms.txt line 68 and the enum value in credential.py; searched both notes for provider lists and found none; not re-read in full."
