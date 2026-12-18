@@ -1143,7 +1143,9 @@ undo what was done, newest first:
   cursor can therefore stop another stream or prune. Stop older collectors before upgrading.
   If one was interrupted, back up the logs first because its saved offsets cannot distinguish
   later writes by another collector. Pruning deletes dated production logs older than 14 days,
-  then the oldest until the rest fit 2 GB. Cloud Logging keeps what a
+  then the oldest until the rest fit 2 GB. `--days` and `--max-mb` take a whole number of 0
+  or more; a negative or non-integer value is a usage error before anything is deleted.
+  Cloud Logging keeps what a
   deploy's container replacement drops from `docker logs`.
 - Shell: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap`.
 - Release state: `gcloud compute instances get-guest-attributes ge-dev-main --zone us-east1-b --query-path=ge/`.

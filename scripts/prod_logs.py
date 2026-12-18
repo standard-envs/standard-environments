@@ -341,6 +341,16 @@ def _since(value: str) -> timedelta:
         raise argparse.ArgumentTypeError(f"{value!r}: use 30s, 10m, 2h or 1d") from None
 
 
+def _non_negative(value: str) -> int:
+    """A `--days` or `--max-mb` value: a whole number, 0 or more."""
+    try:
+        if (number := int(value)) >= 0:
+            return number
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"{value!r}: use a whole number of 0 or more")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", nargs="?")
@@ -355,8 +365,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--interval", type=float, default=5.0)
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--prune", action="store_true")
-    parser.add_argument("--days", type=int, default=14)
-    parser.add_argument("--max-mb", type=int, default=2048)
+    parser.add_argument("--days", type=_non_negative, default=14)
+    parser.add_argument("--max-mb", type=_non_negative, default=2048)
     args = parser.parse_args(argv)
     if args.prune:
         for path in prune(LOGS, args.days, args.max_mb, datetime.now(UTC).date()):

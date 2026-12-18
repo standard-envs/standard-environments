@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -897,6 +898,48 @@ def test_published_image_is_reported_before_vm_delete_failure(monkeypatch, capsy
     assert isinstance(exc.value, SystemExit)
     assert "published ge-batch-x-" in str(exc.value.code)
     assert "failed to delete bake VM ge-bake-" in str(exc.value.code)
+
+
+@pytest.mark.parametrize("family", ["ge-batch-" + "a" * 40, "f" * 63])
+def test_image_name_fits_gce_63_chars_and_the_family_flag_stays_whole(
+    monkeypatch, family
+):
+    """CodeRabbit: a 49-char family made a 65-char image name, which GCE rejects."""
+    module = _load(monkeypatch)
+    created: list[list[str]] = []
+
+    def run(args, **_kwargs):
+        """Keep the image-create command; report the VM stopped."""
+        if "describe-from-family" in args:
+            return subprocess.CompletedProcess(
+                args,
+                0,
+                json.dumps({"name": "batch-debian-12-official-20261130-00-p01"}),
+            )
+        if "images" in args and "create" in args:
+            created.append(args)
+        return subprocess.CompletedProcess(
+            args, 0, json.dumps({"status": "TERMINATED"})
+        )
+
+    monkeypatch.setattr(module, "run", run)
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda args, **_kwargs: subprocess.CompletedProcess(args, 0, "ok\n"),
+    )
+    argv = ["bake", "--project", "p", "--zone", "us-east1-b", "--subnetwork", "s"]
+    argv += ["--service-account", "sa", "--family", family, REF]
+    monkeypatch.setattr(sys, "argv", argv)
+
+    assert module.main() == 0
+
+    (command,) = created
+    name = command[command.index("create") + 1]
+    assert len(name) <= 63
+    assert re.fullmatch(r"[a-z0-9-]+-\d{8}-\d{6}", name)
+    assert family.startswith(name.rsplit("-", 2)[0])
+    assert f"--family={family}" in command
 
 
 def test_failed_docker_pull_cleans_up_registry_credentials_before_shutdown(

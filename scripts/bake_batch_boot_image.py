@@ -28,6 +28,8 @@ RECIPE_SCHEMA = 1
 # GCE compute#image.description vendor field limit (not an app cap):
 # https://cloud.google.com/compute/docs/reference/rest/v1/images
 MAX_DESCRIPTION_CHARS = 2048
+# GCE resource-name vendor limit (not an app cap); the image name is cut to fit it.
+MAX_IMAGE_NAME_CHARS = 63
 # Restrict docker login / pulls to GCP Artifact Registry Docker hosts (CWE-200).
 _HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?-docker\.pkg\.dev$")
 _REF_RE = re.compile(
@@ -372,7 +374,7 @@ def main() -> int:
 
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     vm = f"ge-bake-{stamp}"
-    image = f"{a.family}-{stamp}"
+    image = f"{a.family[: MAX_IMAGE_NAME_CHARS - len(stamp) - 1]}-{stamp}"
     script = startup_script(
         host=host,
         refs=refs,
