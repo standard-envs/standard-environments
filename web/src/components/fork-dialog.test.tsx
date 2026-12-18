@@ -386,6 +386,44 @@ it.each(["archived", "published"])("holds the fork once the chosen benchmark is 
   await waitFor(() => expect(screen.getByRole("button", { name: "Fork 1 task" })).toBeDisabled());
 });
 
+it("lets the user redirect only the remaining tasks after publication between chunks", async () => {
+  const benchmarks = [{ ...benchmarkWire(0), published_at: null as string | null, locked: false }];
+  const fetchMock = server({ benchmarks });
+  const answer = fetchMock.getMockImplementation()!;
+  let calls = 0;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url === apiUrl("/forks") && ++calls === 2) {
+      benchmarks[0] = {
+        ...benchmarkWire(25),
+        visibility: "public",
+        published_at: "2026-10-01T12:00:00Z",
+        locked: false,
+      };
+      return json(409, { detail: "This benchmark is published. Choose a private benchmark." });
+    }
+    return answer(url, init);
+  });
+  const user = userEvent.setup();
+  renderDialog(Array.from({ length: 26 }, (_, index) => candidate(index + 1)));
+  await user.click(await screen.findByRole("radio", { name: "Add to one of my benchmarks" }));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Benchmark" }), BENCHMARK_ID);
+  await user.click(screen.getByRole("button", { name: "Fork 26 tasks" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("This benchmark is published");
+  expect(screen.getByRole("status")).toHaveTextContent("25 of 26 forked.");
+  const redirect = await screen.findByRole("button", { name: "Choose another destination" });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Retry remaining" })).toBeNull());
+  await user.click(redirect);
+  await user.click(screen.getByRole("radio", { name: "Fork only" }));
+  await user.click(screen.getByRole("button", { name: "Fork 1 task" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("1 of 1 forked.");
+  expect(forkBodies(fetchMock).slice(1)).toEqual([
+    { task_ids: [taskId(26)], benchmark_id: BENCHMARK_ID },
+    { task_ids: [taskId(26)] },
+  ]);
+});
+
 it("stops on a failed chunk, names the task, and retries the rest", async () => {
   const fetchMock = server({ benchmarks: [benchmarkWire(0)], failForkCall: 2 });
   const user = userEvent.setup();

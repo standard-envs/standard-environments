@@ -830,11 +830,14 @@ members are written. This protects the fork at creation on every lane. Private b
 shares still apply to new members, subject to generated-task approval. See
 [ADR-0065](../adrs/adr-0065-private-forks.md).
 
-The web sends 25 ids per request, in order. Only the first request may carry
-`new_benchmark`; every later one targets the id the first returned, so a retry
-never creates a second benchmark. A failed request stops the run, shows how many
-were forked and which task failed, and "Retry remaining" resumes from that chunk.
-Retry is offered only for a 4xx refusal. With no answer or a 5xx the chunk may
+The web sends 25 ids per request, in order. Within a run, the first request may
+carry `new_benchmark` and later ones use the returned id. A failure shows how many
+were forked and names the task if the error identifies it. After a 4xx refusal,
+"Retry remaining" resumes from the failed request if there is no benchmark or
+the destination is still in the private list. When earlier requests filled a
+benchmark, "Choose another destination" opens the form for the remaining tasks.
+Earlier copies stay in place even if the benchmark has since been published.
+With no answer or a 5xx the chunk may
 have committed, so the dialog sends the user to Evaluations instead of re-sending
 it. A refusal before anything was forked (a taken name, invalid fields) returns
 to the form with the choice and fields kept and the server's reason shown. The
