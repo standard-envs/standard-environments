@@ -105,6 +105,16 @@ for fingerprint_query in "${test_dir}/psql-queries/1.sql" "${test_dir}/psql-quer
     exit 1
   fi
 done
+for session_query in \
+  "${test_dir}/psql-queries/1.sql" \
+  "${test_dir}/psql-queries/2.sql" \
+  "${test_dir}/psql-queries/3.sql" \
+  "${test_dir}/psql-queries/4.sql"; do
+  if ! grep -Fq "SET client_encoding TO 'UTF8';" "${session_query}"; then
+    echo "table and sequence verification sessions must set client_encoding to UTF8" >&2
+    exit 1
+  fi
+done
 
 touch "${test_dir}/target-before.dump"
 run_script_failure "${rollback}" \
