@@ -32400,6 +32400,18 @@
       "TeamPreview": {
         "description": "An ordinary task has no team plan and contributes no team trials.",
         "properties": {
+          "next_offset": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
           "tasks": {
             "additionalProperties": {
               "anyOf": [

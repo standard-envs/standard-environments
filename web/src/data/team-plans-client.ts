@@ -28,7 +28,7 @@ function wirePick(pick: SeatPick) {
 }
 
 /** The server owns authorization, runtime equivalence and the CLI export. */
-async function previewPage(body: TeamRequest, signal: AbortSignal): Promise<Preview> {
+async function previewPage(body: TeamRequest, signal: AbortSignal): Promise<Preview & { next_offset?: number | null }> {
   const tasks = Object.fromEntries(Object.entries(body.tasks).map(([id, { seats }]) => [
     id, seats ? { seats: Object.fromEntries(Object.entries(seats).map(([name, pick]) => [name, wirePick(pick)])) } : {},
   ]));
@@ -43,13 +43,19 @@ async function previewPage(body: TeamRequest, signal: AbortSignal): Promise<Prev
 
 /** Preview full benchmarks in disjoint member pages with one exact trial total. */
 export async function preview(body: TeamRequest, signal: AbortSignal): Promise<Preview> {
-  const size = Math.max(...BENCHMARK_PAGE_SIZES);
+  let size = Math.max(...BENCHMARK_PAGE_SIZES);
   const entries = Object.entries(body.tasks);
   const tasks: Preview["tasks"] = {};
   let trials = BigInt(0);
-  for (let start = 0; start < entries.length; start += size) {
-    const page = Object.fromEntries(entries.slice(start, start + size));
-    const result = await previewPage({ ...body, tasks: page }, signal);
+  for (let start = 0; start < entries.length;) {
+    const page = entries.slice(start, start + size);
+    const result = await previewPage({ ...body, tasks: Object.fromEntries(page) }, signal);
+    const consumed = result.next_offset ?? page.length;
+    if (!Number.isInteger(consumed) || consumed < 1 || consumed > page.length) {
+      throw new Error("Invalid team preview page.");
+    }
+    start += consumed;
+    size = Math.min(size, consumed);
     Object.assign(tasks, result.tasks);
     trials += BigInt(result.trials);
   }

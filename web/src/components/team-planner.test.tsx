@@ -140,3 +140,17 @@ it("previews a full benchmark in disjoint pages and preserves exact totals", asy
   expect(Object.keys(result.tasks)).toEqual(Object.keys(tasks));
   expect(result.trials).toBe("9007199254740993");
 });
+
+it("resumes after a short roster page without duplicating the first task", async () => {
+  const { preview } = await import("@/data/team-plans-client");
+  const pages: string[][] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, options: RequestInit) => {
+    const ids = Object.keys(JSON.parse(options.body as string).tasks);
+    pages.push(ids);
+    return Response.json({ tasks: { [ids[0]]: null }, trials: "3", next_offset: ids.length > 1 ? 1 : null });
+  }));
+  const result = await preview({ tasks: { a: {}, b: {}, c: {} }, rounds: 3, concurrency: 1 }, new AbortController().signal);
+  expect(pages).toEqual([["a", "b", "c"], ["b"], ["c"]]);
+  expect(Object.keys(result.tasks)).toEqual(["a", "b", "c"]);
+  expect(result.trials).toBe("9");
+});

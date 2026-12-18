@@ -259,3 +259,41 @@ def test_single_lineup_never_expands_task_command_templates(monkeypatch):
     monkeypatch.setattr(team, "_profile_key", unexpected)
     result = team_plans.plan_version(TEAM, team.LineupChoices(), 2, 1)
     assert (result.lineups, result.trials) == ("1", "2")
+
+
+async def test_preview_large_rosters_continue_in_request_order(
+    monkeypatch, bundle_storage
+):
+    """Page after one large roster even when the DB returns digests out of order."""
+    ids = [uuid4() for _ in range(3)]
+    raw = b"".join(
+        f'[[metadata.team.members]]\nname="s{i}"\ncli="a"\n'.encode()
+        for i in range(300)
+    )
+    digest = await stored(bundle_storage, raw)
+    access = AsyncMock(return_value=dict.fromkeys(reversed(ids), digest))
+    monkeypatch.setattr(team_plans, "read_visible_task_digests", access)
+    body = team_plans.TeamPlanRequest.model_validate(
+        {"tasks": {str(k): {} for k in ids}, "rounds": 2}
+    )
+    result = await team_plans.plan_tasks(body, object(), AsyncMock(), bundle_storage)
+    assert list(result.tasks) == ids[:1]
+    assert result.next_offset == 1 and result.trials == "2"
+
+
+async def test_preview_pages_by_total_task_bytes(monkeypatch, bundle_storage):
+    """Even small seat counts can carry large model strings."""
+    ids = [uuid4() for _ in range(2)]
+    digest = await stored(bundle_storage, TEAM)
+    monkeypatch.setattr(team_plans, "MAX_FILE_BYTES", len(TEAM) + 40)
+    monkeypatch.setattr(
+        team_plans,
+        "read_visible_task_digests",
+        AsyncMock(return_value=dict.fromkeys(ids, digest)),
+    )
+    body = team_plans.TeamPlanRequest.model_validate(
+        {"tasks": {str(k): {} for k in ids}}
+    )
+    result = await team_plans.plan_tasks(body, object(), AsyncMock(), bundle_storage)
+    assert list(result.tasks) == ids[:1]
+    assert result.next_offset == 1 and result.trials == "1"

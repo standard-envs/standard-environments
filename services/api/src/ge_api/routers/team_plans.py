@@ -72,6 +72,7 @@ class TeamPreview(BaseModel):
 
     tasks: dict[UUID, PlannedTask | None]
     trials: str
+    next_offset: PositiveInt | None = None
 
 
 def plan_version(
@@ -109,12 +110,12 @@ async def plan_tasks(
 ) -> TeamPreview:
     """Authorize the selection before reading verified task files in batches."""
     output: dict[UUID, PlannedTask | None] = {}
-    trials = 0
+    trials = used_bytes = member_count = 0
     try:
         digests = await read_visible_task_digests(session, principal, list(body.tasks))
         await session.close()
         budget = ManifestReadBudget()
-        for batch in batched(digests, MAX_CONCURRENT_MANIFEST_READS):
+        for batch in batched(body.tasks, MAX_CONCURRENT_MANIFEST_READS):
             with budget.working_set():
                 manifests = await budget.read(storage, [digests[k] for k in batch])
                 entries = {}
@@ -142,6 +143,11 @@ async def plan_tasks(
                     raw = await budget.read_file(
                         storage, entry, max_bytes=MAX_FILE_BYTES
                     )
+                    used_bytes += len(raw)
+                    if output and used_bytes > MAX_FILE_BYTES:
+                        return TeamPreview(
+                            tasks=output, trials=str(trials), next_offset=len(output)
+                        )
                     try:
                         task = await asyncio.to_thread(
                             plan_version,
@@ -155,6 +161,12 @@ async def plan_tasks(
                             422,
                             detail=f"Check seats and profiles for {task_id}",
                         ) from exc
+                    # Return an oversized roster whole when it starts the page.
+                    member_count += len(task.members) if task else 0
+                    if output and member_count > TASK_ID_PAGE_SIZE:
+                        return TeamPreview(
+                            tasks=output, trials=str(trials), next_offset=len(output)
+                        )
                     output[task_id] = task
                     if task:
                         trials += int(task.trials)

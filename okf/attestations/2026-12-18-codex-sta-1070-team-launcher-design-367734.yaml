@@ -268,3 +268,15 @@
   kind: reread
   status: pass
   method: "Read the team plan schema, controller, and CLI projection against the team ADR and submission guide. Exercised rejection of profile inputs over HTTP and kept linked group coverage for CLI plans."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T17:47:27.161524Z"
+  kind: reread
+  status: pass
+  method: "Checked plan_tasks response order, byte and seat page boundaries and preview continuation in team-plans-client.ts against the two team preview sections."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T17:47:27.161524Z"
+  kind: reread
+  status: pass
+  method: "Checked plan_tasks response order, byte and seat page boundaries and preview continuation in team-plans-client.ts against the two team preview sections."

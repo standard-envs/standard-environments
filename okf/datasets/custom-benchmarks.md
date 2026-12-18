@@ -966,7 +966,8 @@ the push first binds the new version to the superseded one's images it still nam
 
 In My Benchmarks the launcher previews a selected team version through
 `POST /tasks/team-plans`. Select every task includes team versions across
-pages. The client sends at most 500 versions per request and sums the pages.
+pages. The client sends up to 500 versions per request, resumes after the
+last complete task on a short roster page and sums the pages.
 The planner counts only team tasks when ordinary versions are selected
 alongside them. A preview saves no run group and starts no trial. Downloads
 contain the choices for one version at a time.

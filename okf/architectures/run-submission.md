@@ -5559,7 +5559,10 @@ pending or failed catalog read leaves the runtime roster intact without blocking
 ## Team workflow preview (STA-1070)
 
 `POST /tasks/team-plans` accepts one benchmark page of up to 500 versions.
-The web client combines disjoint pages and adds their totals as integers.
+The API returns a prefix in request order, breaking before a task would take
+the page past 500 seats or 2 MiB of task files. A larger roster gets a page
+of its own. On a short page, `next_offset` counts the versions returned.
+The web client continues with the remaining versions and adds totals as integers.
 The API authorizes all requested versions in a page and releases the
 database connection before reading their manifests and task.toml files.
 Hidden tasks return 404, unavailable files 409, and invalid choices 422.
