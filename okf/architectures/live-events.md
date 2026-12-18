@@ -1627,8 +1627,10 @@ authorization and durable evidence rules.
   installs checksum-pinned wheels and has no recurring wait loop.
 - `mise run main-vm:logs` runs `scripts/prod_logs.py`. It reads history at startup, then
   waits on both pipes of `gcloud alpha logging tail`. After the first batch commits,
-  even if it contained only duplicates, one history read covers the interval from the
-  previous snapshot through the new snapshot with the child still running.
+  even if it contained only duplicates, one history read uses the same overlap as
+  replay through the time of that read. The tail stays open during the read.
+  Each history command has a 240-second deadline. A timeout closes any active
+  tail and follows the failed-read path. The tail itself has no deadline.
   A line received between history and an idle subscription can wait indefinitely
   for a delivery, suppression warning, exit or restart. There is no readiness signal.
   When new entries in one subscription span five minutes of receive time, the
