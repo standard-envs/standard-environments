@@ -1,0 +1,14 @@
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "grok/12-18-26-user-model-t14-litellm-export"
+  at: "2026-12-18T20:59:52.572925Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for export, Point the platform, GE_METER__LITELLM_BASE_URL, GE_METER__LITELLM_MASTER_KEY, GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE, GE_METER__LITELLM_RUNTIME_BASE_URL and child process. The runbook already exports the four names at lines 310-314 and unsets the plural at 315. The architecture note names the variables at lines 219-220 and has no setup block. Neither body was re-read."
+  details: "infra/litellm/gcp/README.md Point the platform at it: the four assignments gain export; the unset line stays."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/12-18-26-user-model-t14-litellm-export"
+  at: "2026-12-18T20:59:52.572925Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for export, Point the platform, GE_METER__LITELLM_BASE_URL, GE_METER__LITELLM_MASTER_KEY, GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE, GE_METER__LITELLM_RUNTIME_BASE_URL and child process. The runbook already exports the four names at lines 310-314 and unsets the plural at 315. The architecture note names the variables at lines 219-220 and has no setup block. Neither body was re-read."
+  details: "infra/litellm/gcp/README.md Point the platform at it: the four assignments gain export; the unset line stays."
