@@ -54,6 +54,7 @@ _MODULES = (
     "ge_cli_core.secret_scan",
     "ge_cli_core.task_layout",
     "ge_cli_core.task_path",
+    "ge_cli_core.team",
     "ge_cli_core.trace_layout",
 )
 #: The credential policies the package ships, with the keys its modules read from each.

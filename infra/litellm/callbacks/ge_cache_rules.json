@@ -50,6 +50,21 @@
     "points": [],
     "price_rows": ""
   },
+  "https://api.gradiated.com/v1": {
+    "default": [
+      {
+        "location": "message",
+        "role": "system"
+      },
+      {
+        "index": -1,
+        "location": "message"
+      }
+    ],
+    "models": [],
+    "points": [],
+    "price_rows": ""
+  },
   "https://api.openai.com/v1": {
     "default": [
       {

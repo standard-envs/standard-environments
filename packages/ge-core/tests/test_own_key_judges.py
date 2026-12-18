@@ -26,6 +26,7 @@ ROUTES = [
     ("deepseek", "deepseek-flash"),
     ("openrouter", "anthropic/claude-opus-5-5"),
     ("cheaperinference", "glm-5.3-flash"),
+    ("gradiated", "Qwen/Qwen3.8-27B"),
 ]
 
 

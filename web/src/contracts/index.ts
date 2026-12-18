@@ -61,6 +61,7 @@ export const KNOWN_CREDENTIAL_PROVIDERS = [
   "xai",
   "cheaperinference",
   "deepseek",
+  "gradiated",
   "huggingface",
   "cursor",
   "meta",

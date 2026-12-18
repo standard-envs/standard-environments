@@ -9,6 +9,8 @@ import hashlib
 import re
 from uuid import UUID
 
+from ge_cli_core.scrubber import credential_shape_in
+
 __all__ = [
     "gateway_selection_id",
     "login_deployment_alias",
@@ -30,6 +32,7 @@ __all__ = [
     "CHEAPERINFERENCE_MODEL_ID_PATTERN",
     "CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN",
     "DEEPSEEK_MODEL_ID_PATTERN",
+    "GRADIATED_MODEL_ID_PATTERN",
     "OPENAI_MODEL_ID_PATTERN",
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
     "SELF_HOSTED_ALIAS_PATTERN",
@@ -47,6 +50,7 @@ __all__ = [
     "is_cheaperinference_model_id",
     "is_cheaperinference_judge_route",
     "is_deepseek_model_id",
+    "is_gradiated_model_id",
     "is_openai_model_id",
     "is_openrouter_judge_route",
     "is_self_hosted_alias",
@@ -117,6 +121,10 @@ CHEAPERINFERENCE_MODEL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
 #: One bounded lowercase slug (460), as DeepSeek's live `/models` lists them.
 DEEPSEEK_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 
+#: A Gradiated model id, author-namespaced and cased as its `/v1/models` lists them
+#: (`Qwen/Qwen3.8-27B`, 2026-12-18). No length cap (Code rule 12).
+GRADIATED_MODEL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+
 #: A grok slug as the chat proxy's `/v1/models` lists them (grok-4.7, 2026-10-18).
 GROK_MODEL_ID_PATTERN = r"^grok-[a-z0-9][a-z0-9.-]{0,60}$"
 #: A Cursor `agent models` id (2026-11-16): lowercase, dots and hyphens. No length cap:
@@ -172,6 +180,7 @@ _CHEAPERINFERENCE_MODEL_ID = re.compile(CHEAPERINFERENCE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_JUDGE_ROUTE = re.compile(CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN)
 _OWN_KEY_JUDGE_ROUTE = re.compile(OWN_KEY_JUDGE_ROUTE_PATTERN)
 _DEEPSEEK_MODEL_ID = re.compile(DEEPSEEK_MODEL_ID_PATTERN)
+_GRADIATED_MODEL_ID = re.compile(GRADIATED_MODEL_ID_PATTERN)
 _GROK_MODEL_ID = re.compile(GROK_MODEL_ID_PATTERN)
 _CURSOR_MODEL_ID = re.compile(CURSOR_MODEL_ID_PATTERN)
 
@@ -280,6 +289,14 @@ def is_own_key_judge_route(value: str) -> bool:
 def is_deepseek_model_id(value: str) -> bool:
     """Admissible model id from DeepSeek's live `/models` catalog (460)."""
     return bool(_DEEPSEEK_MODEL_ID.fullmatch(value)) and "sk-" not in value
+
+
+def is_gradiated_model_id(value: str) -> bool:
+    """Admissible model id from a Gradiated key's `/v1/models` listing."""
+    return (
+        bool(_GRADIATED_MODEL_ID.fullmatch(value))
+        and credential_shape_in(value) is None
+    )
 
 
 def is_grok_model_id(value: str) -> bool:

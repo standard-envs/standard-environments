@@ -65,7 +65,7 @@ Runs use credentials you save in **Settings → Credentials**:
 
 - **Sign-ins (subscriptions)**: Claude Code, Codex, Antigravity, Grok, Cursor and Muse Code.
 - **CLI API proxy**. Save an HTTPS base URL and proxy client key for OpenAI, Anthropic, Antigravity, xAI or DeepSeek. For public proxies, the runner receives the client key. Use a dedicated key and choose only runners and tasks you trust. Private routes use a saved Tailscale connection and keep both keys off the runner. Choose the proxy as a CLI credential for tasks, benchmark agents, compatible CLI judges and plugin roles. Choose a compatible harness and provider. Select the model and reasoning effort from the saved list. Refresh models matches IDs to the proxy’s reported owner, falling back to model prefixes when the owner is missing or unknown. Backend calls use the proxy URL and client key directly. CLI proxies bypass LiteLLM.
-- **API keys**: Anthropic, OpenAI, Google, OpenRouter, DeepSeek, CheaperInference, Cursor and Meta.
+- **API keys**: Anthropic, OpenAI, Google, OpenRouter, DeepSeek, CheaperInference, Gradiated, Cursor and Meta.
 - **Your own hardware**: any OpenAI-compatible server, including Unsloth Studio, LM Studio, Ollama, vLLM, llama.cpp and LiteLLM. Connect it through an outbound relay, so no inbound port is opened, or at a public HTTPS address.
 
 Every saved key and sign-in is encrypted with AES-256-GCM under its own key, which Google Cloud KMS wraps, and the full key is never shown again. A run on an API key usually goes through the platform's gateway with a short-lived key for that job. Credential-shaped text is masked in logs and transcripts, and revoking a credential deletes the saved copy. Your runs are used for your results and nothing else.

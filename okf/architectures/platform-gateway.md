@@ -554,6 +554,19 @@ provider, and two models recorded live on 2026-09-22 (`deepseek-flash`,
 `deepseek-v4-pro`) priced at DeepSeek's published peak rates, since its
 `/models` lists no prices. Both rows were re-read on 2026-11-17 against DeepSeek's
 pricing page: all six figures match, and `verified_on` is 2026-11-17.
+Gradiated is the third (STA-1082, 2026-12-18): `https://api.gradiated.com/v1`,
+`/models`, litellm's `openai` provider, so a saved key rides the existing
+`ge-sk-openai` entry with no gateway config change. Its row carries no static
+prices: `GradiatedModelsCatalog` joins the key's `/v1/models` ids to Gradiated's
+public priced catalog (`https://api.gradiated.com/api/v1/models`, no key, followed
+by `next_cursor`), whose `cost` is USD per billion tokens. It keeps entries whose
+`type` is `chat`, whose `status` is `available` and whose `supported_uses` has `serving`, takes the context window
+from `max_context_length` and efforts from `reasoning.supported_efforts`, and lists an
+id only the key returns (a deployed fine-tune) unpriced. When the public catalog
+cannot be read, every id the key returns is listed unpriced, so the key is never
+refused for it. A `grad_` token of 16 or more characters is a masked key shape
+(`sensitive-key-policy.json`) and is never admitted as a model id. Ids are author-namespaced
+(`gradiated/Qwen/Qwen3.8-27B`); the own-key judge route keeps the second slash.
 `OpenAICompatibleModelsCatalog`
 (`provider_http_catalogs.py`) lists any such row: it reads each entry's `name`,
 `effort.supported_levels`, context window and modalities, and prices a listed
@@ -746,8 +759,9 @@ model's price; the worker registers the login's entry at the upstream row's
 `<harbor prefix>/<model>` from submit, so ingest has no alias to map back. The funding-route CHECK on
 `job_gateway_routes` names every own-key provider (`own_key_gateway_providers`); its
 text renders from the provider table (`db/gateway_routes_sql.py`). Migration
-`460a1b2c3d4e` pasted it with `deepseek` added to `credential_provider`, and migration
-`f3b8d61c0a47` widens it to the five upstream providers; each downgrade refuses while a
+`460a1b2c3d4e` pasted it with `deepseek` added to `credential_provider`, migration
+`f3b8d61c0a47` widens it to the five upstream providers, and `1082a1b2c3d4` adds
+`gradiated` to both; each downgrade refuses while a
 route names a provider the older CHECK lacks. The
 `GE_CHEAPERINFERENCE_BYOK_ENABLED` switch gates every such row. The credential
 preflight (`live_probe.py`) derives one bearer probe per `LITELLM_BYOK` row from

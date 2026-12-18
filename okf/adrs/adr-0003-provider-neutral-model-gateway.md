@@ -77,6 +77,8 @@ We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
      funds a run the same way (see `okf/architectures/platform-gateway.md`).
      Since 2026-11-10 (#1703) a DeepSeek key also judges, like every other
      own-key provider; no platform-funded DeepSeek judge is wired.
+     STA-1082 (2026-12-18) added Gradiated the same way: an own-key row only,
+     no platform-funded route, its listing priced from Gradiated's public catalog.
    - [ADR-0040](adr-0040-cli-api-proxy.md) adds per-user CLI proxy destinations
      behind the same gateway. BYOK models can be listed and run without a price.
      A missing token rate is stored as null.

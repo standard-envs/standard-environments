@@ -9,6 +9,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -38,6 +39,7 @@ from ge_core.ports.model_gateway import (
     ModelCatalog,
     ModelCredentialRef,
     ModelPrice,
+    bound_price,
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
@@ -472,6 +474,17 @@ def openai_shaped_model_ids(document: object) -> list[str]:
     return ids
 
 
+def openai_shaped_entries(document: object) -> list[dict[str, Any]]:
+    """Every entry with a string ``id`` in an OpenAI-shaped listing."""
+    openai_shaped_model_ids(document)
+    assert isinstance(document, dict)
+    return [
+        item
+        for item in document["data"]
+        if isinstance(item, dict) and isinstance(item.get("id"), str)
+    ]
+
+
 class GrokModelsCatalog(_HttpCatalog):
     """The chat proxy's `GET /v1/models` with a `grok login` session's access token:
     the list `grok models` prints, with reasoning efforts and `context_windows`."""
@@ -784,6 +797,153 @@ class CheaperInferenceModelsCatalog(_UpstreamListingCatalog):
             raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from None
 
 
+#: Gradiated's documented model catalog, the one that carries prices; it takes no key
+#: (gradiated.com/docs/models-pricing, read 2026-12-18).
+GRADIATED_PRICED_CATALOG = "https://api.gradiated.com/api/v1/models"
+#: A Gradiated `cost` is USD per billion tokens: DeepSeek V4.1 Flash lists 300, its
+#: $0.30 per million (2026-12-18).
+_GRADIATED_COST_SCALE = Decimal(1_000_000_000)
+
+
+def _gradiated_costs(modalities: object) -> dict[str, Decimal]:
+    """Each `pricing[].type` of a Gradiated modality list as USD per token."""
+    costs: dict[str, Decimal] = {}
+    if not isinstance(modalities, list) or not modalities:
+        return costs
+    first = modalities[0]
+    pricing = first.get("pricing") if isinstance(first, dict) else None
+    for entry in pricing if isinstance(pricing, list) else ():
+        if not isinstance(entry, dict) or entry.get("unit") != "token":
+            continue
+        kind, cost = entry.get("type"), entry.get("cost")
+        if not isinstance(cost, int | float) or isinstance(cost, bool):
+            continue
+        value = Decimal(str(cost))  # exact for any JSON number, never via float
+        if isinstance(kind, str) and value.is_finite() and value >= 0:
+            costs[kind] = bound_price(value / _GRADIATED_COST_SCALE)
+    return costs
+
+
+def _gradiated_facts(item: Mapping[str, Any]) -> dict[str, Any] | None:
+    """An entry's `properties` with its top-level `status`, or None without them."""
+    properties = item.get("properties")
+    if not isinstance(properties, dict):
+        return None
+    return {**properties, "status": item.get("status")}
+
+
+def _gradiated_model(
+    model: CatalogModel, properties: Mapping[str, Any], now: datetime
+) -> CatalogModel | None:
+    """*model* with its Gradiated price, context and efforts; None if not chat."""
+    uses = properties.get("supported_uses")
+    # Review (STA-1082): an entry without `supported_uses` stays listed on purpose.
+    # The key's own /v1/models already says it can call the id; requiring the
+    # field would hide every model if Gradiated renamed it.
+    if (
+        properties.get("type") != "chat"
+        or properties.get("status") not in (None, "available")
+        or (isinstance(uses, list) and "serving" not in uses)
+    ):
+        return None
+    inputs = properties.get("input_modalities")
+    costs = _gradiated_costs(inputs) | _gradiated_costs(
+        properties.get("output_modalities")
+    )
+    price = None
+    if "prompt" in costs and "completion" in costs:
+        try:
+            price = ModelPrice(
+                input_usd_per_token=costs["prompt"],
+                output_usd_per_token=costs["completion"],
+                input_cache_read_usd_per_token=costs.get("cached_prompt"),
+                internal_reasoning_usd=costs.get("internal_reasoning"),
+                observed_at=now,
+            )
+        except ValueError:  # ModelPrice owns the valid range; out of it is unpriced
+            price = None
+    context = None
+    if isinstance(inputs, list) and inputs and isinstance(inputs[0], dict):
+        supported = inputs[0].get("supported_inputs")
+        limit = (
+            supported.get("max_context_length") if isinstance(supported, dict) else None
+        )
+        value = limit.get("value") if isinstance(limit, dict) else None
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            context = value
+    reasoning = properties.get("reasoning")
+    reasoning = reasoning if isinstance(reasoning, dict) else {}
+    efforts = _entry_strings(reasoning.get("supported_efforts"))
+    default = reasoning.get("default_effort")
+    return replace(
+        model,
+        price=price,
+        context_length=context,
+        efforts=efforts,
+        default_effort=default if default in efforts else None,
+    )
+
+
+class GradiatedModelsCatalog(_UpstreamListingCatalog):
+    """The models a Gradiated key can call, priced from Gradiated's public catalog;
+    an id only the key lists, such as a deployed fine-tune, stays unpriced."""
+
+    _PREFER_SUPPLIED_CREDENTIAL = True
+
+    async def _fetch(
+        self, secret: str, kind: CredentialKind
+    ) -> tuple[CatalogModel, ...]:
+        """List the key's models and join them to the priced catalog by id."""
+        del kind  # this row admits API keys only, so no OAuth reaches here
+        body = await self._get(
+            self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
+        )
+        document = _parse_catalog(body, secret)
+        openai_shaped_model_ids(document)
+        # Review (STA-1082): this shares the listing's 30 s deadline on purpose. A slow
+        # page already fails at the 10 s per-request timeout and falls back below;
+        # only a catalog trickling bytes for 30 s could exhaust it.
+        try:
+            listed = await self._priced_properties()
+        # The public catalog failing, by status or transport, says nothing of the key.
+        except (_Failure, httpx.HTTPError):
+            listed = {}
+        now = datetime.now(UTC)
+        models: list[CatalogModel] = []
+        for item in document["data"]:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                continue
+            model = self._model(item["id"], str(item.get("name") or item["id"]))
+            if model is None:
+                continue
+            properties = _gradiated_facts(item) or listed.get(item["id"])
+            if properties is None:
+                models.append(model)
+            elif (priced := _gradiated_model(model, properties, now)) is not None:
+                models.append(priced)
+        return tuple(models)
+
+    async def _priced_properties(self) -> dict[str, Mapping[str, Any]]:
+        """Every priced-catalog entry's `properties` by model id, across its pages."""
+        found: dict[str, Mapping[str, Any]] = {}
+        cursor: str | None = None
+        sent: set[str] = set()  # a server that repeats a cursor is looping
+        while True:
+            params = {"cursor": cursor} if cursor else None
+            document = _parse_json(
+                await self._get(GRADIATED_PRICED_CATALOG, headers={}, params=params)
+            )
+            for item in openai_shaped_entries(document):
+                if (properties := _gradiated_facts(item)) is not None:
+                    found[item["id"]] = properties
+            cursor = document.get("next_cursor")
+            if not cursor:
+                return found
+            if not isinstance(cursor, str) or cursor in sent:
+                raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+            sent.add(cursor)
+
+
 #: Rows with their own listing adapter (191); a new direct-key provider adds one.
 _OWN_ADAPTERS: Mapping[str, type[_HttpCatalog]] = MappingProxyType(
     {
@@ -794,6 +954,7 @@ _OWN_ADAPTERS: Mapping[str, type[_HttpCatalog]] = MappingProxyType(
         "openai": OpenAIModelsCatalog,
         "google": GoogleModelsCatalog,
         "cheaperinference": CheaperInferenceModelsCatalog,
+        "gradiated": GradiatedModelsCatalog,
     }
 )
 

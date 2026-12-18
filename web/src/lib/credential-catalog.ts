@@ -135,6 +135,11 @@ export const PROVIDER_DESCRIPTORS: Record<
     glyph: "DS",
     secrets: { api_key: { hint: "sk-…", entry: "paste" } },
   },
+  gradiated: {
+    label: "Gradiated",
+    glyph: "GR",
+    secrets: { api_key: { hint: "grad_…", entry: "paste" } },
+  },
   huggingface: {
     label: "Hugging Face",
     glyph: "HF",

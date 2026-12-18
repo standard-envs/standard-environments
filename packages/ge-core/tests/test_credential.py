@@ -95,7 +95,11 @@ def test_gateway_only_providers_derive_from_the_litellm_byok_rows() -> None:
     )
 
     assert gateway_only_credential_providers() == frozenset(
-        {CredentialProvider.CHEAPERINFERENCE, CredentialProvider.DEEPSEEK}
+        {
+            CredentialProvider.CHEAPERINFERENCE,
+            CredentialProvider.DEEPSEEK,
+            CredentialProvider.GRADIATED,
+        }
     )
     byok_openrouter = dataclasses.replace(
         MODEL_PROVIDERS["openrouter"],
