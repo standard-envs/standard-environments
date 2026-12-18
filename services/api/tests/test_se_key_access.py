@@ -77,9 +77,11 @@ class _Gateway:
         """Note the credential was blanked."""
         await self._say("retire", name)
 
-    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
-        """Note the person's call-record switch as written."""
-        await self._say("record_switch", user_id, on)
+    async def set_record_switch(
+        self, user_id: str, *, on: bool, gateway_id: str
+    ) -> None:
+        """Note the person's call-record switch as written on *gateway_id*."""
+        await self._say("record_switch", user_id, on, gateway_id)
 
     async def mint_se_key(
         self, *, prefix: str, bearer: str, user_id: str, days: int | None

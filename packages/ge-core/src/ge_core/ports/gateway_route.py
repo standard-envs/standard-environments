@@ -389,9 +389,11 @@ class GatewayRouteLifecycle(Protocol):
         """Overwrite the credential *name* with a dead value; it is never deleted."""
         ...
 
-    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
-        """Write *user_id*'s call-record switch, which LiteLLM's record callback reads
-        on every call."""
+    async def set_record_switch(
+        self, user_id: str, *, on: bool, gateway_id: str
+    ) -> None:
+        """Write *user_id*'s call-record switch on *gateway_id*, which LiteLLM's record
+        callback reads on every call."""
         ...
 
     async def mint_se_key(

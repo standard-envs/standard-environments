@@ -21,7 +21,9 @@ class GatewayRouteLifecycleStubs:
     async def retire_saved_key(self, name: str) -> None:
         """Unused saved-key retirement stub on `GatewayRouteLifecycle`."""
 
-    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
+    async def set_record_switch(
+        self, user_id: str, *, on: bool, gateway_id: str
+    ) -> None:
         """Unused call-record switch stub on `GatewayRouteLifecycle`."""
 
     async def mint_se_key(

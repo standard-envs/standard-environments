@@ -243,7 +243,9 @@ async def test_the_record_switch_is_one_valued_credential_per_person(
         return httpx.Response(200, json={"success": True})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        await _lifecycle(http, tmp_path).set_record_switch("user-7", on=on)
+        await _lifecycle(http, tmp_path).set_record_switch(
+            "user-7", on=on, gateway_id="https://gateway.test"
+        )
 
     name = record_switch_credential_name("user-7")
     assert [(method, path) for method, path, _ in seen] == [
@@ -252,6 +254,37 @@ async def test_the_record_switch_is_one_valued_credential_per_person(
     ]
     assert seen[1][2]["credential_values"] == {RECORD_SWITCH_FIELD: value}
     assert name.startswith("ge-rec-") and "user-7" not in name
+
+
+async def test_a_switch_write_goes_to_the_named_retired_gateway(tmp_path: Path) -> None:
+    """The record switch writes to the retained proxy named by gateway_id."""
+    seen: list[tuple[str, str, dict]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Accept the write and record where it went."""
+        _record(seen, request)
+        return httpx.Response(200, json={"success": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        old_proxy = LiteLlmProxyClient(
+            base_url="https://old-gateway.test", master_key="sk-master", http=http
+        )
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+            retired_proxies=[old_proxy],
+        )
+        await lifecycle.set_record_switch(
+            "user-7", on=False, gateway_id="https://old-gateway.test"
+        )
+
+    name = record_switch_credential_name("user-7")
+    assert [(method, path) for method, path, _ in seen] == [
+        ("PATCH", f"/credentials/{name}")
+    ]
+    assert seen[0][2]["credential_values"] == {RECORD_SWITCH_FIELD: "off"}
 
 
 @pytest.mark.parametrize(("days", "duration"), [(90, {"duration": "90d"}), (None, {})])

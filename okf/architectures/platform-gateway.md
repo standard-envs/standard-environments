@@ -1830,8 +1830,11 @@ for the person, such as a new one after a gateway move, makes the callback ask t
 `POST /internal/gateway/record-switch` with the same token and web relay as First use. The API answers 503
 with no gateway configured; otherwise it runs `settle_record_switch` from the row, and the callback reads the
 credential again. Until that write lands, or when the API answers anything but 204, the call keeps no record.
-The worker writes a change only to the current gateway, so a gateway that still holds an older credential
-keeps that value. A deleted person's switch is written
+The worker writes a change to the live gateway first and then every retired gateway the deployment
+can still reach (`lifecycle.gateway_ids`), attempts them all even when one fails, and raises the first
+error so the ask stays for its normal retry, which rewrites every gateway idempotently with no extra
+timer or loop; a gateway that still holds an older credential is updated before traffic moves back.
+The callback route writes only the live gateway, as before. A deleted person's switch is written
 off. One switch covers SE, job and plugin keys. It is not on the key's metadata because
 `/key/update` replaces a key's whole metadata and would wipe `ge_user_id` (probe 2026-11-10).
 

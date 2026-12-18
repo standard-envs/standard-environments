@@ -1,0 +1,7 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "deepseek/sta-1058-s10-stale-switch"
+  at: "2026-12-18T17:14:04.337811Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed Switch passage printed above against se_key_access.py settle_record_switch/_gateways/_fan_out and internal_gateway.write_record_switch at the final working tree, plus the record-switch tests; the rest of platform-gateway.md was not re-read."
+  details: "Worker record_switch asks write the live gateway first then every retired reachable gateway, attempt all and raise so the ask retries; the callback route writes only the live gateway as before."

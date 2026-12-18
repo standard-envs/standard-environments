@@ -14,18 +14,24 @@ from ge_api.routers import internal_gateway
 
 TOKEN = "hook-token"
 USER = "user-7"
+RETIRED = "https://retired.test"
 
 
 class _Lifecycle:
     """Keeps each switch written to the gateway."""
 
+    gateway_id = "https://gateway.test"
+    gateway_ids = frozenset({gateway_id, RETIRED})
+
     def __init__(self) -> None:
         """Start with no writes."""
-        self.writes: list[tuple[str, bool]] = []
+        self.writes: list[tuple[str, str, bool]] = []
 
-    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
-        """Record one switch write."""
-        self.writes.append((user_id, on))
+    async def set_record_switch(
+        self, user_id: str, *, on: bool, gateway_id: str
+    ) -> None:
+        """Record one switch write on *gateway_id*."""
+        self.writes.append((gateway_id, user_id, on))
 
 
 def _services(lifecycle: Any) -> Any:
@@ -61,7 +67,7 @@ async def test_the_switch_is_written_as_the_owners_row_holds_it(stored: bool) ->
     response = await _ask(_session(stored), lifecycle, TOKEN)
 
     assert response.status_code == 204
-    assert lifecycle.writes == [(USER, stored)]
+    assert lifecycle.writes == [(lifecycle.gateway_id, USER, stored)]
 
 
 @pytest.mark.parametrize(

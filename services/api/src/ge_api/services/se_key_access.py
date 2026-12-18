@@ -11,6 +11,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -397,11 +398,38 @@ async def hold_on_first_use(
     return True
 
 
+def _gateways(lifecycle: GatewayRouteLifecycle) -> tuple[str, ...]:
+    """Every reachable gateway, the live one first, then retired ones by URL."""
+    live = lifecycle.gateway_id
+    return (
+        live,
+        *(gateway for gateway in sorted(lifecycle.gateway_ids) if gateway != live),
+    )
+
+
+async def _fan_out(
+    gateways: tuple[str, ...], write: Callable[..., Awaitable[None]]
+) -> Exception | None:
+    """Call *write* on every gateway; return the first error after all attempts."""
+    first: Exception | None = None
+    for gateway_id in gateways:
+        try:
+            await write(gateway_id=gateway_id)
+        except Exception as exc:
+            if first is None:
+                first = exc
+    return first
+
+
 async def settle_record_switch(
-    session: AsyncSession, lifecycle: GatewayRouteLifecycle, user_id: str
+    session: AsyncSession,
+    lifecycle: GatewayRouteLifecycle,
+    user_id: str,
+    *,
+    all_gateways: bool = True,
 ) -> None:
-    """Write *user_id*'s call-record switch as their row holds it, re-reading after
-    each write as saved keys do; raises while it keeps moving, so its asks stay."""
+    """Write *user_id*'s switch to every reachable gateway, live first when asked,
+    re-reading after each write; raises while it keeps moving, so its asks stay."""
     applied: bool | None = None
     for _ in range(SETTLE_ROUNDS):
         on = bool(
@@ -411,7 +439,12 @@ async def settle_record_switch(
         )
         if on == applied:
             return
-        await lifecycle.set_record_switch(user_id, on=on)
+        gateways = _gateways(lifecycle) if all_gateways else (lifecycle.gateway_id,)
+        error = await _fan_out(
+            gateways, partial(lifecycle.set_record_switch, user_id, on=on)
+        )
+        if error is not None:
+            raise error
         # Ends the read's transaction, so the re-read sees a settle landed meanwhile.
         await session.commit()
         applied = on

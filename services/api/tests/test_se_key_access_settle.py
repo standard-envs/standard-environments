@@ -31,6 +31,7 @@ from ge_core.models.saved_key_routes import (
 )
 
 GATEWAY = "https://gateway.test"
+A_OLD_GATEWAY = "https://a-old-gateway.test"
 USER = "owner"
 PREFIX = "abc123"
 KEY = "ge-sk-abc123.secret"
@@ -49,6 +50,7 @@ class _Lifecycle:
         self.events = events
         self.gateway_ids = frozenset({GATEWAY}) if ids is None else ids
         self.failing: set[str] = set()
+        self.failing_calls: set[tuple[str, str]] = set()
         self.after: Callable[[], None] | None = None
 
     async def _say(self, *call: Any) -> None:
@@ -56,7 +58,7 @@ class _Lifecycle:
         self.events.append(call)
         if self.after is not None:
             self.after()
-        if call[0] in self.failing:
+        if call[0] in self.failing or (call[0], call[1]) in self.failing_calls:
             raise RuntimeError(f"{call[0]} failed")
 
     async def hold_saved_key(self, name: str, route: Any, api_key: Any) -> None:
@@ -67,9 +69,11 @@ class _Lifecycle:
         """Log that *name* was blanked."""
         await self._say("retire", name)
 
-    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
-        """Log the call-record switch as written."""
-        await self._say("switch", user_id, on)
+    async def set_record_switch(
+        self, user_id: str, *, on: bool, gateway_id: str
+    ) -> None:
+        """Log the call-record switch as written on *gateway_id*."""
+        await self._say("switch", gateway_id, user_id, on)
 
     async def mint_se_key(
         self, *, prefix: str, bearer: str, user_id: str, days: int | None
@@ -736,7 +740,7 @@ async def test_a_steady_record_switch_is_written_once(
         _session(events, stored, stored), _lifecycle(events), USER
     )
 
-    assert events == [("switch", USER, on), ("commit",)]
+    assert events == [("switch", GATEWAY, USER, on), ("commit",)]
 
 
 async def test_a_record_switch_that_keeps_flipping_raises_after_three_writes() -> None:
@@ -749,6 +753,72 @@ async def test_a_record_switch_that_keeps_flipping_raises_after_three_writes() -
         )
 
     assert _names(events).count("switch") == 3
+
+
+async def test_the_worker_switch_writes_live_then_every_retired_gateway() -> None:
+    """The live gateway is written first even when a retired URL sorts earlier."""
+    events: Events = []
+    lifecycle = _lifecycle(events, frozenset({GATEWAY, A_OLD_GATEWAY}))
+
+    await se_key_access.settle_record_switch(
+        _session(events, True, True), lifecycle, USER
+    )
+
+    assert events == [
+        ("switch", GATEWAY, USER, True),
+        ("switch", A_OLD_GATEWAY, USER, True),
+        ("commit",),
+    ]
+
+
+async def test_the_callback_switch_writes_only_the_live_gateway() -> None:
+    """The record-switch callback path stays live-only with retired gateways set."""
+    events: Events = []
+    lifecycle = _lifecycle(events, frozenset({GATEWAY, A_OLD_GATEWAY}))
+
+    await se_key_access.settle_record_switch(
+        _session(events, True, True), lifecycle, USER, all_gateways=False
+    )
+
+    assert events == [("switch", GATEWAY, USER, True), ("commit",)]
+
+
+async def test_a_failed_retired_switch_keeps_the_ask_and_reruns_idempotently() -> None:
+    """A retired write failure leaves the ask unsettled after the live write."""
+    events: Events = []
+    lifecycle = _lifecycle(events, frozenset({GATEWAY, A_OLD_GATEWAY}))
+    lifecycle.failing_calls = {("switch", A_OLD_GATEWAY)}
+    rows = [("record_switch", USER, GATEWAY, [3])]
+    session = _drain_session(rows, 0)
+    session.scalar.return_value = True
+
+    failed = await se_key_access.drain_sync_asks(
+        _sessions(session), lifecycle, _store(), byok_enabled=True
+    )
+
+    assert failed == (True, True)
+    assert _deleted_ids(session) == []
+    session.commit.assert_not_awaited()
+    assert events == [
+        ("switch", GATEWAY, USER, True),
+        ("switch", A_OLD_GATEWAY, USER, True),
+    ]
+
+    events.clear()
+    lifecycle.failing_calls.clear()
+    retry = _drain_session(rows, 1)
+    retry.scalar.return_value = True
+    failed = await se_key_access.drain_sync_asks(
+        _sessions(retry), lifecycle, _store(), byok_enabled=True
+    )
+
+    assert failed == (True, False)
+    assert _deleted_ids(retry) == [[3]]
+    assert retry.commit.await_count == 2
+    assert events == [
+        ("switch", GATEWAY, USER, True),
+        ("switch", A_OLD_GATEWAY, USER, True),
+    ]
 
 
 def _drain_session(rows: list[tuple[Any, ...]], deletes: int) -> Any:
