@@ -1153,10 +1153,14 @@ undo what was done, newest first:
 
   Live collection needs [gcloud live tailing](https://cloud.google.com/logging/docs/reference/tools/gcloud-logging#live-tailing)
   with the alpha component and gRPC. After reading history, the collector runs
-  `gcloud alpha logging tail`. It replays history before reconnecting on suppression,
-  exit or once new entries in that subscription span five minutes of receive time.
-  An idle tail stays open. A line received between history and subscription can wait
-  for replay. The cursor keeps live insert IDs until history advances, then drops IDs
+  `gcloud alpha logging tail`. After committing the first batch, even a duplicate,
+  it reads once from the end of the previous history snapshot through the time of
+  that first delivery. The tail stays open and the replay position stays put.
+  If the tail stays idle, a line received between history and subscription can wait
+  indefinitely for a delivery, suppression warning, exit or restart.
+  The collector replays history before reconnecting on suppression, exit or once
+  new deliveries in that subscription span five minutes of receive time.
+  The cursor keeps live insert IDs until history advances, then drops IDs
   at or before the start of the two-minute overlap. Bursts and slow history progress
   can still grow the cursor. The script's `--once` reads history
   through ten seconds ago without starting a tail. In live mode, a failed read or nonzero

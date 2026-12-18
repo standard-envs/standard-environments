@@ -1099,6 +1099,57 @@ def test_sdk_objects_arrive_before_the_next_delimiter(
     assert "--format=json" in command and "--project=p" in command
 
 
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_first_batch_recovers_handoff_before_eof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duplicate: bool
+) -> None:
+    """Even a duplicate proves the tail is active. Do one catch-up and keep it open."""
+    mod = _load()
+    start = mod.ns(NOON)
+    after = mod.rfc3339(start + 10**9)
+    stamp = NOON if duplicate else mod.rfc3339(start + 3 * 10**9)
+    first = _entry("first", "api", stamp, stamp, "first")
+    gap = _entry("gap", "api", after, after, "gap")
+    history = FakeLogging(mod, [first, gap])
+    state = tmp_path / ".prod-logs-p.vm.json"
+    floor = start - 60 * 10**9
+    ticks = iter([start, start + 3 * 10**9])
+
+    def deliver(*args):
+        """Stay on the first subscription, with no close or suppression event."""
+        assert len(history.calls) == 1
+        yield [first]
+        assert _lines(tmp_path / "prod-api-2026-09-29.log") == [
+            f"{stamp} first",
+            f"{after} gap",
+        ]
+        saved = mod.Cursor.load(state, floor)
+        assert saved.at == start - 10 * 10**9
+        assert set(saved.seen) == {"first", "gap"}
+        yield [first]
+        assert len(history.calls) == 2
+        assert (
+            'receiveTimestamp<="2026-09-29T20:00:03.000000000Z"' in history.queries[1]
+        )
+        assert 'resource.labels.zone="us-east1-b"' in history.queries[1]
+        raise _Stop
+
+    monkeypatch.setattr(mod, "tail", deliver)
+    with pytest.raises(_Stop):
+        mod.stream(
+            history,
+            "p",
+            "vm",
+            mod.Cursor(floor),
+            tmp_path,
+            zone="us-east1-b",
+            state=state,
+            interval=5,
+            clock=lambda: next(ticks),
+            sleep=lambda _: pytest.fail("healthy sleep"),
+        )
+
+
 @pytest.mark.parametrize("end", ["suppression", "eof", "failure"])
 def test_tail_restart_replays_the_session_not_just_the_latest_overlap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str
@@ -1136,6 +1187,8 @@ def test_tail_restart_replays_the_session_not_just_the_latest_overlap(
             "timestamp": live["timestamp"],
         }
         yield False, json.dumps([wire, wire], indent=2)
+        assert len(fake.calls) == 3
+        assert 'receiveTimestamp<="2026-09-29T20:19:00.000000000Z"' in fake.queries[2]
         saved = mod.Cursor.load(state, floor)
         assert saved.at == start - 10 * 10**9
         assert saved.seen == {"live": mod.ns(stamp)}
@@ -1153,7 +1206,7 @@ def test_tail_restart_replays_the_session_not_just_the_latest_overlap(
 
     monkeypatch.setattr(subprocess, "Popen", launch)
     monkeypatch.setattr(mod, "_chunks", chunks, raising=False)
-    ticks = iter([start, mod.ns("2026-09-29T20:20:00Z")])
+    ticks = iter([start, mod.ns(stamp), mod.ns("2026-09-29T20:20:00Z")])
     with pytest.raises(_Stop):
         mod.stream(
             fake,
@@ -1166,8 +1219,8 @@ def test_tail_restart_replays_the_session_not_just_the_latest_overlap(
             sleep=delays.append,
             clock=lambda: next(ticks),
         )
-    assert attempts == [2, 7]
-    assert 'receiveTimestamp>"2026-09-29T19:57:50.000000000Z"' in fake.queries[2]
+    assert attempts == [2, 8]
+    assert 'receiveTimestamp>"2026-09-29T19:57:50.000000000Z"' in fake.queries[3]
     assert len(delays) == (1 if end == "failure" else 0)
     assert _lines(tmp_path / "prod-api-2026-09-29.log") == [
         f"{stamp} live",
@@ -1281,7 +1334,7 @@ def test_restart_after_live_delivery_replays_earlier_gap_once(
     ]
 
 
-def test_hour_of_fresh_entries_replays_only_after_a_full_window(
+def test_hour_of_fresh_entries_resubscribes_only_after_a_full_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One entry per minute exercises ten complete live windows and an older gap."""
@@ -1356,8 +1409,9 @@ def test_window_uses_only_fresh_receive_times_and_reaps_before_replay(
         pytest.fail("kept reading the child after a complete window")
 
     def interrupt(args):
-        """Stop at the next history request, before its position can advance."""
-        if not history.calls:
+        """Allow the initial read and live catch-up, then interrupt after reaping."""
+        if len(history.calls) < 2:
+            process.kill.assert_not_called()
             return history(args)
         process.kill.assert_called_once()
         process.wait.assert_called_once()
@@ -1365,7 +1419,9 @@ def test_window_uses_only_fresh_receive_times_and_reaps_before_replay(
 
     monkeypatch.setattr(mod, "_chunks", chunks)
     floor = start - 60 * 10**9
-    ticks = iter([start, mod.ns("2026-09-29T20:31:00Z")])
+    ticks = iter(
+        [start, mod.ns(late["receiveTimestamp"]), mod.ns("2026-09-29T20:31:00Z")]
+    )
     with pytest.raises(_Stop):
         mod.stream(
             interrupt,

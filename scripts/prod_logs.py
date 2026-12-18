@@ -34,7 +34,7 @@ SERVICE_LABEL = "com.docker.compose.service"
 #: cursor, deduplicated by insert id, for entries that become readable late.
 LAG = timedelta(seconds=10)
 OVERLAP = timedelta(minutes=2)
-#: The most one read covers; reads carry no page limit, so each window is complete.
+#: Step through the backlog without a page limit on each history window.
 STEP = timedelta(minutes=5)
 #: The Logging retention; an explicit event-time floor keeps gcloud's default
 #: one-day --freshness from applying to a receive-time filter.
@@ -345,6 +345,8 @@ def _write(
     fresh = []
     live_times = []
     for entry in entries:
+        # Review, PR 4185: LogEntry.insert_id is optional on write. Cloud Logging
+        # assigns it when omitted. List and tail both return those LogEntry records.
         key = str(entry["insertId"])
         received = ns(str(entry["receiveTimestamp"]))
         if key not in seen and (cursor.start is None or received > cursor.start):
@@ -515,7 +517,7 @@ def stream(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], int] = time.time_ns,
 ) -> Cursor:
-    """Replay history at startup and after each tail session, backing off on failure."""
+    """Replay history around each subscription, backing off on failure."""
     while True:
         try:
             snapshot = clock()
@@ -535,8 +537,15 @@ def stream(
                 return cursor
             with closing(tail(project, instance, zone)) as batches:
                 bounds: tuple[int, int] | None = None
-                for entries in batches:
+                for index, entries in enumerate(batches):
                     times = _write(entries, cursor, logs, state)
+                    if index == 0:
+                        # Even a duplicate confirms delivery. Cover the handoff without
+                        # moving the replay floor past a delayed suppression warning.
+                        gap = read_window(
+                            run, project, instance, snapshot, clock(), zone
+                        )
+                        _write(gap, cursor, logs, state)
                     if not times:
                         continue
                     if bounds is not None:

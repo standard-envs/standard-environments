@@ -32,3 +32,17 @@
   status: pass
   method: "Compared lines 1628\u20131636 with scripts/prod_logs.py lines 33\u201339, 336\u2013405, 407\u2013445, 487\u2013501 and 519\u2013558. This reread covers the main-vm log collector entry."
   details: "Document which fresh deliveries end a subscription and how the collector reaps the child before replay."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T20:48:52.858678Z"
+  kind: reread
+  status: pass
+  method: "Compared the live collection paragraph at 1154\u20131167 with scripts/prod_logs.py 78\u201399, 336\u2013405 and 520\u2013567. Other runbook sections were not revisited."
+  details: "One first-batch history read keeps the existing replay floor. An idle stream can delay a line indefinitely."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T20:48:55.305553Z"
+  kind: reread
+  status: pass
+  method: "Compared the main-vm log collector entry at 1628\u20131640 against scripts/prod_logs.py 336\u2013405, 409\u2013465, 476\u2013503 and 520\u2013567. No broader live-events reread."
+  details: "Describe the first delivery, duplicate IDs, idle wait and resubscription events."
