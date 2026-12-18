@@ -136,3 +136,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for require_prepaid_launch_balance, launch_gate.py, launch_admission, prepaid gate, prepaid launch, WorkerOptions, oidc_factory and paid_download. Existing prepaid behavior remains the default. Did not reread the full notes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/sta-1051"
+  at: "2026-12-18T17:25:26.252477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for control_plane_allowlist, _serve, runner_work_dir, data_dir and ge_worker/main.py. The retired feature note lists the allowlist in covers. The worker rows track the same paths under _serve. Did not reread the full note."
