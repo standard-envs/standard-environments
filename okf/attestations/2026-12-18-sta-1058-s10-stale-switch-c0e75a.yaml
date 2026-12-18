@@ -2,13 +2,27 @@
   by: "deepseek/sta-1058-s10-stale-switch"
   at: "2026-12-18T16:59:26.809365Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the rewritten Edits and stops and Switch passages against se_key_access.py (_apply, settle_saved_key, settle_record_switch at this working tree), litellm_route_lifecycle.py hold_saved_key/retire_saved_key/set_record_switch, gateway_route.py GatewayRouteLifecycle and the tests test_se_key_access_settle.py and test_saved_key_routes.py; verified gateway_ids includes retired proxies in litellm_route_lifecycle.py and factory.py. Rest of the note was not re-read."
-  details: "Saved-key and call-record switch gateway sync now writes every gateway in lifecycle.gateway_ids (current and retired reachable); a saved-key row recorded on any reachable gateway settles, and a failed gateway write raises so its ask retries idempotently."
+  details: "Saved-key and call-record switch gateway sync now writes every gateway in lifecycle.gateway_ids (current and retired reachable); a saved-key row recorded on any reachable gateway settles, and a failed gateway write raises so its ask retries idempotently.\nRetraction: Retracting the pre-redesign attestation: code was rewritten after it.\nSuperseded by final attestation."
 - note: "okf/architectures/platform-gateway.md"
   by: "deepseek/sta-1058-s10-stale-switch"
   at: "2026-12-18T17:04:03.084776Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read the rewritten Edits and stops and Switch passages at this working tree against se_key_access.py (_gateways, _fan_out, _apply, settle_saved_key, settle_record_switch), litellm_route_lifecycle.py and the updated tests test_se_key_access_settle.py; verified _gateways puts lifecycle.gateway_id first and _fan_out attempts every id. Rest of the note was not re-read."
-  details: "Redesign after local review: gateway sync writes the live gateway first then every reachable retired gateway, attempts all gateways, blanks only saved-key gateways whose hold failed, and raises so the ask retries idempotently."
+  details: "Redesign after local review: gateway sync writes the live gateway first then every reachable retired gateway, attempts all gateways, blanks only saved-key gateways whose hold failed, and raises so the ask retries idempotently.\nRetraction: Retracting the earlier reread record: the rewritten passages were not printed after the rewrite before that attestation.\nFalse reread claim retracted per checker mistake 4."
+- note: "okf/architectures/platform-gateway.md"
+  by: "deepseek/sta-1058-s10-stale-switch"
+  at: "2026-12-18T17:06:16.434005Z"
+  kind: reread
+  status: unknown
+  method: "Read the rewritten Edits and stops and Switch passages printed at head 160db3b after the edit, lines 1630-1662 and 1832-1848; read se_key_access.py _gateways/_fan_out/_apply/settle_saved_key/settle_record_switch and litellm_route_lifecycle.py during the redesign; rest of the note not re-read."
+  details: "Redesign after local review: gateway sync writes the live gateway first then every reachable retired gateway, attempts all gateways, blanks only saved-key gateways whose hold failed, and raises so the ask retries idempotently.\nRetraction: Retracting the intermediate attestation: _apply retire loop changed after it.\nSuperseded by final attestation."
+- note: "okf/architectures/platform-gateway.md"
+  by: "deepseek/sta-1058-s10-stale-switch"
+  at: "2026-12-18T17:08:21.617384Z"
+  kind: reread
+  status: pass
+  method: "Read the Edits and stops and Switch passages printed above at this final working tree against se_key_access.py lines 242-300, 345-375, 425-445 (_gateways, _fan_out, _retire_names, _apply, settle_saved_key, settle_record_switch), litellm_route_lifecycle.py and the tests; rest of the note not re-read."
+  details: "Gateway sync writes the live gateway first then every reachable retired gateway, attempts all gateways and names, blanks only failed saved-key gateways, and raises so asks retry idempotently."

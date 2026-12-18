@@ -272,6 +272,23 @@ async def _fan_out(
     return failed, first
 
 
+async def _retire_names(
+    lifecycle: GatewayRouteLifecycle, owner: str, names: set[str]
+) -> None:
+    """Blank every name on every gateway; raise the first error after all attempts."""
+    gateways = _gateways(lifecycle)
+    first: Exception | None = None
+    for each in sorted(names):
+        credential_name = saved_key_credential_name(owner, each)
+        _, error = await _fan_out(
+            gateways, partial(lifecycle.retire_saved_key, credential_name)
+        )
+        if error is not None and first is None:
+            first = error
+    if first is not None:
+        raise first
+
+
 async def _apply(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
@@ -296,24 +313,12 @@ async def _apply(
         # A key saved since under this name is held again on its next call. Skipping the
         # blank because another live key has the name would keep this revoked value
         # serving it: the hook asks the API only about a blank or missing credential.
-        for each in sorted(stale | {name}):
-            credential_name = saved_key_credential_name(owner, each)
-            _, error = await _fan_out(
-                gateways, partial(lifecycle.retire_saved_key, credential_name)
-            )
-            if error is not None:
-                raise error
+        await _retire_names(lifecycle, owner, stale | {name})
         held.retired_at = now
         return
     secret_ref = credential.secret_ref
     # A key saved since under an old name is held again on its next call.
-    for each in sorted(stale):
-        credential_name = saved_key_credential_name(owner, each)
-        _, error = await _fan_out(
-            gateways, partial(lifecycle.retire_saved_key, credential_name)
-        )
-        if error is not None:
-            raise error
+    await _retire_names(lifecycle, owner, stale)
     if old != name:
         held.synced_name = name
         await session.commit()
@@ -354,8 +359,8 @@ async def settle_saved_key(
         )
         # Never used on a reachable gateway: it never left the vault, and first use
         # reads it; a retained gateway's row settles every reachable gateway.
-        # Review finding shown invalid: a row on an unreachable gateway has no client
-        # here, and test_a_key_never_held_on_this_gateway_needs_nothing covers it.
+        # Review finding shown invalid for edits and revokes: an unreachable gateway
+        # has no client here; test_a_key_never_held_on_this_gateway_needs_nothing.
         if (
             credential is None
             or held is None

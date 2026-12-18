@@ -555,6 +555,33 @@ async def test_a_key_with_no_gateway_route_is_blanked_like_a_revoked_one() -> No
     assert held.retired_at is not None
 
 
+@pytest.mark.parametrize("revoked", [False, True])
+async def test_a_failed_retire_of_one_name_still_blanks_the_other_names(
+    revoked: bool,
+) -> None:
+    """A failure retiring one stale name does not skip the remaining names."""
+    events: Events = []
+    credential = _credential(label="new_name", revoked_at=NOW if revoked else None)
+    held = _held(credential, synced_name="old_name")
+    lifecycle = _lifecycle(events, frozenset({GATEWAY, A_OLD_GATEWAY}))
+    lifecycle.failing_calls = {("retire", A_OLD_GATEWAY)}
+
+    with pytest.raises(RuntimeError, match="retire failed"):
+        await se_key_access._apply(
+            _session(events), lifecycle, _store(), credential, held, "mid_name"
+        )
+
+    labels = (
+        ("mid_name", "new_name", "old_name") if revoked else ("mid_name", "old_name")
+    )
+    expected = []
+    for label in sorted(labels):
+        name = saved_key_credential_name(USER, label)
+        expected.append(("retire", GATEWAY, name))
+        expected.append(("retire", A_OLD_GATEWAY, name))
+    assert events == expected
+
+
 @pytest.mark.parametrize("retire_fails", [False, True])
 async def test_a_failed_hold_blanks_its_name_and_raises_the_hold_error(
     retire_fails: bool,
@@ -621,11 +648,11 @@ async def test_with_own_keys_off_only_a_revoke_reaches_the_gateway(
 
 
 async def test_a_saved_key_edit_reaches_every_reachable_gateway() -> None:
-    """A row recorded on a retained old gateway still settles every reachable one."""
+    """A row on a retained old gateway settles live first, then the retired one."""
     events: Events = []
     credential = _credential()
-    held = _held(credential, synced_name="anthro", gateway_id=OLD_GATEWAY)
-    lifecycle = _lifecycle(events, frozenset({GATEWAY, OLD_GATEWAY}))
+    held = _held(credential, synced_name="anthro", gateway_id=A_OLD_GATEWAY)
+    lifecycle = _lifecycle(events, frozenset({GATEWAY, A_OLD_GATEWAY}))
 
     settled = await se_key_access.settle_saved_key(
         _vault(events, credential, held),
@@ -639,7 +666,7 @@ async def test_a_saved_key_edit_reaches_every_reachable_gateway() -> None:
     name = saved_key_credential_name(USER, "anthro")
     assert events == [
         ("hold", GATEWAY, name, "s3cret"),
-        ("hold", OLD_GATEWAY, name, "s3cret"),
+        ("hold", A_OLD_GATEWAY, name, "s3cret"),
         ("commit",),
     ]
     assert held.gateway_id == GATEWAY
@@ -860,30 +887,6 @@ async def test_a_record_switch_that_keeps_flipping_raises_after_three_writes() -
         )
 
     assert _names(events).count("switch") == 3
-
-
-async def test_a_saved_key_edit_writes_the_live_gateway_before_a_retired_one() -> None:
-    """A retired URL that sorts earlier does not delay the live gateway's saved key."""
-    events: Events = []
-    credential = _credential()
-    held = _held(credential, synced_name="anthro")
-    lifecycle = _lifecycle(events, frozenset({GATEWAY, A_OLD_GATEWAY}))
-
-    settled = await se_key_access.settle_saved_key(
-        _vault(events, credential, held),
-        lifecycle,
-        _store(),
-        credential.credential_id,
-        byok_enabled=True,
-    )
-
-    assert settled is True
-    name = saved_key_credential_name(USER, "anthro")
-    assert events == [
-        ("hold", GATEWAY, name, "s3cret"),
-        ("hold", A_OLD_GATEWAY, name, "s3cret"),
-        ("commit",),
-    ]
 
 
 async def test_a_record_switch_writes_the_live_gateway_before_a_retired_one() -> None:
