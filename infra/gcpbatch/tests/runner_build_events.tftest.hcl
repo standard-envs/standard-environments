@@ -7,6 +7,12 @@ override_data {
 
 run "existing_signers_opt_in_without_a_new_host" {
   command = plan
+  # poc.auto.tfvars names ge-dev-temporal; this run checks the empty opt-in on its own.
+  # A run asserting that tfvars entry would only restate it; the signer's start-up
+  # preflight (runner_build_events.subscription_path) is what fails when it is missing.
+  variables {
+    runner_build_event_instances = {}
+  }
   assert {
     condition = (
       length(google_pubsub_topic.runner_build_events) == 0
