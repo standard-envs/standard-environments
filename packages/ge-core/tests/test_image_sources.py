@@ -878,26 +878,123 @@ def test_stage_platform_requires_two_or_three_literal_parts(invalid: str) -> Non
     ]
 
 
-def test_stage_arguments_remain_raw_in_sources_and_unknown_in_platforms() -> None:
-    """Even a declared default cannot turn a variable into a literal platform."""
+def test_stage_empty_default_expands_in_both_from_fields() -> None:
+    """An explicit empty suffix disappears while a bare ARG stays unresolved."""
     text = (
-        "ARG BASE=alpine:3\nARG P=linux/amd64\nARG P=linux/arm64\n"
-        "ARG NESTED=${P}\nARG SUFFIX=\n"
+        "ARG SUFFIX=\nARG UNKNOWN\n"
+        "FROM --platform=linux/amd64${SUFFIX} alpine${SUFFIX}:3\n"
+        "FROM --platform=linux/amd64${UNKNOWN} alpine${UNKNOWN}:3\n"
+    )
+    assert dockerfile_stage_platforms(text) == [
+        (0, None, "alpine:3", "linux/amd64"),
+        (1, None, "alpine${UNKNOWN}:3", None),
+    ]
+
+
+def test_stage_arguments_use_the_last_global_default() -> None:
+    """Nested defaults see the binding in scope when declared."""
+    text = (
+        "ARG BASE=alpine:3\nARG P=linux/amd64\nARG EARLY=$P\n"
+        "ARG P=linux/arm64\nARG NESTED=${P}\nARG P\n"
         "FROM --platform=$P ${BASE} AS chosen\n"
         "FROM --platform=${NESTED} chosen\n"
-        "FROM --platform=linux/arm64${SUFFIX} alpine${SUFFIX}:3\n"
+        "FROM --platform=$EARLY other\n"
         "FROM --platform=$BUILDPLATFORM native\n"
         "FROM --platform=$TARGETOS/$TARGETARCH target\n"
         "FROM --platform=${MISSING} $UNKNOWN\n"
     )
     assert dockerfile_stage_platforms(text) == [
-        (0, "chosen", "${BASE}", None),
-        (1, None, "chosen", None),
-        (2, None, "alpine${SUFFIX}:3", None),
+        (0, "chosen", "alpine:3", "linux/arm64"),
+        (1, None, "chosen", "linux/arm64"),
+        (2, None, "other", "linux/amd64"),
         (3, None, "native", None),
         (4, None, "target", None),
         (5, None, "$UNKNOWN", None),
     ]
+
+
+def test_stage_caller_args_require_global_declarations() -> None:
+    """An override cannot leak into earlier defaults or out of a stage."""
+    text = (
+        "ARG EARLY=$P\nARG P=linux/amd64\nARG P=linux/arm64\n"
+        "ARG BASE\nARG SUFFIX=-debug\n"
+        "FROM --platform=$EARLY $BASE\n"
+        "FROM --platform=$P tool${SUFFIX}\n"
+        "ARG LOCAL\nFROM --platform=$LOCAL $OTHER\n"
+    )
+    args = {
+        "P": "linux/arm/v7",
+        "BASE": "$OTHER",
+        "SUFFIX": "",
+        "LOCAL": "linux/amd64",
+        "OTHER": "busybox",
+    }
+    assert dockerfile_stage_platforms(text, args=args) == [
+        (0, None, "$OTHER", None),
+        (1, None, "tool", "linux/arm/v7"),
+        (2, None, "$OTHER", None),
+    ]
+
+
+def test_stage_automatic_args_come_from_each_supplied_platform() -> None:
+    """Both platforms and their parts are available before any global ARG."""
+    text = (
+        "ARG NATIVE=$BUILDPLATFORM\n"
+        "FROM --platform=$NATIVE host$BUILDVARIANT\n"
+        "FROM --platform=${BUILDOS}/$BUILDARCH tools\n"
+        "FROM --platform=$TARGETPLATFORM base\n"
+        "FROM --platform=$TARGETOS/$TARGETARCH/$TARGETVARIANT app\n"
+    )
+    assert dockerfile_stage_platforms(
+        text, build_platform="linux/amd64", target_platform="linux/arm/v7"
+    ) == [
+        (0, None, "host", "linux/amd64"),
+        (1, None, "tools", "linux/amd64"),
+        (2, None, "base", "linux/arm/v7"),
+        (3, None, "app", "linux/arm/v7"),
+    ]
+
+
+def test_stage_platform_overrides_apply_per_name() -> None:
+    """An exact caller key beats a declaration and leaves sibling names alone."""
+    text = (
+        "ARG BUILDPLATFORM=linux/arm64\nARG TARGETARCH=amd64\n"
+        "FROM --platform=$BUILDPLATFORM $BUILDARCH\n"
+        "FROM --platform=$TARGETPLATFORM $TARGETARCH\n"
+        "FROM --platform=$TARGETOS/$TARGETARCH app\n"
+    )
+    assert dockerfile_stage_platforms(
+        text,
+        build_platform="linux/amd64",
+        target_platform="linux/arm/v7",
+        args={"TARGETPLATFORM": "windows/amd64", "TARGETARCH": "arm64"},
+    ) == [
+        (0, None, "amd64", "linux/arm64"),
+        (1, None, "arm64", "windows/amd64"),
+        (2, None, "app", "linux/arm64"),
+    ]
+
+
+def test_dependencies_resolve_the_same_global_bindings_as_stages() -> None:
+    """Redeclarations can extend an earlier value without changing prior uses."""
+    text = "ARG B=alpine\nARG OLD=$B\nARG B=${B}:3\nFROM $B\nCOPY --from=tools /x /x"
+    assert dockerfile_dependencies(text, {}) == ("alpine:3", "tools")
+    assert dockerfile_dependencies(text, {"B": "busybox"}) == ("busybox", "tools")
+    assert dockerfile_dependencies("FROM img-$TARGETARCH", {"TARGETARCH": "arm"}) == (
+        "img-arm",
+    )
+    with pytest.raises(ImageSourceError, match="unresolved"):
+        dockerfile_dependencies("FROM $BASE", {"BASE": "undeclared"})
+
+
+@pytest.mark.parametrize("stage", ["FROM $P", "FROM --platform=$P a"])
+def test_stage_expansion_charges_projected_bytes(stage: str, monkeypatch) -> None:
+    """A short source or platform token can expand past the byte budget."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_REF_BYTES", 8)
+    with pytest.raises(ImageReferenceBudgetError, match="byte budget"):
+        dockerfile_stage_platforms("ARG P=linux/amd64\n" + stage)
 
 
 def test_stage_platforms_follow_logical_instructions() -> None:
