@@ -1022,3 +1022,238 @@ async def test_overlay_gives_a_build_and_image_service_the_built_image_and_never
     assert app["image"] == "built/app:1"
     assert app["pull_policy"] == "never"
     assert "build" not in app
+
+
+@pytest.mark.asyncio
+async def test_build_pull_candidate_survives_tail_trim(tmp_path, monkeypatch):
+    """Keep split statuses from before the retained tail, even on failure."""
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    from ge_core.harbor import image_build
+
+    root = source_task(tmp_path / "task")
+    (root / "environment" / "Dockerfile").write_text(
+        "FROM --platform=linux/arm64 alpine:3.22 AS tools\n"
+    )
+    sources = inspect_image_sources(root)
+    builder = TaskImageBuilder(sources, "environment", tmp_path / "events.jsonl")
+    ref = builder.registry_images["alpine:3.22"]
+    digest = "sha256:" + "d" * 64
+    header = f"#6 [context alpine:3.22] {ref}\n"
+    done = f"#6 {digest} 11.80MB / 11.80MB 0.9s done\n"
+    progress = (
+        f"#6 {digest} 0B / 11.80MB 0.2s\n"
+        f"#6 {digest} 2.10MB / 11.80MB 0.5s\n"
+        f"#6 {digest} 11.80MB / 11.80MB 0.8s\n"
+        f"{done}{done}#6 extracting {digest} 1.1s done\n#6 DONE 2.0s\n"
+    )
+    tail = b"#7 0.1 " + b"x" * 1016 + b"\n"
+    chunks = [
+        header[:12].encode(),
+        (header[12:] + progress[:22]).encode(),
+        progress[22:].encode(),
+        *([tail * 64] * 17),
+        b"",
+    ]
+    process = Mock(returncode=1, wait=AsyncMock(return_value=1))
+    process.stdout.read = AsyncMock(side_effect=chunks)
+    monkeypatch.setattr(
+        asyncio, "create_subprocess_exec", AsyncMock(return_value=process)
+    )
+    monkeypatch.setattr(
+        image_build, "build_client_environment", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(image_build, "host_platform", lambda: "linux/amd64")
+    recipe = sources.ordered("environment")[0]
+    with pytest.raises(TaskImageBuildError, match="exit 1"):
+        await builder.build_recipe(recipe, 10)
+    events = [json.loads(line) for line in builder.evidence.read_text().splitlines()]
+    assert events[-1]["status"] == "failed"
+    command = events[-2]
+    assert command["output"] == tail.decode() * 1024
+    assert command["builder"] == builder.name
+    assert command["recipe"] == "environment/main"
+    assert command["pull_candidates"] == [
+        {
+            "step": "6",
+            "digest": digest,
+            "source": "remote",
+            "reference": ref,
+            "platform": "linux/arm64",
+            "observations": ["zero", "ingest", "commit"],
+            "delivery": "unknown",
+        }
+    ]
+
+
+_BASE = "us-east1-docker.pkg.dev/project/repo/base@sha256:" + "1" * 64
+_OTHER = "us-east1-docker.pkg.dev/project/repo/other@sha256:" + "2" * 64
+_SYNTAX = "docker.io/docker/dockerfile@sha256:" + "3" * 64
+_LAYER = "sha256:" + "d" * 64
+
+
+def _pull_tracker(tmp_path, *, builder_platform="linux/amd64"):
+    """Make a tracker with one base requested for two platforms and a local sibling."""
+    from ge_core.harbor.image_build import _BuildPullTracker
+    from ge_core.harbor.image_sources import ImageRecipe
+
+    recipe = ImageRecipe(
+        key="environment/main",
+        role="environment",
+        service="main",
+        context=tmp_path,
+        dockerfile=tmp_path / "Dockerfile",
+        alias=None,
+        dependencies=("tools", "other", "base"),
+        frontend="syntax",
+        platform="linux/arm64",
+    )
+    return _BuildPullTracker(
+        recipe,
+        {"tools": _BASE, "other": _OTHER, "syntax": _SYNTAX},
+        {"base"},
+        builder_platform,
+        [
+            (0, "native", "tools", "linux/amd64"),
+            (1, "cross", "tools", "linux/arm64"),
+            (2, "last", "other", None),
+            (3, None, "base", None),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("header", "reference", "platform"),
+    [
+        (f"[native 1/3] FROM {_BASE}", _BASE, "linux/amd64"),
+        (f"[linux/arm64 cross 1/3] FROM {_BASE}", _BASE, "linux/arm64"),
+        (f"[linux/amd64 cross 1/3] FROM {_BASE}", None, None),
+        (f"[cross 1/3] FROM {_OTHER}", None, None),
+        (f"[context tools] {_BASE}", _BASE, None),
+        (f"[context tools] docker-image://{_BASE}", _BASE, None),
+        (f"[context other] {_OTHER}", _OTHER, None),
+        (f"[context tools] {_OTHER}", None, None),
+        (f"[context base] {_BASE}", None, None),
+        (f"[context tools] {_BASE.replace('/base@', '/unexpected@')}", None, None),
+        (f"[context tools] {_BASE.replace('/base@', '/base:v1@')}", _BASE, None),
+        (f"resolve image config for {_SYNTAX}", _SYNTAX, "linux/amd64"),
+        (f"docker-image://{_SYNTAX}", _SYNTAX, "linux/amd64"),
+        (f"docker-image://{_BASE}", None, None),
+        (f"[internal] load metadata for {_BASE}", None, None),
+    ],
+)
+def test_pull_header_preserves_uncertainty(tmp_path, header, reference, platform):
+    """A platform or registry hint needs an unambiguous, consistent binding."""
+    tracker = _pull_tracker(tmp_path)
+    tracker.feed(f"#6 {header}\n#6 {_LAYER} 107B / 107B 0.1s done\n".encode())
+    (row,) = tracker.candidates()
+    assert row["reference"] == reference
+    assert row["platform"] == platform
+    assert row["source"] == ("remote" if reference else "unknown")
+    assert row["observations"] == ["commit"]
+    assert row["delivery"] == "unknown"
+
+
+def test_pull_steps_keep_competing_suppliers_and_local_imports(tmp_path):
+    """Keep same-region and OCI competitors on the same digest across commands."""
+    tracker = _pull_tracker(tmp_path)
+    tracker.feed(
+        (
+            f"#5 [native 1/3] FROM {_BASE}\n"
+            f"#6 [context other] {_OTHER}\n"
+            f"#5 {_LAYER} 2.10MB / 11.80MB 0.5s\n"
+            f"#6 {_LAYER} 11.80MB / 11.80MB 0.8s\n"
+            f"#5 {_LAYER} 11.80MB / 11.80MB 0.9s done\n"
+            "#6 CANCELED\n"
+            "#7 [context base] OCI load from client\n"
+            f"#7 [internal] load metadata for {_BASE}\n"
+            f"#7 {_LAYER} 0B / 11.80MB 0.1s\n"
+            f"#7 {_LAYER} 11.80MB / 11.80MB 0.8s done\n"
+        ).encode()
+    )
+    rows = tracker.candidates()
+    assert [
+        (r["step"], r["source"], r["reference"], r["observations"]) for r in rows
+    ] == [
+        ("5", "remote", _BASE, ["ingest", "commit"]),
+        ("6", "remote", _OTHER, ["ingest"]),
+        ("7", "local_oci", None, ["zero", "commit"]),
+    ]
+    assert all(r["digest"] == _LAYER and r["delivery"] == "unknown" for r in rows)
+    second = _pull_tracker(tmp_path)
+    second.feed(f"#5 {_LAYER} 11.80MB / 11.80MB 1.0s done\n".encode())
+    (later,) = second.candidates()
+    assert later["source"] == "unknown"
+    assert later["observations"] == ["commit"]
+
+
+def test_pull_status_ignores_non_ingest_output(tmp_path):
+    """Cache, extraction, echoes, truncated lines and malformed IDs prove no ingest."""
+    tracker = _pull_tracker(tmp_path)
+    tracker.feed(
+        (
+            f"#1 [native 1/3] FROM {_BASE}\n#1 CACHED\n"
+            f"#1 extracting {_LAYER} 1.1s done\n#1 DONE 2.0s\n"
+            f"#2 0.1 #1 {_LAYER} 107B / 107B 0.2s done\n"
+            f"#3 {_LAYER[:19]} 107B / 107B 0.2s done\n"
+            f"#4 {_LAYER} 1.23MiB / 1.23MiB 0.1s done\n"
+            f"#5 {_LAYER} 1.23GB / 1.23GB 0.1s done extra\n"
+            f"#6 {_LAYER} 0B / 11.80MB 0."
+        ).encode()
+    )
+    assert tracker.candidates() == []
+
+
+def test_pull_candidate_cannot_prove_prefix_or_route(tmp_path):
+    """The same text can describe a resumed prefix or an alternate URL delivery."""
+    tracker = _pull_tracker(tmp_path)
+    tracker.feed(
+        (
+            f"#6 [native 1/3] FROM {_BASE}\n"
+            f"#6 {_LAYER} 2.10MB / 11.80MB 0.5s\n"
+            f"#6 {_LAYER} 11.80MB / 11.80MB 0.9s done\n"
+            "#6 DONE 1.0s\n"
+        ).encode()
+    )
+    (row,) = tracker.candidates()
+    assert row["reference"] == _BASE
+    assert row["observations"] == ["ingest", "commit"]
+    assert row["delivery"] == "unknown"
+    assert "bytes" not in row
+
+
+def test_pull_conflicting_header_and_unknown_host(tmp_path):
+    """Withhold a disputed source and avoid using the target for the frontend."""
+    tracker = _pull_tracker(tmp_path, builder_platform=None)
+    tracker.feed(
+        (
+            f"#6 [native 1/3] FROM {_BASE}\n"
+            f"#6 {_LAYER} 0B / 107B 0.1s\n"
+            f"#6 [context other] {_OTHER}\n"
+            f"#6 {_LAYER} 107B / 107B 0.2s done\n"
+            f"#7 docker-image://{_SYNTAX}\n"
+            f"#7 {_LAYER} 107B / 107B 0.3s done\n"
+        ).encode()
+    )
+    disputed, frontend = tracker.candidates()
+    assert disputed["source"] == "unknown"
+    assert disputed["reference"] is None
+    assert frontend["reference"] == _SYNTAX
+    assert frontend["platform"] is None
+
+
+def test_pull_tracker_reassembles_fragments_after_run_output(tmp_path):
+    """Skip a RUN continuation that resembles a header, then join bytewise status."""
+    tracker = _pull_tracker(tmp_path)
+    tracker.feed(b"#4 0.3 some output")
+    tracker.feed(f"#6 [context other] {_OTHER}\n".encode())
+    for byte in (
+        f"#6 [native 1/3] FROM {_BASE}\r\n"
+        f"#6 {_LAYER} 1.23kB / 50.00MB 0.1s\r\n"
+        f"#6 {_LAYER} 50.00MB / 50.00MB 0.2s done\r\n"
+    ).encode():
+        tracker.feed(bytes([byte]))
+    (row,) = tracker.candidates()
+    assert row["reference"] == _BASE
+    assert row["observations"] == ["ingest", "commit"]

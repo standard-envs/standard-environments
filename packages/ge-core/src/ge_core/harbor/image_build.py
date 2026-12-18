@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import tempfile
@@ -14,10 +15,12 @@ import time
 import weakref
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 from uuid import uuid4
 
 from ge_cli_core.scrubber import scrub
 from ge_core.harbor.image_sources import (
+    _LITERAL_PLATFORM,
     ImageRecipe,
     ImageSourceError,
     ImageSources,
@@ -37,6 +40,7 @@ from ge_core.harbor.source_approval import (
     approved_mirrors,
     approved_source_images,
     build_source_policy,
+    pinned_image,
 )
 from ge_core.harbor.source_client import (
     build_client_environment,
@@ -60,6 +64,169 @@ BUILDKIT_IMAGE = (
 )
 #: Prefix of the build arguments carrying tool settings, never a recipe's own name.
 TOOL_PROXY_ARG = "GE_BUILD_PROXY_"
+
+# Buildx uses decimal SI. The offset can include a resumed prefix.
+_SIZE = r"(?:[0-9]+B|[0-9]+\.[0-9]{2}(?:kB|MB|GB|TB))"
+_BLOB_STATUS = re.compile(
+    rf"(sha256:[0-9a-f]{{64}}) ({_SIZE}) / {_SIZE}(?: [0-9]+\.[0-9]s)?( done)?"
+)
+_CONTEXT = re.compile(r"\[context ([^\]]+)\] (.+)")
+_FROM_HEADER = re.compile(r"\[([^\]]+)\] FROM (\S+)")
+_FRONTEND = re.compile(
+    r"(?:resolve image config for (?:docker-image://)?|docker-image://)(\S+)"
+)
+
+
+class _PullHint(NamedTuple):
+    """Source and requested platform suggested by one command's step header."""
+
+    source: str = "unknown"
+    reference: str | None = None
+    platform: str | None = None
+
+
+class _BuildPullTracker:
+    """Collect plain progress observations for one build without asserting delivery."""
+
+    def __init__(
+        self,
+        recipe: ImageRecipe,
+        registry_images: dict[str, str],
+        layouts: set[str],
+        builder_platform: str | None,
+        stages: list[tuple[int, str | None, str, str | None]],
+    ) -> None:
+        """Limit source hints to the contexts and frontend of this recipe."""
+        self.recipe = recipe.key
+        self._builder_platform = builder_platform
+        self._frontend = (
+            registry_images.get(recipe.frontend) if recipe.frontend else None
+        )
+        self._layouts = layouts
+        self._contexts = {
+            dep: registry_images[dep]
+            for dep in recipe.dependencies
+            if dep in registry_images and dep not in layouts
+        }
+        refs = set(self._contexts.values()) | (
+            set(recipe.dependencies) & set(registry_images.values())
+        )
+        self._platforms: dict[str, set[str | None]] = {}
+        self._stages: dict[str, set[tuple[str, str | None]]] = {}
+        for index, alias, dep, platform in stages:
+            ref = self._contexts.get(dep, dep)
+            if ref in refs:
+                self._platforms.setdefault(dep, set()).add(platform)
+                key = alias.lower() if alias else f"stage-{index}"
+                self._stages.setdefault(key, set()).add((ref, platform))
+
+        self._pending: bytearray | None = bytearray()
+        self._headers: dict[str, _PullHint] = {}
+        self._observations: dict[tuple[str, str], list[str]] = {}
+
+    def feed(self, chunk: bytes) -> None:
+        """Keep split lines intact across reads, before the command tail is trimmed."""
+        parts = chunk.split(b"\n")
+        if self._pending is not None:
+            self._pending.extend(parts[0])
+        if len(parts) > 1:
+            if self._pending is not None:
+                self._line(self._pending)
+            for part in parts[1:-1]:
+                self._line(part)
+            self._pending = bytearray(parts[-1])
+
+        # Discard unrelated output, including long timestamped RUN lines, until LF.
+        if self._pending and (
+            not self._pending.startswith(b"#")
+            or re.match(rb"#[0-9]+ [0-9]", self._pending)
+        ):
+            self._pending = None
+
+    def _line(self, line: bytes | bytearray) -> None:
+        """Separate blob status from vertex completion, extraction and RUN output."""
+        if not line.startswith(b"#"):
+            return
+        number, _, body = line[1:].decode(errors="replace").rstrip("\r").partition(" ")
+        if not number.isascii() or not number.isdecimal():
+            return
+        if status := _BLOB_STATUS.fullmatch(body):
+            digest, offset, done = status.groups()
+            kind = "commit" if done else "zero" if offset == "0B" else "ingest"
+            seen = self._observations.setdefault((number, digest), [])
+            if kind not in seen:
+                seen.append(kind)
+        elif (hint := self._header(body)) is not None:
+            if self._headers.setdefault(number, hint) != hint:
+                self._headers[number] = _PullHint()
+
+    def _header(self, body: str) -> _PullHint | None:
+        """Match a header to approved inputs without guessing from a digest alone."""
+        if context := _CONTEXT.fullmatch(body):
+            alias, value = context.groups()
+            if value == "OCI load from client":
+                return _PullHint("local_oci") if alias in self._layouts else _PullHint()
+            ref = self._contexts.get(alias)
+            if not ref or not _same_pin(value, ref):
+                return _PullHint()
+            choices = self._platforms.get(alias, set())
+            platform = next(iter(choices)) if len(choices) == 1 else None
+            return _PullHint("remote", ref, platform)
+        if frontend := _FRONTEND.fullmatch(body):
+            if self._frontend and _same_pin(frontend[1], self._frontend):
+                return _PullHint("remote", self._frontend, self._builder_platform)
+            return _PullHint()
+        if header := _FROM_HEADER.fullmatch(body):
+            words = header[1].split()
+            if not words or not re.fullmatch(r"[0-9]+/[0-9]+", words[-1]):
+                return _PullHint()
+            words.pop()
+            printed = (
+                words.pop(0)
+                if words and _LITERAL_PLATFORM.fullmatch(words[0])
+                else None
+            )
+            if len(words) > 1:
+                return _PullHint()
+            stage = words[0].lower() if words else "stage-0"
+            choices_by_stage = self._stages.get(stage, set())
+            if len(choices_by_stage) != 1:
+                return _PullHint()
+            ref, platform = next(iter(choices_by_stage))
+            if not _same_pin(header[2], ref) or (
+                printed and platform and printed != platform
+            ):
+                return _PullHint()
+            return _PullHint("remote", ref, printed or platform)
+        return None
+
+    def candidates(self) -> list[dict[str, object]]:
+        """Return one candidate per step and digest in first observation order."""
+        rows: list[dict[str, object]] = []
+        for (step, digest), seen in self._observations.items():
+            hint = self._headers.get(step, _PullHint())
+            rows.append(
+                {
+                    "step": step,
+                    "digest": digest,
+                    "source": hint.source,
+                    "reference": hint.reference,
+                    "platform": hint.platform,
+                    "observations": seen,
+                    "delivery": "unknown",
+                }
+            )
+        return rows
+
+
+def _same_pin(displayed: str, approved: str) -> bool:
+    """Compare Docker identities, including the repository and full pin."""
+    try:
+        return pinned_image(displayed.removeprefix("docker-image://")) == pinned_image(
+            approved
+        )
+    except ImageSourceError:
+        return False
 
 
 class TaskImageBuildError(RuntimeError):
@@ -180,7 +347,10 @@ class TaskImageBuilder:
         with self.evidence.open("a") as stream:
             stream.write(scrub(json.dumps({"role": self.role, **event})) + "\n")
 
-    async def command(self, *args: str, timeout: float = 120) -> str:
+    async def command(
+        self, *args: str, timeout: float = 120, pulls: _BuildPullTracker | None = None
+    ) -> str:
+        """Run Docker and record the scrubbed tail and any build observations."""
         environment = docker_client_environment()
         if args[0] == "buildx" and self.root.exists():
             self._client_setup_pending = True
@@ -222,8 +392,11 @@ class TaskImageBuilder:
         output = bytearray()
 
         async def drain() -> None:
+            """Observe complete progress lines before evicting old output."""
             assert process.stdout is not None
             while chunk := await process.stdout.read(65536):
+                if pulls is not None:
+                    pulls.feed(chunk)
                 output.extend(chunk)
                 if len(output) > 1024 * 1024:
                     del output[: len(output) - 1024 * 1024]
@@ -237,7 +410,16 @@ class TaskImageBuilder:
             await process.wait()
             raise
         finally:
-            self.record(command=args[:3], output=output.decode(errors="replace"))
+            evidence: dict[str, object] = {}
+            if pulls is not None:
+                evidence.update(
+                    builder=self.name,
+                    recipe=pulls.recipe,
+                    pull_candidates=pulls.candidates(),
+                )
+            self.record(
+                command=args[:3], output=output.decode(errors="replace"), **evidence
+            )
         if process.returncode:
             raise TaskImageBuildError(
                 f"{self.role}: docker {args[0]} failed (exit {process.returncode}); "
