@@ -179,6 +179,7 @@ PROVIDER_DISPLAY_NAMES: dict[CredentialProvider, str] = {
     CredentialProvider.OPENROUTER: "OpenRouter",
     CredentialProvider.CHEAPERINFERENCE: "CheaperInference",
     CredentialProvider.DEEPSEEK: "DeepSeek",
+    CredentialProvider.GRADIATED: "Gradiated",
     CredentialProvider.ANTIGRAVITY: "Antigravity",
     CredentialProvider.XAI: "xAI",
     CredentialProvider.CURSOR: "Cursor",

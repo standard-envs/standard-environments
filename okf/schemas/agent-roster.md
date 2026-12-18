@@ -155,7 +155,7 @@ Platform and BYOK routes remain separate choices; clients must preserve the
 route tuple instead of deduplicating by model string alone.
 
 Every runnable API key of a provider with an own-key row (CheaperInference, DeepSeek
-since 460, and Anthropic, OpenAI and OpenRouter since 2026-10-22) adds one `byo_api_key`
+since 460, Anthropic, OpenAI and OpenRouter since 2026-10-22, and Gradiated since STA-1082) adds one `byo_api_key`
 route to each gateway-proven harness, its `provider` the key's own and its `choices` the
 key's stored list, e.g. `deepseek/deepseek-flash` or `anthropic/claude-haiku-5-5`.
 Since 2026-11-13 (#1784) a full read lists only the keys a `credential=<id>` names and
@@ -166,7 +166,7 @@ keys too, in one more round. Every other key's route is still offered, with empt
 and no `freshness`, and costs no listing. Those keys are rechecked in one query once the
 listings return, so a key revoked during the read is dropped, as a listed one is. `own_key_catalogs` in
 `services/api/src/ge_api/services/own_key_catalogs.py` makes this choice and lists the keys, and
-`list_agent_roster` builds the routes from what it returns. Each selected Anthropic, CheaperInference, DeepSeek, Google, OpenAI or OpenRouter API key reads its
+`list_agent_roster` builds the routes from what it returns. Each selected Anthropic, CheaperInference, DeepSeek, Google, Gradiated, OpenAI or OpenRouter API key reads its
 own stored entry in `user_cli_models` with no page-time provider call. A missing or
 failed key with no stored list remains a disabled route with its reason and no
 selectable models. A transient failure leaves stored models selectable and shows

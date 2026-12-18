@@ -14,6 +14,8 @@ class CredentialProvider(StrEnum):
     #: An OpenAI-compatible key, gateway-routed like CheaperInference (460);
     #: a new member also needs its `ALTER TYPE credential_provider` migration.
     DEEPSEEK = "deepseek"
+    #: Gradiated's OpenAI-compatible inference API, gateway-routed like DeepSeek.
+    GRADIATED = "gradiated"
     #: Antigravity OAuth is a distinct consent and auth channel from Gemini.
     #: Existing Google subscription rows keep their original meaning.
     ANTIGRAVITY = "antigravity"

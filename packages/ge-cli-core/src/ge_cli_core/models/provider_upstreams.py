@@ -199,6 +199,14 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 #: judge prompt asks for JSON anyway and its parser reads plain text.
                 gateway_drop_params=("response_format",),
             ),
+            #: OpenAI-compatible inference (Gradiated API reference, 2026-12-18);
+            #: a saved key rides the gateway's `ge-sk-openai` entry at this base.
+            ProviderUpstream(
+                CredentialProvider.GRADIATED,
+                litellm_provider="openai",
+                api_base="https://api.gradiated.com/v1",
+                catalog_path="/models",
+            ),
         )
     }
 )

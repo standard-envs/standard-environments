@@ -35,6 +35,7 @@ from ge_cli_core.models.model_shapes import (
     is_cursor_model_id,
     is_deepseek_model_id,
     is_google_model_id,
+    is_gradiated_model_id,
     is_grok_model_id,
     is_muse_model_id,
     is_openai_model_id,
@@ -743,6 +744,24 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                         input_cache_read_usd_per_million=Decimal("0.044"),
                     ),
                 ),
+            ),
+            #: Its listing prices each model itself (`GradiatedModelsCatalog`), so the
+            #: row carries no static prices.
+            ModelProvider(
+                id="gradiated",
+                label="gradiated — provider model",
+                access_mode=AccessMode.API_KEY,
+                credential_provider=CredentialProvider.GRADIATED,
+                credential_kinds=(CredentialKind.API_KEY,),
+                catalog_credential_kinds=(CredentialKind.API_KEY,),
+                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                surfaces=_ALL_SURFACES,
+                judge_selector=JudgeSelector.PROVIDER_ROUTE,
+                harbor_model_prefix=CredentialProvider.GRADIATED.value,
+                admits=is_gradiated_model_id,
+                judge_route_wrapper=OWN_KEY_JUDGE_WRAPPER,
+                judge_admits=admits_own_key_judge,
+                delivery=DeliveryMode.LITELLM_BYOK,
             ),
             ModelProvider(
                 id="openai",

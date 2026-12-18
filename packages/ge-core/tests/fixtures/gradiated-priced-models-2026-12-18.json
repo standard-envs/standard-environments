@@ -1,0 +1,323 @@
+{
+  "data": [
+    {
+      "id": "Qwen/Qwen3-0.6B",
+      "name": "Qwen3 0.6B",
+      "status": "unavailable",
+      "properties": {
+        "schema_version": 1,
+        "description": "Training base. Hosted inference and serving prices are not configured.",
+        "released_at": null,
+        "hugging_face_id": "Qwen/Qwen3-0.6B",
+        "quantization": "bf16",
+        "tokenizer": "Qwen3",
+        "input_modalities": [
+          {
+            "type": "text",
+            "supported_inputs": {
+              "max_context_length": {
+                "value": 2048,
+                "unit": "token"
+              },
+              "max_prompt_length": {
+                "value": 2048,
+                "unit": "token"
+              }
+            },
+            "pricing": [
+              {
+                "type": "prompt",
+                "unit": "token",
+                "cost": 0
+              },
+              {
+                "type": "cached_prompt",
+                "unit": "token",
+                "cost": 0
+              }
+            ]
+          }
+        ],
+        "output_modalities": [
+          {
+            "type": "text",
+            "max_length": {
+              "value": 2048,
+              "unit": "token"
+            },
+            "default_length": {
+              "value": 256,
+              "unit": "token"
+            },
+            "streaming": false,
+            "supported_parameters": {},
+            "pricing": [
+              {
+                "type": "completion",
+                "unit": "token",
+                "cost": 0
+              }
+            ]
+          }
+        ],
+        "passthrough_parameters": {},
+        "deprecation_date": null,
+        "type": "chat",
+        "supported_uses": [
+          "judge",
+          "comparison"
+        ],
+        "requires_approval": false
+      },
+      "icon": "/model-providers/qwen.svg",
+      "created_at": "2026-10-01T16:39:06.860Z",
+      "updated_at": "2026-12-11T12:31:09.554Z"
+    },
+    {
+      "id": "gradiated/linden-1",
+      "name": "linden-1",
+      "status": "available",
+      "properties": {
+        "schema_version": 1,
+        "description": "linden-1 answers typed questions about text and structured state, returning calibrated choices, probabilities and scores instead of generated text.",
+        "released_at": "2026-11-18T00:00:00.000Z",
+        "hugging_face_id": "gradiated/linden-1",
+        "quantization": "bf16",
+        "tokenizer": "Gemma",
+        "input_modalities": [
+          {
+            "type": "text",
+            "supported_inputs": {
+              "max_context_length": {
+                "value": 32768,
+                "unit": "token"
+              },
+              "max_prompt_length": {
+                "value": 32768,
+                "unit": "token"
+              }
+            },
+            "pricing": [
+              {
+                "type": "prompt",
+                "unit": "token",
+                "cost": 20
+              },
+              {
+                "type": "cached_prompt",
+                "unit": "token",
+                "cost": 20
+              }
+            ]
+          }
+        ],
+        "output_modalities": [
+          {
+            "type": "text",
+            "max_length": {
+              "value": 1,
+              "unit": "token"
+            },
+            "default_length": {
+              "value": 1,
+              "unit": "token"
+            },
+            "streaming": false,
+            "supported_parameters": {},
+            "pricing": [
+              {
+                "type": "completion",
+                "unit": "token",
+                "cost": 0
+              }
+            ]
+          }
+        ],
+        "passthrough_parameters": {},
+        "deprecation_date": null,
+        "type": "decision",
+        "supported_uses": [
+          "serving"
+        ],
+        "requires_approval": false
+      },
+      "icon": null,
+      "created_at": "2026-11-18T19:39:05.067Z",
+      "updated_at": "2026-12-18T20:44:46.543Z"
+    },
+    {
+      "id": "Qwen/Qwen3.8-27B",
+      "name": "Qwen3.8 27B",
+      "status": "available",
+      "properties": {
+        "schema_version": 1,
+        "description": "Qwen3.8 27B is a dense reasoning and tool-use model from Qwen for coding and agents.",
+        "released_at": "2026-08-14T00:00:00.000Z",
+        "hugging_face_id": "Qwen/Qwen3.8-27B",
+        "quantization": "bf16",
+        "tokenizer": "Qwen",
+        "input_modalities": [
+          {
+            "type": "text",
+            "supported_inputs": {
+              "max_context_length": {
+                "value": 32768,
+                "unit": "token"
+              },
+              "max_prompt_length": {
+                "value": 32768,
+                "unit": "token"
+              }
+            },
+            "pricing": [
+              {
+                "type": "prompt",
+                "unit": "token",
+                "cost": 40
+              },
+              {
+                "type": "cached_prompt",
+                "unit": "token",
+                "cost": 20
+              }
+            ]
+          }
+        ],
+        "output_modalities": [
+          {
+            "type": "text",
+            "max_length": {
+              "value": 32768,
+              "unit": "token"
+            },
+            "default_length": {
+              "value": 4096,
+              "unit": "token"
+            },
+            "streaming": true,
+            "supported_parameters": {
+              "seed": {
+                "type": "integer",
+                "min": 0,
+                "max": 9007199254740991
+              },
+              "stop": {
+                "type": "unknown"
+              },
+              "min_p": {
+                "type": "range",
+                "min": 0,
+                "max": 1
+              },
+              "tools": {
+                "type": "unknown"
+              },
+              "top_k": {
+                "type": "integer",
+                "min": 1,
+                "max": 100000
+              },
+              "top_p": {
+                "type": "range",
+                "min": 0,
+                "max": 1
+              },
+              "logprobs": {
+                "type": "boolean"
+              },
+              "reasoning": {
+                "type": "unknown"
+              },
+              "temperature": {
+                "type": "range",
+                "min": 0,
+                "max": 2
+              },
+              "tool_choice": {
+                "type": "unknown"
+              },
+              "top_logprobs": {
+                "type": "integer",
+                "min": 0,
+                "max": 20
+              },
+              "response_format": {
+                "type": "unknown"
+              },
+              "presence_penalty": {
+                "type": "range",
+                "min": -2,
+                "max": 2
+              },
+              "reasoning_effort": {
+                "type": "enum",
+                "values": [
+                  "none",
+                  "low",
+                  "medium",
+                  "xhigh"
+                ]
+              },
+              "frequency_penalty": {
+                "type": "range",
+                "min": -2,
+                "max": 2
+              },
+              "repetition_penalty": {
+                "type": "range",
+                "min": 0,
+                "max": 2
+              },
+              "parallel_tool_calls": {
+                "type": "boolean"
+              },
+              "chat_template_kwargs": {
+                "type": "unknown"
+              }
+            },
+            "pricing": [
+              {
+                "type": "completion",
+                "unit": "token",
+                "cost": 2300
+              },
+              {
+                "type": "internal_reasoning",
+                "unit": "token",
+                "cost": 2300
+              }
+            ]
+          }
+        ],
+        "passthrough_parameters": {},
+        "default_parameters": {
+          "temperature": 1,
+          "top_p": 0.95,
+          "top_k": 20,
+          "frequency_penalty": 0,
+          "presence_penalty": 0
+        },
+        "reasoning": {
+          "supported_efforts": [
+            "none",
+            "low",
+            "medium",
+            "xhigh"
+          ],
+          "default_effort": "xhigh"
+        },
+        "deprecation_date": null,
+        "type": "chat",
+        "supported_uses": [
+          "training",
+          "serving"
+        ],
+        "requires_approval": false
+      },
+      "icon": "/model-providers/qwen.svg",
+      "created_at": "2026-12-11T12:31:05.688Z",
+      "updated_at": "2026-12-18T20:44:46.583Z"
+    }
+  ],
+  "next_cursor": null
+}
