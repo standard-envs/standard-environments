@@ -1,0 +1,44 @@
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "codex/sta-990-arg-stage-platforms"
+  at: "2026-12-18T21:58:24.222710Z"
+  kind: reread
+  status: pass
+  method: "Compared the stage platform and reachable FROM paragraphs with _FromArgs, dockerfile_stage_platforms and the selected dependency walk in image_sources.py. Other passages were not reread."
+  details: "Global defaults resolve in declaration order. Caller overrides apply independently to automatic names and at declaration for other names."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-990-arg-stage-platforms"
+  at: "2026-12-18T21:58:24.222710Z"
+  kind: reread
+  status: pass
+  method: "Compared the stage platform and reachable FROM paragraphs with _FromArgs, dockerfile_stage_platforms and the selected dependency walk in image_sources.py. Other passages were not reread."
+  details: "Global defaults resolve in declaration order. Caller overrides apply independently to automatic names and at declaration for other names."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-990-arg-stage-platforms"
+  at: "2026-12-18T22:01:09.175555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Dockerfile, ARG, build arguments, both parser names, --platform, BUILDPLATFORM and TARGETPLATFORM. Task QA still describes lazy bounded defaults. No full note reread."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-990-arg-stage-platforms"
+  at: "2026-12-18T22:01:09.175555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Dockerfile, ARG, build arguments, both parser names, --platform, BUILDPLATFORM and TARGETPLATFORM. Task QA still describes lazy bounded defaults. No full note reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-990-arg-stage-platforms"
+  at: "2026-12-18T22:01:09.175555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Dockerfile, ARG, build arguments, both parser names, --platform, BUILDPLATFORM and TARGETPLATFORM. Task QA still describes lazy bounded defaults. No full note reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-990-arg-stage-platforms"
+  at: "2026-12-18T22:01:09.175555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Dockerfile, ARG, build arguments, both parser names, --platform, BUILDPLATFORM and TARGETPLATFORM. Task QA still describes lazy bounded defaults. No full note reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-990-arg-stage-platforms"
+  at: "2026-12-18T22:01:09.175555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Dockerfile, ARG, build arguments, both parser names, --platform, BUILDPLATFORM and TARGETPLATFORM. Task QA still describes lazy bounded defaults. No full note reread."

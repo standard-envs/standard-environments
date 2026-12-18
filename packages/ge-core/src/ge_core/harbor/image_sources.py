@@ -10,6 +10,7 @@ import posixpath
 import re
 import shlex
 import tomllib
+from bisect import bisect_left
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -334,24 +335,170 @@ def contained[P: TaskPath](root: P, path: P) -> P:
     return resolved
 
 
+class _FromArgs:
+    """Keep global ARG expressions in declaration order for lazy FROM expansion."""
+
+    def __init__(
+        self,
+        args: Mapping[str, str],
+        build_platform: str | None = None,
+        target_platform: str | None = None,
+    ) -> None:
+        """Seed each automatic name independently, including explicit overrides."""
+        self.args = args
+        self.history: dict[str, list[tuple[int, str]]] = {}
+        self.position = 0
+        for prefix, platform in (
+            ("BUILD", build_platform),
+            ("TARGET", target_platform),
+        ):
+            os_name = arch = variant = None
+            if platform and _LITERAL_PLATFORM.fullmatch(platform):
+                os_name, _, rest = platform.partition("/")
+                arch, _, variant = rest.partition("/")
+            else:
+                platform = None
+            self._bind(prefix + "PLATFORM", platform)
+            self._bind(prefix + "OS", os_name)
+            self._bind(prefix + "ARCH", arch)
+            self._bind(prefix + "VARIANT", variant)
+
+    def _bind(self, key: str, default: str | None) -> None:
+        """Record a new binding when a caller or the declaration supplies a value."""
+        value = self.args.get(key, default)
+        if value is not None:
+            self.history.setdefault(key, []).append((self.position, value))
+            self.position += 1
+
+    def instructions(self, text: str) -> Iterator[str]:
+        """Consume global declarations until the first FROM in the logical stream."""
+        lines = _dockerfile_instructions(text)
+        for line in lines:
+            instruction = line.split(None, 1)
+            command = instruction[0].upper()
+            if command == "ARG":
+                declarations = shlex.split(
+                    instruction[1] if len(instruction) > 1 else ""
+                )
+                if len(declarations) != 1:
+                    raise ImageSourceError("declare one ARG per instruction")
+                key, separator, value = declarations[0].partition("=")
+                self._bind(key.strip(), value.strip() if separator else None)
+                continue
+            yield line
+            if command == "FROM":
+                yield from lines
+                return
+
+    def _binding(self, key: str, scope: int) -> tuple[int, str] | None:
+        """Find the last binding strictly before this expression."""
+        entries = self.history.get(key)
+        if not entries:
+            return None
+        index = bisect_left(entries, (scope, ""))
+        return entries[index - 1] if index else None
+
+    def resolve(self, template: str) -> str:
+        """Expand a FROM lazily using earlier declared Dockerfile arguments."""
+        budget = _budget()
+        # Each nested frame sees strictly earlier declarations, even for ARG X=$X.
+        frames = [(template, 0, self.position)]
+        pieces: list[str] = []
+        size = 0
+
+        def emit(text: str, start: int, end: int) -> None:
+            """Check the byte limit before retaining a result slice."""
+            nonlocal size
+            if end - start > MAX_IMAGE_REF_BYTES - size:
+                raise ImageReferenceBudgetError("image reference byte budget exceeded")
+            if budget.candidate_bytes + size + end - start > MAX_IMAGE_CANDIDATE_BYTES:
+                raise ImageReferenceBudgetError("image candidate byte budget exceeded")
+            piece = text[start:end]
+            size += len(piece.encode("utf-8"))
+            if size > MAX_IMAGE_REF_BYTES:
+                raise ImageReferenceBudgetError("image reference byte budget exceeded")
+            if budget.candidate_bytes + size > MAX_IMAGE_CANDIDATE_BYTES:
+                raise ImageReferenceBudgetError("image candidate byte budget exceeded")
+            pieces.append(piece)
+
+        while frames:
+            text, cursor, scope = frames[-1]
+            variable = _VAR.search(text, cursor)
+            if variable is None:
+                emit(text, cursor, len(text))
+                frames.pop()
+                continue
+            budget.charge()
+            emit(text, cursor, variable.start())
+            frames[-1] = (text, variable.end(), scope)
+            key = variable[1] or variable[2]
+            binding = self._binding(key, scope)
+            if binding is None:
+                emit(text, variable.start(), variable.end())
+            elif key in self.args:
+                # Compose-provided values are not expanded using the controller.
+                emit(binding[1], 0, len(binding[1]))
+            else:
+                frames.append((binding[1], 0, binding[0]))
+        budget.candidate_size(size)
+        return "".join(pieces)
+
+    def depends_on_arg(self, name: str, *, missing: frozenset[str] | None) -> bool:
+        """Trace Dockerfile ARG defaults to dynamic or unset Compose arguments."""
+        budget = _budget()
+        pending = [(name, self.position)]
+        visited: set[int] = set()
+        while pending:
+            key, scope = pending.pop()
+            budget.charge()
+            binding = self._binding(key, scope)
+            if (
+                missing is not None
+                and key in missing
+                and (binding is None or not binding[1] or "$" in binding[1])
+            ):
+                return True
+            if binding is None or binding[0] in visited:
+                continue
+            position, value = binding
+            visited.add(position)
+            if key in self.args:
+                if missing is None and "$" in value:
+                    return True
+                continue
+            for variable in _ARG_REFERENCE.finditer(value):
+                budget.charge()
+                pending.append((variable[1] or variable[2], position))
+        return False
+
+
 def dockerfile_stage_platforms(
     text: str,
+    args: Mapping[str, str] | None = None,
+    *,
+    build_platform: str | None = None,
+    target_platform: str | None = None,
 ) -> list[tuple[int, str | None, str, str | None]]:
-    """Return each FROM's index, alias, raw source and literal platform, if any."""
+    """Return each FROM's index, alias, expanded source and optional platform."""
     stages: list[tuple[int, str | None, str, str | None]] = []
     with image_work_budget() as budget:
-        for line in _dockerfile_instructions(text):
+        from_args = _FromArgs(args or {}, build_platform, target_platform)
+        for line in from_args.instructions(text):
             match = _FROM.match(line)
             if not match:
                 continue
             source, alias = match.groups()
             budget.candidate(source)
+            if "$" in source:
+                source = from_args.resolve(source)
             if alias:
                 budget.candidate(alias)
             # The optional platform flag precedes the scanner's first capture.
             raw = line[: match.start(1)].partition("=")[2].strip()
             if raw:
                 budget.candidate(raw)
+                if "$" in raw:
+                    raw = from_args.resolve(raw)
             platform = raw if _LITERAL_PLATFORM.fullmatch(raw) else None
             stages.append((len(stages), alias, source, platform))
     return stages
@@ -379,104 +526,12 @@ def _dockerfile_dependencies(
     unset_args: frozenset[str],
 ) -> tuple[str, ...]:
     """Collect bounded stage edges and walk the selected dependency graph."""
-    variables = dict(args)
+    from_args = _FromArgs(args)
     budget = _budget()
     stages: list[list[str]] = []
     names: dict[str, int] = {}
-    missing_args = set(unset_args)
-    declared_args: set[str] = set()
-    declared_at: dict[str, int] = {}
-    arg_expressions: dict[str, str] = {}
-
-    def resolve_from_template(template: str) -> str:
-        """Expand a FROM lazily using earlier declared Dockerfile arguments."""
-        # Frames hold source expressions and positions, not expanded ARG copies.
-        frames: list[tuple[str, int, int | None, str | None]] = [
-            (template, 0, None, None)
-        ]
-        active: set[str] = set()
-        pieces: list[str] = []
-        size = 0
-
-        def emit(text: str, start: int, end: int) -> None:
-            """Check the byte limit before retaining a result slice."""
-            nonlocal size
-            if end - start > MAX_IMAGE_REF_BYTES - size:
-                raise ImageReferenceBudgetError("image reference byte budget exceeded")
-            if budget.candidate_bytes + size + end - start > MAX_IMAGE_CANDIDATE_BYTES:
-                raise ImageReferenceBudgetError("image candidate byte budget exceeded")
-            piece = text[start:end]
-            size += len(piece.encode("utf-8"))
-            if size > MAX_IMAGE_REF_BYTES:
-                raise ImageReferenceBudgetError("image reference byte budget exceeded")
-            if budget.candidate_bytes + size > MAX_IMAGE_CANDIDATE_BYTES:
-                raise ImageReferenceBudgetError("image candidate byte budget exceeded")
-            pieces.append(piece)
-
-        while frames:
-            text, cursor, scope, active_key = frames[-1]
-            variable = _VAR.search(text, cursor)
-            if variable is None:
-                emit(text, cursor, len(text))
-                frames.pop()
-                if active_key is not None:
-                    active.remove(active_key)
-                continue
-            budget.charge()
-            emit(text, cursor, variable.start())
-            frames[-1] = (text, variable.end(), scope, active_key)
-            key = variable[1] or variable[2]
-            position = declared_at.get(key)
-            value = variables.get(key)
-            visible = scope is None or (position is not None and position < scope)
-            if value is None or not visible or key in active:
-                emit(text, variable.start(), variable.end())
-            elif key in args:
-                # Compose-provided values are not expanded using the controller.
-                emit(value, 0, len(value))
-            else:
-                active.add(key)
-                frames.append((value, 0, position, key))
-        budget.candidate_size(size)
-        return "".join(pieces)
-
-    def depends_on_arg(name: str, *, missing: bool) -> bool:
-        """Trace Dockerfile ARG defaults to dynamic or unset Compose arguments."""
-        pending = [name]
-        visited: set[str] = set()
-        while pending:
-            key = pending.pop()
-            if key in visited:
-                continue
-            budget.charge()
-            visited.add(key)
-            if (missing and key in missing_args) or (
-                not missing and key in args and "$" in args[key]
-            ):
-                return True
-            for variable in _ARG_REFERENCE.finditer(
-                arg_expressions.get(key, variables.get(key, ""))
-            ):
-                budget.charge()
-                pending.append(variable[1] or variable[2])
-        return False
-
-    for line in _dockerfile_instructions(text):
+    for line in from_args.instructions(text):
         instruction = line.strip().split(None, 1)
-        if instruction[0].upper() == "ARG" and not stages:
-            declaration = instruction[1].strip() if len(instruction) > 1 else ""
-            declarations = shlex.split(declaration)
-            if len(declarations) != 1:
-                raise ImageSourceError("declare one ARG per instruction")
-            key, separator, value = declarations[0].partition("=")
-            key = key.strip()
-            value = value.strip()
-            arg_expressions.setdefault(key, args.get(key, value))
-            if separator and value and "$" not in value:
-                missing_args.discard(key)
-            variables.setdefault(key, value)
-            declared_at.setdefault(key, len(declared_args))
-            declared_args.add(key)
         match = _FROM.match(line)
         if match:
             # Stage bases are resolved only if reachable from the selected stage.
@@ -534,14 +589,14 @@ def _dockerfile_dependencies(
         interpolated = missing = False
         if position == 0:
             interpolated = any(
-                depends_on_arg(variable[1] or variable[2], missing=False)
+                from_args.depends_on_arg(variable[1] or variable[2], missing=None)
                 for variable in _ARG_REFERENCE.finditer(ref)
             )
             missing = any(
-                depends_on_arg(variable[1] or variable[2], missing=True)
+                from_args.depends_on_arg(variable[1] or variable[2], missing=unset_args)
                 for variable in _ARG_REFERENCE.finditer(ref)
             )
-            ref = resolve_from_template(ref)
+            ref = from_args.resolve(ref)
         if "$" in ref or not ref:
             if missing:
                 raise UnresolvedComposeBuildArgument(

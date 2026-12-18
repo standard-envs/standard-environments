@@ -2521,8 +2521,14 @@ uses each executed Compose service's build arguments and target with the canonic
 reachable-stage closure; explicit main builds replace the implicit role recipe.
 Key-only Compose build arguments need a usable Dockerfile default when a selected
 dependency uses them; otherwise both lanes refuse submission before mapping.
-Earlier Dockerfile ARG defaults resolve lazily for selected stages under the same
-work and byte caps; unused defaults are not expanded and controller values are not read.
+For Docker and GCP Batch, `dockerfile_dependencies` expands `$NAME` and `${NAME}`
+in reachable `FROM` sources under the image work and byte limits. Except for the
+[automatic platform arguments](per-task-image-builds.md#admission-and-execution),
+a caller value takes effect at its `ARG` declaration before the first `FROM`.
+Caller values are literal and override defaults. Otherwise the last default wins,
+including `ARG NAME=` for an empty value. A bare `ARG NAME` keeps any previous
+binding. Defaults use the bindings visible at declaration. Unused defaults stay
+unexpanded and the parser does not read the controller environment.
 Ordinary inspection shares each Compose document between image and build analysis,
 reading and parsing it once per inspection.
 Root and step service images also come only from the executed `.yaml`; `.yml`
