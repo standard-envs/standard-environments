@@ -249,7 +249,9 @@ Before it calls anything, it refuses a clone that is not its own check's live in
 plus `-drill-<mmdd>` with a real month and day, so `gateway` never touches the app clone,
 and it refuses a restore point without a zone. It reads the clone's connection name from
 `gcloud sql instances describe` and prints one JSON object of counts and timestamps. It
-prints what it read. The app check then exits non-zero when it cannot read
+prints what it read. `first_query_at_s` is the seconds from the start of the run until the
+first connection opened, and a reconnect after the read grant leaves it unchanged. The app
+check then exits non-zero when it cannot read
 `"public".alembic_version` or finds no revision in it. It runs the read grant only on a
 permission error: a missing table exits without one, and a refused grant or a reconnect
 that did not help exits too. The gateway check exits non-zero when any stored value fails

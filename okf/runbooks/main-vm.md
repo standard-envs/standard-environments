@@ -1143,9 +1143,15 @@ undo what was done, newest first:
   cursor can therefore stop another stream or prune. Stop older collectors before upgrading.
   If one was interrupted, back up the logs first because its saved offsets cannot distinguish
   later writes by another collector. Pruning deletes dated production logs older than 14 days,
-  then the oldest until the rest fit 2 GB. `--days` and `--max-mb` take a whole number of 0
-  or more; a negative or non-integer value is a usage error before anything is deleted.
-  Cloud Logging keeps what a
+  then the oldest until the rest fit 2 GB. It counts and deletes regular files only: a
+  folder or symlink named like a log stays, and a link's target is not sized. `--days` and
+  `--max-mb` take a whole number of 0 or more, and `--days` needs a cutoff date that
+  `datetime.date` can represent. A negative or non-integer value, or a `--days` value with
+  no such cutoff, is a usage error before anything is deleted. `--since` (`GE_LOGS_SINCE`)
+  takes 0 or more of `30s`, `10m`, `2h` or `1d`. A lookback is a usage error before
+  anything streams when its first-run bound is a timestamp that `rfc3339` writes and
+  Python cannot read back. On Linux with Python 3.13 that is any year before 1000, because
+  `%Y` leaves the year unpadded. Cloud Logging keeps what a
   deploy's container replacement drops from `docker logs`.
 - Shell: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap`.
 - Release state: `gcloud compute instances get-guest-attributes ge-dev-main --zone us-east1-b --query-path=ge/`.
