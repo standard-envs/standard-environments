@@ -177,7 +177,10 @@ status ending in `done`. Extraction, `CACHED` and vertex `DONE` add no observati
 A failed command can still leave candidates.
 
 A `remote` hint requires the displayed repository and pin to match the
-recipe's approved source for the named context, stage or syntax frontend.
+recipe's approved source for the context, stage or syntax frontend.
+Without a stage label, a `FROM` header must match exactly one unnamed stage
+by repository and pin. A printed platform excludes stages with a different
+declared platform. Two identical unnamed stages still count as two matches.
 A context can suggest a platform when its stage selectors agree. A stage
 can supply a declared or displayed platform. A frontend uses the host
 platform if the builder has learned it during dependency selection.

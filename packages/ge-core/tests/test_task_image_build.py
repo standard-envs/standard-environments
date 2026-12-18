@@ -1093,8 +1093,8 @@ _SYNTAX = "docker.io/docker/dockerfile@sha256:" + "3" * 64
 _LAYER = "sha256:" + "d" * 64
 
 
-def _pull_tracker(tmp_path, *, builder_platform="linux/amd64"):
-    """Make a tracker with one base requested for two platforms and a local sibling."""
+def _pull_tracker(tmp_path, *, builder_platform="linux/amd64", stages=None):
+    """Make a tracker with two registry pins and a local sibling."""
     from ge_core.harbor.image_build import _BuildPullTracker
     from ge_core.harbor.image_sources import ImageRecipe
 
@@ -1114,7 +1114,9 @@ def _pull_tracker(tmp_path, *, builder_platform="linux/amd64"):
         {"tools": _BASE, "other": _OTHER, "syntax": _SYNTAX},
         {"base"},
         builder_platform,
-        [
+        stages
+        if stages is not None
+        else [
             (0, "native", "tools", "linux/amd64"),
             (1, "cross", "tools", "linux/arm64"),
             (2, "last", "other", None),
@@ -1153,6 +1155,49 @@ def test_pull_header_preserves_uncertainty(tmp_path, header, reference, platform
     assert row["source"] == ("remote" if reference else "unknown")
     assert row["observations"] == ["commit"]
     assert row["delivery"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("second", "platform", "prefix", "reference"),
+    [
+        ("tools", "linux/arm64", "", None),
+        ("tools", "linux/amd64", "", None),
+        ("tools", "linux/arm64", "linux/arm64 ", _BASE),
+        ("other", "linux/arm64", "", _OTHER),
+    ],
+)
+def test_unlabeled_from_needs_one_matching_unnamed_stage(
+    tmp_path, second, platform, prefix, reference
+):
+    """An instruction number cannot identify a stage, even for identical pins."""
+    from ge_core.harbor.image_sources import dockerfile_stage_platforms
+
+    stages = dockerfile_stage_platforms(
+        f"FROM --platform=linux/amd64 tools\nFROM --platform={platform} {second}\n"
+    )
+    tracker = _pull_tracker(tmp_path, stages=stages)
+    pin = _OTHER if second == "other" else _BASE
+    tracker.feed(
+        (
+            f"#5 [{prefix}1/3] FROM {pin}\n#5 {_LAYER} 107B / 107B 0.1s done\n"
+            f"#6 [stage-1 1/3] FROM {pin}\n#6 {_LAYER} 107B / 107B 0.1s done\n"
+        ).encode()
+    )
+    bare, labeled = tracker.candidates()
+    assert bare["reference"] == reference
+    assert bare["source"] == ("remote" if reference else "unknown")
+    assert bare["platform"] == (platform if reference else None)
+    assert (labeled["reference"], labeled["platform"]) == (pin, platform)
+    assert bare["delivery"] == labeled["delivery"] == "unknown"
+
+
+def test_stage_zero_alias_is_not_an_unnamed_stage(tmp_path):
+    """A literal AS stage-0 alias must not match a header with no stage label."""
+    tracker = _pull_tracker(tmp_path, stages=[(0, "stage-0", "tools", "linux/amd64")])
+    tracker.feed(f"#5 [1/3] FROM {_BASE}\n#5 {_LAYER} 107B / 107B 0.1s done\n".encode())
+    (row,) = tracker.candidates()
+    assert row["source"] == row["delivery"] == "unknown"
+    assert row["reference"] is row["platform"] is None
 
 
 def test_pull_steps_keep_competing_suppliers_and_local_imports(tmp_path):

@@ -19,3 +19,10 @@
   status: pass
   method: "Compared the source dependency and image-only imports paragraph with buildx create, recipe dispatch, contexts, output flags and network selection in image_build.py. Other network rules were not reread."
   details: "The progress tracker observes existing builds and leaves the BuildKit imports and exports unchanged."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "codex/sta-985"
+  at: "2026-12-18T23:22:30.009398Z"
+  kind: reread
+  status: pass
+  method: "Checked the source hint paragraph at lines 179\u2013190 against image_build.py lines 112\u2013125 and 183\u2013241 for unnamed stage matching and unknown delivery. Other sections were outside this reread."
+  details: "An unlabeled FROM needs one matching unnamed stage, even when two stages have identical pins and platforms."

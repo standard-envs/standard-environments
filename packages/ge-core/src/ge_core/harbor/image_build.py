@@ -114,12 +114,15 @@ class _BuildPullTracker:
         )
         self._platforms: dict[str, set[str | None]] = {}
         self._stages: dict[str, set[tuple[str, str | None]]] = {}
+        self._unnamed_stages: list[tuple[str, str | None]] = []
         for index, alias, dep, platform in stages:
             ref = self._contexts.get(dep, dep)
             if ref in refs:
                 self._platforms.setdefault(dep, set()).add(platform)
                 key = alias.lower() if alias else f"stage-{index}"
                 self._stages.setdefault(key, set()).add((ref, platform))
+                if not alias:
+                    self._unnamed_stages.append((ref, platform))
 
         self._pending: bytearray | None = bytearray()
         self._headers: dict[str, _PullHint] = {}
@@ -189,15 +192,23 @@ class _BuildPullTracker:
             )
             if len(words) > 1:
                 return _PullHint()
-            stage = words[0].lower() if words else "stage-0"
-            choices_by_stage = self._stages.get(stage, set())
-            if len(choices_by_stage) != 1:
+            stages = (
+                self._stages.get(words[0].lower(), set())
+                if words
+                else self._unnamed_stages
+            )
+            if words and len(stages) != 1:
                 return _PullHint()
-            ref, platform = next(iter(choices_by_stage))
-            if not _same_pin(header[2], ref) or (
-                printed and platform and printed != platform
-            ):
+            # An instruction counter can refer to multiple identical unnamed stages.
+            matches = [
+                (ref, platform)
+                for ref, platform in stages
+                if _same_pin(header[2], ref)
+                and (not printed or not platform or printed == platform)
+            ]
+            if len(matches) != 1:
                 return _PullHint()
+            ref, platform = matches[0]
             return _PullHint("remote", ref, printed or platform)
         return None
 
