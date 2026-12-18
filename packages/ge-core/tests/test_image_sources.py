@@ -856,83 +856,60 @@ def test_a_stage_records_its_index_alias_source_and_stated_platform() -> None:
     ]
 
 
-def test_build_and_target_arguments_resolve_only_what_is_given() -> None:
-    """Each automatic argument resolves alone; the other side stays unresolved."""
-    text = (
-        "FROM --platform=$BUILDPLATFORM native:1 AS native\n"
-        "FROM --platform=$TARGETPLATFORM target:1 AS target\n"
-        "FROM --platform=$BUILDOS/$BUILDARCH parts:1 AS parts\n"
-        "FROM --platform=$TARGETOS/$TARGETARCH/$TARGETVARIANT goal:1 AS goal\n"
-    )
-    build_only = dockerfile_stage_platforms(text, build_platform="linux/arm64/v8")
-    assert [stage[3] for stage in build_only] == [
-        "linux/arm64/v8",
-        None,
-        "linux/arm64",
-        None,
-    ]
-    target_only = dockerfile_stage_platforms(text, target_platform="linux/amd64")
-    assert [stage[3] for stage in target_only] == [
-        None,
-        "linux/amd64",
-        None,
-        None,
-    ]
-    both = dockerfile_stage_platforms(
-        text, build_platform="linux/amd64", target_platform="linux/arm64/v8"
-    )
-    assert [stage[3] for stage in both] == [
-        "linux/amd64",
-        "linux/arm64/v8",
-        "linux/amd64",
-        "linux/arm64/v8",
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "linux",
+        "linux/amd64/v8/extra",
+        "linux//amd64",
+        "/amd64",
+        "linux/amd64/",
+        "linux/arm64!",
+        "linux/AMD64",
+        'linux/"arm64"/v8',
+    ],
+)
+def test_stage_platform_requires_two_or_three_literal_parts(invalid: str) -> None:
+    """Malformed flags leave the stage intact and the following variant independent."""
+    text = f"FROM --platform={invalid} app AS build\nFROM --platform=linux/arm/v7 build"
+    assert dockerfile_stage_platforms(text) == [
+        (0, "build", "app", None),
+        (1, None, "build", "linux/arm/v7"),
     ]
 
 
-def test_an_explicit_argument_overrides_the_dockerfile_default() -> None:
-    """A caller argument wins over an earlier ARG default, including nested ones."""
+def test_stage_arguments_remain_raw_in_sources_and_unknown_in_platforms() -> None:
+    """Even a declared default cannot turn a variable into a literal platform."""
     text = (
-        "ARG BASE=placeholder:1\n"
-        "ARG PLAT=linux/amd64\n"
-        "FROM --platform=${PLAT} ${BASE} AS chosen\n"
+        "ARG BASE=alpine:3\nARG P=linux/amd64\nARG P=linux/arm64\n"
+        "ARG NESTED=${P}\nARG SUFFIX=\n"
+        "FROM --platform=$P ${BASE} AS chosen\n"
+        "FROM --platform=${NESTED} chosen\n"
+        "FROM --platform=linux/arm64${SUFFIX} alpine${SUFFIX}:3\n"
+        "FROM --platform=$BUILDPLATFORM native\n"
+        "FROM --platform=$TARGETOS/$TARGETARCH target\n"
+        "FROM --platform=${MISSING} $UNKNOWN\n"
     )
     assert dockerfile_stage_platforms(text) == [
-        (0, "chosen", "placeholder:1", "linux/amd64")
+        (0, "chosen", "${BASE}", None),
+        (1, None, "chosen", None),
+        (2, None, "alpine${SUFFIX}:3", None),
+        (3, None, "native", None),
+        (4, None, "target", None),
+        (5, None, "$UNKNOWN", None),
     ]
-    assert dockerfile_stage_platforms(
-        text, {"BASE": "real:2", "PLAT": "linux/arm64/v8"}
-    ) == [(0, "chosen", "real:2", "linux/arm64/v8")]
-    nested = (
-        "ARG PLAT=$BUILDPLATFORM\n"
-        "ARG MIRROR=mirror.example\n"
-        "ARG BASE=${MIRROR}/app:1\n"
-        "FROM --platform=$PLAT ${BASE}\n"
+
+
+def test_stage_platforms_follow_logical_instructions() -> None:
+    """A continued FROM counts once and a heredoc body contributes no stages."""
+    text = (
+        "from --platform=linux/x86_64 \\\n  image as Build\n"
+        "RUN cat <<EOF\nFROM --platform=linux/amd64 fake\nEOF\n"
+        "FROM --platform=os-1/arch_2/v1.0 Build\n"
     )
-    assert dockerfile_stage_platforms(nested, build_platform="linux/amd64") == [
-        (0, None, "mirror.example/app:1", "linux/amd64")
-    ]
-    assert dockerfile_stage_platforms(
-        nested, {"MIRROR": "other.example"}, build_platform="linux/arm64"
-    ) == [(0, None, "other.example/app:1", "linux/arm64")]
-
-
-def test_an_unresolved_argument_stays_unresolved() -> None:
-    """A variable with no declaration and no caller value is not guessed."""
-    text = "ARG BASE\nFROM --platform=${MISSING} ${BASE} AS open\n"
-    assert dockerfile_stage_platforms(text) == [(0, "open", "${BASE}", None)]
-
-
-def test_a_platform_that_expands_to_a_quote_or_an_empty_part_stays_unresolved() -> None:
-    """A quote or an empty component after expansion is not a resolved platform."""
-    quoted = "ARG P\nFROM --platform=$P app:1\n"
-    assert dockerfile_stage_platforms(quoted, {"P": '"linux/arm64"'}) == [
-        (0, None, "app:1", None)
-    ]
-    gapped = "FROM --platform=linux//amd64 gap:1\nFROM --platform=linux/amd64/ tail:1\n"
-    assert [stage[3] for stage in dockerfile_stage_platforms(gapped)] == [None, None]
-    inner = "ARG P\nFROM --platform=$P inner:1\n"
-    assert dockerfile_stage_platforms(inner, {"P": 'linux/"arm64"/v8'}) == [
-        (0, None, "inner:1", None)
+    assert dockerfile_stage_platforms(text) == [
+        (0, "Build", "image", "linux/x86_64"),
+        (1, None, "Build", "os-1/arch_2/v1.0"),
     ]
 
 
@@ -942,8 +919,11 @@ def test_a_quoted_platform_is_kept_unresolved() -> None:
     assert dockerfile_stage_platforms(text) == [(0, "base", "alpine:3", None)]
 
 
-def test_a_retained_alias_is_charged_to_the_candidate_budget(monkeypatch) -> None:
-    """The alias is charged before it is kept, on the shared budget."""
+@pytest.mark.parametrize(
+    "stage", ["FROM app AS builder", "FROM alpine", "FROM --platform=linux/arm app"]
+)
+def test_stage_fields_use_the_candidate_budget(stage: str, monkeypatch) -> None:
+    """An oversized alias, source or platform exceeds the shared reference budget."""
     import ge_core.harbor.image_sources as sources
 
     monkeypatch.setattr(sources, "MAX_IMAGE_REF_BYTES", 3)
@@ -951,7 +931,7 @@ def test_a_retained_alias_is_charged_to_the_candidate_budget(monkeypatch) -> Non
         pytest.raises(ImageReferenceBudgetError, match="byte budget"),
         image_work_budget(),
     ):
-        dockerfile_stage_platforms("FROM app AS builder\n")
+        dockerfile_stage_platforms(stage)
 
 
 def test_dockerfile_bases_names_the_image_when_a_platform_is_stated() -> None:

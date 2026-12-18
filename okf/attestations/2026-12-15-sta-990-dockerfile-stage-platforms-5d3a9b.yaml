@@ -1,7 +1,7 @@
 - note: "okf/architectures/per-task-image-builds.md"
-  by: "grok/sta-990-dockerfile-stage-platforms"
-  at: "2026-12-15T04:22:53.423958Z"
+  by: "codex/sta-990-dockerfile-stage-platforms"
+  at: "2026-12-18T21:23:00.149431Z"
   kind: reread
   status: pass
-  method: "Read the dockerfile_stage_platforms paragraph against dockerfile_stage_platforms, _resolved_platform, _automatic_platform_args, _platform_parts and the FROM pattern in image_sources.py. The rest of the note was not reread."
-  details: "STA-990: the paragraph matches the stage tuple, the eight caller-supplied platform arguments, the explicit override, and no platform for an unresolved value, a quote anywhere, or an empty component."
+  method: "Compared the stage paragraph with _FROM, _LITERAL_PLATFORM, dockerfile_stage_platforms and the candidate byte checks in image_sources.py. This reread covers that paragraph alone."
+  details: "The parser preserves source tokens and records a literal platform with two or three matching components, leaving other platforms unknown."

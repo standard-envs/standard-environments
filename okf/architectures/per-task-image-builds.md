@@ -146,17 +146,12 @@ or not) are intersected: a host-native common platform adds no flag, no common
 platform or an unrunnable one fails the build by name, and an unreadable manifest
 leaves BuildKit's own choice. amd64 hosts make no lookup.
 
-`image_sources.dockerfile_stage_platforms` records each stage as its index, alias,
-source and the platform the stage states. The eight global platform arguments
-(`BUILDPLATFORM`, `BUILDOS`, `BUILDARCH`, `BUILDVARIANT` and the four `TARGET`
-counterparts) resolve only from the build or target value the caller gives, an
-explicit argument overrides the Dockerfile's own default, and a stage that states
-no platform or one whose argument is still unresolved records no platform. A value
-that expands to a quote anywhere in it, or to an empty component in the middle
-or at the end, records no platform either. The
-parser reads the platform from the text before the image in the existing FROM scan
-and shares the argument expansion that `dockerfile_dependencies` uses, and it
-changes no build, execution or charge.
+`image_sources.dockerfile_stage_platforms` returns each `FROM` stage's zero-based
+index, optional alias, raw source token and literal `--platform` value. It accepts
+`os/arch` or `os/arch/variant` with each part matching `[a-z0-9_.-]+`. A missing
+flag, a variable reference or any other value yields `None` for the platform.
+The parser leaves source variables as written and uses the shared image work
+budget. It does not select a build platform or calculate charges.
 
 A final Compose overlay selects the freshly built images with pulling disabled.
 Harbor executes the original services and tests. Build output and image IDs are
