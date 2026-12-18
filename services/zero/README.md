@@ -2,7 +2,7 @@
 
 Zero is a read replica for task/trial display metadata and prepared task content. Cloud SQL remains authoritative, all mutations use the existing API, and large playback chunks stay on the bounded authenticated REST path.
 
-The exact `@rocicorp/zero` pin is **1.12.0**, published **2026-11-12T11:06:54.833Z**. `npm install --save-exact --before=2026-11-17T00:00:00Z @rocicorp/zero@1.12.0` under npm 11.19.1 refreshes the lock. Use npm 11 to keep the native packages' Linux `libc` metadata. The service image runs the upstream npm 10.9.9 with the repository's Node 24.22.1. The `analyze-query` executable was removed upstream in 1.12. Use [`runAnalyzeCLI`](https://zero.rocicorp.dev/docs/debug/analyze-query-cli) from a script.
+The exact `@rocicorp/zero` pin is **1.12.0**, published **2026-11-12T11:06:54.833Z**. `npm install --save-exact --before=2026-11-17T00:00:00Z @rocicorp/zero@1.12.0` under npm 11.19.1 refreshes the lock. `packageManager` pins npm 11.19.1, the npm Node 24.22.1 bundles, so Dependabot's lock rewrites use npm 11 and keep the native packages' Linux `libc` metadata. The service image runs the upstream npm 10.9.9 with the repository's Node 24.22.1. The `analyze-query` executable was removed upstream in 1.12. Use [`runAnalyzeCLI`](https://zero.rocicorp.dev/docs/debug/analyze-query-cli) from a script.
 
 ## Identity and authorization
 
