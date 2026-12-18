@@ -81,6 +81,8 @@ test('composes a private table, relationship, query, handler registry and public
   const extraQueries = buildExtra(composedZql);
   const composed = composeQueries<typeof composedSchema, typeof extraQueries>(extraQueries);
   assert.equal(composed.keyedQueries['privateFeature.probe'], probeArgs);
+  const probeCall = composed.queries.privateFeature.probe({organizationId: orgId});
+  assert.deepEqual(probeCall.args, {organizationId: orgId});
   const registry = createQueryRegistry(composedSchema, buildExtra);
 
   assert.throws(
@@ -109,6 +111,10 @@ test('composes a private table, relationship, query, handler registry and public
     composeQueries<typeof composedSchema, {privateFeature: {unvalidated: typeof unvalidated}}>({privateFeature: {unvalidated}});
     // @ts-expect-error extension cannot reuse an existing core query name
     composeQueries<typeof composedSchema, {charges: {balance: typeof extraQueries.privateFeature.probe}}>({charges: {balance: extraQueries.privateFeature.probe}});
+    // @ts-expect-error extension query call requires its typed argument object
+    composed.queries.privateFeature.probe();
+    // @ts-expect-error extension query call rejects an argument of the wrong type
+    composed.queries.privateFeature.probe({organizationId: 123});
     // @ts-expect-error QueryRegistry cannot be assembled from independent maps
     const badRegistry: QueryRegistry = {schema: composedSchema, queries: composed.queries, keyedQueries: {}};
     return badRegistry;
