@@ -926,6 +926,37 @@ async def test_hosted_operator_rechecks_runnable_under_source_locks_before_copy(
     policy.assert_not_awaited()
 
 
+async def test_hosted_operator_locks_identities_before_source_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Source and fork identities lock before task/benchmark rows, matching deletion."""
+    parent = _task("alpha")
+    session = _Session(scalars=[[parent], []], scalar=[True])
+    session.gets[(Task, parent.task_id)] = parent
+    fork_spy, _ensure_user = _hosted_operator(monkeypatch, session)
+    monkeypatch.setattr(
+        cli.DatabasePrincipalRepository,
+        "read_principal",
+        AsyncMock(return_value=_principal()),
+    )
+    order: list[str] = []
+    identities = AsyncMock(side_effect=lambda *_args: order.append("identity"))
+
+    async def lock_rows(*_args: object, **_kwargs: object) -> None:
+        """Record the benchmark/task side of lock_fork_sources."""
+        order.append("rows")
+
+    monkeypatch.setattr(cli, "lock_task_identities", identities, raising=False)
+    monkeypatch.setattr(forks, "lock_in_id_order", lock_rows)
+    policy = AsyncMock(side_effect=AssertionError("policy asked after locked refusal"))
+    with fork_admission_scope(policy):
+        assert await cli._run_fork(_fork_args(parent)) == 2
+    assert order == ["identity", "rows"]
+    assert set(identities.await_args.args[1]) == {("acme", "alpha"), ("acme", "copy")}
+    fork_spy.assert_not_awaited()
+    policy.assert_not_awaited()
+
+
 async def test_hosted_operator_passes_the_checked_org_and_denial_exits_2(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -84,7 +84,7 @@ from ge_api.services.analyze_stats import mark_default_effort_pages
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundle_restore import restore_layered_bundles
-from ge_api.services.bundles import BundleError
+from ge_api.services.bundles import BundleError, lock_task_identities
 from ge_api.services.cli_evidence_policy import EvidencePolicy
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.cli_run_artifacts import (
@@ -263,6 +263,7 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.launch_admission import LaunchAdmission, admission_scope
 from ge_api.services.mcp_catalog import sync_catalog
+from ge_api.services.orgs import fork_org
 from ge_api.services.pass_timing import timed_pass
 from ge_api.services.reasoning_effort_backfill import (
     READ_CONCURRENCY,
@@ -5306,8 +5307,18 @@ async def _run_fork(args: argparse.Namespace) -> int:
         if parent is None:
             print(f"error: no task {args.task_id}", file=sys.stderr)
             return 2
+        resolved_org = args.org
         if hosted:
             try:
+                resolved_org = args.org or await fork_org(
+                    session, principal.user_id, parent.org
+                )
+                # Match deletion and fork_for_user: identities precede task rows,
+                # then benchmarks, so a concurrent delete cannot invert the order.
+                await lock_task_identities(
+                    session,
+                    [(parent.org, parent.name), (resolved_org, args.name)],
+                )
                 parents = await lock_fork_sources(session, principal, [parent.task_id])
             except ForkSourceMissing:
                 print(f"error: no runnable task {args.task_id}", file=sys.stderr)
@@ -5321,7 +5332,7 @@ async def _run_fork(args: argparse.Namespace) -> int:
                 principal,
                 parent,
                 name=args.name,
-                org=args.org,
+                org=resolved_org,
                 organization_id=organization_id,
             )
         except SpendRefused as exc:
