@@ -2,9 +2,9 @@
   by: "claude/sta-1058-s13-public-2"
   at: "2026-12-18T17:05:07.763196Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read okf/runbooks/main-vm.md lines 1127-1152 (section 6, Logs and access) against scripts/prod_logs.py lines 344-351 (_non_negative: int(value) >= 0, else ArgumentTypeError), 368-372 (both flags use it and parse_args runs before prune). The added sentence matches. The rest of the note was not read."
-  details: "Section 6 now says --days and --max-mb take a whole number of 0 or more and a negative or non-integer value is a usage error before anything is deleted."
+  details: "Section 6 now says --days and --max-mb take a whole number of 0 or more and a negative or non-integer value is a usage error before anything is deleted.\nRetraction: Retracted: it cited scripts/prod_logs.py lines 368-372, which moved to 369-373 when main() gained a docstring; re-recorded below at the current head."
 - note: "okf/runbooks/benchmark-onboarding.md"
   by: "claude/sta-1058-s13-public-2"
   at: "2026-12-18T17:05:19.333112Z"
@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: named by ge-okf impact because scripts/cloud_sql_clone_drill_check.py gained a 4-line comment above the read grant (no behavior change). Searched the note for pg_read_all_data, Reconnect and read_grant: one hit, line 99. Read lines 93-101 (the drill_reader grant text the comment cites) and 293-294 (the 2026-12-03 app head a4c8f1d27b93) against the script lines 188-196. The rest of the note was not read."
   details: "Comment-only change in the drill check; the note's grant text and 2026-12-03 result are unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1058-s13-public-2"
+  at: "2026-12-18T17:11:17.755041Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/main-vm.md lines 1127-1152 (section 6, Logs and access) against scripts/prod_logs.py lines 344-351 (_non_negative: int(value) >= 0, else ArgumentTypeError) and 369-373 (both flags use it, and parse_args at 371 runs before the prune call at 373). The added sentence matches. The rest of the note was not read."
+  details: "Section 6 now says --days and --max-mb take a whole number of 0 or more and a negative or non-integer value is a usage error before anything is deleted."
