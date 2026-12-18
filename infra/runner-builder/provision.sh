@@ -53,7 +53,7 @@ restore_signer() {
     ln -sfn "${entry#* }" "${path}"
   done
   systemctl daemon-reload
-  # With no recorded release link nothing can restart the signer: leave it as main did.
+  # A restart without the recorded release link would fail, so a running signer is left as it is.
   if [[ "${activity}" == active && -n "${link}" ]]; then
     systemctl restart ge-runner-image-builder || echo "runner signer rollback restart failed" >&2
   fi
