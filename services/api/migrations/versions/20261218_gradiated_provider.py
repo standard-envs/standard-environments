@@ -72,6 +72,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Refused while Gradiated credentials exist; 'gradiated' stays a label."""
     # bounded: a read-only EXISTS probe that stops at the first Gradiated row.
+    # Review (STA-1082): a Gradiated route left without its credential still fails
+    # the restored CHECK below, so the downgrade is refused either way.
     op.execute(
         """
         DO $$ BEGIN

@@ -236,19 +236,39 @@ async def test_a_boolean_or_infinite_cost_leaves_the_model_unpriced() -> None:
     flagged["properties"]["input_modalities"][0]["pricing"][0]["cost"] = True
     endless = _chat_entry("Qwen/Qwen3-0.6B")
     endless["properties"]["output_modalities"][0]["pricing"][0]["cost"] = float("inf")
+    unset = _chat_entry("Qwen/Qwen3-8B")
+    unset["properties"]["input_modalities"][0]["pricing"][0]["cost"] = float("nan")
+    ids = ("Qwen/Qwen3.8-27B", "Qwen/Qwen3-0.6B", "Qwen/Qwen3-8B")
 
     def handler(request: httpx.Request) -> httpx.Response:
         """Serve the malformed catalog and the key's listing."""
         if str(request.url) == GRADIATED_PRICED_CATALOG:
-            return httpx.Response(200, content=_priced([flagged, endless]))
-        return httpx.Response(
-            200, content=_key_listing("Qwen/Qwen3.8-27B", "Qwen/Qwen3-0.6B")
-        )
+            return httpx.Response(200, content=_priced([flagged, endless, unset]))
+        return httpx.Response(200, content=_key_listing(*ids))
 
     result, _ = await _list(handler)
 
     assert result.freshness is CatalogFreshness.FRESH
-    assert [m.price for m in result.models] == [None, None]
+    assert [m.price for m in result.models] == [None, None, None]
+
+
+async def test_an_out_of_range_cost_lists_the_model_unpriced() -> None:
+    """A cost past float range or ModelPrice's bound leaves the model unpriced."""
+    entry = _chat_entry("Qwen/Qwen3.8-27B")
+    entry["properties"]["input_modalities"][0]["pricing"][0]["cost"] = 10**400
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve the oversized cost and the key's listing."""
+        if str(request.url) == GRADIATED_PRICED_CATALOG:
+            return httpx.Response(200, content=_priced([entry]))
+        return httpx.Response(200, content=_key_listing("Qwen/Qwen3.8-27B"))
+
+    result, _ = await _list(handler)
+
+    assert result.freshness is CatalogFreshness.FRESH
+    [model] = result.models
+    assert model.provider_model_id == "Qwen/Qwen3.8-27B"
+    assert model.price is None
 
 
 async def test_a_long_fractional_cost_rounds_up_instead_of_failing() -> None:

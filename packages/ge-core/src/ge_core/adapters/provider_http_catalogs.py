@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
@@ -819,8 +818,9 @@ def _gradiated_costs(modalities: object) -> dict[str, Decimal]:
         kind, cost = entry.get("type"), entry.get("cost")
         if not isinstance(cost, int | float) or isinstance(cost, bool):
             continue
-        if isinstance(kind, str) and math.isfinite(cost) and cost >= 0:
-            costs[kind] = bound_price(Decimal(str(cost)) / _GRADIATED_COST_SCALE)
+        value = Decimal(str(cost))  # exact for any JSON number, never via float
+        if isinstance(kind, str) and value.is_finite() and value >= 0:
+            costs[kind] = bound_price(value / _GRADIATED_COST_SCALE)
     return costs
 
 
@@ -852,13 +852,16 @@ def _gradiated_model(
     )
     price = None
     if "prompt" in costs and "completion" in costs:
-        price = ModelPrice(
-            input_usd_per_token=costs["prompt"],
-            output_usd_per_token=costs["completion"],
-            input_cache_read_usd_per_token=costs.get("cached_prompt"),
-            internal_reasoning_usd=costs.get("internal_reasoning"),
-            observed_at=now,
-        )
+        try:
+            price = ModelPrice(
+                input_usd_per_token=costs["prompt"],
+                output_usd_per_token=costs["completion"],
+                input_cache_read_usd_per_token=costs.get("cached_prompt"),
+                internal_reasoning_usd=costs.get("internal_reasoning"),
+                observed_at=now,
+            )
+        except ValueError:  # ModelPrice owns the valid range; out of it is unpriced
+            price = None
     context = None
     if isinstance(inputs, list) and inputs and isinstance(inputs[0], dict):
         supported = inputs[0].get("supported_inputs")
@@ -897,6 +900,9 @@ class GradiatedModelsCatalog(_UpstreamListingCatalog):
         )
         document = _parse_catalog(body, secret)
         openai_shaped_model_ids(document)
+        # Review (STA-1082): this shares the listing's 30 s deadline on purpose. A slow
+        # page already fails at the 10 s per-request timeout and falls back below;
+        # only a catalog trickling bytes for 30 s could exhaust it.
         try:
             listed = await self._priced_properties()
         # The public catalog failing, by status or transport, says nothing of the key.
