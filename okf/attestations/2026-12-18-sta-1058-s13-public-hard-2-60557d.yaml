@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T19:19:54.247970Z"
+  kind: reread
+  status: pass
+  method: "Compared section 6 lines 1127\u20131175 with scripts/prod_logs.py lines 116\u2013165, 197\u2013316, 336\u2013400, 468\u2013565 and 607\u2013657 for file handling, restart, replay, pruning and CLI flags. The rest of the runbook was not reread."
+  details: "Document the migration marker, journal rollback and promotion, symlink refusal, tail setup, replay delay and session ID storage."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1058-s13-public-hard-2"
+  at: "2026-12-18T19:19:56.730776Z"
+  kind: reread
+  status: pass
+  method: "Compared lines 1628\u20131634 with scripts/prod_logs.py lines 35\u201338, 336\u2013355, 364\u2013369, 389\u2013418, 425\u2013435, 457\u2013460, 481\u2013494 and 512\u2013543 for the history floor, insert IDs, pipe events, suppression and failure delay. The rest of the architecture note was not reread."
+  details: "Replace the periodic logging read description with the tail lifecycle and replay window."
