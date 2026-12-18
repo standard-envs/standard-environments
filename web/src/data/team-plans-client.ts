@@ -28,13 +28,14 @@ function wirePick(pick: SeatPick) {
 }
 
 /** The server owns authorization, runtime equivalence and the CLI export. */
-async function previewPage(body: TeamRequest, signal: AbortSignal): Promise<Preview & { next_offset?: number | null }> {
+async function previewPage(body: TeamRequest, signal: AbortSignal): Promise<(Preview & { next_offset?: number | null }) | null> {
   const tasks = Object.fromEntries(Object.entries(body.tasks).map(([id, { seats }]) => [
     id, seats ? { seats: Object.fromEntries(Object.entries(seats).map(([name, pick]) => [name, wirePick(pick)])) } : {},
   ]));
   const response = await fetch(`${API_BASE_URL}/tasks/team-plans`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, tasks }), signal,
   });
+  if (response.status === 413) return null;
   if (!response.ok) {
     throw new Error(response.status === 422 ? "Check the selected seats and profiles." : "Could not read the selected task versions.");
   }
@@ -50,6 +51,11 @@ export async function preview(body: TeamRequest, signal: AbortSignal): Promise<P
   for (let start = 0; start < entries.length;) {
     const page = entries.slice(start, start + size);
     const result = await previewPage({ ...body, tasks: Object.fromEntries(page) }, signal);
+    if (!result) {
+      if (page.length === 1) throw new Error("The seat choices for this task are too large to preview.");
+      size = Math.floor(page.length / 2);
+      continue;
+    }
     const consumed = result.next_offset ?? page.length;
     if (!Number.isInteger(consumed) || consumed < 1 || consumed > page.length) {
       throw new Error("Invalid team preview page.");

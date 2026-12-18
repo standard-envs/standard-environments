@@ -297,3 +297,31 @@ async def test_preview_pages_by_total_task_bytes(monkeypatch, bundle_storage):
     result = await team_plans.plan_tasks(body, object(), AsyncMock(), bundle_storage)
     assert list(result.tasks) == ids[:1]
     assert result.next_offset == 1 and result.trials == "1"
+
+
+@pytest.mark.parametrize("declared", [None, "1"])
+def test_preview_counts_streamed_bytes_before_json(monkeypatch, declared):
+    """A request without an accurate length must stop before parsing invalid JSON."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(team_plans, "MAX_FILE_BYTES", 8)
+    app = FastAPI()
+    app.include_router(team_plans.router)
+    headers = {"Content-Type": "application/json"}
+    if declared:
+        headers["Content-Length"] = declared
+    result = TestClient(app).post(
+        "/tasks/team-plans", content=iter([b"invalid ", b"JSON"]), headers=headers
+    )
+    assert result.status_code == 413
+
+
+def test_preview_counts_overrides_across_tasks_before_validating_values():
+    """Each half fits alone. Inspect the count before expanding any bad picks."""
+    seats = {str(i): {"harness": "x"} for i in range(8192)}
+    tasks = {str(uuid4()): {"seats": seats} for _ in range(2)}
+    tasks[str(uuid4())] = {"seats": {"bad": None}}
+    with pytest.raises(HTTPException) as error:
+        team_plans.TeamPlanRequest.model_validate({"tasks": tasks})
+    assert error.value.status_code == 413

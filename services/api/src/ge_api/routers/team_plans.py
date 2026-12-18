@@ -1,12 +1,15 @@
 """Read a private team's launch choices and count trials without creating jobs."""
 
 import asyncio
+from collections.abc import Callable, Coroutine
 from itertools import batched
+from typing import Any
 from uuid import UUID
 
 import tomlkit
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, PositiveInt
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, Field, PositiveInt, field_validator
 
 from ge_api.deps import CurrentUser, DbSession, Storage
 from ge_api.schemas import TASK_ID_PAGE_SIZE
@@ -26,7 +29,32 @@ from ge_cli_core.team import (
     workflow,
 )
 
-router = APIRouter(prefix="/tasks", tags=["tasks"])
+# 2026-12-18: 32,768 minimal overrides peaked at 28.5 MiB before planning.
+# Half that page still fits every member of a 256 KiB imported task.toml.
+MAX_PAGE_OVERRIDES = 16_384
+
+
+class PreviewRoute(APIRoute):
+    """Apply the authoring file budget before FastAPI decodes a preview."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """Count actual bytes even for a chunked request."""
+        handler = super().get_route_handler()
+
+        async def bounded(request: Request) -> Response:
+            """Buffer at most one page of lineup choices."""
+            body = bytearray()
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > MAX_FILE_BYTES:
+                    raise HTTPException(413, "Preview request is too large")
+                body.extend(chunk)
+            request._body = bytes(body)
+            return await handler(request)
+
+        return bounded
+
+
+router = APIRouter(prefix="/tasks", tags=["tasks"], route_class=PreviewRoute)
 
 
 class TeamPlanRequest(BaseModel, extra="forbid"):
@@ -35,6 +63,23 @@ class TeamPlanRequest(BaseModel, extra="forbid"):
     tasks: dict[UUID, SeatChoices] = Field(max_length=TASK_ID_PAGE_SIZE)
     rounds: PositiveInt = 1
     concurrency: PositiveInt = 1
+
+    @field_validator("tasks", mode="before")
+    @classmethod
+    def count_overrides(cls, tasks: object) -> object:
+        """Count all supplied choices before constructing individual seat models."""
+        if isinstance(tasks, dict):
+            count = 0
+            for task in tasks.values():
+                if isinstance(task, dict) and isinstance(
+                    seats := task.get("seats"), dict
+                ):
+                    count += len(seats)
+                    if count > MAX_PAGE_OVERRIDES:
+                        raise HTTPException(
+                            413, "Too many seat choices in one preview page"
+                        )
+        return tasks
 
 
 class TeamSeat(BaseModel):

@@ -280,3 +280,15 @@
   kind: reread
   status: pass
   method: "Checked plan_tasks response order, byte and seat page boundaries and preview continuation in team-plans-client.ts against the two team preview sections."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T18:06:28.187980Z"
+  kind: reread
+  status: pass
+  method: "Read team_preview request size rules against PreviewRoute, count_overrides and the browser's 413 handling in preview."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-team-launcher-design"
+  at: "2026-12-18T18:06:28.187980Z"
+  kind: reread
+  status: pass
+  method: "Read team_preview request size rules against PreviewRoute, count_overrides and the browser's 413 handling in preview."

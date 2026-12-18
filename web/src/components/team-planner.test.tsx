@@ -154,3 +154,23 @@ it("resumes after a short roster page without duplicating the first task", async
   expect(Object.keys(result.tasks)).toEqual(["a", "b", "c"]);
   expect(result.trials).toBe("9");
 });
+
+it("splits oversized override requests at task boundaries and stops at one task", async () => {
+  const { preview } = await import("@/data/team-plans-client");
+  const pages: unknown[] = [];
+  const fetch = vi.fn(async (_url: string, options: RequestInit) => {
+    const { tasks } = JSON.parse(options.body as string);
+    pages.push(tasks);
+    if (Object.keys(tasks).length > 1 || tasks.c) return new Response(null, { status: 413 });
+    return Response.json({ tasks: { [Object.keys(tasks)[0]]: null }, trials: "2" });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const a = { seats: { lead: { credentialId: key } } };
+  const run = { rounds: 2, concurrency: 1 };
+  const signal = new AbortController().signal;
+  const result = await preview({ ...run, tasks: { a, b: {} } }, signal);
+  expect(result.trials).toEqual("4");
+  expect(pages.slice(1)).toEqual([{ a: { seats: { lead: { credential_id: key } } } }, { b: {} }]);
+  await expect(preview({ ...run, tasks: { c: a } }, signal)).rejects.toThrow(/too large/i);
+  expect(fetch).toHaveBeenCalledTimes(4);
+});

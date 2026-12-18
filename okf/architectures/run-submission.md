@@ -5559,6 +5559,10 @@ pending or failed catalog read leaves the runtime roster intact without blocking
 ## Team workflow preview (STA-1070)
 
 `POST /tasks/team-plans` accepts one benchmark page of up to 500 versions.
+The route counts streamed bytes before parsing JSON. Requests over 2 MiB or
+16,384 seat overrides return 413 before individual seat models are built.
+The web client halves the number of tasks on a 413 and retries the same
+position. If one task alone is too large, the client shows the error.
 The API returns a prefix in request order, breaking before a task would take
 the page past 500 seats or 2 MiB of task files. A larger roster gets a page
 of its own. On a short page, `next_offset` counts the versions returned.
