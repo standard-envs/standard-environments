@@ -73,8 +73,8 @@ steps as they arrive. The root trajectory, retained step trajectories and each
 Artifact listing and playback preparation stream member names from the retained
 manifest or local directory into their results. Stored member and step discovery
 share a single pass. Local and stored trajectory listings include every
-discovered step regardless of step count. Neither reader builds a second
-sorted member list.
+discovered step regardless of step count. A combined trajectory read keeps
+its existing 1,000-step limit. Neither reader builds a second sorted member list.
 Reading a report skips member discovery. Reading one seat looks up its
 path directly with the same masking and file checks. A team-only source revision
 lets backfill discover members of older trials. A preserved root stays readable

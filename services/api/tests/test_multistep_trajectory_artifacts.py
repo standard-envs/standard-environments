@@ -188,11 +188,11 @@ def test_catalog_enumerates_agent_steps_once(tmp_path, monkeypatch):
     original = trial_artifacts._agent_trajectory_entries
     calls = 0
 
-    def counted(value):
+    def counted(value, **options):
         """Count inventory reads without replacing production discovery."""
         nonlocal calls
         calls += 1
-        return original(value)
+        return original(value, **options)
 
     monkeypatch.setattr(trial_artifacts, "_agent_trajectory_entries", counted)
     assert list_artifacts(resolved)

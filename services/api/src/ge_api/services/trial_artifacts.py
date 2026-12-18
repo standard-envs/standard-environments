@@ -820,20 +820,27 @@ def trial_present(resolved: ResolvedTrialArtifacts) -> bool:
     return any(path.startswith(prefix) for path in resolved.tree.entries)
 
 
-def _agent_trajectory_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
-    """Enumerate expected step agents in the local or stored tree."""
+def _agent_trajectory_entries(
+    resolved: ResolvedTrialArtifacts, *, combined: bool = True
+) -> list[_Entry]:
+    """Bound combined reads while keeping individual step files discoverable."""
     names: set[str] = set()
     if resolved.tree is not None:
         prefix = f"{resolved.trial_dir.as_posix()}/steps/"
         for path in resolved.tree.entries:
             if path.startswith(prefix):
                 names.add(path[len(prefix) :].split("/")[0])
+                if combined and len(names) > 1_000:
+                    return []
     else:
         with (
             suppress(OSError),
             os.scandir(Path(resolved.trial_dir) / "steps") as entries,
         ):
-            for entry in entries:
+            # Count raw entries before filtering for a combined read.
+            for index, entry in enumerate(entries):
+                if combined and index >= 1_000:
+                    return []
                 if entry.is_dir(follow_symlinks=False):
                     names.add(entry.name)
     return _step_entries(resolved, names)
@@ -931,7 +938,7 @@ def _catalog(
 ) -> list[_Entry]:
     """Non-member traces and reports for this trial."""
     if trajectories is None:
-        trajectories = _agent_trajectory_entries(resolved)
+        trajectories = _agent_trajectory_entries(resolved, combined=False)
     entries = [
         *trajectories,
         _Entry(
@@ -1835,7 +1842,7 @@ def read_trajectory_metrics_source(
     else:
         entries = _agent_trajectory_entries(resolved)
     if step_names:
-        if any(not is_step_name(name) for name in step_names):
+        if len(step_names) > 1000 or any(not is_step_name(name) for name in step_names):
             return None
         entries = [
             _Entry(

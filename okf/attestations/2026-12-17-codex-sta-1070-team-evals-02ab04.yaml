@@ -274,3 +274,15 @@
   kind: reread
   status: pass
   method: "Read the team passages against CLI task_dirs, _read_set, version_plugins, the curator, stored and local trajectory discovery and load_trial_detail. Checked mixed manifests, mode parity, 1001 steps and a stale verdict in focused tests. Did not audit the rest of these notes."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T01:16:48.824469Z"
+  kind: reread
+  status: pass
+  method: "Read the team discovery passages against _read_set and _agent_trajectory_entries callers. Looked at combined playback and named file listing separately, including the overflow assertions. Did not audit unrelated routes."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-1070-team-evals"
+  at: "2026-12-18T01:16:48.824469Z"
+  kind: reread
+  status: pass
+  method: "Read the team discovery passages against _read_set and _agent_trajectory_entries callers. Looked at combined playback and named file listing separately, including the overflow assertions. Did not audit unrelated routes."

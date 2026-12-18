@@ -25,6 +25,7 @@ from ge_cli_core.repo_manifest import (
     DEFAULT_TASKS_ROOT,
     MANIFEST_NAMES,
     MAX_MANIFEST_BYTES,
+    ManifestInvalid,
     RepoManifest,
     WorkflowManifest,
     canonical_manifest_path,
@@ -432,14 +433,19 @@ async def _read_set(
             raw = await github.read_file(
                 token, source.full_name, name, commit, MAX_MANIFEST_BYTES
             )
-            manifest = parse_manifest(raw)
-            break
         except GithubFileMissing as exc:
             missing = missing or exc
+            continue
+        except ValueError as exc:
+            return ManifestReport(
+                "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
+            )
+        try:
+            manifest = parse_manifest(raw)
+            break
         except WorkflowManifest:
             workflow = True
-        except ValueError as exc:
-            # read_file rejects oversized files and parse_manifest reports invalid sets.
+        except ManifestInvalid as exc:
             return ManifestReport(
                 "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
             )
