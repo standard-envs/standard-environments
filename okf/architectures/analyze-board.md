@@ -2517,8 +2517,9 @@ or fork returns can still cause that error. The first member lock records the jo
 it expanded, including the final pass, with its transaction and savepoint. Later
 queue scans follow only those jobs. If another writer queues a new job for a held
 family, `project_pending` leaves that row queued and requests a fresh drain after
-commit. This keeps a shared run from adding unrelated fork parents halfway through
-a publish. The writer's own inline rows, explicit jobs and settled asks still pass
+commit when a starter is available. This keeps a shared run from adding unrelated
+fork parents halfway through a publish. Without a starter, the writer processes
+the row inline. Its own inline rows, explicit jobs and settled asks still pass
 through the lock-order check. `reach_all` records a stage's keys in one pass over the held records; a
 record made before the session's transaction begins binds to the one its lock statement
 begins next.

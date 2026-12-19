@@ -239,3 +239,19 @@ async def test_startup_deferral_does_not_defer_an_ordinary_writer() -> None:
     ):
         await score_projection.project_pending(session)
     drain.assert_awaited_once_with(session, rows)
+
+
+async def test_late_external_job_stays_inline_without_a_starter() -> None:
+    """A CLI without a drain starter must process even an unplanned external job."""
+    from uuid import uuid4
+
+    job = uuid4()
+    rows = [
+        Row(1, "org", "task", None, True, False, True),
+        Row(2, "org", "task", job, True, False, False),
+    ]
+    with patch.object(score_projection, "unplanned_jobs", return_value={job}):
+        request, drain = await _project(rows, starter=False)
+
+    request.assert_not_called()
+    assert list(drain.await_args.args[1]) == rows
