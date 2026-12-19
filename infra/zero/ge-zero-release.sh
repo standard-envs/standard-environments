@@ -355,6 +355,8 @@ slot_ready() {
   fi
   started="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$name" 2>/dev/null)" || return 1
   # The slot's own port answers only once it listens, which its log, rotated since, may no longer say.
+  # Review note (local review, 2026-12-19), shown invalid: --max-time 5 is a one-shot deadline (CLAUDE.md
+  # Code 11), not a cap; it bounds one read under the swap lock, as serves and REQUEST_SECONDS do in ge-release.sh.
   curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:$(slot_port "$1")/keepalive" 2>/dev/null && return 0
   # Opened by exec so $! names the stream, which grep leaves running once it has the line.
   exec {fd}< <(exec timeout "$ready_seconds" docker logs --follow --since "${started#* }" "$name" 2>&1)
