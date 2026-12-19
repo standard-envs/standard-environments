@@ -7,11 +7,14 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +24,7 @@ from ge_api.db.tables import (
     SeKeyAccess,
     UserCredential,
 )
+from ge_api.routers import internal_gateway
 from ge_api.services import se_key_access
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -61,11 +65,15 @@ class _Lifecycle:
         if call[0] in self.failing or (call[0], call[1]) in self.failing_calls:
             raise RuntimeError(f"{call[0]} failed")
 
-    async def hold_saved_key(self, name: str, route: Any, api_key: Any) -> None:
+    async def hold_saved_key(
+        self, name: str, route: Any, api_key: Any, *, gateway_id: str | None = None
+    ) -> None:
         """Log the value now held under *name*."""
         await self._say("hold", name, api_key.get_secret_value())
 
-    async def retire_saved_key(self, name: str) -> None:
+    async def retire_saved_key(
+        self, name: str, *, gateway_id: str | None = None
+    ) -> None:
         """Log that *name* was blanked."""
         await self._say("retire", name)
 
@@ -183,6 +191,17 @@ def _vault(events: Events, credential: Any, held: Any) -> Any:
         UserCredential: credential,
         GatewayKeyCredential: held,
     }[model]
+
+    async def execute(statement: Any) -> None:
+        """Apply the conditional initial-name update to the in-memory row."""
+        if (
+            isinstance(statement, sa.Update)
+            and held is not None
+            and held.synced_name is None
+        ):
+            held.synced_name = credential.label
+
+    session.execute.side_effect = execute
     return session
 
 
@@ -709,7 +728,13 @@ async def test_a_live_saved_key_is_recorded_then_settled_with_own_keys_on(
     credential = _credential()
     session = _session(events, credential)
     session.execute.side_effect = lambda *_a, **_k: events.append(("execute",))
-    settle = AsyncMock(side_effect=lambda *_a, **_k: events.append(("settle",)))
+
+    async def record_settle(*_a: Any, **_k: Any) -> bool:
+        """Record a successful settle as the real function returns it."""
+        events.append(("settle",))
+        return True
+
+    settle = AsyncMock(side_effect=record_settle)
     monkeypatch.setattr(se_key_access, "settle_saved_key", settle)
     lifecycle, store = _lifecycle(events), _store()
 
@@ -718,15 +743,23 @@ async def test_a_live_saved_key_is_recorded_then_settled_with_own_keys_on(
     )
 
     assert held is True
-    assert events == [("execute",), ("commit",), ("settle",)]
+    assert events == [("execute",), ("execute",), ("commit",), ("settle",)]
     settle.assert_awaited_once_with(
-        session, lifecycle, store, credential.credential_id, byok_enabled=True
+        session,
+        lifecycle,
+        store,
+        credential.credential_id,
+        byok_enabled=True,
+        first_use=True,
     )
-    insert = session.execute.await_args.args[0]
+    insert = session.execute.await_args_list[0].args[0]
     assert "ON CONFLICT (credential_id) DO UPDATE SET gateway_id" in _sql(insert)
     assert {GATEWAY, "fp-1"} <= set(
         insert.compile(dialect=postgresql.dialect()).params.values()
     )
+    update = session.execute.await_args_list[1].args[0]
+    assert "gateway_key_credentials.synced_name IS NULL" in _sql(update)
+    assert "anthro" in update.compile(dialect=postgresql.dialect()).params.values()
 
 
 @pytest.mark.parametrize(("stored", "on"), [(True, True), (None, False)])
@@ -821,19 +854,33 @@ async def test_a_failed_retired_switch_keeps_the_ask_and_reruns_idempotently() -
     ]
 
 
-def _drain_session(rows: list[tuple[Any, ...]], deletes: int) -> Any:
-    """A session whose first `execute` lists the asked rows and the rest are deletes."""
+def _drain_session(rows: list[tuple[Any, ...]], _deletes: int) -> Any:
+    """A session listing grouped asks, then empty individual asks and deletes."""
     session = AsyncMock(spec=AsyncSession)
     listing = MagicMock()
     listing.all.return_value = rows
-    session.execute.side_effect = [listing, *(MagicMock() for _ in range(deletes))]
+    empty = MagicMock()
+    empty.all.return_value = []
+    reads = 0
+
+    async def execute(statement: Any) -> Any:
+        """Return the corresponding listing without confusing it with a delete."""
+        nonlocal reads
+        if isinstance(statement, sa.Delete):
+            return MagicMock()
+        reads += 1
+        return listing if reads == 1 else empty
+
+    session.execute.side_effect = execute
     return session
 
 
 def _deleted_ids(session: Any) -> list[list[int]]:
     """The ask ids each delete statement removed, in order."""
     deleted = []
-    for each in session.execute.await_args_list[1:]:
+    for each in session.execute.await_args_list:
+        if not isinstance(each.args[0], sa.Delete):
+            continue
         compiled = each.args[0].compile(dialect=postgresql.dialect())
         assert str(compiled).startswith("DELETE FROM gateway_sync_asks")
         deleted.append(next(v for v in compiled.params.values() if isinstance(v, list)))
@@ -841,7 +888,7 @@ def _deleted_ids(session: Any) -> list[list[int]]:
 
 
 async def test_nothing_asked_settles_nothing() -> None:
-    """An empty queue answers (False, False) after one read."""
+    """An empty queue answers (False, False) after grouped and individual reads."""
     session = _drain_session([], 0)
 
     result = await se_key_access.drain_sync_asks(
@@ -849,7 +896,482 @@ async def test_nothing_asked_settles_nothing() -> None:
     )
 
     assert result == (False, False)
-    assert session.execute.await_count == 1
+    assert session.execute.await_count == 2
+
+
+async def test_saved_key_ask_updates_live_and_retained_gateways() -> None:
+    """A key held on an older gateway follows its edit on both gateways."""
+    events: Events = []
+    credential = _credential()
+    held = _held(credential, gateway_id=A_OLD_GATEWAY, synced_name="anthro")
+    session = _drain_session(
+        [("saved_key", str(credential.credential_id), None, [1])], 1
+    )
+    session.get.side_effect = lambda model, *_a, **_k: {
+        UserCredential: credential,
+        GatewayKeyCredential: held,
+    }[model]
+    lifecycle = _lifecycle(events, frozenset({GATEWAY, A_OLD_GATEWAY}))
+
+    async def hold(name: str, route: Any, api_key: Any, *, gateway_id: str) -> None:
+        """Record which gateway receives the credential."""
+        events.append(("hold", gateway_id, name, api_key.get_secret_value()))
+
+    lifecycle.hold_saved_key = hold
+    result = await se_key_access.drain_sync_asks(
+        _sessions(session), lifecycle, _store(), byok_enabled=True
+    )
+
+    name = saved_key_credential_name(USER, "anthro")
+    assert result == (True, False)
+    assert events == [
+        ("hold", GATEWAY, name, "s3cret"),
+        ("hold", A_OLD_GATEWAY, name, "s3cret"),
+    ]
+    assert _deleted_ids(session) == [[1]]
+
+
+async def test_live_first_use_does_not_lose_the_retained_gateways_old_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An earlier first use must not hide an old name from the later worker ask."""
+    credential = _credential(label="new_name")
+    held = _held(credential, synced_name="old_name")
+    lifecycle = _lifecycle([], frozenset({GATEWAY, A_OLD_GATEWAY}))
+    calls: list[tuple[str, str, str]] = []
+
+    async def retire(name: str, *, gateway_id: str) -> None:
+        """Record the name blanked on a gateway."""
+        calls.append(("retire", gateway_id, name))
+
+    async def hold(name: str, route: Any, api_key: Any, *, gateway_id: str) -> None:
+        """Record the name written on a gateway."""
+        calls.append(("hold", gateway_id, name))
+
+    lifecycle.retire_saved_key, lifecycle.hold_saved_key = retire, hold
+    session = _vault([], credential, held)
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
+    )
+    await se_key_access.hold_on_first_use(
+        session, lifecycle, _store(), user_id=USER, name="new_name"
+    )
+    await se_key_access.settle_saved_key(
+        session,
+        lifecycle,
+        _store(),
+        credential.credential_id,
+        byok_enabled=True,
+        all_gateways=True,
+    )
+
+    old = saved_key_credential_name(USER, "old_name")
+    assert ("retire", A_OLD_GATEWAY, old) in calls
+
+
+async def test_first_use_with_a_pending_rename_asks_the_worker_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rename drained before registration must still reach the worker."""
+    credential = _credential(label="new_name")
+    held = _held(credential, synced_name="old_name")
+    session = _vault([], credential, held)
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
+    )
+
+    assert (
+        await se_key_access.hold_on_first_use(
+            session, _lifecycle([]), _store(), user_id=USER, name="old_name"
+        )
+        is None
+    )
+
+    asks = _added(session)
+    assert len(asks) == 1
+    assert isinstance(asks[0], GatewaySyncAsk)
+    assert (asks[0].kind, asks[0].subject) == (
+        "saved_key",
+        str(credential.credential_id),
+    )
+    assert session.commit.await_count == 2
+
+
+async def test_pending_saved_key_ask_returns_retryable_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A queued rename reports 503 until the worker can publish the new name."""
+    credential = _credential(label="new_name")
+    held = _held(credential, synced_name="old_name")
+    session = _vault([], credential, held)
+    events: Events = []
+    services = MagicMock()
+    services.settings.meter.gateway_hook_token = "local-token"
+    services.settings.cheaperinference_byok_enabled = True
+    services.gateway_route_lifecycle = _lifecycle(events)
+    services.secrets = _store()
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
+    )
+
+    with pytest.raises(HTTPException) as caught:
+        await internal_gateway.hold_saved_key(
+            internal_gateway.SavedKeyAsk(user_id=USER, name="new_name"),
+            session,
+            services,
+            token="local-token",
+        )
+
+    assert caught.value.status_code == 503
+    asks = _added(session)
+    assert len(asks) == 1
+    assert (asks[0].kind, asks[0].subject) == (
+        "saved_key",
+        str(credential.credential_id),
+    )
+    assert session.commit.await_count == 2
+    assert events == []
+
+
+@pytest.mark.parametrize("worker_first", [False, True])
+async def test_first_use_and_worker_preserve_the_old_name_until_all_retirements(
+    monkeypatch: pytest.MonkeyPatch, worker_first: bool
+) -> None:
+    """Either ordering retires the old name once per gateway and leaves the new name."""
+    credential = _credential(label="new_name")
+    held = _held(credential, synced_name="old_name")
+    lifecycle = _lifecycle([], frozenset({GATEWAY, A_OLD_GATEWAY}))
+    calls: list[tuple[str, str, str]] = []
+
+    async def retire(name: str, *, gateway_id: str) -> None:
+        """Record the name blanked on a gateway."""
+        calls.append(("retire", gateway_id, name))
+
+    async def hold(name: str, route: Any, api_key: Any, *, gateway_id: str) -> None:
+        """Record the name written on a gateway."""
+        calls.append(("hold", gateway_id, name))
+
+    lifecycle.retire_saved_key, lifecycle.hold_saved_key = retire, hold
+    session = _vault([], credential, held)
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
+    )
+
+    async def first_use() -> None:
+        """Perform the live-only callback."""
+        result = await se_key_access.hold_on_first_use(
+            session, lifecycle, _store(), user_id=USER, name="new_name"
+        )
+        assert result is (True if worker_first else None)
+
+    async def worker() -> None:
+        """Settle the already queued edit."""
+        await se_key_access.settle_saved_key(
+            session,
+            lifecycle,
+            _store(),
+            credential.credential_id,
+            byok_enabled=True,
+            all_gateways=True,
+        )
+
+    if worker_first:
+        await worker()
+        await first_use()
+    else:
+        await first_use()
+        assert held.synced_name == "old_name"
+        assert calls == []
+        await worker()
+
+    old = saved_key_credential_name(USER, "old_name")
+    assert [call for call in calls if call[0] == "retire"] == [
+        ("retire", GATEWAY, old),
+        ("retire", A_OLD_GATEWAY, old),
+    ]
+    assert held.synced_name == "new_name"
+
+
+async def test_first_use_followed_by_a_rename_retires_its_original_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A first-use name stays discoverable when the key is renamed before its ask."""
+    credential = _credential(label="first_name")
+    held = _held(credential, synced_name=None)
+    lifecycle = _lifecycle([], frozenset({GATEWAY, A_OLD_GATEWAY}))
+    calls: list[tuple[str, str, str]] = []
+
+    async def retire(name: str, *, gateway_id: str) -> None:
+        """Record the name blanked on a gateway."""
+        calls.append(("retire", gateway_id, name))
+
+    async def hold(name: str, route: Any, api_key: Any, *, gateway_id: str) -> None:
+        """Record the name written on a gateway."""
+        calls.append(("hold", gateway_id, name))
+
+    lifecycle.retire_saved_key, lifecycle.hold_saved_key = retire, hold
+    session = _vault([], credential, held)
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
+    )
+    assert await se_key_access.hold_on_first_use(
+        session, lifecycle, _store(), user_id=USER, name="first_name"
+    )
+    credential.label = "second_name"
+    await se_key_access.settle_saved_key(
+        session,
+        lifecycle,
+        _store(),
+        credential.credential_id,
+        byok_enabled=True,
+        all_gateways=True,
+    )
+
+    first = saved_key_credential_name(USER, "first_name")
+    assert ("retire", GATEWAY, first) in calls
+
+
+async def test_renames_around_first_use_and_revocation_leave_no_live_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pending rename does not create an untracked credential before revocation."""
+    credential = _credential(label="second_name")
+    held = _held(credential, synced_name="first_name")
+    lifecycle = _lifecycle([], frozenset({GATEWAY, A_OLD_GATEWAY}))
+    first = saved_key_credential_name(USER, "first_name")
+    second = saved_key_credential_name(USER, "second_name")
+    third = saved_key_credential_name(USER, "third_name")
+    live = {(GATEWAY, first), (A_OLD_GATEWAY, first)}
+
+    async def retire(name: str, *, gateway_id: str) -> None:
+        """Blank a name on one gateway."""
+        live.discard((gateway_id, name))
+
+    async def hold(name: str, route: Any, api_key: Any, *, gateway_id: str) -> None:
+        """Hold a name on one gateway."""
+        live.add((gateway_id, name))
+
+    lifecycle.retire_saved_key, lifecycle.hold_saved_key = retire, hold
+    session = _vault([], credential, held)
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
+    )
+    await se_key_access.hold_on_first_use(
+        session, lifecycle, _store(), user_id=USER, name="second_name"
+    )
+    assert (GATEWAY, second) not in live
+    credential.label = "third_name"
+    await se_key_access.settle_saved_key(
+        session,
+        lifecycle,
+        _store(),
+        credential.credential_id,
+        byok_enabled=True,
+        all_gateways=True,
+    )
+    credential.revoked_at = NOW
+    await se_key_access.settle_saved_key(
+        session,
+        lifecycle,
+        _store(),
+        credential.credential_id,
+        byok_enabled=True,
+        all_gateways=True,
+    )
+    assert not {name for _, name in live} & {first, second, third}
+
+
+async def test_first_use_write_overtaken_by_a_rename_does_not_leave_old_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A first-use write landing after a rename worker cannot revive its old name."""
+    credential = _credential(label="first_name")
+    held = _held(credential, synced_name="first_name")
+    lifecycle = _lifecycle([], frozenset({GATEWAY, A_OLD_GATEWAY}))
+    first = saved_key_credential_name(USER, "first_name")
+    live: set[tuple[str, str]] = set()
+
+    async def retire(name: str, *, gateway_id: str) -> None:
+        """Blank a name on one gateway."""
+        live.discard((gateway_id, name))
+
+    async def hold(name: str, route: Any, api_key: Any, *, gateway_id: str) -> None:
+        """The worker finishes the rename before the first live write lands."""
+        if name == first:
+            credential.label = "second_name"
+            held.synced_name = "second_name"
+        live.add((gateway_id, name))
+
+    lifecycle.retire_saved_key, lifecycle.hold_saved_key = retire, hold
+    session = _vault([], credential, held)
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
+    )
+    await se_key_access.hold_on_first_use(
+        session, lifecycle, _store(), user_id=USER, name="first_name"
+    )
+    assert (GATEWAY, first) not in live
+
+
+async def test_first_use_reports_failure_to_blank_its_superseded_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed live blank is reported instead of returning a successful callback."""
+    credential = _credential(label="first_name")
+    held = _held(credential, synced_name="first_name")
+    lifecycle = _lifecycle([], frozenset({GATEWAY, A_OLD_GATEWAY}))
+
+    async def hold(name: str, route: Any, api_key: Any, *, gateway_id: str) -> None:
+        """A worker finishes a rename before this write returns."""
+        credential.label = "second_name"
+        held.synced_name = "second_name"
+
+    async def retire(name: str, *, gateway_id: str) -> None:
+        """The gateway refuses the cleanup."""
+        raise RuntimeError("cleanup unavailable")
+
+    lifecycle.retire_saved_key, lifecycle.hold_saved_key = retire, hold
+    session = _vault([], credential, held)
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
+    )
+    with pytest.raises(RuntimeError, match="cleanup unavailable"):
+        await se_key_access.hold_on_first_use(
+            session, lifecycle, _store(), user_id=USER, name="first_name"
+        )
+
+
+async def test_first_use_write_overtaken_by_revocation_does_not_revive_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A first-use write landing after revocation is blanked on live."""
+    credential = _credential(label="first_name")
+    held = _held(credential, synced_name="first_name")
+    lifecycle = _lifecycle([], frozenset({GATEWAY, A_OLD_GATEWAY}))
+    first = saved_key_credential_name(USER, "first_name")
+    live: set[tuple[str, str]] = set()
+
+    async def retire(name: str, *, gateway_id: str) -> None:
+        """Blank a name on one gateway."""
+        live.discard((gateway_id, name))
+
+    async def hold(name: str, route: Any, api_key: Any, *, gateway_id: str) -> None:
+        """The worker finishes revocation before this live write returns."""
+        credential.revoked_at = NOW
+        live.add((gateway_id, name))
+
+    lifecycle.retire_saved_key, lifecycle.hold_saved_key = retire, hold
+    session = _vault([], credential, held)
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
+    )
+    await se_key_access.hold_on_first_use(
+        session, lifecycle, _store(), user_id=USER, name="first_name"
+    )
+    assert (GATEWAY, first) not in live
+
+
+async def test_partial_rename_keeps_old_name_until_every_gateway_is_blank() -> None:
+    """A failed old-name blank keeps the ask and the name needed for retry."""
+    credential = _credential(label="new_name")
+    held = _held(credential, gateway_id=A_OLD_GATEWAY, synced_name="old_name")
+    lifecycle = _lifecycle([], frozenset({GATEWAY, A_OLD_GATEWAY}))
+    calls: list[tuple[str, str, str]] = []
+    failing = {A_OLD_GATEWAY}
+
+    async def retire(name: str, *, gateway_id: str) -> None:
+        """Record a blank and fail the chosen gateway."""
+        calls.append(("retire", gateway_id, name))
+        if gateway_id in failing:
+            raise RuntimeError("gateway unavailable")
+
+    async def hold(name: str, route: Any, api_key: Any, *, gateway_id: str) -> None:
+        """Record a successful write."""
+        calls.append(("hold", gateway_id, name))
+
+    lifecycle.retire_saved_key, lifecycle.hold_saved_key = retire, hold
+    rows = [("saved_key", str(credential.credential_id), None, [1])]
+
+    def session_for_ask() -> Any:
+        """Return a drain session with the saved credential and held row."""
+        session = _drain_session(rows, 1)
+        session.get.side_effect = lambda model, *_a, **_k: {
+            UserCredential: credential,
+            GatewayKeyCredential: held,
+        }[model]
+        return session
+
+    first = session_for_ask()
+    result = await se_key_access.drain_sync_asks(
+        _sessions(first), lifecycle, _store(), byok_enabled=True
+    )
+    old = saved_key_credential_name(USER, "old_name")
+    assert result == (True, True)
+    assert calls == [("retire", GATEWAY, old), ("retire", A_OLD_GATEWAY, old)]
+    assert held.synced_name == "old_name"
+    assert first.execute.await_count == 2
+
+    calls.clear()
+    failing.clear()
+    retry = session_for_ask()
+    result = await se_key_access.drain_sync_asks(
+        _sessions(retry), lifecycle, _store(), byok_enabled=True
+    )
+    new = saved_key_credential_name(USER, "new_name")
+    assert result == (True, False)
+    assert calls == [
+        ("retire", GATEWAY, old),
+        ("retire", A_OLD_GATEWAY, old),
+        ("hold", GATEWAY, new),
+        ("hold", A_OLD_GATEWAY, new),
+    ]
+    assert held.synced_name == "new_name"
+    assert _deleted_ids(retry) == [[1]]
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+async def test_a_failed_gateway_write_attempts_and_blanks_all_targets(
+    revoked: bool,
+) -> None:
+    """A failure on one gateway does not stop the worker trying the others."""
+    credential = _credential(revoked_at=NOW if revoked else None)
+    held = _held(credential, synced_name="anthro")
+    lifecycle = _lifecycle([], frozenset({GATEWAY, A_OLD_GATEWAY}))
+    calls: list[tuple[str, str]] = []
+
+    async def retire(name: str, *, gateway_id: str) -> None:
+        """Record a blank and fail the live gateway for a revoke."""
+        calls.append(("retire", gateway_id))
+        if revoked and gateway_id == GATEWAY:
+            raise RuntimeError("gateway unavailable")
+
+    async def hold(name: str, route: Any, api_key: Any, *, gateway_id: str) -> None:
+        """Fail the live write after recording it."""
+        calls.append(("hold", gateway_id))
+        if gateway_id == GATEWAY:
+            raise RuntimeError("gateway unavailable")
+
+    lifecycle.retire_saved_key, lifecycle.hold_saved_key = retire, hold
+    with pytest.raises(RuntimeError, match="gateway unavailable"):
+        await se_key_access._apply(
+            _vault([], credential, held),
+            lifecycle,
+            _store(),
+            credential,
+            held,
+            None,
+            all_gateways=True,
+        )
+
+    if revoked:
+        assert calls == [("retire", GATEWAY), ("retire", A_OLD_GATEWAY)]
+    else:
+        assert calls == [
+            ("hold", GATEWAY),
+            ("hold", A_OLD_GATEWAY),
+            ("retire", GATEWAY),
+            ("retire", A_OLD_GATEWAY),
+        ]
 
 
 async def test_each_ask_goes_to_its_settler_and_its_rows_are_deleted(
@@ -874,7 +1396,7 @@ async def test_each_ask_goes_to_its_settler_and_its_rows_are_deleted(
 
     assert result == (True, False)
     saved.assert_awaited_once_with(
-        session, lifecycle, store, credential_id, byok_enabled=False
+        session, lifecycle, store, credential_id, byok_enabled=False, all_gateways=True
     )
     switch.assert_awaited_once_with(session, lifecycle, USER)
     stop.assert_awaited_once_with(session, lifecycle, PREFIX, "https://se.test")
@@ -1018,3 +1540,223 @@ async def test_without_a_listener_the_loop_runs_no_pass(
 
     assert (delays, passes) == ([None], [0])
     drain.assert_not_awaited()
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+async def test_write_ask_retires_superseded_name_on_its_recorded_gateway(
+    monkeypatch: pytest.MonkeyPatch, revoked: bool
+) -> None:
+    """A renamed or revoked write asks the worker to blank that name and gateway."""
+    credential = _credential(label="second_name", revoked_at=NOW if revoked else None)
+    session = _vault([], credential, _held(credential, synced_name="second_name"))
+    lifecycle = _lifecycle([])
+    lifecycle.retire_saved_key = AsyncMock()
+    monkeypatch.setattr(se_key_access, "_live_saved_key", AsyncMock(return_value=None))
+    ask = SimpleNamespace(
+        subject=str(credential.credential_id),
+        gateway_id=A_OLD_GATEWAY,
+        saved_key_name="first_name",
+        ask_id=1,
+        write_settled_at=NOW,
+    )
+    await se_key_access._settle_saved_key_write(session, lifecycle, ask)
+    lifecycle.retire_saved_key.assert_awaited_once_with(
+        saved_key_credential_name(USER, "first_name"), gateway_id=A_OLD_GATEWAY
+    )
+
+
+async def test_write_ask_for_name_renamed_back_does_not_blank_it() -> None:
+    """An old obligation does not blank the key's current live name."""
+    credential = _credential(label="first_name")
+    session = _vault([], credential, _held(credential, synced_name="first_name"))
+    lifecycle = _lifecycle([])
+    lifecycle.retire_saved_key = AsyncMock()
+    ask = SimpleNamespace(
+        subject=str(credential.credential_id),
+        gateway_id=GATEWAY,
+        saved_key_name="first_name",
+        ask_id=1,
+        write_settled_at=NOW,
+    )
+    await se_key_access._settle_saved_key_write(session, lifecycle, ask)
+    lifecycle.retire_saved_key.assert_not_awaited()
+
+
+async def test_write_ask_does_not_blank_name_held_by_another_live_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A replacement held on the gateway keeps its name during stale cleanup."""
+    credential = _credential(label="new_name")
+    replacement = _credential(label="first_name")
+    session = _vault([], credential, _held(credential, synced_name="new_name"))
+    replacement_held = _held(
+        replacement, gateway_id=GATEWAY, synced_name="first_name", registered_at=NOW
+    )
+    session.get.side_effect = lambda model, key, **_kw: (
+        credential if model is UserCredential else replacement_held
+    )
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=replacement)
+    )
+    lifecycle = _lifecycle([])
+    lifecycle.retire_saved_key = AsyncMock()
+    ask = SimpleNamespace(
+        subject=str(credential.credential_id),
+        gateway_id=GATEWAY,
+        saved_key_name="first_name",
+        ask_id=1,
+        write_settled_at=NOW,
+    )
+    await se_key_access._settle_saved_key_write(session, lifecycle, ask)
+    lifecycle.retire_saved_key.assert_not_awaited()
+
+
+async def test_write_ask_drain_keeps_failed_row_and_processes_other_gateway(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each named ask is attempted separately; only a successful one is deleted."""
+    first = SimpleNamespace(ask_id=1, gateway_id=GATEWAY, saved_key_name="one")
+    second = SimpleNamespace(ask_id=2, gateway_id=A_OLD_GATEWAY, saved_key_name="two")
+    session = _session([])
+    rows = MagicMock()
+    rows.all.return_value = [first, second]
+    session.execute.return_value = rows
+    settle = AsyncMock(side_effect=[RuntimeError("unreachable"), True])
+    monkeypatch.setattr(se_key_access, "_settle_saved_key_write", settle, raising=False)
+    worked, failed = await se_key_access._drain_saved_key_writes(
+        _sessions(session), _lifecycle([])
+    )
+    assert (worked, failed) == (True, True)
+    assert [call.args[2].ask_id for call in settle.await_args_list] == [1, 2]
+    deletes = [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if call.args[0].is_delete
+    ]
+    assert len(deletes) == 1
+    assert 2 in deletes[0].compile().params.values()
+    assert 1 not in deletes[0].compile().params.values()
+
+
+async def test_inflight_first_use_survives_worker_blank_until_hold_window_passes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rename drain retains an in-flight write through a crash before settlement."""
+    credential = _credential(label="second_name")
+    session = _vault([], credential, _held(credential, synced_name="second_name"))
+    lifecycle = _lifecycle([])
+    lifecycle.retire_saved_key = AsyncMock()
+    monkeypatch.setattr(se_key_access, "_live_saved_key", AsyncMock(return_value=None))
+    ask = SimpleNamespace(
+        subject=str(credential.credential_id),
+        gateway_id=GATEWAY,
+        saved_key_name="first_name",
+        ask_id=1,
+        write_settled_at=None,
+        deadline_elapsed=False,
+    )
+    assert not await se_key_access._settle_saved_key_write(session, lifecycle, ask)
+    ask.deadline_elapsed = True
+    assert await se_key_access._settle_saved_key_write(session, lifecycle, ask)
+    assert lifecycle.retire_saved_key.await_count == 2
+
+
+async def test_unknown_gateway_ask_is_not_dispatched_or_deleted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unfamiliar ask remains for a later worker that understands it."""
+    session = AsyncMock(spec=AsyncSession)
+    seen: list[Any] = []
+    unknown = ("future_kind", "some-subject", GATEWAY, [99])
+
+    async def execute(statement: Any) -> Any:
+        """Model database selection using the query's allowed kind parameters."""
+        seen.append(statement)
+        result = MagicMock()
+        if isinstance(statement, sa.Delete):
+            return result
+        params = statement.compile(dialect=postgresql.dialect()).params.values()
+        allowed = next((value for value in params if isinstance(value, list)), None)
+        result.all.return_value = (
+            [unknown]
+            if len(seen) == 1 and (allowed is None or unknown[0] in allowed)
+            else []
+        )
+        return result
+
+    session.execute.side_effect = execute
+    stop = AsyncMock()
+    monkeypatch.setattr(se_key_access, "stop_se_key", stop)
+    assert await se_key_access.drain_sync_asks(
+        _sessions(session), _lifecycle([]), _store(), byok_enabled=True
+    ) == (False, False)
+    stop.assert_not_awaited()
+    assert not any(isinstance(statement, sa.Delete) for statement in seen)
+
+
+async def test_write_ask_for_deleted_credential_is_removed_without_backoff() -> None:
+    """A deleted credential cannot leave its durable write ask retrying forever."""
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = None
+    listing = MagicMock()
+    listing.all.return_value = [
+        SimpleNamespace(
+            ask_id=41,
+            subject=str(uuid4()),
+            gateway_id=GATEWAY,
+            saved_key_name="old_name",
+            write_settled_at=None,
+            deadline_elapsed=False,
+        )
+    ]
+    session.execute.return_value = listing
+    worked, failed = await se_key_access._drain_saved_key_writes(
+        _sessions(session), _lifecycle([])
+    )
+    assert (worked, failed) == (True, False)
+    deletes = [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if isinstance(call.args[0], sa.Delete)
+    ]
+    assert len(deletes) == 1
+    assert 41 in deletes[0].compile().params.values()
+
+
+@pytest.mark.parametrize(
+    ("settled_at", "expired", "should_delete"),
+    [(NOW, False, True), (None, True, True), (None, False, False)],
+)
+async def test_live_write_ask_is_removed_only_when_settled_or_expired(
+    settled_at: datetime | None, expired: bool, should_delete: bool
+) -> None:
+    """A live name keeps its value while its completed write ask is removed."""
+    credential = _credential(label="first_name")
+    session = _vault([], credential, _held(credential, synced_name="first_name"))
+    listing = MagicMock()
+    listing.all.return_value = [
+        SimpleNamespace(
+            ask_id=54,
+            subject=str(credential.credential_id),
+            gateway_id=GATEWAY,
+            saved_key_name="first_name",
+            write_settled_at=settled_at,
+            deadline_elapsed=expired,
+        )
+    ]
+    session.execute.side_effect = None
+    session.execute.return_value = listing
+    lifecycle = _lifecycle([])
+    lifecycle.retire_saved_key = AsyncMock()
+    assert await se_key_access._drain_saved_key_writes(
+        _sessions(session), lifecycle
+    ) == (should_delete, False)
+    deletes = [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if isinstance(call.args[0], sa.Delete)
+    ]
+    assert len(deletes) == int(should_delete)
+    if should_delete:
+        assert 54 in deletes[0].compile().params.values()
+    lifecycle.retire_saved_key.assert_not_awaited()

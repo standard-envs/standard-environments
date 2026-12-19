@@ -140,19 +140,26 @@ class LiteLlmRouteLifecycle:
         await self._proxy.delete_model(alias)
 
     async def hold_saved_key(
-        self, name: str, route: SavedKeyRoute, api_key: SecretStr
+        self,
+        name: str,
+        route: SavedKeyRoute,
+        api_key: SecretStr,
+        *,
+        gateway_id: str | None = None,
     ) -> None:
         """Create or overwrite the credential *name* with this saved key, its base URL
         and provider, which LiteLLM's hook reads on every call."""
-        await self._proxy.set_named_credential(
+        await self._proxy_for(gateway_id or self.gateway_id).set_named_credential(
             name,
             {"api_key": api_key.get_secret_value(), "api_base": route.api_base},
             info={"ge_entry": route.entry},
         )
 
-    async def retire_saved_key(self, name: str) -> None:
+    async def retire_saved_key(
+        self, name: str, *, gateway_id: str | None = None
+    ) -> None:
         """Blank the credential; a deleted one is fetched again on the next call."""
-        await self._proxy.set_named_credential(
+        await self._proxy_for(gateway_id or self.gateway_id).set_named_credential(
             name, {"api_key": REVOKED_CREDENTIAL_VALUE}, info={}
         )
 
