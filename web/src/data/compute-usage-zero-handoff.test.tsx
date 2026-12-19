@@ -18,7 +18,7 @@ vi.mock("@/lib/zero-reads", () => ({
   useZeroComputeUsageAttempts: () => replica.attempts.length > 0 ? replica.attempts[0] : (Array.isArray(replica.answer) ? [] : replica.answer),
   isZeroRevoked: (value: unknown) => typeof value === "object" && value !== null && "zeroReadRevokedAt" in value,
 }));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); replica.view = []; replica.attempts = []; replica.markups = []; });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); replica.view = []; replica.attempts = []; replica.markups = []; });
 
 // Review finding (#3311, test callbacks need docstrings) does not hold: a test's name describes its case, as in most of the repo's tests.
 it("uses REST when Zero is unavailable", async () => {
@@ -342,6 +342,8 @@ function makeMonthDoc(estimate: number) {
 }
 
 it("refetches an out-of-step REST attempts fallback when the live month document or active markup changes", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
   replica.answer = [{ id: "months", ready: true, ownerKey: "audience:owner", monthIndex: [{ month: "2026-11", closed: false, latest_usage_date: null }] }];
   replica.view = [makeMonthDoc(10)];
   replica.markups = [[{ markupId: "m1", multiplier: "1.5", effectiveFrom: "2026-08-01", ownerKey: "audience:owner" }]];

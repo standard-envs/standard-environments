@@ -201,6 +201,8 @@ it("reads REST for a month Zero's query would refuse, so the page shows the rout
 });
 
 it("serves a person's features and attempts from Zero with no billing GETs and exact half-up prices", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
   const reads = billingReads();
   const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
   const hook = renderHook(() => ({
@@ -225,6 +227,8 @@ it("serves a person's features and attempts from Zero with no billing GETs and e
 });
 
 it("updates features and attempts live with no GET when stored rows or the active markup change", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
   const reads = billingReads();
   const query = { month: "2026-11", userId: "alice", feature: "harbor_run", sort: "estimate" as const, page: 1 };
   const hook = renderHook(() => ({
@@ -454,4 +458,46 @@ it.each([["through a connecting read", true], ["directly", false]])("switches RE
   await settle(() => hook.result.current);
   expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([1, 1]);
   client.clear();
+});
+
+it("drops cached REST rows on a Zero refusal so a later pending state stays empty", async () => {
+  replica.state = undefined as never;
+  const read = vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([{ feature: "harbor_run" }] as never);
+  const hook = renderHook(() => useUsageFeatures("2026-11", "alice"), { wrapper: wrapper() });
+  await waitFor(() => expect(hook.result.current.data).toEqual([{ feature: "harbor_run" }]));
+
+  replica.state = [];
+  hook.rerender();
+  expect(hook.result.current.data).toBeUndefined();
+
+  replica.state = ZERO_PENDING as never;
+  hook.rerender();
+  expect(hook.result.current.data).toBeUndefined();
+  await settle(() => [hook.result.current]);
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it("drops unmounted compute-usage REST keys on a Zero refusal so switching back while pending stays empty", async () => {
+  replica.state = undefined as never;
+  vi.spyOn(api, "fetchUsageFeatures").mockImplementation(async (_month, userId) => [{ feature: `${userId}_run` }] as never);
+  const hook = renderHook(({ userId }: { userId: string }) => useUsageFeatures("2026-11", userId), {
+    wrapper: wrapper(),
+    initialProps: { userId: "alice" },
+  });
+  await waitFor(() => expect(hook.result.current.data).toEqual([{ feature: "alice_run" }]));
+
+  hook.rerender({ userId: "bob" });
+  await waitFor(() => expect(hook.result.current.data).toEqual([{ feature: "bob_run" }]));
+
+  replica.state = [];
+  hook.rerender({ userId: "bob" });
+  expect(hook.result.current.data).toBeUndefined();
+
+  replica.state = ZERO_PENDING as never;
+  hook.rerender({ userId: "bob" });
+  expect(hook.result.current.data).toBeUndefined();
+
+  hook.rerender({ userId: "alice" });
+  expect(hook.result.current.data).toBeUndefined();
+  await settle(() => [hook.result.current]);
 });

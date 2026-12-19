@@ -1,0 +1,33 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agy/t35-compute-usage-refusal-clock"
+  at: "2026-12-19T13:00:14.037979Z"
+  kind: reread
+  status: pass
+  method: "Compared \"The month close and the owner's page\" (lines 461-487) against web/src/data/compute-usage-hooks.ts (lines 191-213); other sections were not reread."
+  details: "useBooksQuery now resets cached REST queries on Zero refusal as well as Zero answer, matching the documented fallback rule."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/t35-compute-usage-refusal-clock"
+  at: "2026-12-19T13:00:16.569868Z"
+  kind: reread
+  status: pass
+  method: "Compared the \"Compute usage\" section (lines 889-892) against web/src/data/compute-usage-hooks.ts (lines 191-213), compute-usage-zero.test.tsx, and compute-usage-zero-handoff.test.tsx; other sections were not reread."
+  details: "Updated line 891 to state that REST copies are dropped once Zero answers or refuses."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/t35-compute-usage-refusal-clock"
+  at: "2026-12-19T13:01:19.897748Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for useBooksQuery, compute-usage, and resetQueries (0 matches); neither note was reread."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agy/t35-compute-usage-refusal-clock"
+  at: "2026-12-19T13:01:19.897748Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for useBooksQuery, compute-usage, and resetQueries (0 matches); neither note was reread."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/t35-compute-usage-refusal-clock"
+  at: "2026-12-19T13:14:43.840832Z"
+  kind: reread
+  status: pass
+  method: "Compared the \"Compute usage\" section (lines 889-892) against web/src/data/compute-usage-hooks.ts (lines 191-214), compute-usage-zero.test.tsx, and compute-usage-zero-handoff.test.tsx; other sections were not reread."
+  details: "Updated line 891 to state that REST copies are dropped once Zero answers (by key prefix for attempts) or across all compute-usage keys on refusal."
