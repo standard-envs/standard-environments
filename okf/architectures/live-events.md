@@ -1824,7 +1824,9 @@ authorization and durable evidence rules.
   generation or the attempt, or until the stream itself fails (a refused grant), which ends the
   wait at once with its error. Since 2026-12-18 both scripts first stop the agent over IAP SSH
   under its lock (`/run/ge-release.lock`, held by each main VM pass, or Zero's swap lock), write,
-  then restart it, so its start pass reads the object itself; a failed restart is tried once more
+  then restart it, so its start pass reads the object itself. Each wait on that lock ends at the
+  script's report deadline (`flock -w`, exit 75); a pass still holding it leaves the agent running,
+  so the script writes and waits without a restart (2026-12-19). A failed restart is tried once more
   as the script exits, and Zero's is queued, since its agent starts after `ge-zero.service`, whose
   start takes the swap lock. The VM's containers share its
   account and can take a wake, which then decides a release only when that SSH call failed (the

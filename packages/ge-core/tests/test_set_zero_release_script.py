@@ -15,17 +15,18 @@ BUCKET = "general-envs-poc-20260824-main-vm-release"
 IMAGE = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/zero@sha256:" + "a" * 64
 COMMIT = "2" * 40
 REPORTS = "projects/general-envs-poc-20260824/subscriptions/ge-dev-zero-release-reports"
-STOP = "sudo flock /run/ge-zero-swap.lock systemctl stop ge-zero-release"
-RESTART = (
-    "sudo flock /run/ge-zero-swap.lock systemctl restart --no-block ge-zero-release"
-)
+# Each wait on the swap lock ends at the script's report deadline (600 s by default).
+LOCK = "sudo flock -w 600 -E 75 /run/ge-zero-swap.lock"
+STOP = f"{LOCK} systemctl stop ge-zero-release"
+RESTART = f"{LOCK} systemctl restart --no-block ge-zero-release"
 SSH = (
     "compute ssh ge-dev-zero --zone us-east1-b --tunnel-through-iap --quiet"
     " --ssh-flag=-oBatchMode=yes --command "
 )
 
 # Each call logs its credential overrides. `storage cp` keeps what it is given and fails
-# while $FAKE_VM/cp-fails exists; `compute ssh` fails while $FAKE_VM/ssh-fails does.
+# while $FAKE_VM/cp-fails exists; `compute ssh` fails while $FAKE_VM/ssh-fails does,
+# and a stop answers flock's lock-wait expiry (75) while $FAKE_VM/lock-held does.
 FAKE_GCLOUD = """#!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >>"$FAKE_VM/calls"
@@ -46,6 +47,7 @@ case "$*" in
   "compute ssh "*)
     echo "ssh $overrides" >>"$FAKE_VM/credentials"
     [[ ! -f "$FAKE_VM/ssh-fails" ]] || exit 1
+    [[ "$*" != *"systemctl stop"* || ! -f "$FAKE_VM/lock-held" ]] || exit 75
     # One restart fails while $FAKE_VM/restart-fails-once exists.
     if [[ "$*" == *restart* && -f "$FAKE_VM/restart-fails-once" ]]; then
       rm "$FAKE_VM/restart-fails-once"
@@ -147,9 +149,7 @@ def test_the_restart_is_queued_so_the_swap_lock_never_waits_on_zero_starting(
     done = _run(vm)
 
     assert done.returncode == 0, done.stderr
-    assert vm.sequence()[2] == (
-        "sudo flock /run/ge-zero-swap.lock systemctl restart --no-block ge-zero-release"
-    )
+    assert vm.sequence()[2] == (f"{LOCK} systemctl restart --no-block ge-zero-release")
 
 
 def test_a_failed_restart_is_tried_again_on_exit(vm: VM) -> None:
@@ -179,6 +179,20 @@ def test_deploy_and_a_hand_release_each_wait_on_their_own_subscription(
 
     assert done.returncode == 0, done.stderr
     assert (vm.root / "subscription").read_text() == subscription
+
+
+def test_a_stop_that_waits_out_the_pass_lock_writes_and_waits_without_a_restart(
+    vm: VM,
+) -> None:
+    """A swap holding the lock past the deadline leaves the agent running, so the write
+    still wakes it and no restart waits on that lock again."""
+    (vm.root / "lock-held").touch()
+
+    done = _run(vm)
+
+    assert done.returncode == 0, done.stderr
+    assert vm.sequence() == [STOP, "upload", "wait"]
+    assert "a swap on ge-dev-zero held /run/ge-zero-swap.lock for 600s" in done.stderr
 
 
 def test_a_failed_ssh_warns_and_the_release_still_goes_through_the_wake(vm: VM) -> None:

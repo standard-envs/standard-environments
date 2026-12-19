@@ -27,10 +27,13 @@ on_vm() {
     --ssh-flag=-oBatchMode=yes --command "$1" </dev/null
 }
 
+# A command run on the VM under the swap lock, whose wait ends at this script's report deadline with 75.
+locked() { on_vm "sudo flock -w ${TIMEOUT} -E 75 /run/ge-zero-swap.lock systemctl $1"; }
+
 # Run the agent stopped for the write again; its start pass reads zero.json. A failed restart leaves `stopped` set
 # for the exit trap. The restart is queued, since ge-zero-release starts after ge-zero.service, whose start takes this lock.
 start_agent() {
-  if on_vm "sudo flock /run/ge-zero-swap.lock systemctl restart --no-block ge-zero-release"; then
+  if locked "restart --no-block ge-zero-release"; then
     stopped=""
   else
     echo "set-zero-release: could not restart ge-zero-release on ${instance}; a stopped agent takes no wake" >&2
@@ -40,17 +43,20 @@ stopped=""
 trap '[[ -z "${stopped}" ]] || start_agent' EXIT
 trap 'exit 1' INT TERM
 
-# A container holding the VM's account can take the bucket's wake (release_events.tf), so the agent
-# stops, after any swap under way, until the write is made; any exit from here starts it again.
+# A container holding the VM's account can take the bucket's wake (release_events.tf), so the agent stops,
+# after any swap under way, until the write is made; an agent stopped here starts again on any exit.
 stopped=1
-on_vm "sudo flock /run/ge-zero-swap.lock systemctl stop ge-zero-release" \
-  || echo "set-zero-release: could not stop ge-zero-release on ${instance}; the write still wakes it" >&2
+locked "stop ge-zero-release" || case $? in
+  75) stopped=""
+    echo "set-zero-release: a swap on ${instance} held /run/ge-zero-swap.lock for ${TIMEOUT}s; the write still wakes it" >&2 ;;
+  *) echo "set-zero-release: could not stop ge-zero-release on ${instance}; the write still wakes it" >&2 ;;
+esac
 
 # Each write is its own attempt, so the agent retries a digest that failed for this commit.
 attempt="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 jq -cn --arg image "${image}" --arg commit "${commit}" --arg attempt "${attempt}" \
   '{image: $image, commit: $commit, attempt: $attempt}' | gcloud storage cp - "gs://${bucket}/zero.json"
-start_agent
+[[ -z "${stopped}" ]] || start_agent
 
 # A failed swap is not ended early: a report may be an earlier attempt's, and the agent retries
 # a transient failure, so no report ends the wait early; the deadline or a broken stream does.

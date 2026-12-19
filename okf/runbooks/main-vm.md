@@ -818,8 +818,12 @@ through the API. [Zero 1.12 release notes](https://zero.rocicorp.dev/docs/releas
 `~/.cache/ge-ops/`, removed on exit (a killed run's files are cleared by the next run: by the owner pid in their names, or once they are a day old), and writes `release.json` only if its generation is still the one it read,
 so a Mac release and a merge's never overwrite each other (the loser exits with
 "another release was written"). Before the write it stops `ge-release` over IAP SSH as your own
-login (in Deploy, beast's), with `sudo flock /run/ge-release.lock systemctl stop ge-release`, which
-waits for a pass under way. After the write, whatever it answered, it restarts the agent, whose
+login (in Deploy, beast's), with `sudo flock -w <deadline> -E 75 /run/ge-release.lock systemctl stop
+ge-release`, which waits for a pass under way up to the script's report deadline
+(`GE_RELEASE_TIMEOUT_SECONDS`, 900 s), as the restart's wait on that lock does. A pass still holding
+the lock then leaves the agent running: flock exits 75, the script says so, writes and waits, and
+does not restart it (2026-12-19). After the write, whatever it answered, it restarts an agent it
+stopped, whose
 start pass reads `release.json` itself: a container on the VM shares its account and can take the
 bucket's wake. An SSH call that fails prints a warning, and the release then rests on that wake
 (2026-12-18, STA-1058); a restart that fails is tried once more as the script exits, since a

@@ -39,6 +39,7 @@ def _release(commit: str, digest: str) -> str:
 
 # The token, the VM's metadata ($FAKE_VM/reports names its report subscription) and SSH,
 # failing while $FAKE_VM/ssh-fails exists; token and SSH calls log their overrides.
+# A stop answers flock's lock-wait expiry (75) while $FAKE_VM/lock-held exists.
 FAKE_GCLOUD = """#!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >>"$FAKE_VM/calls"
@@ -51,6 +52,7 @@ case "$*" in
   "compute ssh "*)
     echo "ssh $overrides" >>"$FAKE_VM/credentials"
     [[ ! -f "$FAKE_VM/ssh-fails" ]] || exit 1
+    [[ "$*" != *"systemctl stop"* || ! -f "$FAKE_VM/lock-held" ]] || exit 75
     # One restart fails while $FAKE_VM/restart-fails-once exists.
     if [[ "$*" == *restart* && -f "$FAKE_VM/restart-fails-once" ]]; then
       rm "$FAKE_VM/restart-fails-once"
@@ -205,8 +207,9 @@ def _run(vm: VM, release: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-STOP = "sudo flock /run/ge-release.lock systemctl stop ge-release"
-RESTART = "sudo flock /run/ge-release.lock systemctl restart ge-release"
+# Each wait on the pass lock ends at the script's report deadline (30 s here).
+STOP = "sudo flock -w 30 -E 75 /run/ge-release.lock systemctl stop ge-release"
+RESTART = "sudo flock -w 30 -E 75 /run/ge-release.lock systemctl restart ge-release"
 SSH = (
     "compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap --quiet"
     " --ssh-flag=-oBatchMode=yes --command "
@@ -280,6 +283,22 @@ def test_deploy_and_a_hand_release_each_wait_on_their_own_subscription(
     assert done.returncode == 0, done.stderr
     waits = (Path(vm.env["FAKE_VM"]) / "waits").read_text().splitlines()
     assert waits == [f"{subscription} --timeout 30 --generation {vm.bucket.generation}"]
+
+
+def test_a_stop_that_waits_out_the_pass_lock_writes_and_waits_without_a_restart(
+    vm: VM,
+) -> None:
+    """A pass holding the lock past the deadline leaves the agent running, so the write
+    still wakes it and no restart waits on that lock again."""
+    (Path(vm.env["FAKE_VM"]) / "lock-held").touch()
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+    vm.bucket.next_report = "2222222 healthy"
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 0, done.stderr
+    assert _sequence(vm) == [STOP, "upload", "wait"]
+    assert "a pass on ge-dev-main held /run/ge-release.lock for 30s" in done.stderr
 
 
 def test_a_failed_ssh_warns_and_the_release_still_goes_through_the_wake(vm: VM) -> None:
