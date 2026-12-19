@@ -107,9 +107,8 @@ def test_live_paths_read_uncommitted_manifests(tmp_path, monkeypatch) -> None:
 def test_live_and_head_select_the_same_paths_for_one_tree(
     tmp_path, monkeypatch
 ) -> None:
-    """One committed tree gives one list in both modes: an external plugin ships its
-    manifest only, a shared name two plugins bake once, a nested manifest not at all,
-    and `alpha-two` lists before `alpha`, as git sorts it."""
+    """One tree, one list in both modes: an external plugin ships its manifest only, a
+    shared name bakes once, a nested one is skipped, `alpha-two` precedes `alpha`."""
     module = _load("hosted_image_plugins")
     _repo_with(
         tmp_path,
