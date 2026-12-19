@@ -375,7 +375,7 @@ def test_task_fork_server_refusals_show_detail(platform, status, detail, hint) -
 def test_task_fork_payment_refusal_shows_remedy_as_sent(
     platform, detail: str, printed: str | None
 ) -> None:
-    """A 402 on the write prints its reason closed once and downloads nothing."""
+    """A 402 on the write prints the reason with one closing mark; nothing downloads."""
     requests = platform(lambda _req: httpx.Response(402, json={"detail": detail}))
 
     result = runner.invoke(app, ["task", "fork", SOURCE_ID])
@@ -397,7 +397,7 @@ def test_task_fork_payment_refusal_shows_remedy_as_sent(
 def test_task_fork_unconfirmed_write_closes_the_reason_once(
     platform, detail: str, printed: str | None
 ) -> None:
-    """A 5xx reason is printed closed once, then the check-My-tasks advice."""
+    """A 5xx reason ends in one closing mark, then comes the check-My-tasks advice."""
     platform(lambda _req: httpx.Response(503, json={"detail": detail}))
 
     result = runner.invoke(app, ["task", "fork", SOURCE_ID])
