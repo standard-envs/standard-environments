@@ -6022,7 +6022,7 @@ def main(
     fork_admission: ForkAdmission | None = None,
     compute_accounting: ComputeAccounting | None = None,
 ) -> int:
-    """Run an operator command with this deployment's admission policies and accounting."""
+    """Run an operator command with its admission policies and accounting."""
     with (
         admission_scope(launch_admission),
         fork_admission_scope(fork_admission),
