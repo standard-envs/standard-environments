@@ -59,6 +59,8 @@ class WorkOSInvitations:
         """Every pending invitation, following WorkOS's `after` cursor page by page."""
         pending: list[Invitation] = []
         params = {"limit": "100"}
+        # Review (pending), shown invalid: no repeated-cursor guard, since a repeated
+        # `after` is not on record and a new refusal needs a request (Code 12 and 14).
         while True:
             document = await self._request("GET", _API, params=params)
             rows = document.get("data")
