@@ -127,6 +127,8 @@ LAUNCH_OPTION_POLICY = LaunchOptionPolicy(
             "enable_github_mcp_server",
             "guidelines_filename",
             "max_budget_usd",
+            # Harbor refuses it without `continue_prompt`, which `continue_` hides.
+            "max_continues",
             "max_price",
             "nat_repo",
             "openclaw_agent_id",

@@ -3,10 +3,10 @@
 # ruling, 2026-09-03), so the VM stages this image under Harbor's own
 # content-addressed name and Harbor's build step finds it already present.
 # `scripts/build_egress_sidecar_image.py` copies the pinned Harbor's sidecar
-# context (gost.yaml, allowlist.txt, entrypoint.sh, bin/egress-proxy,
-# bin/network-policy, bin/dns-snoop) into `harbor-sidecar/` so the runtime files
-# always match the Harbor the VM runs. egress-proxy and dns-snoop need python3,
-# which this base carries.
+# context (allowlist.txt, entrypoint.sh, bin/egress-proxy, bin/network-policy,
+# bin/dns-snoop) into `harbor-sidecar/` so the runtime files always match the
+# Harbor the VM runs. egress-proxy and dns-snoop need python3, which this base
+# carries; gost stays for the source-build proxy in `source_network.py`.
 
 FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:cc9dffa47c8294ba9bb795a8dfaeb7b76f2b30acade2c52a461a2999d127eb00
 
@@ -34,7 +34,7 @@ RUN set -eux; \
     rm -f /tmp/gost /tmp/gost.tgz; \
     /bin/gost -V; nft --version
 
-COPY harbor-sidecar/gost.yaml harbor-sidecar/allowlist.txt /opt/egress-sidecar/
+COPY harbor-sidecar/allowlist.txt /opt/egress-sidecar/
 COPY --chmod=755 harbor-sidecar/entrypoint.sh /opt/egress-sidecar/entrypoint.sh
 COPY --chmod=755 harbor-sidecar/bin/egress-proxy /usr/local/bin/egress-proxy
 COPY --chmod=755 harbor-sidecar/bin/network-policy /usr/local/bin/network-policy

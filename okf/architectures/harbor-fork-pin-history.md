@@ -1128,9 +1128,15 @@ changes only the `harbor` and `harbor-rewardkit` revisions.
 - **#136:** Docker trials record the verifier's peak memory and writable-layer size in trial and
   step results (`verifier_resource_usage`).
 - **#140:** `continue_prompt` and `max_continues` agent kwargs resume Claude Code and Codex when a
-  turn ends without a tool call; unset, nothing changes.
+  turn ends without a tool call; unset, nothing changes. `continue_prompt` falls under the
+  `continue_` deny prefix, and Harbor refuses `max_continues > 0` without it, so
+  `LAUNCH_OPTION_POLICY` now denies `max_continues` by name for every harness.
 - **#138, #141:** the egress proxy closes connections to a host added to the denylist and applies
-  hostname denylists to client-first connections on any port.
+  hostname denylists to client-first connections on any port. #141 replaced the sidecar's gost
+  config with Harbor's own `egress-proxy` and deleted `gost.yaml` from the context, so
+  `images/egress-sidecar/Dockerfile` copies only `allowlist.txt`; it still installs `/bin/gost` for
+  the source-build proxy in `source_network.py`. `test_gcp_batch_egress.py` joined
+  `HARBOR_READERS`, because the pin move's own `uv.lock` change had not selected it.
 - **#142:** Claude Code cost is unknown, not estimated, when the cache-write split or resumed history
   is incomplete.
 - **#143, #144:** finished-trial reads (viewer, trace export, analyze, regrade manifest) and directory
@@ -1139,4 +1145,7 @@ changes only the `harbor` and `harbor-rewardkit` revisions.
 - **#137:** dev-only SDKs; no runtime change.
 - `harbor_update.py pin` refused the move until each squash-merged commit had a row in
   `scripts/harbor_patch_trailers.toml`; this move adds ten.
-- Not verified: a real codex trial on an allowlist task at this pin.
+- Not verified: a real codex trial on an allowlist task at this pin, and whether a slim Debian
+  image still has `git` after a codex or opencode install, now that Debian's npm (whose
+  recommended packages may have included it) is no longer installed. Codex runs with
+  `--skip-git-repo-check`, so it does not need one.

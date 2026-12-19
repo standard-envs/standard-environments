@@ -61,7 +61,7 @@ reads a row only for a commit that carries none of the three trailers. The next
 update writes the row's trailers into the replayed commit, so the new stack needs
 no row. The file holds the squash merges that landed without trailers, on
 `patched/v0.25.0` (harbor-patches#95 to #125) and `patched/v0.28.0`
-(harbor-patches#128 to #134). A row is refused by name when it has no full commit,
+(harbor-patches#128 to #134 and #136 to #146). A row is refused by name when it has no full commit,
 when `pr` is not a number, or when `patch`, `why` or `proof` is missing, not text,
 blank, or longer than one line. Each value becomes a trailer, and a trailer holds
 one line. A registry that is not valid TOML is refused, naming the file and where
@@ -210,7 +210,7 @@ git -C <fork checkout> log --oneline <current pin>..origin/patched/<tag>
 ```
 
 A pin move changes only the pin lines and `uv.lock`, which no Harbor test names. The
-push hook runs these eighteen on any `uv.lock` change (`HARBOR_READERS` in
+push hook runs these nineteen on any `uv.lock` change (`HARBOR_READERS` in
 `scripts/run_touched_tests.py`). Measured 2026-11-11 on two workers: 326 tests in
 22 s for the first five in ge-core (`test_harbor_pin_artifacts.py` adds under a second;
 `test_harbor_pin_refusals.py` ran 14 tests in 1.3 s on 2026-11-16, `test_error_policy.py` 62 in 0.2 s on 2026-11-14), 84 tests in 39 s for the roster.
@@ -222,6 +222,7 @@ push hook runs these eighteen on any `uv.lock` change (`HARBOR_READERS` in
 | `test_harbor_pin.py` | the pin lines, the lock and the installed Harbor disagree |
 | `test_publishable_files.py` | `se push` no longer selects the files the installed Harbor's `Packager.collect_files` publishes: a root file, a content folder, a `.harborignore` scope or rule, link handling or the default ignores moved (STA-802) |
 | `test_error_policy.py` | Harbor's error policy table (`harbor/models/trial/error_policy.py`) moved, was renamed or changed a row SE reads at runtime: which agent errors count their reward and which failures retry (issue 1863) |
+| `test_gcp_batch_egress.py` | our egress sidecar image copies a file the pinned Harbor's sidecar context no longer carries, or misses one it added, so Build images fails (harbor-patches#141 removed `gost.yaml`) |
 | `test_harbor_pin_artifacts.py` | the installed Harbor drops a sidecar's restored reward, no longer holds artifact paths inside the artifacts dir, follows a link swapped into a mounted entry (or skips a host fault as if it were one), or no longer hands a mounted verifier dir back before the reward is read, or a collect hook on `main` or a sidecar stops getting the type of the agent run's recorded error in `HARBOR_AGENT_EXCEPTION` (harbor-patches#114), or a Docker folder download writes an archive copy again or copies a folder whole after a full disk, or stops copying it whole after a pack fails for another cause (harbor-patches#115) |
 | `test_harbor_pin_cpus.py` | a GE Docker environment no longer writes main's `cpuset` as wide as its quota, the pick stops avoiding the cores the engine reports running containers hold, two starts on one host pick cores or run `up` without the host flock, a task that leaves `pin_cpus` unset gets a `cpuset`, a task with no `cpus` fails to start or pins without a warning, or a fractional `cpus`, a Windows host or more cores than the host holds is not refused before `up` (harbor-patches#116, `STA-353`) |
 | `test_harbor_pin_criteria.py` | RewardKit's 13 file-reading built-in criteria stop refusing symlinks, workspace escapes, `tests/reference`, or non-regular files, `file_not_exists` follows dangling symlinks, or `image_similarity` `path2` stops resolving references (harbor-patches#113, `STA-142`) |

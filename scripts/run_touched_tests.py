@@ -111,6 +111,7 @@ TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
 HARBOR_READERS = (
     "packages/ge-cli-core/tests/test_publishable_files.py",
     "packages/ge-core/tests/test_error_policy.py",
+    "packages/ge-core/tests/test_gcp_batch_egress.py",
     "packages/ge-core/tests/test_harbor_pin.py",
     "packages/ge-core/tests/test_harbor_pin_artifacts.py",
     "packages/ge-core/tests/test_harbor_pin_cpus.py",

@@ -2,8 +2,8 @@
 
 Harbor's own Dockerfile starts from a Docker Hub image; ours starts from the
 registry base and installs gost from its GitHub release, then copies the
-pinned Harbor's sidecar context so gost.yaml, the entrypoint and
-`network-policy` match the Harbor the VM runs. Prints the tag to put in
+pinned Harbor's sidecar context so the allowlist, the entrypoint and
+`egress-proxy` match the Harbor the VM runs. Prints the tag to put in
 `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` and the local name the VM stages it under.
 
     DOCKER_HOST=ssh://beast uv run python scripts/build_egress_sidecar_image.py \\
