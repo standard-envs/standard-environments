@@ -1508,6 +1508,9 @@ async def admit_own_key_price(
         )
     if catalog.reason is not None and not catalog.models:
         # Report the listing error before checking the model's price.
+        if catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE:
+            # A rejected key is no unreadable list: a retry never keeps the old quote.
+            raise JobSubmissionRefused(f"{name} rejected this API key")
         refusal = (
             OwnKeyCatalogRetryable
             if catalog.reason.retryable
