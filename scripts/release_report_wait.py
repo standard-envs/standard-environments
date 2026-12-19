@@ -57,13 +57,13 @@ def wait_for_report(
     return seen["match"], seen["last"] or ""
 
 
-def _subscribe(token: str) -> Subscribe:
-    """A StreamingPull subscriber acting with *token*, the caller's gcloud token."""
+def _client(token: str) -> Any:
+    """A subscriber client acting with *token*, the caller's gcloud token; closing it
+    releases its channel."""
     from google.cloud.pubsub_v1 import SubscriberClient
     from google.oauth2.credentials import Credentials
 
-    client = SubscriberClient(credentials=Credentials(token))
-    return client.subscribe
+    return SubscriberClient(credentials=Credentials(token))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -85,12 +85,10 @@ def main(argv: list[str] | None = None) -> int:
         return attributes.get("generation") == args.generation
 
     try:
-        report, last = wait_for_report(
-            _subscribe(os.environ["GE_RELEASE_WAIT_TOKEN"]),
-            args.subscription,
-            answers,
-            args.timeout,
-        )
+        with _client(os.environ["GE_RELEASE_WAIT_TOKEN"]) as client:
+            report, last = wait_for_report(
+                client.subscribe, args.subscription, answers, args.timeout
+            )
     except StreamEnded as ended:
         print(f"the report stream ended before a report: {ended}", file=sys.stderr)
         return 1
