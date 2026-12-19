@@ -110,6 +110,7 @@ def _job(
         environment="docker",
         harbor_job_config={},
         gateway_route=route,
+        source_agent_job_id=None,
         credential_for=Mock(return_value=judge_binding),
     )
 
