@@ -883,6 +883,7 @@ class BuilderTools:
         while remaining:
             try:
                 if policy_checked:
+                    policy_checked = False
                     batch = await fork_for_user(
                         self.db,
                         self.storage,
@@ -894,7 +895,6 @@ class BuilderTools:
                         organization_id=checked_organization,
                         check_fork_policy=False,
                     )
-                    policy_checked = False
                 else:
                     batch = await fork_for_user(
                         self.db,

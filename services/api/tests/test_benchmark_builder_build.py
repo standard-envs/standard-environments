@@ -721,6 +721,42 @@ async def test_a_new_build_benchmark_carries_the_policy_checked_organization(
     ]
 
 
+async def test_a_fork_refusal_consumes_the_prechecked_policy_for_the_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the first fork attempt reuses the target's policy decision; a parent
+    ForkRefused retry asks the fork policy again as a new batch."""
+    refused, forked = _task("refused"), _task("forked")
+    benchmark = _benchmark()
+    store = _Store(monkeypatch, catalog=[refused, forked], benchmark=benchmark)
+    store.forks = {forked.task_id: _fork(forked)}
+    store.refuse = {refused.task_id}
+    chat = _conversation()
+    listing = _stored_list(chat, [refused, forked])
+    organization_id = uuid4()
+    policy = AsyncMock(return_value=organization_id)
+
+    with fork_admission_scope(policy):
+        answer, _ = await _build(store, chat, [listing], listing)
+
+    assert answer["added"] == {str(forked.task_id): store.forks[forked.task_id].task_id}
+    assert policy.await_count == 1
+    assert store.fork_options == [
+        {
+            "benchmark_id": benchmark.benchmark_id,
+            "expected_task_ids": [],
+            "within": None,
+            "organization_id": organization_id,
+            "check_fork_policy": False,
+        },
+        {
+            "benchmark_id": benchmark.benchmark_id,
+            "expected_task_ids": [],
+            "within": None,
+        },
+    ]
+
+
 async def test_a_denied_fork_policy_rolls_back_the_new_target_without_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
