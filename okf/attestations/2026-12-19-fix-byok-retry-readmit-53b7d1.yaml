@@ -78,3 +78,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because docs_seed/retry-and-rerun.json gained one paragraph block. Searched the body for block id rules, retry-and-rerun and paragraph shape; the new block follows the existing id and paragraph form. Body not otherwise read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T23:00:02.818057Z"
+  kind: reread
+  status: pass
+  method: "Reread the user-funded retry paragraph against own_key_retry_prices after the review round: OwnKeyCatalogUnreadable fallback, unpriced-list fallback, the per-batch failed-listing memory and the grader-regrade refusal."
+  details: "Retries keep the source quote on any unreadable or unpriced list; a failed listing is read once per batch; grading-stage automatic retries still refuse."
