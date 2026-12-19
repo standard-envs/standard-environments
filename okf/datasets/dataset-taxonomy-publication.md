@@ -715,9 +715,11 @@ by `contributor_label` (display name, else "Contributor"), never by email or id;
 recorded and estimated round costs without an `estimated` label (`leaderboardRetainedCostLabel` in
 `benchmark-leaderboard.tsx`, 2026-11-18), keeping `cost_covered_tasks/task_count` beside the amount and
 `pricing_basis` when present (else `<covered>/<total> tasks reported cost`) in the hover title.
-Since 2026-12-19 no view prints `estimated` beside a cost: completed-runs, Run scores, trial,
-task and live transcript views show an estimated cost bare like a recorded one (`retainedCostLabel`
-and `retainedRunCostsLabel`), keeping only `· partial`, on every lane and harness.
+Since 2026-12-19 a run's recorded or retained cost carries no `estimated` word on any view:
+completed-runs, Run scores, trial, task and live transcript views and the public site's run cells
+show an estimate bare like a recorded total (`retainedCostLabel`, `retainedRunCostsLabel`,
+`public_run_labels.cost_label`), keeping only `· partial`, on every lane and harness. Pre-launch
+spend forecasts (launch, retry and add-judge panels) still say "estimated $X".
 The Standard and Model groups tables offer Columns to hide or show individual columns; all are
 visible on a fresh mount and the choice is not saved. Standard lists judge model names with full
 judge details on hover or focus, and contributor names without task counts in the completed table;

@@ -83,6 +83,7 @@ from ge_api.services.leaderboard_model_groups import (
 from ge_api.services.leaderboard_sort import COLUMNS, model_label
 from ge_api.services.pass_timing import pass_count
 from ge_api.services.public_run_labels import (
+    LABELS_VERSION,
     Usage,
     cost_label,
     harness_label,
@@ -330,7 +331,8 @@ async def _fingerprints(
             families.setdefault(family, []).append(number)
     seen: dict[int, list[list[str]]] = {
         number: [
-            [f"{member.membership.ordinal}:{member.task.task_id}" for member in chunk]
+            [f"{member.membership.ordinal}:{member.task.task_id}" for member in chunk],
+            ["labels", str(LABELS_VERSION)],
         ]
         for number, chunk in chunks.items()
     }

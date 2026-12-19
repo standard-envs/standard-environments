@@ -5,3 +5,31 @@
   status: pass
   method: "Read the leaderboard Cost cell sentence and the new run-view sentence against retainedCostLabel, leaderboardRetainedCostLabel and retainedRunCostsLabel in web/src/lib/retained-metrics.ts and the transcript viewer's cost span in web/src/modules/transcript-viewer/module.tsx; the rest of the note was not re-read."
   details: "No view prints 'estimated' beside a cost any more; estimates show bare, keeping '\u00b7 partial'."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-cost-label-no-estimated"
+  at: "2026-12-19T19:43:24.923249Z"
+  kind: reread
+  status: pass
+  method: "Read each note's cost-label sentence against retainedCostLabel, leaderboardRetainedCostLabel and retainedRunCostsLabel in web/src/lib/retained-metrics.ts, the transcript viewer cost span, public_run_labels.cost_label and LABELS_VERSION in public_benchmarks._fingerprints; the rest of each note was not re-read."
+  details: "Review fixes: the public site's cost cell drops 'estimated' too and stored run chunks rebuild on a label version; forecasts keep the word."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-cost-label-no-estimated"
+  at: "2026-12-19T19:43:24.923249Z"
+  kind: reread
+  status: pass
+  method: "Read each note's cost-label sentence against retainedCostLabel, leaderboardRetainedCostLabel and retainedRunCostsLabel in web/src/lib/retained-metrics.ts, the transcript viewer cost span, public_run_labels.cost_label and LABELS_VERSION in public_benchmarks._fingerprints; the rest of each note was not re-read."
+  details: "Review fixes: the public site's cost cell drops 'estimated' too and stored run chunks rebuild on a label version; forecasts keep the word."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-cost-label-no-estimated"
+  at: "2026-12-19T19:43:24.923249Z"
+  kind: reread
+  status: pass
+  method: "Read each note's cost-label sentence against retainedCostLabel, leaderboardRetainedCostLabel and retainedRunCostsLabel in web/src/lib/retained-metrics.ts, the transcript viewer cost span, public_run_labels.cost_label and LABELS_VERSION in public_benchmarks._fingerprints; the rest of each note was not re-read."
+  details: "Review fixes: the public site's cost cell drops 'estimated' too and stored run chunks rebuild on a label version; forecasts keep the word."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-cost-label-no-estimated"
+  at: "2026-12-19T19:43:24.923249Z"
+  kind: reread
+  status: pass
+  method: "Read each note's cost-label sentence against retainedCostLabel, leaderboardRetainedCostLabel and retainedRunCostsLabel in web/src/lib/retained-metrics.ts, the transcript viewer cost span, public_run_labels.cost_label and LABELS_VERSION in public_benchmarks._fingerprints; the rest of each note was not re-read."
+  details: "Review fixes: the public site's cost cell drops 'estimated' too and stored run chunks rebuild on a label version; forecasts keep the word."

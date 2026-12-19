@@ -258,7 +258,7 @@
     }
   },
   {
-    "name": "estimated cost keeps four places and no coverage word",
+    "name": "estimated cost keeps four places and no estimated or coverage word",
     "run": {
       "job_id": "00000000-0000-4000-8000-000000000003",
       "kind": "harbor_run",
@@ -390,7 +390,7 @@
       "harness": "codex 1.2.3",
       "reasoning": "high",
       "tokens": "1,500 total",
-      "cost": "$0.1786 estimated"
+      "cost": "$0.1786"
     }
   },
   {

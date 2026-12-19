@@ -20,6 +20,8 @@ from ge_core.models.credential import CredentialProvider
 
 DASH = "—"
 NOT_RECORDED = "Not recorded"
+#: Moves when a cell's wording changes, so every stored public run chunk is rebuilt.
+LABELS_VERSION = 2
 #: The join of a run's several agents or models, as the web's `RUN_LIST_JOIN`.
 LIST_JOIN = " + "
 #: A self-hosted model's provider name, and the name a run routes it under.
@@ -205,14 +207,14 @@ def _recorded(cost: float | None, metrics: RetainedMetricsRead | None) -> bool:
 
 
 def cost_label(usage: Usage | None) -> str:
-    """The Cost cell, which leaves an estimate's coverage to its tooltip."""
+    """The Cost cell: an estimate bare as a recorded total, coverage in the tooltip."""
     if usage is None:
         return NOT_RECORDED
     cost, metrics = usage.cost_usd, usage.retained_metrics
     if cost is not None and _recorded(cost, metrics):
         return f"${_fixed(cost, 2)}"
     if metrics is not None and metrics.estimated_cost_usd is not None:
-        return f"${_fixed(metrics.estimated_cost_usd, 4)} estimated"
+        return f"${_fixed(metrics.estimated_cost_usd, 4)}"
     if metrics is not None and metrics.known_cost_usd is not None:
         return f"${_fixed(metrics.known_cost_usd, 4)} recorded · partial"
     return NOT_RECORDED

@@ -2089,7 +2089,7 @@ benchmark page shows this table in its Leaderboard tab and labels partial
 cost/runtime coverage, printing estimated round costs without an `estimated`
 word while keeping `pricing_basis` when present (else the covered-task fallback)
 in the cell's hover title (`leaderboardRetainedCostLabel` in `benchmark-leaderboard.tsx`,
-2026-11-18; completed-runs and Run scores tables still print `estimated`). `GET /datasets/{id}/leaderboard/snapshot` returns at most
+2026-11-18; since 2026-12-19 completed-runs and Run scores tables print no `estimated` either). `GET /datasets/{id}/leaderboard/snapshot` returns at most
 1,000 completed rounds from one statement, with the total and `generated_at`.
 The client labels a truncated total. Incomplete-round navigation uses the existing
 leaderboard route with `section=progress`; it does not reread completed scores.

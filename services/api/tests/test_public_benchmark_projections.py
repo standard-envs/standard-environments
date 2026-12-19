@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID
 
+import pytest
 from sqlalchemy.dialects import postgresql
 
 from ge_api.services import public_benchmarks as subject
@@ -399,6 +400,18 @@ async def test_fingerprint_changes_when_a_lender_publication_changes() -> None:
 
     assert published[0] != hidden[0]
     assert published[1] == hidden[1]
+
+
+async def test_fingerprint_moves_every_chunk_when_the_cell_wording_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A label change rebuilds stored run chunks whose runs did not move."""
+    before, _calls = await _prints([], [])
+    monkeypatch.setattr(subject, "LABELS_VERSION", subject.LABELS_VERSION + 1)
+    after, _calls = await _prints([], [])
+
+    assert before[0] != after[0]
+    assert before[1] != after[1]
 
 
 async def test_fingerprint_follows_outcome_facts_and_not_job_config() -> None:
