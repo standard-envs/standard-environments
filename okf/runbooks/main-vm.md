@@ -574,10 +574,12 @@ change took the site down that way at 01:07 UTC on 2026-11-03.
 ## 4. Release
 
 A release is the Deploy payload `{commit, control_plane, web, plugin_run, alembic_head}`,
-with each image named by digest in this project's registry. Build on beast, control-plane
-first: `plugin-run` is that version's control-plane image run as root (`images/plugin-run`).
+with each image named by digest in this project's registry. Build on beast, runtime
+first: `control-plane` and `plugin-run` are built on that version's shared runtime image
+as their base; `plugin-run` runs it as root (`images/plugin-run`).
 
 ```
+DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py runtime
 DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py control-plane
 DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py web
 DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py plugin-run
@@ -609,11 +611,13 @@ Build adds the release tag to a digest only when the content key and registry
 digest both match that record. A missing, expired or mismatched record causes a
 build. The next record comes from the fresh push or the verified reused digest.
 
-Web hashes its archived files and build URL. Control-plane hashes its staged files
-including the baked CLIs, runner contract and Python requirements. Pip verifies the
-artifact hashes exported from `uv.lock`. Build fetches Git history on Beast so it
-can check the recorded runner source is an ancestor and the contract matches.
-Plugin-run uses the control-plane digest from the same Build job. Its pnpm
+Web hashes its archived files and build URL. Runtime hashes its staged execution wheels,
+Harbor wheels and locked requirements; control-plane hashes its staged application files
+including the baked CLIs, runner contract and Python requirements, and takes its base
+from the same Build job's runtime digest. Pip verifies the artifact hashes exported from
+`uv.lock`. Build fetches Git history on Beast so it can check the recorded runner source
+is an ancestor and the contract matches. Plugin-run uses the runtime digest from the same
+Build job. Its pnpm
 installer verifies the tarball against the SHA-512 pin in `web/package.json`,
 `images/web/fetch_bun.py` installs `.bun-version` into `/usr/local/bin/{bun,bunx}`
 after verifying its SHA-256 against `images/web/bun-releases.json`, and

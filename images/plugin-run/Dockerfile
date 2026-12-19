@@ -1,4 +1,4 @@
-# The Cloud Run job an in-app plugin runs in: this commit's control-plane image as root,
+# The Cloud Run job an in-app plugin runs in: this commit's shared runtime image as root,
 # since `sandbox do --allow-egress` needs root; the agent itself runs only in the sandbox.
 ARG BASE
 

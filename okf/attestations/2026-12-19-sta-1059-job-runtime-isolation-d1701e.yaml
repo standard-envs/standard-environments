@@ -1,0 +1,36 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:24:00.288763Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for plugin-run, control-plane, runtime, base and images/plugin-run/Dockerfile; the plugin-run Dockerfile paragraph lists packages/tools and makes no base-image claim, and nothing else in the body depends on plugin-run's base. Did not re-read the note otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:24:02.715511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for plugin-run, control-plane, runtime, base and images/plugin-run/Dockerfile; lines 453-454 say the hosted build can tag an existing plugin-run digest and make no base-image claim. Did not re-read the note otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:24:05.153309Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run-submission, plugin-run, control-plane, runtime, base and images/plugin-run/Dockerfile; no passage names the hosted image build or its base. Did not re-read the note otherwise."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:24:07.551175Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run-submission, plugin-run, control-plane, runtime, base and images/plugin-run/Dockerfile; no passage names the hosted image build or its base. Did not re-read the note otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:24:09.974558Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run-submission, plugin-run, control-plane, runtime, base and images/plugin-run/Dockerfile; the plugin-run passages name workflows and job ids, not the image base. Did not re-read the note otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:24:12.391472Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run-submission, plugin-run, /opt/ge/runner-code, GE_RUNNER__CODE_WHEELS_DIR, runner-contract, control-plane image and base; lines 1229 and 1392 still describe hosted control-plane images carrying /opt/ge/runner-code and its contract, which the runtime base supplies unchanged. Did not re-read the note otherwise."
