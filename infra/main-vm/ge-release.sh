@@ -27,8 +27,6 @@ readonly LOCK="${GE_RELEASE_LOCK:-/run/ge-release.lock}"
 # One-shot deadline for each curl request a pass makes under LOCK, so none holds set-release.sh's
 # stop without end; 30 s is the Zero agent's value (ge-zero-release.sh).
 readonly REQUEST_SECONDS=30
-# Per service, the container start last seen serving (`<id> <StartedAt>`); /run empties at boot.
-readonly READY="${LOCK%/*}/ge-release-ready"
 # Written by startup.sh at boot: the deployer can write the release object and nothing
 # else, so the registry, instance, endpoint and bucket come from here.
 readonly CONF="${GE_RELEASE_CONF:-/etc/ge/release.conf}"
@@ -157,16 +155,16 @@ ready_line() {
 logged() {
   local started rc=1 fd seconds=$(($3 > 0 ? $3 : 1))
   started="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$2")" || return 1
-  # A start already seen serving stays ready, since its ready line can rotate out of the log Docker keeps.
-  [[ "$(cat "${READY}.$1" 2>/dev/null)" != "${started}" ]] || return 0
   # Opened by exec so $! names the stream, which grep leaves running once it has the line.
   exec {fd}< <(exec timeout "${seconds}" docker logs --follow --since "${started#* }" "$2" 2>&1)
   grep -qF -- "$(ready_line "$1")" <&"${fd}" && rc=0
   exec {fd}<&-
   kill "$!" 2>/dev/null || true
-  ((rc)) || printf '%s\n' "${started}" >"${READY}.$1" || true
   return "${rc}"
 }
+
+# Whether the health check at $1 answers ok to one read.
+serves() { curl -fsS --max-time 5 "$1" 2>/dev/null | grep -q '"status":"ok"'; }
 
 healthy_within() {
   local deadline=$((SECONDS + HEALTH_TIMEOUT)) check expected baseline settled crashed service ids id
@@ -175,10 +173,13 @@ healthy_within() {
     service="${check%%=*}"
     ids="$(compose ps -q "${service}")" || { failed_service=compose; return 1; }
     [[ -n "${ids}" ]] || { failed_service="${service}"; return 1; }
+    # A lone container is the only one on its port, so an answer is its own; a log that
+    # rotated since cannot hide it. One that does not answer yet has its ready line ahead.
+    [[ "${ids}" != *$'\n'* ]] && serves "${check#*=}" && continue
     for id in ${ids}; do
       logged "${service}" "${id}" $((deadline - SECONDS)) || { failed_service="${service}"; return 1; }
     done
-    until curl -fsS --max-time 5 "${check#*=}" 2>/dev/null | grep -q '"status":"ok"'; do
+    until serves "${check#*=}"; do
       if ((SECONDS >= deadline)); then
         failed_service="${service}"
         return 1
