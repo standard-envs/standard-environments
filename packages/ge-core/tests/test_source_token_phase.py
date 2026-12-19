@@ -75,7 +75,7 @@ async def setup(tmp_path, monkeypatch, *, kind="private", phase=BatchPhase.AGENT
         harbor_bin=str(fixtures._fake_harbor(tmp_path)),
         poll_seconds=0.01,
         stage=staged.append,
-        collect_image_digests=lambda *_: {},
+        collect_image_digests=lambda *_, **_kw: {},
     ), staged
 
 

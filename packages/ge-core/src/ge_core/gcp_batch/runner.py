@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -47,6 +47,7 @@ from ge_cli_core.scrubber import Scrubber, scrub_materials
 from ge_cli_core.task_layout import step_compose_files
 from ge_core.adapters.local_runner import (
     LocalHarborRunner,
+    _credential_bearing,
     _runner_state_event,
     compose_interpolation_env,
 )
@@ -263,14 +264,6 @@ _COMPOSE_BRACE_OP_RE = re.compile(
     r"^([A-Za-z_][A-Za-z0-9_]*)(:-|:\+|:\?|-|\+|\?)(.*)$", re.S
 )
 _COMPOSE_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_SENSITIVE_ENV_TOKENS = (
-    "SECRET",
-    "TOKEN",
-    "PASSWORD",
-    "CREDENTIAL",
-    "KEY",
-    "AUTH",
-)
 
 
 def _is_pinned_ref(reference: str) -> bool:
@@ -499,11 +492,7 @@ def _task_direct_ar_targets(
                 if not isinstance(k, str) or not k or not isinstance(v, str):
                     continue
                 resolved_val = _resolve_compose_image_interpolation(v, base_env)
-                upper = k.upper()
-                if any(tok in upper for tok in _SENSITIVE_ENV_TOKENS):
-                    task_env[k] = "1" if resolved_val else ""
-                else:
-                    task_env[k] = resolved_val
+                task_env[k] = "1" if _credential_bearing(resolved_val) else resolved_val
     for compose_path in compose_paths:
         if compose_path in seen_paths:
             continue
@@ -1050,6 +1039,14 @@ def image_digests(
     return digests
 
 
+class ImageDigestCollector(Protocol):
+    """Collector for staged and host-owned trial lock image IDs."""
+
+    def __call__(
+        self, job_dir: Path, staged: Iterable[str], /, *, job_id: UUID | None = None
+    ) -> dict[str, str]: ...
+
+
 async def run_phase(
     *,
     job_id: UUID,
@@ -1065,9 +1062,7 @@ async def run_phase(
     runner_image: str | None = None,
     source_build_gcp_registry_host: str | None = None,
     source_build_token_source: Callable[[], Awaitable[PullToken]] | None = None,
-    collect_image_digests: Callable[[Path, Iterable[str]], dict[str, str]] = (
-        image_digests
-    ),
+    collect_image_digests: ImageDigestCollector = image_digests,
     stage: Callable[[dict[str, str]], None] = stage_images,
     before_submit: Callable[[], Awaitable[None]] | None = None,
     on_started: Callable[[RunHandle], Awaitable[None]] | None = None,
@@ -1403,11 +1398,7 @@ async def run_phase(
         (job_dir / "source-image-approvals.json").write_text(
             json.dumps(approvals), encoding="utf-8"
         )
-    digests = (
-        image_digests(job_dir, staged_images, job_id=job_id)
-        if collect_image_digests is image_digests
-        else collect_image_digests(job_dir, staged_images)
-    )
+    digests = collect_image_digests(job_dir, staged_images, job_id=job_id)
     disk_used["finished"], disk_total = _disk_gib(work)
     # In the shipped tree, not done.json: a worker's `PhaseDone` refuses unknown keys.
     (job_dir / "disk.json").write_text(

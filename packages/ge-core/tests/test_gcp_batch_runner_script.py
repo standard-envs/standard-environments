@@ -7,9 +7,9 @@ import json
 import subprocess
 import sys
 import textwrap
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from manifest_rows import convention_row, copy_row
@@ -281,7 +281,9 @@ async def test_agent_phase_runs_harbor_and_reports_done(
         secret=secret,
         harbor_bin=str(harbor),
         poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {"example/img:1": "sha256:abc"},
+        collect_image_digests=lambda _dir, _refs, **_kw: {
+            "example/img:1": "sha256:abc"
+        },
         stage=staged.append,
     )
     assert staged == [{"ge-minimal:0.1.0": remote}]
@@ -364,7 +366,7 @@ async def test_grader_phase_materialises_agent_output_as_regrade_source(
         ),
         harbor_bin=str(harbor),
         poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
     )
     assert done.status is RunStatus.SUCCEEDED
     restored = tmp_path / "restored"
@@ -425,7 +427,7 @@ async def test_grader_regrade_resolves_a_foreign_job_id_source(
         ),
         harbor_bin=str(harbor),
         poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
     )
     assert done.status is RunStatus.SUCCEEDED
     restored = tmp_path / "restored"
@@ -497,7 +499,7 @@ async def test_grader_regrade_of_one_trial_sees_only_that_trial(
         ),
         harbor_bin=str(harbor),
         poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
     )
     assert done.status is RunStatus.SUCCEEDED
     restored = tmp_path / "restored"
@@ -527,7 +529,7 @@ async def test_harbor_failure_is_reported_not_raised(tmp_path: Path) -> None:
         secret=None,
         harbor_bin=str(harbor),
         poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
     )
     assert done.status is RunStatus.FAILED
     assert done.harbor_exit_code == 3
@@ -553,7 +555,7 @@ async def test_usage_counts_the_trials_that_recorded_no_agent_output(
         secret=None,
         harbor_bin=str(harbor),
         poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
         usage=_Sampled(),
     )
     assert done.status is RunStatus.SUCCEEDED
@@ -586,7 +588,7 @@ async def test_usage_counts_the_trials_whose_artifact_collection_failed(
         secret=None,
         harbor_bin=str(harbor),
         poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
         usage=_Sampled(),
     )
     assert done.status is RunStatus.SUCCEEDED
@@ -632,7 +634,7 @@ async def test_a_grader_phase_does_not_count_failed_collections(tmp_path: Path) 
         secret=None,
         harbor_bin=str(harbor),
         poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
         usage=_Sampled(),
     )
     assert done.status is RunStatus.SUCCEEDED
@@ -785,7 +787,7 @@ async def test_stop_event_cancels_a_running_phase(
         harbor_bin=str(harbor),
         poll_seconds=0.05,
         stop=stop,
-        collect_image_digests=lambda _dir, _refs: {},
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
     )
     assert done.status is RunStatus.CANCELLED
     if cleanup_fails:
@@ -846,7 +848,7 @@ async def test_batch_passes_digest_aliases_to_harbor_pinning(tmp_path, monkeypat
         secret=None,
         harbor_bin=str(harbor),
         poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
         stage=lambda _images: None,
     )
     assert done.status is RunStatus.SUCCEEDED
@@ -965,7 +967,7 @@ async def test_source_cleanup_failure_retains_evidence_and_fails_phase(
         secret=None,
         harbor_bin=str(_fake_harbor(tmp_path, exit_code=exit_code)),
         poll_seconds=0.05,
-        collect_image_digests=lambda *_: {},
+        collect_image_digests=lambda *_, **_kw: {},
         stage=lambda _: None,
     )
     assert done.harbor_exit_code == exit_code
@@ -1047,7 +1049,7 @@ async def test_a_skill_overlay_is_written_to_disk_and_handed_to_harbor(
         secret=None,
         harbor_bin=str(_fake_harbor(tmp_path)),
         poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
         stage=lambda _images: None,
     )
 
@@ -1080,7 +1082,7 @@ async def test_a_skill_overlay_the_manifest_does_not_declare_is_refused(
             secret=None,
             harbor_bin=str(_fake_harbor(tmp_path)),
             poll_seconds=0.05,
-            collect_image_digests=lambda _dir, _refs: {},
+            collect_image_digests=lambda _dir, _refs, **_kw: {},
             stage=lambda _images: None,
         )
 
@@ -1401,7 +1403,7 @@ def test_task_direct_ar_targets_interpolation_roles_and_policies(
 
     (tmp_path / "task.toml").write_text(
         f'[environment]\ndocker_image = "{east_ref}"\n'
-        '[environment.env]\nIMG_TAG = "${IMG_OVERRIDE:-' + west_ref + '}"\n'
+        '[environment.env]\nIMG_KEYSET = "${IMG_OVERRIDE:-' + west_ref + '}"\n'
         'API_TOKEN = "${RAW_TOK}"\n'
         '[verifier]\nenvironment_mode = "separate"\n'
         '[verifier.environment]\ndocker_image = "' + ver_ref + '"\n',
@@ -1411,10 +1413,12 @@ def test_task_direct_ar_targets_interpolation_roles_and_policies(
     (tmp_path / "environment" / "docker-compose.yaml").write_text(
         "services:\n"
         "  app:\n"
-        "    image: ${IMG_TAG}\n"
+        "    image: ${IMG_KEYSET}\n"
         f"    platform: {nested}\n"
         "    volumes:\n"
         f"      - {{type: image, source: {vol_ref}}}\n"
+        "  cred_check:\n"
+        "    image: ${API_TOKEN}\n"
         "  built:\n"
         f"    image: {ignored_yml}\n"
         "    build: .\n"
@@ -1434,7 +1438,8 @@ def test_task_direct_ar_targets_interpolation_roles_and_policies(
         f"services:\n  unused:\n    image: {ignored_yml}\n", encoding="utf-8"
     )
 
-    assert _task_direct_ar_targets(tmp_path, env={"RAW_TOK": "secret-val"}) == {
+    leaked_cred_ref = f"{ignored_yml}\n" + "sk-ant-api03-" + "A9x_Kd3" * 8
+    assert _task_direct_ar_targets(tmp_path, env={"RAW_TOK": leaked_cred_ref}) == {
         (east_ref, None),
         (west_ref, "linux/arm64"),
         (vol_ref, None),
@@ -1575,7 +1580,6 @@ async def test_source_build_pull_plan_sta1006_reconciliation_and_resolver_integr
 ) -> None:
     """Reconcile BuildKit pull_candidates per STA-1006 with observed_layer_bytes."""
     import hashlib
-    from uuid import UUID
 
     import httpx
 
@@ -2302,3 +2306,26 @@ async def test_run_phase_confines_default_image_digests_to_current_job_id(
     assert own_ref in done.image_digests
     assert foreign_ref not in done.image_digests
     assert foreign_ref not in inspected
+
+    seen_job_ids: list[UUID | None] = []
+
+    def custom_collector(
+        _dir: Path, _refs: Iterable[str] = (), *, job_id: UUID | None = None
+    ) -> dict[str, str]:
+        """Verify run_phase passes job_id to any custom collector hook."""
+        seen_job_ids.append(job_id)
+        return {}
+
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work-hook",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        collect_image_digests=custom_collector,
+    )
+    assert seen_job_ids == [manifest.job_id]

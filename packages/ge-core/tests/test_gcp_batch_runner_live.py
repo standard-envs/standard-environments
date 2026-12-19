@@ -244,7 +244,7 @@ async def test_agent_phase_pushes_scrubbed_live_batches_before_done(
             task_cas_for=_stores(task_cas, trees),
             work=tmp_path / "work",
             secret=secret_payload,
-            collect_image_digests=lambda _dir, _refs: {},
+            collect_image_digests=lambda _dir, _refs, **_kw: {},
             stage=lambda _images: None,
         ),
         5,
@@ -288,7 +288,7 @@ async def test_grader_phase_pushes_no_live_objects(tmp_path: Path, rig):
         work=tmp_path / "work-agent",
         secret=None,
         on_started=rig.complete_started,
-        collect_image_digests=lambda _dir, _refs: {},
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
         stage=lambda _images: None,
     )
     named, _trees, _task_cas, manifest = await _stage(
@@ -310,7 +310,7 @@ async def test_grader_phase_pushes_no_live_objects(tmp_path: Path, rig):
         work=tmp_path / "work-grader",
         secret=None,
         on_started=rig.complete_started,
-        collect_image_digests=lambda _dir, _refs: {},
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
         stage=lambda _images: None,
     )
     assert done.status is RunStatus.SUCCEEDED
@@ -382,7 +382,7 @@ async def test_exceptional_phase_joins_live_worker_before_cleanup(
             work=tmp_path / "work",
             secret=None,
             on_started=on_started,
-            collect_image_digests=lambda _dir, _refs: {},
+            collect_image_digests=lambda _dir, _refs, **_kw: {},
             stage=lambda _images: None,
         )
     )
@@ -474,7 +474,7 @@ async def test_cancel_during_receipt_watch_close_still_finishes_live_relay(
             work=tmp_path / "work",
             secret=None,
             on_started=fail_start,
-            collect_image_digests=lambda *_: {},
+            collect_image_digests=lambda *_, **_kw: {},
             stage=lambda _: None,
         )
     )
