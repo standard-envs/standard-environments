@@ -39,6 +39,9 @@ attribute() { curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance
 # Print this VM account's access token from the metadata server.
 access_token() { curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/service-accounts/default/token" | jq -er .access_token; }
 
+# The token as a header line for curl's -H @<(...), so it stays out of the process list.
+bearer() { printf 'Authorization: Bearer %s\n' "$1"; }
+
 # Publish rollout status where Deploy waits for it (release_events.tf); a report that did not go out
 # arms the retry pass, which reports the running image again.
 report() {
@@ -46,7 +49,7 @@ report() {
   echo "ge-zero-release: $1"
   message="$(jq -cn --arg data "$(printf '%s' "$1" | base64 -w0)" '{messages: [{data: $data, attributes: {vm: "zero"}}]}')"
   topic="$(attribute ge-release-report-topic)" && [ -n "$topic" ] && token="$(access_token)" \
-    && curl -fsS --max-time 30 -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$message" \
+    && curl -fsS --max-time 30 -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' --data "$message" \
       "$pubsub/v1/$topic:publish" >/dev/null 2>&1 \
     || { echo "ge-zero-release: could not publish the report to ${topic:-ge-release-report-topic}" >&2; retry_pass=1; }
 }
@@ -62,12 +65,12 @@ wait_for_change() {
   # is the server-held wait batch_events.py makes in production (live-events.md), not a timer.
   while :; do
     token="$(access_token)" || return 1
-    body="$(curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+    body="$(curl -fsS -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' \
       --data '{"maxMessages":1000}' "$pubsub/v1/$subscription:pull")" || return 1
     ids="$(jq -c '[.receivedMessages[]?.ackId]' <<<"$body")" || return 1
     [ "$ids" = '[]' ] || break
   done
-  curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  curl -fsS -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' \
     --data "$(jq -cn --argjson ids "$ids" '{ackIds: $ids}')" "$pubsub/v1/$subscription:acknowledge" >/dev/null \
     || echo "ge-zero-release: could not ack $subscription; the wake comes again" >&2
 }
@@ -765,7 +768,7 @@ apply_read() {
   registry="$(attribute ge-zero-registry)" || return 0
   project="$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0
   token="$(access_token)" || return 0
-  body="$(curl -sS --max-time 30 -w '%{http_code}' -H "Authorization: Bearer $token" "$storage/storage/v1/b/$bucket/o/zero.json?alt=media")" || return 0
+  body="$(curl -sS --max-time 30 -w '%{http_code}' -H @<(bearer "$token") "$storage/storage/v1/b/$bucket/o/zero.json?alt=media")" || return 0
   status="${body: -3}" body="${body%???}"
   # 404: nothing is released yet, and the first write wakes this agent.
   [ "$status" = 404 ] && { retry_pass=0; return 0; }
