@@ -367,6 +367,8 @@ class TaskImageBuilder:
                 # Review note: no entry cap or semaphore (Code rule 12). The author who
                 # approved this index digest already runs their own RUN steps on this
                 # build VM, so a long index costs nothing they could not spend anyway.
+                # A read left running after a sibling fails ends on its own timeout,
+                # which kills its process group (`command`), so nothing outlives 120 s.
                 reads = await asyncio.gather(
                     *(
                         self.command(
@@ -519,7 +521,11 @@ class TaskImageBuilder:
     async def build(self, timeout: float) -> dict[str, str]:
         setup_complete = False
         try:
-            await self.unmirror_oversized()  # its reads fail open on their own timeout
+            # Review note: outside the build deadline on purpose. Each read fails open
+            # on its own 120 s timeout, and a stalled registry would stall the build's
+            # own pulls from it anyway; spending the budget here would fail a build the
+            # mirror can still serve (test_a_stalled_size_read_keeps_the_mirror_...).
+            await self.unmirror_oversized()
             async with asyncio.timeout(timeout):
                 self.network_created = True
                 self.save()
