@@ -10,10 +10,12 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import Request
+from sqlalchemy import CheckConstraint, Table
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -28,11 +30,13 @@ from ge_api.services.transfer_metering import (
     record_transfer_event,
 )
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT
+from ge_core.adapters.factory import Services
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import TransferKind
 from ge_core.metering.usage import PLATFORM_TRANSFER_ACCOUNT, PriceSource
 from ge_core.models.market import LedgerEntryKind
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import ObjectStorage
 
 PG = postgresql.dialect()
 ORG_ID = "00000000-0000-4000-8000-0000000000aa"
@@ -43,11 +47,10 @@ ONE_GIB = 1024**3
 def _allowed_transfer_values(column: str) -> set[str]:
     """Read the literals in the transfer table's CHECK for a given column."""
     expected = f"ck_transfer_usage_events_{column}_known"
-    (constraint,) = (
-        item
-        for item in TransferUsageEvent.__table__.constraints
-        if item.name == expected
-    )
+    table = TransferUsageEvent.__table__
+    assert isinstance(table, Table)
+    (constraint,) = (item for item in table.constraints if item.name == expected)
+    assert isinstance(constraint, CheckConstraint)
     clause = str(constraint.sqltext)
     prefix = f"{column} IN ("
     assert clause.startswith(prefix) and clause.endswith(")")
@@ -92,11 +95,9 @@ async def test_skill_upload_emits_a_valid_ingress_pair(monkeypatch):
     response = await skill_overlays.upload_skill_overlay(
         principal,
         session,
-        None,
-        SimpleNamespace(stream=body),
-        SimpleNamespace(
-            settings=SimpleNamespace(identity=SimpleNamespace(api_key_prefix="test-"))
-        ),
+        Mock(spec=ObjectStorage),
+        Mock(spec=Request, stream=body),
+        Mock(spec=Services, **{"settings.identity.api_key_prefix": "test-"}),
         None,
         label=None,
         allow=None,
