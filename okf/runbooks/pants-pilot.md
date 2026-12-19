@@ -4,7 +4,7 @@ title: "Pants pilot: native workspace lockfile admission"
 description: "The November 2026 Pants experiment stopped at unchanged uv.lock consumption."
 resource: "uv.lock"
 tags: [runbook, testing, tooling]
-timestamp: "2026-11-05T16:59:17+00:00"
+timestamp: "2026-12-19T21:37:17Z"
 status: draft
 sources:
   - "uv.lock"

@@ -16,3 +16,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for deny, max_ and continue: the ADR covers reasoning effort on gateway routes and never names the launch-option deny list that gained max_continues. The rest was not read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/chore-harbor-pin-node-from-nvm"
+  at: "2026-12-19T21:37:19.628480Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Harbor and lock text: the note says only that the pilot needed the existing lock with its private Harbor Git revisions; the Harbor revision moving does not change that. The rest was not read."
