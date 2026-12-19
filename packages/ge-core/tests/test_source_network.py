@@ -207,6 +207,8 @@ async def test_both_proxy_ports_outwait_a_mirrors_stall_before_headers(tmp_path)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
     http = [s for s in proxy["services"] if s["handler"]["type"] == "http"]
     assert [s["addr"] for s in http] == [":3128", ":3129"]
+    sni = [s for s in proxy["services"] if s["handler"]["type"] == "sni"]
+    assert [s["handler"]["metadata"] for s in sni] == [{"readTimeout": "120s"}]
     assert [s["handler"]["metadata"] for s in http] == [
         {"readTimeout": "120s"},
         {"readTimeout": "120s"},
@@ -545,7 +547,10 @@ async def test_real_run_steps_that_ignore_proxy_variables_reach_only_their_hosts
         (context / "Dockerfile").write_text(
             f"FROM {digest}\nRUN apk add --no-cache curl\n"
             f"RUN {direct} https://example.com && {direct} http://example.com"
-            f" && {{ {direct} https://example.org; test $? -eq 6; }}\n"
+            f" && {{ {direct} https://example.org; test $? -eq 6; }}"
+            f" && ip=$({direct} -4 -w '%{{remote_ip}}' http://example.com)"
+            f" && ! {direct} --resolve example.org:443:$ip https://example.org"
+            f" && ! {direct} -H 'Host: example.org' http://$ip/\n"
         )
         await builder.command(
             "buildx",

@@ -240,7 +240,10 @@ class BuildNetwork:
                     "name": "run-sni",
                     "addr": f":{_SNI_PORT}",
                     "bypass": "run-approved",
-                    "handler": {"type": "sni"},
+                    "handler": {
+                        "type": "sni",
+                        "metadata": {"readTimeout": _HEADER_WAIT},
+                    },
                     "listener": {"type": "tcp"},
                 },
                 {
