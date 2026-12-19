@@ -4006,9 +4006,10 @@ async def gateway_option_models(
     session: AsyncSession,
     model_effort: str | None = None,
     admission: ModelAdmission | None = None,
+    credential: ModelCredentialRef | None = None,
 ) -> tuple[CatalogModel, ...]:
     """The routed model's fresh catalog rows a gateway route admits launch options
-    against; refused unless *agent* takes options on that route's provider."""
+    against, an own-key route's from its *credential*'s listing."""
     gateway_provider, _, _ = gateway_model.partition("/")
     try:
         gateway_options = user_facing_launch_options(agent)
@@ -4026,9 +4027,18 @@ async def gateway_option_models(
         or model_effort is not None
     ):
         raise JobSubmissionRefused("this gateway route does not accept launch options")
-    gateway_catalog = await (admission or ModelAdmission()).catalog(
-        session, catalogs, gateway_provider
-    )
+    admission = admission or ModelAdmission()
+    if credential is None:
+        gateway_catalog = await admission.catalog(session, catalogs, gateway_provider)
+    else:
+        # The key's listing priced this route (`admit_own_key_price`); no public one.
+        gateway_catalog = admission.own_key_listing(
+            gateway_provider, credential
+        ) or await catalogs.own_key_listing(
+            gateway_provider,
+            credential=credential,
+            freshness=FreshnessRequirement.ADMISSION_FRESH,
+        )
     if gateway_catalog.freshness is not CatalogFreshness.FRESH:
         raise JobSubmissionRefused(
             "Gateway capabilities are unavailable; refresh the model catalog"
@@ -5250,6 +5260,11 @@ async def submit_task_job(
         # admits no effort option, so there is no level a team launch could name.
         if gateway_model is not None and effective_agents[0] != TEAM_AGENT_NAME:
             gateway_provider, _, _ = gateway_model.partition("/")
+            own_key = (
+                gateway_intent.credential_id
+                if gateway_intent is not None and submitted_by is not None
+                else None
+            )
             served_models = await gateway_option_models(
                 catalogs,
                 effective_agents[0],
@@ -5257,6 +5272,13 @@ async def submit_task_job(
                 session=session,
                 model_effort=model_effort,
                 admission=admission,
+                credential=credential_ref(
+                    await read_credential(
+                        session, credential_id=own_key, user_id=submitted_by
+                    )
+                )
+                if own_key is not None and submitted_by is not None
+                else None,
             )
         agent_kwargs = launch_option_kwargs(
             option_row,

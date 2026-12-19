@@ -1,0 +1,21 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-gateway-effort-all-providers"
+  at: "2026-12-19T19:12:10.709190Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway-effort sentences in each note against launch_options.py GATEWAY_OPTION_PROVIDERS, jobs.py gateway_option_models and _refuse_a_gateway_tier_without_effort, and run-setup.json run-setup-harness-options-gateway; the rest of each note was not re-read."
+  details: "reasoning_effort gateway providers now come from every MODEL_PROVIDERS row (ADR-0068); own-key routes admit against the key's listing."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-gateway-effort-all-providers"
+  at: "2026-12-19T19:12:10.709190Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway-effort sentences in each note against launch_options.py GATEWAY_OPTION_PROVIDERS, jobs.py gateway_option_models and _refuse_a_gateway_tier_without_effort, and run-setup.json run-setup-harness-options-gateway; the rest of each note was not re-read."
+  details: "reasoning_effort gateway providers now come from every MODEL_PROVIDERS row (ADR-0068); own-key routes admit against the key's listing."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-gateway-effort-all-providers"
+  at: "2026-12-19T19:12:10.709190Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway-effort sentences in each note against launch_options.py GATEWAY_OPTION_PROVIDERS, jobs.py gateway_option_models and _refuse_a_gateway_tier_without_effort, and run-setup.json run-setup-harness-options-gateway; the rest of each note was not re-read."
+  details: "reasoning_effort gateway providers now come from every MODEL_PROVIDERS row (ADR-0068); own-key routes admit against the key's listing."

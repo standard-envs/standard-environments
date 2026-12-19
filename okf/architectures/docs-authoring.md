@@ -281,7 +281,8 @@ the models configured there. The attempt table follows `OUTCOME_PAYERS`, `PAYER_
 `USER_PAID_REASONS` (`ge_core/metering/payer.py`): its platform-failure row names `artifact_collection_failed`
 as the user's (STA-170), and Retry and rerun's paragraph on that reason says the same. The section also says nothing is charged for compute yet and only the owner reads amounts. Run setup's Harness
 options section (under Agent, #2361) says the controls come from the pinned harness, that a gateway route offers only
-reasoning effort, and that Grok Build's `context window` takes a whole number of tokens and needs a picked model. Its table
+reasoning effort, since 2026-12-19 (ADR-0068) on every provider's route with an own key checked against its key's
+model list and a CLI or API launch naming no level on an own key running at the provider's default, and that Grok Build's `context window` takes a whole number of tokens and needs a picked model. Its table
 lists each pinned harness's other user-facing options and values as `user_facing_launch_options` returns them at the pin;
 `test_run_setup_harness_options_table_follows_the_pinned_harnesses` compares every row's names, values and defaults
 with the pin, so a pin move that changes them fails until the table is edited.
