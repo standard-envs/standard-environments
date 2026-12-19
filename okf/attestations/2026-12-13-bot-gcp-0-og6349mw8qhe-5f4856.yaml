@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot-gcp-0.og6349mw8qhe"
+  at: "2026-12-13T19:36:49.874513Z"
+  kind: reread
+  status: pass
+  method: "Read the added GE API not ready paragraph against infra/main-vm/compose.yaml (api environment sets GE_API_DATABASE_POOL_SIZE 20 and GE_API_DATABASE_MAX_OVERFLOW 10), ge_api/settings.py (defaults 10 and 5), ge_api/db/session.py (one engine pool shared by routes), routers/health.py (/health/ready draws a session from it), ge_api/serve.py (SO_REUSEPORT copy during a release), ge_worker/main.py database_settings and the Memory section's 15-25 MB per backend on 13 GiB; test_the_api_pool_is_larger_than_the_one_that_ran_out failed before and passes after. The incident times and log shapes come from the alert triage's log search, not this repository. The rest of the runbook was not re-read."
+  details: "Alerts: the GE API not ready bullet names API database pool exhaustion (2026-12-13) and the api pool's new 20 + 10 setting."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/bot-gcp-0.og6349mw8qhe"
+  at: "2026-12-13T20:03:19.705103Z"
+  kind: reread
+  status: pass
+  method: "Read the added lock-path sentences against scripts/suite_lock.py (_CACHE from pwd.getpwuid(os.geteuid()).pw_dir, LOCK_DIRECTORY, gate_temp_dir) and cli/tests/test_repo_tooling.py (ACCOUNT_CACHE); the four suite-lock tests failed with HOME unlike the account home and pass after, also with HOME set to it. The rest of the runbook was not re-read."
+  details: "Lane locks: the ~ in the gate's lock and temp paths is the account home, and the repo-tooling tests expect it."

@@ -460,6 +460,31 @@ def test_every_database_client_opens_cloud_sql_in_process() -> None:
         assert "cloud-sql-proxy" not in service.get("depends_on", [])
 
 
+#: The API's pool on 2026-12-13, when it ran out and /health/api failed in every region.
+EXHAUSTED_API_POOL = 10 + 5
+POOL_VARIABLES = ("GE_API_DATABASE_POOL_SIZE", "GE_API_DATABASE_MAX_OVERFLOW")
+
+
+def test_the_api_pool_is_larger_than_the_one_that_ran_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The API pool is larger than the default that ran out; workers size their own."""
+    from ge_api.settings import ApiSettings
+
+    services = _services()
+    environment = services["api"]["environment"]
+    for variable in POOL_VARIABLES:
+        if variable in environment:
+            monkeypatch.setenv(variable, str(environment[variable]))
+        else:
+            monkeypatch.delenv(variable, raising=False)
+    settings = ApiSettings(_env_file=None)  # type: ignore[call-arg]
+    capacity = settings.database_pool_size + settings.database_max_overflow
+    assert capacity > EXHAUSTED_API_POOL
+    for name in set(CONTROL_PLANE_SERVICES) - {"api"}:
+        assert not set(POOL_VARIABLES) & set(services[name]["environment"]), name
+
+
 def test_neither_the_image_nor_startup_carries_the_proxy() -> None:
     """The proxy binary and its socket directory went with the sidecar."""
     dockerfile = (ROOT / "images" / "control-plane" / "Dockerfile").read_text()
