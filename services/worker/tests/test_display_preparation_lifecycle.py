@@ -1663,7 +1663,7 @@ def _supervised(started: list) -> list:
 
 
 async def test_invitation_expiry_order(lifecycle, monkeypatch):
-    """Omitting the field keeps the built-in consumer between its neighbours."""
+    """Omitting the field starts the built-in expiry consumer."""
     order, seen = _record_consumers(monkeypatch)
     await _serve_until_entered(lifecycle, seen=seen)
     assert _supervised(order) == ["wait_for_shutdown"]

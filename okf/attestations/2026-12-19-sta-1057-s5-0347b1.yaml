@@ -1,0 +1,77 @@
+- note: "okf/architectures/live-events.md"
+  by: "agent8/sta-1057-s5"
+  at: "2026-12-19T04:01:35.553571Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited sentences of live-events.md:1517-1521, temporal-orchestration.md:669-674, worker-loop.md:497-505 and adr-0062:101-106 against ge_worker/main.py:911-915,1183-1189 and registration.py:59-63. Not read: the rest of each note."
+  details: "A registration's invitation_expiries replaces the built-in expiry consumer; unset keeps it, on the control queue only."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent8/sta-1057-s5"
+  at: "2026-12-19T04:01:35.553571Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited sentences of live-events.md:1517-1521, temporal-orchestration.md:669-674, worker-loop.md:497-505 and adr-0062:101-106 against ge_worker/main.py:911-915,1183-1189 and registration.py:59-63. Not read: the rest of each note."
+  details: "A registration's invitation_expiries replaces the built-in expiry consumer; unset keeps it, on the control queue only."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent8/sta-1057-s5"
+  at: "2026-12-19T04:01:35.553571Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited sentences of live-events.md:1517-1521, temporal-orchestration.md:669-674, worker-loop.md:497-505 and adr-0062:101-106 against ge_worker/main.py:911-915,1183-1189 and registration.py:59-63. Not read: the rest of each note."
+  details: "A registration's invitation_expiries replaces the built-in expiry consumer; unset keeps it, on the control queue only."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "agent8/sta-1057-s5"
+  at: "2026-12-19T04:01:35.553571Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited sentences of live-events.md:1517-1521, temporal-orchestration.md:669-674, worker-loop.md:497-505 and adr-0062:101-106 against ge_worker/main.py:911-915,1183-1189 and registration.py:59-63. Not read: the rest of each note."
+  details: "A registration's invitation_expiries replaces the built-in expiry consumer; unset keeps it, on the control queue only."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8/sta-1057-s5"
+  at: "2026-12-19T04:02:39.313374Z"
+  kind: reread
+  status: pass
+  method: "Reread the one edited sentence of each note, the control worker's invitation_expiries deadline consumer replaced by a registration's invitation_expiries, against ge_worker/main.py:911-915 and registration.py:59-63. Not read: the rest of either note."
+  details: "A registration's invitation_expiries replaces the built-in expiry consumer."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent8/sta-1057-s5"
+  at: "2026-12-19T04:02:39.313374Z"
+  kind: reread
+  status: pass
+  method: "Reread the one edited sentence of each note, the control worker's invitation_expiries deadline consumer replaced by a registration's invitation_expiries, against ge_worker/main.py:911-915 and registration.py:59-63. Not read: the rest of either note."
+  details: "A registration's invitation_expiries replaces the built-in expiry consumer."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent8/sta-1057-s5"
+  at: "2026-12-19T04:03:40.765411Z"
+  kind: reread
+  status: pass
+  method: "Reread the TM-32 sentence naming identity_startup and identity_recovery, now followed by the invitation_expiries clause, against registration.py:48-63. Not read: the rest of the note."
+  details: "TM-32 now names the invitation_expiries replacement beside the identity ones."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent8/sta-1057-s5"
+  at: "2026-12-19T04:03:43.126246Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for invitation_expiries, WorkerRegistration and worker registration. None matched. Not read: the body of any of the four notes."
+  details: "Named only because a note they depend on changed; none describes the worker registration or the expiry consumer."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent8/sta-1057-s5"
+  at: "2026-12-19T04:03:43.126246Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for invitation_expiries, WorkerRegistration and worker registration. None matched. Not read: the body of any of the four notes."
+  details: "Named only because a note they depend on changed; none describes the worker registration or the expiry consumer."
+- note: "okf/architectures/campaigns.md"
+  by: "agent8/sta-1057-s5"
+  at: "2026-12-19T04:03:43.126246Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for invitation_expiries, WorkerRegistration and worker registration. None matched. Not read: the body of any of the four notes."
+  details: "Named only because a note they depend on changed; none describes the worker registration or the expiry consumer."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent8/sta-1057-s5"
+  at: "2026-12-19T04:03:43.126246Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for invitation_expiries, WorkerRegistration and worker registration. None matched. Not read: the body of any of the four notes."
+  details: "Named only because a note they depend on changed; none describes the worker registration or the expiry consumer."
