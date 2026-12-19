@@ -219,11 +219,11 @@ async def test_download_host_companions_reach_both_build_and_run_proxies(
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
     assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
     for bypass in proxy["bypasses"]:
-        assert bypass["matchers"] == [
-            parent,
-            *COMPANIONS[parent],
-            *with_companions(BUILD_PLATFORM_HOSTS),
-        ]
+        assert bypass["matchers"] == list(
+            dict.fromkeys(
+                [parent, *COMPANIONS[parent], *with_companions(BUILD_PLATFORM_HOSTS)]
+            )
+        )
     assert policy.allowed_hosts == (parent,)
 
 
@@ -301,6 +301,15 @@ def test_a_platform_host_brings_its_companions() -> None:
     """Codex, PR 1298: a build reaches NodeSource without listing it, so node-gyp's
     `nodejs.org` must follow from the platform list too."""
     assert "nodejs.org" in with_platform_hosts(["github.com"])
+
+
+def test_every_source_build_reaches_the_hub_and_its_download_hosts() -> None:
+    """Job ec82b840: debug-trl-grpo's build loads a tokenizer from the Hub, which its
+    task's own list omits, so the platform list must carry the Hub and its CDN hosts."""
+    hosts = with_platform_hosts(["pypi.org"])
+    assert {"huggingface.co", "cas-server.xethub.hf.co", "us.gcp.cdn.hf.co"} <= set(
+        hosts
+    )
 
 
 #: Each reviewed installer host and the one download host it adds to a task image build.

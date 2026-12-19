@@ -83,13 +83,13 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         ),
     }
 )
-#: Reached by source builds whatever the task lists, never by agent setup: 403 in job
-#: a41886a8 (Chrome's apt repository, NodeSource's). The grpc host is inferred from
-#: npm metadata for 8fbe2428's ECONNRESET and is confirmed by re-running that job.
+#: Reached by source builds whatever the task lists, never by agent setup: 403s in jobs
+#: a41886a8 (Chrome, NodeSource) and ec82b840 (the Hub); grpc: 8fbe2428's ECONNRESET.
 BUILD_PLATFORM_HOSTS: tuple[str, ...] = (
     "dl.google.com",
     "deb.nodesource.com",
     "node-precompiled-binaries.grpc.io",
+    "huggingface.co",
 )
 
 

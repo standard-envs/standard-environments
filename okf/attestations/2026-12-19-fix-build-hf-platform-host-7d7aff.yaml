@@ -1,0 +1,18 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix-build-hf-platform-host"
+  at: "2026-12-19T17:38:28.283620Z"
+  kind: reread
+  status: pass
+  method: "Read the BUILD_PLATFORM_HOSTS paragraph and the companions table against host_companions.py, source_network.py _approved_hosts and image_build.py's policy assembly; the rest of the note was not re-read."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix-build-hf-platform-host"
+  at: "2026-12-19T17:41:04.703143Z"
+  kind: reread
+  status: pass
+  method: "Re-read the RUN-port allowlist passages (task hosts, companions, BUILD_PLATFORM_HOSTS) and the platform-hosts paragraph against source_network.py _approved_hosts, image_build.py and host_companions.py after the review round; the rest of the note was not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-build-hf-platform-host"
+  at: "2026-12-19T17:42:03.888860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/task-format.json changed (one new task.toml table row for [metadata.ge.build_network]); searched the note for task-format and table rules, none describe that table's rows; the rest of the note was not read."

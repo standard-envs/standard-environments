@@ -51,7 +51,8 @@ List the package hosts the recipe actually needs. The builder adds the registry
 transport hosts of the approved bases (`registry_fetch_policy`) for the daemon in
 both modes, so a task need not list them. `RUN` steps never reach those hosts unless
 the task lists them: in `allowlist` mode they use their own proxy port, which allows
-only the task's hosts. Entries are exact lowercase DNS names: no wildcards, IP literals,
+the task's hosts, their companions and, for a task image build,
+`BUILD_PLATFORM_HOSTS`. Entries are exact lowercase DNS names: no wildcards, IP literals,
 URLs, custom ports, or implicit subdomains. Only TCP ports 80 and 443 are allowed.
 Private and special IP destinations remain forbidden even for an approved name.
 A host with a reviewed companion row (`ge_core/harbor/host_companions.py`) brings its
@@ -122,9 +123,13 @@ proxy loads (daemon and RUN ports alike) and the agent setup hosts derived in
 `harness_hosts.py` carry the companions. A row needs an observed first-party redirect,
 installer download, official package index's first-party distribution link, or first-party
 replacement of a default package host.
-`BUILD_PLATFORM_HOSTS` (`dl.google.com`, `deb.nodesource.com`, and the inferred
-`node-precompiled-binaries.grpc.io`) joins the proxy's matchers for every allowlist-mode
-source build and never an agent's setup hosts; `mode = "none"` builds stay offline. Only
+`BUILD_PLATFORM_HOSTS` (`dl.google.com`, `deb.nodesource.com`, the inferred
+`node-precompiled-binaries.grpc.io`, and `huggingface.co` with its Xet and CDN companions,
+added after job ec82b840's build got a 403 loading a tokenizer its task did not list) joins
+the proxy's matchers for every allowlist-mode
+source build and never an agent's setup hosts; `mode = "none"` builds stay offline. The Hub is
+third-party public content that build steps reach without credentials, unlike
+`storage.googleapis.com`, which serves every customer's bucket and so stays the task's to list. Only
 `TaskImageBuilder` turns on `BuildNetwork(platform_hosts=True)`, and not for `mode = "none"`, so an
 offline daemon reaches registries only. `TaskImageBuilder` is the only builder of this
 network since Skill2Env's creator was removed on 2026-11-21.
@@ -150,7 +155,8 @@ before BuildKit starts. The BuildKit daemon shares the restricted network
 namespace. Both its OUTPUT and its nested workers' FORWARD paths permit only the
 owned proxy socket. In `allowlist` mode the proxy listens twice: OUTPUT may reach
 only the daemon's port (the task's hosts plus approved registries) and FORWARD only
-the `RUN` port (the task's hosts); BuildKit then runs `RUN` workers on its bridge
+the `RUN` port (the task's hosts); both ports add companions and, for a task image build,
+`BUILD_PLATFORM_HOSTS`; BuildKit then runs `RUN` workers on its bridge
 network (`--oci-worker-net=bridge`), so their traffic crosses FORWARD rather than
 sharing the daemon's OUTPUT path. Proxy variables make supported downloads work; removing or
 replacing those variables does not grant a direct route. The JVM, corepack's fetch and Yarn 2+
