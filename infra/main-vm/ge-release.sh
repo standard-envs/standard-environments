@@ -166,6 +166,8 @@ logged() {
 # Whether the health check at $1 answers ok to one read.
 serves() { curl -fsS --max-time 5 "$1" 2>/dev/null | grep -q '"status":"ok"'; }
 
+# Whether every HTTP check serves and every service stays up through the settle window;
+# otherwise 1 with failed_service set.
 healthy_within() {
   local deadline=$((SECONDS + HEALTH_TIMEOUT)) check expected baseline settled crashed service ids id
   baseline="$(restarts)" || { failed_service=compose; return 1; }
@@ -232,6 +234,8 @@ stop() {
   report "none stopped"
 }
 
+# Apply release JSON $1, or `none`, which stops the stack: validate, pull, swap, start,
+# check health and report.
 apply() {
   local release="$1" commit registry image repository ref sql temporal sidecar refs=()
   local plugin_project plugin_account plugin_job plugin_region
@@ -401,8 +405,9 @@ locked_pass() {
   exec 9>&-
 }
 
+# The start pass applies a write newer than the last healthy apply; after it, each write wakes one pass,
+# and a pass that did not finish runs again after the retry wait.
 main() {
-  # The start pass applies a write newer than the last healthy apply; after it, each write wakes one pass.
   generation="$(resumed_generation)"
   locked_pass
   [[ "${1:-}" == --once ]] && return 0
