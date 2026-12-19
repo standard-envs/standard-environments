@@ -230,8 +230,8 @@ when its origin has a newer accepted version the viewer may open, and an "Update
 on every fork. The button opens a preview for the fork's owner with write access and is disabled
 for other viewers. The header also has Harbor checks and its report
 card (see "Harbor checks" below); like the draft and bench pages' headers, it wraps onto more rows when
-narrow (the docs panel open) rather than scrolling sideways, so those buttons stay in view. Instruction lists the task's
-tags. Instruction and criteria are read-only on this page for every viewer: its preview
+narrow (the docs panel open) rather than scrolling sideways, so those buttons stay in view. Instruction shows a collapsed Task metadata row when the task has tags.
+Expanding it lists the tags, including importer markers. Instruction and criteria are read-only on this page for every viewer: its preview
 workspace would keep edits only in the browser, so editing goes through Edit to a draft. The sections come from `components/task-sections`, the
 former inspector's views, and read the same `GET /tasks/{id}/workspace` response the
 page already loads; its gate row also supplies the rung rewards and canary. Files
@@ -480,7 +480,9 @@ visible. An empty list of usable keys links to Settings. A replacement opens one
 AgentSelector card with the viewer's catalog, model routes and launch options.
 Use task default removes just that seat's override. Scripts stay fixed.
 The page plans one trial per team version per round. Grids remain CLI-only.
-The preview cannot submit a job. The published dataset launch form is unchanged.
+Grading uses the standard judge picker once for the selection. Preview trials
+opens a review of the judge, rounds, concurrency and rosters even when the plan
+has not changed. The preview cannot submit a job. The published dataset launch form is unchanged.
 
 My tasks also lists the caller's custom benchmarks and has a "Create custom
 benchmark" form; a create refetches that list, and a failed load shows a Retry. Beside

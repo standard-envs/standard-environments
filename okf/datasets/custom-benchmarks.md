@@ -1008,8 +1008,8 @@ last complete task on a short roster page and sums the pages. If a request
 exceeds 2 MiB or 16,384 seat overrides, the client splits it between tasks.
 A single oversized set of overrides shows a preview error.
 The planner counts only team tasks when ordinary versions are selected
-alongside them. A preview saves no run group and starts no trial. Downloads
-contain the choices for one version at a time.
+alongside them. A preview saves no run group and starts no trial. The judge selection applies to every team across pages. Each download contains
+one version's seat choices and the shared judge when selected.
 
 Runs using private Task QA skill revisions retain owner-only groups and execution
 evidence. The ordinary admin override does not expose those revisions through

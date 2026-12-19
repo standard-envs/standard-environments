@@ -240,7 +240,9 @@ it("shows the task's domain, category and tags", async () => {
 
   expect(await screen.findByText("Domain · finance")).toBeInTheDocument();
   expect(screen.getByText("Category · reconciliation")).toBeInTheDocument();
-  expect(screen.getByText("ledger")).toBeInTheDocument();
+  expect(screen.getByText("ledger")).not.toBeVisible();
+  fireEvent.click(screen.getByText(/Task metadata/));
+  expect(screen.getByText("ledger")).toBeVisible();
   expect(screen.getByText("quarter-end")).toBeInTheDocument();
 });
 

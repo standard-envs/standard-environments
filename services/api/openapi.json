@@ -32312,6 +32312,36 @@
         "title": "TaxonomyTermRead",
         "type": "object"
       },
+      "TeamJudge": {
+        "additionalProperties": false,
+        "description": "A verifier selection shared by every lineup in an experiment.",
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Env",
+            "type": "object"
+          }
+        },
+        "required": [
+          "env"
+        ],
+        "title": "TeamJudge",
+        "type": "object"
+      },
       "TeamLaunchConfig": {
         "additionalProperties": false,
         "description": "Per-job team runner sizing and hub proxy dollar caps (`TeamEnvironment`).",
@@ -32383,6 +32413,16 @@
             "exclusiveMinimum": 0.0,
             "title": "Concurrency",
             "type": "integer"
+          },
+          "judge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TeamJudge"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rounds": {
             "default": 1,

@@ -325,3 +325,57 @@ def test_preview_counts_overrides_across_tasks_before_validating_values():
     with pytest.raises(HTTPException) as error:
         team_plans.TeamPlanRequest.model_validate({"tasks": tasks})
     assert error.value.status_code == 413
+
+
+async def test_team_judge_export(monkeypatch, bundle_storage):
+    """One judge round-trips through every version without changing the roster."""
+    import json
+
+    from ge_cli_core.team import preview
+
+    ids = [uuid4(), uuid4()]
+    digest = await stored(bundle_storage, TEAM)
+    monkeypatch.setattr(
+        team_plans,
+        "read_visible_task_digests",
+        AsyncMock(return_value=dict.fromkeys(ids, digest)),
+    )
+    judge = {
+        "credential_id": str(uuid4()),
+        "env": {
+            "REWARDKIT_JUDGE": "openrouter/anthropic/claude-sonnet-4",
+            "REWARDKIT_JUDGE_EFFORT": "medium",
+        },
+    }
+    request = team_plans.TeamPlanRequest.model_validate(
+        {"tasks": {str(i): {} for i in ids}, "judge": judge}
+    )
+    response = await team_plans.plan_tasks(
+        request, object(), AsyncMock(), bundle_storage
+    )
+    assert response.trials == "2"
+    for task in ids:
+        report = json.loads(
+            "".join(preview(TEAM, response.tasks[task].experiment.encode()))
+        )
+        assert report["judge"] == judge
+        assert "seats" not in report["targets"][0]
+
+
+def test_judge_rejects_arbitrary_environment():
+    """An experiment accepts reviewed selectors only."""
+    from pydantic import ValidationError
+
+    from ge_cli_core.team import Experiment
+
+    with pytest.raises(ValidationError, match="judge.env"):
+        Experiment.model_validate(
+            {
+                "judge": {
+                    "env": {
+                        "REWARDKIT_JUDGE": "codex",
+                        "OPENAI_API_KEY": "not-a-selector",
+                    }
+                }
+            }
+        )

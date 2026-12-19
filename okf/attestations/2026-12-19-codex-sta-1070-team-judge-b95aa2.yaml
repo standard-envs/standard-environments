@@ -1,0 +1,96 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:20.756439Z"
+  kind: reread
+  status: pass
+  method: "Checked the launcher and CLI paragraphs against the shared judge controls, TOML export, CLI preview and workbench disclosure. Read the public llms.txt rule and the updated guide entries."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:20.756439Z"
+  kind: reread
+  status: pass
+  method: "Checked the launcher and CLI paragraphs against the shared judge controls, TOML export, CLI preview and workbench disclosure. Read the public llms.txt rule and the updated guide entries."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:20.756439Z"
+  kind: reread
+  status: pass
+  method: "Checked the launcher and CLI paragraphs against the shared judge controls, TOML export, CLI preview and workbench disclosure. Read the public llms.txt rule and the updated guide entries."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:20.756439Z"
+  kind: reread
+  status: pass
+  method: "Checked the launcher and CLI paragraphs against the shared judge controls, TOML export, CLI preview and workbench disclosure. Read the public llms.txt rule and the updated guide entries."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:20.756439Z"
+  kind: reread
+  status: pass
+  method: "Checked the launcher and CLI paragraphs against the shared judge controls, TOML export, CLI preview and workbench disclosure. Read the public llms.txt rule and the updated guide entries."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:20.756439Z"
+  kind: reread
+  status: pass
+  method: "Checked the launcher and CLI paragraphs against the shared judge controls, TOML export, CLI preview and workbench disclosure. Read the public llms.txt rule and the updated guide entries."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:20.756439Z"
+  kind: reread
+  status: pass
+  method: "Checked the launcher and CLI paragraphs against the shared judge controls, TOML export, CLI preview and workbench disclosure. Read the public llms.txt rule and the updated guide entries."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:22.184297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team lineup, team-harness and Task metadata. No shared judge preview reader found. Did not reread the deployment, campaign, worker, orchestration, QA, review, board, builder or RandomBench flows."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:22.184297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team lineup, team-harness and Task metadata. No shared judge preview reader found. Did not reread the deployment, campaign, worker, orchestration, QA, review, board, builder or RandomBench flows."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:22.184297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team lineup, team-harness and Task metadata. No shared judge preview reader found. Did not reread the deployment, campaign, worker, orchestration, QA, review, board, builder or RandomBench flows."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:22.184297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team lineup, team-harness and Task metadata. No shared judge preview reader found. Did not reread the deployment, campaign, worker, orchestration, QA, review, board, builder or RandomBench flows."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:22.184297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team lineup, team-harness and Task metadata. No shared judge preview reader found. Did not reread the deployment, campaign, worker, orchestration, QA, review, board, builder or RandomBench flows."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:22.184297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team lineup, team-harness and Task metadata. No shared judge preview reader found. Did not reread the deployment, campaign, worker, orchestration, QA, review, board, builder or RandomBench flows."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:22.184297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team lineup, team-harness and Task metadata. No shared judge preview reader found. Did not reread the deployment, campaign, worker, orchestration, QA, review, board, builder or RandomBench flows."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:22.184297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team lineup, team-harness and Task metadata. No shared judge preview reader found. Did not reread the deployment, campaign, worker, orchestration, QA, review, board, builder or RandomBench flows."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1070-team-judge"
+  at: "2026-12-19T02:02:22.184297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team-plans, team lineup, team-harness and Task metadata. No shared judge preview reader found. Did not reread the deployment, campaign, worker, orchestration, QA, review, board, builder or RandomBench flows."

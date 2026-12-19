@@ -9,6 +9,11 @@ const wire = { harness: "other", provider_model_id: "vendor/model", options: { r
 
 const vault = vi.hoisted(() => ({ credentials: [] as { id: string; label: string; usable: boolean; provider: string; kind: string }[] }));
 vi.mock("@/data/hooks", () => ({
+  useJudgeCatalog: () => ({ data: [{
+    id: "codex", label: "Codex", state: "live", credentialProvider: "openai", credentialKinds: ["api_key"],
+    credentialRequired: true, effortSelector: "CODEX_MODEL_EFFORT", effortValues: ["medium", "high"],
+    defaultEffort: "medium", models: [{ slug: "gpt-5.4", efforts: ["medium", "high"] }],
+  }] }),
   useVault: () => ({ resources: vault }),
   usePickerRoster: () => ({ verdicts: [], unreadable: [], isPending: false }),
 }));
@@ -216,4 +221,34 @@ it("splits oversized override requests at task boundaries and stops at one task"
   expect(pages.slice(1)).toEqual([{ a: { seats: { lead: { credential_id: key } } } }, { b: {} }]);
   await expect(preview({ ...run, tasks: { c: a } }, signal)).rejects.toThrow(/too large/i);
   expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+it("reviews the unchanged plan on the first click without launching", async () => {
+  const fetch = setup();
+  fireEvent.click(await screen.findByText("Preview trials"));
+  const review = await screen.findByRole("region", { name: "Trial preview" });
+  expect(review).toHaveTextContent("Alpha");
+  expect(review).toHaveTextContent("cli-one · one · high");
+  expect(review).toHaveTextContent("No judge");
+  expect(fetch.mock.calls.every(([url]) => url === "/api/ge/tasks/team-plans")).toBe(true);
+});
+
+it("keeps one judge across tasks independently from seat changes", async () => {
+  const fetch = setup([task, second]);
+  fireEvent.change(await screen.findByRole("combobox", {name: "judge"}), { target: { value: "codex" } });
+  expect(screen.queryByText("Download TOML")).toBeNull();
+  expect(screen.getByText("Preview trials")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(/^judge model/), { target: { value: "gpt-5.4" } });
+  fireEvent.change(screen.getByLabelText(/^judge effort/), { target: { value: "high" } });
+  fireEvent.click(screen.getByText("Beta · v2"));
+  fireEvent.click(screen.getByText("Preview trials"));
+  const review = await screen.findByRole("region", {name:"Trial preview"});
+  expect(review).toHaveTextContent("gpt-5.4");
+  expect(review).toHaveTextContent("Beta");
+  expect(JSON.parse(fetch.mock.calls[1][1].body as string)).toEqual({
+    tasks: { first: {}, second: {} }, rounds: 1, concurrency: 1,
+    judge: { credential_id: key, env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.4", CODEX_MODEL_EFFORT: "high" } },
+  });
+  fireEvent.change(screen.getByRole("combobox", {name:"judge"}), { target: {value: ""} });
+  expect(screen.queryByRole("region", {name:"Trial preview"})).toBeNull();
 });
