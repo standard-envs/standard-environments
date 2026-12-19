@@ -363,25 +363,44 @@ def test_task_fork_server_refusals_show_detail(platform, status, detail, hint) -
     assert requests == [("POST", "/api/ge/forks")]
 
 
-def test_task_fork_payment_refusal_shows_remedy_once(platform) -> None:
-    """A 402 on the write prints the server's reason as sent and downloads nothing."""
-    remedy = "Finish billing setup in Settings, then retry."
-    requests = platform(lambda _req: httpx.Response(402, json={"detail": remedy}))
+@pytest.mark.parametrize(
+    ("detail", "printed"),
+    [
+        ("Finish billing setup in Settings, then retry.", None),
+        ("Finish billing setup in Settings", "Finish billing setup in Settings."),
+        ("Is billing set up?", None),
+        ("Billing check unavailable...", None),
+    ],
+)
+def test_task_fork_payment_refusal_shows_remedy_as_sent(
+    platform, detail: str, printed: str | None
+) -> None:
+    """A 402 on the write prints its reason closed once and downloads nothing."""
+    requests = platform(lambda _req: httpx.Response(402, json={"detail": detail}))
 
     result = runner.invoke(app, ["task", "fork", SOURCE_ID])
 
     assert result.exit_code == 2, result.output
     assert result.stdout == ""
-    assert result.stderr == f"error: task fork refused: {remedy}\n"
+    assert result.stderr == f"error: task fork refused: {printed or detail}\n"
     assert requests == [("POST", "/api/ge/forks")]
 
 
-def test_task_fork_unconfirmed_write_keeps_one_period(platform) -> None:
-    """A 5xx detail that already ends in a period gets no second one."""
-    platform(lambda _req: httpx.Response(503, json={"detail": "Storage is down."}))
+@pytest.mark.parametrize(
+    ("detail", "printed"),
+    [
+        ("Storage is down.", None),
+        ("Storage is down", "Storage is down."),
+        ("Is storage down?", None),
+    ],
+)
+def test_task_fork_unconfirmed_write_closes_the_reason_once(
+    platform, detail: str, printed: str | None
+) -> None:
+    """A 5xx reason is printed closed once, then the check-My-tasks advice."""
+    platform(lambda _req: httpx.Response(503, json={"detail": detail}))
 
     result = runner.invoke(app, ["task", "fork", SOURCE_ID])
 
     assert result.exit_code == 2, result.output
-    assert "could not confirm the fork: Storage is down. " in result.stderr
-    assert "down.." not in result.stderr
+    assert f"could not confirm the fork: {printed or detail} " in result.stderr
