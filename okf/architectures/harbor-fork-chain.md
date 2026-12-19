@@ -176,9 +176,9 @@ To change the pin:
    whatever the collector records).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
-3. If the new Harbor adds a file to its egress sidecar context
-   (`harbor-docker-egress-control-sidecar/`), add a `COPY` for it to
-   `images/egress-sidecar/Dockerfile`; the pinned fork carries `bin/dns-snoop` (added by #21 at `2b214569`) and `bin/egress-proxy` (added by #122 at `34f9697d`), and
+3. If the new Harbor adds or removes a file in its egress sidecar context
+   (`harbor-docker-egress-control-sidecar/`), add or drop its `COPY` in
+   `images/egress-sidecar/Dockerfile`; the pinned fork carries `bin/dns-snoop` (added by #21 at `2b214569`) and `bin/egress-proxy` (added by #122 at `34f9697d`), and #141 (`3c617951`) removed `gost.yaml`, while the image still installs `/bin/gost` for `source_network.py`;
    `test_gcp_batch_egress` asserts the context and the Dockerfile COPY lines list the same files.
    The Dockerfile pins the direct Debian packages (`ca-certificates`, `curl`, `nftables`) behind
    ARGs so a release rebuild cannot silently float them. The builder serializes each commit
