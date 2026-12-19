@@ -1107,6 +1107,7 @@ async def with_task_drafts(
             archive_digest=revision.manifest_digest,
             digest=revision.harbor_digest,
             org=draft.org,
+            contributor_id=draft.contributor_id,
         )
     return replace(
         prepared,

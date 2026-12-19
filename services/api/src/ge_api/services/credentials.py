@@ -87,11 +87,13 @@ from ge_api.services.user_cli_models import (
     record_listing,
     request_sign_in_listings,
 )
+from ge_cli_core.models.credential import GATEWAY_KINDS
 from ge_cli_core.models.job_env import judge_provider_for_selector
 from ge_cli_core.models.model_providers import (
     gateway_only_credential_providers,
     litellm_byok_provider,
     own_key_gateway_providers,
+    own_key_judge_row,
     serves_judge,
 )
 from ge_cli_core.scrubber import (
@@ -588,6 +590,35 @@ async def assert_usable_for_run(
             "pick a judge-capable credential"
         )
     return credential
+
+
+#: Refusal when a raw judge credential is requested for an unowned unreviewed task.
+RAW_JUDGE_CREDENTIAL_REFUSAL = (
+    "raw CLI sign-in, direct API key, and public CLI proxy judge credentials can "
+    "only grade tasks you own, review-accepted tasks, or curated benchmarks; "
+    "use a gateway/BYOK API judge or a private CLI proxy instead"
+)
+
+
+def is_raw_judge_credential(
+    credential: UserCredential, judge_selector: str | None
+) -> bool:
+    """Whether *credential* with *judge_selector* puts raw material in verifier_env.
+    Private Tailscale proxies and gateway-routed API keys stay off the container."""
+    if credential.kind is CredentialKind.API_PROXY:
+        return not credential.tailnet_id
+    if credential.kind in GATEWAY_KINDS:
+        return bool(judge_selector) and own_key_judge_row(judge_selector or "") is None
+    return True
+
+
+def raw_judge_credential_refusal(
+    credential: UserCredential, judge_selector: str | None, *, admitted: bool
+) -> str | None:
+    """Refusal text when *credential* would expose raw material on an untrusted task."""
+    if not admitted and is_raw_judge_credential(credential, judge_selector):
+        return RAW_JUDGE_CREDENTIAL_REFUSAL
+    return None
 
 
 #: Provider/kind pairs whose stored material the platform can refresh itself.

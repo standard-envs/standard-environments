@@ -1001,3 +1001,19 @@ user from selecting another user's tailnet. Each userspace node only dials the
 peer matching the saved DNS name. Both legs use HTTPS in production. The
 Tailscale auth key travels to the local helper on stdin and stays out of the
 gateway, sandbox, command arguments, environment and Zero.
+
+## Grader credential boundary (2026-12-18, ADR-0066)
+
+Raw non-proxied judge credentials (`OAUTH_SUBSCRIPTION`, non-gateway `API_KEY`,
+and public `API_PROXY` without a private `tailnet_id`) are refused on every
+lane (`docker`, `gke`, `gcpbatch`) unless the submitter owns the task or draft
+(`contributor_id == submitted_by`), the task is `ReviewState.ACCEPTED`, or the
+task has `TaskVisibility.BENCHMARK`. Admins get no bypass. API admission checks
+every `CredentialRole.JUDGE` entry point (`submit_task_job`, `retry_agent_job`,
+`retry_grading_job`, run-group slot retries, validity gates, and Harbor checks,
+where unowned unreviewed presses skip raw auto-pick and refuse explicit raw
+overrides). The worker re-checks before `resolve_job_credentials` (checking
+`DraftRevisionRun` before any base `task_id`) and fails unstarted with
+`credential_unusable`. Gateway-routed BYOK API judges and private signed
+`API_PROXY` judges remain allowed; moving gateway virtual keys off the verifier
+container onto a host-side per-verify proxy is tracked as Phase 2.

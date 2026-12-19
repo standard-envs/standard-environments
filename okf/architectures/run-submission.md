@@ -5633,3 +5633,21 @@ is reached through one, or overlaps a non-root sandbox mount or harness seat
 folder. The check covers special files and matches paths using the mount
 table's escapes for whitespace and backslashes. A refusal fails the trial
 with `role-relay sync for <role> failed`.
+
+## Raw judge credential boundary (2026-12-18, ADR-0066)
+
+On every execution lane (`docker`, `gke`, `gcpbatch`), submissions, retries,
+regrades, additional gradings, run-group slot retries, validity gates, and
+explicit Harbor-checks judge overrides refuse raw non-proxied judge credentials
+(`OAUTH_SUBSCRIPTION`, non-gateway `API_KEY`, and public `API_PROXY` with no
+`tailnet_id`) unless the submitter owns the task or draft, the task is
+`ReviewState.ACCEPTED`, or the task is `TaskVisibility.BENCHMARK`, with no
+admin bypass (`owner_trust.raw_judge_credential_admitted` and
+`credentials.raw_judge_credential_refusal`). Harbor checks on an unowned
+unreviewed task skips auto-picking a raw judge from the saved checker pick so
+the press still runs with Oracle void, while refusing an explicit raw
+`judge_credential_id`. At worker launch (`ge_worker/service.py`), any remaining
+raw `CredentialRole.JUDGE` binding is re-checked against storage (checking
+`DraftRevisionRun` before `job.task_id`) before `resolve_job_credentials`,
+failing unstarted with `credential_unusable`. Gateway-routed BYOK API judges
+and private Tailscale `API_PROXY` judges remain allowed on all runnable tasks.

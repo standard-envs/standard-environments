@@ -125,6 +125,7 @@ def _subject(
     task_id: UUID | None = None,
     draft_revision_id: UUID | None = None,
     archive_digest: str = ARCHIVE_DIGEST,
+    contributor_id: str | None = "user-1",
 ) -> gate_svc._GateSubject:
     """Construct a _GateSubject."""
     return gate_svc._GateSubject(
@@ -134,6 +135,7 @@ def _subject(
         archive_digest=archive_digest,
         org="acme",
         name="widget",
+        contributor_id=contributor_id,
     )
 
 

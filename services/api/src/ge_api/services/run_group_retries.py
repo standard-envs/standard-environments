@@ -52,6 +52,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
     User,
+    UserCredential,
 )
 from ge_api.retry_spend import canonical_derived_retry_spend
 from ge_api.schemas import RunGroupLaunchRequest, TrialOutcomeCountsRead, VoidTrialRead
@@ -64,6 +65,8 @@ from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
     CredentialUnusable,
+    is_raw_judge_credential,
+    raw_judge_credential_refusal,
     reresolve_for_retry,
 )
 from ge_api.services.custom_benchmarks import (
@@ -98,6 +101,7 @@ from ge_api.services.owner_key_spend import (
     OWNER_KEYS_SPEND_REFUSAL,
     group_spends_owner_keys,
 )
+from ge_api.services.owner_trust import raw_judge_credential_admitted_for_job
 from ge_api.services.regrade import (
     NO_STORED_BUNDLE,
     RegradeEligibilityUnavailable,
@@ -3412,6 +3416,33 @@ async def _create_run_group_attempt_replacement(
             ) from exc
         except CredentialUnusable as exc:
             raise RunGroupCredentialRefused(str(exc)) from exc
+        judge_cred_id = next(
+            (cid for role, cid in credentials if role is CredentialRole.JUDGE), None
+        )
+        if judge_cred_id is not None:
+            judge_cred = await session.get(UserCredential, judge_cred_id)
+            source_judge_selector = next(
+                (row.value for row in source.env if row.name == "REWARDKIT_JUDGE"), None
+            )
+            if judge_cred is not None and is_raw_judge_credential(
+                judge_cred, source_judge_selector
+            ):
+                target_task_id = (
+                    source.task_id
+                    if grader_regrade and source.retry_of_trial_id is not None
+                    else slot.task_id
+                )
+                admitted = await raw_judge_credential_admitted_for_job(
+                    session,
+                    submitted_by=source.submitted_by,
+                    kind=source.kind,
+                    job_id=source.job_id,
+                    task_id=target_task_id,
+                )
+                if refusal := raw_judge_credential_refusal(
+                    judge_cred, source_judge_selector, admitted=admitted
+                ):
+                    raise RunGroupCredentialRefused(refusal)
         images, hold = await replacement_images(session, source)
         provenance = (
             await _checked_source_provenance(
