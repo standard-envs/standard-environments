@@ -501,3 +501,22 @@ it("drops unmounted compute-usage REST keys on a Zero refusal so switching back 
   expect(hook.result.current.data).toBeUndefined();
   await settle(() => [hook.result.current]);
 });
+
+it("resets mounted REST features and attempts queries on a Zero refusal without starting a new GET", async () => {
+  replica.state = undefined as never;
+  const features = vi.spyOn(api, "fetchUsageFeatures").mockResolvedValue([{ feature: "harbor_run" }] as never);
+  const attempts = vi.spyOn(api, "fetchUsageAttempts").mockResolvedValue({ attempts: [], page: 1, pageSize: 50, total: 1 });
+  const query = { month: "2026-11", userId: "alice", feature: null, sort: "started" as const, page: 1 };
+  const hook = renderHook(() => [useUsageFeatures("2026-11", "alice"), useUsageAttempts(query)] as const, { wrapper: wrapper() });
+  await waitFor(() => expect(hook.result.current.every((read) => read.data !== undefined)).toBe(true));
+
+  replica.state = [];
+  hook.rerender();
+  expect(hook.result.current.map((read) => read.data)).toEqual([undefined, undefined]);
+
+  replica.state = ZERO_PENDING as never;
+  hook.rerender();
+  expect(hook.result.current.map((read) => read.data)).toEqual([undefined, undefined]);
+  await settle(() => hook.result.current);
+  expect([features.mock.calls.length, attempts.mock.calls.length]).toEqual([1, 1]);
+});

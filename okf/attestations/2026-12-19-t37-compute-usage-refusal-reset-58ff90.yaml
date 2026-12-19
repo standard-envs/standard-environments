@@ -1,0 +1,26 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agy/t37-compute-usage-refusal-reset"
+  at: "2026-12-19T13:56:00.372025Z"
+  kind: reread
+  status: pass
+  method: "Compared \"The month close and the owner's page\" (lines 461-487) against web/src/data/compute-usage-hooks.ts (lines 191-214); other sections were not reread."
+  details: "Refused branch in useBooksQuery now resets cached REST queries via query.reset() without refetching; section 461-487 remains accurate."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agy/t37-compute-usage-refusal-reset"
+  at: "2026-12-19T13:56:02.822428Z"
+  kind: reread
+  status: pass
+  method: "Compared the \"Compute usage\" section (lines 889-892) against web/src/data/compute-usage-hooks.ts (lines 191-214) and web/src/data/compute-usage-zero.test.tsx (lines 505-522); other sections were not reread."
+  details: "Updated line 891 to state that on a Zero refusal cached compute-usage REST queries are reset directly via query.reset() across computeUsageKeys.all without starting a REST read."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/t37-compute-usage-refusal-reset"
+  at: "2026-12-19T13:56:05.470245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for useBooksQuery, compute-usage, resetQueries, and query.reset (0 matches); neither note was reread."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agy/t37-compute-usage-refusal-reset"
+  at: "2026-12-19T13:56:05.470245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for useBooksQuery, compute-usage, resetQueries, and query.reset (0 matches); neither note was reread."
