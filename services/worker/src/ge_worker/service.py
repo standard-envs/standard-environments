@@ -672,6 +672,17 @@ def _route_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | No
     return row.harbor_model_name(model_id), route.provider.value
 
 
+async def _agent_route(
+    session: AsyncSession, job: JobSubmission
+) -> JobGatewayRoute | None:
+    """The route the agent ran on: the job's own, or for a grader-only regrade, which
+    runs on no route, its source agent job's."""
+    if job.gateway_route is not None or job.source_agent_job_id is None:
+        return job.gateway_route
+    source = await session.get(JobSubmission, job.source_agent_job_id)
+    return source.gateway_route if source is not None else None
+
+
 def _forget_agent_token_without_judge_key(row: JobGatewayRoute | None) -> None:
     """After a failed launch, drop an agent token whose judge key was never minted, so
     the relaunch mints both behind the agent mint's lock (STA-101)."""
@@ -5251,7 +5262,7 @@ class JobService:
                 resolve_task_by_digest = (
                     await session.get(DraftRevisionRun, job.job_id) is None
                 )
-            model_identity = _route_model_identity(job.gateway_route)
+            model_identity = _route_model_identity(await _agent_route(session, job))
             ingest_started = True
             ingested = await ingest_job_result(
                 session,

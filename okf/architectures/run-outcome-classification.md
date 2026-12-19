@@ -728,6 +728,10 @@ Rules that keep it honest:
   and at the gateway), and ingest writes the route's canonical name and provider
   into `agent_info`, `model_name`, and `resolved_model_name`
   (`_route_model_identity`). Results stay comparable across repeated submissions.
+  A grader-only regrade runs on no route, so ingest reads its source agent job's
+  (`_agent_route`). Before this, a regrade of an own-key run was stored under Harbor's
+  `harbor-endpoint/<provider>/<model>`, and the leaderboard refused it as
+  `model_identity_unproven` (regrade 2677b870 of trial ee5357ea, 2026-12-19).
 - **A failed attempt's numbers are retained, not scored.** The verifier's
   values stay in the document; the reward rows become `errored` with kind
   `agent_failed`, and an aggregate reward-error sidecar for the same

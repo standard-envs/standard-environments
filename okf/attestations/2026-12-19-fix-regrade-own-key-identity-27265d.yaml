@@ -1,0 +1,6 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-regrade-own-key-identity"
+  at: "2026-12-19T03:39:21.491743Z"
+  kind: reread
+  status: pass
+  method: "Read the user-funded-run bullet against service.py _agent_route and its ingest call site (the only caller of _route_model_identity) and against production rows: regrade jobs 13042cb4 and abe88606 have no gateway route and name source agent job b9bc9d17, whose route is gradiated/openai/z-ai/glm-5.3-flash; the regrade trials stored harbor-endpoint/gradiated/z-ai/glm-5.3-flash and a read-only backfill dry run reported model_identity_unproven. test_regrade_route_identity fails before the change (no _agent_route) and passes after. The rest of the note was not re-read."
