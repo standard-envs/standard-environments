@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1047-dirty-core"
+  at: "2026-12-19T02:26:07.650251Z"
+  kind: reread
+  status: pass
+  method: "Read only the shared-components paragraph (lines 770-777) against scripts/hosted_image_plugins.py in full: plugin_paths(live=False) selects external manifests, running manifests with src, and shared names baked by running plugins, from git HEAD; live=True feeds the same selection from the working tree's packages/plugins/*/plugin.toml. test_live_paths_read_uncommitted_manifests and test_live_and_head_select_the_same_paths_for_one_tree failed before and pass after. The rest of the note was not re-read."
+  details: "Added the live=True sentence to the shared-components paragraph."

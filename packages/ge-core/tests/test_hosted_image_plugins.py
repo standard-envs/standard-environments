@@ -5,10 +5,21 @@ from __future__ import annotations
 import subprocess
 from pathlib import PurePosixPath
 
-from hosted_image_test_support import SCRIPTS, _load
+from hosted_image_test_support import SCRIPTS, _commit, _git, _load
 from hosted_image_test_support import (
     _no_host_images as _no_host_images,
 )
+
+
+def _repo_with(tmp_path, monkeypatch, module, committed: dict[str, str]):
+    """A git repository committing *committed*, standing in for the checkout."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    for path, text in committed.items():
+        _commit(repo, path, text)
+    monkeypatch.setattr(module, "REPO_ROOT", repo)
+    return repo
 
 
 def test_every_file_a_plugin_manifest_names_ships_in_the_image() -> None:
@@ -63,3 +74,62 @@ def test_the_image_ships_only_the_shared_components_a_plugin_bakes(monkeypatch) 
         for path in shipped
         if path in {"packages/plugins/shared", "packages/plugins/shared/unused"}
     ]
+
+
+def test_live_paths_read_uncommitted_manifests(tmp_path, monkeypatch) -> None:
+    """An edited or new manifest in the working tree shapes `live=True` and not HEAD:
+    `alpha` turns external and `beta` is new, so `shared/two` replaces `shared/one`."""
+    module = _load("hosted_image_plugins")
+    repo = _repo_with(
+        tmp_path,
+        monkeypatch,
+        module,
+        {"packages/plugins/alpha/plugin.toml": '[skill]\nshared = ["one"]\n'},
+    )
+    (repo / "packages/plugins/alpha/plugin.toml").write_text("external = true\n")
+    (repo / "packages/plugins/beta").mkdir()
+    (repo / "packages/plugins/beta/plugin.toml").write_text(
+        '[skill]\nshared = ["two"]\n'
+    )
+    assert module.plugin_paths() == [
+        "packages/plugins/alpha/plugin.toml",
+        "packages/plugins/alpha/src",
+        "packages/plugins/shared/one",
+    ]
+    assert module.plugin_paths(live=True) == [
+        "packages/plugins/alpha/plugin.toml",
+        "packages/plugins/beta/plugin.toml",
+        "packages/plugins/beta/src",
+        "packages/plugins/shared/two",
+    ]
+
+
+def test_live_and_head_select_the_same_paths_for_one_tree(
+    tmp_path, monkeypatch
+) -> None:
+    """One committed tree gives one list in both modes: an external plugin ships its
+    manifest only, a shared name two plugins bake once, a nested manifest not at all."""
+    module = _load("hosted_image_plugins")
+    _repo_with(
+        tmp_path,
+        monkeypatch,
+        module,
+        {
+            "packages/plugins/alpha/plugin.toml": '[skill]\nshared = ["one", "two"]\n',
+            "packages/plugins/beta/plugin.toml": '[skill]\nshared = ["two"]\n',
+            "packages/plugins/gamma/plugin.toml": "external = true\n",
+            "packages/plugins/alpha/nested/plugin.toml": "external = true\n",
+            "packages/plugins/delta/README.md": "no manifest\n",
+        },
+    )
+    expected = [
+        "packages/plugins/gamma/plugin.toml",
+        "packages/plugins/alpha/plugin.toml",
+        "packages/plugins/alpha/src",
+        "packages/plugins/beta/plugin.toml",
+        "packages/plugins/beta/src",
+        "packages/plugins/shared/one",
+        "packages/plugins/shared/two",
+    ]
+    assert module.plugin_paths() == expected
+    assert module.plugin_paths(live=True) == expected

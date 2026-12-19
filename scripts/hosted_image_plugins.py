@@ -1,4 +1,5 @@
-"""The `packages/plugins` paths the hosted control-plane image ships, read from HEAD."""
+"""The `packages/plugins` paths the hosted control-plane image ships, read from HEAD,
+or from the working tree when `live`."""
 
 from __future__ import annotations
 
@@ -22,9 +23,17 @@ def _manifest_at_head(manifest: PurePosixPath) -> dict:
     return tomllib.loads(text)
 
 
-def plugin_paths() -> list[str]:
-    """Each plugin's manifest at HEAD, plus the `src/` and `[skill] shared` components
-    of each plugin the app runs (an external one is just a card), and nothing else."""
+def _manifests(live: bool) -> dict[PurePosixPath, dict]:
+    """Each plugin manifest under `packages/plugins` (one folder deep), read at HEAD
+    or, when *live*, from the working tree, keyed by its repository path."""
+    if live:
+        found = sorted((REPO_ROOT / "packages/plugins").glob(f"*/{MANIFEST_NAME}"))
+        return {
+            PurePosixPath(path.relative_to(REPO_ROOT).as_posix()): tomllib.loads(
+                path.read_text(encoding="utf-8")
+            )
+            for path in found
+        }
     listed = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "--name-only", "HEAD"]
         + ["packages/plugins"],
@@ -32,13 +41,18 @@ def plugin_paths() -> list[str]:
         capture_output=True,
         text=True,
     ).stdout.split()
-    manifests = [
-        PurePosixPath(path)
-        for path in listed
-        if PurePosixPath(path).name == MANIFEST_NAME
-        and len(PurePosixPath(path).parts) == 4
-    ]
-    read = {item: _manifest_at_head(item) for item in manifests}
+    return {
+        item: _manifest_at_head(item)
+        for item in map(PurePosixPath, listed)
+        if item.name == MANIFEST_NAME and len(item.parts) == 4
+    }
+
+
+def plugin_paths(live: bool = False) -> list[str]:
+    """Each plugin's manifest, plus the `src/` and `[skill] shared` components of each
+    plugin the app runs (an external one is a card), at HEAD or, if *live*, on disk."""
+    read = _manifests(live)
+    manifests = list(read)
     running = [item for item in manifests if not read[item].get("external")]
     baked = sorted(
         {
