@@ -3499,8 +3499,8 @@ async def _create_run_group_attempt_replacement(
         own_key_prices = None
         route = source.gateway_route
         if not grader_regrade and route is not None and route.is_byok:
-            # A personal key is spent only at its holder's own request; automatic
-            # retries act as the submitter, so the owner cannot retry on another's key.
+            # An own-key gateway route is retried only by its submitter (automatic
+            # retries act as them), so the owner's group retry never spends it.
             if principal.user_id != source.submitted_by:
                 raise RunGroupCredentialRefused(
                     "only the run's submitter retries it on their own API key"
