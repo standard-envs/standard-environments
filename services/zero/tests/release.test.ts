@@ -127,7 +127,7 @@ test('a swap whose restart policy cannot be set never starts the standby',
     zero.failUpdate();
     assert.equal(zero.run().status, 0);
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
-    assert.doesNotMatch(zero.calls(), /up --detach --wait zero-green/);
+    assert.doesNotMatch(zero.calls(), /up --detach zero-green/);
     assert.match(zero.reports(), /could not start/);
   });
 
@@ -219,7 +219,7 @@ test('a failed stale-standby cleanup keeps its marker even when it could not be 
     zero.failMv(join(zero.directory, 'ge-zero-stale-standby'));
     const res = zero.run();
     assert.equal(readFileSync(join(zero.directory, 'ge-zero-stale-standby'), 'utf8').trim(), 'green');
-    assert.match(res.stderr, /retrying next poll/);
+    assert.match(res.stderr, /retrying in 30s/);
   });
 
 test('a stale-standby cleanup tears the standby down before its marker removal fails, and says so',
@@ -503,23 +503,23 @@ test('the image already running calls nothing',
   });
 
 test('the image already running is reported running when the VM has not said so',
-  /** Verify unchanged digest still writes guest-attribute report if unreported. */
+  /** Verify an unchanged digest still publishes its report, marked as the Zero VM's. */
   t => {
     const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     assert.equal(zero.run().status, 0);
     assert.equal(zero.calls(), '');
-    assert.match(zero.reports(), /--data running .*zero@sha256:a/);
+    assert.match(zero.reports(), /--data running .*zero@sha256:a{64} vm=zero$/m);
   });
 
-test('an image already reported running is not reported again on every poll',
-  /** Verify second poll with matching guest attribute avoids duplicate report PUTs. */
+test('every pass answers the write that woke it, even when the running image was reported before',
+  /** Verify a second pass reports again: with no poll left, a write Deploy waits on must get its answer. */
   t => {
     const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     zero.run();
     zero.run();
-    assert.equal(zero.reports().split('\n').filter(Boolean).length, 1);
+    assert.equal(zero.reports().split('\n').filter(Boolean).length, 2);
   });
 
 test('no zero.json yet, or one without a zero digest, keeps the running image',
@@ -613,15 +613,15 @@ test('an unreachable registry leaves the active slot running without disturbing 
     assert.deepEqual(composed(zero.calls()), ['pull b']);
   });
 
-test('a status write that fails is logged, and the poll still succeeds',
-  /** Verify guest-attribute PUT failure logs a warning without failing the poll. */
+test('a report that cannot be published is logged, and the pass still succeeds',
+  /** Verify a failed publish logs a warning without failing the pass. */
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     zero.breakReports();
     const result = zero.run();
     assert.equal(result.status, 0);
-    assert.match(result.stderr, /could not write guest attribute ge\/zero-release/);
+    assert.match(result.stderr, /could not publish the report to projects\/\S+\/topics\/ge-dev-release-reports/);
   });
 
 test('a newer release retries a digest that failed before, even an identical one',
@@ -660,7 +660,7 @@ test('a Deploy rerun of the same release retries a digest that would not start',
     const afterFirst = zero.calls();
     zero.release(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a2'}));
     zero.run();
-    assert.match(zero.calls().slice(afterFirst.length), /up --detach --wait zero-green \| .*zero@sha256:b/);
+    assert.match(zero.calls().slice(afterFirst.length), /up --detach zero-green \| .*zero@sha256:b/);
   });
 
 test('the report names the attempt Deploy wrote, so Deploy waits for this attempt alone',
@@ -684,13 +684,13 @@ test('a kept digest is reported again for each new attempt',
     assert.match(zero.reports(), /--data running \S+zero@sha256:a{64} attempt a2(\s|$)/);
   });
 
-test('every request the poller makes has a time limit, so one hung call cannot stall it',
-  /** Verify all curl invocations pass --max-time so network calls cannot hang. */
+test('every metadata and bucket request the agent makes has a time limit, so one hung call cannot stall it',
+  /** Verify the metadata and GCS calls pass --max-time; the Pub/Sub calls added later carry no new cap (Code 12). */
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     zero.run();
-    const calls = zero.curls().trim().split('\n');
+    const calls = zero.curls().trim().split('\n').filter(call => !call.includes('pubsub.googleapis.com'));
     assert.ok(calls.length >= 5, zero.curls());
     for (const call of calls) assert.match(call, /--max-time \d+/, call);
   });
@@ -731,7 +731,7 @@ for (const verb of ['pull', 'up']) {
       assert.equal(zero.run().status, 0);
       assert.equal(zero.activeSlot(), 'green');
       assert.equal(zero.activeImage(), NEW);
-      assert.match(zero.calls(), /up --detach --wait zero-green \| .*zero@sha256:b/);
+      assert.match(zero.calls(), /up --detach zero-green \| .*zero@sha256:b/);
     });
 }
 
