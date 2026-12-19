@@ -570,8 +570,7 @@ def _volume_source(volume: str | dict[str, Any]) -> str:
 def _image_user() -> str:
     """The uid the control-plane image runs as, from its Dockerfile."""
     dockerfile = (ROOT / "images" / "control-plane" / "Dockerfile").read_text()
-    (uid,) = re.findall(r"^USER (\d+):\d+$", dockerfile, flags=re.MULTILINE)
-    return uid
+    return re.findall(r"^USER (\d+):\d+$", dockerfile, flags=re.MULTILINE)[-1]
 
 
 def test_no_service_binds_a_host_data_path() -> None:
