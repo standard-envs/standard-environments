@@ -27,7 +27,9 @@ def _manifests(live: bool) -> dict[PurePosixPath, dict]:
     """Each plugin manifest under `packages/plugins` (one folder deep), read at HEAD
     or, when *live*, from the working tree, keyed by its repository path."""
     if live:
-        found = sorted((REPO_ROOT / "packages/plugins").glob(f"*/{MANIFEST_NAME}"))
+        root = REPO_ROOT / "packages/plugins"
+        # Sorted by path text, as `git ls-tree` lists them (`a-b` before `a/`).
+        found = sorted(root.glob(f"*/{MANIFEST_NAME}"), key=str)
         return {
             PurePosixPath(path.relative_to(REPO_ROOT).as_posix()): tomllib.loads(
                 path.read_text(encoding="utf-8")
@@ -51,6 +53,9 @@ def _manifests(live: bool) -> dict[PurePosixPath, dict]:
 def plugin_paths(live: bool = False) -> list[str]:
     """Each plugin's manifest, plus the `src/` and `[skill] shared` components of each
     plugin the app runs (an external one is a card), at HEAD or, if *live*, on disk."""
+    # Review note: no caller here passes `live`; a build that stages the working tree
+    # takes its paths from this rule, and `_stage_app` archives HEAD, so it keeps the
+    # default.
     read = _manifests(live)
     manifests = list(read)
     running = [item for item in manifests if not read[item].get("external")]

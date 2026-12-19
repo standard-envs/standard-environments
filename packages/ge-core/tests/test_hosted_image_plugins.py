@@ -108,7 +108,8 @@ def test_live_and_head_select_the_same_paths_for_one_tree(
     tmp_path, monkeypatch
 ) -> None:
     """One committed tree gives one list in both modes: an external plugin ships its
-    manifest only, a shared name two plugins bake once, a nested manifest not at all."""
+    manifest only, a shared name two plugins bake once, a nested manifest not at all,
+    and `alpha-two` lists before `alpha`, as git sorts it."""
     module = _load("hosted_image_plugins")
     _repo_with(
         tmp_path,
@@ -117,6 +118,7 @@ def test_live_and_head_select_the_same_paths_for_one_tree(
         {
             "packages/plugins/alpha/plugin.toml": '[skill]\nshared = ["one", "two"]\n',
             "packages/plugins/beta/plugin.toml": '[skill]\nshared = ["two"]\n',
+            "packages/plugins/alpha-two/plugin.toml": "[skill]\n",
             "packages/plugins/gamma/plugin.toml": "external = true\n",
             "packages/plugins/alpha/nested/plugin.toml": "external = true\n",
             "packages/plugins/delta/README.md": "no manifest\n",
@@ -124,6 +126,8 @@ def test_live_and_head_select_the_same_paths_for_one_tree(
     )
     expected = [
         "packages/plugins/gamma/plugin.toml",
+        "packages/plugins/alpha-two/plugin.toml",
+        "packages/plugins/alpha-two/src",
         "packages/plugins/alpha/plugin.toml",
         "packages/plugins/alpha/src",
         "packages/plugins/beta/plugin.toml",
