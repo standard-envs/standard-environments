@@ -286,8 +286,8 @@ it("refreshes the balance when a completed confirmation lands after Charges unmo
     { organizationId: "org", kind: "shared", role: "owner", name: "Team" },
   ];
   nav.search = new URLSearchParams("section=charges&org=org&checkout=success&session_id=cs_late");
-  let finish: (result: { checkoutSessionId: string; status: string }) => void = () => {};
-  billing.confirmStripeCheckout.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  let finish: (result: { checkoutSessionId: string; status: string }) => void = /** Placeholder until the promise below hands over its resolver. */ () => {};
+  billing.confirmStripeCheckout.mockReturnValueOnce(new Promise(/** Keep the resolver so the test settles the confirmation after unmount. */ (resolve) => { finish = resolve; }));
 
   const { unmount } = renderCharges();
   await waitFor(/** Wait for the one-shot confirmation to start. */ () => {
