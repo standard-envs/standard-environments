@@ -82,3 +82,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:51:09.492109Z"
+  kind: reread
+  status: pass
+  method: "Read decision 6's amended sentences (lines 94-103) against .github/workflows/build-images.yml:84-91 (runtime first; control-plane and plugin-run get --base-ref runtime), .github/workflows/deploy.yml:115 (runtime first) and .github/workflows/deploy.yml:138-142 (payload fields commit, control_plane, web, plugin_run, zero, sidecar, billing_job, alembic_head; no runtime). The rest of the ADR was not re-read."
