@@ -170,7 +170,7 @@ class OidcIdentity:
                     if "key_ops" in row and "verify" not in row["key_ops"]:
                         continue
                     name = row.get("kid")
-                    if not isinstance(name, str) or not name or len(name) > 256:
+                    if not isinstance(name, str) or not name:
                         continue
                     if name in keys:
                         raise IdentityUnavailable("invalid signing key response")
@@ -254,11 +254,7 @@ class OidcIdentity:
         try:
             header = jwt.get_unverified_header(token)
             kid = header.get("kid")
-            if (
-                header.get("alg") != "RS256"
-                or not isinstance(kid, str)
-                or not 1 <= len(kid) <= 256
-            ):
+            if header.get("alg") != "RS256" or not isinstance(kid, str) or not kid:
                 return None
             key = await self._key(kid)
             if key is None:
@@ -272,13 +268,9 @@ class OidcIdentity:
                 options={"require": ["iss", "sub", "sid", "iat", "exp"]},
             )
             subject, session_id = claims["sub"], claims["sid"]
-            if not isinstance(subject, str) or not subject or len(subject) > 256:
+            if not isinstance(subject, str) or not subject:
                 return None
-            if (
-                not isinstance(session_id, str)
-                or not session_id
-                or len(session_id) > 256
-            ):
+            if not isinstance(session_id, str) or not session_id:
                 return None
         except (jwt.PyJWTError, ValueError, TypeError):
             return None

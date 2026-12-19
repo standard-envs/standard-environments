@@ -183,6 +183,9 @@ The signing-key cache lasts five minutes. Refresh attempts are coalesced and lim
 to one per thirty seconds per process; a newly rotated unknown key can be temporarily
 refused during that cooldown. Expired cache plus unavailable JWKS fails closed. HTTP
 redirects are not followed and the key response is bounded to 128 KB/50 entries.
+Bearer tokens are bounded to 16,384 characters (`OidcIdentity._authenticate`). JWKS
+`kid` values, token-header `kid` values, and verified `sub` and `sid` claims must be
+non-empty strings, with no separate length limit.
 The OIDC principal lookup refuses a signed session ID after its WorkOS revocation is
 recorded. The existing WorkOS webhook and identity reconcile pass ingest the event
 through the Events API. Enable `session.revoked` on the dashboard webhook for delivery
