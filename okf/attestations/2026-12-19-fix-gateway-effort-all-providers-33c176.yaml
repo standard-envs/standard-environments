@@ -19,3 +19,31 @@
   status: pass
   method: "Read the gateway-effort sentences in each note against launch_options.py GATEWAY_OPTION_PROVIDERS, jobs.py gateway_option_models and _refuse_a_gateway_tier_without_effort, and run-setup.json run-setup-harness-options-gateway; the rest of each note was not re-read."
   details: "reasoning_effort gateway providers now come from every MODEL_PROVIDERS row (ADR-0068); own-key routes admit against the key's listing."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "claude/fix-gateway-effort-all-providers"
+  at: "2026-12-19T19:27:44.363308Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0068 in full and each note's gateway-effort sentences against launch_options.py GATEWAY_OPTION_PROVIDERS, provider_http_catalogs.py _HttpCatalog._model, jobs.py gateway_option_models, admit_own_key_price and _refuse_a_gateway_tier_without_effort, harbor_checks.py _checker_kwargs, and run-setup.json run-setup-harness-options-gateway; the rest of each note was not re-read."
+  details: "Review fixes: listing rows name their provider; own-key admission falls back to the kept listing after the public list; Harbor Checks passes the checker key; claims narrowed to providers whose lists carry tiers, self-hosted left out."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-gateway-effort-all-providers"
+  at: "2026-12-19T19:27:44.363308Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0068 in full and each note's gateway-effort sentences against launch_options.py GATEWAY_OPTION_PROVIDERS, provider_http_catalogs.py _HttpCatalog._model, jobs.py gateway_option_models, admit_own_key_price and _refuse_a_gateway_tier_without_effort, harbor_checks.py _checker_kwargs, and run-setup.json run-setup-harness-options-gateway; the rest of each note was not re-read."
+  details: "Review fixes: listing rows name their provider; own-key admission falls back to the kept listing after the public list; Harbor Checks passes the checker key; claims narrowed to providers whose lists carry tiers, self-hosted left out."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-gateway-effort-all-providers"
+  at: "2026-12-19T19:27:44.363308Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0068 in full and each note's gateway-effort sentences against launch_options.py GATEWAY_OPTION_PROVIDERS, provider_http_catalogs.py _HttpCatalog._model, jobs.py gateway_option_models, admit_own_key_price and _refuse_a_gateway_tier_without_effort, harbor_checks.py _checker_kwargs, and run-setup.json run-setup-harness-options-gateway; the rest of each note was not re-read."
+  details: "Review fixes: listing rows name their provider; own-key admission falls back to the kept listing after the public list; Harbor Checks passes the checker key; claims narrowed to providers whose lists carry tiers, self-hosted left out."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-gateway-effort-all-providers"
+  at: "2026-12-19T19:27:44.363308Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0068 in full and each note's gateway-effort sentences against launch_options.py GATEWAY_OPTION_PROVIDERS, provider_http_catalogs.py _HttpCatalog._model, jobs.py gateway_option_models, admit_own_key_price and _refuse_a_gateway_tier_without_effort, harbor_checks.py _checker_kwargs, and run-setup.json run-setup-harness-options-gateway; the rest of each note was not re-read."
+  details: "Review fixes: listing rows name their provider; own-key admission falls back to the kept listing after the public list; Harbor Checks passes the checker key; claims narrowed to providers whose lists carry tiers, self-hosted left out."
