@@ -680,6 +680,8 @@ def test_compute_usage_guide_names_what_the_page_shows():
     assert all(word in parts["People"] for word in ("running", "unpriced", "unmatched"))
     text = _section("settings-admin", "settings-admin-compute-usage")
     assert text.startswith("Owner only")
+    unlisted = "the list does not hold shows the first listed month"
+    assert unlisted in text
 
 
 def test_compute_usage_guide_says_which_months_the_list_holds():

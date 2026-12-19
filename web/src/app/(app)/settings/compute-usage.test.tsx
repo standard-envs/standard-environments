@@ -209,6 +209,41 @@ describe("ComputeUsage", () => {
     await waitFor(() => expect(loads()).toHaveLength(1));
   });
 
+  /** A ?month= the list does not hold shows the first listed month's books, and the picker matches them. */
+  it("shows the first listed month when the URL month is not listed", async () => {
+    const query = "section=compute-usage&month=2025-12";
+    visitFresh(`/settings?${query}`);
+    url.search = new URLSearchParams(query);
+    serve(base());
+    mount();
+
+    expect(await screen.findByText("Lines for 2026-09")).toBeInTheDocument();
+    expect(screen.getByLabelText("Month")).toHaveValue("2026-09");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(url.search.get("month")).toBe("2025-12");
+  });
+
+  /** The URL month stays selected while the month list is still loading, then falls back once it arrives unlisted. */
+  it("keeps the URL month while the month list loads, then falls back when it is unlisted", async () => {
+    const query = "section=compute-usage&month=2025-12";
+    visitFresh(`/settings?${query}`);
+    url.search = new URLSearchParams(query);
+    let finish!: () => void;
+    const fetchMock = serve({
+      ...base(),
+      "GET /months": () => new Promise<Response>((resolve) => { finish = () => resolve(response({ months: [{ month: "2026-09", closed: false, ended: true, latest_usage_date: "2026-09-30" }], markup: MARKUP })); }),
+    });
+    mount();
+
+    await waitFor(() => expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual(
+      expect.arrayContaining([expect.stringContaining("/months/2025-12")]),
+    ));
+    expect(screen.queryByText("Lines for 2026-09")).toBeNull();
+    await act(async () => { finish(); });
+    expect(await screen.findByText("Lines for 2026-09")).toBeInTheDocument();
+    expect(screen.getByLabelText("Month")).toHaveValue("2026-09");
+  });
+
   it("times an empty month list at once", async () => {
     visitFresh("/settings?section=compute-usage");
     serve({ ...base(), "GET /months": () => response({ months: [], markup: MARKUP }) });

@@ -79,7 +79,9 @@ function ComputeUsagePage() {
   const drill = useDrill();
   const months = useUsageMonths();
   const listed = months.data?.months ?? [];
-  const month = drill.month ?? listed[0]?.month ?? null;
+  // A ?month= the list does not hold falls back to the first listed month; it stays while the list loads.
+  const named = drill.month && (!months.data || listed.some((each) => each.month === drill.month)) ? drill.month : null;
+  const month = named ?? listed[0]?.month ?? null;
   // The selected month's books are the content; with no month to show, the empty list is.
   useMarkContent(queryView(months, { keepsData: true }) === "content" && month === null);
 

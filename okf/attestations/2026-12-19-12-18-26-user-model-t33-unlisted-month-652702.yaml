@@ -1,0 +1,7 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "grok/12-18-26-user-model-t33-unlisted-month"
+  at: "2026-12-19T11:18:08.513343Z"
+  kind: reread
+  status: pass
+  method: "re-read the owner-page paragraph at line 477 against compute-usage.tsx:78-86; the rest of the note was not re-read"
+  details: "An unlisted ?month= stays selected while the list loads, then falls back to the first listed month, and the URL is left unchanged."
