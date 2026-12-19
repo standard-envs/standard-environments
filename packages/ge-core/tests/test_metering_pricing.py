@@ -7,7 +7,15 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
-from ge_core.metering.pricing import AttemptShape, PriceRow, estimate, learned_price
+import pytest
+
+from ge_core.metering.pricing import (
+    AttemptShape,
+    PriceRow,
+    estimate,
+    estimate_from_rate,
+    learned_price,
+)
 
 AUG, OCT = date(2026, 8, 1), date(2026, 10, 1)
 
@@ -631,3 +639,24 @@ def test_the_address_skus_are_learned_and_named_as_a_part() -> None:
         assert prices_sku(parts[-1].sku)
         assert part_of(parts[-1].sku) == "address"
     assert not any(part_of(part.sku) == "address" for part in _parts(_batch()) or [])
+
+
+@pytest.mark.parametrize(
+    ("lane", "rate", "seconds", "expected"),
+    [
+        ("cloudrun", Decimal(10**12), Decimal(1), 100_000_000),
+        ("gcpbatch", Decimal(10**12), Decimal(1), 6_000_000_000),
+        ("cloudrun", Decimal(10**24), Decimal(1), 10**20),
+        (
+            "cloudrun",
+            Decimal(5000) / Decimal(60),
+            Decimal(600_000_000_000),
+            5_000_000_000,
+        ),
+    ],
+)
+def test_estimate_from_rate_handles_large_charges_without_precision_overflow(
+    lane: str, rate: Decimal, seconds: Decimal, expected: int
+) -> None:
+    """`estimate_from_rate` rounds charges >= 10**12 micros ($1M) without overflow."""
+    assert estimate_from_rate(lane, rate, seconds) == expected

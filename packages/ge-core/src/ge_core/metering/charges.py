@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
-    _CENT_SNAP,
-    MICROS_PER_CENT,
     SERVICE_MINIMUM_SECONDS,
+    _round_cents,
     estimate_from_rate,
     service_for,
 )
@@ -71,5 +70,4 @@ def transfer_charge_cents(total_charge_micros: Decimal) -> int:
     """Whole cents (half up) from summed exact transfer charge micro-dollars."""
     if total_charge_micros <= 0:
         return 0
-    cents = (total_charge_micros / MICROS_PER_CENT).quantize(_CENT_SNAP)
-    return int(cents.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return _round_cents(total_charge_micros)

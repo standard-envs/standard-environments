@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "agent9/t32-cent-snap-decimal-precision"
+  at: "2026-12-19T11:48:22.313484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 6 notes with rg for _CENT_SNAP, quantize, precision, localcontext, 28-digit, 1e-20, estimate_from_rate, and transfer_charge_cents (no hits for internal precision or _CENT_SNAP; only behavior references to estimate_from_rate and transfer_charge_cents). Checked pricing.py and charges.py diff: _round_cents preserves half-up whole-cent rounding while deriving localcontext precision for >= $1M sums. Did not re-read the whole notes."
+  details: "Internal Decimal localcontext precision derivation in ge_core pricing._round_cents (used by estimate_from_rate and transfer_charge_cents) prevents InvalidOperation at >= $1M without changing documented pricing or charge rules; notes unchanged."
+- note: "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  by: "agent9/t32-cent-snap-decimal-precision"
+  at: "2026-12-19T11:48:22.313484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 6 notes with rg for _CENT_SNAP, quantize, precision, localcontext, 28-digit, 1e-20, estimate_from_rate, and transfer_charge_cents (no hits for internal precision or _CENT_SNAP; only behavior references to estimate_from_rate and transfer_charge_cents). Checked pricing.py and charges.py diff: _round_cents preserves half-up whole-cent rounding while deriving localcontext precision for >= $1M sums. Did not re-read the whole notes."
+  details: "Internal Decimal localcontext precision derivation in ge_core pricing._round_cents (used by estimate_from_rate and transfer_charge_cents) prevents InvalidOperation at >= $1M without changing documented pricing or charge rules; notes unchanged."
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "agent9/t32-cent-snap-decimal-precision"
+  at: "2026-12-19T11:48:22.313484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 6 notes with rg for _CENT_SNAP, quantize, precision, localcontext, 28-digit, 1e-20, estimate_from_rate, and transfer_charge_cents (no hits for internal precision or _CENT_SNAP; only behavior references to estimate_from_rate and transfer_charge_cents). Checked pricing.py and charges.py diff: _round_cents preserves half-up whole-cent rounding while deriving localcontext precision for >= $1M sums. Did not re-read the whole notes."
+  details: "Internal Decimal localcontext precision derivation in ge_core pricing._round_cents (used by estimate_from_rate and transfer_charge_cents) prevents InvalidOperation at >= $1M without changing documented pricing or charge rules; notes unchanged."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "agent9/t32-cent-snap-decimal-precision"
+  at: "2026-12-19T11:48:22.313484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 6 notes with rg for _CENT_SNAP, quantize, precision, localcontext, 28-digit, 1e-20, estimate_from_rate, and transfer_charge_cents (no hits for internal precision or _CENT_SNAP; only behavior references to estimate_from_rate and transfer_charge_cents). Checked pricing.py and charges.py diff: _round_cents preserves half-up whole-cent rounding while deriving localcontext precision for >= $1M sums. Did not re-read the whole notes."
+  details: "Internal Decimal localcontext precision derivation in ge_core pricing._round_cents (used by estimate_from_rate and transfer_charge_cents) prevents InvalidOperation at >= $1M without changing documented pricing or charge rules; notes unchanged."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent9/t32-cent-snap-decimal-precision"
+  at: "2026-12-19T11:48:22.313484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 6 notes with rg for _CENT_SNAP, quantize, precision, localcontext, 28-digit, 1e-20, estimate_from_rate, and transfer_charge_cents (no hits for internal precision or _CENT_SNAP; only behavior references to estimate_from_rate and transfer_charge_cents). Checked pricing.py and charges.py diff: _round_cents preserves half-up whole-cent rounding while deriving localcontext precision for >= $1M sums. Did not re-read the whole notes."
+  details: "Internal Decimal localcontext precision derivation in ge_core pricing._round_cents (used by estimate_from_rate and transfer_charge_cents) prevents InvalidOperation at >= $1M without changing documented pricing or charge rules; notes unchanged."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/t32-cent-snap-decimal-precision"
+  at: "2026-12-19T11:48:22.313484Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 6 notes with rg for _CENT_SNAP, quantize, precision, localcontext, 28-digit, 1e-20, estimate_from_rate, and transfer_charge_cents (no hits for internal precision or _CENT_SNAP; only behavior references to estimate_from_rate and transfer_charge_cents). Checked pricing.py and charges.py diff: _round_cents preserves half-up whole-cent rounding while deriving localcontext precision for >= $1M sums. Did not re-read the whole notes."
+  details: "Internal Decimal localcontext precision derivation in ge_core pricing._round_cents (used by estimate_from_rate and transfer_charge_cents) prevents InvalidOperation at >= $1M without changing documented pricing or charge rules; notes unchanged."

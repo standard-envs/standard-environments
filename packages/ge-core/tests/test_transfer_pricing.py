@@ -537,3 +537,20 @@ def test_rate_excludes_skus_classified_as_another_kind(
         transfer_rate_micros(TransferKind.AR_INTER_REGION_EU, "us-east1", rows, DEC)
         is None
     )
+
+
+@pytest.mark.parametrize(
+    ("micros", "expected"),
+    [
+        (Decimal(10**12 - 1), 100_000_000),
+        (Decimal(10**12), 100_000_000),
+        (Decimal(10**12 + 4_999), 100_000_000),
+        (Decimal(10**12 + 5_000), 100_000_001),
+        (Decimal(10**24), 10**20),
+    ],
+)
+def test_transfer_charge_cents_handles_large_sums_without_precision_overflow(
+    micros: Decimal, expected: int
+) -> None:
+    """`transfer_charge_cents` rounds sums >= 10**12 micros ($1M) without overflow."""
+    assert transfer_charge_cents(micros) == expected
