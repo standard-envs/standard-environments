@@ -13,9 +13,12 @@ from uuid import uuid4
 
 import httpx
 import pytest
+import sqlalchemy as sa
 from pydantic import SecretStr
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.evaluator import _EvaluatorCompiler
+from sqlalchemy.sql import operators
 
 from ge_api.db.tables import StripeUsageDelivery
 from ge_api.services.stripe_client import StripeClient, stripe_http
@@ -95,7 +98,7 @@ def _pending(**overrides: Any) -> StripeUsageDelivery:
 async def test_grant_funded_org_saves_a_customer_and_sends_whole_cents() -> None:
     """Use the same customer creation key as Checkout and the returned customer ID."""
     delivery = _pending()
-    db = _Database(delivery, None, CUSTOMER, None)
+    db = _Database(delivery, None, CUSTOMER, None, None)
     requests: list[httpx.Request] = []
 
     def send(request: httpx.Request) -> httpx.Response:
@@ -135,7 +138,7 @@ async def test_grant_funded_org_saves_a_customer_and_sends_whole_cents() -> None
         "payload[stripe_customer_id]": [CUSTOMER],
         "payload[value]": ["67"],
     }
-    assert db.session.scalar.await_count == 4
+    assert db.session.scalar.await_count == 5
     posted = db.outcome()
     assert (posted["status"], posted["sent_at"], posted["last_error"]) == (
         "sent",
@@ -162,7 +165,7 @@ async def test_delivery_records_the_stripe_outcome(
     expected_status: str,
 ) -> None:
     """Persist only retryable failures with a deadline and incremented retry count."""
-    db = _Database(_pending(attempts=attempts), CUSTOMER, None)
+    db = _Database(_pending(attempts=attempts), CUSTOMER, None, None)
     requests: list[str] = []
 
     def send(request: httpx.Request) -> httpx.Response:
@@ -203,7 +206,7 @@ async def test_delivery_records_the_stripe_outcome(
 
 async def test_customer_creation_conflicting_with_checkout_is_retried() -> None:
     """A concurrent create can finish before the worker next reads the customer."""
-    db = _Database(_pending(), None, None)
+    db = _Database(_pending(), None, None, None)
 
     def conflict(request: httpx.Request) -> httpx.Response:
         """Return Stripe's in-progress idempotency response only to customer create."""
@@ -231,12 +234,12 @@ async def test_customer_creation_conflicting_with_checkout_is_retried() -> None:
 
 async def test_expired_usage_never_reaches_stripe() -> None:
     """An expired outbox row is terminal before any customer lookup or HTTP call."""
-    db = _Database(_pending(event_occurred_at=NOW - timedelta(days=35)), None)
+    db = _Database(_pending(event_occurred_at=NOW - timedelta(days=35)), None, None)
     stripe = AsyncMock(spec=StripeClient)
     await drain_stripe_usage(
         db.sessionmaker, stripe, EVENT, asyncio.Event(), clock=lambda: NOW
     )
-    assert db.session.scalar.await_count == 2
+    assert db.session.scalar.await_count == 3
     assert not stripe.method_calls
     posted = db.outcome()
     assert (posted["status"], posted["last_error"]) == (
@@ -245,10 +248,87 @@ async def test_expired_usage_never_reaches_stripe() -> None:
     )
 
 
+class _OutboxQuery(_EvaluatorCompiler):
+    """Evaluate the drain's predicates and sort keys on delivery fixtures."""
+
+    def visit_textclause(self, clause: Any) -> Any:
+        """Apply the pending index predicate."""
+        assert clause.text == "status = 'pending'"
+        return lambda row: row.status == "pending"
+
+    def visit_unary(self, clause: Any) -> Any:
+        """Keep ascending values and rank missing deadlines as the query specifies."""
+        value = self.process(clause.element)
+        if clause.modifier is operators.asc_op:
+            return value
+        assert clause.modifier in (operators.nulls_first_op, operators.nulls_last_op)
+        last = clause.modifier is operators.nulls_last_op
+        return lambda row: ((value(row) is None) == last, value(row))
+
+
+async def test_drain_sends_overdue_retry_before_fresh_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Send due retries first, then fresh rows, leaving future retries scheduled."""
+    due = NOW + timedelta(seconds=90)
+    fresh = _pending(next_attempt_at=None)
+    older = _pending(next_attempt_at=None, created_at=NOW - timedelta(seconds=2))
+    exact = _pending(attempts=1, next_attempt_at=NOW)
+    overdue = _pending(attempts=1, next_attempt_at=NOW - timedelta(seconds=5))
+    rows = [
+        fresh,
+        _pending(attempts=1, next_attempt_at=due + timedelta(seconds=10)),
+        exact,
+        older,
+        overdue,
+        _pending(attempts=1, next_attempt_at=due),
+    ]
+    query = _OutboxQuery(StripeUsageDelivery)
+    delivered = []
+
+    async def read(stmt: Any) -> Any:
+        """Apply the actual filter and ordering or aggregate to the pending rows."""
+        matches = query.process(stmt.whereclause)
+        candidates = [row for row in rows if matches(row)]
+        selected = stmt.column_descriptions[0]["expr"]
+        if selected is not StripeUsageDelivery:
+            assert selected.compare(sa.func.min(StripeUsageDelivery.next_attempt_at))
+            return min((row.next_attempt_at for row in candidates), default=None)
+        for key in reversed(stmt._order_by_clauses):
+            candidates.sort(key=query.process(key))
+        return candidates[0] if candidates else None
+
+    async def deliver(
+        _db: Any, _stripe: Any, _event: str, row: StripeUsageDelivery, _clock: Any
+    ) -> None:
+        """Record each send and remove the delivery from pending work."""
+        assert row.status == "pending"
+        delivered.append(row.identifier)
+        row.status = "sent"
+
+    db = _Database()
+    db.session.scalar.side_effect = read
+    monkeypatch.setattr("ge_worker.stripe_usage._deliver", deliver)
+    deadline = await drain_stripe_usage(
+        db.sessionmaker,
+        AsyncMock(spec=StripeClient),
+        EVENT,
+        asyncio.Event(),
+        clock=lambda: NOW,
+    )
+    assert delivered == [
+        overdue.identifier,
+        exact.identifier,
+        older.identifier,
+        fresh.identifier,
+    ]
+    assert deadline == due
+
+
 async def test_draining_waits_until_the_row_deadline() -> None:
     """A retry in the future leaves the row alone and returns its exact deadline."""
     due = NOW + timedelta(seconds=90)
-    db = _Database(_pending(next_attempt_at=due))
+    db = _Database(None, due)
     stripe = AsyncMock(spec=StripeClient)
     assert (
         await drain_stripe_usage(
@@ -256,6 +336,7 @@ async def test_draining_waits_until_the_row_deadline() -> None:
         )
         == due
     )
+    assert db.session.scalar.await_count == 2
     db.session.execute.assert_not_awaited()
     assert not stripe.method_calls
 
@@ -340,7 +421,7 @@ async def test_transfer_delivery_row_sends_without_attempt_id() -> None:
         identifier=f"ge:transfer:{event_id}",
         amount_usd_cents=15,
     )
-    db = _Database(delivery, CUSTOMER, None)
+    db = _Database(delivery, CUSTOMER, None, None)
     requests: list[httpx.Request] = []
 
     def send(request: httpx.Request) -> httpx.Response:
