@@ -66,6 +66,10 @@ class WorkerRegistration:
     ) = None
     #: None keeps the built-in usage wake; a tuple, including (), replaces it.
     usage_delivery_recovery: tuple[RecoveryStep, ...] | None = None
+    #: None keeps the built-in stored views loop; a tuple, including (), replaces it.
+    compute_usage_stored: (
+        tuple[tuple[str, Callable[[asyncio.Event], Awaitable[None]]], ...] | None
+    ) = None
 
 
 type WorkerFactory = Callable[

@@ -941,6 +941,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                     )
                 )
                 if "control" in queues
+                and control.compute_usage_stored is None
                 and (settings.usage_close_enabled or not database.cloud_sql_instance)
                 else None
             )
@@ -1186,6 +1187,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                 for name, consume in (
                     *(expiry_consumers if "control" in queues else ()),
                     *(control.usage_delivery_consumers or ()),
+                    *(control.compute_usage_stored or ()),
                     *control.consumers,
                 )
             ]
