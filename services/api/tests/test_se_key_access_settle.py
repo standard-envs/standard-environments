@@ -1721,3 +1721,42 @@ async def test_write_ask_for_deleted_credential_is_removed_without_backoff() -> 
     ]
     assert len(deletes) == 1
     assert 41 in deletes[0].compile().params.values()
+
+
+@pytest.mark.parametrize(
+    ("settled_at", "expired", "should_delete"),
+    [(NOW, False, True), (None, True, True), (None, False, False)],
+)
+async def test_live_write_ask_is_removed_only_when_settled_or_expired(
+    settled_at: datetime | None, expired: bool, should_delete: bool
+) -> None:
+    """A live name keeps its value while its completed write ask is removed."""
+    credential = _credential(label="first_name")
+    session = _vault([], credential, _held(credential, synced_name="first_name"))
+    listing = MagicMock()
+    listing.all.return_value = [
+        SimpleNamespace(
+            ask_id=54,
+            subject=str(credential.credential_id),
+            gateway_id=GATEWAY,
+            saved_key_name="first_name",
+            write_settled_at=settled_at,
+            deadline_elapsed=expired,
+        )
+    ]
+    session.execute.side_effect = None
+    session.execute.return_value = listing
+    lifecycle = _lifecycle([])
+    lifecycle.retire_saved_key = AsyncMock()
+    assert await se_key_access._drain_saved_key_writes(
+        _sessions(session), lifecycle
+    ) == (should_delete, False)
+    deletes = [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if isinstance(call.args[0], sa.Delete)
+    ]
+    assert len(deletes) == int(should_delete)
+    if should_delete:
+        assert 54 in deletes[0].compile().params.values()
+    lifecycle.retire_saved_key.assert_not_awaited()

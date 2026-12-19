@@ -556,9 +556,9 @@ async def _settle_saved_key_write(
     )
     if credential is None:
         return True
-    if credential.label == ask.saved_key_name and credential.revoked_at is None:
-        return False
     done = ask.write_settled_at is not None or ask.deadline_elapsed
+    if credential.label == ask.saved_key_name and credential.revoked_at is None:
+        return bool(done)
     await _retire_written_name(
         session,
         lifecycle,

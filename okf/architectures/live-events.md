@@ -990,8 +990,9 @@ row's insert sends the notice. A pass settles each asked
 subject once and deletes only the asks it read, so one committed meanwhile wakes the
 next pass; an empty table waits for a notice, reconnect or shutdown, and a failed
 subject keeps its asks and backs off from 1 s, doubling with no ceiling (Code rule 12).
-The worker can also read `saved_key_write` asks individually, preserving a live name or an
-unsettled stale write whose deadline has not passed; this version has no writer for them.
+The worker can also read `saved_key_write` asks individually, preserving unsettled writes whose
+deadline has not passed; settled or expired asks are eligible for deletion, and asks without a
+credential are removed. This version has no writer for them.
 A later edit notice or the shared reconcile wakes the next pass.
 An ask's notice does not end that wait, so a signed-in user flipping `PUT /settings/gateway-calls`
 cannot drive a management write per flip while LiteLLM fails (the wait was already deaf to asks
