@@ -33,3 +33,33 @@
   status: pass
   method: "Read each note's cost-label sentence against retainedCostLabel, leaderboardRetainedCostLabel and retainedRunCostsLabel in web/src/lib/retained-metrics.ts, the transcript viewer cost span, public_run_labels.cost_label and LABELS_VERSION in public_benchmarks._fingerprints; the rest of each note was not re-read."
   details: "Review fixes: the public site's cost cell drops 'estimated' too and stored run chunks rebuild on a label version; forecasts keep the word."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-cost-label-no-estimated"
+  at: "2026-12-19T19:45:22.191625Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed (one sentence on the completed-runs Cost cell dropping 'estimated'). Searched each note for 'estimated', retainedCostLabel and cost_label; none describes the cost cell's wording. Bodies were not otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-cost-label-no-estimated"
+  at: "2026-12-19T19:45:22.191625Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed (one sentence on the completed-runs Cost cell dropping 'estimated'). Searched each note for 'estimated', retainedCostLabel and cost_label; none describes the cost cell's wording. Bodies were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-cost-label-no-estimated"
+  at: "2026-12-19T19:45:22.191625Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed (one sentence on the completed-runs Cost cell dropping 'estimated'). Searched each note for 'estimated', retainedCostLabel and cost_label; none describes the cost cell's wording. Bodies were not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-cost-label-no-estimated"
+  at: "2026-12-19T19:45:22.191625Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed (one sentence on the completed-runs Cost cell dropping 'estimated'). Searched each note for 'estimated', retainedCostLabel and cost_label; none describes the cost cell's wording. Bodies were not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-cost-label-no-estimated"
+  at: "2026-12-19T19:45:22.191625Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed (one sentence on the completed-runs Cost cell dropping 'estimated'). Searched each note for 'estimated', retainedCostLabel and cost_label; none describes the cost cell's wording. Bodies were not otherwise re-read."
