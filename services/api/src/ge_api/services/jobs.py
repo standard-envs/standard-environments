@@ -353,7 +353,11 @@ class JobSubmissionRefused(RuntimeError):
     """
 
 
-class OwnKeyCatalogRetryable(JobSubmissionRefused):
+class OwnKeyCatalogUnreadable(JobSubmissionRefused):
+    """The key's model list could not be read, whatever the credential's state."""
+
+
+class OwnKeyCatalogRetryable(OwnKeyCatalogUnreadable):
     """The original account's listing failed without a permanent credential verdict."""
 
 
@@ -1505,7 +1509,9 @@ async def admit_own_key_price(
     if catalog.reason is not None and not catalog.models:
         # Report the listing error before checking the model's price.
         refusal = (
-            OwnKeyCatalogRetryable if catalog.reason.retryable else JobSubmissionRefused
+            OwnKeyCatalogRetryable
+            if catalog.reason.retryable
+            else OwnKeyCatalogUnreadable
         )
         raise refusal(f"{name} could not list models for this key ({catalog.reason})")
     match = next(
@@ -1828,7 +1834,7 @@ async def own_key_retry_prices(
     admission: ModelAdmission | None = None,
 ) -> dict[str, Any]:
     """An own-key replacement's quote: the source's while fresh on the same key, else
-    the key's listed price now, else the source's again when no list can be read."""
+    the key's listed price now, or the source's when that list is unreadable or bare."""
     assert source.credential_id is not None  # `is_byok` means a credential is named
     credential = await read_credential(
         session, credential_id=source.credential_id, user_id=user_id
@@ -1846,6 +1852,13 @@ async def own_key_retry_prices(
         and cheaperinference_price_is_fresh(source.catalog_observed_at)
     ):
         return own_key_route_prices(source)
+    # Review (2026-12-19: listing under the retry's locks; an old quote reprices the
+    # shared entry) does not hold: a batch lists each key once, success or failure,
+    # under the client timeout, and only past a day; any two launches on one key and
+    # model rewrite that entry's price the same way.
+    unreadable = admission is not None and admission.own_key_unreadable(
+        credential.credential_id
+    )
     try:
         price = (
             await admit_own_key_price(
@@ -1856,13 +1869,17 @@ async def own_key_retry_prices(
                 model_id=source.model.removeprefix(f"{row.harbor_model_prefix}/"),
                 admission=admission,
             )
-            if catalogs is not None
+            if catalogs is not None and not unreadable
             else None
         )
-    except OwnKeyCatalogRetryable:
+    except OwnKeyCatalogUnreadable:
+        if admission is not None:
+            admission.keep_own_key_unreadable(credential.credential_id)
         price = None
-    if price is None:
-        # The key's owner knows its price: a list we cannot read never blocks a retry.
+    if price is None or (
+        price.input_cost_per_token is None and source.input_cost_per_token is not None
+    ):
+        # Known rates beat none: an unreadable or unpriced list never blocks a retry.
         return {
             **own_key_route_prices(source),
             "credential_secret_ref": credential.secret_ref,
@@ -3755,6 +3772,7 @@ class ModelAdmission:
         self._public: dict[str, ModelCatalog] = {}
         self._own_key_public: ModelCatalog | None = None
         self._own_key_listings: dict[tuple[str, ModelCredentialRef], ModelCatalog] = {}
+        self._own_key_unreadable: set[UUID] = set()
         self.can_be_held = False
 
     async def prime(
@@ -3930,6 +3948,14 @@ class ModelAdmission:
     ) -> None:
         """Keep a listing pricing read, so option admission does not list it again."""
         self._own_key_listings.setdefault((provider_id, ref), listing)
+
+    def own_key_unreadable(self, credential_id: UUID) -> bool:
+        """Whether this admission already failed to list *credential_id*'s models."""
+        return credential_id in self._own_key_unreadable
+
+    def keep_own_key_unreadable(self, credential_id: UUID) -> None:
+        """Remember a failed listing, so a batch's later slots do not wait on it."""
+        self._own_key_unreadable.add(credential_id)
 
     async def own_key_public_catalog(
         self, session: AsyncSession, catalogs: ModelCatalogService

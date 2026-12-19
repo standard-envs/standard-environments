@@ -3499,6 +3499,9 @@ async def _create_run_group_attempt_replacement(
         own_key_prices = None
         route = source.gateway_route
         if not grader_regrade and route is not None and route.is_byok:
+            # Review (2026-12-19: the copied estimate dodges the ceiling) does not hold:
+            # the ceiling adds the estimate to the group's actual spend, which counts
+            # what each retry really cost, and platform retries copy it the same way.
             try:
                 own_key_prices = await own_key_retry_prices(
                     session,

@@ -831,12 +831,15 @@ LiteLLM delivery proof. Since 2026-12-19 a retry of a user-funded route (an agen
 an operator run-group retry or an automatic one) keeps the source's key, model, alias and
 protocol and takes its quote from `own_key_retry_prices` (`jobs.py`): the source's quote
 while it is under `PRICE_MAX_AGE` on the same key secret, else `admit_own_key_price`
-against the key's list (one `ModelAdmission` per retry batch), else, when that list
-cannot be read, the source's quote again with the key's current secret, since the key's
-owner knows its price. A key that is no longer runnable, or a model its list no longer
-offers, is refused. Before this every such retry was refused with "BYOK retries require
-a fresh model admission". Regrades of a user-funded route still refuse: a regrade runs
-only the judge, and the user's key funds the agent.
+against the key's list (one `ModelAdmission` per retry batch, which also remembers a
+failed listing so later slots skip it), else, when that list cannot be read
+(`OwnKeyCatalogUnreadable`, retryable or not) or lists the model with no token rates while
+the source had them, the source's quote again with the key's current secret, since the
+key's owner knows its price. A key that is no longer runnable, or a model its list no
+longer offers, is refused. Before this every such retry was refused with "BYOK retries
+require a fresh model admission". Regrades of a user-funded route still refuse, and so
+does the automatic retry of one that failed while grading (a grader regrade): a regrade
+runs only the judge, and the user's key funds the agent.
 
 An identical active-job submission is not a replacement retry. It rehydrates
 the retained gateway alias, upstream model, credential UUID, prices, and catalog

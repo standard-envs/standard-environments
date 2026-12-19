@@ -162,6 +162,78 @@ async def test_an_unreadable_model_list_keeps_the_old_quote_instead_of_refusing(
     )
 
 
+async def test_a_malformed_model_list_keeps_the_old_quote_too(
+    credential: UserCredential, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A list that answers with a bad body is as unreadable as one that times out."""
+
+    async def malformed(*_a: Any, **_k: Any) -> Any:
+        """The provider answers the list request with a malformed body."""
+        raise jobs.OwnKeyCatalogUnreadable("OpenRouter could not list models")
+
+    monkeypatch.setattr(jobs, "admit_own_key_price", malformed)
+    route = _route(credential, datetime.now(UTC) - timedelta(days=2))
+    prices = await jobs.own_key_retry_prices(
+        cast(AsyncSession, object()), route, cast(Any, object()), user_id=USER
+    )
+    assert prices["output_cost_per_token"] == 4e-7
+
+
+async def test_a_listed_model_without_rates_keeps_the_source_s_rates(
+    credential: UserCredential, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A list that still offers the model but no longer prices it never erases rates."""
+
+    async def unpriced(_s: Any, _c: Any, _row: Any, cred: Any, **_k: Any) -> Any:
+        """The key's list names the model with no token rates."""
+        return jobs.OwnKeyPrice(
+            credential_secret_ref=cred.secret_ref,
+            input_cost_per_token=None,
+            output_cost_per_token=None,
+            cache_read_input_token_cost=None,
+            cache_creation_input_token_cost=None,
+            catalog_endpoint="https://openrouter.ai/api/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+            model=cast(Any, type("M", (), {"price": None})()),
+        )
+
+    monkeypatch.setattr(jobs, "admit_own_key_price", unpriced)
+    route = _route(credential, datetime.now(UTC) - timedelta(days=2))
+    prices = await jobs.own_key_retry_prices(
+        cast(AsyncSession, object()), route, cast(Any, object()), user_id=USER
+    )
+    assert (prices["input_cost_per_token"], prices["output_cost_per_token"]) == (
+        1e-7,
+        4e-7,
+    )
+
+
+async def test_a_failed_listing_is_not_tried_again_for_the_batch_s_next_slot(
+    credential: UserCredential, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A batch's slots share one key, so one timed-out list read is enough."""
+    calls: list[int] = []
+
+    async def unreadable(*_a: Any, **_k: Any) -> Any:
+        """The provider's model list times out."""
+        calls.append(1)
+        raise jobs.OwnKeyCatalogRetryable("OpenRouter could not list models")
+
+    monkeypatch.setattr(jobs, "admit_own_key_price", unreadable)
+    route = _route(credential, datetime.now(UTC) - timedelta(days=2))
+    admission = jobs.ModelAdmission()
+    for _slot in range(3):
+        prices = await jobs.own_key_retry_prices(
+            cast(AsyncSession, object()),
+            route,
+            cast(Any, object()),
+            user_id=USER,
+            admission=admission,
+        )
+        assert prices["input_cost_per_token"] == 1e-7
+    assert calls == [1]
+
+
 async def test_a_revoked_key_is_refused_before_any_price_is_read(
     credential: UserCredential, fresh_price: list[str]
 ) -> None:
