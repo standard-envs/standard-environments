@@ -1692,3 +1692,32 @@ async def test_unknown_gateway_ask_is_not_dispatched_or_deleted(
     ) == (False, False)
     stop.assert_not_awaited()
     assert not any(isinstance(statement, sa.Delete) for statement in seen)
+
+
+async def test_write_ask_for_deleted_credential_is_removed_without_backoff() -> None:
+    """A deleted credential cannot leave its durable write ask retrying forever."""
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = None
+    listing = MagicMock()
+    listing.all.return_value = [
+        SimpleNamespace(
+            ask_id=41,
+            subject=str(uuid4()),
+            gateway_id=GATEWAY,
+            saved_key_name="old_name",
+            write_settled_at=None,
+            deadline_elapsed=False,
+        )
+    ]
+    session.execute.return_value = listing
+    worked, failed = await se_key_access._drain_saved_key_writes(
+        _sessions(session), _lifecycle([])
+    )
+    assert (worked, failed) == (True, False)
+    deletes = [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if isinstance(call.args[0], sa.Delete)
+    ]
+    assert len(deletes) == 1
+    assert 41 in deletes[0].compile().params.values()

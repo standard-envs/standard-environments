@@ -35,10 +35,21 @@ def upgrade() -> None:
         sa.Column("write_settled_at", sa.DateTime(timezone=True), nullable=True),
     )
     _kinds("kind IN ('saved_key', 'saved_key_write', 'se_key', 'record_switch')")
+    op.create_check_constraint(
+        op.f("ck_gateway_sync_asks_saved_key_write_fields"),
+        "gateway_sync_asks",
+        "kind <> 'saved_key_write' OR (gateway_id IS NOT NULL AND "
+        "saved_key_name IS NOT NULL AND hold_deadline_at IS NOT NULL)",
+    )
 
 
 def downgrade() -> None:
     """Remove write tracking after pending first-use asks are settled."""
+    op.drop_constraint(
+        op.f("ck_gateway_sync_asks_saved_key_write_fields"),
+        "gateway_sync_asks",
+        type_="check",
+    )
     _kinds("kind IN ('saved_key', 'se_key', 'record_switch')")
     op.drop_column("gateway_sync_asks", "write_settled_at")
     op.drop_column("gateway_sync_asks", "hold_deadline_at")

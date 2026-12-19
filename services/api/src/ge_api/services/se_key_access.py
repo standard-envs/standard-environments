@@ -554,12 +554,10 @@ async def _settle_saved_key_write(
     credential = await session.get(
         UserCredential, UUID(ask.subject), populate_existing=True
     )
-    if credential is None or ask.gateway_id is None or ask.saved_key_name is None:
-        raise ValueError("saved-key write ask is missing its owner, gateway, or name")
+    if credential is None:
+        return True
     if credential.label == ask.saved_key_name and credential.revoked_at is None:
         return False
-    if ask.write_settled_at is None and ask.deadline_elapsed is None:
-        raise ValueError("saved-key write ask is missing its deadline")
     done = ask.write_settled_at is not None or ask.deadline_elapsed
     await _retire_written_name(
         session,

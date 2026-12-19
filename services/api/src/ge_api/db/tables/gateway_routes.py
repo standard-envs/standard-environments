@@ -339,6 +339,11 @@ class GatewaySyncAsk(Base):
             "kind IN ('saved_key', 'saved_key_write', 'se_key', 'record_switch')",
             name="kind",
         ),
+        sa.CheckConstraint(
+            "kind <> 'saved_key_write' OR (gateway_id IS NOT NULL AND "
+            "saved_key_name IS NOT NULL AND hold_deadline_at IS NOT NULL)",
+            name="saved_key_write_fields",
+        ),
         sa.Index("ix_gateway_sync_asks_kind_subject", "kind", "subject"),
     )
 

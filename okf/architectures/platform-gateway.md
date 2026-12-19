@@ -1649,7 +1649,9 @@ database deadline and optional settlement time, although this version has no wri
 It reads each ask separately: it leaves a live name alone, and for a stale or revoked name blanks the
 recorded gateway unless another live key is recorded there under that name, in which case it queues a
 sync for that key. It deletes a stale ask only once settled or past the database deadline; a failed
-blank keeps it. A hold that LiteLLM applies late, after a timeout, is the pre-existing unordered case.
+blank keeps it, and an ask whose credential was deleted is removed. The database requires a write
+ask's name, gateway and deadline. A hold that LiteLLM applies late, after a timeout, is the
+pre-existing unordered case.
 A key never called never leaves the vault.
 
 **Edits and stops** (`services/api/src/ge_api/services/se_key_access.py`). Triggers append a
