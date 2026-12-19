@@ -20,7 +20,7 @@ VM_PLATFORM = "linux/amd64"
 
 
 def sidecar_context_path() -> Path:
-    """The pinned Harbor's sidecar build context (gost.yaml, entrypoint, script)."""
+    """The pinned Harbor's sidecar build context (allowlist, entrypoint, scripts)."""
     return Path(DockerEnvironment._EGRESS_CONTROL_SIDECAR_CONTEXT_PATH)
 
 

@@ -140,3 +140,63 @@ pr = 134
 patch = "confine-container-writable-host-reads"
 why = "host reads of container-writable logs and verifier outputs followed links a task could plant"
 proof = "tests/unit/utils/test_path_safety_reads.py"
+
+[3200a28fd6a389166923dc84472d01495016e160]
+pr = 136
+patch = "verifier-resource-usage"
+why = "a trial recorded no verifier memory or disk use; Docker trials now record the verifier's peak memory and writable-layer size in trial and step results"
+proof = "tests/unit/test_trial_verifier_separate.py"
+
+[3cb5a076534a18322e18268642df0b73b12631ab]
+pr = 137
+patch = "dev-sandbox-sdks"
+why = "the locked dev install left out the Mosaic and Snowflake SDKs, so their unit tests failed on import"
+proof = "tests/unit/environments/test_mosaic.py"
+
+[db077de977b879b58371018121f0715f6f6d5094]
+pr = 140
+patch = "continue-on-tool-free-stop"
+why = "an agent that stopped without a tool call ended its trial early; continue_prompt and max_continues now resume Claude Code and Codex on such stops"
+proof = "tests/unit/trial/test_agent_continuation.py"
+
+[37cd470c8e35711d1223d206811b8e73b55f1951]
+pr = 138
+patch = "egress-denylist-revoke"
+why = "a connection opened before a host was added to the denylist stayed open; the egress proxy now closes it"
+proof = "tests/unit/environments/docker/test_egress_proxy.py"
+
+[3c6179513a7d432e528db20010de2d6e4036d16c]
+pr = 141
+patch = "egress-denylist-revoke"
+why = "a client-first connection on a port other than 80 or 443 skipped the hostname denylist"
+proof = "tests/unit/environments/docker/test_egress_proxy.py"
+
+[d39e0422f064e671b05399c1fb6246f589079795]
+pr = 142
+patch = "claude-code-unknown-cost"
+why = "Claude Code costs were estimated from incomplete usage (a missing cache-write split or resumed history); those costs are now unknown"
+proof = "tests/unit/agents/installed/test_claude_code_metrics.py"
+
+[74ab2f8d04de22df2fee67433e9c0f006e542b75]
+pr = 143
+patch = "confine-container-writable-host-reads"
+why = "the viewer, trace export, analyze and regrade manifest reads of a finished trial followed links a container planted"
+proof = "tests/unit/viewer/test_symlink_reads.py"
+
+[f7c47386453bcc37462eb52a340db6de5025747e]
+pr = 144
+patch = "confine-container-writable-host-writes"
+why = "a directory download into a folder followed a link an earlier download left there"
+proof = "tests/unit/utils/test_download_dir_confined.py"
+
+[275795a6c7b0160ba1a227d45286dff6be459499]
+pr = 145
+patch = "analyze-skip-container-state"
+why = "harbor analyze copied and recorded large container-state folders and blocked the event loop on their file I/O"
+proof = "tests/unit/trial/test_container_state.py"
+
+[5dc6e1290a03313edb733d2bd51ac6c0108ad9b1]
+pr = 146
+patch = "nvm-agents-skip-distro-node"
+why = "codex and opencode apt-installed Debian Node before installing Node 22 with nvm, which pushed allowlist installs past the 360 s setup limit"
+proof = "tests/unit/agents/installed/test_system_dependencies.py"

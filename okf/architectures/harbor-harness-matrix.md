@@ -502,8 +502,8 @@ build does not constitute a cloud rollout.
 GE pinned Harbor 0.28.0 at fork commit `6d793796` (`patched/v0.28.0`, harbor-patches#126,
 STA-377; GE's port is STA-378), moved to `463b2365` (`harbor-patches#127`,
 `F-agent-install-drift`) and `41ce858c` (`harbor-patches#128`–`#134`, `F-agent-token-gap` / `STA-521`),
-and now pins `1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf` (`harbor-patches#135`, muse-code on tasks with skills
-and an allowlist). [Harbor fork pin history](harbor-fork-pin-history.md)
+`1bf9a50b` (`harbor-patches#135`, muse-code on tasks with skills and an allowlist), and now pins
+`5dc6e1290a03313edb733d2bd51ac6c0108ad9b1` (`harbor-patches#136`–`#146`; codex and opencode take Node from nvm alone on glibc). [Harbor fork pin history](harbor-fork-pin-history.md)
 holds the error-policy, environment, install-drift, and token-reporting changes (`aider` and
 `mcode` now emit ATIF `trajectory.json` and `AgentContext` usage; `swe-agent`, `hermes`, `vibe`,
 and `openclaw` populate token/cache metrics from `model_stats`, session totals, unified stores,

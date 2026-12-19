@@ -113,6 +113,15 @@ def test_codex_continuation_options_are_declared_but_hidden() -> None:
         admit_launch_options("codex", {"continue_min_remaining_sec": 1800})
 
 
+@pytest.mark.parametrize("harness", ["codex", "claude-code", "opencode"])
+def test_max_continues_stays_hidden_with_its_prompt(harness: str) -> None:
+    """`max_continues` needs the hidden `continue_prompt`, so it is hidden too."""
+    assert "max_continues" in {o.name for o in launch_options_for(harness)}
+    assert "max_continues" not in {o.name for o in user_facing_launch_options(harness)}
+    with pytest.raises(LaunchOptionRefused):
+        admit_launch_options(harness, {"max_continues": 3})
+
+
 def test_a_later_continuation_option_stays_hidden() -> None:
     """A continue_* option a future pin adds is denied without a policy edit."""
     later = LaunchOption(name="continue_via_stop_hook", kind="bool")

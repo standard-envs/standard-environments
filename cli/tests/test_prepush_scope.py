@@ -3591,6 +3591,7 @@ def test_a_lock_change_runs_every_test_that_reads_installed_harbor(
     """A Harbor pin move changes the lock, which no Harbor test names."""
     monkeypatch.chdir(Path(__file__).resolve().parents[2])
     readers = set(gate.HARBOR_READERS)
+    assert "packages/ge-core/tests/test_gcp_batch_egress.py" in readers
     assert "packages/ge-core/tests/test_harness_launch_snapshot.py" in readers
     assert "packages/ge-core/tests/test_harbor_pin_artifacts.py" in readers
     assert "packages/ge-core/tests/test_harbor_pin_criteria.py" in readers

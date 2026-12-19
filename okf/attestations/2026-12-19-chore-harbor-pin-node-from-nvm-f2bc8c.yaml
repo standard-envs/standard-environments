@@ -1,0 +1,18 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/chore-harbor-pin-node-from-nvm"
+  at: "2026-12-19T21:32:59.769432Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Moving the pin' step 3 against the Dockerfile change: it now says a removed context file drops its COPY and names #141's gost.yaml removal; the pin history line was updated in the previous commit."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/chore-harbor-pin-node-from-nvm"
+  at: "2026-12-19T21:33:02.515857Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for build_egress_sidecar_image and gost: the script's command line and the gost install it describes are unchanged; only its docstring now lists the allowlist and egress-proxy. The rest of the note was not read."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "claude/chore-harbor-pin-node-from-nvm"
+  at: "2026-12-19T21:33:11.387937Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for deny, max_ and continue: the ADR covers reasoning effort on gateway routes and never names the launch-option deny list that gained max_continues. The rest was not read."
