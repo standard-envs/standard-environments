@@ -50,6 +50,12 @@ class WorkerRegistration:
     consumers: tuple[tuple[str, Callable[[asyncio.Event], Awaitable[None]]], ...] = ()
     startup: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = ()
     recovery: tuple[RecoveryStep, ...] = ()
+    #: None keeps the built-in identity startup; a tuple, including (), replaces it.
+    identity_startup: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] | None = (
+        None
+    )
+    #: None keeps the built-in identity recovery; a tuple, including (), replaces it.
+    identity_recovery: tuple[RecoveryStep, ...] | None = None
 
 
 type WorkerFactory = Callable[
