@@ -827,9 +827,16 @@ route and credential-scoped catalog so the user can select any stored key, not o
 a designated default. If more than one key can fund a model and the platform route
 is absent, the launch UI clears any prior route and requires an explicit matching
 credential instead of silently falling back. A user-funded route is offered only to harnesses with retained
-LiteLLM delivery proof. Automatic replacement retries are refused because they
-would reuse a stale credential catalog and price snapshot; a new user submission
-performs fresh admission.
+LiteLLM delivery proof. Since 2026-12-19 a retry of a user-funded route (an agent retry,
+an operator run-group retry or an automatic one) keeps the source's key, model, alias and
+protocol and takes its quote from `own_key_retry_prices` (`jobs.py`): the source's quote
+while it is under `PRICE_MAX_AGE` on the same key secret, else `admit_own_key_price`
+against the key's list (one `ModelAdmission` per retry batch), else, when that list
+cannot be read, the source's quote again with the key's current secret, since the key's
+owner knows its price. A key that is no longer runnable, or a model its list no longer
+offers, is refused. Before this every such retry was refused with "BYOK retries require
+a fresh model admission". Regrades of a user-funded route still refuse: a regrade runs
+only the judge, and the user's key funds the agent.
 
 An identical active-job submission is not a replacement retry. It rehydrates
 the retained gateway alias, upstream model, credential UUID, prices, and catalog

@@ -1819,6 +1819,77 @@ def _byok_retry_refusal(source: JobGatewayRoute) -> str:
     return f"{name} BYOK retries require a fresh model admission; submit a new run"
 
 
+async def own_key_retry_prices(
+    session: AsyncSession,
+    source: JobGatewayRoute,
+    catalogs: ModelCatalogService | None,
+    *,
+    user_id: str,
+    admission: ModelAdmission | None = None,
+) -> dict[str, Any]:
+    """An own-key replacement's quote: the source's while fresh on the same key, else
+    the key's listed price now, else the source's again when no list can be read."""
+    assert source.credential_id is not None  # `is_byok` means a credential is named
+    credential = await read_credential(
+        session, credential_id=source.credential_id, user_id=user_id
+    )
+    row = credential_gateway_provider(credential)
+    name = provider_display_name(credential.provider)
+    if row is None or credential.kind not in GATEWAY_KINDS:
+        raise JobSubmissionRefused(_byok_retry_refusal(source))
+    if credential_health(credential) not in RUNNABLE_HEALTH:
+        raise JobSubmissionRefused(f"{name} credential is not runnable")
+    if (
+        credential.provider is source.provider
+        and credential.secret_ref == source.credential_secret_ref
+        and source.catalog_observed_at is not None
+        and cheaperinference_price_is_fresh(source.catalog_observed_at)
+    ):
+        return own_key_route_prices(source)
+    try:
+        price = (
+            await admit_own_key_price(
+                session,
+                catalogs,
+                row,
+                credential,
+                model_id=source.model.removeprefix(f"{row.harbor_model_prefix}/"),
+                admission=admission,
+            )
+            if catalogs is not None
+            else None
+        )
+    except OwnKeyCatalogRetryable:
+        price = None
+    if price is None:
+        # The key's owner knows its price: a list we cannot read never blocks a retry.
+        return {
+            **own_key_route_prices(source),
+            "credential_secret_ref": credential.secret_ref,
+        }
+    return own_key_route_prices(
+        price, request_cost=own_key_request_cost(price.model.price)
+    )
+
+
+def own_key_route_prices(
+    quote: JobGatewayRoute | OwnKeyPrice, *, request_cost: float | None = None
+) -> dict[str, Any]:
+    """An own-key route's quote columns, read from a stored route or a fresh price."""
+    return {
+        "credential_secret_ref": quote.credential_secret_ref,
+        "input_cost_per_token": quote.input_cost_per_token,
+        "output_cost_per_token": quote.output_cost_per_token,
+        "cache_read_input_token_cost": quote.cache_read_input_token_cost,
+        "cache_creation_input_token_cost": quote.cache_creation_input_token_cost,
+        "request_cost": quote.request_cost
+        if isinstance(quote, JobGatewayRoute)
+        else request_cost,
+        "catalog_endpoint": quote.catalog_endpoint,
+        "catalog_observed_at": quote.catalog_observed_at,
+    }
+
+
 async def _retry_gateway_route(
     session: AsyncSession,
     source: JobGatewayRoute | None,
@@ -1829,8 +1900,11 @@ async def _retry_gateway_route(
     credential_override: bool,
     may_spend_owner_keys: bool,
     agent_only: bool = False,
+    catalogs: ModelCatalogService | None = None,
+    admission: ModelAdmission | None = None,
 ) -> JobGatewayRoute | None:
-    """A replacement keeps the source's gateway route under its own key."""
+    """A replacement keeps the source's gateway route under its own key; an own-key
+    route keeps its quote while fresh, else takes the key's price now."""
     if source is None:
         return None
     if not may_spend_owner_keys and spends_owner_keys(
@@ -1845,8 +1919,13 @@ async def _retry_gateway_route(
         )
     if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
         raise JobSubmissionRefused("the retry's platform gateway route is unavailable")
-    if source.is_byok:
-        raise JobSubmissionRefused(_byok_retry_refusal(source))
+    prices = (
+        await own_key_retry_prices(
+            session, source, catalogs, user_id=user_id, admission=admission
+        )
+        if source.is_byok
+        else own_key_route_prices(source)
+    )
     await _readmit_self_hosted_route(
         session, source, user_id=user_id, agent_only=agent_only
     )
@@ -1881,13 +1960,7 @@ async def _retry_gateway_route(
         upstream_model=source.upstream_model,
         # The same login's entry serves the replacement; no entry is made per job.
         deployment_alias=source.deployment_alias,
-        input_cost_per_token=source.input_cost_per_token,
-        output_cost_per_token=source.output_cost_per_token,
-        cache_read_input_token_cost=source.cache_read_input_token_cost,
-        cache_creation_input_token_cost=source.cache_creation_input_token_cost,
-        request_cost=source.request_cost,
-        catalog_endpoint=source.catalog_endpoint,
-        catalog_observed_at=source.catalog_observed_at,
+        **prices,
     )
 
 
@@ -1972,6 +2045,9 @@ async def _regrade_source_judge_route(
             # gateway judge (judge_model set) grades through a self-hosted alias.
             return None
         # A hosted route's env reaches the verifier too, so its judge may need it.
+        if source.is_byok:
+            # The user's key funds the agent, which a regrade never runs.
+            raise JobSubmissionRefused(_byok_retry_refusal(source))
         return await _retry_gateway_route(
             session,
             source,
@@ -2096,6 +2172,7 @@ async def retry_agent_job(
             gateway_route_lifecycle=gateway_route_lifecycle,
             may_spend_owner_keys=may_spend_owner_keys,
             lane_refusal=lane_refusal,
+            catalogs=catalogs,
         )
     replacement = await session.scalar(
         sa.select(JobSubmission).where(JobSubmission.retry_of_job_id == source_job_id)
@@ -2377,6 +2454,8 @@ async def retry_agent_job(
         user_id=submitted_by,
         credential_override=credential_id is not None,
         may_spend_owner_keys=may_spend_owner_keys,
+        catalogs=catalogs,
+        admission=model_admission,
     )
 
     images, hold = await replacement_images(session, source)

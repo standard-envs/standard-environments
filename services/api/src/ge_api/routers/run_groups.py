@@ -1192,6 +1192,7 @@ async def retry_run_group_route(
     body: RunGroupOperatorRetryRequest,
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
+    catalogs: ModelCatalogs,
 ) -> RunGroupOperatorRetryRead:
     """Retry the group's failed slots, or with `regrade` grade their kept runs again: on
     a custom benchmark's newest member the owner may run, else on the slot's version."""
@@ -1234,6 +1235,7 @@ async def retry_run_group_route(
             may_spend_owner_keys=spends_owner_keys,
             lane_refusal=lane_refusal,
             regrade=regrade,
+            catalogs=catalogs,
         )
         return RunGroupOperatorRetryRead(
             group_id=result.group_id,
