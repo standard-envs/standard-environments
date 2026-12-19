@@ -44,7 +44,7 @@ supersedes: []
 
 ## Results Model Overview
 
-The `ge-rewardkit` verifier (`packages/ge-criteria/src/ge_criteria/verifier.py`) produces no CTRF (Common Test Report Format) report; the file name is kept because other notes link to it. No `ctrf.json` file exists in the repository. The verifier writes three JSON files next to its `--output` path, by default `/logs/verifier/`:
+The `ge-rewardkit` verifier (`packages/ge-criteria/src/ge_criteria/verifier.py`) produces no CTRF (Common Test Report Format) report; the file name is kept because other notes link to it. No `ctrf.json` file exists in the repository; a task whose own pytest verifier writes one (`pytest-json-ctrf`) has it read at ingest as one criterion per test, by the `ctrf.json` row of `VERIFIER_DETAIL_FORMATS` ([run-outcome-classification.md](../architectures/run-outcome-classification.md)). The verifier writes three JSON files next to its `--output` path, by default `/logs/verifier/`:
 
 1. **`reward.json`**: the numeric scores, read by Harbor.
 2. **`reward-details.json`**: the per-dimension breakdown that dataset ingest reads.

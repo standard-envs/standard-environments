@@ -82,6 +82,7 @@ from ge_api.services.bundles import harbor_content_digest_from_entries
 from ge_api.services.effective_effort import record_default_efforts
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
+    PROVIDER_DEFAULT,
     RETAINED_REASONING_EFFORTS_KEY,
     UnrecordedReason,
     configuration_columns,
@@ -103,6 +104,7 @@ from ge_api.services.evaluation_config_lineage import (
 from ge_api.services.job_serving_providers import record_trial_serving_providers
 from ge_api.services.live_changes import notify_leaderboard_pages
 from ge_api.services.payload_patch import patch_payload
+from ge_api.services.reasoning_effort_backfill import source_trial_id
 from ge_api.services.regrade import (
     has_provenance_decision,
     proven_source_identity,
@@ -1857,6 +1859,34 @@ class _TrialIngestionContext:
     labelled: set[str] = field(default_factory=set)
 
 
+async def _route_default_efforts(
+    session: AsyncSession,
+    evaluated: tuple[dict[str, Any], str] | UnrecordedReason,
+    agent_job_id: UUID | None,
+    regrade_job_id: UUID | None = None,
+) -> tuple[str, ...]:
+    """For a run that named no level and logged none: a regrade's source trial's logged
+    levels, else the default its provider stated when the agent's route froze."""
+    if agent_job_id is None or isinstance(evaluated, UnrecordedReason):
+        return ()
+    if evaluated[0].get("reasoning_effort") != PROVIDER_DEFAULT:
+        return ()
+    if regrade_job_id is not None:
+        logged = await session.scalar(
+            sa.select(Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY]).where(
+                Trial.trial_id == source_trial_id(sa.literal(regrade_job_id))
+            )
+        )
+        if isinstance(logged, list) and logged:
+            return tuple(logged)
+    default = await session.scalar(
+        sa.select(JobGatewayRoute.model_default_reasoning_effort).where(
+            JobGatewayRoute.job_id == agent_job_id
+        )
+    )
+    return (default,) if default else ()
+
+
 async def _checks_agent_lock(session: AsyncSession, job_id: UUID) -> bool:
     """Whether `_regrade_source_failure` reads the agent lock: a source-only regrade
     with no provenance decision, a decision stored only when the regrade is made."""
@@ -2877,6 +2907,17 @@ async def ingest_trial_result(
         if source_quantization_proven
         else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
     )
+    efforts_ran = evidence.reasoning_efforts or await _route_default_efforts(
+        session,
+        evaluated,
+        source_agent_job_id or job_id,
+        job_id
+        if source_agent_job_id is not None
+        or (lineage is not None and lineage.retry_of_trial_id is not None)
+        else None,
+    )
+    if efforts_ran:
+        harbor_payload[RETAINED_REASONING_EFFORTS_KEY] = list(efforts_ran)
 
     retained = (
         dict(evidence.retained_metrics)
@@ -3111,9 +3152,7 @@ async def ingest_trial_result(
         logger.warning(
             "evaluation config unrecorded: %s (trial %s)", evaluated.value, trial_id
         )
-    elif await record_default_efforts(
-        session, evaluated[0], evaluated[1], evidence.reasoning_efforts
-    ):
+    elif await record_default_efforts(session, evaluated[0], evaluated[1], efforts_ran):
         context.labelled.add(evaluated[1])
     if _context is None:
         await notify_leaderboard_pages(session, configs=context.labelled)

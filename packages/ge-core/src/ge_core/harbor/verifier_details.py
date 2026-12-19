@@ -224,6 +224,48 @@ def _check_list(fields: CheckListFields) -> Converter:
     return convert
 
 
+#: A CTRF test status as a verdict; any other status (skipped, pending, other) ran
+#: no check, so its test is left out.
+CTRF_VERDICTS: Mapping[str, bool] = {"passed": True, "failed": False}
+
+
+def _ctrf(document: object, _companion: Mapping[str, Any] | None) -> dict[str, Any]:
+    """A CTRF test report as one weight-0 criterion per test that ran: the task's own
+    reward file is the score, shown here as pytest's rule (every test passed)."""
+    tests = _object(_object(document).get("results")).get("tests")
+    if not isinstance(tests, list):
+        raise InvalidVerifierDetails("a CTRF report needs results.tests")
+    criteria: list[dict[str, Any]] = []
+    for index, test in enumerate(tests, 1):
+        test = _object(test)
+        name, status = _text(test.get("name")), test.get("status")
+        if name is None or not isinstance(status, str):
+            raise InvalidVerifierDetails("a CTRF test needs a string name and status")
+        if (verdict := CTRF_VERDICTS.get(status)) is None:
+            continue
+        criteria.append(
+            {
+                "id": f"{index}:{name[:MAX_CHECK_NAME_CHARS]}",
+                "name": name[:MAX_CHECK_NAME_CHARS],
+                "value": 1.0 if verdict else 0.0,
+                "weight": 0.0,
+                "raw": status,
+                "reasoning": _text(test.get("message")),
+            }
+        )
+    passed = bool(criteria) and all(c["value"] == 1.0 for c in criteria)
+    # Review finding shown invalid: `reward` binds, since a pytest task's reward.txt is
+    # stored as `reward` (trial ec1de365), as every check-list row binds; a malformed
+    # report raises like every row's, so a tampered grader file never reads as missing.
+    return {
+        "reward": {
+            "score": 1.0 if passed else 0.0,
+            "kind": "programmatic",
+            "criteria": criteria,
+        }
+    }
+
+
 def _finite(value: object, field: str) -> float:
     """*value* as a finite float; anything else, a number too large included, is
     refused as invalid details, since ingest catches no other error."""
@@ -342,6 +384,7 @@ VERIFIER_DETAIL_FORMATS: tuple[VerifierDetailFormat, ...] = (
             )
         ),
     ),
+    VerifierDetailFormat("ctrf.json", None, _ctrf),
 )
 
 

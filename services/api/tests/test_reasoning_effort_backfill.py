@@ -4,13 +4,22 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from uuid import UUID
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import Trial
+from ge_api.services import reasoning_effort_backfill as backfill
 from ge_api.services.reasoning_effort_backfill import (
+    _default_trials,
     logging_harnesses,
+    needs_no_log,
+    source_levels,
+    unlogged_levels,
 )
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 
@@ -45,3 +54,95 @@ def _resolver(folders: dict[UUID, Path], tmp_path: Path):
 def test_a_harness_without_log_fields_is_never_selected(harness) -> None:
     """Only registry rows naming effort log fields are read."""
     assert harness not in logging_harnesses()
+
+
+@pytest.mark.parametrize(
+    ("retained", "harness", "unread"),
+    [
+        ([], "claude-code", True),
+        (None, "pi", True),
+        (None, "claude-code", False),
+        (["high"], "pi", False),
+    ],
+)
+def test_a_trial_takes_its_routes_level_unread_only_where_no_log_can_name_one(
+    retained, harness, unread
+) -> None:
+    """Logs already read with no level, or a harness writing none: the route answers."""
+    assert needs_no_log(retained, harness, logging_harnesses()) is unread
+
+
+@pytest.mark.parametrize(
+    ("source", "route", "levels"),
+    [
+        (["medium"], "high", {"medium"}),
+        ([], "high", {"high"}),
+        (None, "high", {"high"}),
+        (None, None, set()),
+    ],
+)
+def test_a_regrade_takes_its_sources_logged_levels_before_its_route(
+    source: object, route: str | None, levels: set[str]
+) -> None:
+    """A source trial's logged levels win over the route's stated default."""
+    assert unlogged_levels(source, route) == levels
+
+
+def test_a_regrade_with_no_route_default_is_selected_for_its_sources_levels() -> None:
+    """With no route default, a regrade whose own logs name no level is still selected
+    when its source trial logged one, so the backfill can copy it."""
+    where = sa.and_(*_default_trials(["pi"]))
+    sql = str(where.compile(dialect=postgresql.dialect()))
+    routed = sql.split("model_default_reasoning_effort", 1)[1]
+    assert "retry_of_trial_id" in routed
+
+
+def test_a_job_level_regrades_source_is_its_source_jobs_trial() -> None:
+    """A regrade that retries no named trial takes its source agent job's trial."""
+    sql = str(source_levels().compile(dialect=postgresql.dialect()))
+    assert "source_agent_job_id" in sql
+
+
+@pytest.mark.asyncio
+async def test_a_regrade_reads_its_unbackfilled_sources_logs_before_its_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A source not backfilled yet is read, so the regrade stores the source's level
+    and not its route's default."""
+    regrade, source = uuid4(), uuid4()
+    row = SimpleNamespace(
+        trial_id=regrade,
+        agent_name="claude-code",
+        evaluation_config_digest="sha256:x",
+        retained=None,
+        route="medium",
+        source=None,
+        source_trial=source,
+        source_harness="claude-code",
+    )
+    logs = {source: {"high"}, regrade: set()}
+
+    async def read(_resolve, rows, _concurrency):
+        """Each row's logged levels."""
+        return [logs[r.trial_id] for r in rows]
+
+    stored: list[list[str]] = []
+
+    async def store(_session, _row, levels):
+        """Keep what would be stored."""
+        stored.append(levels)
+        return False
+
+    monkeypatch.setattr(backfill, "_read_page", read)
+    monkeypatch.setattr(backfill, "_store", store)
+    monkeypatch.setattr(backfill, "_commit_row", AsyncMock())
+    session = AsyncMock()
+    session.execute.side_effect = [
+        MagicMock(all=MagicMock(return_value=[row])),
+        MagicMock(all=MagicMock(return_value=[])),
+    ]
+    session.scalar.return_value = False
+
+    await backfill.backfill_reasoning_efforts(session, AsyncMock())
+
+    assert stored == [["high"]]

@@ -1,0 +1,49 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-harness-effort-logs"
+  at: "2026-12-19T15:38:33.846452Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed paragraphs against the diff: docs-authoring's trial and benchmark guide lines against docs_seed/benchmarks.json and read-a-trial.json; run-outcome-classification's effort paragraph against results._route_default_efforts and reasoning_effort_backfill, and its format-registry paragraph against verifier_details._ctrf; ctrf-test-results' opening paragraph against the registry row. Other sections of these notes were not reread."
+  details: "Route-default reasoning level for runs that named none; CTRF test reports read as criteria; guide sentences for both."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-harness-effort-logs"
+  at: "2026-12-19T15:38:33.846452Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed paragraphs against the diff: docs-authoring's trial and benchmark guide lines against docs_seed/benchmarks.json and read-a-trial.json; run-outcome-classification's effort paragraph against results._route_default_efforts and reasoning_effort_backfill, and its format-registry paragraph against verifier_details._ctrf; ctrf-test-results' opening paragraph against the registry row. Other sections of these notes were not reread."
+  details: "Route-default reasoning level for runs that named none; CTRF test reports read as criteria; guide sentences for both."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/fix-harness-effort-logs"
+  at: "2026-12-19T15:38:33.846452Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed paragraphs against the diff: docs-authoring's trial and benchmark guide lines against docs_seed/benchmarks.json and read-a-trial.json; run-outcome-classification's effort paragraph against results._route_default_efforts and reasoning_effort_backfill, and its format-registry paragraph against verifier_details._ctrf; ctrf-test-results' opening paragraph against the registry row. Other sections of these notes were not reread."
+  details: "Route-default reasoning level for runs that named none; CTRF test reports read as criteria; guide sentences for both."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-harness-effort-logs"
+  at: "2026-12-19T15:48:54.232647Z"
+  kind: reread
+  status: pass
+  method: "Reread after review fixes: the effort paragraph against results._route_default_efforts (source trial first) and reasoning_effort_backfill.unlogged_levels/source_levels; the CTRF paragraph against verifier_details._ctrf (ran tests only, weight 0, all-pass score, bounded id); docs-authoring's guide line against read-a-trial.json. Other sections not reread."
+  details: "Review round: regrade takes its source trial's logged level; CTRF tests weigh 0, skipped ones are left out."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-harness-effort-logs"
+  at: "2026-12-19T15:48:54.232647Z"
+  kind: reread
+  status: pass
+  method: "Reread after review fixes: the effort paragraph against results._route_default_efforts (source trial first) and reasoning_effort_backfill.unlogged_levels/source_levels; the CTRF paragraph against verifier_details._ctrf (ran tests only, weight 0, all-pass score, bounded id); docs-authoring's guide line against read-a-trial.json. Other sections not reread."
+  details: "Review round: regrade takes its source trial's logged level; CTRF tests weigh 0, skipped ones are left out."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "claude/fix-harness-effort-logs"
+  at: "2026-12-19T15:51:44.381145Z"
+  kind: reread
+  status: pass
+  method: "Read every numbered decision against this branch's code: item 3 against results._route_default_efforts and reasoning_effort_backfill.unlogged_levels/source_levels; item 4 against verifier_details._ctrf and its registry row; items 1-2 name trial_policy.authoritative_trial and score_projection.trial_grades as they stand on main (STA-1085 moves the readers; not changed here)."
+  details: "New ADR: run facts from the run, grade facts from the counted grading."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-harness-effort-logs"
+  at: "2026-12-19T16:43:36.849807Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reasoning-level fallback paragraph against reasoning_effort_backfill.source_trial_id, _of_source, unlogged_levels, the backfill page loop, and results._route_default_efforts with its call site; the rest of the note was not re-read."
+  details: "A regrade's source trial is retry_of_trial_id else its source agent job's one trial, through one shared expression; the backfill reads a not-yet-backfilled source's logs before the route default."
