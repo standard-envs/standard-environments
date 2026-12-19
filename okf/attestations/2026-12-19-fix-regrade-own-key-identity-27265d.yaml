@@ -1,0 +1,18 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-regrade-own-key-identity"
+  at: "2026-12-19T03:39:21.491743Z"
+  kind: reread
+  status: pass
+  method: "Read the user-funded-run bullet against service.py _agent_route and its ingest call site (the only caller of _route_model_identity) and against production rows: regrade jobs 13042cb4 and abe88606 have no gateway route and name source agent job b9bc9d17, whose route is gradiated/openai/z-ai/glm-5.3-flash; the regrade trials stored harbor-endpoint/gradiated/z-ai/glm-5.3-flash and a read-only backfill dry run reported model_identity_unproven. test_regrade_route_identity fails before the change (no _agent_route) and passes after. The rest of the note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-regrade-own-key-identity"
+  at: "2026-12-19T03:43:40.715207Z"
+  kind: reread
+  status: pass
+  method: "Review round: re-read the user-funded-run bullet against service.py _agent_model_identity (source route whenever source_agent_job_id is set, judge route ignored) and results.py _gateway_meters_agent_cost (grading_only excluded); mutating either back makes test_regrade_route_identity fail. Production read-only count: exactly two grading-only trials carry a harbor-endpoint resolved name (2677b870, ce92e88e). The rest of the note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-regrade-own-key-identity"
+  at: "2026-12-19T04:08:06.587539Z"
+  kind: reread
+  status: pass
+  method: "Codex review round: re-read the user-funded-run bullet against results.py _agent_gateway_usage (the token/cost merge takes no gateway reading for grading_only) and _gateway_meters_agent_cost; removing the grading_only exclusion makes test_regrade_route_identity fail. The rest of the note was not re-read."
