@@ -703,7 +703,9 @@ default, the roster no longer hides the native path. Each item carries:
   aider, computer-1) is an `enum` with `catalog_field: "efforts"` and empty `choices`:
   the picked model's tiers are its only values. cline-cli and antigravity-sdk keep theirs
   hidden (each maps effort into its own levels). `gateway_providers` lists providers
-  accepting the option on a gateway route. OpenRouter routes and native CLI proxies intersect
+  accepting the option on a gateway route; since 2026-12-19 (ADR-0068) `reasoning_effort` lists
+  every `MODEL_PROVIDERS` row's credential provider, not only `openrouter`.
+  Gateway routes and native CLI proxies intersect
   reasoning choices with catalog efforts, and an option with empty `choices` takes the efforts whole.
   An empty list keeps the option native-only. Denied names (`test_cmd`, `permission_mode`, cost limits, ...)
   never appear; a harness Harbor never pinned lists none. The web maps the

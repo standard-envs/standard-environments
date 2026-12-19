@@ -64,7 +64,7 @@ from ge_api.services.jobs import (
     source_build_environment,
 )
 from ge_api.services.launch_admission import admit_launch
-from ge_api.services.model_catalogs import user_listed_catalog
+from ge_api.services.model_catalogs import credential_ref, user_listed_catalog
 from ge_api.services.plugin_runs import (
     PluginPick,
     _effort,
@@ -110,7 +110,7 @@ from ge_core.pinned_clis import plugin_harnesses_for
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
-from ge_core.ports.model_gateway import CatalogFreshness
+from ge_core.ports.model_gateway import CatalogFreshness, ModelCredentialRef
 from ge_core.ports.runner import RunStatus
 from ge_core.task_judge import (
     JUDGE_SELECTOR,
@@ -401,9 +401,10 @@ async def _checker_kwargs(
     agent: str,
     pick: PluginPick,
     gateway_model: str | None,
+    credential: ModelCredentialRef | None = None,
 ) -> dict[str, Any]:
     """The pick's options as Harbor agent kwargs, admitted as a run's are: on a gateway
-    route against the routed model's catalog rows (`gateway_option_models`)."""
+    route against the routed model's rows, an own-key route's from its *credential*."""
     if not pick.agent_options:
         return {}
     if gateway_model is None:
@@ -417,7 +418,7 @@ async def _checker_kwargs(
         )
     provider, _, _ = gateway_model.partition("/")
     served = await gateway_option_models(
-        catalogs, agent, gateway_model, session=session
+        catalogs, agent, gateway_model, session=session, credential=credential
     )
     return launch_option_kwargs(
         None,
@@ -592,7 +593,14 @@ async def enqueue_harbor_checks(
             if checker is None:
                 raise CredentialUnusable(f"your {agent} credential is not usable")
             bindings[CredentialRole.AGENT] = checker.credential_id
-        kwargs = await _checker_kwargs(session, catalogs, agent, pick, gateway_model)
+        kwargs = await _checker_kwargs(
+            session,
+            catalogs,
+            agent,
+            pick,
+            gateway_model,
+            credential=credential_ref(credential) if through_gateway else None,
+        )
         if credential.kind is CredentialKind.API_PROXY:
             model, kwargs = proxy_launch(agent, model, kwargs)
     except JobSubmissionRefused as exc:

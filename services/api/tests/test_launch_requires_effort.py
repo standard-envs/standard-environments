@@ -178,12 +178,12 @@ async def test_a_gateway_launch_naming_a_level_reads_no_catalog() -> None:
 
 @pytest.mark.parametrize("agent", ["mini-swe-agent", "claude-code"])
 async def test_a_route_that_cannot_pass_a_level_is_not_refused(agent: str) -> None:
-    """A provider the CLI cannot send a level to offers nothing to pick."""
-    catalogs = _Catalogs([_model("deepseek/deepseek-flash", ["high"])])
+    """A provider with no registry row takes no level, so it offers nothing to pick."""
+    catalogs = _Catalogs([_model("acme/flash", ["high"])])
     await jobs._refuse_a_gateway_tier_without_effort(
         catalogs,  # type: ignore[arg-type]
         [agent],
-        "deepseek/deepseek-flash",
+        "acme/flash",
         {},
         session=None,  # type: ignore[arg-type]
         admission=jobs.ModelAdmission(),

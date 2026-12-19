@@ -1,0 +1,59 @@
+---
+type: adr
+title: "ADR-0068: Reasoning effort on every gateway route"
+description: "A gateway route takes a reasoning level on every registry provider whose model list names tiers, bounded by those tiers; an own-key route with no public list reads its key's listing."
+resource: "packages/ge-core/src/ge_core/harbor/launch_options.py"
+tags: [adr, gateway, reasoning-effort, launch-options, own-key]
+status: stable
+timestamp: "2026-12-19"
+sources:
+  - "packages/ge-core/src/ge_core/harbor/launch_options.py"
+  - "services/api/src/ge_api/services/jobs.py"
+  - "services/api/src/ge_api/services/harbor_checks.py"
+  - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
+  - "web/src/lib/launch-options.ts"
+  - "infra/litellm/config.yaml"
+related:
+  - "okf/schemas/agent-roster.md"
+  - "okf/architectures/harbor-harness-matrix.md"
+---
+
+# ADR-0068: Reasoning effort on every gateway route
+
+Agreed in the session of 2026-12-19 and tracked in
+[STA-1091](https://linear.app/standard-environments/issue/STA-1091), after codex on a DeepSeek
+own-key route showed "This harness cannot set reasoning effort on the selected route." for
+`deepseek/deepseek-flash`, a model whose catalog lists tiers.
+
+## Decision
+
+1. **Every registry provider may take the level.** `GATEWAY_OPTION_PROVIDERS[reasoning_effort]`
+   is derived from `MODEL_PROVIDERS`: each row's credential provider, the name both the page
+   (`CatalogModel.provider`) and admission (the gateway model's prefix) match. A new provider row
+   needs no code edit.
+2. **The model's tiers bound the value.** The page offers, and admission admits, only levels the
+   picked model's fresh catalog row lists that the harness also accepts; a model with no tiers
+   offers no control. OpenRouter, CheaperInference, DeepSeek and Gradiated list tiers. OpenAI,
+   Anthropic and Google key listings carry none, so those routes show no level until a tier
+   source exists.
+3. **Listing rows name their provider.** Every provider HTTP listing sets
+   `CatalogModel.provider`, so the page can match an own-key model to the provider list.
+4. **An own-key route falls back to its key's listing.** `gateway_option_models` reads the public
+   list first, so OpenRouter is unchanged. When that list is not fresh it reads the listing
+   `admit_own_key_price` kept on the `ModelAdmission`, and lists the key live only when nothing was
+   kept. Runs and Harbor Checks both pass the route's credential.
+5. **No new refusal.** The tier-without-effort check still reads the public list. A CLI or API
+   launch must name a level when that list gives the model tiers (OpenRouter). A provider with no
+   public list (DeepSeek, Gradiated) runs at its own default, as before.
+6. **Self-hosted routes are left out.** Admission names them `self-hosted/<model>` and their
+   endpoint catalogs set no provider, so they take no level yet.
+
+## Why
+
+Gateway effort (#896, 2026-10-13) listed `("openrouter",)` because OpenRouter was then the only
+gateway provider. DeepSeek, Gradiated, CheaperInference and the own-key OpenAI and Anthropic rows
+came later and never joined the list. The pinned LiteLLM (1.109.0) already carries the level
+upstream on each of those routes (local echo probe, 2026-12-19): `deepseek/` sends
+`reasoning_effort` with `thinking: enabled`, `openai/` passes `reasoning_effort` and Responses
+`reasoning.effort` as sent, and `anthropic/` sets a thinking budget or `output_config.effort`.
+So the gateway needs no change.

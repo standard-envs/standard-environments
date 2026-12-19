@@ -241,7 +241,14 @@ def test_a_free_string_effort_takes_the_picked_models_tiers(harness: str) -> Non
     assert effort.kind == "enum"
     assert effort.catalog_field == "efforts"
     assert effort.choices == ()
-    assert effort.gateway_providers == ("openrouter",)
+    assert {
+        "openrouter",
+        "deepseek",
+        "gradiated",
+        "cheaperinference",
+        "openai",
+        "anthropic",
+    } <= set(effort.gateway_providers)
 
 
 @pytest.mark.parametrize("harness", ["cline-cli", "antigravity-sdk"])
@@ -426,17 +433,19 @@ def test_int_options_stay_inside_the_policy_range() -> None:
 
 
 def test_gateway_effort_is_admitted_against_provider_and_harness() -> None:
-    """OpenRouter effort is the intersection of catalog capabilities and CLI values."""
-    assert admit_launch_options(
-        "codex",
-        {"reasoning_effort": "high"},
-        catalog_choices={"efforts": ["low", "high"]},
-        gateway_provider="openrouter",
-    ) == {"reasoning_effort": "high"}
+    """Gateway effort, on any provider's route, is the intersection of the model's
+    catalog tiers and the CLI's values."""
+    for provider in ("openrouter", "deepseek", "cheaperinference"):
+        assert admit_launch_options(
+            "codex",
+            {"reasoning_effort": "high"},
+            catalog_choices={"efforts": ["low", "high"]},
+            gateway_provider=provider,
+        ) == {"reasoning_effort": "high"}
     for values, provider, efforts in (
         ({"reasoning_effort": "max"}, "openrouter", ["low", "high"]),
         ({"reasoning_effort": "high"}, "openrouter", []),
-        ({"reasoning_effort": "high"}, "cheaperinference", ["high"]),
+        ({"reasoning_effort": "max"}, "deepseek", ["low", "high"]),
         ({"web_search": "live"}, "openrouter", ["high"]),
     ):
         with pytest.raises(LaunchOptionRefused):

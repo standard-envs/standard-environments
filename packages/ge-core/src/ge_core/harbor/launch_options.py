@@ -43,8 +43,13 @@ CATALOG_EFFORTS = "efforts"
 CATALOG_CONTEXT_WINDOWS = "context_windows"
 #: The launch option that names a run's reasoning level.
 EFFORT_OPTION = "reasoning_effort"
-#: Gateway providers accepting each harness-declared launch option.
-GATEWAY_OPTION_PROVIDERS = {EFFORT_OPTION: ("openrouter",)}
+#: Gateway providers accepting each harness-declared launch option: every registry row,
+#: since every route carries the level upstream (wire check 2026-12-19).
+GATEWAY_OPTION_PROVIDERS = {
+    EFFORT_OPTION: tuple(
+        dict.fromkeys(str(row.credential_provider) for row in MODEL_PROVIDERS.values())
+    )
+}
 #: Free strings an agent hands to the model untouched (mini-swe-agent, swe-agent):
 #: with no provider row binding them, their values are the model's catalog field.
 PASSTHROUGH_CATALOG_BINDINGS = {EFFORT_OPTION: CATALOG_EFFORTS}

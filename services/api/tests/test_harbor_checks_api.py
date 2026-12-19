@@ -147,6 +147,44 @@ async def test_a_saved_native_pick_readmits_its_catalog_bound_option() -> None:
     assert kwargs == {"reasoning_effort": "high"}
 
 
+async def test_an_own_key_checker_admits_its_level_against_its_keys_listing(
+    monkeypatch,
+) -> None:
+    """A checker on a DeepSeek key reads that key's tiers, as a run on it does."""
+    from ge_api.services.harbor_checks import _checker_kwargs
+    from ge_api.services.plugin_runs import PluginPick
+    from ge_core.ports.model_gateway import CatalogModel
+
+    served = AsyncMock(
+        return_value=(
+            CatalogModel(
+                provider_model_id="deepseek-flash",
+                harbor_model_name="deepseek/deepseek-flash",
+                display_name="DeepSeek Flash",
+                efforts=("high", "low", "max"),
+                provider="deepseek",
+            ),
+        )
+    )
+    monkeypatch.setattr(harbor_checks, "gateway_option_models", served)
+    key = object()
+    pick = PluginPick(
+        "codex", "deepseek/deepseek-flash", None, {"reasoning_effort": "max"}, None
+    )
+
+    kwargs = await _checker_kwargs(
+        None,  # type: ignore[arg-type]
+        None,
+        "codex",
+        pick,
+        "deepseek/deepseek-flash",
+        credential=key,  # type: ignore[arg-type]
+    )
+
+    assert kwargs == {"reasoning_effort": "max"}
+    assert served.await_args.kwargs["credential"] is key
+
+
 def _checks_scene(monkeypatch, gate: AsyncMock) -> AsyncMock:
     """Harbor checks for one pick up to its lane admission, every step but *gate*
     passing; returns the spend ceiling."""
