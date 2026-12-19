@@ -808,3 +808,74 @@ async def test_publish_leaves_late_shared_run_for_next_drain(
     session.sync_session.root = SyncSession().root
     held = await canonical_task_counts.lock_canonical_members(session, families=[fork])
     assert held == sorted([fork, parent])
+
+
+async def test_publish_plans_jobs_its_membership_trigger_will_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The queue is empty until membership insertion queues a descendant's trial."""
+    from ge_api.services import harbor_dataset_publish as publish
+    from ge_api.services import publication_ranking
+
+    job = uuid4()
+    fork = ("dev-admin", "attrs-fork")
+    other = ("dev-admin", "step-01172-fork")
+    parent = ("agentdrift", "step-01172")
+    digest = "sha256:" + "a" * 64
+    item = SimpleNamespace(
+        metadata=SimpleNamespace(org="o", name="attrs"), digest=digest
+    )
+    monkeypatch.setattr(
+        publication_ranking,
+        "publication_families_for_name",
+        AsyncMock(return_value=set()),
+    )
+    monkeypatch.setattr(
+        publication_ranking, "returned_fork_families", AsyncMock(return_value=set())
+    )
+    session = _session()
+
+    async def read(stmt: Any) -> MagicMock:
+        """Answer the future trigger's recursive read and the shared run expansion."""
+        sql = str(
+            stmt.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        if "WITH RECURSIVE" in sql:
+            assert digest in sql and "forked_from_digest" in sql and "trials" in sql
+            return _result([(*fork, job)])
+        if "run_group_attempt_executions" in sql and str(job) in sql:
+            return _result([other])
+        if (
+            "task_run_returns.parent_org" in sql
+            and other[1] in sql
+            and "SELECT DISTINCT task_run_returns.parent_org" in sql
+        ):
+            return _result([parent])
+        return _result([])
+
+    session.execute = read
+
+    async def index(session: Any, *args: Any, **kwargs: Any) -> None:
+        """Take the ingest locks, then replay the drain after the trigger fires."""
+        await canonical_task_counts.lock_task_writes(
+            session, families=kwargs["member_families"]
+        )
+        await lock_order.lock_families(session, [fork])
+        await canonical_task_counts.lock_canonical_members(
+            session, families=[fork], run_job_ids=[job]
+        )
+        raise LookupError("drained")
+
+    monkeypatch.setattr(publish, "index_prepared_bundles", index)
+    with pytest.raises(LookupError, match="drained"):
+        await publish.PostgresDatasetPublisher._publish_locked(
+            SimpleNamespace(_principal=None),
+            session,
+            SimpleNamespace(
+                manifest=SimpleNamespace(dataset=SimpleNamespace(name="o/d"))
+            ),
+            SimpleNamespace(tasks=[item]),
+            None,
+        )

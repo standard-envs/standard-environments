@@ -205,6 +205,37 @@ async def _expand_families(
     return sorted(expanded)
 
 
+async def publication_trial_families(
+    session: AsyncSession, digests: Sequence[str]
+) -> tuple[set[Family], set[Family]]:
+    """Return the families the membership trigger queues and those their runs lock."""
+    if not digests:
+        return set(), set()
+    # Match canonical_dataset_tasks.score_refresh_insert (20261028_reward_is_a_mean).
+    # The queue itself cannot show these trials until after membership insertion.
+    tree = (
+        sa.select(Task.task_id, Task.digest)
+        .where(Task.digest == sa.any_(text_array(digests)))
+        .cte("tree", recursive=True)
+    )
+    tree = tree.union(
+        sa.select(Task.task_id, Task.digest).join(
+            tree, Task.forked_from_digest == tree.c.digest
+        )
+    )
+    rows = (
+        await session.execute(
+            sa.select(Task.org, Task.name, Trial.job_id)
+            .join(tree, Task.task_id == tree.c.task_id)
+            .join(Trial, Trial.task_id == Task.task_id)
+            .distinct()
+        )
+    ).all()
+    queued = {(org, name) for org, name, _ in rows}
+    jobs = {job for _, _, job in rows if job is not None}
+    return queued, set(await _expand_families(session, run_job_ids=jobs))
+
+
 async def _member_families(
     session: AsyncSession, expanded: Sequence[Family]
 ) -> list[Family]:

@@ -2524,6 +2524,10 @@ record made before the session's transaction begins binds to the one its lock st
 begins next.
 Task identity and org advisory locks come before all of these: a dataset publication
 takes its member rows after `org_refusals` locks its orgs, as an ingest batch does.
+Before indexing, the publisher follows each incoming digest through its fork
+descendants and reads their trial jobs. Inserting canonical memberships queues
+those jobs in the publish transaction itself. Even when the queue starts empty,
+ingest needs the member rows for every family in their runs and its fork returns.
 `test_member_lock_writers.py` fails when a service function writes a trigger source
 table without an awaited entry-point call on every path before that write in that
 transaction: a
