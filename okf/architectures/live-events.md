@@ -102,6 +102,8 @@ covers:
   - "infra/main-vm/set-release.sh"
   - "infra/zero/ge-zero-release.sh"
   - "infra/zero/set-zero-release.sh"
+  - "infra/control-plane/dev/release_events.tf"
+  - "scripts/release_report_wait.py"
   - ".github/workflows/deploy.yml"
   - "scripts/release_healer.py"
   - "infra/beast/ge-release-healer.timer"
@@ -1609,13 +1611,45 @@ authorization and durable evidence rules.
   the read is pending, and rows, a new read id or an unmount clear it. When it passes, REST answers once, and the replica's rows replace REST's
   when they arrive. Those are credential renewal, failure backoff, one-shot deadline and recovery waits; classify them by expiry and retry behavior, not as blind
   reads of unchanged application state.
-- `infra/main-vm/ge-release.sh` reads the release object every 30 s, and
-  `infra/main-vm/set-release.sh` reads its generation-bound guest report every 5 s. The
-  Zero release agent reads `zero.json` every 30 s, and
-  `infra/zero/set-zero-release.sh` reads the attempt-bound guest report every 10 s.
-  Deploy's bounded health and listener probes remain tied to the release deadline;
-  replacing the waits must keep report generation and attempt
-  matching.
+- The release agents have no timer since 2026-12-17 (STA-1058). The release bucket's
+  notification publishes each write to `ge-dev-release-changes`
+  (`infra/control-plane/dev/release_events.tf`). `infra/main-vm/ge-release.sh` and
+  `infra/zero/ge-zero-release.sh` read their object once at start, then hold a REST pull on
+  their own subscription, filtered to `release.json` or `zero.json`. The server holds that pull
+  until a write arrives or its own bound passes, the same wait
+  `services/worker/src/ge_worker/batch_events.py` makes, and each wake reads the object once.
+  A pass runs again after 30 s unless it reached a finished outcome (for Zero, listed in
+  `infra/zero/README.md`; for the main VM, a read answered 200 and applied, 304 or 404, with
+  no report kept), and a failed pull waits the same 30 s. The main VM's start pass resumes
+  from the generation of its last healthy apply while `release.conf` and `compose.yaml` are
+  unchanged, so a restart reads 304 rather than applying the running release again;
+  `startup.sh` drops that record at boot, since it does not cover the env files a boot
+  rewrites. The agents publish each outcome to `ge-dev-release-reports` with a `vm` attribute
+  (and `generation` on the main VM). A report Pub/Sub refuses is sent again. The main VM keeps
+  it in `release.owed` until a pass sends it (one it cannot write there is published once without being kept),
+  and Zero's next pass publishes what it runs. Each `curl` request a pass makes under its lock
+  has a one-shot 30 s deadline (`--max-time`), so none can hold a stop that waits on the lock
+  without end. `infra/main-vm/set-release.sh` and `infra/zero/set-zero-release.sh` wait on
+  their caller's own subscription to that VM's reports (Deploy's, or the same name with
+  `-operator` for a hand release, as waiters sharing one ack the reports each skips) through
+  `scripts/release_report_wait.py` until one deadline, still matching the
+  generation or the attempt, or until the stream itself fails (a refused grant), which ends the
+  wait at once with its error. Since 2026-12-18 both scripts first stop the agent over IAP SSH
+  under its lock (`/run/ge-release.lock`, held by each main VM pass, or Zero's swap lock), write,
+  then restart it, so its start pass reads the object itself. Each wait on that lock ends at the
+  script's report deadline (`flock -w`, exit 75); a pass still holding it leaves the agent running,
+  so the script writes and waits without a restart (2026-12-19). A failed restart is tried once more
+  as the script exits, and Zero's is queued, since its agent starts after `ge-zero.service`, whose
+  start takes the swap lock. The VM's containers share its
+  account and can take a wake, which then decides a release only when the agent was not stopped
+  (an SSH call that failed or a lock wait that reached the deadline: the script warns and goes on)
+  or for a write made outside the two scripts. A swap waits for the new container's ready line in
+  `docker logs --follow`, which ends when the container exits, in place of a listener probe or
+  a Docker healthcheck; Zero's first waits for Docker's start event when the slot is not running. A container already running is first read once: the
+  main VM's service health check when the service runs one container, and Zero's
+  `127.0.0.1:<slot port>/keepalive`. An answer means it serves, so its log, which Docker rotates,
+  is followed only for a start that has not answered yet. The main VM then reads `/health/ready`,
+  retrying a failed read every 2 s until the release deadline.
 - `infra/temporal/config.yaml` sets Temporal's `dynamicConfigClient.pollInterval` to
   60 s, and `infra/temporal/provision.sh` installs that configuration. The provisioner
   also retries port and cluster-health checks every 2 s during one startup. Harbor's

@@ -90,7 +90,7 @@ run "zero_pilot_contract" {
   }
   assert {
     condition     = google_compute_instance.zero["ge-dev-zero"].metadata["ge-zero-release-bucket"] == "${var.project_id}-main-vm-release" && google_compute_instance.zero["ge-dev-zero"].metadata["enable-guest-attributes"] == "TRUE"
-    error_message = "The Zero VM's poller needs the release bucket and a guest attribute to report on."
+    error_message = "The Zero VM's agent needs the release bucket, and startup.sh reports ge/startup-hash as a guest attribute."
   }
   assert {
     condition = google_compute_instance.zero["ge-dev-zero"].metadata["ge-startup-hash"] == sha256(jsonencode({
@@ -115,6 +115,6 @@ run "zero_pilot_contract" {
       && google_compute_instance_iam_member.operator_reads_zero_report["ge-dev-zero"].instance_name == "ge-dev-zero"
       && google_compute_instance_iam_member.operator_reads_zero_report["ge-dev-zero"].member == var.operator_impersonator_member
     )
-    error_message = "Deploy, and the operator releasing by hand, read the Zero VM's report."
+    error_message = "Deploy, and the operator releasing by hand, read where the Zero VM's reports arrive."
   }
 }

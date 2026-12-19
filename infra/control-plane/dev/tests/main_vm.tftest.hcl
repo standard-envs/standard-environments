@@ -237,9 +237,8 @@ run "deployer_contract" {
   assert {
     condition = toset(google_project_iam_custom_role.deployer["ge-dev-main"].permissions) == toset([
       "compute.instances.get",
-      "compute.instances.getGuestAttributes",
     ])
-    error_message = "On the VM, the deployer only reads its metadata and the watcher's report; it cannot set metadata, so it cannot touch startup-script."
+    error_message = "On the VM, the deployer only reads its metadata; it cannot set metadata, so it cannot touch startup-script."
   }
 
   assert {
