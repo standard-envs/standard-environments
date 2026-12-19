@@ -42,11 +42,7 @@ import {
 } from "./run-skill-overlay";
 
 import { API_BASE_URL } from "@/lib/api-base";
-import {
-  unrecordedFromWire,
-  unrecordedReasonCountWireSchema,
-  type UnrecordedReason,
-} from "@/lib/leaderboard-unrecorded";
+import { unrecordedReasonCountWireSchema } from "@/lib/leaderboard-unrecorded";
 import { displayModelName } from "@/lib/self-hosted";
 import type { ZeroRunActiveArgs, ZeroRunCursor, ZeroRunListArgs, ZeroRunRow } from "@/lib/zero-run-types";
 
@@ -354,8 +350,6 @@ export interface Run {
   readonly trialSummariesDeferred?: boolean;
   readonly evaluationConfigurations?: readonly EvaluationConfiguration[];
   readonly evaluationConfigurationUnresolvedCount?: number;
-  /** Why those trials have no record, by reason, most trials first. */
-  readonly evaluationConfigurationUnrecorded?: readonly UnrecordedReason[];
 }
 
 export interface SelfHostedReasoning {
@@ -624,7 +618,6 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
       evaluationConfigurationFromWire,
     ),
     evaluationConfigurationUnresolvedCount: wire.evaluation_configuration_unresolved_count,
-    evaluationConfigurationUnrecorded: unrecordedFromWire(wire.evaluation_configuration_unrecorded),
   };
 }
 

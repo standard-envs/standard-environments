@@ -1236,7 +1236,7 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByRole("columnheader", { name: "Harness" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Reasoning" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Run elapsed" })).toBeInTheDocument();
-    expect(within(table).getByText("openai/gpt-5.5 · fp8")).toBeInTheDocument();
+    expect(within(table).getByText("gpt-5.5 · fp8")).toBeInTheDocument();
     expect(within(table).getByText("codex 1.2.3")).toBeInTheDocument();
     expect(within(table).getByText("xhigh")).toBeInTheDocument();
     const rows = within(table).getAllByRole("row");
@@ -1480,12 +1480,12 @@ describe("BenchmarkDetail", () => {
 
     const table = await screen.findByRole("table", { name: "Graded runs" });
     expect(within(table).queryByText("2 unresolved")).not.toBeInTheDocument();
-    expect(within(table).getByText("anthropic/claude-sonnet-5")).toBeInTheDocument();
+    expect(within(table).getByText("claude-sonnet-5")).toBeInTheDocument();
     expect(within(table).getByText("claude-code")).toBeInTheDocument();
     expect(within(table).getByText("default effort", { selector: "td" })).toBeInTheDocument();
     expect(within(table).queryByRole("columnheader", { name: "Configuration" })).not.toBeInTheDocument();
     expect(within(table).queryByText("Not comparable")).not.toBeInTheDocument();
-    expect(within(table).getByText("openrouter/inclusionai/ling-3.0 + anthropic/claude-opus-5 + google/gemini-3")).toBeInTheDocument();
+    expect(within(table).getByText("inclusionai/ling-3.0 + claude-opus-5 + gemini-3")).toBeInTheDocument();
     expect(within(table).queryByText(/openai\/openrouter/)).not.toBeInTheDocument();
     expect(within(table).getByText("codex 1.2.3 + claude-code 2.0.0 + agy")).toBeInTheDocument();
     expect(within(table).getByText("xhigh + high")).toBeInTheDocument();

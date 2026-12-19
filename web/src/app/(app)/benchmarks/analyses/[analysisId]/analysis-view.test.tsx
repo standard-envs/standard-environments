@@ -113,7 +113,7 @@ describe("AnalysisView", () => {
       model: "openai/byok/anthropic/claude-haiku-5-5",
     });
     const description = await screen.findByText(/run-analysis@0\.2\.0/);
-    expect(description).toHaveTextContent("analyst: anthropic/claude-haiku-5-5");
+    expect(description).toHaveTextContent("analyst: claude-haiku-5-5");
     expect(description).not.toHaveTextContent("openai/byok/");
   });
 
@@ -145,7 +145,7 @@ describe("AnalysisView", () => {
         "href",
         `/tasks/${taskId}?job=${jobId}`,
       );
-      expect(screen.getByText(/run-analysis@0\.2\.0/)).toHaveTextContent("analyst: xai/grok-4.7");
+      expect(screen.getByText(/run-analysis@0\.2\.0/)).toHaveTextContent("analyst: grok-4.7");
     },
   );
 
@@ -217,7 +217,7 @@ describe("AnalysisView", () => {
         targetModel: "openai/byok/openai/gpt-6.2-sol",
       });
       expect(
-        await screen.findByRole("heading", { name: "Analysis of 2 task runs · codex · openai/gpt-6.2-sol" }),
+        await screen.findByRole("heading", { name: "Analysis of 2 task runs · codex · gpt-6.2-sol" }),
       ).toBeInTheDocument();
       expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute("href", "/tasks");
     },

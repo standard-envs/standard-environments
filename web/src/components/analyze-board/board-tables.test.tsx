@@ -153,7 +153,7 @@ it("compares two judges and a judge against itself, and names the run groups tha
 function showsByokJudgeNamesWithoutRoutePrefix() {
   const v = view();
   const raw = "openai/byok/anthropic/claude-haiku-5-5 task_default medium";
-  const shown = "anthropic/claude-haiku-5-5 task_default medium";
+  const shown = "claude-haiku-5-5 task_default medium";
   const other = "codex gpt-6-luna";
   const judging = {
     judges: [{ judge: raw, grades: 2, runs: 1 }],

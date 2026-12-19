@@ -44,3 +44,12 @@ it("names a default in a snapshot with no level", () => {
   render(<AnalyzeSelection context={context} />);
   expect(screen.getByText(/gpt-6-luna · default effort · 1 attempt$/)).toBeInTheDocument();
 });
+
+/** A frozen configuration keeps its model's own vendor namespace, as the leaderboard shows it. */
+it("keeps the model's own vendor namespace in a routed configuration", () => {
+  const routed = { ...configuration, model_provider: "openrouter", model_name: "anthropic/claude-x" };
+  const context: QaContext = { ...base, analyze_selection: { group_id: "group", partition_id: null, revision: "r", candidate_ids: ["row:a"], evidence_digest: "d", analysis_ids: [] },
+    analyze_snapshot: { group_name: "Shared comparison", rows: [{ id: "row:a", configuration: routed, run_ids: ["run"], trial_ids: ["trial"] }] } };
+  render(<AnalyzeSelection context={context} />);
+  expect(screen.getByText(/^anthropic\/claude-x · high · 1 attempt$/)).toBeInTheDocument();
+});

@@ -1472,13 +1472,13 @@ it("ranks candidate judges by agreement with a named reference judge and handles
   const built = referenceJudgeBars(v, entry, "roc_auc", wide);
   const series = (built.opt.series as { data: { name: string; value: number; itemStyle: { color: string } }[] }[])[0];
   expect(series.data.map((d) => [d.name, d.value])).toEqual([
-    ["anthropic/claude-haiku-5-5 task_default medium", 0.92],
+    ["claude-haiku-5-5 task_default medium", 0.92],
     ["codex gpt-6-luna", 0.75],
   ]);
   const byRecall = (referenceJudgeBars(v, entry, "recall", wide).opt.series as { data: { name: string; itemStyle: { color: string } }[] }[])[0];
   expect(byRecall.data.map((d) => [d.name, d.itemStyle.color])).toEqual(series.data.map((d) => [d.name, d.itemStyle.color]));
   const html = tooltipHtml(built.opt);
-  expect(html).toContain("anthropic/claude-opus-5-5 task_default high");
+  expect(html).toContain("claude-opus-5-5 task_default high");
   expect(html).not.toContain("openai/byok/");
   expect(html).toContain("0.50");
   expect(html).toContain("Pairs");

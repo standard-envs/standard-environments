@@ -285,7 +285,7 @@ it("hides a BYOK route prefix from analysis history labels", async () => {
   const option = screen.getAllByRole("option").find((entry) =>
     entry.textContent?.includes("claude-haiku-5-5"),
   )!;
-  expect(option).toHaveTextContent("analyst: anthropic/claude-haiku-5-5");
+  expect(option).toHaveTextContent("analyst: claude-haiku-5-5");
   expect(option).not.toHaveTextContent("openai/byok/");
   expect(picker).toBeInTheDocument();
 });

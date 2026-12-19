@@ -295,21 +295,6 @@ it("prefers recorded effort over an unresolved configured default", () => {
   expect(runReasoningLabel(run({ reasoningEfforts: ["high"], evaluationConfigurations: [{ digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "provider_default", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } }] }))).toBe("high");
 });
 
-/** A run with a stored unrecorded reason shows its reward with no notice under it. */
-it("shows no leaderboard notice under an unrecorded run's reward", () => {
-  renderTable(<CompletedRunsTable ariaLabel="Completed runs" groupRounds runs={[run({
-    trialIds: ["9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f"],
-    evaluationConfigurationUnresolvedCount: 1,
-    evaluationConfigurationUnrecorded: [
-      { reason: "credential_source_unknown", text: "How the run was paid for was not recorded.", count: 1 },
-    ],
-  })]} />);
-
-  expect(screen.getByRole("table", { name: "Completed runs" })).toBeInTheDocument();
-  expect(screen.queryByText(/Not on the leaderboard/)).toBeNull();
-  expect(screen.queryByText(/was not recorded\./)).toBeNull();
-});
-
 /** No Configuration column; continuation and prompt-overlay notes sit under the harness. */
 it("shows no Configuration column and keeps run notes in the Harness cell", () => {
   const recorded = { digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
@@ -795,7 +780,7 @@ it("selects best grouped usage and expands mixed groups independently", async ()
   expect(children).toHaveLength(4);
   expect(within(children[0] as HTMLElement).getByText("120 total")).toBeInTheDocument();
   expect(within(children[0] as HTMLElement).getByText("12.0s")).toBeInTheDocument();
-  expect(within(children[0] as HTMLElement).getByText("openai/gpt-6.1")).toBeInTheDocument();
+  expect(within(children[0] as HTMLElement).getByText("gpt-6.1")).toBeInTheDocument();
   expect(within(children[0] as HTMLElement).getByText("codex 1.0")).toBeInTheDocument();
   expect(within(children[0] as HTMLElement).getByText("high")).toBeInTheDocument();
   expect(within(children[0] as HTMLElement).getByText("0.00")).toBeInTheDocument();

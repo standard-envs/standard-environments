@@ -402,7 +402,7 @@ export function CompletedRunsTable({
                   {(!grouped || child) && queued !== null ? <div className="text-muted" title="Submission to run start; separate from run elapsed time.">Queued: {queued}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">
-                  {child ? row.model ?? "—" : <ModelCell model={runModelLabel(row)} settings={runSamplingLabel(row)}
+                  {child ? displayRunModels(row.model) ?? "—" : <ModelCell model={runModelLabel(row)} settings={runSamplingLabel(row)}
                     shown={settingsShown.has(groupKey)} onToggle={() => setSettingsShown((current) => {
                       const next = new Set(current);
                       if (next.has(groupKey)) next.delete(groupKey); else next.add(groupKey);

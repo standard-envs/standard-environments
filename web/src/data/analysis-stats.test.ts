@@ -269,7 +269,7 @@ describe("other judges", () => {
       backend: "openai/byok/anthropic/claude-haiku-5-5",
       model: "task_default",
       effort: "medium",
-    })).toBe("anthropic/claude-haiku-5-5 · task_default · medium");
+    })).toBe("claude-haiku-5-5 · task_default · medium");
   });
 
   it("keeps distinct recorded judge routes separate when their display labels match", () => {
@@ -298,8 +298,8 @@ describe("other judges", () => {
       },
     };
     expect(judgeMeans([byok, direct]).map(({ judge, gradings }) => [judge, gradings])).toEqual([
-      ["anthropic/claude-haiku-5-5 · task_default · medium", 1],
-      ["anthropic/claude-haiku-5-5 · task_default · medium", 1],
+      ["claude-haiku-5-5 · task_default · medium", 1],
+      ["claude-haiku-5-5 · task_default · medium", 1],
     ]);
   });
 

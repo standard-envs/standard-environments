@@ -597,26 +597,6 @@ describe("RunsLists table", () => {
     expect(cancel).toHaveBeenCalled();
   });
 
-  /** A finished run off the leaderboard shows its status cell with no notice. */
-  it("shows no leaderboard notice in a finished run's status cell", async () => {
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
-      pageOf([
-        run({
-          evaluationConfigurationUnresolvedCount: 1,
-          evaluationConfigurationUnrecorded: [
-            { reason: "judge_model_unnamed", text: "The judge's model was left to its CLI and never named.", count: 1 },
-          ],
-        }),
-      ]),
-    );
-
-    renderRuns();
-
-    expect((await screen.findAllByRole("row")).length).toBeGreaterThan(1);
-    expect(screen.queryByText(/Not on the leaderboard/)).toBeNull();
-    expect(screen.queryByText(/never named/)).toBeNull();
-  });
-
   it("offers one agent retry only for a typed retryable agent failure", async () => {
     const retry = vi
       .spyOn(jobsApi, "retryAgentRun")

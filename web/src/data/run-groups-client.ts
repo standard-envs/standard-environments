@@ -24,11 +24,7 @@ import {
 } from "./run-skill-overlay";
 
 import { API_BASE_URL } from "@/lib/api-base";
-import {
-  unrecordedFromWire,
-  unrecordedReasonCountWireSchema,
-  type UnrecordedReason,
-} from "@/lib/leaderboard-unrecorded";
+import { unrecordedReasonCountWireSchema } from "@/lib/leaderboard-unrecorded";
 
 export const RUN_GROUP_RETRY_REASONS = [
   "rate_limit",
@@ -541,8 +537,6 @@ export interface RunGroup {
     readonly refusalCount: number | null;
     readonly totalCount: number;
   };
-  /** Scored trials no leaderboard can record, by reason, most trials first. */
-  readonly leaderboardUnrecorded?: readonly UnrecordedReason[];
   readonly elapsedSeconds: number | null;
   readonly retainedMetrics?: RetainedMetrics | null;
   readonly costUsd: number | null;
@@ -824,7 +818,6 @@ function withholdTrialData(group: RunGroup): RunGroup {
       cancelledCount: null,
     },
     elapsedSeconds: null,
-    leaderboardUnrecorded: [],
     retainedMetrics: null,
     costUsd: null,
     harborAggregates: [],
@@ -920,7 +913,6 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       refusalCount: wire.attempts.refusal_count,
       totalCount: wire.attempts.total_count,
     },
-    leaderboardUnrecorded: unrecordedFromWire(wire.leaderboard_unrecorded),
     elapsedSeconds: wire.elapsed_seconds,
     retainedMetrics: wire.retained_metrics,
     costUsd: wire.cost_usd,
