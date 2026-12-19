@@ -565,13 +565,13 @@ function valueEnd(text, at) {
   return at + /^[^\s"'=<>`]*/.exec(text.slice(at))[0].length;
 }
 
-/** Matches a value that is exactly the call to action's destination: bare, quoted, or a braced string with nothing else inside it. */
-const ACCESS = /^(?:\/#access|"\/#access"|'\/#access'|\{\s*(?:"\/#access"|'\/#access'|`\/#access`)\s*\})$/;
+/** Matches a value that is exactly the Create account link's destination: bare, quoted, a braced string, the `SIGN_UP_URL` constant, or a braced template whose only other part is the app origin. */
+const CREATE_ACCOUNT = /^(?:\/auth\/start\?screen=sign-up|"\/auth\/start\?screen=sign-up"|'\/auth\/start\?screen=sign-up'|\{\s*SIGN_UP_URL\s*\}|\{\s*`(?:\$\{[^}`]*\})?\/auth\/start\?screen=sign-up`\s*\}|\{\s*(?:"\/auth\/start\?screen=sign-up"|'\/auth\/start\?screen=sign-up')\s*\})$/;
 
-/** Tells whether an anchor's attributes give `href` as exactly `/#access`, so a `data-href` or text inside another value does not count. */
+/** Tells whether an anchor's attributes give `href` as exactly the Create account destination, so a `data-href` or text inside another value does not count. */
 function isCallToAction(attributes) {
   // Kept as written: `href` must be the whole attribute name, so `xlink:href` and `data-href` never count.
-  return attributeList(attributes).some(/** Tells whether one attribute is `href` set to the call to action's destination. */ ([name, value]) => name.toLowerCase() === "href" && ACCESS.test(value ?? ""));
+  return attributeList(attributes).some(/** Tells whether one attribute is `href` set to the call to action's destination. */ ([name, value]) => name.toLowerCase() === "href" && CREATE_ACCOUNT.test(value ?? ""));
 }
 
 /** Takes each HTML comment and each Astro JSX comment out of a nav's markup, reading each tag whole so a comment opener inside a quoted or braced value stays text. */
@@ -599,7 +599,7 @@ function withoutComments(markup) {
   return text;
 }
 
-/** Reads a Header.astro nav's markup, attributes included, from `<nav` to `</nav>`, without comments and without its one call to action: the link to `/#access`, the only nav link that may look like a button. */
+/** Reads a Header.astro nav's markup, attributes included, from `<nav` to `</nav>`, without comments and without its one call to action: the link to the app's Create account screen (`SIGN_UP_URL`), the only nav link that may look like a button. */
 export function headerNavMarkup(source) {
   const start = source.indexOf("<nav");
   const end = source.indexOf("</nav>");
@@ -607,7 +607,7 @@ export function headerNavMarkup(source) {
   // Comments are not rendered, so they are taken out before any link is read.
   const markup = withoutComments(source.slice(start, end + "</nav>".length));
   const calls = anchorElements(markup).filter(/** Tells whether an anchor is the call to action, by its href. */ ({ attributes }) => isCallToAction(attributes));
-  assert.equal(calls.length, 1, "Header.astro needs exactly one link to /#access");
+  assert.equal(calls.length, 1, "Header.astro needs exactly one link to the Create account screen");
   // Only the call to action's own tags go; its label and any link nested in it stay, so each of those is still read.
   const [call] = calls;
   return markup.slice(0, call.index) + markup.slice(call.open + 1, call.close.index) + markup.slice(call.close.index + call.close.length);
@@ -710,7 +710,7 @@ export function buttonClassed(html) {
   });
 }
 
-/** Takes out the `padding-left` and `border-left` declarations of each `.signIn` rule, the divider the Developer sign in link draws, which the scanner reads as a box. */
+/** Takes out the `padding-left` and `border-left` declarations of each `.signIn` rule, the divider the Sign in link draws, which the scanner reads as a box. */
 export function dividerless(styles) {
   return styles.replace(/\.signIn\s*\{[^}]*\}/g, /** Takes the divider out of one `.signIn` rule. */ (rule) => rule.replace(/\b(padding-left|border-left)\s*:[^;}]*;?/g, ""));
 }

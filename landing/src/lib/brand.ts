@@ -12,6 +12,12 @@ export const SITE_ORIGIN = vars.SITE_ORIGIN;
 /** The developer app's origin, where sign-in lives. */
 export const APP_ORIGIN = vars.APP_ORIGIN;
 
+/** The app's sign-in screen, which the header, the hero and each post's end block link to. */
+export const SIGN_IN_URL = `${APP_ORIGIN}/auth/sign-in`;
+
+/** The app's sign-up screen, which asks WorkOS for its Create account screen when open sign-up is on. */
+export const SIGN_UP_URL = `${APP_ORIGIN}/auth/start?screen=sign-up`;
+
 /** The Zero origin the public Benchmarks page opens its socket to. */
 export const ZERO_ORIGIN = vars.ZERO_ORIGIN;
 

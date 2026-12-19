@@ -76,8 +76,8 @@ nightly window this ADR first set.
    #1451) to the web on `127.0.0.1:3000`. WorkOS invite-only
    sign-in is the one gate (owner, 2026-09-29: no Cloudflare Access screen in front), so
    WorkOS sign-up stays off in the environment the site uses.
-   The main domain, `standardenvs.com`, is the public site in `landing/` (the landing page
-   with its early-access form, About, blog and contact), a Cloudflare Worker serving
+   The main domain, `standardenvs.com`, is the public site in `landing/` (the landing page,
+   About, blog and contact), a Cloudflare Worker serving
    static assets on its custom domain, off the VM entirely; the old names, `genenvs.ai`
    among them, each with its `www` name, redirect to it with a 301 (the
    [main VM runbook](../runbooks/main-vm.md) lists them). No port is open.

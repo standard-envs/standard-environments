@@ -3,7 +3,6 @@
 /** Request type values mapped to the label shown on the form and in the email subject. */
 export const REQUEST_TYPES = {
   inquiry: "General inquiry",
-  access: "Platform access request",
   workflow: "Workflow build request",
 } as const satisfies Record<string, string>;
 

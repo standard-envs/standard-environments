@@ -118,7 +118,7 @@ test("every /blog/drafts path runs the Worker first and reaches the gate; other 
   const config = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, ""));
   assert.ok(config.assets.run_worker_first.includes("/blog/drafts"));
   assert.ok(config.assets.run_worker_first.includes("/blog/drafts/*"));
-  assert.equal(config.vars.APP_ORIGIN, "https://dev.standardenvs.com");
+  assert.equal(config.vars.APP_ORIGIN, "https://app.standardenvs.com");
   for (const path of ["/blog/drafts", "/blog/drafts/", "/blog/drafts/notes/a/"]) {
     const { env, served } = envWith();
     const res = await worker.fetch(get(path), env);
