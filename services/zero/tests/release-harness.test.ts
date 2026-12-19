@@ -375,18 +375,17 @@ test('a slot that is restarting is followed into its next start before its log i
     assert.match(zero.calls(), /^logs --follow --since 2026-12-17T10:00:00.000000000Z ge-zero-zero-blue-1 \|/m);
   });
 
-test('a slot seen listening stays ready once its log line rotates out, until Docker starts it again',
-  /** Verify --wait-ready keeps a container start it saw listen, and reads the log again for a later start. */
+test('a running slot that answers /keepalive is ready without reading its log',
+  /** Verify --wait-ready takes a listening slot's own answer, whose log may have dropped its line (a boot empties /run). */
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
-    assert.equal(spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv()).status, 0);
     writeFileSync(join(zero.directory, 'unhealthy-zero-blue'), '');
-    const kept = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
-    assert.equal(kept.status, 0, kept.stderr);
-    assert.equal(zero.call('docker', 'stop', 'ge-zero-zero-blue-1').status, 0);
-    assert.equal(zero.call('docker', 'start', 'ge-zero-zero-blue-1').status, 0);
-    assert.equal(spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv()).status, 1);
+    writeFileSync(join(zero.directory, 'listening-14848'), '');
+    const result = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(zero.curls(), /http:\/\/127\.0\.0\.1:14848\/keepalive$/m);
+    assert.doesNotMatch(zero.calls(), /^logs --follow/m);
   });
 
 test('a slot Docker does not start again, or whose zero-cache never says it listens, is not ready',

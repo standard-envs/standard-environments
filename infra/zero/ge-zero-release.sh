@@ -18,12 +18,10 @@ ready_seconds="${GE_ZERO_READY_SECONDS:-600}"
 nft_bin="${GE_NFT_BIN:-$(command -v nft 2>/dev/null || echo /usr/sbin/nft)}"
 lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
 stale_marker="$(dirname "$lock_file")/ge-zero-stale-standby"
-# Per slot, the container start last seen listening (`<id> <StartedAt>`); /run empties at boot.
-ready_marks="$(dirname "$lock_file")/ge-zero-ready"
 stale_marker_checked=0
 retry_pass=0
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  readonly config_dir data_dir md storage pubsub retry ready_seconds nft_bin lock_file stale_marker ready_marks
+  readonly config_dir data_dir md storage pubsub retry ready_seconds nft_bin lock_file stale_marker
 fi
 
 # Acquire an exclusive advisory lock on open file descriptor 9.
@@ -341,8 +339,8 @@ compose_with_images() {
   GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" compose "$@"
 }
 
-# Wait until a slot's zero-cache logs that it listens; its log stream ends if the container exits (moby monitor.go Reset).
-# A slot that is not running waits for Docker's next start of it, so a restart in flight is followed too.
+# Wait until a slot's zero-cache answers, else logs that it listens; its log stream ends if the container exits
+# (moby monitor.go Reset). A slot that is not running waits for Docker's next start of it, so a restart in flight is followed too.
 slot_ready() {
   local name since started rc=1 fd
   name="$(slot_container "$1")"
@@ -353,14 +351,13 @@ slot_ready() {
     [ "$rc" -ne 2 ] || return 1
   fi
   started="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$name" 2>/dev/null)" || return 1
-  # A start already seen listening stays ready, since its line can rotate out of compose.yaml's 3 x 10 MB of log.
-  [ "$(cat "$ready_marks-$1" 2>/dev/null)" != "$started" ] || return 0
+  # The slot's own port answers only once it listens, which its log, rotated since, may no longer say.
+  curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:$(slot_port "$1")/keepalive" 2>/dev/null && return 0
   # Opened by exec so $! names the stream, which grep leaves running once it has the line.
   exec {fd}< <(exec timeout "$ready_seconds" docker logs --follow --since "${started#* }" "$name" 2>&1)
   grep -qF 'zero-dispatcher listening' <&"$fd" && rc=0
   exec {fd}<&-
   kill "$!" 2>/dev/null
-  [ "$rc" -ne 0 ] || printf '%s\n' "$started" >"$ready_marks-$1"
   return "$rc"
 }
 
