@@ -56,3 +56,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because run-submission.md changed; searched each for Not on the leaderboard, leaderboard_unrecorded, displayModelName, configurationModelLabel, pricing unavailable and _stored_gateway_model with no hits. Not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave-own-key-leaderboard"
+  at: "2026-12-19T01:35:41.819280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because board-charts.test.ts and board-tables.test.tsx changed their expected judge labels to the model alone; searched the note for byok, displayModelName, judge label and anthropic/ with no hits. Not re-read."
