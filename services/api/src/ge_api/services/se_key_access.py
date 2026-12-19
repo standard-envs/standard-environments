@@ -251,6 +251,14 @@ class _SavedKeyWritePending(Exception):
     """First use must wait for another attempt or worker cleanup."""
 
 
+async def _finish_first_use(session: AsyncSession, ask_id: int) -> None:
+    """Commit any replacement sync with removal of the completed write."""
+    await session.execute(
+        sa.delete(GatewaySyncAsk).where(GatewaySyncAsk.ask_id == ask_id)
+    )
+    await session.commit()
+
+
 async def _retire_first_use(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
@@ -260,13 +268,14 @@ async def _retire_first_use(
 ) -> None:
     """Keep the original write for retry if cleanup fails after a concurrent drain."""
     try:
-        await _retire_written_name(
+        replacement_queued = await _retire_written_name(
             session,
             lifecycle,
             credential,
             name,
             lifecycle.gateway_id,
             queue_replacement=True,
+            first_use=True,
         )
     except Exception as exc:
         _log_pending(f"saved-key write {ask_id}", exc)
@@ -289,6 +298,9 @@ async def _retire_first_use(
             )
         await session.commit()
         raise _SavedKeyWritePending from None
+    if replacement_queued:
+        await _finish_first_use(session, ask_id)
+        raise _SavedKeyWritePending
 
 
 async def _hold_first_use(
@@ -480,10 +492,7 @@ async def settle_saved_key(
                 current.label != state[0] or current.revoked_at is not None
             ):
                 await _retire_first_use(session, lifecycle, current, state[0], ask_id)
-            await session.execute(
-                sa.delete(GatewaySyncAsk).where(GatewaySyncAsk.ask_id == ask_id)
-            )
-            await session.commit()
+            await _finish_first_use(session, ask_id)
         applied = state
         last = saved_key_credential_name(credential.user_id, state[0])
     # Edits kept landing, so the last write may have landed after a newer settle that
@@ -680,8 +689,10 @@ async def _retire_written_name(
     gateway_id: str,
     *,
     queue_replacement: bool,
-) -> None:
-    """Blank a stale name unless another live key is recorded under it there."""
+    first_use: bool = False,
+) -> bool:
+    """Return whether a replacement sync was queued. Historical asks spare a
+    registered replacement, but a first use may just have overwritten it."""
     replacement = await _live_saved_key(session, credential.user_id, name)
     replacement_held = (
         await session.get(GatewayKeyCredential, replacement.credential_id)
@@ -689,23 +700,23 @@ async def _retire_written_name(
         and replacement.credential_id != credential.credential_id
         else None
     )
-    if (
-        replacement is not None
-        and replacement_held is not None
+    registered = (
+        replacement_held is not None
         and replacement_held.gateway_id == gateway_id
         and replacement_held.synced_name == name
         and replacement_held.registered_at is not None
         and replacement_held.retired_at is None
-    ):
-        if queue_replacement:
-            session.add(
-                GatewaySyncAsk(kind="saved_key", subject=str(replacement.credential_id))
-            )
-    else:
+    )
+    if registered and queue_replacement and replacement is not None:
+        session.add(
+            GatewaySyncAsk(kind="saved_key", subject=str(replacement.credential_id))
+        )
+    if first_use or not registered:
         await lifecycle.retire_saved_key(
             saved_key_credential_name(credential.user_id, name),
             gateway_id=gateway_id,
         )
+    return registered and queue_replacement
 
 
 async def _drain_saved_key_writes(

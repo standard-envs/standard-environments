@@ -1644,22 +1644,28 @@ cannot repair first use on a retained gateway.
 
 After fetching the secret, the API commits a `saved_key_write` ask before each first-use hold.
 It records the credential ID, live gateway, name and a deadline on the database clock.
-The hold gets four of that gateway's client timeouts for identity and the possible PATCH, POST
-and second PATCH. The API reads the remaining time after commit and counts the read against it.
+With an identity provider, the hold gets six client timeouts. Each PATCH, POST and fallback
+PATCH can spend one on identity and one on HTTP. Other gateways keep four client timeouts.
+The API reads the remaining time after commit and counts the read against it.
 A missing ask or spent deadline skips the hold and returns 503.
 
 The API marks the write settled when the hold returns or raises an error. After success it
 rereads the key, cleans up a rename or revoke, and deletes that write's ask. On failure the
 same commit that marks settlement adds a `saved_key` ask for the credential. A lost reply
 can hide an overwrite of a newer value under the same name, so the worker must sync the
-current value even if the name is still live. The API also attempts cleanup and leaves the
-named ask for the worker. If cleanup fails, the API returns 503 and keeps the named ask,
-restoring it if the worker already removed it.
+current value even if the name is still live. The API also attempts cleanup. Without a
+registered replacement, it leaves the failed hold's named ask for the worker. If cleanup
+fails, the API returns 503 and keeps the named ask, restoring it if the worker removed it.
 
-The worker processes each write separately. It leaves a live name alone and cleans up a
-stale name on the recorded gateway. During cleanup, the API and worker blank the name unless another live
-key has registered that name on that gateway and remains unretired. In that case the API
-queues a sync for the replacement, as does the worker once the write settles or expires.
+The API blanks the name during cleanup even if a different live key has registered that
+name on the same gateway and remains unretired. The first use may just have overwritten
+the replacement. In that case, after the blank succeeds the API commits a replacement sync
+with removal of the named ask and returns 503 so the caller can retry.
+If the blank fails, the API commits the replacement sync and keeps the named ask.
+
+The worker processes each write separately. It leaves a live name alone. For a stale
+name it blanks the recorded gateway unless a replacement meets the same conditions.
+It spares that replacement and queues a sync once the write settles or expires.
 The worker removes an orphan ask. For an existing credential it deletes the ask once the
 write settles or expires and any required cleanup succeeds. A hold that LiteLLM applies
 late, after a timeout, is the pre-existing unordered case.

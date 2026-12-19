@@ -1344,10 +1344,14 @@ async def test_first_use_counts_the_remaining_time_read_against_the_deadline(
     lifecycle.hold_saved_key.assert_not_awaited()
 
 
-async def test_first_use_queues_the_key_that_reused_the_written_name(
+@pytest.mark.parametrize("blank_fails", [False, True])
+@pytest.mark.parametrize("hold_fails", [False, True])
+async def test_first_use_blanks_a_reused_name_before_committing_its_replacement(
     monkeypatch: pytest.MonkeyPatch,
+    blank_fails: bool,
+    hold_fails: bool,
 ) -> None:
-    """A new registered owner gets a sync instead of a blank under its name."""
+    """A reused name must be blank before the caller retries."""
     credential = _credential()
     held = _held(credential, synced_name="anthro")
     replacement = _credential(fingerprint="fp-2", secret_ref="ref-2")
@@ -1360,22 +1364,56 @@ async def test_first_use_queues_the_key_that_reused_the_written_name(
         if key == replacement.credential_id
         else held
     )
+    events: list[str] = []
+
+    async def commit() -> None:
+        """Record the commit that publishes a replacement sync."""
+        if any(
+            ask.subject == str(replacement.credential_id) for ask in _added(session)
+        ):
+            events.append("commit")
+
+    async def blank(name: str, *, gateway_id: str) -> None:
+        """Record the immediate blank before the API returns."""
+        events.append("blank")
+        if blank_fails:
+            raise RuntimeError("cleanup unavailable")
+
+    session.commit.side_effect = commit
+    session.scalar.side_effect = [10.0, 41]
     lifecycle = _lifecycle([])
-    lifecycle.retire_saved_key = AsyncMock()
+    if hold_fails:
+        lifecycle.failing.add("hold")
+    lifecycle.retire_saved_key = AsyncMock(side_effect=blank)
     lifecycle.after = lambda: setattr(credential, "revoked_at", NOW)
     monkeypatch.setattr(
         se_key_access,
         "_live_saved_key",
         AsyncMock(side_effect=[credential, replacement]),
     )
-    await se_key_access.hold_on_first_use(
-        session, lifecycle, _store(), user_id=USER, name="anthro"
+    assert (
+        await se_key_access.hold_on_first_use(
+            session, lifecycle, _store(), user_id=USER, name="anthro"
+        )
+        is None
     )
-    lifecycle.retire_saved_key.assert_not_awaited()
-    assert [(ask.kind, ask.subject) for ask in _added(session)] == [
-        ("saved_key_write", str(credential.credential_id)),
-        ("saved_key", str(replacement.credential_id)),
+    lifecycle.retire_saved_key.assert_awaited_once_with(
+        saved_key_credential_name(USER, "anthro"), gateway_id=GATEWAY
+    )
+    assert events == ["blank", "commit"]
+    expected = [("saved_key_write", str(credential.credential_id))]
+    if hold_fails:
+        expected.append(("saved_key", str(credential.credential_id)))
+    expected.append(("saved_key", str(replacement.credential_id)))
+    assert [(ask.kind, ask.subject) for ask in _added(session)] == expected
+    deletes = [
+        c.args[0] for c in session.execute.await_args_list if c.args[0].is_delete
     ]
+    if blank_fails:
+        assert not deletes
+    else:
+        assert len(deletes) == 1
+        assert list(deletes[0].compile().params.values()) == [41]
 
 
 async def test_failed_hold_commits_current_key_sync_before_a_failed_blank(
