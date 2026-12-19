@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import {accessSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
 import {spawn, spawnSync, type SpawnSyncReturns} from 'node:child_process';
 import {tmpdir} from 'node:os';
@@ -97,7 +98,7 @@ export function unblockFifo(gate: string): void {
 /** Host tools the scripts may run. docker, nft, and curl are never linked, so a missing stub cannot reach them. */
 const HOST_TOOLS = ['awk', 'base64', 'basename', 'bash', 'cat', 'chmod', 'comm', 'cp', 'cut', 'date', 'diff', 'dirname',
   'find', 'flock', 'grep', 'head', 'id', 'install', 'jq', 'ln', 'ls', 'mkdir', 'mkfifo', 'mktemp', 'mv', 'paste',
-  'python3', 'readlink', 'rm', 'sed', 'sort', 'stat', 'tail', 'tee', 'touch', 'tr', 'uname', 'wc', 'xargs'];
+  'python3', 'readlink', 'rm', 'sed', 'sort', 'stat', 'tail', 'tee', 'timeout', 'touch', 'tr', 'uname', 'wc', 'xargs'];
 
 /** True when path is an executable file. A directory shadow is not a tool. */
 function isExecutableFile(path: string): boolean {
@@ -181,7 +182,8 @@ function stubFunction(name: string, source: string): Record<string, string> {
 
 type Slot = 'blue' | 'green' | 'legacy';
 
-/** Curl stub body. curl-fails rejects every call. curl-fails-access rejects only the secret fetch. */
+/** Curl stub body. curl-fails rejects every call, curl-fails-access only the secret fetch; pulls answers each pull in turn.
+ * A reports-stall FIFO stalls each publish, which --max-time ends with curl's 28. */
 function curlStub(): string {
   return `#!/usr/bin/env bash
 test ! -f "$TEST_STATE/curl-fails" || exit 22
@@ -194,26 +196,31 @@ case "$url" in
   */versions/latest:access) test ! -f "$TEST_STATE/curl-fails-access" || exit 22; echo '{"payload":{"data":"WkVST19BRFBXPTFcbgo="}}' ;;
   */project/project-id) echo general-envs-poc-20260824 ;;
   */default/token) echo '{"access_token":"tok"}' ;;
-  */o/zero.json?alt=media) test -f "$TEST_STATE/zero.json" || exit 22; cat "$TEST_STATE/zero.json" ;;
-  */guest-attributes/ge/zero-release)
+  */attributes/ge-release-report-topic) echo projects/general-envs-poc-20260824/topics/ge-dev-release-reports ;;
+  */attributes/ge-release-changes) echo projects/general-envs-poc-20260824/subscriptions/ge-dev-zero-release-changes ;;
+  */o/zero.json?alt=media) if [ -f "$TEST_STATE/zero.json" ]; then cat "$TEST_STATE/zero.json"; printf 200; else printf 404; fi ;;
+  *:publish)
     test ! -f "$TEST_STATE/reports-broken" || exit 22
-    case " $* " in
-      *" PUT "*)
-        echo report >>"$TEST_STATE/order"
-        printf '%s\\n' "$*" >>"$TEST_STATE/reports"
-        prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s' "$a" >"$TEST_STATE/attribute"; prev="$a"; done ;;
-      *) cat "$TEST_STATE/attribute" 2>/dev/null || exit 22 ;;
-    esac ;;
+    if [ -p "$TEST_STATE/reports-stall" ]; then [[ " $* " == *" --max-time "* ]] && exit 28; read -r _ <"$TEST_STATE/reports-stall"; fi
+    echo report >>"$TEST_STATE/order"
+    prev=; for a in "$@"; do [ "$prev" = --data ] && body="$a"; prev="$a"; done
+    printf -- '--data %s vm=%s\\n' "$(jq -r '.messages[0].data' <<<"$body" | base64 --decode)" "$(jq -r '.messages[0].attributes.vm' <<<"$body")" >>"$TEST_STATE/reports" ;;
+  *:pull)
+    test -s "$TEST_STATE/pulls" || exit 22
+    head -n 1 "$TEST_STATE/pulls"; sed -i 1d "$TEST_STATE/pulls" ;;
+  *:acknowledge) prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s\\n' "$a" >>"$TEST_STATE/acks"; prev="$a"; done ;;
   *) exit 99 ;;
 esac
 `;
 }
 
-/** Docker stub body modeling compose slot containers, images, and failures. */
+/** Docker stub body modeling compose slot containers, images, and failures.
+ * Each container start (create, start, restart) gets the next StartedAt nanosecond. */
 function dockerStub(dockerFailsOn?: string): string {
   return `#!/usr/bin/env bash
+started() { n=$(( $(cat "$TEST_STATE/starts" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$TEST_STATE/starts"; echo "$n" >"$TEST_STATE/started-$1"; }
 service=""
-for arg in "$@"; do case "$arg" in zero-blue|zero-green|ge-zero-zero-1) service="$arg" ;; "name=^/ge-zero-zero-1$") service="ge-zero-zero-1" ;;
+for arg in "$@"; do arg="\${arg#container=}"; case "$arg" in zero-blue|zero-green|ge-zero-zero-1) service="$arg" ;; "name=^/ge-zero-zero-1$") service="ge-zero-zero-1" ;;
   ge-zero-zero-blue-1|"name=^/ge-zero-zero-blue-1$") service=zero-blue ;;
   ge-zero-zero-green-1|"name=^/ge-zero-zero-green-1$") service=zero-green ;; esac; done
 # Record whether the swap lock is held: 1 means the script holds it, 0 means it is free.
@@ -234,7 +241,7 @@ case "$service" in
   *) image="\${GE_ZERO_BLUE_IMAGE:-\${GE_ZERO_GREEN_IMAGE:-${OLD}}}" ;;
 esac
 printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
-verb=""; for arg in "$@"; do case "$arg" in pull|up|logs|ps|stop|rm|update|start) verb="$arg" ;; esac; done
+verb=""; for arg in "$@"; do case "$arg" in pull|up|logs|ps|stop|rm|update|start|inspect|events) verb="$arg" ;; esac; done
 [ "$1 $2" = "image prune" ] && verb=prune
 [ "$1 $2" = "image inspect" ] && { grep -qxF -- "$3" "$TEST_STATE/images"; exit; }
 if [ -n "$verb" ] && [ -f "$TEST_STATE/kill-on" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on")" ]; then rm -f "$TEST_STATE/kill-on"; kill -KILL "$$"; exit 1; fi
@@ -253,7 +260,7 @@ case "$verb" in
   start)
     echo "start:$service" >>"$TEST_STATE/order"
     if [ -f "$TEST_STATE/start-fails-once-$service" ]; then rm -f "$TEST_STATE/start-fails-once-$service"; exit 1; fi
-    [ -f "$containers/$service.stopped" ] && mv "$containers/$service.stopped" "$containers/$service"
+    [ -f "$containers/$service.stopped" ] && mv "$containers/$service.stopped" "$containers/$service" && started "$service"
     exit 0 ;;
   ps)
     if [ -f "$TEST_STATE/ps-fails-$service" ]; then exit 1; fi
@@ -267,15 +274,27 @@ case "$verb" in
     fi
     if [ -n "$ps_file" ]; then
       img="$(cat "$ps_file")"
-      health="healthy"; [ -f "$TEST_STATE/unhealthy-$service" ] && health="unhealthy"
       case " $* " in
-        *"Health"*) printf '%s|%s\\n' "$img" "$health" ;;
         *"{{.State}}"*) [ -f "$TEST_STATE/restarting-$service" ] && echo restarting || echo running ;;
         *) printf '%s\\n' "$img" ;;
       esac
     fi
     exit 0 ;;
+  inspect)
+    case " $* " in
+      *StartedAt*) [ -e "$containers/$service" ] || [ -e "$containers/$service.stopped" ] || exit 1
+        [[ " $* " != *"{{.Id}}"* ]] || printf '%s ' "$service"
+        printf '2026-12-17T10:00:00.%09dZ\\n' "$(cat "$TEST_STATE/started-$service" 2>/dev/null || echo 0)" ;;
+      *) if [ -f "$TEST_STATE/restarting-$service" ]; then echo restarting; elif [ -f "$containers/$service" ]; then echo running; else echo exited; fi ;;
+    esac
+    exit 0 ;;
+  events) [ -f "$TEST_STATE/never-starts-$service" ] || echo "container start $service"; exit 0 ;;
   logs)
+    # The readiness stream: zero-cache's listening line, unless the test made it unready.
+    if [[ " $* " == *" --follow "* ]]; then
+      [ -f "$TEST_STATE/unhealthy-$service" ] && echo "zero log of $service, never listening" || echo "zero-dispatcher listening at http://[::]:4848"
+      exit 0
+    fi
     [ -f "$TEST_STATE/log-$service" ] && { cat "$TEST_STATE/log-$service"; exit 0; }
     [ -f "$containers/$service" ] && echo "zero log of $(cat "$containers/$service")" || echo "zero log of $service (not started)"
     exit 0 ;;
@@ -317,15 +336,16 @@ case "$verb" in
       read -r _ <"$TEST_STATE/up-gate-$service" || true
       rm -f "$TEST_STATE/up-gate-$service"
     fi
+    [ "$(cat "$containers/$service" 2>/dev/null)" = "$image" ] || started "$service"
     rm -f "$containers/$service.stopped"
     printf '%s\\n' "$image" >"$containers/$service"
     # Zero hands the change log to the slot that just started; the old one exits 14 and Docker restarts it unless its policy is no.
     for other in zero-blue zero-green ge-zero-zero-1; do
       [ "$other" != "$service" ] && [ -f "$containers/$other" ] && [ ! -f "$TEST_STATE/keeps-running-$other" ] || continue
       # A restart Docker already scheduled still fires; docker update does not cancel it, only stop does.
-      if [ -f "$TEST_STATE/restarting-$other" ]; then echo "restart:$other" >>"$TEST_STATE/order"; continue; fi
+      if [ -f "$TEST_STATE/restarting-$other" ]; then echo "restart:$other" >>"$TEST_STATE/order"; started "$other"; continue; fi
       if [ "$(cat "$TEST_STATE/policy-$other" 2>/dev/null)" = no ]; then mv "$containers/$other" "$containers/$other.stopped"
-      else echo "restart:$other" >>"$TEST_STATE/order"; fi
+      else echo "restart:$other" >>"$TEST_STATE/order"; started "$other"; fi
     done
     for other in zero-blue zero-green ge-zero-zero-1; do
       [ "$other" = "$service" ] || [ ! -f "$TEST_STATE/ps-fails-after-up-$other" ] || mv "$TEST_STATE/ps-fails-after-up-$other" "$TEST_STATE/ps-fails-$other"
@@ -448,6 +468,8 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
   if (zeroJson !== undefined) writeFileSync(join(directory, 'zero.json'), zeroJson);
   writeFileSync(join(directory, 'images'), `${OLD}\n`);
   linkHostTools(bin);
+  // The same stub as a file too, for the readiness wait that runs docker under timeout, which cannot run a function.
+  writeFileSync(join(bin, 'docker'), dockerStub(dockerFailsOn), {mode: 0o755});
   const functions = {...stubFunction('curl', curlStub()), ...stubFunction('docker', dockerStub(dockerFailsOn)),
     ...stubFunction('nft', nftStub()), ...stubFunction('mv', mvStub()), ...stubFunction('rm', rmStub())};
   /** Environment for every script spawn. PATH has no docker, nft, or curl, and GE_NFT_BIN names the function. */
@@ -568,12 +590,14 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     },
     /** Return recorded docker CLI invocations. */
     calls: () => read('docker-calls'),
-    /** Return recorded guest-attribute PUT payloads. */
+    /** Return each published report as a `--data <text> vm=<vm>` line. */
     reports: () => read('reports'),
-    /** Write a new zero.json release descriptor for the next poll. */
+    /** Write a new zero.json release descriptor for the next pass. */
     release: (body: string) => writeFileSync(join(directory, 'zero.json'), body),
-    /** Fail guest-attribute writes from the release poller. */
+    /** Fail report publishes from the release agent. */
     breakReports: () => writeFileSync(join(directory, 'reports-broken'), ''),
+    /** Stall report publishes: a FIFO nobody writes, so only a deadline ends the call. */
+    stallReports: () => assert.equal(spawnSync('mkfifo', [join(directory, 'reports-stall')]).status, 0),
     /** Fail all nftables operations in the stub. */
     breakNft: () => writeFileSync(join(directory, 'nft-fails'), ''),
     /** Return recorded curl CLI invocations. */

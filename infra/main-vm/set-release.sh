@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Writes the main VM's release to gs://<bucket>/release.json and waits for ge-release.sh
-# to report that generation. Usage: set-release.sh <instance> <zone> <bucket> <release JSON | none>
+# Writes the main VM's release to gs://<bucket>/release.json and waits for ge-release.sh to
+# publish its report on that generation. Usage: set-release.sh <instance> <zone> <bucket> <release JSON | none>
 set -euo pipefail
 
 usage="usage: set-release.sh <instance> <zone> <bucket> <release JSON | none>"
@@ -12,17 +12,38 @@ readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 # 2026-12-22, STA-1345 (Deploy 51092157902): a single apply took 529 s (+32 s poll),
 # and a runtime change that restarts ge-release took 690 s including the prior apply.
 readonly TIMEOUT="${GE_RELEASE_TIMEOUT_SECONDS:-900}"
-
-attribute() {
-  gcloud compute instances get-guest-attributes "${instance}" --zone "${zone}" \
-    --query-path="ge/$1" --format='value(value)' 2>/dev/null || true
-}
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+read -r -a wait_report <<<"${GE_RELEASE_WAIT:-uv run --project ${root} python ${root}/scripts/release_report_wait.py}"
 
 if [[ "${release}" == none ]]; then
   expect=none
 else
   expect="$(jq -er '.commit' <<<"${release}")" || { echo "${usage}" >&2; exit 2; }
 fi
+# The VM's metadata names where its reports arrive (release_events.tf); found before anything is written.
+reports="$(gcloud compute instances describe "${instance}" --zone "${zone}" --format=json \
+  | jq -er '.metadata.items[] | select(.key == "ge-release-reports") | .value | select(. != "")')" \
+  || { echo "set-release: ${instance} metadata names no ge-release-reports; apply Terraform" >&2; exit 1; }
+# Waiters on one subscription ack the reports they skip, so a hand release reads the metadata's name with -operator.
+[[ "${GE_RELEASE_READER:-operator}" == deployer ]] || reports+="-operator"
+
+# One root command on the VM over IAP as the caller's own login; Deploy's deployer has no SSH (deploy.yml).
+on_vm() {
+  env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS \
+    gcloud compute ssh "${instance}" --zone "${zone}" --tunnel-through-iap --quiet \
+    --ssh-flag=-oBatchMode=yes --command "$1" </dev/null
+}
+
+# Run the agent stopped for the write again; its start pass reads release.json itself. A failed restart
+# leaves `stopped` set, so the exit trap tries once more.
+start_agent() {
+  if on_vm "sudo flock /run/ge-release.lock systemctl restart ge-release"; then
+    stopped=""
+  else
+    echo "set-release: could not restart ge-release on ${instance}; a stopped agent takes no wake" >&2
+  fi
+}
+stopped=""
 # The token file is private and removed on exit; never the OS temp folder.
 (umask 077 && mkdir -p "${HOME}/.cache/ge-ops")
 # A killed run cannot run its trap: clear each file whose owner (the pid in its name)
@@ -36,9 +57,16 @@ done
 find "${HOME}/.cache/ge-ops" -mindepth 1 -maxdepth 1 \( -name 'release.*' -o -name 'auth.*' \) \
   -mmin +1440 -exec rm -f {} +
 response="$(mktemp "${HOME}/.cache/ge-ops/release.$$.XXXXXX")" auth="$(mktemp "${HOME}/.cache/ge-ops/auth.$$.XXXXXX")"
-trap 'rm -f "${response}" "${auth}"' EXIT
+trap '[[ -z "${stopped}" ]] || start_agent; rm -f "${response}" "${auth}"' EXIT
+trap 'exit 1' INT TERM
 # From a mode-0600 file, not argv, so the token stays out of `ps`.
 printf 'Authorization: Bearer %s\n' "$(gcloud auth print-access-token)" >"${auth}"
+
+# A container holding the VM's account can take the bucket's wake (release_events.tf), so the agent
+# stops, after any pass under way, until the write is made; any exit from here starts it again.
+stopped=1
+on_vm "sudo flock /run/ge-release.lock systemctl stop ge-release" \
+  || echo "set-release: could not stop ge-release on ${instance}; the write still wakes it" >&2
 
 # The write carries the generation read here (0: only if absent), so a release written
 # meanwhile, from the Mac or the nightly job, is refused rather than replaced.
@@ -57,16 +85,10 @@ case "${status}" in
   412) echo "set-release: another release was written to gs://${bucket} meanwhile; nothing was set" >&2; exit 1 ;;
   *) echo "set-release: writing gs://${bucket}/release.json answered HTTP ${status}" >&2; exit 1 ;;
 esac
+start_agent
 
-deadline=$((SECONDS + TIMEOUT))
-while ((SECONDS < deadline)); do
-  if [[ "$(attribute release-generation)" == "${generation}" ]]; then
-    report="$(attribute release)"
-    echo "${report}"
-    [[ "${report}" == "${expect} healthy" || "${report}" == "none stopped" ]]
-    exit
-  fi
-  sleep "${GE_RELEASE_POLL_SECONDS:-5}"
-done
-echo "set-release: ${instance} did not report ${expect} within ${TIMEOUT}s" >&2
-exit 1
+report="$(GE_RELEASE_WAIT_TOKEN="$(sed -n 's/^Authorization: Bearer //p' "${auth}")" "${wait_report[@]}" "${reports}" \
+  --timeout "${TIMEOUT}" --generation "${generation}")" \
+  || { echo "set-release: ${instance} did not report ${expect} within ${TIMEOUT}s" >&2; exit 1; }
+echo "${report}"
+[[ "${report}" == "${expect} healthy" || "${report}" == "none stopped" ]]

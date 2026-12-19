@@ -1,5 +1,5 @@
-"""infra/main-vm/set-release.sh against a fake GCS bucket and a fake `gcloud`; the
-bucket plays the VM's watcher by reporting each generation it is given."""
+"""infra/main-vm/set-release.sh against a fake GCS bucket, `gcloud` and report waiter;
+the bucket plays the VM's agent by reporting each generation it is given."""
 
 from __future__ import annotations
 
@@ -21,6 +21,9 @@ SCRIPT = Path(__file__).resolve().parents[3] / "infra" / "main-vm" / "set-releas
 REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
 BUCKET = "general-envs-poc-20260824-main-vm-release"
 TOKEN = "ya29.fake-deployer-token"
+REPORTS = "projects/general-envs-poc-20260824/subscriptions/ge-dev-main-release-reports"
+# A hand release's own copy of the reports; Deploy reads REPORTS (release_events.tf).
+OPERATOR_REPORTS = f"{REPORTS}-operator"
 
 
 def _release(commit: str, digest: str) -> str:
@@ -34,25 +37,47 @@ def _release(commit: str, digest: str) -> str:
     )
 
 
-# `auth print-access-token` and `get-guest-attributes`; promotes pending-release on
-# first generation read (paired with 2 s timeout / 1 s sleep).
+# The token, the VM's metadata ($FAKE_VM/reports names its report subscription) and SSH,
+# failing while $FAKE_VM/ssh-fails exists; token and SSH calls log their overrides.
 FAKE_GCLOUD = """#!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >>"$FAKE_VM/calls"
-case "$1 $2" in
-  "auth print-access-token") echo "$FAKE_TOKEN" ;;
-  "compute instances")
-    for arg in "$@"; do
-      [[ "$arg" == --query-path=ge/* ]] && key="${arg#--query-path=ge/}"
-    done
-    out=0
-    cat "$FAKE_VM/attr-$key" 2>/dev/null || out=$?
-    if [[ "$key" == "release-generation" && -f "$FAKE_VM/pending-release" ]]; then
-      mv -f "$FAKE_VM/pending-release" "$FAKE_VM/attr-release"
-      mv -f "$FAKE_VM/pending-release-generation" "$FAKE_VM/attr-release-generation"
+overrides="${CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE-unset}"
+overrides+=" ${GOOGLE_APPLICATION_CREDENTIALS-unset}"
+case "$*" in
+  "auth print-access-token"*)
+    echo "token $overrides" >>"$FAKE_VM/credentials"
+    echo "$FAKE_TOKEN" ;;
+  "compute ssh "*)
+    echo "ssh $overrides" >>"$FAKE_VM/credentials"
+    [[ ! -f "$FAKE_VM/ssh-fails" ]] || exit 1
+    # One restart fails while $FAKE_VM/restart-fails-once exists.
+    if [[ "$*" == *restart* && -f "$FAKE_VM/restart-fails-once" ]]; then
+      rm "$FAKE_VM/restart-fails-once"
+      exit 1
+    fi ;;
+  "compute instances describe "*)
+    items='[{"key": "ge-release-bucket", "value": "b"}]'
+    if [[ -f "$FAKE_VM/reports" ]]; then
+      items="$(jq -c --arg v "$(cat "$FAKE_VM/reports")" \\
+        '. + [{key: "ge-release-reports", value: $v}]' <<<"$items")"
     fi
-    exit "$out" ;;
+    jq -n --argjson items "$items" '{name: "ge-dev-main", metadata: {items: $items}}' ;;
 esac
+"""
+
+# release_report_wait.py's contract: the report for `--generation`, or exit 1 by the
+# deadline. Reports live in $FAKE_VM/report-<generation>; each call is recorded.
+FAKE_WAIT = """#!/usr/bin/env bash
+set -euo pipefail
+echo wait >>"$FAKE_VM/calls"
+printf '%s\\n' "$*" >>"$FAKE_VM/waits"
+printf '%s' "$GE_RELEASE_WAIT_TOKEN" >"$FAKE_VM/wait-token"
+generation="${*: -1}"
+cat "$FAKE_VM/report-$generation" 2>/dev/null || {
+  echo "no report within $3s" >&2
+  exit 1
+}
 """
 
 
@@ -67,8 +92,7 @@ class Bucket:
     writes: list[str] = field(default_factory=list)
 
     def report(self, text: str, generation: int) -> None:
-        (self.vm / "attr-release").write_text(text)
-        (self.vm / "attr-release-generation").write_text(str(generation))
+        (self.vm / f"report-{generation}").write_text(text)
 
 
 def _handler(bucket: Bucket) -> type[BaseHTTPRequestHandler]:
@@ -117,13 +141,12 @@ def _handler(bucket: Bucket) -> type[BaseHTTPRequestHandler]:
                 return
             bucket.body = self.rfile.read(int(self.headers["Content-Length"])).decode()
             bucket.writes.append(bucket.body)
+            with (bucket.vm / "calls").open("a") as calls:
+                calls.write("upload\n")
             bucket.generation += 1
             if bucket.next_report is not None:
-                # Like the watcher: its report arrives on the next poll after upload.
-                (bucket.vm / "pending-release").write_text(bucket.next_report)
-                (bucket.vm / "pending-release-generation").write_text(
-                    str(bucket.generation)
-                )
+                # Like the agent: the write wakes it, and it reports this generation.
+                bucket.report(bucket.next_report, bucket.generation)
             self._send(200, {"generation": str(bucket.generation)})
 
     return Handler
@@ -144,7 +167,7 @@ class VM:
 
 @pytest.fixture
 def vm(tmp_path: Path) -> Iterator[VM]:
-    """Fake bucket/gcloud VM fixture; BASH_ENV replaces the external sleep."""
+    """Fake bucket, gcloud and report waiter for one VM."""
     root = tmp_path / "vm"
     root.mkdir()
     bucket = Bucket(root)
@@ -154,19 +177,20 @@ def vm(tmp_path: Path) -> Iterator[VM]:
     bin_dir.mkdir()
     (bin_dir / "gcloud").write_text(FAKE_GCLOUD)
     (bin_dir / "gcloud").chmod(0o755)
-    sleep_env = tmp_path / "sleep-env.sh"
-    sleep_env.write_text("sleep() { SECONDS=$((SECONDS + 1)); }\n")
+    (bin_dir / "wait-report").write_text(FAKE_WAIT)
+    (bin_dir / "wait-report").chmod(0o755)
+    (root / "reports").write_text(REPORTS)
     env = {
         **os.environ,
-        "BASH_ENV": str(sleep_env),
         "HOME": str(tmp_path / "home"),
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_VM": str(root),
         "FAKE_TOKEN": TOKEN,
         "GE_STORAGE_URL": f"http://127.0.0.1:{server.server_address[1]}",
         "GE_RELEASE_TIMEOUT_SECONDS": "30",
-        "GE_RELEASE_POLL_SECONDS": "0.1",
+        "GE_RELEASE_WAIT": str(bin_dir / "wait-report"),
     }
+    env.pop("GE_RELEASE_READER", None)
     yield VM(bucket, env)
     stop_http_server(server, stop, thread)
 
@@ -179,6 +203,118 @@ def _run(vm: VM, release: str) -> subprocess.CompletedProcess[str]:
         text=True,
         timeout=30,
     )
+
+
+STOP = "sudo flock /run/ge-release.lock systemctl stop ge-release"
+RESTART = "sudo flock /run/ge-release.lock systemctl restart ge-release"
+SSH = (
+    "compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap --quiet"
+    " --ssh-flag=-oBatchMode=yes --command "
+)
+
+
+def _sequence(vm: VM) -> list[str]:
+    """The SSH commands, the landed write and the wait, in the order they ran."""
+    calls = (Path(vm.env["FAKE_VM"]) / "calls").read_text().splitlines()
+    return [
+        call.removeprefix(SSH) if call.startswith(SSH) else call
+        for call in calls
+        if call.startswith(SSH) or call in ("upload", "wait")
+    ]
+
+
+def test_the_agent_is_stopped_before_the_write_and_restarted_before_the_wait(
+    vm: VM,
+) -> None:
+    """A container holding the VM's account can take the bucket's wake, so the agent
+    is stopped before the write and restarted after it to read release.json itself."""
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+    vm.bucket.next_report = "2222222 healthy"
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 0, done.stderr
+    assert _sequence(vm) == [STOP, "upload", RESTART, "wait"]
+
+
+def test_a_refused_write_still_restarts_the_agent(vm: VM) -> None:
+    """The agent stopped for the write must run again whatever the write answered."""
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+    vm.env["GE_STORAGE_URL"] = _racing_server(vm.bucket)
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 1
+    assert "another release was written" in done.stderr
+    assert _sequence(vm) == [STOP, RESTART]
+
+
+def test_a_failed_restart_is_tried_again_on_exit(vm: VM) -> None:
+    """A stopped agent takes no wake, so a restart that failed stays owed and the exit
+    runs it again."""
+    (Path(vm.env["FAKE_VM"]) / "restart-fails-once").touch()
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+    vm.bucket.next_report = "2222222 healthy"
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 0, done.stderr
+    assert _sequence(vm) == [STOP, "upload", RESTART, "wait", RESTART]
+
+
+@pytest.mark.parametrize(
+    ("reader", "subscription"), [(None, OPERATOR_REPORTS), ("deployer", REPORTS)]
+)
+def test_deploy_and_a_hand_release_each_wait_on_their_own_subscription(
+    vm: VM, reader: str | None, subscription: str
+) -> None:
+    """Waiters on one subscription split its reports and ack the ones they skip, so
+    Deploy (GE_RELEASE_READER=deployer) and a hand release each read their own copy."""
+    if reader is not None:
+        vm.env["GE_RELEASE_READER"] = reader
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+    vm.bucket.next_report = "2222222 healthy"
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 0, done.stderr
+    waits = (Path(vm.env["FAKE_VM"]) / "waits").read_text().splitlines()
+    assert waits == [f"{subscription} --timeout 30 --generation {vm.bucket.generation}"]
+
+
+def test_a_failed_ssh_warns_and_the_release_still_goes_through_the_wake(vm: VM) -> None:
+    """Code 14 adds no refusal to a deploy: an unreachable VM falls back to the wake."""
+    (Path(vm.env["FAKE_VM"]) / "ssh-fails").touch()
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+    vm.bucket.next_report = "2222222 healthy"
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 0, done.stderr
+    assert _sequence(vm) == [STOP, "upload", RESTART, "wait", RESTART]
+    assert "could not stop ge-release on ge-dev-main" in done.stderr
+    assert "could not restart ge-release on ge-dev-main" in done.stderr
+
+
+def test_ssh_runs_as_the_callers_own_login_and_the_write_as_the_deployer(
+    vm: VM,
+) -> None:
+    """In Deploy the deployer, which has no SSH, is set through these two variables
+    (deploy.yml); the SSH calls drop them and the token for the write keeps them."""
+    vm.env["CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE"] = "/runner/deployer.json"
+    vm.env["GOOGLE_APPLICATION_CREDENTIALS"] = "/runner/deployer.json"
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+    vm.bucket.next_report = "2222222 healthy"
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 0, done.stderr
+    used = (Path(vm.env["FAKE_VM"]) / "credentials").read_text().splitlines()
+    assert sorted(used) == [
+        "ssh unset unset",
+        "ssh unset unset",
+        "token /runner/deployer.json /runner/deployer.json",
+    ]
 
 
 def test_a_token_file_an_interrupted_run_left_is_removed_by_the_next(vm: VM) -> None:
@@ -220,6 +356,42 @@ def test_a_new_release_is_written_and_its_healthy_report_succeeds(vm: VM) -> Non
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "2222222 healthy"
     assert vm.bucket.writes == [_release("2222222", "a")]
+    waits = (Path(vm.env["FAKE_VM"]) / "waits").read_text().splitlines()
+    assert waits == [
+        f"{OPERATOR_REPORTS} --timeout 30 --generation {vm.bucket.generation}"
+    ]
+    # The token reaches the waiter in its environment, never its argv.
+    assert (Path(vm.env["FAKE_VM"]) / "wait-token").read_text() == TOKEN
+
+
+def test_the_default_wait_outlasts_an_apply_and_its_stop_graces(vm: VM) -> None:
+    """600 s ran out on Deploys 49952728899 and 50040086441 (2026-12-17)."""
+    del vm.env["GE_RELEASE_TIMEOUT_SECONDS"]
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+    vm.bucket.next_report = "2222222 healthy"
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 0, done.stderr
+    waits = (Path(vm.env["FAKE_VM"]) / "waits").read_text().splitlines()
+    assert waits == [
+        f"{OPERATOR_REPORTS} --timeout 900 --generation {vm.bucket.generation}"
+    ]
+
+
+def test_a_vm_whose_metadata_names_no_report_subscription_writes_nothing(
+    vm: VM,
+) -> None:
+    """Before Terraform sets the subscription there is nowhere to hear the VM, so the
+    release is not written."""
+    (Path(vm.env["FAKE_VM"]) / "reports").unlink()
+    vm.bucket.next_report = "2222222 healthy"
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 1
+    assert "names no ge-release-reports; apply Terraform" in done.stderr
+    assert vm.bucket.writes == []
 
 
 def test_the_first_release_is_written_only_if_none_exists(vm: VM) -> None:
@@ -275,7 +447,7 @@ def test_no_report_within_the_timeout_fails(vm: VM) -> None:
     done = _run(vm, _release("2222222", "a"))
 
     assert done.returncode == 1
-    assert "did not report 2222222" in done.stderr
+    assert "ge-dev-main did not report 2222222 within 2s" in done.stderr
 
 
 def test_default_timeout_is_900_seconds(vm: VM, tmp_path: Path) -> None:
