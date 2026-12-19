@@ -64,6 +64,7 @@ from ge_api.services.fork_updates import (
 )
 from ge_api.services.forks import ForkRefused, ForkSourceMissing, fork_for_user
 from ge_api.services.task_reads import task_read, task_reads
+from ge_core.ports.meter import SpendRefused
 
 router = APIRouter(prefix="/forks", tags=["forks"])
 
@@ -89,6 +90,7 @@ def _update_error(exc: Exception) -> HTTPException:
     response_model=ForkResult,
     status_code=status.HTTP_201_CREATED,
     responses={
+        402: {"description": "The fork creation policy refused the request"},
         404: {"description": "A task or the named benchmark is not visible"},
         409: {"description": "A fork or the benchmark change was refused"},
         422: {"description": "The new benchmark's fields are invalid"},
@@ -120,6 +122,8 @@ async def create_forks(
         )
     except ForkSourceMissing as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except SpendRefused as exc:
+        raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)) from exc
     except ForkRefused as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except (

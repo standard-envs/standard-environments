@@ -181,6 +181,7 @@ async def create_custom_benchmark(
     references: Sequence[tuple[UUID, str]] = (),
     *,
     mark: bool = True,
+    organization_id: UUID | None = None,
 ) -> CustomBenchmark:
     """Validates the fields and adds a private benchmark owned by the caller, holding
     the caller's own exact versions in *references* order; a refusal adds nothing."""
@@ -189,6 +190,7 @@ async def create_custom_benchmark(
     tasks = await _owned_versions(session, principal.user_id, references)
     benchmark = CustomBenchmark(
         owner_id=principal.user_id,
+        organization_id=organization_id,
         name=valid.name,
         description=valid.description,
         visibility="private",

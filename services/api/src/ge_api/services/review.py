@@ -58,6 +58,7 @@ from ge_api.services.bundles import (
     parse_bundle_off_loop,
 )
 from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
+from ge_api.services.fork_admission import admit_fork
 from ge_api.services.orgs import org_refusal
 from ge_api.services.profile import UNNAMED
 from ge_api.services.submission_eligibility import (
@@ -566,14 +567,16 @@ async def mint_task_from_revision(
     fork_parent: Task | None,
     state: ReviewState,
     refused_from: ReviewState,
+    check_fork_policy: bool = True,
 ) -> tuple[Task, BundleMetadata]:
     """Build the immutable task a draft revision describes and supersede its base.
-    Shared by the reviewed seal and the owner's private save; callers own the checks."""
+    Saves ask the fork policy; the seal re-admits a draft that stored no org."""
     await lock_task_identity(session, draft.org, draft.name)
     if await session.scalar(
         sa.select(Task.task_id).where(Task.digest == revision.harbor_digest)
     ):
         raise IllegalTransition(refused_from, ReviewState.ACCEPTED)
+    organization_id: UUID | None = None
     if draft.base_task_id is None:
         if await session.scalar(
             sa.select(Task.task_id).where(
@@ -597,6 +600,14 @@ async def mint_task_from_revision(
         )
         if refusal is not None:
             raise IllegalTransition(refused_from, ReviewState.ACCEPTED, reason=refusal)
+        if fork_parent is not None:
+            if check_fork_policy or draft.organization_id is None:
+                organization_id = await admit_fork(
+                    session, user_id=draft.contributor_id
+                )
+                draft.organization_id = organization_id
+            else:
+                organization_id = draft.organization_id
         version = 1
     else:
         # Review note (PR 811): edit drafts keep `may_edit`, not the org guard. A
@@ -656,6 +667,7 @@ async def mint_task_from_revision(
         provenance=provenance,
         visibility=visibility,
         contributor_id=draft.contributor_id,
+        organization_id=organization_id,
         title=metadata.title,
         summary=metadata.summary,
         domain=taxonomy.domain,
@@ -814,6 +826,7 @@ async def _seal_draft_submission(
         fork_parent=fork_parent,
         state=ReviewState.ACCEPTED,
         refused_from=locked.state,
+        check_fork_policy=False,
     )
     history.task_id = task.task_id
     session.add(

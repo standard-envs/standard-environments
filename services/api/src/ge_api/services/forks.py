@@ -68,6 +68,7 @@ from ge_api.services.custom_benchmarks import (
     require_live,
     require_members,
 )
+from ge_api.services.fork_admission import admit_fork
 from ge_api.services.orgs import fork_org
 from ge_api.services.task_access import is_published, public_benchmark
 from ge_api.services.task_images import inherit_image_bindings
@@ -225,12 +226,10 @@ async def fork_task(
     *,
     name: str,
     org: str | None = None,
+    organization_id: UUID | None = None,
 ) -> IngestResult:
-    """Copy `parent`'s bundle under a new name and index it as a fork.
-
-    `org` defaults to the parent's, because the common fork is "the same task,
-    my version of it" and re-orging is a separate decision.
-    """
+    """Copy `parent`'s bundle under a new name as a fork; `org` defaults to the
+    parent's and `organization_id` is the policy's checked billing org."""
     if not parent.archive_digest:
         raise ForkRefused(
             f"task {parent.task_id} has no archive_digest; there are no bytes to fork"
@@ -289,6 +288,7 @@ async def fork_task(
             prepared,
             forked_from_digest=parent.digest,
             provenance=parent.provenance,
+            organization_id=organization_id,
         )
     except TaskOrgRefused as exc:
         raise ForkRefused(str(exc)) from exc
@@ -414,41 +414,14 @@ async def fork_names(
     return names
 
 
-async def fork_for_user(
+async def lock_fork_sources(
     session: AsyncSession,
-    storage: ObjectStorage,
     principal: Principal,
     task_ids: Sequence[UUID],
     *,
     benchmark_id: UUID | None = None,
-    new_benchmark: BenchmarkFields | None = None,
-    expected_task_ids: Sequence[UUID] | None = None,
-    within: frozenset[tuple[str, str]] | None = None,
-) -> ForkBatch:
-    """Fork runnable tasks under the caller's org, optionally into a benchmark holding
-    exactly `expected_task_ids`. Accepted only from an accepted, ungenerated parent."""
-    sources = list(
-        await session.scalars(sa.select(Task).where(Task.task_id.in_(task_ids)))
-    )
-    names = await fork_names(
-        session, principal.user_id, [(task.task_id, task.name) for task in sources]
-    )
-    if within is not None:
-        outside = [
-            task
-            for task in sources
-            if (task.org, task.name) not in within
-            or (principal.user_id, names[task.task_id]) not in within
-        ]
-        if outside:
-            # A parent or fork name outside the caller's lock set fails the whole call;
-            # a retry locks again from what it reads then.
-            ids = ", ".join(sorted(str(task.task_id) for task in outside))
-            raise ForkSetChanged(f"tasks {ids} changed; build again")
-    identities = {(task.org, task.name) for task in sources}
-    identities.update((principal.user_id, name) for name in names.values())
-    await lock_task_identities(session, identities)
-    # Identity precedes task rows, matching deletion and authoring lock order.
+) -> dict[UUID, Task]:
+    """Lock source tasks, granting/target benchmarks, and recheck runnable access."""
     parents = {
         task.task_id: task
         for task in await session.scalars(
@@ -488,6 +461,51 @@ async def fork_for_user(
     missing = [str(task_id) for task_id in task_ids if task_id not in visible]
     if missing:
         raise ForkSourceMissing(f"no visible task {', '.join(missing)}")
+    return parents
+
+
+async def fork_for_user(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    task_ids: Sequence[UUID],
+    *,
+    benchmark_id: UUID | None = None,
+    new_benchmark: BenchmarkFields | None = None,
+    expected_task_ids: Sequence[UUID] | None = None,
+    within: frozenset[tuple[str, str]] | None = None,
+    organization_id: UUID | None = None,
+    check_fork_policy: bool = True,
+) -> ForkBatch:
+    """Fork runnable tasks under the caller's org, optionally into a benchmark holding
+    exactly `expected_task_ids`. Accepted only from an accepted, ungenerated parent."""
+    sources = list(
+        await session.scalars(sa.select(Task).where(Task.task_id.in_(task_ids)))
+    )
+    names = await fork_names(
+        session, principal.user_id, [(task.task_id, task.name) for task in sources]
+    )
+    if within is not None:
+        outside = [
+            task
+            for task in sources
+            if (task.org, task.name) not in within
+            or (principal.user_id, names[task.task_id]) not in within
+        ]
+        if outside:
+            # A parent or fork name outside the caller's lock set fails the whole call;
+            # a retry locks again from what it reads then.
+            ids = ", ".join(sorted(str(task.task_id) for task in outside))
+            raise ForkSetChanged(f"tasks {ids} changed; build again")
+    identities = {(task.org, task.name) for task in sources}
+    identities.update((principal.user_id, name) for name in names.values())
+    await lock_task_identities(session, identities)
+    # Identity precedes task rows, matching deletion and authoring lock order.
+    parents = await lock_fork_sources(
+        session, principal, task_ids, benchmark_id=benchmark_id
+    )
+    if check_fork_policy:
+        organization_id = await admit_fork(session, user_id=principal.user_id)
 
     # A savepoint, so a refused parent undoes this call's benchmark and forks.
     async with session.begin_nested():
@@ -508,7 +526,11 @@ async def fork_for_user(
         elif new_benchmark is not None:
             # Marked by append_forks below, once the forks' queued scores are projected.
             benchmark = await create_custom_benchmark(
-                session, principal, new_benchmark, mark=False
+                session,
+                principal,
+                new_benchmark,
+                mark=False,
+                organization_id=organization_id,
             )
             # Review finding (STA-70 pre-push: this insert holds the owner's account row
             # until the batch commits) stands: stored keys change in the writer's own
@@ -535,6 +557,7 @@ async def fork_for_user(
                         parent,
                         name=name,
                         org=principal.user_id,
+                        organization_id=organization_id,
                     )
                 ).task
             except ForkRefused as exc:

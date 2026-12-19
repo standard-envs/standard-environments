@@ -811,6 +811,7 @@ async def index_prepared_bundle(
     provenance: TaskProvenance | None = None,
     persist_taxonomy: bool = False,
     extend_line: bool = False,
+    organization_id: UUID | None = None,
 ) -> IngestResult:
     """Index a stored bundle as a version keyed by Harbor's digest. Fork fields go in
     the insert, which the visibility trigger reads; `extend_line` grows a fork line."""
@@ -822,6 +823,7 @@ async def index_prepared_bundle(
         provenance=provenance,
         persist_taxonomy=persist_taxonomy,
         extend_line=extend_line,
+        organization_id=organization_id,
     )
     return result
 
@@ -857,6 +859,7 @@ async def index_prepared_bundles(
     persist_taxonomy: bool = False,
     extend_line: bool = False,
     member_families: Collection[tuple[str, str]] = (),
+    organization_id: UUID | None = None,
 ) -> list[IngestResult]:
     """`index_prepared_bundle` for distinct identities, a statement a step, raising as
     it would on the first refused one; locks *member_families* a caller locks later."""
@@ -1054,6 +1057,7 @@ async def index_prepared_bundles(
             digest=item.digest,
             archive_digest=item.stored.digest,
             contributor_id=principal.user_id,
+            organization_id=organization_id,
             title=metadata.title,
             summary=metadata.summary,
             domain=taxonomy.domain,

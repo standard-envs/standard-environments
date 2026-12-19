@@ -84,7 +84,7 @@ from ge_api.services.analyze_stats import mark_default_effort_pages
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundle_restore import restore_layered_bundles
-from ge_api.services.bundles import BundleError
+from ge_api.services.bundles import BundleError, lock_task_identities
 from ge_api.services.cli_evidence_policy import EvidencePolicy
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.cli_run_artifacts import (
@@ -188,9 +188,20 @@ from ge_api.services.docker_output_backfill import (
     remove_shipped_docker_run_outputs,
 )
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+from ge_api.services.fork_admission import (
+    ForkAdmission,
+    admit_fork,
+    fork_admission_bound,
+    fork_admission_scope,
+)
 from ge_api.services.fork_run_returns import revalidate_returns
 from ge_api.services.fork_taxonomy_backfill import backfill_fork_taxonomy
-from ge_api.services.forks import ForkRefused, fork_task
+from ge_api.services.forks import (
+    ForkRefused,
+    ForkSourceMissing,
+    fork_task,
+    lock_fork_sources,
+)
 from ge_api.services.gate import (
     NOP_AGENT,
     GateRunRefused,
@@ -252,6 +263,7 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.launch_admission import LaunchAdmission, admission_scope
 from ge_api.services.mcp_catalog import sync_catalog
+from ge_api.services.orgs import fork_org
 from ge_api.services.pass_timing import timed_pass
 from ge_api.services.reasoning_effort_backfill import (
     READ_CONCURRENCY,
@@ -5280,21 +5292,55 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
 async def _run_fork(args: argparse.Namespace) -> int:
     settings = get_settings()
     async with session_scope() as session:
-        principal = await _ensure_user(session, args.as_user)
+        hosted = fork_admission_bound()
+        if hosted:
+            principal = await DatabasePrincipalRepository.read_principal(
+                session, args.as_user
+            )
+            if principal is None:
+                print(f"error: no signable user {args.as_user}", file=sys.stderr)
+                return 2
+        else:
+            # Unbound public dev keeps its legacy admin creation and no runnable check.
+            principal = await _ensure_user(session, args.as_user)
         parent = await session.get(Task, UUID(args.task_id))
         if parent is None:
             print(f"error: no task {args.task_id}", file=sys.stderr)
             return 2
+        resolved_org = args.org
+        if hosted:
+            try:
+                resolved_org = args.org or await fork_org(
+                    session, principal.user_id, parent.org
+                )
+                # Match deletion and fork_for_user: identities precede task rows,
+                # then benchmarks, so a concurrent delete cannot invert the order.
+                await lock_task_identities(
+                    session,
+                    [(parent.org, parent.name), (resolved_org, args.name)],
+                )
+                parents = await lock_fork_sources(session, principal, [parent.task_id])
+            except ForkSourceMissing:
+                print(f"error: no runnable task {args.task_id}", file=sys.stderr)
+                return 2
+            parent = parents[parent.task_id]
         try:
+            organization_id = await admit_fork(session, user_id=principal.user_id)
             result = await fork_task(
                 session,
                 build_object_storage(settings),
                 principal,
                 parent,
                 name=args.name,
-                org=args.org,
+                org=resolved_org,
+                organization_id=organization_id,
             )
+        except SpendRefused as exc:
+            await session.rollback()
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         except (ForkRefused, BundleError) as exc:
+            await session.rollback()
             print(f"error: {exc}", file=sys.stderr)
             return 2
         fork = result.task
@@ -5966,10 +6012,13 @@ async def _main(argv: list[str] | None = None) -> int:
 
 
 def main(
-    argv: list[str] | None = None, *, launch_admission: LaunchAdmission | None = None
+    argv: list[str] | None = None,
+    *,
+    launch_admission: LaunchAdmission | None = None,
+    fork_admission: ForkAdmission | None = None,
 ) -> int:
-    """Run an operator command with this deployment's admission policy."""
-    with admission_scope(launch_admission):
+    """Run an operator command with this deployment's admission policies."""
+    with admission_scope(launch_admission), fork_admission_scope(fork_admission):
         return asyncio.run(_main(argv))
 
 

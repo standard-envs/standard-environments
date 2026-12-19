@@ -64,6 +64,7 @@ from ge_api.services.submission_eligibility import (
 from ge_api.services.task_reads import task_read
 from ge_core.models.review import ReviewState, SubmissionTargetError
 from ge_core.ports.identity import Capability
+from ge_core.ports.meter import SpendRefused
 
 router = APIRouter(prefix="/review", tags=["review"])
 
@@ -375,6 +376,13 @@ async def claim_submission(
     response_model=ReviewRead,
     status_code=status.HTTP_201_CREATED,
     summary="Record a review decision",
+    responses={
+        402: {
+            "description": (
+                "The contributor's fork was refused by the fork creation policy"
+            )
+        }
+    },
 )
 async def create_decision(
     reviewer: Reviewer,
@@ -401,6 +409,11 @@ async def create_decision(
     except ReviewForbidden as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except SpendRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=f"The contributor's fork was refused: {exc}",
         ) from exc
     return await _hydrate_review(session, review)
 

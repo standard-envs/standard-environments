@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any, cast
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -49,6 +50,8 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     MembersChanged,
 )
+from ge_api.services.fork_admission import fork_admission_scope
+from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -332,12 +335,13 @@ async def test_a_chat_without_a_benchmark_makes_one_only_for_a_fresh_list(
 ) -> None:
     """A list that wrote a benchmark or keeps members needs that benchmark, and a new
     benchmark refuses a name the owner already uses."""
-    store = _Store(monkeypatch, catalog=[_task("ledger")], benchmark=_benchmark())
+    pick = _task("ledger")
+    store = _Store(monkeypatch, catalog=[pick], benchmark=_benchmark())
     store.errors["create_custom_benchmark"] = CustomBenchmarkConflict("taken")
     chat = _conversation()
     listing = _stored_list(
         chat,
-        [_task("ledger")],
+        [pick],
         keep=[uuid4()] if case == "keeps_members" else (),
         result={"benchmark_id": str(uuid4())} if case == "built_before" else None,
     )
@@ -685,6 +689,219 @@ async def test_a_fork_that_finds_the_benchmark_changed_writes_nothing(
 
     assert {key: answer[key] for key in expected} == expected
     assert (store.writes(), listing.status) == (([], [], [], [], []), "proposed")
+
+
+async def test_a_new_build_benchmark_carries_the_policy_checked_organization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The builder asks the policy once for its new benchmark and first fork batch."""
+    pick = _task("ledger")
+    benchmark = _benchmark()
+    store = _Store(monkeypatch, catalog=[pick], benchmark=benchmark)
+    store.forks = {pick.task_id: _fork(pick)}
+    chat = _conversation()
+    listing = _stored_list(chat, [pick])
+    organization_id = uuid4()
+    policy = AsyncMock(return_value=organization_id)
+
+    with fork_admission_scope(policy):
+        answer, _ = await _build(store, chat, [listing], listing)
+
+    assert answer["status"] == "built"
+    assert policy.await_count == 1
+    assert store.organization_ids == [organization_id]
+    assert store.fork_options == [
+        {
+            "benchmark_id": benchmark.benchmark_id,
+            "expected_task_ids": [],
+            "within": None,
+            "organization_id": organization_id,
+            "check_fork_policy": False,
+        }
+    ]
+
+
+async def test_a_fork_refusal_consumes_the_prechecked_policy_for_the_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the first fork attempt reuses the target's policy decision; a parent
+    ForkRefused retry asks the fork policy again as a new batch."""
+    refused, forked = _task("refused"), _task("forked")
+    benchmark = _benchmark()
+    store = _Store(monkeypatch, catalog=[refused, forked], benchmark=benchmark)
+    store.forks = {forked.task_id: _fork(forked)}
+    store.refuse = {refused.task_id}
+    chat = _conversation()
+    listing = _stored_list(chat, [refused, forked])
+    organization_id = uuid4()
+    policy = AsyncMock(return_value=organization_id)
+
+    with fork_admission_scope(policy):
+        answer, _ = await _build(store, chat, [listing], listing)
+
+    assert answer["added"] == {str(forked.task_id): store.forks[forked.task_id].task_id}
+    assert policy.await_count == 1
+    assert store.fork_options == [
+        {
+            "benchmark_id": benchmark.benchmark_id,
+            "expected_task_ids": [],
+            "within": None,
+            "organization_id": organization_id,
+            "check_fork_policy": False,
+        },
+        {
+            "benchmark_id": benchmark.benchmark_id,
+            "expected_task_ids": [],
+            "within": None,
+        },
+    ]
+
+
+async def test_a_denied_fork_policy_rolls_back_the_new_target_without_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A policy refusal refuses the whole build once, undoing its new benchmark."""
+    first, second = _task("first"), _task("second")
+    store = _Store(monkeypatch, catalog=[first, second], benchmark=_benchmark())
+    store.errors["fork_for_user"] = SpendRefused(
+        CeilingDecision(
+            allowed=False, estimated_usd=0.0, reason="billing setup required"
+        )
+    )
+    chat = _conversation()
+    listing = _stored_list(chat, [first, second])
+    session = _Session(scalars=[[listing]])
+
+    with pytest.raises(SpendRefused, match="billing setup required"):
+        await _builder(session, chat).build_benchmark(
+            {"list_id": str(listing.proposal_id)}
+        )
+
+    assert session.rolled_back is True
+    assert (chat.built_benchmark_id, store.created) == (None, [])
+    assert len(store.fork_options) == 1
+    assert (store.orders, store.updates, store.events) == ([], [], [])
+
+
+async def test_a_denied_fork_policy_answers_the_tool_call_with_402(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The builder broker answers a policy refusal as 402 without retrying parents."""
+    pick = _task("ledger")
+    store = _Store(monkeypatch, catalog=[pick], benchmark=_benchmark())
+    store.errors["fork_for_user"] = SpendRefused(
+        CeilingDecision(
+            allowed=False, estimated_usd=0.0, reason="billing setup required"
+        )
+    )
+    chat = _conversation()
+    listing = _stored_list(chat, [pick])
+    session = _Session(scalars=[[listing]])
+    tools = _builder(session, chat)
+
+    with pytest.raises(HTTPException) as refused:
+        await tools.call("build_benchmark", {"list_id": str(listing.proposal_id)})
+
+    assert refused.value.status_code == 402
+    assert len(store.fork_options) == 1
+    assert session.rolled_back is True
+
+
+async def test_a_refused_fork_policy_is_not_asked_when_no_pick_can_be_forked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fresh list whose every pick is stale returns nothing_left without asking
+    the fork policy or creating a benchmark."""
+    pick = _task("stale")
+    store = _Store(monkeypatch, catalog=[], benchmark=_benchmark())
+    chat = _conversation()
+    listing = _stored_list(chat, [pick])
+    policy = AsyncMock(
+        side_effect=SpendRefused(
+            CeilingDecision(
+                allowed=False, estimated_usd=0.0, reason="billing setup required"
+            )
+        )
+    )
+    session = _Session(scalars=[[listing]])
+
+    with fork_admission_scope(policy):
+        answer = await _builder(session, chat).call(
+            "build_benchmark", {"list_id": str(listing.proposal_id)}
+        )
+
+    assert answer == {
+        "status": "refused",
+        "reason": "nothing_left",
+        "picks": {
+            str(pick.task_id): {
+                "status": "stale",
+                "successor_id": None,
+                "successor": None,
+            }
+        },
+    }
+    assert policy.await_count == 0
+    assert (session.rolled_back, chat.built_benchmark_id) == (True, None)
+    assert (store.created, store.organization_ids) == ([], [])
+
+
+async def test_a_stale_first_chunk_leaves_the_new_target_for_the_next_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale-only first chunk stays building without asking the policy or making
+    the new benchmark; the next call asks once and carries the checked org."""
+    monkeypatch.setattr(builder, "FORK_BATCH_LIMIT", 1)
+    stale = _task("stale")
+    eligible = _task("eligible")
+    benchmark = _benchmark()
+    store = _Store(monkeypatch, catalog=[eligible], benchmark=benchmark)
+    store.forks = {eligible.task_id: _fork(eligible)}
+    chat = _conversation()
+    listing = _stored_list(chat, [stale, eligible])
+    organization_id = uuid4()
+    policy = AsyncMock(return_value=organization_id)
+
+    with fork_admission_scope(policy):
+        first, _ = await _build(store, chat, [listing], listing)
+        after_first = (
+            list(store.created),
+            list(store.organization_ids),
+            chat.built_benchmark_id,
+            policy.await_count,
+        )
+        second, _ = await _build(store, chat, [listing], listing)
+
+    assert (first["status"], first["remaining"], first["added"]) == (
+        "building",
+        1,
+        {},
+    )
+    assert first["stale"] == {
+        str(stale.task_id): {
+            "status": "stale",
+            "successor_id": None,
+            "successor": None,
+        }
+    }
+    assert after_first == ([], [], None, 0)
+    assert second["status"] == "built"
+    assert second["added"] == {
+        str(eligible.task_id): store.forks[eligible.task_id].task_id
+    }
+    assert policy.await_count == 1
+    assert store.created == [(BenchmarkFields(**FIELDS), False)]
+    assert store.organization_ids == [organization_id]
+    assert store.fork_options == [
+        {
+            "benchmark_id": benchmark.benchmark_id,
+            "expected_task_ids": [],
+            "within": None,
+            "organization_id": organization_id,
+            "check_fork_policy": False,
+        }
+    ]
+    assert chat.built_benchmark_id == benchmark.benchmark_id
 
 
 async def test_a_build_that_adds_and_keeps_nothing_is_undone(

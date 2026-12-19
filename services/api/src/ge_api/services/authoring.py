@@ -46,6 +46,7 @@ from ge_api.services.bundles import (
     lock_task_identity,
     parse_bundle_off_loop,
 )
+from ge_api.services.fork_admission import admit_fork
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
 from ge_api.services.orgs import fork_org, org_refusal
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
@@ -981,6 +982,9 @@ async def create_or_resume_fork_draft(
             created=False,
         )
 
+    # Decide once after the locks and checks, before inserting the draft row.
+    organization_id = await admit_fork(session, user_id=principal.user_id)
+
     draft_id, revision_id = uuid4(), uuid4()
     draft = TaskDraft(
         draft_id=draft_id,
@@ -990,6 +994,7 @@ async def create_or_resume_fork_draft(
         base_task_id=None,
         forked_from_digest=parent_digest,
         current_revision_id=revision_id,
+        organization_id=organization_id,
     )
     revision = DraftRevision(
         revision_id=revision_id,

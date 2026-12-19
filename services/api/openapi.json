@@ -50000,6 +50000,16 @@
               }
             }
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "The fork creation policy refused the request"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -50171,6 +50181,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The fork creation policy refused the request"
           },
           "404": {
             "description": "A task or the named benchmark is not visible"
@@ -54267,6 +54280,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The contributor's fork was refused by the fork creation policy"
           },
           "422": {
             "content": {
@@ -60123,6 +60139,9 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The caller's prepaid organization has no available credit"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -62461,6 +62480,16 @@
                 }
               }
             }
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "The fork creation policy refused the request"
           },
           "403": {
             "content": {
