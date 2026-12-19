@@ -854,6 +854,9 @@ def main(argv: list[str] | None = None) -> int:
     repository = f"{args.registry}/{image.repository}"
     commit_tag = f"{repository}:{args.image_version or source_commit[:12]}"
     uses_commit_tag = bool(args.image_version or image.apt_packages or image.base)
+    # Review (Code 14) invalid: main's plugin-run already took this commit-tag fast
+    # return; a moved base changes its content tag (extra["base"]) so a Build rerun
+    # rebuilds derived images. Reuse is existing behavior, not a new deploy gate.
     # Refusing first keeps a dirty build from reading the registry or package indexes.
     if not args.print_only:
         try:
