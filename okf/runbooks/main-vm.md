@@ -202,9 +202,12 @@ before closing via `destroySoon()`. `ge-release.sh` starts the new
 container beside the old one (`compose up --no-deps --no-recreate --scale <svc>=2`), waits until
 it logs that it serves (`Application startup complete.` from the API, Next's `Ready in` from the
 web), read once through `docker logs --follow`, which ends if the container exits, then stops
-and removes the old one; until 2026-12-17 it waited for `ss` to show a second listener. A start
-seen serving is marked in `/run/ge-release-ready.<service>` (`<container id> <StartedAt>`), so a
-later check of the same start passes once its log has rotated that line out (2026-12-18). The compose
+and removes the old one; until 2026-12-17 it waited for `ss` to show a second listener. The
+health check first reads each HTTP service's check once (`/health/ready` for the API, `/health`
+for the web) when the service runs one container: no other container of the service shares the
+port, so an `ok` answer is that container's, however much of its log Docker has rotated. A service
+that does not answer yet, or runs two containers after a swap cut short, is read from its log
+(2026-12-19). The compose
 file gives `api` (`uvicorn`) the workers' `stop_grace_period: 150s` for open requests (2026-12-16
 23:52:39 UTC, `ge-api-1714`). Web keeps Docker's 10 s default: `reuse-port.cjs` closes idle,
 0-byte, partial-header, upgraded, and post-response keep-alive sockets on `SIGTERM` (after `ge-web-1722`

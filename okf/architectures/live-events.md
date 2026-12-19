@@ -1830,10 +1830,11 @@ authorization and durable evidence rules.
   account and can take a wake, which then decides a release only when that SSH call failed (the
   script warns and goes on) or for a write made outside the two scripts. A swap waits for Docker's start event and the new container's
   ready line in `docker logs --follow`, which ends when the container exits, in place of a
-  listener probe or a Docker healthcheck. A start seen ready is marked in `/run` with its
-  container id and `StartedAt`, so a later check of that start does not need the line still in
-  the log, which Docker rotates. The main VM then reads `/health/ready`, retrying a
-  failed read every 2 s until the release deadline.
+  listener probe or a Docker healthcheck. A container already running is first read once: the
+  main VM's service health check when the service runs one container, and Zero's
+  `127.0.0.1:<slot port>/keepalive`. An answer means it serves, so its log, which Docker rotates,
+  is followed only for a start that has not answered yet. The main VM then reads `/health/ready`,
+  retrying a failed read every 2 s until the release deadline.
 - `infra/temporal/config.yaml` sets Temporal's `dynamicConfigClient.pollInterval` to
   60 s, and `infra/temporal/provision.sh` installs that configuration. The provisioner
   also retries port and cluster-health checks every 2 s during one startup. Harbor's

@@ -183,7 +183,7 @@ function stubFunction(name: string, source: string): Record<string, string> {
 type Slot = 'blue' | 'green' | 'legacy';
 
 /** Curl stub body. curl-fails rejects every call, curl-fails-access only the secret fetch; pulls answers each pull in turn.
- * A reports-stall FIFO stalls each publish, which --max-time ends with curl's 28. */
+ * A reports-stall FIFO stalls each publish (--max-time ends it with 28); a slot port answers /keepalive while listening-<port> exists. */
 function curlStub(): string {
   return `#!/usr/bin/env bash
 test ! -f "$TEST_STATE/curl-fails" || exit 22
@@ -209,6 +209,7 @@ case "$url" in
     test -s "$TEST_STATE/pulls" || exit 22
     head -n 1 "$TEST_STATE/pulls"; sed -i 1d "$TEST_STATE/pulls" ;;
   *:acknowledge) prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s\\n' "$a" >>"$TEST_STATE/acks"; prev="$a"; done ;;
+  http://127.0.0.1:*/keepalive) port="\${url#http://127.0.0.1:}"; test -f "$TEST_STATE/listening-\${port%/keepalive}" || exit 7 ;;
   *) exit 99 ;;
 esac
 `;

@@ -191,6 +191,8 @@ class Vm:
     release: str | None = None
     health: dict[str, int] = field(default_factory=lambda: {"api": 200, "web": 200})
     status: dict[str, str] = field(default_factory=lambda: {"api": "ok", "web": "ok"})
+    # Per service, how many health reads answer 503 before `health` does.
+    unready_reads: dict[str, int] = field(default_factory=dict)
     release_reads: int = 0
     refuse: bool = False
     omit_generation: bool = False
@@ -239,6 +241,10 @@ def _handler(state: Vm) -> type[BaseHTTPRequestHandler]:
             if path.startswith("/health/"):
                 name = path.removeprefix("/health/")
                 body = json.dumps({"status": state.status[name]}, separators=(",", ":"))
+                if state.unready_reads.get(name, 0) > 0:
+                    state.unready_reads[name] -= 1
+                    self._send(503)
+                    return
                 self._send(state.health[name], body)
             elif path == f"/storage/v1/b/{BUCKET}/o/release.json":
                 self._release(dict(pair.split("=", 1) for pair in query.split("&")))
@@ -455,11 +461,6 @@ def _swapped(root: Path, *services: str) -> list[str]:
     return calls
 
 
-def _served(*containers: str) -> list[str]:
-    """The health check's waits on each running HTTP container's ready line."""
-    return [_follow(container) for container in containers]
-
-
 _IN_CONTAINER_CMD = (
     'left=$(($1 - $(date +%s))); [ "$left" -gt 0 ] || exit 124; '
     '[ "$left" -le "$2" ] || left="$2"; '
@@ -507,7 +508,6 @@ def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
         _compose(watcher.root, "pull"),
         *_swapped(watcher.root, "api", "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
-        *_served("api-old", "web-old"),
         _catalog_publish(),
         "image prune -af",
     ]
@@ -519,7 +519,7 @@ def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
     # Each log wait is bounded by the health timeout, never `timeout 0` (no limit).
     assert [line for line in timeout_lines if line.endswith("cmd=docker")] == [
         "foreground=False dur=1 cmd=docker"
-    ] * 4
+    ] * 2
 
 
 @pytest.mark.parametrize(
@@ -1042,7 +1042,6 @@ def test_the_loop_applies_at_start_then_reads_once_per_announced_write(
         _compose(watcher.root, "pull"),
         *_swapped(watcher.root, "api", "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
-        *_served("api-old", "web-old"),
         _catalog_publish(),
         "image prune -af",
     ]
@@ -1327,36 +1326,34 @@ def test_a_request_that_stalls_under_the_lock_ends_at_its_deadline(
     assert logged in done.stderr
 
 
-def test_a_container_seen_serving_stays_ready_once_its_ready_line_rotates_out(
+def test_a_running_service_that_answers_is_ready_without_reading_its_log(
     watcher: Watcher,
 ) -> None:
-    """After a failed scale-up the plain `up` keeps an unchanged api running, whose
-    ready line its log may have dropped since; that start was already seen serving."""
-    watcher.state.release = json.dumps(RELEASE)
-    watcher.once()
+    """After a failed scale-up the plain `up` keeps api and web running, whose logs
+    may have dropped their ready lines; each answers, so it is ready."""
     watcher.env["FAKE_NEVER_SERVES"] = "api-old web-old"
     watcher.env["FAKE_DOCKER_FAIL"] = "--scale"
-    watcher.state.release = json.dumps({**RELEASE, "commit": "3" * 40})
+    watcher.state.release = json.dumps(RELEASE)
 
     watcher.once()
 
-    assert watcher.state.reports[-1] == f"{'3' * 40} healthy"
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert _follow("api-old") not in watcher.docker_calls()
+    assert _follow("web-old") not in watcher.docker_calls()
 
 
-def test_a_container_started_again_must_log_that_it_serves_again(
+def test_an_api_that_does_not_answer_at_first_is_ready_once_it_logs_it_serves(
     watcher: Watcher,
 ) -> None:
-    """A ready mark holds one container start: after a restart the log decides again."""
+    """An api that has not served yet is followed into its ready line, then read."""
+    watcher.state.unready_reads["api"] = 1
     watcher.state.release = json.dumps(RELEASE)
-    watcher.once()
-    watcher.env["FAKE_NEVER_SERVES"] = "api-old"
-    watcher.env["FAKE_DOCKER_FAIL"] = "--scale"
-    watcher.env["FAKE_STARTED"] = "2026-12-17T11:00:00.000000000Z"
-    watcher.state.release = json.dumps({**RELEASE, "commit": "3" * 40})
 
     watcher.once()
 
-    assert watcher.state.reports[-1] == f"{'3' * 40} failed:api"
+    assert _follow("api-old") in watcher.docker_calls()
+    assert _follow("web-old") not in watcher.docker_calls()
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
 
 
 def test_a_new_api_that_never_serves_is_removed_and_recreated_as_before(
@@ -1377,7 +1374,6 @@ def test_a_new_api_that_never_serves_is_removed_and_recreated_as_before(
         "rm -f api-new",
         *_swapped(watcher.root, "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
-        *_served("api-old", "web-old"),
         _catalog_publish(),
         "image prune -af",
     ]
@@ -1385,11 +1381,12 @@ def test_a_new_api_that_never_serves_is_removed_and_recreated_as_before(
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
 
 
-def test_a_running_api_that_never_logs_it_serves_fails_the_release(
+def test_a_running_api_that_neither_answers_nor_logs_it_serves_fails_the_release(
     watcher: Watcher,
 ) -> None:
-    """The health check reads /health/ready only once the container said it serves."""
+    """An api that does not answer has not served yet, so its log decides."""
     watcher.env["FAKE_NEVER_SERVES"] = "api-old"
+    watcher.state.health["api"] = 503
     watcher.state.release = json.dumps(RELEASE)
 
     watcher.once()
