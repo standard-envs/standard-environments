@@ -1,0 +1,42 @@
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/bot/gcp-0.og7fmnvp93rk"
+  at: "2026-12-14T18:31:01.588248Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog-sync paragraphs of section 1 against google_cloud_run_v2_job.catalog_sync in infra/litellm/gcp/main.tf (timeout now 1800s) and the new security.tftest.hcl assertion, run terraform test there (11 passed), and read the Deploy gateway-job paragraph that leaves the catalog-sync jobs outside its target. The pass durations come from the alert triage's log search, not read here."
+  details: "Records the catalog-sync task timeout raised from 300s to 1800s after a pass reached 300 s on 2026-12-14, and that it needs a hand apply."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot/gcp-0.og7fmnvp93rk"
+  at: "2026-12-14T18:31:04.801198Z"
+  kind: reread
+  status: pass
+  method: "Read the GE Cloud Run error log line entry against the cloud_run_errors policy in infra/control-plane/dev/alerting.tf and the catalog-sync job in infra/litellm/gcp/main.tf; the 2026-12-14 log facts come from the alert triage's log search and were not read here. Did not reread other sections."
+  details: "Adds the 2026-12-14 catalog-sync task-timeout firing to the alert entry."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/bot/gcp-0.og7fmnvp93rk"
+  at: "2026-12-14T18:36:37.529914Z"
+  kind: reread
+  status: pass
+  method: "Searched the ADR for catalog, sync, scheduler and timeout and read the Decision items and the catalog-sync secret paragraph against infra/litellm/gcp/main.tf; the only main.tf change is the catalog-sync task timeout (300s to 1800s), which the ADR does not state. Did not reread the rest of the body."
+  details: "main.tf changed only the catalog-sync task timeout; no ADR text changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/bot/gcp-0.og7fmnvp93rk"
+  at: "2026-12-14T18:36:40.735448Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog-sync Cloud Run Job paragraph and the OpenRouter job timeout sentence against google_cloud_run_v2_job.catalog_sync and openrouter_catalog_sync in infra/litellm/gcp/main.tf, and the new security.tftest.hcl assertion (terraform test: 11 passed). Re-read after its upstream ADR-0007 was stamped. Did not reread other sections."
+  details: "Adds the catalog-sync task timeout (1800 s, raised from 300 s on 2026-12-14)."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/bot/gcp-0.og7fmnvp93rk"
+  at: "2026-12-14T18:36:43.975103Z"
+  kind: reread
+  status: pass
+  method: "Re-read the catalog-sync paragraphs of section 1 after upstream ADR-0007 was stamped; the ADR's text did not change, so nothing this runbook depends on moved."
+  details: "Upstream ADR-0007 re-stamped for the catalog-sync timeout change."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/bot/gcp-0.og7fmnvp93rk"
+  at: "2026-12-14T18:54:19.159895Z"
+  kind: reread
+  status: pass
+  method: "Read the suite-lock and gate temp-folder passages (lane locks under ~/.cache/ge-gate, the ge-gate-tmp contracts folder, suite_lock.py slot holders) against scripts/suite_lock.py's _CACHE (the account's passwd home) and the four test_repo_tooling.py expectations now built from that home; the note's ~/.cache paths are unchanged. Did not reread other sections."
+  details: "Four suite-lock tests now expect the account's home, as suite_lock.py uses; no note text changes."

@@ -530,7 +530,7 @@ resource "google_cloud_run_v2_job" "catalog_sync" {
 
     template {
       service_account = google_service_account.catalog_sync.email
-      timeout         = "300s"
+      timeout         = "1800s" # A pass reached 300s on 2026-12-14; matches the OpenRouter job.
       max_retries     = 1
 
       containers {
