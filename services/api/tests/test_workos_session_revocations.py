@@ -119,7 +119,7 @@ def test_revocation_event_accepts_provider_identifiers_without_local_length_caps
 
 
 async def test_deletion_feed_accepts_provider_identifiers_without_local_length_caps():
-    """A long event or user id must reach the cursor path, not fail the whole page."""
+    """Event and user ids of 260 characters come back from fetch unchanged."""
     event_id, user_id = "event_" + "b" * 260, "user_" + "c" * 260
     row = {
         "id": event_id,
