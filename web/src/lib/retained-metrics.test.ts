@@ -4,9 +4,9 @@ import { leaderboardRetainedCostLabel, retainedCostLabel, retainedMetricsSchema,
 const partial = retainedMetricsSchema.parse({ total_trajectories: 8, observed_trajectories: 8, estimated_cost_usd: 0.498696, estimated_trajectories: 6, known_prompt_tokens: 4747516, prompt_tokens_covered_trajectories: 6 });
 
 describe("retained usage labels", () => {
-  it("shows estimated cost and missing trajectory coverage, and omits estimated on leaderboards", /** Non-leaderboard callers keep 'estimated'; leaderboards call leaderboardRetainedCostLabel. */ () => {
-    expect(retainedCostLabel(null, partial)).toBe("$0.4987 estimated · partial");
-    expect(retainedCostLabel(null, partial, "Not recorded", false)).toBe("$0.4987 estimated");
+  it("prints an estimated cost bare with its missing trajectory coverage, on every view", /** No caller writes an 'estimated' word; leaderboards and run views read alike. */ () => {
+    expect(retainedCostLabel(null, partial)).toBe("$0.4987 · partial");
+    expect(retainedCostLabel(null, partial, "Not recorded", false)).toBe("$0.4987");
     expect(leaderboardRetainedCostLabel(null, partial)).toBe("$0.4987 · partial");
     expect(leaderboardRetainedCostLabel(null, { ...partial, estimated_trajectories: 8 })).toBe("$0.4987");
     expect(retainedTokenLabel(null, partial, "prompt")).toBe("4,747,516 · partial");
@@ -25,7 +25,7 @@ describe("retained usage labels", () => {
 
 it("marks additional missing inventory without inventing a trajectory count", () => {
   const mixed = { ...partial, estimated_trajectories: 8, missing_trajectory_inventory: true };
-  expect(retainedCostLabel(null, mixed)).toBe("$0.4987 estimated · partial");
+  expect(retainedCostLabel(null, mixed)).toBe("$0.4987 · partial");
 });
 
 it("labels partial recorded subtotals even when an API supplies a summed cost", () => {
@@ -36,12 +36,12 @@ it("labels partial recorded subtotals even when an API supplies a summed cost", 
 it("keeps task inspector totals unknown or partial rather than imputing zero", () => {
   expect(retainedRunCostsLabel([{ costUsd: null }])).toBe("Not recorded");
   expect(retainedRunCostsLabel([{ costUsd: 0.25 }, { costUsd: null }])).toBe("$0.25 recorded · partial");
-  expect(retainedRunCostsLabel([{ costUsd: null, retainedMetrics: partial }])).toBe("$0.4987 estimated · partial");
+  expect(retainedRunCostsLabel([{ costUsd: null, retainedMetrics: partial }])).toBe("$0.4987 · partial");
 });
 
 it("counts fully costed runs, so every run having a partial cost does not read as complete", () => {
   const runs = [{ costUsd: null, retainedMetrics: partial }, { costUsd: null, retainedMetrics: partial }];
-  expect(retainedRunCostsLabel(runs)).toBe("$0.9974 estimated · partial");
+  expect(retainedRunCostsLabel(runs)).toBe("$0.9974 · partial");
 });
 
 /** A run mixing retained trajectories with counter-only jobs reads one partial total, no counts. */
@@ -102,8 +102,8 @@ it("uses the same token formatting with a different environment locale", () => {
 
 /** Aggregate labels use the same recorded-cost authority as individual runs. */
 it("uses retained evidence instead of an unproven job amount", () => {
-  expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: partial }])).toBe("$0.4987 estimated · partial");
-  expect(retainedRunCostsLabel([{ costUsd: 0.25, retainedMetrics: partial }])).toBe("$0.4987 estimated · partial");
+  expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: partial }])).toBe("$0.4987 · partial");
+  expect(retainedRunCostsLabel([{ costUsd: 0.25, retainedMetrics: partial }])).toBe("$0.4987 · partial");
   const measured = { ...partial, estimated_cost_usd: null, known_cost_usd: 0.25, cost_usd_covered_trajectories: 6 };
   expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: measured }])).toBe("$0.25 recorded · partial");
 });

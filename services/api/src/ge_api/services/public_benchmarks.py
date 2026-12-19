@@ -83,6 +83,7 @@ from ge_api.services.leaderboard_model_groups import (
 from ge_api.services.leaderboard_sort import COLUMNS, model_label
 from ge_api.services.pass_timing import pass_count
 from ge_api.services.public_run_labels import (
+    LABELS_VERSION,
     Usage,
     cost_label,
     harness_label,
@@ -204,14 +205,15 @@ SHAPE = "shape"
 _FINE = 0.0001
 _DIGITS = 6
 _NOISE = 12
-#: The `SOURCED` parts' shape, precision and measured keys; an older listing is asked
-#: at each control worker start until a pass stores this one, which no run delays.
+#: The parts' shape, precision, measured keys and run cell wording; an older listing is
+#: asked at each control worker start until a pass stores this one, which no run delays.
 _SHAPE_DIGEST = _digest(
     [
         _bare(model.model_json_schema(mode="serialization"))
         for model in (PublicLeaderboard, PublicAnalysis, PublicMeasures, PublicByTask)
     ]
     + [[_FINE, _DIGITS, _NOISE], [BYTASK, CHUNK], list(MEASURED), "full_rounds"]
+    + [["labels", LABELS_VERSION]]
 )
 
 
@@ -330,7 +332,8 @@ async def _fingerprints(
             families.setdefault(family, []).append(number)
     seen: dict[int, list[list[str]]] = {
         number: [
-            [f"{member.membership.ordinal}:{member.task.task_id}" for member in chunk]
+            [f"{member.membership.ordinal}:{member.task.task_id}" for member in chunk],
+            ["labels", str(LABELS_VERSION)],
         ]
         for number, chunk in chunks.items()
     }
