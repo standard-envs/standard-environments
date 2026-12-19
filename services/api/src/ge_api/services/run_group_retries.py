@@ -3499,6 +3499,12 @@ async def _create_run_group_attempt_replacement(
         own_key_prices = None
         route = source.gateway_route
         if not grader_regrade and route is not None and route.is_byok:
+            # A personal key is spent only at its holder's own request; automatic
+            # retries act as the submitter, so the owner cannot retry on another's key.
+            if principal.user_id != source.submitted_by:
+                raise RunGroupCredentialRefused(
+                    "only the run's submitter retries it on their own API key"
+                )
             # Review (2026-12-19: the copied estimate dodges the ceiling) does not hold:
             # the ceiling adds the estimate to the group's actual spend, which counts
             # what each retry really cost, and platform retries copy it the same way.

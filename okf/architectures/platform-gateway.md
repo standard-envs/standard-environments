@@ -837,7 +837,9 @@ skip it. When that list cannot be read (`OwnKeyCatalogUnreadable`, retryable or 
 lists the model with no token rates while the source had them, the retry keeps the
 source's quote with the key's current secret, since the key's owner knows its price. A key that is no longer runnable, or a model its list no
 longer offers, is refused. Before this every such retry was refused with "BYOK retries
-require a fresh model admission". Regrades of a user-funded route still refuse, and so
+require a fresh model admission". A run-group retry of one is refused unless the requester
+submitted the run (automatic retries act as the submitter), so the owner's group-retry
+right never spends another user's key. Regrades of a user-funded route still refuse, and so
 does the automatic retry of one that failed while grading (a grader regrade): a regrade
 runs only the judge, and the user's key funds the agent.
 
