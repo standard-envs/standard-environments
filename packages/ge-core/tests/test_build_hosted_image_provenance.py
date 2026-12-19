@@ -84,6 +84,8 @@ def test_a_control_plane_hit_requires_the_baked_runner_contract(
         "--reuse",
         "--image-version",
         "sha-abc",
+        "--base-ref",
+        "r/ge/runtime@sha256:" + "c" * 64,
         "--build-record",
         str(record),
         "--json",
@@ -191,7 +193,7 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
         str(record),
     ]
     if name == "plugin-run":
-        args.extend(["--base-ref", "r/ge/control-plane@sha256:" + "b" * 64])
+        args.extend(["--base-ref", "r/ge/runtime@sha256:" + "b" * 64])
     assert mod.main(args) == 0
     first = builds[0][builds[0].index("--tag") + 1]
     assert ":content-" in first
@@ -206,7 +208,7 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
         monkeypatch.setenv("NEXT_PUBLIC_GE_ZERO_URL", "https://new.example.test")
         expected = "NEXT_PUBLIC_GE_ZERO_URL=https://new.example.test"
     else:
-        base = "r/ge/control-plane@sha256:" + "c" * 64
+        base = "r/ge/runtime@sha256:" + "c" * 64
         args[-1] = base
         expected = f"BASE={base}"
     assert mod.main(args) == 0
@@ -255,15 +257,13 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
     if name == "plugin-run":
         assert f"BASE={base}" in builds[-1]
         before = len(builds)
-        registry["r/ge/control-plane:sha-abc"] = base
-        with pytest.raises(
-            SystemExit, match="control-plane release digest is unavailable"
-        ):
+        registry["r/ge/runtime:sha-abc"] = base
+        with pytest.raises(SystemExit, match="runtime release digest is unavailable"):
             mod.main(args[:-2])
         assert len(builds) == before
 
 
-@pytest.mark.parametrize("name", ["control-plane", "web"])
+@pytest.mark.parametrize("name", ["runtime", "web"])
 def test_the_debian_runtime_build_refreshes_ca_certificates(name: str) -> None:
     """The Dockerfile's package list still includes the runtime CA bundle."""
     mod = _load()
@@ -384,15 +384,15 @@ def test_deploy_reuses_an_existing_debian_release_without_probing(
     assert record["ref"] == ref
 
 
-def test_a_default_control_plane_build_publishes_the_plugin_base_alias(
+def test_a_default_runtime_build_publishes_the_plugin_base_alias(
     monkeypatch,
 ) -> None:
     """A manual build without --image-version still publishes its short SHA tag."""
     mod = _load()
     monkeypatch.setattr(mod, "_refuse_if_dirty", lambda **_: None)
     monkeypatch.setattr(mod, "apt_fingerprint", lambda *_: "a" * 64)
-    row = mod.IMAGES["control-plane"]
-    monkeypatch.setitem(mod.IMAGES, "control-plane", replace(row, stage=lambda _: None))
+    row = mod.IMAGES["runtime"]
+    monkeypatch.setitem(mod.IMAGES, "runtime", replace(row, stage=lambda _: None))
     monkeypatch.setattr(mod, "control_plane_context", lambda *_: ("files", "runner"))
     calls: list[list[str]] = []
 
@@ -405,8 +405,8 @@ def test_a_default_control_plane_build_publishes_the_plugin_base_alias(
         return 0
 
     monkeypatch.setattr(mod.subprocess, "call", build)
-    assert mod.main(["control-plane", "--registry", "r/ge"]) == 0
-    repo = "r/ge/control-plane"
+    assert mod.main(["runtime", "--registry", "r/ge"]) == 0
+    repo = "r/ge/runtime"
     short_commit = _git(mod.REPO_ROOT, "rev-parse", "HEAD").strip()[:12]
     assert f"{repo}:{short_commit}" in calls[0]
     assert any(arg.startswith(f"{repo}:content-") for arg in calls[0])

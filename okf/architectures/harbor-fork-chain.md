@@ -61,8 +61,8 @@ checks that `HEAD` is the pinned commit, builds both wheels with
 ```
 
 Both image builders call it: `build_batch_runner_image.stage()` for the
-toolchain, and `build_hosted_image._stage_control_plane()` for the control
-plane. Two separate builds at `104d81c8` produced the same `harbor` wheel: the
+toolchain, and `build_hosted_image._stage_runtime()` for the shared runtime
+image beneath the control plane and plugin-run images. Two separate builds at `104d81c8` produced the same `harbor` wheel: the
 digest recorded in
 `okf/research/wheel-104d81c8-evidence/wheel-hashes-104d81c8.json` on 2026-09-11
 equals the hash prod's install recorded on 2026-09-30.

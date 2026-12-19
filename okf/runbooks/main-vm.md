@@ -574,10 +574,12 @@ change took the site down that way at 01:07 UTC on 2026-11-03.
 ## 4. Release
 
 A release is the Deploy payload `{commit, control_plane, web, plugin_run, alembic_head}`,
-with each image named by digest in this project's registry. Build on beast, control-plane
-first: `plugin-run` is that version's control-plane image run as root (`images/plugin-run`).
+with each image named by digest in this project's registry. Build on beast, runtime
+first: `control-plane` and `plugin-run` are built on that version's shared runtime image
+as their base; `plugin-run` runs it as root (`images/plugin-run`).
 
 ```
+DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py runtime
 DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py control-plane
 DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py web
 DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py plugin-run
@@ -609,18 +611,23 @@ Build adds the release tag to a digest only when the content key and registry
 digest both match that record. A missing, expired or mismatched record causes a
 build. The next record comes from the fresh push or the verified reused digest.
 
-Web hashes its archived files and build URL. Control-plane hashes its staged files
-including the baked CLIs, runner contract and Python requirements. Pip verifies the
-artifact hashes exported from `uv.lock`. Build fetches Git history on Beast so it
-can check the recorded runner source is an ancestor and the contract matches.
-Plugin-run uses the control-plane digest from the same Build job. Its pnpm
+Web hashes its archived files and build URL. Runtime hashes its staged execution wheels,
+Harbor wheels and locked requirements, including the ge-core extras named by
+`services/api`'s `ge-core` dependency so plugin-run keeps the harness packages
+control-plane supplied before the split; control-plane hashes its staged application files
+including the baked CLIs, runner contract and Python requirements, and takes its base
+from the same Build job's runtime digest. Pip verifies the artifact hashes exported from
+`uv.lock`. Build fetches Git history on Beast so it can check the recorded runner source
+is an ancestor and the contract matches. Plugin-run uses the runtime digest from the same
+Build job. Its pnpm
 installer verifies the tarball against the SHA-512 pin in `web/package.json`,
 `images/web/fetch_bun.py` installs `.bun-version` into `/usr/local/bin/{bun,bunx}`
 after verifying its SHA-256 against `images/web/bun-releases.json`, and
 `uv` pre-installs `.python-version` into `/opt/uv-python`.
 The plugin-run content key hashes that locator from the web manifest,
 `.python-version`, `.bun-version` (also in `scripts/deploy_decide.py` `DEPLOYABLE`),
-and the staged Node and Bun installer files.
+the staged Node and Bun installer files, and the plugin definitions it copies to
+`/app/packages/plugins`.
 
 The Debian images resolve packages on their pinned amd64 bases and check the
 same plan before installing. An unresolved fingerprint builds under the release
@@ -647,7 +654,10 @@ gateway-proven and the roster shows most harnesses unavailable. Editing that led
 `main` rebuilds and releases the image like a code change.
 
 The same `/app` holds `packages/plugins` (2026-10-11), the in-app plugins the API and
-worker find through `ge_core.run_plugins.plugins_root()`; `GE_PLUGINS_ROOT` in the
+worker find through `ge_core.run_plugins.plugins_root()`; the plugin-run image also
+copies that tree to `/app/packages/plugins` and sets `GE_PLUGINS_ROOT` to it, so its
+build-time Claude plugin install and `plugin_exec.main()` find the plugin definitions;
+`GE_PLUGINS_ROOT` in the
 process environment overrides it (Settings and `.env` do not). Each plugin ships only its
 `plugin.toml` and `src/`; without them Analyze reports no plugin. An external plugin
 (2026-11-12, `external = true`) ships its `plugin.toml` alone: the app shows its card and

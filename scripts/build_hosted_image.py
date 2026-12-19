@@ -1,11 +1,11 @@
 """Build and push the hosted VM's images from a clean checkout, pinned by digest.
 
-One row per image in `IMAGES`. `control-plane` stages the API, worker and
-orchestrator wheels plus their locked requirements (harbor from its pinned
-fork, as the batch runner does); `web` stages the Next app from `git archive`;
+One row per image in `IMAGES`. `runtime` stages ge-core's execution wheels,
+Harbor wheels (from its pinned fork, as the batch runner does) and locked
+requirements; `control-plane` stages the API, worker and orchestrator wheels plus
+their locked requirements and app; `web` stages the Next app from `git archive`;
 `plugin-run` stages the pinned Node and Bun installers and builds on the same
-version's control-plane image;
-`zero` stages the Zero replica service (the Zero VM pulls it).
+version's runtime image; `zero` stages the Zero replica service (the Zero VM pulls it).
 Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 
     uv run python scripts/build_hosted_image.py control-plane
@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,10 +43,17 @@ from build_batch_runner_image import (
     stage_harbor_wheels,
 )
 from hosted_image_plugins import plugin_paths
+from packaging.requirements import Requirement
 from zero_runtime_inputs import normalize_zero_input
 
 from ge_core.baked_clis import baked_rows, render_rows
-from ge_core.runner_code import build_wheels, workspace_members, write_manifest
+from ge_core.runner_code import (
+    build_wheels,
+    execution_members,
+    export_requirements,
+    workspace_members,
+    write_manifest,
+)
 from ge_core.runner_contract import runner_contract_digest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -83,11 +91,39 @@ def control_plane_export(*extra: str) -> str:
     ).stdout
 
 
-def _stage_control_plane(context: Path) -> None:
+def _runtime_ge_core_extras() -> tuple[str, ...]:
+    """The ge-core extras services/api names in its dependency, sorted."""
+    project = tomllib.loads(
+        (REPO_ROOT / "services" / "api" / "pyproject.toml").read_text()
+    )
+    extras: set[str] = set()
+    for raw in project["project"]["dependencies"]:
+        requirement = Requirement(raw)
+        if requirement.name == "ge-core":
+            extras.update(requirement.extras)
+    return tuple(sorted(extras))
+
+
+def _stage_runtime(context: Path) -> None:
+    """Stage the shared execution wheels, Harbor wheels and runtime requirements."""
     stage = context / "stage"
     stage.mkdir()
     stage_harbor_wheels(harbor_fork_pin(), stage)
+    (stage / "requirements.txt").write_text(
+        export_requirements(REPO_ROOT, extras=_runtime_ge_core_extras())
+    )
+    _stage_runner_code(context)
+
+
+def _stage_control_plane(context: Path) -> None:
+    """Stage application wheels, requirements, app, contract metadata and CLIs;
+    the shared runtime supplies execution and Harbor wheels."""
+    stage = context / "stage"
+    stage.mkdir()
+    execution = set(execution_members(REPO_ROOT))
     for member in workspace_members(control_plane_export("--no-hashes")):
+        if member in execution:
+            continue
         subprocess.run(
             ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage)],
             cwd=REPO_ROOT / member,
@@ -103,7 +139,7 @@ def _stage_control_plane(context: Path) -> None:
         )
     )
     _stage_app(context)
-    _stage_runner_code(context)
+    _stage_runner_contract(context)
     _stage_clis(context)
 
 
@@ -147,15 +183,18 @@ def _stage_app(context: Path) -> None:
     )
 
 
-def _stage_runner_code(context: Path) -> None:
-    """The wheels batch VMs install, built from this commit: an image has
-    no checkout for the worker to build them from."""
+def _runner_contract() -> str:
+    """The runner contract digest, refused when the lock export cannot name it."""
     contract = runner_contract_digest()
     if contract is None:
         raise ValueError("runner contract is unavailable")
+    return contract
+
+
+def _write_runner_contract(context: Path, contract: str) -> None:
+    """Write the runner contract metadata that the staged context hashes."""
     out = context / "runner-code"
-    out.mkdir()
-    write_manifest(build_wheels(REPO_ROOT, out), out)
+    out.mkdir(exist_ok=True)
     source = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=REPO_ROOT,
@@ -172,6 +211,21 @@ def _stage_runner_code(context: Path) -> None:
         )
         + "\n"
     )
+
+
+def _stage_runner_contract(context: Path) -> None:
+    """Write only the contract metadata; the shared runtime carries the wheels."""
+    _write_runner_contract(context, _runner_contract())
+
+
+def _stage_runner_code(context: Path) -> None:
+    """The wheels batch VMs install, built from this commit: an image has
+    no checkout for the worker to build them from."""
+    contract = _runner_contract()
+    out = context / "runner-code"
+    out.mkdir()
+    write_manifest(build_wheels(REPO_ROOT, out), out)
+    _write_runner_contract(context, contract)
 
 
 def _stage_web(context: Path) -> None:
@@ -248,8 +302,8 @@ def _plugin_pnpm_manifest() -> bytes:
 
 
 def _stage_plugin_run(context: Path) -> None:
-    """Stage Node, Bun, pnpm and Python pins and the gate's Postgres starter."""
-    _archive(context, *_PLUGIN_INPUTS)
+    """Stage image pins, plugin definitions and the gate's Postgres starter."""
+    _archive(context, *_PLUGIN_INPUTS, *plugin_paths())
     (context / "pnpm-package.json").write_bytes(_plugin_pnpm_manifest())
 
 
@@ -281,14 +335,21 @@ class HostedImage:
     package_manager_manifest: Callable[[], bytes] | None = None
     normalized_inputs: tuple[str, ...] = ()
     normalize_input: Callable[[str, bytes], bytes | None] | None = None
+    extra_inputs: Callable[[], tuple[str, ...]] | None = None
 
 
 IMAGES: dict[str, HostedImage] = {
+    "runtime": HostedImage(
+        "runtime",
+        REPO_ROOT / "images" / "runtime" / "Dockerfile",
+        _stage_runtime,
+        apt_packages=("ca-certificates", "curl"),
+    ),
     "control-plane": HostedImage(
         "control-plane",
         REPO_ROOT / "images" / "control-plane" / "Dockerfile",
         _stage_control_plane,
-        apt_packages=("ca-certificates", "curl"),
+        base="runtime",
     ),
     "web": HostedImage(
         "web",
@@ -310,10 +371,11 @@ IMAGES: dict[str, HostedImage] = {
         "plugin-run",
         REPO_ROOT / "images" / "plugin-run" / "Dockerfile",
         _stage_plugin_run,
-        base="control-plane",
+        base="runtime",
         inputs=_PLUGIN_INPUTS,
         apt_packages=("git", "jq", "make", "postgresql", "postgresql-contrib"),
         package_manager_manifest=_plugin_pnpm_manifest,
+        extra_inputs=lambda: tuple(plugin_paths()),
     ),
 }
 
@@ -373,14 +435,18 @@ def offered_files(image: HostedImage) -> dict[str, str]:
 
 def _listed_inputs(image: HostedImage) -> bytes:
     """Return canonical tree entries for `image.inputs`, normalizing selected paths."""
-    if not image.inputs:
+    paths = (
+        *image.inputs,
+        *(image.extra_inputs() if image.extra_inputs is not None else ()),
+    )
+    if not paths:
         return b""
     use_norm = bool(image.normalize_input and image.normalized_inputs)
     ls_cmd = ["git", "-C", str(REPO_ROOT), "ls-tree", "-r"] + (
         ["-z"] if use_norm else []
     )
     raw_tree = subprocess.run(
-        [*ls_cmd, "HEAD", "--", *image.inputs], check=True, capture_output=True
+        [*ls_cmd, "HEAD", "--", *paths], check=True, capture_output=True
     ).stdout
     if not use_norm:
         return raw_tree
@@ -567,20 +633,24 @@ def prepare_debian_content(
     apt_program: bytes,
 ) -> tuple[str | None, str | None, str | None, bool]:
     """Resolve the content version, package plan, runner contract and staged context."""
-    try:
-        apt_digest = apt_fingerprint(image, base_ref, apt_program)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        print(
-            f"{image.repository}: unresolved inputs; building ({exc})", file=sys.stderr
+    apt_digest: str | None = None
+    extra = {**environment}
+    if image.apt_packages:
+        try:
+            apt_digest = apt_fingerprint(image, base_ref, apt_program)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(
+                f"{image.repository}: unresolved inputs; building ({exc})",
+                file=sys.stderr,
+            )
+            return None, None, None, False
+        extra.update(
+            {
+                "apt": apt_digest,
+                "apt_packages": " ".join(image.apt_packages),
+                "apt_program": hashlib.sha256(apt_program).hexdigest(),
+            }
         )
-        return None, None, None, False
-
-    extra = {
-        **environment,
-        "apt": apt_digest,
-        "apt_packages": " ".join(image.apt_packages),
-        "apt_program": hashlib.sha256(apt_program).hexdigest(),
-    }
     if base_ref:
         extra["base"] = base_ref
     staged = not image.inputs
@@ -618,7 +688,7 @@ def build_command(
     """The buildx command for *image* at *tag*, and at *release* when given, pushing
     or loading it; each *offered* SHA-256 goes to the `apk fetch` step it names."""
     # Layers after the version ARG rerun when the content tag changes.
-    if image.apt_packages or image.inputs:
+    if image.apt_packages or image.inputs or image.base:
         version = f"GE_CONTENT_VERSION={tag.rsplit(':', 1)[1]}"
     else:
         version = f"GE_SOURCE_COMMIT={source_commit}"
@@ -769,9 +839,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--build-record", type=Path, help="verified previous Build record"
     )
-    parser.add_argument(
-        "--base-ref", help="control-plane digest produced by this Build"
-    )
+    parser.add_argument("--base-ref", help="release base digest produced by this Build")
     args = parser.parse_args(argv)
 
     image = IMAGES[args.image]
@@ -785,7 +853,10 @@ def main(argv: list[str] | None = None) -> int:
     ).stdout.strip()
     repository = f"{args.registry}/{image.repository}"
     commit_tag = f"{repository}:{args.image_version or source_commit[:12]}"
-    uses_commit_tag = bool(args.image_version or image.apt_packages)
+    uses_commit_tag = bool(args.image_version or image.apt_packages or image.base)
+    # Review (Code 14) invalid: main's plugin-run already took this commit-tag fast
+    # return; a moved base changes its content tag (extra["base"]) so a Build rerun
+    # rebuilds derived images. Reuse is existing behavior, not a new deploy gate.
     # Refusing first keeps a dirty build from reading the registry or package indexes.
     if not args.print_only:
         try:
@@ -822,18 +893,18 @@ def main(argv: list[str] | None = None) -> int:
             (REPO_ROOT / _APT_PROGRAM).read_bytes() if image.apt_packages else b""
         )
         environment = {name: os.environ.get(name, "") for name in image.build_args}
-        if image.apt_packages and push:
+        if (image.apt_packages or image.base) and push:
             if base_release := base_tag(image, commit_tag):
                 if base_ref is not None:
                     expected_base = f"{base_release.rsplit(':', 1)[0]}@sha256:"
                     if not base_ref.startswith(expected_base) or not re.fullmatch(
                         r"[0-9a-f]{64}", base_ref.removeprefix(expected_base)
                     ):
-                        raise SystemExit("invalid control-plane build digest")
+                        raise SystemExit(f"invalid {image.base} build digest")
                 elif args.build_record is None:
                     base_ref = pushed_reference(base_release)
                 if base_ref is None:
-                    raise SystemExit("control-plane release digest is unavailable")
+                    raise SystemExit(f"{image.base} release digest is unavailable")
             version, apt_digest, runner_contract, staged = prepare_debian_content(
                 image, context, source_commit, environment, base_ref, apt_program
             )
@@ -850,6 +921,7 @@ def main(argv: list[str] | None = None) -> int:
         legacy = (
             args.build_record is None
             and not image.apt_packages
+            and not image.base
             and (tag != commit_tag or not uses_commit_tag)
         )
         if args.reuse and (record is not None or legacy):
