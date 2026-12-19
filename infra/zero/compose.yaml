@@ -18,13 +18,7 @@ x-zero-common: &zero-common
     - no-new-privileges:true
   cap_drop:
     - ALL
-  # polling-allowed: blocking healthcheck Docker Compose --wait readiness check on loopback slot keepalive
-  healthcheck:
-    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.ZERO_PORT+'/keepalive').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-    interval: 30s
-    start_interval: 5s
-    timeout: 5s
-    start_period: 10m
+  # No healthcheck: Docker would probe for the container's whole life. ge-zero-release.sh --wait-ready reads the log line.
   logging:
     driver: json-file
     options:

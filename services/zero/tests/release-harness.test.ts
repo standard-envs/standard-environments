@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {NEW, THIRD, hookTimeoutMs, isRunning, runBash, script, startScript, trySwapLock, unblockFifo, vm, waitStdoutHook} from './release-helpers.ts';
+import {NEW, OLD, THIRD, hookTimeoutMs, isRunning, runBash, script, spawnScript, startScript, trySwapLock, unblockFifo, vm, waitStdoutHook} from './release-helpers.ts';
 
 /** A FIFO directory under the cache root. System temp is not the test scratch location. */
 function fifoDir(): string {
@@ -289,4 +289,117 @@ test('ensure_slot_dir rejects symlinks inside writable data_dir before chmod',
       tools.clean();
       rmSync(dir, {recursive: true, force: true});
     }
+  });
+
+test('the agent waits on its subscription until zero.json is written, then acks what came',
+  /** Verify an empty pull is asked again, and the pull that brings a message returns 0 after its ack. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    writeFileSync(join(zero.directory, 'pulls'), '{}\n{"receivedMessages":[{"ackId":"a1","message":{"attributes":{"objectId":"zero.json"}}}]}\n');
+    const result = zero.call('wait_for_change');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(zero.curls().split('\n').filter(call => call.endsWith('/subscriptions/ge-dev-zero-release-changes:pull')).length, 2);
+    assert.equal(readFileSync(join(zero.directory, 'acks'), 'utf8').trim(), '{"ackIds":["a1"]}');
+  });
+
+test('a pull that fails returns 1, so the agent waits before asking again',
+  /** Verify a failed pull is a failure the loop's retry wait answers, not a wake. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    const result = zero.call('wait_for_change');
+    assert.equal(result.status, 1);
+    assert.equal(existsSync(join(zero.directory, 'acks')), false);
+  });
+
+/** Run one pass and print whether it asked for a retry pass. */
+function passRetry(zero: ReturnType<typeof vm>): string {
+  const result = spawnScript(['-c', 'source "$GE_ZERO_RELEASE_BIN"; set -uo pipefail; umask 077; apply_once; echo "retry=$retry_pass"'],
+    zero.spawnEnv());
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim().split('\n').at(-1) ?? '';
+}
+
+const release = JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a1'});
+/** One pass's setup, the retry_pass it must leave, and anything else it must leave behind. */
+type RetryRow = {name: string; zeroJson?: string; dockerFailsOn?: string; setup?: (zero: ReturnType<typeof vm>) => void;
+  retry: 0 | 1; check?: (zero: ReturnType<typeof vm>) => void};
+const retryRows: RetryRow[] = [
+  {name: 'a swap that succeeded', zeroJson: release, retry: 0, check: zero => assert.equal(zero.activeImage(), NEW)},
+  {name: 'nothing released yet (404)', retry: 0},
+  {name: 'a zero.json naming no digest', zeroJson: '{"image":"latest"}', retry: 0,
+    check: zero => assert.match(zero.reports(), /zero\.json names no zero digest/)},
+  {name: 'the running image named again (reconcile)', zeroJson: JSON.stringify({image: OLD, commit: 'c'.repeat(40)}), retry: 0},
+  {name: 'a swap that failed with its digest recorded', zeroJson: release, dockerFailsOn: NEW, retry: 0,
+    check: zero => assert.equal(existsSync(join(zero.config, 'failed-image')), true)},
+  {name: 'zero.json unreadable', zeroJson: release, setup: zero => writeFileSync(join(zero.directory, 'curl-fails'), ''), retry: 1},
+  {name: 'no zero.env before ge-zero.service first starts', zeroJson: release, setup: zero => zero.withoutBootstrap(), retry: 1},
+  {name: 'the redirect cannot be read', zeroJson: JSON.stringify({image: OLD, commit: 'c'.repeat(40)}),
+    setup: zero => zero.failNftList(), retry: 1},
+  {name: 'a failed swap that left traffic on the standby', zeroJson: release, retry: 1,
+    setup: zero => { zero.failMv('active-slot'); zero.failNftPort('14848'); },
+    check: zero => { assert.equal(zero.nftPort(), '24848'); assert.equal(existsSync(join(zero.config, 'failed-image')), false); }},
+  {name: 'a standby teardown still owed', zeroJson: release, retry: 1,
+    setup: zero => { zero.upErrors(NEW); zero.breakTeardown('zero-green'); }},
+  {name: 'a running report whose publish stalled', zeroJson: release, setup: zero => zero.stallReports(), retry: 1},
+  {name: 'a running report that did not publish', zeroJson: release, setup: zero => zero.breakReports(), retry: 1,
+    check: zero => {
+      rmSync(join(zero.directory, 'reports-broken'));
+      assert.equal(passRetry(zero), 'retry=0', 'the retry pass reports again and finishes');
+      assert.match(zero.reports(), new RegExp(`running ${NEW} attempt a1 vm=zero`));
+    }},
+];
+
+for (const row of retryRows) {
+  test(`a pass runs again unless it reached a finished outcome: ${row.name}`,
+    /** Verify a finished outcome clears retry_pass and any other outcome leaves the default retry armed. */
+    t => {
+      const zero = vm(row.zeroJson, row.dockerFailsOn);
+      t.after(zero.clean);
+      row.setup?.(zero);
+      assert.equal(passRetry(zero), `retry=${row.retry}`, row.name);
+      row.check?.(zero);
+    });
+}
+
+test('a slot that is restarting is followed into its next start before its log is read',
+  /** Verify --wait-ready waits for Docker's start event, then finds the listening line. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.restarting('zero-blue');
+    const result = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(zero.calls(), /^events --since \d+\.\d+ --filter container=ge-zero-zero-blue-1 --filter event=start \|/m);
+    assert.match(zero.calls(), /^logs --follow --since 2026-12-17T10:00:00.000000000Z ge-zero-zero-blue-1 \|/m);
+  });
+
+test('a slot seen listening stays ready once its log line rotates out, until Docker starts it again',
+  /** Verify --wait-ready keeps a container start it saw listen, and reads the log again for a later start. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    assert.equal(spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv()).status, 0);
+    writeFileSync(join(zero.directory, 'unhealthy-zero-blue'), '');
+    const kept = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
+    assert.equal(kept.status, 0, kept.stderr);
+    assert.equal(zero.call('docker', 'stop', 'ge-zero-zero-blue-1').status, 0);
+    assert.equal(zero.call('docker', 'start', 'ge-zero-zero-blue-1').status, 0);
+    assert.equal(spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv()).status, 1);
+  });
+
+test('a slot Docker does not start again, or whose zero-cache never says it listens, is not ready',
+  /** Verify --wait-ready fails without reading a dead run's log, and fails when the line never comes. */
+  t => {
+    const stopped = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(stopped.clean);
+    stopped.restarting('zero-blue');
+    writeFileSync(join(stopped.directory, 'never-starts-zero-blue'), '');
+    assert.equal(spawnScript([script, '--wait-ready', 'blue'], stopped.spawnEnv()).status, 1);
+    assert.doesNotMatch(stopped.calls(), /^logs --follow/m);
+    const silent = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(silent.clean);
+    writeFileSync(join(silent.directory, 'unhealthy-zero-blue'), '');
+    assert.equal(spawnScript([script, '--wait-ready', 'blue'], silent.spawnEnv()).status, 1);
   });

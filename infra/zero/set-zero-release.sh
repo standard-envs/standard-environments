@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Writes the Zero VM's release to gs://<bucket>/zero.json and waits for ge-zero-release.sh
-# to report it running. Usage: set-zero-release.sh <instance> <zone> <bucket> <image> <commit>
+# Writes the Zero VM's release to gs://<bucket>/zero.json and waits for ge-zero-release.sh to
+# publish that it runs it. Usage: set-zero-release.sh <instance> <zone> <bucket> <image> <commit>
 set -euo pipefail
 
 usage="usage: set-zero-release.sh <instance> <zone> <bucket> <image> <commit>"
@@ -10,35 +10,51 @@ bucket="${3:?${usage}}"
 image="${4:?${usage}}"
 commit="${5:?${usage}}"
 readonly TIMEOUT="${GE_ZERO_RELEASE_TIMEOUT_SECONDS:-600}"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+read -r -a wait_report <<<"${GE_RELEASE_WAIT:-uv run --project ${root} python ${root}/scripts/release_report_wait.py}"
 
-# The poller's last report, empty while it has written none.
-report() {
-  gcloud compute instances get-guest-attributes "${instance}" --zone "${zone}" \
-    --query-path=ge/zero-release --format='value(value)' 2>/dev/null || true
+# The VM's metadata names where its reports arrive (release_events.tf); found before anything is written.
+reports="$(gcloud compute instances describe "${instance}" --zone "${zone}" --format=json \
+  | jq -er '.metadata.items[] | select(.key == "ge-release-reports") | .value | select(. != "")')" \
+  || { echo "set-zero-release: ${instance} metadata names no ge-release-reports; apply Terraform" >&2; exit 1; }
+# Waiters on one subscription ack the reports they skip, so a hand release reads the metadata's name with -operator.
+[[ "${GE_RELEASE_READER:-operator}" == deployer ]] || reports+="-operator"
+
+# One root command on the VM over IAP as the caller's own login; Deploy's deployer has no SSH (deploy.yml).
+on_vm() {
+  env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS \
+    gcloud compute ssh "${instance}" --zone "${zone}" --tunnel-through-iap --quiet \
+    --ssh-flag=-oBatchMode=yes --command "$1" </dev/null
 }
 
-# Each write is its own attempt, so the poller retries a digest that failed for this commit.
+# Run the agent stopped for the write again; its start pass reads zero.json. A failed restart leaves `stopped` set
+# for the exit trap. The restart is queued, since ge-zero-release starts after ge-zero.service, whose start takes this lock.
+start_agent() {
+  if on_vm "sudo flock /run/ge-zero-swap.lock systemctl restart --no-block ge-zero-release"; then
+    stopped=""
+  else
+    echo "set-zero-release: could not restart ge-zero-release on ${instance}; a stopped agent takes no wake" >&2
+  fi
+}
+stopped=""
+trap '[[ -z "${stopped}" ]] || start_agent' EXIT
+trap 'exit 1' INT TERM
+
+# A container holding the VM's account can take the bucket's wake (release_events.tf), so the agent
+# stops, after any swap under way, until the write is made; any exit from here starts it again.
+stopped=1
+on_vm "sudo flock /run/ge-zero-swap.lock systemctl stop ge-zero-release" \
+  || echo "set-zero-release: could not stop ge-zero-release on ${instance}; the write still wakes it" >&2
+
+# Each write is its own attempt, so the agent retries a digest that failed for this commit.
 attempt="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 jq -cn --arg image "${image}" --arg commit "${commit}" --arg attempt "${attempt}" \
   '{image: $image, commit: $commit, attempt: $attempt}' | gcloud storage cp - "gs://${bucket}/zero.json"
+start_agent
 
-# A failed swap is not ended early: its report may be an earlier attempt's, and this attempt
-# retries on the next poll, so the timeout is the one failure path.
+# A failed swap is not ended early: a report may be an earlier attempt's, and the agent retries
+# a transient failure, so no report ends the wait early; the deadline or a broken stream does.
 want="running ${image} attempt ${attempt}"
-# Review (2026-12-17), shown invalid: a match read just after the deadline still passes. The VM wrote it, so
-# Zero runs the attempt, and refusing it is a new Deploy refusal (CLAUDE.md Code 14); a per-query timeout is
-# a cap with no incident on record (Code 12), as in scripts/sync_vm_startup.sh.
-deadline=$((SECONDS + TIMEOUT))
-last=""
-while ((SECONDS < deadline)); do
-  last="$(report)"
-  if [[ "${last}" == "${want}" ]]; then
-    echo "${last}"
-    exit 0
-  fi
-  # Compute Engine allows 10 guest-attribute queries a minute per VM and may drop an
-  # attribute being written past that (compute/docs/metadata/manage-guest-attributes).
-  sleep "${GE_ZERO_RELEASE_POLL_SECONDS:-10}"
-done
-echo "set-zero-release: ${instance} did not report ${want} within ${TIMEOUT}s; it last said: ${last:-nothing}" >&2
-exit 1
+GE_RELEASE_WAIT_TOKEN="$(gcloud auth print-access-token)" "${wait_report[@]}" "${reports}" \
+  --timeout "${TIMEOUT}" --text "${want}" \
+  || { echo "set-zero-release: ${instance} did not report ${want} within ${TIMEOUT}s" >&2; exit 1; }
