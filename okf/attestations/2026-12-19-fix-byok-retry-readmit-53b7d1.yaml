@@ -1,0 +1,80 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:04.443425Z"
+  kind: reread
+  status: pass
+  method: "Reread the user-funded route and retry passages against own_key_retry_prices, _retry_gateway_route, _clone_gateway_route and _create_run_group_attempt_replacement; rewrote the sentence that said every such retry is refused."
+  details: "A user-funded route retry (agent, operator run-group, automatic) now keeps its key and re-prices only when the quote is stale; regrades still refuse."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:04.443425Z"
+  kind: reread
+  status: pass
+  method: "Reread the user-funded route and retry passages against own_key_retry_prices, _retry_gateway_route, _clone_gateway_route and _create_run_group_attempt_replacement; rewrote the sentence that said every such retry is refused."
+  details: "A user-funded route retry (agent, operator run-group, automatic) now keeps its key and re-prices only when the quote is stale; regrades still refuse."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:06.479699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because jobs.py, run_group_retries.py or routers/run_groups.py changed. Searched each body for retry together with BYOK, own key, user-funded, price, quote, catalog and gateway route; no hit states the BYOK retry refusal or quote handling this diff changes. Bodies not otherwise read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:06.479699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because jobs.py, run_group_retries.py or routers/run_groups.py changed. Searched each body for retry together with BYOK, own key, user-funded, price, quote, catalog and gateway route; no hit states the BYOK retry refusal or quote handling this diff changes. Bodies not otherwise read."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:06.479699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because jobs.py, run_group_retries.py or routers/run_groups.py changed. Searched each body for retry together with BYOK, own key, user-funded, price, quote, catalog and gateway route; no hit states the BYOK retry refusal or quote handling this diff changes. Bodies not otherwise read."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:06.479699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because jobs.py, run_group_retries.py or routers/run_groups.py changed. Searched each body for retry together with BYOK, own key, user-funded, price, quote, catalog and gateway route; no hit states the BYOK retry refusal or quote handling this diff changes. Bodies not otherwise read."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:06.479699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because jobs.py, run_group_retries.py or routers/run_groups.py changed. Searched each body for retry together with BYOK, own key, user-funded, price, quote, catalog and gateway route; no hit states the BYOK retry refusal or quote handling this diff changes. Bodies not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:06.479699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because jobs.py, run_group_retries.py or routers/run_groups.py changed. Searched each body for retry together with BYOK, own key, user-funded, price, quote, catalog and gateway route; no hit states the BYOK retry refusal or quote handling this diff changes. Bodies not otherwise read."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:06.479699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because jobs.py, run_group_retries.py or routers/run_groups.py changed. Searched each body for retry together with BYOK, own key, user-funded, price, quote, catalog and gateway route; no hit states the BYOK retry refusal or quote handling this diff changes. Bodies not otherwise read."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:06.479699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because jobs.py, run_group_retries.py or routers/run_groups.py changed. Searched each body for retry together with BYOK, own key, user-funded, price, quote, catalog and gateway route; no hit states the BYOK retry refusal or quote handling this diff changes. Bodies not otherwise read."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:06.479699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because jobs.py, run_group_retries.py or routers/run_groups.py changed. Searched each body for retry together with BYOK, own key, user-funded, price, quote, catalog and gateway route; no hit states the BYOK retry refusal or quote handling this diff changes. Bodies not otherwise read."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:06.479699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because jobs.py, run_group_retries.py or routers/run_groups.py changed. Searched each body for retry together with BYOK, own key, user-funded, price, quote, catalog and gateway route; no hit states the BYOK retry refusal or quote handling this diff changes. Bodies not otherwise read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-byok-retry-readmit"
+  at: "2026-12-19T22:54:50.793746Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/retry-and-rerun.json gained one paragraph block. Searched the body for block id rules, retry-and-rerun and paragraph shape; the new block follows the existing id and paragraph form. Body not otherwise read."
