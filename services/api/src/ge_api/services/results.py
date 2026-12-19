@@ -82,6 +82,7 @@ from ge_api.services.bundles import harbor_content_digest_from_entries
 from ge_api.services.effective_effort import record_default_efforts
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
+    PROVIDER_DEFAULT,
     RETAINED_REASONING_EFFORTS_KEY,
     UnrecordedReason,
     configuration_columns,
@@ -1857,6 +1858,25 @@ class _TrialIngestionContext:
     labelled: set[str] = field(default_factory=set)
 
 
+async def _route_default_efforts(
+    session: AsyncSession,
+    evaluated: tuple[dict[str, Any], str] | UnrecordedReason,
+    agent_job_id: UUID | None,
+) -> tuple[str, ...]:
+    """For a run that named no level, the default its provider stated when the agent's
+    route froze (a regrade's source job): what the model ran at when no log says."""
+    if agent_job_id is None or isinstance(evaluated, UnrecordedReason):
+        return ()
+    if evaluated[0].get("reasoning_effort") != PROVIDER_DEFAULT:
+        return ()
+    default = await session.scalar(
+        sa.select(JobGatewayRoute.model_default_reasoning_effort).where(
+            JobGatewayRoute.job_id == agent_job_id
+        )
+    )
+    return (default,) if default else ()
+
+
 async def _checks_agent_lock(session: AsyncSession, job_id: UUID) -> bool:
     """Whether `_regrade_source_failure` reads the agent lock: a source-only regrade
     with no provenance decision, a decision stored only when the regrade is made."""
@@ -2877,6 +2897,11 @@ async def ingest_trial_result(
         if source_quantization_proven
         else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
     )
+    efforts_ran = evidence.reasoning_efforts or await _route_default_efforts(
+        session, evaluated, source_agent_job_id or job_id
+    )
+    if efforts_ran:
+        harbor_payload[RETAINED_REASONING_EFFORTS_KEY] = list(efforts_ran)
 
     retained = (
         dict(evidence.retained_metrics)
@@ -3111,9 +3136,7 @@ async def ingest_trial_result(
         logger.warning(
             "evaluation config unrecorded: %s (trial %s)", evaluated.value, trial_id
         )
-    elif await record_default_efforts(
-        session, evaluated[0], evaluated[1], evidence.reasoning_efforts
-    ):
+    elif await record_default_efforts(session, evaluated[0], evaluated[1], efforts_ran):
         context.labelled.add(evaluated[1])
     if _context is None:
         await notify_leaderboard_pages(session, configs=context.labelled)

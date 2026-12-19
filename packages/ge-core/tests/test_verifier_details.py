@@ -616,3 +616,55 @@ def test_a_new_companion_is_a_grader_file_by_its_row_alone(monkeypatch) -> None:
     assert is_grader_path("grading/rubric.json")
     assert is_grader_path("steps/review/grading/rubric.json")
     assert not is_grader_path("grading/notes.md")
+
+
+def _ctrf_report(*tests: dict) -> dict:
+    """A CTRF report with the keys pytest-json-ctrf 0.3.5 wrote for job 3dc3fe7a."""
+    return {
+        "results": {
+            "tool": {"name": "pytest", "version": "8.4.1"},
+            "summary": {"tests": len(tests), "passed": 0, "failed": 0},
+            "tests": [
+                {"duration": 0.1, "file_path": "test_outputs.py", "retries": 0, **test}
+                for test in tests
+            ],
+        }
+    }
+
+
+def test_a_ctrf_report_becomes_one_criterion_per_test(tmp_path: Path) -> None:
+    report = _ctrf_report(
+        {
+            "name": "test_outputs.py::TestPDFValid::test_output_file_valid",
+            "status": "passed",
+        },
+        {
+            "name": "test_outputs.py::test_claim",
+            "status": "failed",
+            "message": "assert 1 == 2",
+        },
+        {"name": "test_outputs.py::test_later", "status": "skipped"},
+    )
+    verifier = _trial(tmp_path, "ctrf.json", report)
+
+    rows = parse_reward_details(collect_verifier_details(verifier, task_dir=None))
+
+    assert [(r.criterion_name, r.passed, r.weight, r.raw) for r in rows] == [
+        ("test_outputs.py::TestPDFValid::test_output_file_valid", True, 1.0, "passed"),
+        ("test_outputs.py::test_claim", False, 1.0, "failed"),
+        ("test_outputs.py::test_later", False, 0.0, "skipped"),
+    ]
+    assert rows[1].reasoning == "assert 1 == 2"
+    assert {r.dimension for r in rows} == {"reward"}
+    assert all(r.kind == "programmatic" for r in rows)
+
+
+def test_a_ctrf_report_without_tests_or_with_an_unnamed_test_is_refused(
+    tmp_path: Path,
+) -> None:
+    for index, report in enumerate(
+        ({"results": {}}, _ctrf_report({"status": "passed"}))
+    ):
+        verifier = _trial(tmp_path / str(index), "ctrf.json", report)
+        with pytest.raises(InvalidVerifierDetails):
+            collect_verifier_details(verifier, task_dir=None)

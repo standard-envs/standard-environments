@@ -224,6 +224,45 @@ def _check_list(fields: CheckListFields) -> Converter:
     return convert
 
 
+#: A CTRF test status as a verdict; any other status (skipped, pending, other) ran
+#: no check, so its test is kept at weight 0 and counts toward nothing.
+CTRF_VERDICTS: Mapping[str, bool] = {"passed": True, "failed": False}
+
+
+def _ctrf(document: object, _companion: Mapping[str, Any] | None) -> dict[str, Any]:
+    """A CTRF test report (pytest-json-ctrf and others) as one criterion per test, its
+    failure message the reasoning; the task's own reward file stays the score."""
+    tests = _object(_object(document).get("results")).get("tests")
+    if not isinstance(tests, list):
+        raise InvalidVerifierDetails("a CTRF report needs results.tests")
+    criteria: list[dict[str, Any]] = []
+    for index, test in enumerate(tests, 1):
+        test = _object(test)
+        name, status = _text(test.get("name")), test.get("status")
+        if name is None or not isinstance(status, str):
+            raise InvalidVerifierDetails("a CTRF test needs a string name and status")
+        verdict = CTRF_VERDICTS.get(status)
+        criteria.append(
+            {
+                "id": f"{index}:{name}",
+                "name": name[:MAX_CHECK_NAME_CHARS],
+                "value": 1.0 if verdict else 0.0,
+                "weight": 0.0 if verdict is None else 1.0,
+                "raw": status,
+                "reasoning": _text(test.get("message")),
+            }
+        )
+    total = sum(criterion["weight"] for criterion in criteria)
+    earned = sum(c["value"] * c["weight"] for c in criteria)
+    return {
+        "reward": {
+            "score": earned / total if total > 0 else 0.0,
+            "kind": "programmatic",
+            "criteria": criteria,
+        }
+    }
+
+
 def _finite(value: object, field: str) -> float:
     """*value* as a finite float; anything else, a number too large included, is
     refused as invalid details, since ingest catches no other error."""
@@ -342,6 +381,7 @@ VERIFIER_DETAIL_FORMATS: tuple[VerifierDetailFormat, ...] = (
             )
         ),
     ),
+    VerifierDetailFormat("ctrf.json", None, _ctrf),
 )
 
 

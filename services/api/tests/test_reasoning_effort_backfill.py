@@ -11,6 +11,7 @@ import pytest
 from ge_api.db.tables import Trial
 from ge_api.services.reasoning_effort_backfill import (
     logging_harnesses,
+    needs_no_log,
 )
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 
@@ -45,3 +46,19 @@ def _resolver(folders: dict[UUID, Path], tmp_path: Path):
 def test_a_harness_without_log_fields_is_never_selected(harness) -> None:
     """Only registry rows naming effort log fields are read."""
     assert harness not in logging_harnesses()
+
+
+@pytest.mark.parametrize(
+    ("retained", "harness", "unread"),
+    [
+        ([], "claude-code", True),
+        (None, "pi", True),
+        (None, "claude-code", False),
+        (["high"], "pi", False),
+    ],
+)
+def test_a_trial_takes_its_routes_level_unread_only_where_no_log_can_name_one(
+    retained, harness, unread
+) -> None:
+    """Logs already read with no level, or a harness writing none: the route answers."""
+    assert needs_no_log(retained, harness, logging_harnesses()) is unread

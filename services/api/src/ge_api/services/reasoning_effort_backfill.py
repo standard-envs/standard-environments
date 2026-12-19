@@ -1,4 +1,4 @@
-"""Store the level each default trial's own session log states."""
+"""Store the level each default trial ran at: its session log's, else its route's."""
 
 from __future__ import annotations
 
@@ -14,7 +14,12 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import ConfigurationObservedEfforts, Trial
+from ge_api.db.tables import (
+    ConfigurationObservedEfforts,
+    JobGatewayRoute,
+    JobSubmission,
+    Trial,
+)
 from ge_api.services.effective_effort import record_observed_efforts
 from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
@@ -63,9 +68,33 @@ def logging_harnesses() -> list[str]:
     return sorted({r.harness for r in rows if r.harness})
 
 
+def route_default() -> sa.ScalarSelect[Any]:
+    """The default the agent's route froze with: the regrade's source job's, else the
+    trial's own job's, by primary key."""
+    source = (
+        sa.select(JobSubmission.source_agent_job_id)
+        .where(JobSubmission.job_id == Trial.job_id)
+        .correlate(Trial)
+        .scalar_subquery()
+    )
+    return (
+        sa.select(JobGatewayRoute.model_default_reasoning_effort)
+        .where(JobGatewayRoute.job_id == sa.func.coalesce(source, Trial.job_id))
+        .correlate(Trial)
+        .scalar_subquery()
+    )
+
+
+def needs_no_log(retained: object, agent_name: str, harnesses: list[str]) -> bool:
+    """Whether a routed trial takes its route's level unread: its logs were read and
+    stated none, or its harness writes no level to read."""
+    return retained == [] or (retained is None and agent_name not in harnesses)
+
+
 def _default_trials(harnesses: list[str]) -> tuple[Any, ...]:
     """A default request with no level stored on a logging harness (an empty list means
-    the logs were read), or with stored levels its digest does not hold yet."""
+    the logs were read), or none stored where its route states one, or with stored
+    levels its digest does not hold yet."""
     stored = Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY]
     # A digest row ends the copy: one default trial retains a level (2026-11-09) and
     # ingest records the rest, so no digest has a second level left to merge.
@@ -80,9 +109,16 @@ def _default_trials(harnesses: list[str]) -> tuple[Any, ...]:
         Trial.agent_name.in_(harnesses),
         ~Trial.harbor_payload.has_key(RETAINED_REASONING_EFFORTS_KEY),
     )
+    routed = sa.and_(
+        route_default().is_not(None),
+        sa.or_(
+            stored == sa.text("'[]'::jsonb"),
+            ~Trial.harbor_payload.has_key(RETAINED_REASONING_EFFORTS_KEY),
+        ),
+    )
     return (
         Trial.evaluation_config["reasoning_effort"].astext == PROVIDER_DEFAULT,
-        sa.or_(unread, uncopied),
+        sa.or_(unread, uncopied, routed),
     )
 
 
@@ -167,9 +203,10 @@ async def backfill_reasoning_efforts(
     dry_run: bool = False,
     concurrency: int = READ_CONCURRENCY,
 ) -> ReasoningEffortBackfillReport:
-    """Read each default trial's session logs a page at a time and store the levels
-    they state on the trial and its digest; `dry_run` reads and reports only."""
-    where = _default_trials(logging_harnesses())
+    """Store each default trial's levels a page at a time, on the trial and its digest:
+    its logs', else its route's stated default; `dry_run` reads and reports only."""
+    harnesses = logging_harnesses()
+    where = _default_trials(harnesses)
     found: list[UUID] = []
     none_stated: list[UUID] = []
     unreadable: list[UUID] = []
@@ -183,6 +220,7 @@ async def backfill_reasoning_efforts(
             Trial.agent_name,
             Trial.evaluation_config_digest,
             Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("retained"),
+            route_default().label("route"),
         ).where(*where)
         if cursor is not None:
             query = query.where(Trial.trial_id > cursor)
@@ -191,7 +229,12 @@ async def backfill_reasoning_efforts(
             break
         # A slow artifact read must not hold the page's transaction open.
         await session.commit()
-        to_read = [row for row in rows if not row.retained]
+        unread = {
+            row.trial_id
+            for row in rows
+            if row.route and needs_no_log(row.retained, row.agent_name, harnesses)
+        }
+        to_read = [r for r in rows if not r.retained and r.trial_id not in unread]
         read = dict(
             zip(
                 (row.trial_id for row in to_read),
@@ -210,7 +253,10 @@ async def backfill_reasoning_efforts(
                     )
                     await _commit_row(session, row.evaluation_config_digest, added)
                 continue
-            levels = read[row.trial_id]
+            # The route states what ran when no log names a level.
+            levels = {row.route} if row.trial_id in unread else read[row.trial_id]
+            if row.route and not isinstance(levels, BaseException) and not levels:
+                levels = {row.route}
             if isinstance(levels, BaseException):
                 logger.error(
                     "effort backfill read failed for %s: %s", row.trial_id, levels

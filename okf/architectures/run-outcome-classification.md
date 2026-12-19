@@ -1282,12 +1282,16 @@ in the model slug (`-high`), which `effort_for_slug` reads, so it needs no log. 
 sent; a default as the level its run group ran at, `Mixed (a, b)` when the digests one row pools
 differ, else `default effort`. `reasoning_effort` keeps meaning the request, and every match
 (rounds, campaigns, model-group matching, round completion) still reads it; the digest, stored
-configuration and `completed_rounds` do not move. A default Codex run states no level in its log,
-and OpenCode, Pi and trials whose retained files were purged have none to read, so they show
-`default effort`; the completed-runs view's old "Not recorded" for an unresolved default now
-reads the same. `ge-ingest backfill-reasoning-efforts` reads the existing default trials a few at
-a time (`--dry-run`, `--limit`, `--after`, `--concurrency`), stores each trial's levels, fills the
-digest rows, then marks every stored page that shows a default effort for a rebuild. Job ingest,
+configuration and `completed_rounds` do not move. When no log states a level (a default Codex
+run, OpenCode, Pi, purged files), ingest takes the level the agent's route froze at submission:
+`job_gateway_routes.model_default_reasoning_effort`, the provider catalog's default for that model.
+A regrade reads it from its source job. This holds for every API-key, own-key and catalog route.
+Only a run whose route states none shows `default effort`, and the completed-runs view's old "Not
+recorded" for an unresolved default reads the same. `ge-ingest backfill-reasoning-efforts` reads the existing
+default trials a few at a time (`--dry-run`, `--limit`, `--after`, `--concurrency`), stores each
+trial's levels (its logs', else its route's, with no file read where its logs stated none or its
+harness writes none), fills the digest rows, then marks every stored page that shows a default
+effort for a rebuild. Job ingest,
 a replay, this command and the worker-start re-key also wake the dataset leaderboards that show a
 configuration that gained a level ([live-events.md](live-events.md)). A trial that
 already holds levels is not read again; they are copied to its digest. A replay records a trial's
@@ -2539,7 +2543,14 @@ could turn an error made of such characters into no error. PinchBench's
 (`breakdown`, `score`, `notes`, `judge`, `judge_model`, as `pb_grade.py` writes them in the
 `pinchbench-grader` image). Until that row existed its trials showed a score with nothing
 behind it, though the grader had written four scores and the judge's notes (trial
-`e3e9887a`, task `pinchbench/humanizer`).
+`e3e9887a`, task `pinchbench/humanizer`). `ctrf.json`, the CTRF test report pytest's
+`pytest-json-ctrf` and other runners write beside a pass-or-fail `reward.txt`, is the last row
+(`_ctrf`): each `results.tests` entry becomes a programmatic criterion named by the test, `raw` its
+status, its failure `message` the reasoning; `passed` and `failed` weigh 1 and any other status
+(skipped, pending, other) weighs 0. The task's reward file stays the score. Until that row
+existed every pytest-graded task showed a score with no rubric (trial `ec1de365`, task
+`benchflow/court-form-filling`: 3 of 5 tests passed, reward 0); CTRF criteria carry no
+description, so `verifier-details-backfill` selects those trials again on a later run.
 
 Ingestion finds the task by the basename of the trial config's task path (`results._task_dir`):
 first among the job's own stored tasks (`_task_trees`), then, only when a caller names a
