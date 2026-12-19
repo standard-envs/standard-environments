@@ -112,7 +112,7 @@ jobs:
           GE_RELEASES_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for image in control-plane web plugin-run; do
+          for image in runtime control-plane web plugin-run; do
             uv run python scripts/build_hosted_image.py "$image" \
               --image-version "sha-${COMMIT}" --reuse --json | tail -n 1 > "$RUNNER_TEMP/$image.json"
           done

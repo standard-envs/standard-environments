@@ -1827,11 +1827,7 @@ def test_with_zero_off_the_web_releases_alone(tmp_path: Path, zero: str) -> None
 def test_both_workflows_build_the_zero_image(filename: str) -> None:
     """Zero is built on merge like the other release images."""
     text = (WORKFLOWS / filename).read_text()
-    images = (
-        "runtime control-plane web plugin-run"
-        if filename == "build-images.yml"
-        else "control-plane web plugin-run"
-    )
+    images = "runtime control-plane web plugin-run"
     assert f"for image in {images}; do" in text
     assert 'build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse' in text
 
