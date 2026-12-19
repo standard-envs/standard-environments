@@ -410,6 +410,10 @@ async def test_harbor_dataset_publish_refreshes_canonical_task_counts(
         harbor_dataset_publish, "_mark_publication_current", AsyncMock()
     )
     monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.publication_trial_families",
+        AsyncMock(return_value=({("fork", "child")}, {("other", "co-run")})),
+    )
+    monkeypatch.setattr(
         publication_ranking,
         "publication_families_for_name",
         AsyncMock(return_value=prior),
@@ -493,15 +497,18 @@ async def test_harbor_dataset_publish_refreshes_canonical_task_counts(
     out_id = await publisher._publish_locked(
         session,  # type: ignore[arg-type]
         validated,  # type: ignore[arg-type]
-        SimpleNamespace(tasks=[SimpleNamespace(metadata=task_obj)], components=[]),
+        SimpleNamespace(
+            tasks=[SimpleNamespace(metadata=task_obj, digest="sha256:" + "2" * 64)],
+            components=[],
+        ),
         SimpleNamespace(components=[], private_apps=[]),  # type: ignore[arg-type]
     )
     assert out_id == dataset_id
     # The ingest locks every member row the publish locks later, before its writes.
     (indexed,) = ingest.await_args_list
-    families = {("mercor", "task-1")} | prior
+    families = {("mercor", "task-1"), ("fork", "child")} | prior
     assert fork_lookup.await_args.args[1] == families
-    assert indexed.kwargs["member_families"] == families | forks
+    assert indexed.kwargs["member_families"] == families | forks | {("other", "co-run")}
     lock_members.assert_awaited_once_with(
         session, families=families | forks, dataset_ids=[dataset_id]
     )
