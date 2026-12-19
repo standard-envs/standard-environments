@@ -116,23 +116,23 @@ export function selectExamples(attempts: Attempt[], filters: Filters) {
   }
   const ordered = [...attempts].sort((a, b) => b.reward - a.reward || a.trial.localeCompare(b.trial));
   for (const row of ordered) {
-    if ((filters.model && filters.model !== row.model) || (filters.harness && filters.harness !== row.harness)) {
-      skip(row, "Model or harness filter");
-      continue;
-    }
     if (used.has(row.trial)) {
       skip(row, "Duplicate trial");
       continue;
     }
     used.add(row.trial);
     const taskKey = JSON.stringify([row.task, row.digest]);
-    const group = groups.get(taskKey) ?? [];
-    group.push(row);
     const transcript = JSON.stringify([taskKey, row.judge, signature(row.messages)]);
     const scores = grades.get(transcript) ?? new Set<string>();
     scores.add(JSON.stringify([row.reward, row.solved]));
     grades.set(transcript, scores);
     conflicts.set(row, scores);
+    if ((filters.model && filters.model !== row.model) || (filters.harness && filters.harness !== row.harness)) {
+      skip(row, "Model or harness filter");
+      continue;
+    }
+    const group = groups.get(taskKey) ?? [];
+    group.push(row);
     groups.set(taskKey, group);
   }
   const emitted = new Set<string>();

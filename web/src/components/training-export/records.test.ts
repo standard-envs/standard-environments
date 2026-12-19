@@ -88,3 +88,16 @@ it("never uses the same winning transcript in two pairs", () => {
   expect(result.examples).toHaveLength(1);
   expect(result.issues).toContainEqual({ trial: "retry", task: "inventory", reason: "Duplicate conversation" });
 });
+
+it("checks conflicting grades across models and harnesses before filtering", () => {
+  const conflict = { ...failed, messages: attempt.messages, model: "second", harness: "other" };
+  for (const format of ["SFT", "DPO"] as const) {
+    for (const filter of [{ model: "model" }, { harness: "harness" }]) {
+      const result = selectExamples([attempt, conflict, failed], { ...options, format, ...filter });
+      expect(result.examples).toHaveLength(0);
+      expect(result.issues).toContainEqual({
+        trial: "good", task: "inventory", reason: "Conflicting grades for the same conversation",
+      });
+    }
+  }
+});

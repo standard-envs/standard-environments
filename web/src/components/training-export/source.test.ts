@@ -61,8 +61,10 @@ it("does not read trials outside the selection or current group jobs", async () 
 
 it("checks evidence again without adding new attempts and refuses lost access", async () => {
   const { attempts } = await loadExport(scope, [task.id], source, signal);
-  expect(await verifyExport(scope, attempts, source, signal)).toBe(true);
   expect(api.runs).toHaveBeenCalledTimes(2);
+  expect(await verifyExport(scope, attempts, source, signal)).toBe(true);
+  expect(api.runs).toHaveBeenLastCalledWith([task.id], 1, expect.any(AbortSignal), 0);
+  expect(api.trial.mock.calls.map(([id]) => id)).toEqual(["failed", "success", "success"]);
   api.trial.mockResolvedValue({ ...trial, can_analyze: false });
   await expect(verifyExport(scope, attempts, source, signal)).rejects.toThrow(/Unavailable/);
   expect(api.file).toHaveBeenCalledTimes(2);
@@ -75,4 +77,16 @@ it("keeps missing files and inconsistent grades out of the preview", async () =>
   const result = await loadExport(scope, [task.id], source, signal);
   expect(result.issues.at(-1)?.reason).toBe("Inconsistent reward");
   expect(api.file).toHaveBeenCalledTimes(1);
+});
+
+it.each(["scoresUpdating", "scoresStale"])("invalidates a download when %s changes but the trial grade does not", async (flag) => {
+  const { attempts } = await loadExport(scope, [task.id], source, signal);
+  api.runs.mockResolvedValue(new Map([[task.id, { items: [], [flag]: true }]]));
+  await expect(verifyExport(scope, attempts, source, signal)).rejects.toThrow(/Grades/);
+});
+
+it("reports progress as each trial finishes, including failed attempts", async () => {
+  const report = vi.fn();
+  await loadExport(scope, [task.id], source, signal, report);
+  expect(report.mock.calls).toEqual([[1], [2]]);
 });

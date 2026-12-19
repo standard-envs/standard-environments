@@ -1,6 +1,7 @@
 import { fetchApiTrial } from "@/data/client";
 import { fetchTrialFileDownload } from "@/data/trial-stream";
-import { fetchTaskRunBatch } from "@/data/runs-client";
+import { createTaskRunPageLoader } from "@/data/task-run-page-loader";
+import { fetchTaskRunBatch, type TaskRunBatchPage } from "@/data/runs-client";
 import { fetchRunGroup } from "@/data/run-groups-client";
 import { fetchCampaignTasks } from "@/data/campaigns-client";
 import { fetchCustomBenchmarkMembers } from "@/data/custom-benchmarks-client";
@@ -76,8 +77,17 @@ async function readAttempt(task: CorpusTask, id: string, viewer: string, signal:
   };
 }
 
+/** A retained trial can still report the previous reward while a task is being regraded. */
+function settled(page: TaskRunBatchPage | undefined): TaskRunBatchPage {
+  if (!page || page.scoresStale || page.scoresUpdating) throw new Error("Grades unavailable or changing. Try again once settled.");
+  return page;
+}
+
 /** Snapshot submitted trials once on demand. Only reviewed task versions reach the artifact reader. */
-export async function loadExport(scope: Scope, ids: readonly string[] | undefined, source: Source, signal: AbortSignal): Promise<Snapshot> {
+export async function loadExport(
+  scope: Scope, ids: readonly string[] | undefined, source: Source, signal: AbortSignal,
+  onProgress?: (trials: number) => void,
+): Promise<Snapshot> {
   const tasks = await members(scope, signal);
   const jobs = await sourceJobs(source, signal);
   const picks = new Set(ids ?? tasks.keys());
@@ -90,8 +100,7 @@ export async function loadExport(scope: Scope, ids: readonly string[] | undefine
     }
     const seen = new Set<string>();
     for (let offset = 0; ; ) {
-      const page = (await fetchTaskRunBatch([id], 20, signal, offset))?.get(id);
-      if (!page || page.scoresStale || page.scoresUpdating) throw new Error("Grades unavailable or changing. Try again once settled.");
+      const page = settled((await fetchTaskRunBatch([id], 20, signal, offset))?.get(id));
       for (const run of page.items) {
         if (jobs && !jobs.has(run.jobId)) continue;
         if (run.submittedBy !== scope.viewer) {
@@ -111,6 +120,7 @@ export async function loadExport(scope: Scope, ids: readonly string[] | undefine
             const reason = error instanceof Error && error.constructor === Error ? error.message : "Missing or unreadable trial evidence";
             snapshot.issues.push({ task: task.name, trial, reason });
           }
+          onProgress?.(snapshot.trials);
         }
       }
       if (!page.hasMore) break;
@@ -132,5 +142,9 @@ export async function verifyExport(scope: Scope, rows: Attempt[], source: Source
     const current = await readAttempt(task, row.trial, scope.viewer, signal);
     if (JSON.stringify(current) !== JSON.stringify(row)) return false;
   }
+  // Read task-wide grade flags last. Later attempts never become candidates for this download.
+  const loadPage = createTaskRunPageLoader();
+  const ids = new Set(rows.map((row) => row.task));
+  await Promise.all([...ids].map((id) => loadPage(id, 1, signal, 0).then(settled)));
   return true;
 }

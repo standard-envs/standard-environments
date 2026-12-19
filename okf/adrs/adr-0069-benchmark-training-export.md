@@ -24,12 +24,12 @@ related:
 
 A readable file alone establishes no right to train on it. The submitter confirms reuse rights and excludes held-out tasks. The catalog has no machine-readable training split or reuse grant. The drawer restricts input to the benign task digests and tool names in `reviewed.json`. A fork must match the reviewed digest. The registry also supplies the family for validation. Other versions, including offensive and cryptanalytic tasks, stay outside the export.
 
-The reader checks task and job identity, submitter, analysis access, completion, per-trial reward and judge. It drops failed, refused, missing and inconsistent attempts. The converter takes visible text and matched tool calls and observations from consecutive ATIF v1 steps. It masks recognized secrets and discards extra fields. A person must still check embedded private data and verify that the destination accepts the tool format. No original tool schemas or exact tokenizer measurements are available.
+The reader checks task and job identity, submitter, analysis access, completion, per-trial reward and judge. It counts each attempt as it finishes reading it, including excluded attempts. It drops failed, refused, missing and inconsistent attempts. A model or harness filter cannot hide conflicting grades for the same conversation and judge. The converter takes visible text and matched tool calls and observations from consecutive ATIF v1 steps. It masks recognized secrets and discards extra fields. A person must still check embedded private data and verify that the destination accepts the tool format. No original tool schemas or exact tokenizer measurements are available.
 
 ## Files and reproducibility
 
 SFT keeps solved conversations. DPO compares a solved example with a distinct lower-scoring answer under the same task version, prompt, harness, judge and reward dimension. Each record contains the prefix once and both continuations. The reviewer decides whether the score difference reflects a preference.
 
-The optional split assigns whole families in sorted order. The manifest lists the resulting split, line and trial provenance separately. Before saving, the drawer rereads membership and the included evidence. If a record changes or access fails, the user must preview again. Later attempts cannot enter an existing preview.
+The optional split assigns whole families in sorted order. The manifest lists the resulting split, line and trial provenance separately. Before saving, the drawer rereads membership and the included evidence. A last batch read checks whether any included task has stale or updating grades. If so, or if a record changes or access fails, the user must preview again. Later attempts cannot enter an existing preview.
 
 This design uses browser memory proportional to the selected traces and reads included files twice. It makes no claim about acceptance by a particular trainer.

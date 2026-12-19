@@ -9,6 +9,7 @@ vi.mock("./source", () => ({ loadExport: vi.fn(), verifyExport: vi.fn() }));
 afterEach(cleanup);
 
 it("shows tool arguments and results on both sides and resets approval on removal", async (context) => {
+  const showModal = HTMLDialogElement.prototype.showModal;
   context.onTestFinished(installTestDialog());
   const attempts = ["mugs", "cups"].map((item, index) => ({
     job: "job", task: "task", name: "inventory", family: "stock", trial: item,
@@ -22,6 +23,7 @@ it("shows tool arguments and results on both sides and resets approval on remova
   }));
   vi.mocked(loadExport).mockResolvedValue({ attempts, issues: [], tasks: 1, trials: 2 });
   render(<TrainingExport scope={{ name: "Stock", id: "list", custom: true, viewer: "me", total: 1 }} close={vi.fn()} />);
+  expect(HTMLDialogElement.prototype.showModal).toBe(showModal);
   fireEvent.click(screen.getByText("DPO"));
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(screen.getByText("Preview dataset"));

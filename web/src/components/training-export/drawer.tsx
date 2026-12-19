@@ -97,7 +97,9 @@ export function TrainingExport({ scope, close }: { scope: Scope; close: () => vo
     setError("");
     setBusy("Reading graded attempts…");
     try {
-      const result = await loadExport(scope, ids, source, controller.signal);
+      const result = await loadExport(scope, ids, source, controller.signal, (count) => {
+        setBusy(`Checked ${count} graded ${count === 1 ? "trial" : "trials"}…`);
+      });
       if (!controller.signal.aborted) setSnapshot(result);
     } catch {
       setError("Could not load this selection. Check source access, the ID and whether grades have settled.");
