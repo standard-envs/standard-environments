@@ -844,6 +844,8 @@ async def test_publish_plans_jobs_its_membership_trigger_will_queue(
         )
         if "WITH RECURSIVE" in sql:
             assert digest in sql and "forked_from_digest" in sql and "trials" in sql
+            # A deleted root may still have forks. Seed from the incoming bytes.
+            assert "unnest(" in sql.split("UNION")[0]
             return _result([(*fork, job)])
         if "run_group_attempt_executions" in sql and str(job) in sql:
             return _result([other])

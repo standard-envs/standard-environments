@@ -213,20 +213,17 @@ async def publication_trial_families(
         return set(), set()
     # Match canonical_dataset_tasks.score_refresh_insert (20261028_reward_is_a_mean).
     # The queue itself cannot show these trials until after membership insertion.
-    tree = (
-        sa.select(Task.task_id, Task.digest)
-        .where(Task.digest == sa.any_(text_array(digests)))
-        .cte("tree", recursive=True)
+    # A deleted root can still have forks when ingest restores it.
+    tree = sa.select(sa.func.unnest(text_array(digests)).label("digest")).cte(
+        "tree", recursive=True
     )
     tree = tree.union(
-        sa.select(Task.task_id, Task.digest).join(
-            tree, Task.forked_from_digest == tree.c.digest
-        )
+        sa.select(Task.digest).join(tree, Task.forked_from_digest == tree.c.digest)
     )
     rows = (
         await session.execute(
             sa.select(Task.org, Task.name, Trial.job_id)
-            .join(tree, Task.task_id == tree.c.task_id)
+            .join(tree, Task.digest == tree.c.digest)
             .join(Trial, Trial.task_id == Task.task_id)
             .distinct()
         )
