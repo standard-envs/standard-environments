@@ -829,13 +829,13 @@ is absent, the launch UI clears any prior route and requires an explicit matchin
 credential instead of silently falling back. A user-funded route is offered only to harnesses with retained
 LiteLLM delivery proof. Since 2026-12-19 a retry of a user-funded route (an agent retry,
 an operator run-group retry or an automatic one) keeps the source's key, model, alias and
-protocol and takes its quote from `own_key_retry_prices` (`jobs.py`): the source's quote
-while it is under `PRICE_MAX_AGE` on the same key secret, else `admit_own_key_price`
-against the key's list (one `ModelAdmission` per retry batch, which also remembers a
-failed listing so later slots skip it), else, when that list cannot be read
-(`OwnKeyCatalogUnreadable`, retryable or not) or lists the model with no token rates while
-the source had them, the source's quote again with the key's current secret, since the
-key's owner knows its price. A key that is no longer runnable, or a model its list no
+protocol and takes its quote from `own_key_retry_prices` (`jobs.py`). It keeps the
+source's quote while that quote is under `PRICE_MAX_AGE` and the key secret is unchanged.
+Otherwise it prices the model from the key's list with `admit_own_key_price`, sharing one
+`ModelAdmission` per retry batch, which also remembers a failed listing so later slots
+skip it. When that list cannot be read (`OwnKeyCatalogUnreadable`, retryable or not), or
+lists the model with no token rates while the source had them, the retry keeps the
+source's quote with the key's current secret, since the key's owner knows its price. A key that is no longer runnable, or a model its list no
 longer offers, is refused. Before this every such retry was refused with "BYOK retries
 require a fresh model admission". Regrades of a user-funded route still refuse, and so
 does the automatic retry of one that failed while grading (a grader regrade): a regrade

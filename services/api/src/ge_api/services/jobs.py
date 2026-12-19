@@ -1834,7 +1834,7 @@ async def own_key_retry_prices(
     admission: ModelAdmission | None = None,
 ) -> dict[str, Any]:
     """An own-key replacement's quote: the source's while fresh on the same key, else
-    the key's listed price now, or the source's when that list is unreadable or bare."""
+    the key's price now, or the source's when the list is unreadable or has no rates."""
     assert source.credential_id is not None  # `is_byok` means a credential is named
     credential = await read_credential(
         session, credential_id=source.credential_id, user_id=user_id
@@ -1879,7 +1879,7 @@ async def own_key_retry_prices(
     if price is None or (
         price.input_cost_per_token is None and source.input_cost_per_token is not None
     ):
-        # Known rates beat none: an unreadable or unpriced list never blocks a retry.
+        # Keep the source's rates: an unreadable or unpriced list never blocks a retry.
         return {
             **own_key_route_prices(source),
             "credential_secret_ref": credential.secret_ref,
