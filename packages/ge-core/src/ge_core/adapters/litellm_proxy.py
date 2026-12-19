@@ -365,6 +365,12 @@ class LiteLlmProxyClient:
         self._timeout = timeout_seconds
         self._identity_token_provider = identity_token_provider
 
+    @property
+    def saved_key_write_timeout(self) -> float:
+        """Allow identity and HTTP for each PATCH, POST and fallback PATCH.
+        Keep the four-timeout window for gateways without an identity provider."""
+        return self._timeout * (6 if self._identity_token_provider is not None else 4)
+
     async def is_ready(self) -> bool:
         try:
             response = await self._request("GET", "/health/readiness")

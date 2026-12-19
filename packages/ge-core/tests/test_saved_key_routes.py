@@ -205,6 +205,34 @@ async def test_two_first_calls_at_once_both_end_with_the_key_held(
     assert [method for method, _, _ in seen] == ["PATCH", "POST", "PATCH"]
 
 
+async def test_write_budget_covers_identity_for_each_credential_request() -> None:
+    """Every request in the create-race fallback can need a fresh identity token."""
+    phases: list[str] = []
+    responses = iter([404, 500, 200])
+
+    async def identity() -> str:
+        """Record each invocation without assuming a cache hit."""
+        phases.append("identity")
+        return "fixture"
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Force the conflicting create and final overwrite."""
+        phases.append(request.method)
+        return httpx.Response(next(responses), json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test",
+            master_key="key",
+            http=http,
+            identity_token_provider=identity,
+            timeout_seconds=2.5,
+        )
+        await proxy.set_named_credential(CREDENTIAL_NAME, {}, info={})
+    assert phases == ["identity", "PATCH", "identity", "POST", "identity", "PATCH"]
+    assert proxy.saved_key_write_timeout == 15.0
+
+
 async def test_retiring_blanks_the_credential_and_never_deletes_it(
     tmp_path: Path,
 ) -> None:
@@ -242,11 +270,16 @@ async def test_saved_key_writes_use_the_selected_gateway(tmp_path: Path) -> None
             ),
             retired_proxies=[
                 LiteLlmProxyClient(
-                    base_url="https://old.test", master_key="key", http=http
+                    base_url="https://old.test",
+                    master_key="key",
+                    http=http,
+                    timeout_seconds=2.5,
                 )
             ],
             secrets=LocalFileSecretStore(tmp_path / "secrets"),
         )
+        assert lifecycle.saved_key_write_timeout("https://old.test") == 10
+        assert lifecycle.saved_key_write_timeout("https://live.test") == 40
         await lifecycle.hold_saved_key(
             CREDENTIAL_NAME,
             _route(),

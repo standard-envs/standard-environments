@@ -10,7 +10,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -247,6 +247,120 @@ def _saved_key_state(credential: UserCredential) -> tuple[str, str, bool]:
     return credential.label, credential.fingerprint, credential.revoked_at is not None
 
 
+class _SavedKeyWritePending(Exception):
+    """First use must wait for another attempt or worker cleanup."""
+
+
+async def _finish_first_use(session: AsyncSession, ask_id: int) -> None:
+    """Commit any replacement sync with removal of the completed write."""
+    await session.execute(
+        sa.delete(GatewaySyncAsk).where(GatewaySyncAsk.ask_id == ask_id)
+    )
+    await session.commit()
+
+
+async def _retire_first_use(
+    session: AsyncSession,
+    lifecycle: GatewayRouteLifecycle,
+    credential: UserCredential,
+    name: str,
+    ask_id: int,
+) -> None:
+    """Keep the original write for retry if cleanup fails after a concurrent drain."""
+    try:
+        replacement_queued = await _retire_written_name(
+            session,
+            lifecycle,
+            credential,
+            name,
+            lifecycle.gateway_id,
+            queue_replacement=True,
+            first_use=True,
+        )
+    except Exception as exc:
+        _log_pending(f"saved-key write {ask_id}", exc)
+        # The worker can already have deleted this settled ask.
+        if (
+            await session.scalar(
+                sa.select(GatewaySyncAsk.ask_id).where(GatewaySyncAsk.ask_id == ask_id)
+            )
+            is None
+        ):
+            session.add(
+                GatewaySyncAsk(
+                    kind="saved_key_write",
+                    subject=str(credential.credential_id),
+                    gateway_id=lifecycle.gateway_id,
+                    saved_key_name=name,
+                    hold_deadline_at=sa.func.clock_timestamp(),
+                    write_settled_at=datetime.now(UTC),
+                )
+            )
+        await session.commit()
+        raise _SavedKeyWritePending from None
+    if replacement_queued:
+        await _finish_first_use(session, ask_id)
+        raise _SavedKeyWritePending
+
+
+async def _hold_first_use(
+    session: AsyncSession,
+    lifecycle: GatewayRouteLifecycle,
+    credential: UserCredential,
+    name: str,
+    hold: Callable[..., Awaitable[None]],
+) -> int:
+    """Commit the write before I/O and fit the hold inside its database deadline."""
+    gateway_id = lifecycle.gateway_id
+    timeout = lifecycle.saved_key_write_timeout(gateway_id)
+    ask = GatewaySyncAsk(
+        kind="saved_key_write",
+        subject=str(credential.credential_id),
+        gateway_id=gateway_id,
+        saved_key_name=name,
+        hold_deadline_at=sa.func.clock_timestamp() + timedelta(seconds=timeout),
+    )
+    session.add(ask)
+    await session.flush()
+    ask_id = ask.ask_id
+    await session.commit()
+    loop = asyncio.get_running_loop()
+    before_read = loop.time()
+    remaining = await session.scalar(
+        sa.select(
+            sa.extract(
+                "epoch", GatewaySyncAsk.hold_deadline_at - sa.func.clock_timestamp()
+            )
+        ).where(GatewaySyncAsk.ask_id == ask_id)
+    )
+    await session.commit()
+    deadline = before_read + float(remaining or 0)
+    if loop.time() >= deadline:
+        raise _SavedKeyWritePending
+
+    try:
+        async with asyncio.timeout_at(deadline):
+            await hold(gateway_id=gateway_id)
+    except Exception as exc:
+        # A lost reply can hide an overwrite of a newer value under the same
+        # name. The named cleanup leaves live names alone, so sync the value too.
+        session.add(GatewaySyncAsk(kind="saved_key", subject=ask.subject))
+        error: Exception | None = exc
+    else:
+        error = None
+    await session.execute(
+        sa.update(GatewaySyncAsk)
+        .where(GatewaySyncAsk.ask_id == ask_id)
+        .values(write_settled_at=datetime.now(UTC))
+    )
+    await session.commit()
+    if error is not None:
+        await _retire_first_use(session, lifecycle, credential, name, ask_id)
+        await session.commit()
+        raise error
+    return ask_id
+
+
 async def _apply(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
@@ -257,9 +371,9 @@ async def _apply(
     *,
     all_gateways: bool = False,
     first_use: bool = False,
-) -> None:
-    """Write this saved key's current state to LiteLLM and record it on *held*; a
-    name is recorded before a key lands under it, so a later settle can blank it."""
+) -> int | None:
+    """Record the name before the key lands so a later settle can blank it.
+    Return the ask ID for a first-use hold that needs a reread."""
     name, fingerprint, revoked = _saved_key_state(credential)
     owner = credential.user_id
     old = held.synced_name
@@ -291,10 +405,10 @@ async def _apply(
         # blank because another live key has the name would keep this revoked value
         # serving it: the hook asks the API only about a blank or missing credential.
         if first_use:
-            return
+            return None
         await retire(stale | {name})
         held.retired_at = now
-        return
+        return None
     secret_ref = credential.secret_ref
     # A key saved since under an old name is held again on its next call.
     if not first_use:
@@ -304,27 +418,23 @@ async def _apply(
         await session.commit()
     secret = await store.get(secret_ref)
     credential_name = saved_key_credential_name(owner, name)
-    try:
-        error = await _fan_out(
-            gateways,
-            partial(
-                lifecycle.hold_saved_key, credential_name, route, SecretStr(secret)
-            ),
-        )
+    hold = partial(lifecycle.hold_saved_key, credential_name, route, SecretStr(secret))
+    ask_id = None
+    if first_use:
+        ask_id = await _hold_first_use(session, lifecycle, credential, name, hold)
+    else:
+        error = await _fan_out(gateways, hold)
         if error is not None:
+            # A lost reply can leave an obsolete value. No lock orders a write
+            # LiteLLM applies after a timeout (review 2026-11-10).
+            with suppress(Exception):
+                await retire({name})
             raise error
-    except Exception:
-        # A write that lost its reply may land after a newer edit's settle, with nothing
-        # left to blank it, so a failed write leaves its name blank for the next call to
-        # ask the API (review 2026-11-10); a lock held pool connections its holder
-        # needed, and no lock orders a write LiteLLM applies after a timeout.
-        with suppress(Exception):
-            await retire({name})
-        raise
     held.synced_fingerprint = fingerprint
     held.gateway_id = lifecycle.gateway_id
     held.registered_at = registered_at or now
     held.retired_at = None
+    return ask_id
 
 
 async def settle_saved_key(
@@ -363,7 +473,7 @@ async def settle_saved_key(
         if state == applied or (not byok_enabled and not state[2]):
             return True
         wrote = applied[0] if applied is not None else None
-        await _apply(
+        ask_id = await _apply(
             session,
             lifecycle,
             store,
@@ -374,17 +484,15 @@ async def settle_saved_key(
             first_use=first_use,
         )
         await session.commit()
-        if first_use:
+        if ask_id is not None:
             current = await session.get(
                 UserCredential, credential_id, populate_existing=True
             )
             if current is not None and (
                 current.label != state[0] or current.revoked_at is not None
             ):
-                await lifecycle.retire_saved_key(
-                    saved_key_credential_name(credential.user_id, state[0]),
-                    gateway_id=lifecycle.gateway_id,
-                )
+                await _retire_first_use(session, lifecycle, current, state[0], ask_id)
+            await _finish_first_use(session, ask_id)
         applied = state
         last = saved_key_credential_name(credential.user_id, state[0])
     # Edits kept landing, so the last write may have landed after a newer settle that
@@ -453,14 +561,17 @@ async def hold_on_first_use(
         .values(synced_name=name)
     )
     await session.commit()
-    settled = await settle_saved_key(
-        session,
-        lifecycle,
-        store,
-        credential.credential_id,
-        byok_enabled=True,
-        first_use=True,
-    )
+    try:
+        settled = await settle_saved_key(
+            session,
+            lifecycle,
+            store,
+            credential.credential_id,
+            byok_enabled=True,
+            first_use=True,
+        )
+    except _SavedKeyWritePending:
+        return None
     return True if settled else None
 
 
@@ -578,8 +689,10 @@ async def _retire_written_name(
     gateway_id: str,
     *,
     queue_replacement: bool,
-) -> None:
-    """Blank a stale name unless another live key is recorded under it there."""
+    first_use: bool = False,
+) -> bool:
+    """Return whether a replacement sync was queued. Historical asks spare a
+    registered replacement, but a first use may just have overwritten it."""
     replacement = await _live_saved_key(session, credential.user_id, name)
     replacement_held = (
         await session.get(GatewayKeyCredential, replacement.credential_id)
@@ -587,23 +700,23 @@ async def _retire_written_name(
         and replacement.credential_id != credential.credential_id
         else None
     )
-    if (
-        replacement is not None
-        and replacement_held is not None
+    registered = (
+        replacement_held is not None
         and replacement_held.gateway_id == gateway_id
         and replacement_held.synced_name == name
         and replacement_held.registered_at is not None
         and replacement_held.retired_at is None
-    ):
-        if queue_replacement:
-            session.add(
-                GatewaySyncAsk(kind="saved_key", subject=str(replacement.credential_id))
-            )
-    else:
+    )
+    if registered and queue_replacement and replacement is not None:
+        session.add(
+            GatewaySyncAsk(kind="saved_key", subject=str(replacement.credential_id))
+        )
+    if first_use or not registered:
         await lifecycle.retire_saved_key(
             saved_key_credential_name(credential.user_id, name),
             gateway_id=gateway_id,
         )
+    return registered and queue_replacement
 
 
 async def _drain_saved_key_writes(

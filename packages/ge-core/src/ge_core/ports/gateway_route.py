@@ -379,6 +379,10 @@ class GatewayRouteLifecycle(Protocol):
         """Remove one login's entry; a missing entry counts as removed."""
         ...
 
+    def saved_key_write_timeout(self, gateway_id: str) -> float:
+        """Return the gateway's whole saved-key write deadline in seconds."""
+        ...
+
     async def hold_saved_key(
         self,
         name: str,

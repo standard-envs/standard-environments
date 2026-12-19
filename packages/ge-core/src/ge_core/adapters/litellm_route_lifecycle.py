@@ -73,6 +73,10 @@ class LiteLlmRouteLifecycle:
         except KeyError:
             raise ValueError("gateway route manager is unavailable") from None
 
+    def saved_key_write_timeout(self, gateway_id: str) -> float:
+        """Return the recorded gateway's whole saved-key write deadline."""
+        return self._proxy_for(gateway_id).saved_key_write_timeout
+
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
         """Mint the job's key; an own-key route's key serves the real model name
         from the login's entry and can ask for nothing else."""
