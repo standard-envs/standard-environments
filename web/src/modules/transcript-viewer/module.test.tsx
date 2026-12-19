@@ -244,7 +244,8 @@ describe("derived run state", () => {
     const { container, rerender } = renderViewer(running);
 
     expect(screen.getByText("running")).toBeInTheDocument();
-    expect(screen.getByText("$0.18 estimated")).toBeInTheDocument();
+    expect(screen.getByText("$0.18")).toBeInTheDocument();
+    expect(screen.queryByText(/estimated/)).not.toBeInTheDocument();
     expect(container.querySelector(".pulse-dot")).not.toBeNull();
 
     rerender(

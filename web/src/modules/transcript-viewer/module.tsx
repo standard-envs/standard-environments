@@ -405,7 +405,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           ) : null;
         })}
         <Sep />
-        <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}{running && transcript.costUsd !== null ? " estimated" : ""}</span>
+        <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}</span>
         {transcript.costMeasurementSource ? (
           <span className="text-faint">
             {COST_SOURCE_LABEL[transcript.costMeasurementSource]}

@@ -26,21 +26,20 @@ function hasRecordedCost(cost: number | null, metrics?: RetainedMetrics | null):
   return cost !== null && (!metrics || metrics.recorded_cost_scope === "job" || (metrics.cost_usd_covered_trajectories === metrics.total_trajectories && !metrics.missing_trajectory_inventory));
 }
 
-/** Format a retained cost with optional coverage and estimated qualifiers. */
+/** Format a retained cost: an estimate prints bare like a recorded total, with optional coverage. */
 function formatRetainedCost(
   cost: number | null,
   metrics: RetainedMetrics | null | undefined,
   missing: string,
-  { includeCoverage, includeEstimated }: { includeCoverage: boolean; includeEstimated: boolean },
+  includeCoverage: boolean,
 ): string {
   if (hasRecordedCost(cost, metrics)) {
     return `$${cost.toFixed(2)}`;
   }
   if (metrics?.estimated_cost_usd != null) {
-    const suffix = includeEstimated ? " estimated" : "";
-    if (!includeCoverage) return `$${metrics.estimated_cost_usd.toFixed(4)}${suffix}`;
+    if (!includeCoverage) return `$${metrics.estimated_cost_usd.toFixed(4)}`;
     const partial = metrics.estimated_trajectories < metrics.total_trajectories || metrics.missing_trajectory_inventory;
-    return `$${metrics.estimated_cost_usd.toFixed(4)}${suffix}${partial ? " · partial" : ""}`;
+    return `$${metrics.estimated_cost_usd.toFixed(4)}${partial ? " · partial" : ""}`;
   }
   if (metrics?.known_cost_usd != null) {
     return `$${metrics.known_cost_usd.toFixed(4)} recorded · partial`;
@@ -48,15 +47,15 @@ function formatRetainedCost(
   return missing;
 }
 
-/** Label retained costs on run, trial and Run scores views, keeping "estimated";
- *  includeCoverage=false drops "· partial" on estimates only (#916). */
+/** Label retained costs on run, trial and Run scores views; pricing_basis stays in the
+ *  hover title, and includeCoverage=false drops "· partial" on estimates only (#916). */
 export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded", includeCoverage = true): string {
-  return formatRetainedCost(cost, metrics, missing, { includeCoverage, includeEstimated: true });
+  return formatRetainedCost(cost, metrics, missing, includeCoverage);
 }
 
-/** Label retained round costs on leaderboards without an "estimated" word; pricing_basis stays in the hover title when present. */
+/** Label retained round costs on leaderboards; pricing_basis stays in the hover title when present. */
 export function leaderboardRetainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "—"): string {
-  return formatRetainedCost(cost, metrics, missing, { includeCoverage: true, includeEstimated: false });
+  return formatRetainedCost(cost, metrics, missing, true);
 }
 
 /** Show a known token subtotal, marked partial, when a complete total is absent. */
@@ -82,7 +81,7 @@ function hasPartialCostCoverage(run: RetainedRunCost): boolean {
   return hasMissingInventory || hasIncompleteCostCoverage;
 }
 
-/** Sum known run costs while preserving missing usage and estimated provenance. */
+/** Sum known run costs, an estimate printed bare like a recorded total, keeping partial coverage. */
 export function retainedRunCostsLabel(runs: readonly RetainedRunCost[]): string {
   const coveredRuns = runs.map((run) => ({ ...run, costUsd: hasRecordedCost(run.costUsd, run.retainedMetrics) ? run.costUsd : null }));
   const values = coveredRuns.map((run) => run.costUsd ?? run.retainedMetrics?.estimated_cost_usd ?? run.retainedMetrics?.known_cost_usd);
@@ -92,8 +91,8 @@ export function retainedRunCostsLabel(runs: readonly RetainedRunCost[]): string 
   const complete = coveredRuns.filter((run, index) => values[index] != null && !hasPartialCostCoverage(run)).length;
   const partial = complete < runs.length;
   const sum = known.reduce((total, value) => total + value, 0);
-  // A complete recorded total is shown bare; only estimates and partial sums carry a qualifier.
-  return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : partial ? " recorded" : ""}${partial ? " · partial" : ""}`;
+  // Only a partial sum carries a qualifier; a recorded one says so.
+  return `$${sum.toFixed(estimated ? 4 : 2)}${!estimated && partial ? " recorded" : ""}${partial ? " · partial" : ""}`;
 }
 
 /** Sum each job's usage once, preserving missing inventory and category coverage. */

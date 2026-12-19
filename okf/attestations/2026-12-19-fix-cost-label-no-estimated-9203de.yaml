@@ -1,0 +1,7 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-cost-label-no-estimated"
+  at: "2026-12-19T19:36:37.517281Z"
+  kind: reread
+  status: pass
+  method: "Read the leaderboard Cost cell sentence and the new run-view sentence against retainedCostLabel, leaderboardRetainedCostLabel and retainedRunCostsLabel in web/src/lib/retained-metrics.ts and the transcript viewer's cost span in web/src/modules/transcript-viewer/module.tsx; the rest of the note was not re-read."
+  details: "No view prints 'estimated' beside a cost any more; estimates show bare, keeping '\u00b7 partial'."
