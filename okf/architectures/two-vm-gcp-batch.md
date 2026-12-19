@@ -343,7 +343,34 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    already cached, so that pull is a verified zero. When only some pulls' output was
    readable, the caller records the rest as incomplete itself and passes only the
    confirmed pulls. No cache snapshot, configuration, manifest or NIC byte is ever
-   priced (STA-998). The runner wiring ships separately (STA-988).
+   priced (STA-998).
+   `gcp_batch/runner.py` (STA-986) adds the pure discovery and host-owned evidence
+   helpers upstream of `observed_layer_bytes` (with no NIC-cap helper). `_task_direct_ar_targets`
+   scans active roles (`_active_direct_ar_roles`) in `task.toml` and executed
+   `docker-compose.yaml` files (skipping sibling `.yml` files, profiled services,
+   building services, and `pull_policy` `never`/`build`, and restricting to
+   `type: image` volumes when `volumes_only=True`), resolving `${...}`/`$VAR` in a
+   single pass via `local_runner.compose_interpolation_env` (Docker client names,
+   safe selectors, limits, and masked service-channel presence flags; no ambient host
+   env or agent credentials) and keeping full-digest (`@sha256:<64-hex>`) strict AR
+   refs with platforms validated via `registry._requested_platform`.
+   `_host_owned_trial_files` and `_read_host_owned_evidence_text` restrict `lock.json`
+   and `image-build-*.jsonl` reads (including `image_digests` and `_lock_ar_refs`,
+   which is discovery data rather than transfer proof) to host-UID regular files
+   directly under host-UID trial roots opened with `O_NOFOLLOW` on every directory
+   and leaf within `MAX_INGEST_JSON_BYTES`, skipping symlinks and nested subdirs such
+   as `agent/`. `_source_build_pull_plan` reconciles host-owned `pull_candidates` by
+   `builder` store ID into `SourceBuildStoreEvidence(builder, pulls, withheld, incomplete)`:
+   a digest enters `PullEvidence` when `delivery == "confirmed"`, `source == "remote"`,
+   `digest` is a full sha256, `reference` is a full-pinned approved ref, `platform` is
+   valid, `"ingest"` precedes `"commit"` in `observations`, no earlier malformed line
+   or builder conflict compromised history, and one supplier alone claimed that digest
+   across prior and concurrent observations (preserving same-region, cross-region,
+   non-AR, `local_oci`, and `unknown` conflicts upstream of `observed_layer_bytes`).
+   Earlier proven layers stay counted once across later reuse in the same builder;
+   unverified `delivery="unknown"` candidates and empty `pull_candidates` stay
+   incomplete with `pulls=None` (never failing a run), distinct from an explicit
+   `delivery="cached"` zero-layer `PullEvidence`. The runner wiring ships separately (STA-988).
    `usage.json` sits in the shared `jobs/` scratch (item 5 below), so the adapter holds its
    `disk_peak_gib` to the disk the phase launched on, read from the worker's own handle. No disk
    reports more than its size, so a real reading never changes, and a forged peak raises the

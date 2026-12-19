@@ -1351,3 +1351,882 @@ async def test_a_graders_lowered_limits_reach_harbor_and_its_usage(
     )
     assert (usage.limit_cpus, usage.limit_memory_mib) == (2, 6144)
     assert usage.verifier_timeouts == 1
+
+
+def test_task_direct_ar_targets_interpolation_roles_and_policies(
+    tmp_path: Path,
+) -> None:
+    """Discover direct AR pins with single-pass interpolation and role scoping."""
+    from ge_core.gcp_batch.runner import (
+        _active_direct_ar_roles,
+        _canonical_platform,
+        _compose_interpolation_env,
+        _norm_platform,
+        _resolve_compose_image_interpolation,
+        _task_direct_ar_refs,
+        _task_direct_ar_targets,
+    )
+    from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
+    from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
+
+    assert _canonical_platform("linux/x86_64") == "linux/amd64"
+    assert _canonical_platform("linux/arm64/v8") == "linux/arm64"
+    assert _canonical_platform("linux/arm/v6") == "linux/arm/v6"
+    assert _canonical_platform("linux/amd64/") is None
+    assert _canonical_platform("") is None
+    assert _canonical_platform(None) is None
+    assert _norm_platform(None) == CENTRAL_REGISTRY_PLATFORM
+    assert _norm_platform("linux/aarch64/v8") == "linux/arm64"
+
+    # Arbitrary nesting depth (15 levels > old 8-pass cap) without re-interpolating env.
+    nested = "linux/arm64"
+    for i in range(15):
+        nested = f"${{UNSET_{i}:-{nested}}}"
+    assert _resolve_compose_image_interpolation(nested, {}) == "linux/arm64"
+    assert (
+        _resolve_compose_image_interpolation(
+            "$LITERAL_VAL $$ ${SET:+alt} ${EMPTY:-fallback}",
+            {"LITERAL_VAL": "${SHOULD_NOT_EXPAND}", "SET": "ok", "EMPTY": ""},
+        )
+        == "${SHOULD_NOT_EXPAND} $ alt fallback"
+    )
+
+    east_ref = "us-east1-docker.pkg.dev/p/r/env@sha256:" + "1" * 64
+    west_ref = "us-west1-docker.pkg.dev/p/r/svc@sha256:" + "2" * 64
+    vol_ref = "us-central1-docker.pkg.dev/p/r/vol@sha256:" + "3" * 64
+    ver_ref = "europe-west1-docker.pkg.dev/p/r/ver@sha256:" + "4" * 64
+    ignored_yml = "asia-east1-docker.pkg.dev/p/r/yml@sha256:" + "5" * 64
+    short_sha = "us-east1-docker.pkg.dev/p/r/bad@sha256:abcd"
+    spoof_host = "attacker.example?x=-docker.pkg.dev/p/r/spoof@sha256:" + "6" * 64
+
+    (tmp_path / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{east_ref}"\n'
+        '[environment.env]\nIMG_TAG = "${IMG_OVERRIDE:-' + west_ref + '}"\n'
+        'API_TOKEN = "${RAW_TOK}"\n'
+        '[verifier]\nenvironment_mode = "separate"\n'
+        '[verifier.environment]\ndocker_image = "' + ver_ref + '"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "environment" / "docker-compose.yaml").write_text(
+        "services:\n"
+        "  app:\n"
+        "    image: ${IMG_TAG}\n"
+        f"    platform: {nested}\n"
+        "    volumes:\n"
+        f"      - {{type: image, source: {vol_ref}}}\n"
+        "  built:\n"
+        f"    image: {ignored_yml}\n"
+        "    build: .\n"
+        "  never_pull:\n"
+        f"    image: {ignored_yml}\n"
+        "    pull_policy: ${POL:-never}\n"
+        "  profiled:\n"
+        f"    image: {ignored_yml}\n"
+        "    profiles: [debug]\n"
+        "  bad_refs:\n"
+        f"    image: {short_sha}\n"
+        "  spoof:\n"
+        f"    image: {spoof_host}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "environment" / "docker-compose.yml").write_text(
+        f"services:\n  unused:\n    image: {ignored_yml}\n", encoding="utf-8"
+    )
+
+    assert _task_direct_ar_targets(tmp_path, env={"RAW_TOK": "secret-val"}) == {
+        (east_ref, None),
+        (west_ref, "linux/arm64"),
+        (vol_ref, None),
+        (ver_ref, None),
+    }
+    assert _task_direct_ar_refs(tmp_path) == {east_ref, west_ref, vol_ref, ver_ref}
+    assert _task_direct_ar_targets(tmp_path, volumes_only=True) == {(vol_ref, None)}
+    assert _task_direct_ar_targets(tmp_path, verifier_disabled=True) == {
+        (east_ref, None),
+        (west_ref, "linux/arm64"),
+        (vol_ref, None),
+    }
+    assert _task_direct_ar_targets(tmp_path, phase=BatchPhase.GRADER) == {
+        (ver_ref, None)
+    }
+    assert _active_direct_ar_roles(
+        {"steps": [{"name": "s1", "verifier": {"environment_mode": "separate"}}]},
+        phase=BatchPhase.GRADER,
+        verifier_disabled=False,
+    ) == (False, True)
+
+    manifest = PhaseManifest(
+        job_id=uuid4(),
+        phase=BatchPhase.AGENT,
+        task_cas=CasLocation(bucket="cas", project="proj"),
+        tree_cas=CasLocation(bucket="cas", project="proj"),
+        task_archive_digests=[],
+        harbor_job_config={"agents": [{"name": "claude-code"}], "tasks": []},
+        extra_env={"REWARDKIT_JUDGE": "openai"},
+    )
+    secret = SecretPayload(
+        credential=env_for(
+            CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, "sk-ant-agent-only"
+        ),
+        judge_credential=env_for(
+            CredentialProvider.OPENAI, CredentialKind.API_KEY, "sk-openai-judge-secret"
+        ),
+    )
+    interp_env = _compose_interpolation_env(
+        manifest,
+        secret,
+        base_env={
+            "PATH": "/usr/bin",
+            "GE_RUNNER_IMAGE": "us-east1-docker.pkg.dev/p/r/runner@sha256:9",
+        },
+    )
+    assert "GE_RUNNER_IMAGE" not in interp_env
+    assert "ANTHROPIC_API_KEY" not in interp_env
+    assert interp_env["REWARDKIT_JUDGE"] == "openai"
+    assert interp_env["OPENAI_API_KEY"] == "1"
+
+
+def test_host_owned_trial_files_and_image_digests_reject_untrusted_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Confined host readers reject nested agent files, symlinks, and foreign UIDs."""
+    import os
+
+    from ge_core.gcp_batch import runner as runner_mod
+    from ge_core.gcp_batch.runner import (
+        _host_owned_trial_files,
+        _lock_ar_refs,
+        _read_host_owned_evidence_text,
+        image_digests,
+    )
+
+    assert not hasattr(runner_mod, "_cap_bytes_by_region")
+
+    job_id = uuid4()
+    job_dir = tmp_path / "job"
+    trial_dir = job_dir / "jobs" / str(job_id) / "t1"
+    (trial_dir / "agent").mkdir(parents=True)
+    forged = "asia-east1-docker.pkg.dev/p/r/forged@sha256:" + "f" * 64
+    real = "us-west1-docker.pkg.dev/p/r/real@sha256:" + "e" * 64
+    (trial_dir / "agent" / "lock.json").write_text(
+        json.dumps({"environment": {"image": forged}}), encoding="utf-8"
+    )
+    outside_lock = tmp_path / "outside.json"
+    outside_lock.write_text(
+        json.dumps({"environment": {"image": forged}}), encoding="utf-8"
+    )
+    t2 = job_dir / "jobs" / str(job_id) / "t2"
+    t2.mkdir(parents=True)
+    (t2 / "lock.json").symlink_to(outside_lock)
+    outside_dir = tmp_path / "outside-trial"
+    outside_dir.mkdir()
+    (outside_dir / "lock.json").write_text(
+        json.dumps({"environment": {"image": forged}}), encoding="utf-8"
+    )
+    (job_dir / "jobs" / str(job_id) / "t3-link").symlink_to(outside_dir)
+
+    assert _host_owned_trial_files(job_dir, "lock.json", job_id=job_id)[1] == []
+    assert _lock_ar_refs(job_dir, job_id=job_id) == set()
+
+    real_lock = trial_dir / "lock.json"
+    real_lock.write_text(json.dumps({"environment": {"image": real}}), encoding="utf-8")
+    assert _lock_ar_refs(job_dir, job_id=job_id) == {real}
+
+    seen_refs: list[str] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Record inspected refs from hardened image_digests."""
+        seen_refs.append(cmd[-1])
+        return subprocess.CompletedProcess(cmd, 0, stdout="sha256:inspected\n")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert image_digests(job_dir, job_id=job_id) == {real: "sha256:inspected"}
+    assert seen_refs == [real]
+
+    real_fstat = os.fstat
+
+    def foreign_fstat(fd: int) -> os.stat_result:
+        """Simulate a file or directory fd owned by another UID."""
+        st = real_fstat(fd)
+        return os.stat_result(
+            (
+                st.st_mode,
+                st.st_ino,
+                st.st_dev,
+                st.st_nlink,
+                st.st_uid + 1,
+                st.st_gid,
+                st.st_size,
+                st.st_atime,
+                st.st_mtime,
+                st.st_ctime,
+            )
+        )
+
+    monkeypatch.setattr(os, "fstat", foreign_fstat)
+    assert _read_host_owned_evidence_text(real_lock, root=job_dir) is None
+    assert _lock_ar_refs(job_dir, job_id=job_id) == set()
+    monkeypatch.setattr(os, "fstat", real_fstat)
+
+
+async def test_source_build_pull_plan_sta1006_reconciliation_and_resolver_integration(
+    tmp_path: Path,
+) -> None:
+    """Reconcile BuildKit pull_candidates per STA-1006 with observed_layer_bytes."""
+    import hashlib
+    from uuid import UUID
+
+    import httpx
+
+    from ge_core.gcp_batch.registry import (
+        ObservedLayerBytes,
+        PullEvidence,
+        RegistryImageResolver,
+    )
+    from ge_core.gcp_batch.runner import (
+        SourceBuildStoreEvidence,
+        _source_build_pull_plan,
+    )
+
+    layer_d = "sha256:" + "d" * 64
+    layer_e = "sha256:" + "e" * 64
+    layer_f = "sha256:" + "f" * 64
+
+    def _hash_json(obj: dict[str, object]) -> tuple[str, bytes]:
+        """Serialize *obj* and return `(sha256_digest, payload_bytes)`."""
+        body = json.dumps(obj, sort_keys=True).encode("utf-8")
+        return f"sha256:{hashlib.sha256(body).hexdigest()}", body
+
+    blobs: dict[str, bytes] = {}
+    manifests: dict[str, bytes] = {}
+
+    def _register_image(
+        host: str, repo: str, label: str, layers: list[tuple[str, int]]
+    ) -> str:
+        """Register hashed direct manifest + config in mock transport and return ref."""
+        cfg_dig, cfg_body = _hash_json(
+            {"os": "linux", "architecture": "amd64", "label": label}
+        )
+        blobs[f"{host}/{repo}@{cfg_dig}"] = cfg_body
+        mf_dig, mf_body = _hash_json(
+            {
+                "config": {"digest": cfg_dig, "size": len(cfg_body)},
+                "layers": [{"digest": d, "size": s} for d, s in layers],
+            }
+        )
+        manifests[f"{host}/{repo}@{mf_dig}"] = mf_body
+        return f"{host}/{repo}@{mf_dig}"
+
+    ref_a = _register_image(
+        "us-east1-docker.pkg.dev",
+        "project/repo/base",
+        "a",
+        [(layer_d, 11_800_000), (layer_e, 107)],
+    )
+    ref_a2 = _register_image(
+        "us-east1-docker.pkg.dev",
+        "project/repo/other",
+        "a2",
+        [(layer_d, 11_800_000)],
+    )
+    ref_b = _register_image(
+        "us-west1-docker.pkg.dev",
+        "project/repo/base",
+        "b",
+        [(layer_d, 11_800_000), (layer_f, 203)],
+    )
+    ref_non_ar = "docker.io/library/base@sha256:" + "9" * 64
+    approved = {ref_a, ref_a2, ref_b, ref_non_ar}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve pinned manifests and config blobs by host/path@digest."""
+        host = request.url.host
+        parts = request.url.path.strip("/").split("/")
+        # /v2/<repo...>/<kind>/<digest>
+        kind, dig = parts[-2], parts[-1]
+        repo = "/".join(parts[1:-2])
+        key = f"{host}/{repo}@{dig}"
+        store = manifests if kind == "manifests" else blobs
+        if key in store:
+            return httpx.Response(200, content=store[key])
+        return httpx.Response(404)
+
+    async def _token() -> str:
+        """Return a dummy AR token for mock transport."""
+        return "tok"
+
+    resolver = RegistryImageResolver(
+        token=_token, http=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+
+    def _write_events(name: str, rows: list[object]) -> tuple[Path, UUID]:
+        """Write JSONL *rows* into a fresh host-owned trial root."""
+        jid = uuid4()
+        jdir = tmp_path / name
+        tdir = jdir / "jobs" / str(jid) / "trial-1"
+        tdir.mkdir(parents=True)
+        lines = [r if isinstance(r, str) else json.dumps(r) for r in rows]
+        (tdir / "image-build-environment.jsonl").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8"
+        )
+        return jdir, jid
+
+    # 1. Mixed unresolved East A + West B on D with confirmed E (107) and F (203).
+    jdir, jid = _write_events(
+        "mixed-ab",
+        [
+            {
+                "role": "environment",
+                "builder": "b-mixed",
+                "recipe": "environment/main",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "5",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                    {
+                        "step": "6",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_b,
+                        "platform": "linux/amd64",
+                        "observations": ["ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                    {
+                        "step": "5",
+                        "digest": layer_e,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                    {
+                        "step": "6",
+                        "digest": layer_f,
+                        "source": "remote",
+                        "reference": ref_b,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                ],
+            }
+        ],
+    )
+    (store,) = _source_build_pull_plan(jdir, approved, job_id=jid)
+    assert isinstance(store, SourceBuildStoreEvidence)
+    assert store.builder == "b-mixed"
+    assert layer_d in store.withheld
+    assert store.incomplete is True
+    resolved = await resolver.observed_layer_bytes(store.pulls)
+    assert resolved == ObservedLayerBytes(
+        by_region={"us-east1": 107, "us-west1": 203}, withheld=frozenset()
+    )
+
+    # 2. Same-region A vs A2 collision on D stays withheld (no location collapse).
+    jdir, jid = _write_events(
+        "same-region",
+        [
+            {
+                "role": "environment",
+                "builder": "b-same-reg",
+                "recipe": "environment/main",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "5",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                    {
+                        "step": "6",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a2,
+                        "platform": "linux/amd64",
+                        "observations": ["ingest"],
+                        "delivery": "unknown",
+                    },
+                    {
+                        "step": "5",
+                        "digest": layer_e,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                ],
+            }
+        ],
+    )
+    (store,) = _source_build_pull_plan(jdir, approved, job_id=jid)
+    assert layer_d in store.withheld
+    resolved = await resolver.observed_layer_bytes(store.pulls)
+    assert resolved == ObservedLayerBytes(
+        by_region={"us-east1": 107}, withheld=frozenset()
+    )
+
+    # 3. Local OCI L or non-AR N competing with A on D keeps E=107 and withholds D.
+    for tag, comp_source, comp_ref, comp_plat in [
+        ("local-oci", "local_oci", None, None),
+        ("non-ar", "remote", ref_non_ar, "linux/amd64"),
+    ]:
+        jdir, jid = _write_events(
+            f"comp-{tag}",
+            [
+                {
+                    "role": "environment",
+                    "builder": f"b-{tag}",
+                    "recipe": "environment/main",
+                    "command": ["buildx", "build", "--builder"],
+                    "pull_candidates": [
+                        {
+                            "step": "5",
+                            "digest": layer_d,
+                            "source": "remote",
+                            "reference": ref_a,
+                            "platform": "linux/amd64",
+                            "observations": ["zero", "ingest", "commit"],
+                            "delivery": "confirmed",
+                        },
+                        {
+                            "step": "7",
+                            "digest": layer_d,
+                            "source": comp_source,
+                            "reference": comp_ref,
+                            "platform": comp_plat,
+                            "observations": ["zero", "commit"],
+                            "delivery": "unknown",
+                        },
+                        {
+                            "step": "5",
+                            "digest": layer_e,
+                            "source": "remote",
+                            "reference": ref_a,
+                            "platform": "linux/amd64",
+                            "observations": ["zero", "ingest", "commit"],
+                            "delivery": "confirmed",
+                        },
+                    ],
+                }
+            ],
+        )
+        (store,) = _source_build_pull_plan(jdir, approved, job_id=jid)
+        assert layer_d in store.withheld
+        resolved = await resolver.observed_layer_bytes(store.pulls)
+        assert resolved == ObservedLayerBytes(
+            by_region={"us-east1": 107}, withheld=frozenset()
+        )
+
+    # 4. R1 proves A/D, R2 reuses under swapped role / B -> counted once (11,800,000).
+    jdir, jid = _write_events(
+        "r1-r2-reuse",
+        [
+            {
+                "role": "environment",
+                "builder": "b-reuse",
+                "recipe": "environment/r1",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "6",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    }
+                ],
+            },
+            {
+                "role": "tests",
+                "builder": "b-reuse",
+                "recipe": "tests/r2",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "6",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_b,
+                        "platform": "linux/amd64",
+                        "observations": ["commit"],
+                        "delivery": "unknown",
+                    }
+                ],
+            },
+        ],
+    )
+    (store,) = _source_build_pull_plan(jdir, approved, job_id=jid)
+    assert store.withheld == frozenset()
+    assert store.incomplete is False
+    resolved = await resolver.observed_layer_bytes(store.pulls)
+    assert resolved == ObservedLayerBytes(
+        by_region={"us-east1": 11_800_000}, withheld=frozenset()
+    )
+
+    # 5. Two independent stores each fetching A/D -> 11,800,000 in each store.
+    jdir, jid = _write_events(
+        "two-stores",
+        [
+            {
+                "role": "environment",
+                "builder": "b-one",
+                "recipe": "environment/main",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "6",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    }
+                ],
+            },
+            {
+                "role": "tests",
+                "builder": "b-two",
+                "recipe": "tests/main",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "6",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    }
+                ],
+            },
+        ],
+    )
+    stores = _source_build_pull_plan(jdir, approved, job_id=jid)
+    assert [s.builder for s in stores] == ["b-one", "b-two"]
+    for s in stores:
+        assert await resolver.observed_layer_bytes(s.pulls) == ObservedLayerBytes(
+            by_region={"us-east1": 11_800_000}, withheld=frozenset()
+        )
+
+    # 6. Plain-progress delivery="unknown", lone commit, missing history, bad builder.
+    jdir, jid = _write_events(
+        "unverified",
+        [
+            "{truncated json",
+            {
+                "role": "environment",
+                "builder": "b-after-corrupt",
+                "recipe": "environment/main",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "6",
+                        "digest": layer_e,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    }
+                ],
+            },
+        ],
+    )
+    (store,) = _source_build_pull_plan(jdir, approved, job_id=jid)
+    assert store.pulls is None
+    assert store.incomplete is True
+    assert layer_e in store.withheld
+    assert await resolver.observed_layer_bytes(store.pulls) is None
+
+    jdir, jid = _write_events(
+        "plain-unknown-and-conflict",
+        [
+            {
+                "role": "environment",
+                "status": "building",
+                "recipe": "environment/main",
+                "image": "b-expected:environment-main",
+            },
+            {
+                "role": "environment",
+                "builder": "b-conflicting",
+                "recipe": "environment/main",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "6",
+                        "digest": layer_e,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    }
+                ],
+            },
+            {
+                "role": "environment",
+                "builder": "b-plain",
+                "recipe": "environment/other",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "6",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "unknown",
+                    },
+                    {
+                        "step": "7",
+                        "digest": layer_e,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["commit"],
+                        "delivery": "confirmed",
+                    },
+                    {
+                        "step": "8",
+                        "digest": layer_f,
+                        "source": "remote",
+                        "reference": ref_b,
+                        "platform": "linux/amd64/",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                ],
+            },
+        ],
+    )
+    stores = _source_build_pull_plan(jdir, approved, job_id=jid)
+    assert len(stores) == 2
+    assert all(s.pulls is None and s.incomplete is True for s in stores)
+
+    # 7. Confirmed cache hit (verified zero) vs empty pull_candidates (unknown).
+    jdir, jid = _write_events(
+        "cached-vs-empty",
+        [
+            {
+                "role": "environment",
+                "builder": "b-cached",
+                "recipe": "environment/main",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "1",
+                        "digest": None,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": [],
+                        "delivery": "cached",
+                    }
+                ],
+            },
+            {
+                "role": "environment",
+                "builder": "b-empty",
+                "recipe": "environment/other",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [],
+            },
+        ],
+    )
+    cached_store, empty_store = _source_build_pull_plan(jdir, approved, job_id=jid)
+    assert cached_store.incomplete is False
+    assert cached_store.withheld == frozenset()
+    assert cached_store.pulls == (
+        PullEvidence(
+            reference=ref_a,
+            platform="linux/amd64",
+            manifest_digest=None,
+            layers=frozenset(),
+        ),
+    )
+    assert await resolver.observed_layer_bytes(
+        cached_store.pulls
+    ) == ObservedLayerBytes(by_region={}, withheld=frozenset())
+    assert empty_store.pulls is None
+    assert empty_store.incomplete is True
+    assert await resolver.observed_layer_bytes(empty_store.pulls) is None
+
+    # 8. Same-source retry qualifies once; cross-source prior claim poisons D.
+    jdir, jid = _write_events(
+        "retries",
+        [
+            {
+                "role": "environment",
+                "builder": "b-same-retry",
+                "recipe": "environment/r1",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "5",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest"],
+                        "delivery": "unknown",
+                    }
+                ],
+            },
+            {
+                "role": "environment",
+                "builder": "b-same-retry",
+                "recipe": "environment/r2",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "5",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["ingest", "commit"],
+                        "delivery": "confirmed",
+                    }
+                ],
+            },
+            {
+                "role": "environment",
+                "builder": "b-cross-retry",
+                "recipe": "environment/r1",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "5",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_b,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest"],
+                        "delivery": "unknown",
+                    }
+                ],
+            },
+            {
+                "role": "environment",
+                "builder": "b-cross-retry",
+                "recipe": "environment/r2",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "5",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["ingest", "commit"],
+                        "delivery": "confirmed",
+                    }
+                ],
+            },
+        ],
+    )
+    same_retry, cross_retry = _source_build_pull_plan(jdir, approved, job_id=jid)
+    assert same_retry.incomplete is False
+    assert same_retry.withheld == frozenset()
+    assert await resolver.observed_layer_bytes(same_retry.pulls) == ObservedLayerBytes(
+        by_region={"us-east1": 11_800_000}, withheld=frozenset()
+    )
+    assert cross_retry.pulls is None
+    assert layer_d in cross_retry.withheld
+    assert cross_retry.incomplete is True
+
+    # 9. Valid host-owned record survives beside symlink, agent imitation, trailing EOF.
+    jid = uuid4()
+    jdir = tmp_path / "beside-untrusted"
+    t1 = jdir / "jobs" / str(jid) / "trial-1"
+    (t1 / "agent").mkdir(parents=True)
+    (t1 / "agent" / "image-build-environment.jsonl").write_text(
+        json.dumps(
+            {
+                "role": "environment",
+                "builder": "b-forged",
+                "recipe": "environment/main",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "1",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    }
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    outside = tmp_path / "outside-build.jsonl"
+    outside.write_text(
+        (t1 / "agent" / "image-build-environment.jsonl").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    t2 = jdir / "jobs" / str(jid) / "trial-2"
+    t2.mkdir(parents=True)
+    (t2 / "image-build-environment.jsonl").symlink_to(outside)
+    (t1 / "image-build-environment.jsonl").write_text(
+        json.dumps(
+            {
+                "role": "environment",
+                "builder": "b-valid",
+                "recipe": "environment/main",
+                "command": ["buildx", "build", "--builder"],
+                "pull_candidates": [
+                    {
+                        "step": "5",
+                        "digest": layer_e,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                    {
+                        "step": "6",
+                        "digest": "sha256:short",
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                ],
+            }
+        )
+        + "\n{truncated-trailing-row\n",
+        encoding="utf-8",
+    )
+    (store,) = _source_build_pull_plan(jdir, approved, job_id=jid)
+    assert store.builder == "b-valid"
+    assert store.incomplete is True
+    assert await resolver.observed_layer_bytes(store.pulls) == ObservedLayerBytes(
+        by_region={"us-east1": 107}, withheld=frozenset()
+    )

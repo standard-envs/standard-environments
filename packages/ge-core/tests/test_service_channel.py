@@ -246,3 +246,110 @@ def test_a_private_judge_network_is_accepted(tmp_path: Path) -> None:
     validate_compose_networks(
         compose, egress_controlled=False, dedicated_verifier=False
     )
+
+
+def test_compose_interpolation_env_isolates_api_proxy_agent_and_masks_judge_secrets(
+    tmp_path: Path,
+) -> None:
+    """Sanitized Compose env isolates API_PROXY agent keys and masks judge secrets."""
+    from ge_core.adapters.local_runner import compose_interpolation_env
+    from ge_core.harbor.guarded_environment import (
+        CONTAINER_CPUS_ENV,
+        CONTAINER_MEMORY_ENV,
+    )
+    from ge_core.models.credential import CredentialMaterial
+
+    agent_proxy = CredentialMaterial(
+        env={"ANTHROPIC_API_KEY": "sk-proxy-default"},
+        proxy_url="http://127.0.0.1:4100/v1",
+        proxy_key_env="ANTHROPIC_API_KEY",
+        proxy_model_keys={"claude-sonnet-5-5": "sk-proxy-model-secret"},
+    )
+    judge_proxy = CredentialMaterial(
+        env={
+            "OPENAI_API_KEY": "sk-judge-proxy-secret",
+            "OPENAI_BASE_URL": "http://127.0.0.1:4200/v1",
+            "AGY_LLM_GATEWAY_API_KEY": "sk-agy-excluded",
+        },
+        proxy_url="http://127.0.0.1:4200/v1",
+        proxy_key_env="OPENAI_API_KEY",
+    )
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    (task_dir / "task.toml").write_text(
+        '[environment.env]\nHF_TOKEN = "${HF_TOKEN}"\n', encoding="utf-8"
+    )
+    spec = _spec(
+        credential=agent_proxy,
+        judge_credential=judge_proxy,
+        extra_env=_SELECTORS,
+        task_secrets={"HF_TOKEN": "hf_real_secret_token"},
+        harbor_job_config={
+            "agents": [
+                {
+                    "name": "claude-code",
+                    "model_name": "anthropic/claude-sonnet-5-5",
+                }
+            ],
+            "tasks": [{"path": str(task_dir)}],
+        },
+    )
+
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    agent_ch, verifier_ch = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
+    assert agent_ch.env == {}
+    assert "claude-code/claude-sonnet-5-5" in agent_ch.per_agent
+    assert (
+        agent_ch.per_agent["claude-code/claude-sonnet-5-5"]["env"]["ANTHROPIC_BASE_URL"]
+        == "http://127.0.0.1:4100/v1"
+    )
+    assert (
+        agent_ch.per_agent["claude-code/claude-sonnet-5-5"]["env"]["ANTHROPIC_API_KEY"]
+        == "sk-proxy-model-secret"
+    )
+    assert verifier_ch.env["OPENAI_API_KEY"] == "sk-judge-proxy-secret"
+
+    env = compose_interpolation_env(
+        spec,
+        assume_egress_kernel_support=True,
+        container_cpus=2,
+        container_memory_mib=4096,
+        base_env={
+            "PATH": "/usr/bin",
+            "DOCKER_HOST": "unix:///var/run/docker.sock",
+            "GE_RUNNER_IMAGE": "us-east1-docker.pkg.dev/p/r/runner@sha256:1",
+        },
+    )
+    assert env["PATH"] == "/usr/bin"
+    assert env["DOCKER_HOST"] == "unix:///var/run/docker.sock"
+    assert "GE_RUNNER_IMAGE" not in env
+    assert env["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] == "assumed"
+    assert env[CONTAINER_CPUS_ENV] == "2"
+    assert env[CONTAINER_MEMORY_ENV] == "4096"
+    assert env["REWARDKIT_JUDGE"] == "claude-code"
+    assert env["REWARDKIT_MODEL"] == "claude-haiku-5-5"
+    assert env["OPENAI_API_KEY"] == "1"
+    assert env["OPENAI_BASE_URL"] == "1"
+    assert env["HF_TOKEN"] == "1"
+    assert "AGY_LLM_GATEWAY_API_KEY" not in env
+    assert "ANTHROPIC_API_KEY" not in env
+    assert "ANTHROPIC_BASE_URL" not in env
+    raw_values = " ".join(env.values())
+    for secret_val in (
+        "sk-proxy-default",
+        "sk-proxy-model-secret",
+        "http://127.0.0.1:4100/v1",
+        "sk-judge-proxy-secret",
+        "http://127.0.0.1:4200/v1",
+        "sk-agy-excluded",
+        "hf_real_secret_token",
+    ):
+        assert secret_val not in raw_values
+    assert (
+        runner.compose_interpolation_env(spec, base_env={"PATH": "/bin"})[
+            "OPENAI_API_KEY"
+        ]
+        == "1"
+    )
