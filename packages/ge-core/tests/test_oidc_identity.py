@@ -1,6 +1,7 @@
 """Signed-token authentication rejects forged authority and untrusted key sources."""
 
 import asyncio
+import base64
 import json
 import logging
 import time
@@ -564,3 +565,83 @@ async def test_malformed_auth_time_is_ignored_and_fails_closed(
     )
     assert principal is not None
     assert principal.authenticated_at is None
+
+
+@pytest.mark.parametrize(
+    ("kid", "subject", "session_id"),
+    [
+        pytest.param("k" * 300, "user_alice", "session_1", id="long_kid"),
+        pytest.param("key_1", "user_" + "a" * 300, "session_1", id="long_sub"),
+        pytest.param("key_1", "user_alice", "session_" + "s" * 300, id="long_sid"),
+        pytest.param(
+            "k" * 300, "user_" + "a" * 300, "session_" + "s" * 300, id="all_long"
+        ),
+    ],
+)
+async def test_long_kid_sub_and_sid_authenticate_without_256_cap(
+    signing_key, kid, subject, session_id
+):
+    """OIDC `kid`, `sub`, and `sid` strings past 256 chars authenticate normally."""
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key()))
+    jwk["kid"] = kid
+    identity, repository, requests = setup_identity(
+        signing_key, handler=lambda _: httpx.Response(200, json={"keys": [jwk]})
+    )
+    claims = jwt.decode(
+        token(signing_key, sub=subject, sid=session_id),
+        options={"verify_signature": False},
+    )
+    encoded = jwt.encode(claims, signing_key, algorithm="RS256", headers={"kid": kid})
+    headers = {"Authorization": f"Bearer {encoded}"}
+
+    principal = await identity.authenticate(headers)
+    assert principal == repository.resolve.return_value
+    repository.resolve.assert_awaited_once_with(
+        "oidc:https://api.workos.com/:client_test",
+        subject,
+        email=None,
+        session_id=session_id,
+    )
+    stream = await identity.authenticate_for_stream(headers)
+    assert stream == repository.principal_for_identity.return_value
+    repository.principal_for_identity.assert_awaited_once_with(
+        "oidc:https://api.workos.com/:client_test",
+        subject,
+        session_id=session_id,
+    )
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("bad_kid", ["", 123, None])
+async def test_empty_or_non_string_kid_is_still_refused(signing_key, bad_kid):
+    """Empty or non-string `kid` values remain rejected in headers and JWKS rows."""
+    bad_jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key()))
+    bad_jwk["kid"] = bad_kid
+    good_jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key()))
+    good_jwk["kid"] = "key_1"
+    identity, repository, requests = setup_identity(
+        signing_key,
+        handler=lambda _: httpx.Response(200, json={"keys": [bad_jwk, good_jwk]}),
+    )
+    claims = jwt.decode(token(signing_key), options={"verify_signature": False})
+    if isinstance(bad_kid, str):
+        encoded = jwt.encode(
+            claims, signing_key, algorithm="RS256", headers={"kid": bad_kid}
+        )
+    elif bad_kid is None:
+        encoded = jwt.encode(claims, signing_key, algorithm="RS256")
+    else:
+        _, payload, signature = token(signing_key).split(".")
+        raw_header = json.dumps({"alg": "RS256", "typ": "JWT", "kid": bad_kid}).encode()
+        header_b64 = base64.urlsafe_b64encode(raw_header).rstrip(b"=").decode()
+        encoded = f"{header_b64}.{payload}.{signature}"
+
+    assert await identity.authenticate({"Authorization": f"Bearer {encoded}"}) is None
+    repository.resolve.assert_not_awaited()
+    assert requests == []
+    assert (
+        await identity.authenticate({"Authorization": f"Bearer {token(signing_key)}"})
+        == repository.resolve.return_value
+    )
+    assert len(requests) == 1
+    assert set(identity._keys) == {"key_1"}

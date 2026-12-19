@@ -1,0 +1,28 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "gemini/t24-oidc-identity-no-256-caps"
+  at: "2026-12-19T05:23:22.362173Z"
+  kind: reread
+  status: pass
+  method: "Read lines 182-191 of workos-auth-foundation.md against oidc_identity.py lines 153-178 and 250-282 (128,000-byte / 50-entry JWKS bounds, 16,384-byte bearer bound, non-empty string checks on JWKS kid, header kid, sub, and sid with no 256-char cap); other sections of the runbook were not re-read."
+  details: "T24 removes the four no-record 256-character caps on JWKS kid, header kid, sub, and sid in OidcIdentity."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "gemini/t24-oidc-identity-no-256-caps"
+  at: "2026-12-19T05:23:24.875102Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched adr-0013-self-service-api-keys.md for 256, kid, oidc_identity, and OidcIdentity and read lines 74-78 (line 75 states required claims sub/sid/iat/exp with no length cap); the rest of the note was not read."
+  details: "T24 removes 256-char caps on kid/sub/sid in oidc_identity.py; this ADR names no length cap."
+- note: "okf/architectures/live-events.md"
+  by: "gemini/t24-oidc-identity-no-256-caps"
+  at: "2026-12-19T05:23:27.337644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched live-events.md for 256, kid, oidc_identity, and OidcIdentity and read lines 904-918 (OIDC JWT/JWKS stream reauth paragraph names no kid/sub/sid length cap); the rest of the note was not read."
+  details: "T24 removes 256-char caps on kid/sub/sid in oidc_identity.py; this note names no length cap."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "gemini/t24-oidc-identity-no-256-caps"
+  at: "2026-12-19T05:23:29.784460Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched workos-identity-lifecycle.md for 256, kid, oidc_identity, and OidcIdentity and read lines 139-144 and 200-206 (OidcIdentity references name no kid/sub/sid length cap; 256 hits are OwnerMapping user_id line 87, STA-256 line 263, and 256 KiB webhook body line 271); the rest of the note was not read."
+  details: "T24 removes 256-char caps on kid/sub/sid in oidc_identity.py; this note names no OIDC token length cap."
