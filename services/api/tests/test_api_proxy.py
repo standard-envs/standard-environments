@@ -652,10 +652,12 @@ async def test_benchmark_child_binds_both_cli_proxies_without_litellm(
     monkeypatch, paired
 ):
     """Exercise task admission, credential selection and the separate judge channel."""
-    from ge_api.db.tables import UserCredential
+    from ge_api.db.tables import Task, UserCredential
     from ge_api.services import credentials
     from ge_core.adapters.noop_meter import NoopCostMeter
     from ge_core.config import MeterSettings
+    from ge_core.models.review import ReviewState
+    from ge_core.models.task import TaskVisibility
 
     agent, judge = [
         UserCredential(
@@ -682,11 +684,16 @@ async def test_benchmark_child_binds_both_cli_proxies_without_litellm(
     session.get.side_effect = lambda table, key, **kw: rows.get(key)
     session.scalar.return_value = None
     session.scalars.return_value = []
-    task = SimpleNamespace(
+    task = Task(
         task_id=uuid4(),
-        archive_digest="sha256:" + "a" * 64,
-        digest="sha256:" + "b" * 64,
         org="owner",
+        name="benchmark-child",
+        version=1,
+        digest="sha256:" + "b" * 64,
+        archive_digest="sha256:" + "a" * 64,
+        contributor_id="owner",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
     )
     catalogs = MagicMock()
     catalogs.provider_for_harness.side_effect = lambda name: (
