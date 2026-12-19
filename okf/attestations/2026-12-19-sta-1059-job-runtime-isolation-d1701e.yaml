@@ -34,3 +34,51 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the body for run-submission, plugin-run, /opt/ge/runner-code, GE_RUNNER__CODE_WHEELS_DIR, runner-contract, control-plane image and base; lines 1229 and 1392 still describe hosted control-plane images carrying /opt/ge/runner-code and its contract, which the runtime base supplies unchanged. Did not re-read the note otherwise."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/research/fastapi-ghsa-f56c-2026-12-05.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
