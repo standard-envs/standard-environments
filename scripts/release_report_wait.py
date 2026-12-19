@@ -47,9 +47,10 @@ def wait_for_report(
     found.wait(timeout)
     if seen["match"] is None and future.done():
         raise StreamEnded(str(future.exception() or "the stream ended"))
-    # Review note (local review, 2026-12-19), shown invalid: cancel() shuts the stream
-    # down and result() waits for it; pubsub 2.42.0 sends every queued ack before it
-    # stops (helper_threads.py).
+    # Review note (local review, 2026-12-19), shown invalid: result() waits for the
+    # stream to stop and pubsub 2.42.0 sends queued acks first (helper_threads.py);
+    # the process then exits, freeing the client, whose close() waited 7 s more on
+    # api_core's reopen lock when the endpoint refused the connection.
     future.cancel()
     # A cancelled stream ends with an error; the report already decided the outcome.
     with contextlib.suppress(Exception):
@@ -57,13 +58,13 @@ def wait_for_report(
     return seen["match"], seen["last"] or ""
 
 
-def _client(token: str) -> Any:
-    """A subscriber client acting with *token*, the caller's gcloud token; closing it
-    releases its channel."""
+def _subscribe(token: str) -> Subscribe:
+    """A StreamingPull subscriber acting with *token*, the caller's gcloud token."""
     from google.cloud.pubsub_v1 import SubscriberClient
     from google.oauth2.credentials import Credentials
 
-    return SubscriberClient(credentials=Credentials(token))
+    client = SubscriberClient(credentials=Credentials(token))
+    return client.subscribe
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -85,10 +86,12 @@ def main(argv: list[str] | None = None) -> int:
         return attributes.get("generation") == args.generation
 
     try:
-        with _client(os.environ["GE_RELEASE_WAIT_TOKEN"]) as client:
-            report, last = wait_for_report(
-                client.subscribe, args.subscription, answers, args.timeout
-            )
+        report, last = wait_for_report(
+            _subscribe(os.environ["GE_RELEASE_WAIT_TOKEN"]),
+            args.subscription,
+            answers,
+            args.timeout,
+        )
     except StreamEnded as ended:
         print(f"the report stream ended before a report: {ended}", file=sys.stderr)
         return 1
