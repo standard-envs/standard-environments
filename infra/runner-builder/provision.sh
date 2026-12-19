@@ -38,8 +38,8 @@ restore_signer() {
   else
     rm -f /srv/ge-runner-release /srv/ge-runner-release.new
   fi
-  # Stop and disable only while a unit file is present, since disable removes every link to it.
-  # A missing file means no candidate was installed or an earlier replay already removed it.
+  # Stop and disable only a unit file, since disable removes every link to it. A mask, a dangling
+  # link or nothing there means no candidate was installed or a replay put the prior unit back.
   if [[ -f "${unit}" ]]; then
     # With no link to restart from, stop a process the install started (a new InvocationID). An
     # unread ID keeps it running, as a failed is-active query does, so a serving signer stays up.
@@ -182,8 +182,8 @@ if [[ -L /srv/ge-runner-release ]]; then
   previous_release=$(readlink -f /srv/ge-runner-release)
 fi
 prior_file=absent prior_activity=inactive prior_invocation=
-# A mask (a link to /dev/null) is no unit file: install replaces it, as on main (out of scope).
-if [[ -f "${unit}" ]]; then
+# A mask (a link to /dev/null) or a dangling link counts as the unit and is copied as that link.
+if [[ -e "${unit}" || -L "${unit}" ]]; then
   # A killed cleanup can leave a symlinked backup, which cp would write through.
   rm -f "${backup}"
   cp -P -p "${unit}" "${backup}"

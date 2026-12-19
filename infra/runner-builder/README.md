@@ -118,8 +118,10 @@ second create. Duplicate hints cannot authorize or identify a build.
    for its Temporal worker to start, with a 120-second deadline.
    Before switching the link, the installer copies the prior service unit to
    `/var/cache/ge-runner-release/signer-unit.previous`, keeping a symlinked unit
-   as a symlink, after removing any copy a killed run left there. It records in
-   `signer-rollback` there the prior link target, whether the unit file existed,
+   as a symlink, after removing any copy a killed run left there. A mask (a
+   symlink to `/dev/null`) or a symlink whose target is gone counts as the unit
+   and is copied as that symlink. It records in
+   `signer-rollback` there the prior link target, whether the unit existed,
    its activity, the running process's systemd `InvocationID`, and every
    symlink to the unit under `/etc/systemd/system` and `/run/systemd/system`
    (wants, requires and alias links). It publishes the record by rename once
@@ -140,10 +142,11 @@ second create. Duplicate hints cannot authorize or identify a build.
    could not be read, the running process is left alone. Because the replay
    recreates the symlinks instead of
    running `systemctl enable`, and the unit copy keeps a linked unit as a
-   symlink, an enabled, disabled, runtime-enabled, aliased, linked or static unit
-   comes back as it was. A mask (a symlink to `/dev/null`) is not recorded or
-   restored.
-   A missing unit file records the signer as stopped. Otherwise it is recorded
+   symlink, an enabled, disabled, runtime-enabled, aliased, linked, static or
+   masked unit, or one whose symlink target is gone, comes back as it was. A
+   runtime mask (a `/dev/null` symlink under `/run/systemd/system`) is not
+   recorded.
+   A missing unit records the signer as stopped. Otherwise it is recorded
    as stopped only when `systemctl is-active` exits 3
    (inactive, starting, failed or auto-restarting) or 4 (unit unknown). A failed
    query counts as running, which keeps a serving signer up but can start one an

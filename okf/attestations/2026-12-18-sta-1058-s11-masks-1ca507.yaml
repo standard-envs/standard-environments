@@ -1,0 +1,7 @@
+- note: "okf/runbooks/temporal-server.md"
+  by: "agent1/sta-1058-s11-masks"
+  at: "2026-12-18T22:42:11.432072Z"
+  kind: reread
+  status: pass
+  method: "Read the changed rollback sentence (line 90, the mask clause) and lines 88-89 against infra/runner-builder/provision.sh at 2e8cba651: unit is /etc/systemd/system/ge-runner-image-builder.service and backup signer-unit.previous (lines 13-14); the prior unit counts when [[ -e unit || -L unit ]] (line 186) and is copied with cp -P -p (line 189), recording present (line 190); the replay stops and disables only under [[ -f unit ]] (lines 43-50), removes the unit path (line 52) and copies the backup back with cp -P -p when the record says present (lines 53-54). The rest of the note was not re-read; no live host run of this edit yet."
+  details: "The rollback sentence now says the replay copies a masked unit (a link to /dev/null) or a dangling unit link back as the same link, where it said a mask was not recorded or restored."

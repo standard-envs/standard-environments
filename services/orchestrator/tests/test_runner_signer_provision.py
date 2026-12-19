@@ -621,6 +621,53 @@ def test_failed_update_restores_the_prior_unit_links(provision_activation_host, 
 
 
 @pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+@pytest.mark.parametrize("step", ["restart", "ln"])
+@pytest.mark.parametrize("form", ["masked", "dangling"])
+def test_failed_install_restores_a_masked_or_dangling_unit(
+    provision_activation_host, form, step
+):
+    """Rollback puts a masked or dangling unit link back as the same link."""
+    executable, env, current, old, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    unit = installed / "ge-runner-image-builder.service"
+    _wanted(installed).unlink()
+    unit.unlink()
+    target = "/dev/null" if form == "masked" else installed.parent / "gone" / unit.name
+    unit.symlink_to(target)
+    active.write_text("stopped\n")
+    # Debian's GNU install replaces a link to /dev/null, which uutils refuses.
+    # Ubuntu ships GNU install as gnuinstall.
+    gnu = shutil.which("gnuinstall") or shutil.which("install")
+    tool = executable.parent / "bin" / "install"
+    tool.write_text(f'#!/bin/sh\nexec {gnu} "$@"\n')
+    tool.chmod(0o755)
+    if step == "ln":
+        env["FAIL_STEP"] = "ln"
+    before = _links(installed)
+    result = subprocess.run(
+        ["bash", str(executable)], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 1, result.stderr
+    assert current.resolve() == old
+    assert _links(installed) == before
+    assert active.read_text() == "stopped\n"
+    replaced = [
+        "daemon-reload",
+        "enable ge-runner-image-builder",
+        "restart ge-runner-image-builder",
+        "stop ge-runner-image-builder",
+        "disable ge-runner-image-builder",
+    ]
+    assert calls.read_text().splitlines() == [
+        "is-active --quiet ge-runner-image-builder",
+        *(replaced if step == "restart" else []),
+        "daemon-reload",
+    ]
+    assert not list(cache.glob("signer-*"))
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
 @pytest.mark.parametrize(
     ("signal", "step", "first_install"),
     [
