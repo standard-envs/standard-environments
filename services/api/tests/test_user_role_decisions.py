@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 import sqlalchemy as sa
@@ -37,15 +38,21 @@ class _Session:
     ) -> None:
         """*fail* is a sqlstate every insert raises. A plain handle is the user id."""
         self.user = user
+        self.committed_role = user.role if user else None
         self.fail = fail
         self.reject_plain_handle = reject_plain_handle
         self.inserted: list[dict[str, object]] = []
         self.in_savepoint = False
         self.aborted = False
 
-    async def get(self, model: object, ident: object) -> User | None:
-        """The staged account."""
-        del model, ident
+    async def get(
+        self, model: object, ident: object, *, populate_existing: bool = False
+    ) -> User | None:
+        """A cached role changes on an explicit reload after a concurrent commit."""
+        assert model is User
+        if self.user is not None and populate_existing:
+            assert ident == self.user.user_id and self.committed_role is not None
+            self.user.role = self.committed_role
         return self.user
 
     async def flush(self) -> None:
@@ -101,6 +108,7 @@ def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
         """Do nothing."""
         del args, kwargs
 
+    monkeypatch.setattr("ge_api.services.user_roles.lock_user_identities", quiet)
     monkeypatch.setattr("ge_api.services.user_roles.lock_board_keys", quiet)
     monkeypatch.setattr("ge_api.services.user_roles.mark_access_looks", quiet)
     monkeypatch.setattr("ge_api.services.user_roles.store_account_board_keys", quiet)
@@ -109,7 +117,7 @@ def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
         quiet,
     )
     monkeypatch.setattr(
-        "ge_api.services.user_roles.DatabasePrincipalRepository.locked_principal",
+        "ge_api.services.user_roles.DatabasePrincipalRepository.read_principal",
         _present,
     )
 
@@ -120,10 +128,57 @@ async def _present(session: object, user_id: str) -> SimpleNamespace:
     return SimpleNamespace(user_id=user_id)
 
 
-async def test_a_missing_account_cannot_take_a_role() -> None:
-    """No row is `NoSuchUser`, not a later attribute error."""
+@pytest.mark.parametrize("target", [Role.DEV, Role.CONTRIBUTOR])
+async def test_promotion_while_waiting_for_board_lock(
+    monkeypatch: pytest.MonkeyPatch, target: Role
+) -> None:
+    """A promotion changes People eligibility and the operator's prior role."""
+    _quiet(monkeypatch)
+    user = _user(Role.CONTRIBUTOR)
+    session = _Session(user)
+
+    async def acquire(db: _Session) -> None:
+        """The preceding writer commits before releasing the board lock."""
+        db.committed_role = Role.ADMIN
+
+    refresh = AsyncMock()
+    monkeypatch.setattr("ge_api.services.user_roles.lock_board_keys", acquire)
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.refresh_user_canonical_task_counts",
+        refresh,
+    )
+    if target is Role.DEV:
+        with pytest.raises(RoleChangeRefused, match="admin"):
+            await set_people_role(session, user.user_id, target)
+        assert user.role is Role.ADMIN
+        assert not session.inserted
+        refresh.assert_not_awaited()
+    else:
+        before = await set_role(session, user.user_id, target)
+        assert before is Role.ADMIN
+        assert user.role is Role.CONTRIBUTOR
+        refresh.assert_awaited_once_with(session, user.user_id)
+
+
+async def test_a_missing_account_cannot_take_a_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Even a missing account is checked under the identity and board locks."""
+    steps = MagicMock()
+    steps.identities = AsyncMock()
+    steps.boards = AsyncMock()
+    steps.get = AsyncMock(return_value=None)
+    monkeypatch.setattr(
+        "ge_api.services.user_roles.lock_user_identities", steps.identities
+    )
+    monkeypatch.setattr("ge_api.services.user_roles.lock_board_keys", steps.boards)
     with pytest.raises(NoSuchUser, match="account-1"):
-        await set_role(_Session(None), "account-1", Role.LAB)
+        await set_role(steps, "account-1", Role.LAB)
+    assert steps.mock_calls == [
+        call.identities(steps, "account-1"),
+        call.boards(steps),
+        call.get(User, "account-1", populate_existing=True),
+    ]
 
 
 async def test_an_inactive_account_cannot_take_a_role(
@@ -148,7 +203,7 @@ async def test_a_deleted_identity_cannot_take_a_role(
         del session, user_id
 
     monkeypatch.setattr(
-        "ge_api.services.user_roles.DatabasePrincipalRepository.locked_principal",
+        "ge_api.services.user_roles.DatabasePrincipalRepository.read_principal",
         gone,
     )
     user = _user(Role.LAB)
