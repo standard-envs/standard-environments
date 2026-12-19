@@ -10,6 +10,7 @@ import { ForkDialog, type ForkCandidate } from "./fork-dialog";
 
 const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
 const DIGEST = `sha256:${"a".repeat(64)}`;
+const REMEDY = "Finish billing setup in Settings, then retry.";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -97,12 +98,14 @@ function json(status: number, body: unknown): Response {
 function server({
   benchmarks = [] as unknown[],
   failForkCall,
+  refusal,
   takenName,
   failBenchmarkLists = 0,
   people = [] as { user_id: string; name: string | null; role: string }[],
 }: {
   benchmarks?: unknown[];
   failForkCall?: number;
+  refusal?: { status: number; detail: string };
   takenName?: string;
   failBenchmarkLists?: number;
   people?: { user_id: string; name: string | null; role: string }[];
@@ -119,7 +122,11 @@ function server({
     if (url === apiUrl("/forks")) {
       forkCalls += 1;
       if (forkCalls === failForkCall) {
-        return json(404, { detail: `no visible task ${taskId(30)}` });
+        const { status, detail } = refusal ?? {
+          status: 404,
+          detail: `no visible task ${taskId(30)}`,
+        };
+        return json(status, { detail });
       }
       const body = JSON.parse(init?.body as string) as {
         task_ids: string[];
@@ -596,4 +603,62 @@ it.each([true, false])("never offers a published benchmark (locked=%s)", async (
     .map((option) => option.textContent ?? "");
   expect(offered.some((name) => name.includes("Tuning set"))).toBe(true);
   expect(offered.some((name) => name.includes("Published set"))).toBe(false);
+});
+
+it("keeps the new benchmark's fields and shows the server's reason when the first fork is refused for billing", async () => {
+  const fetchMock = server({ failForkCall: 1, refusal: { status: 402, detail: REMEDY } });
+  const user = userEvent.setup();
+  renderDialog([candidate(7)]);
+
+  await user.click(await screen.findByRole("radio", { name: "New benchmark" }));
+  await user.type(await screen.findByRole("textbox", { name: "name" }), "Fresh set");
+  await screen.findByRole("list", { name: "Domain selections" });
+  await user.click(screen.getByRole("button", { name: "Fork 1 task" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(REMEDY);
+  expect(screen.getByRole("textbox", { name: "name" })).toHaveValue("Fresh set");
+  await user.click(screen.getByRole("button", { name: "Fork 1 task" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("1 of 1 forked.");
+  const [refused, retried] = forkBodies(fetchMock);
+  expect(refused).toMatchObject({ new_benchmark: { name: "Fresh set" } });
+  expect(retried).toEqual(refused);
+});
+
+it("keeps the first chunk and its benchmark when a later chunk is refused for billing", async () => {
+  const fetchMock = server({
+    benchmarks: [benchmarkWire(0)],
+    failForkCall: 2,
+    refusal: { status: 402, detail: REMEDY },
+  });
+  const user = userEvent.setup();
+  const candidates = Array.from({ length: 60 }, (_, index) => candidate(index + 1));
+  renderDialog(candidates);
+
+  await user.click(await screen.findByRole("radio", { name: "New benchmark" }));
+  await user.type(await screen.findByRole("textbox", { name: "name" }), "Tuning set");
+  await screen.findByRole("list", { name: "Domain selections" });
+  await user.click(screen.getByRole("button", { name: "Fork 60 tasks" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(REMEDY);
+  expect(screen.getByRole("status")).toHaveTextContent("25 of 60 forked.");
+  expect(screen.getByRole("link", { name: "Open Tuning set" })).toHaveAttribute(
+    "href",
+    `/benchmarks/custom/${BENCHMARK_ID}`,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Retry remaining" }));
+
+  expect(await screen.findByText("60 of 60 forked.")).toBeInTheDocument();
+  const bodies = forkBodies(fetchMock);
+  expect(bodies[0]).toHaveProperty("new_benchmark");
+  expect(bodies.slice(1).map((body) => (body.task_ids as string[])[0])).toEqual([
+    taskId(26),
+    taskId(26),
+    taskId(51),
+  ]);
+  for (const body of bodies.slice(1)) {
+    expect(body).toMatchObject({ benchmark_id: BENCHMARK_ID });
+    expect(body).not.toHaveProperty("new_benchmark");
+  }
 });

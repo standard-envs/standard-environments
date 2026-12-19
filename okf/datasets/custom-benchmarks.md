@@ -860,8 +860,12 @@ Earlier copies stay in place even if the benchmark has since been published.
 With no answer or a 5xx the chunk may
 have committed, so the dialog sends the user to Evaluations instead of re-sending
 it. A refusal before anything was forked (a taken name, invalid fields) returns
-to the form with the choice and fields kept and the server's reason shown. The
-form requires a primary only on the axes the API stores (domain, capability,
+to the form with the choice and fields kept and the server's reason shown. A 402 from
+the fork-creation policy takes these same paths. On the first request its reason is
+shown as sent. On a later request, earlier copies and the benchmark stay and
+"Retry remaining" resumes from the refused request. Fork to edit shows it beside
+the button as `Fork failed: <reason>` and opens no draft.
+The form requires a primary only on the axes the API stores (domain, capability,
 environment), matching the server, so a new registry axis cannot block it.
 When the owner's benchmark list fails to load, the dialog says so with a Retry
 instead of reading as "none yet". The finished dialog links to the benchmark it

@@ -296,16 +296,17 @@ def pull_task(
 def _raise_fork_refusal(response: httpx.Response) -> None:
     """Describe a refused or unconfirmed fork write using the API detail."""
     detail = _push._detail(response)
+    end = "" if detail.endswith((".", "!", "?", "…")) else "."
     if response.is_server_error:
         raise _push.PushRefused(
-            f"could not confirm the fork: {detail}. {_CHECK_FOR_FORK}"
+            f"could not confirm the fork: {detail}{end} {_CHECK_FOR_FORK}"
         )
     hints = {
         404: " Choose a visible version you can run.",
         409: " Choose another version that can be forked.",
     }
     raise _push.PushRefused(
-        f"task fork refused: {detail}.{hints.get(response.status_code, '')}"
+        f"task fork refused: {detail}{end}{hints.get(response.status_code, '')}"
     )
 
 

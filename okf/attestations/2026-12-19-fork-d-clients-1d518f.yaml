@@ -1,0 +1,91 @@
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:01:47.789678Z"
+  kind: reread
+  status: unknown
+  method: "Read lines 1-80 against _raise_fork_refusal (_task_io.py:296-309), archive_error_detail (_push.py:878-884), _archive_error (_task_archive.py:137-144), fetchCustomBenchmarkJson (custom-benchmarks-client.ts:27-45) and forkTasks (:503-523). No other section changed."
+  details: "Adds the client display of a fork-policy refusal: se task fork prints the server's reason once and downloads nothing, a refused archive after creation prints the UUID and se task pull, and the web forks show the reason forkTasks returns.\nRetraction: Retracted: the note's last client sentence was reworded after that read, so it did not cover the final text."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:02:01.858919Z"
+  kind: reread
+  status: unknown
+  method: "Reread lines 36-50 after rewording the last client sentence, against forkTasks and fetchCustomBenchmarkJson (custom-benchmarks-client.ts:27-45,503-523) and detailMessage (request-detail.ts:1-17). The earlier reread this session covered lines 1-80."
+  details: "Client display of a fork-policy refusal: se task fork prints the server's reason once; the web forks show the error forkTasks throws, whose message is the response's detail text.\nRetraction: Retracted: the range printed for that record (lines 36-50) did not contain the reworded sentence it names."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:02:31.011943Z"
+  kind: reread
+  status: unknown
+  method: "Read the whole note (lines 1-89 over this and the earlier print this session) and, in this command, lines 51-70 with the added client paragraph, against _raise_fork_refusal (_task_io.py:296-309), archive_error_detail (_push.py:878-884), _archive_error (_task_archive.py:137-144), fetchCustomBenchmarkJson (custom-benchmarks-client.ts:27-45), forkTasks (:503-523) and detailMessage (request-detail.ts:1-17), read in the previous command."
+  details: "Client display of a fork-policy refusal: se task fork prints the server's reason once and downloads nothing, a refused archive after creation prints the UUID and se task pull, and the web forks show the error forkTasks throws, whose message is the response's detail text.\nRetraction: Retracted: the print in that command ended at line 70, before the reworded last sentence, and its method text said more than was printed."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:02:57.780802Z"
+  kind: reread
+  status: unknown
+  method: "Printed the whole note (lines 1-89) in this command, with the final client paragraph, and read it against _raise_fork_refusal (_task_io.py:296-309), archive_error_detail (_push.py:878-884), _archive_error (_task_archive.py:137-144), fetchCustomBenchmarkJson (custom-benchmarks-client.ts:27-45), forkTasks (:503-523) and detailMessage (request-detail.ts:1-17), all printed in this command."
+  details: "Client display of a fork-policy refusal: se task fork prints the server's reason once and downloads nothing, a refused archive after creation prints the UUID and se task pull, and the web forks show the error forkTasks throws, whose message is the response's detail text.\nRetraction: Retracted: the note's period sentence was reworded after local review, so that read no longer covers the final text."
+- note: "okf/adrs/adr-0065-private-forks.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:03:08.044223Z"
+  kind: reread
+  status: pass
+  method: "Printed the whole note (all lines) in this command and read the added sentence against _raise_fork_refusal (_task_io.py:296-309), fork-to-edit.tsx:56-66 and fork-dialog.tsx:148-160, printed in the same command. Open work was not re-checked against the code."
+  details: "One sentence: Fork to edit, the fork dialog and se task fork show a creation-policy refusal as the server words it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:03:19.930742Z"
+  kind: reread
+  status: unknown
+  method: "Printed lines 851-877 of the note, the web-client paragraph with the added 402 sentences, in this command and read them against ForkChunkError (custom-benchmarks-client.ts:640-660), the dialog's refusal branch (fork-dialog.tsx:148-155), its failed branch and Retry remaining (:314-358, :186-196) and Fork to edit's alert (fork-to-edit.tsx:56-64), all printed here. The rest of the note was not reread."
+  details: "Adds that a fork-creation 402 takes the dialog's existing 4xx paths, with its reason shown as sent, and appears beside Fork to edit's button.\nRetraction: Retracted: the added sentences were reworded and the next line rewrapped after the noslop pass, so that read no longer covers the final text."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:03:36.858151Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for fork-dialog, fork-to-edit, Fork to edit, se task fork and fork dialog; 0 matching lines (listed above, first six). The rest of the note was not read."
+  details: "Named because okf/datasets/custom-benchmarks.md changed; it describes none of the fork client refusal display."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:03:39.370229Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for fork-dialog, fork-to-edit, Fork to edit, se task fork and fork dialog; 0 matching lines (listed above, first six). The rest of the note was not read."
+  details: "Named because okf/datasets/custom-benchmarks.md changed; it describes none of the fork client refusal display."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:03:41.838565Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for fork-dialog, fork-to-edit, Fork to edit, se task fork and fork dialog; 0 matching lines (listed above, first six). The rest of the note was not read."
+  details: "Named because okf/datasets/custom-benchmarks.md changed; it describes none of the fork client refusal display."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:04:11.788656Z"
+  kind: reread
+  status: pass
+  method: "Read lines 207-216 and 350-356 of the note after editing them, against the changed paragraphs of tasks.json, benchmarks.json, cli.json and validate-and-push.json printed in this command. The rest of the note was not reread."
+  details: "Records that the Tasks, Benchmarks, CLI and Validate and push guides now say a refused fork shows the platform's reason, what stays after a refusal, and recovery after a refused download."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:10:40.365417Z"
+  kind: reread
+  status: unknown
+  method: "Printed the whole note (all lines) in this command and read it against _raise_fork_refusal (_task_io.py:296-311), archive_error_detail (_push.py:878-884), _archive_error (_task_archive.py:137-144), fetchCustomBenchmarkJson (custom-benchmarks-client.ts:27-45), forkTasks (:503-523) and detailMessage (request-detail.ts:1-17), all printed in this command."
+  details: "Client display of a fork-policy refusal: se task fork prints the server's reason closed once and downloads nothing, a refused archive after creation prints the UUID and se task pull, and the web forks show the error forkTasks throws, whose message is the response's detail text.\nRetraction: Retracted: the client paragraph was reworded after the noslop pass, so that read no longer covers the final text."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:13:33.527626Z"
+  kind: reread
+  status: pass
+  method: "Printed the whole note (all lines) in this command and read it against _raise_fork_refusal (_task_io.py:296-311), archive_error_detail (_push.py:878-884), _archive_error (_task_archive.py:137-144), fetchCustomBenchmarkJson (custom-benchmarks-client.ts:27-45), forkTasks (:503-523) and detailMessage (request-detail.ts:1-17), all printed in this command."
+  details: "Client display of a fork-policy refusal: se task fork prints the server's reason closed once and downloads nothing, a refused archive after creation prints the UUID and se task pull, and the web forks show the error forkTasks throws, whose message is the response's detail text."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/agent2-fork-d-clients"
+  at: "2026-12-19T01:13:38.720382Z"
+  kind: reread
+  status: pass
+  method: "Printed lines 857-875 of the note, the web-client paragraph with the added 402 sentences and the rewrapped line after them, in this command and read them against ForkChunkError (custom-benchmarks-client.ts:640-660), the dialog's refusal branch (fork-dialog.tsx:148-155), its failed branch and Retry remaining (:314-358, :186-196) and Fork to edit's alert (fork-to-edit.tsx:56-64), all printed here. The rest of the note was not reread."
+  details: "Adds that a fork-creation 402 takes the dialog's existing 4xx paths, with its reason shown as sent, and appears beside Fork to edit's button."

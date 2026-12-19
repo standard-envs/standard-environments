@@ -29,6 +29,10 @@ LATEST_ID = "14181a5a-176f-4527-ba62-a3b5672216bd"
 FORK_ID = "e9ad00b4-7224-4267-a4bb-093ddc8ba0ca"
 FORK_NAME = "demo-fork-2"
 FORK_QUALIFIED = "contributor/demo-fork-2"
+PAID_DOWNLOAD_REFUSAL = (
+    "The organization paying for this download has no prepaid credit left. "
+    "Ask an owner to add credit in Settings → Charges, then retry."
+)
 
 
 def _task_row(
@@ -213,7 +217,8 @@ def test_task_fork_uuid_with_version_is_refused(platform) -> None:
 
 
 @pytest.mark.parametrize(
-    "failure", ["download", "unpack", "existing-default", "existing-recovery"]
+    "failure",
+    ["download", "payment", "unpack", "existing-default", "existing-recovery"],
 )
 def test_task_fork_checkout_failure_reports_already_created_fork(
     platform, tmp_path: Path, failure: str
@@ -235,6 +240,8 @@ def test_task_fork_checkout_failure_reports_already_created_fork(
             return _created()
         if failure == "download":
             return httpx.Response(503, json={"detail": "storage unavailable"})
+        if failure == "payment":
+            return httpx.Response(402, json={"detail": PAID_DOWNLOAD_REFUSAL})
         return httpx.Response(200, stream=httpx.ByteStream(b"not-a-gzip"))
 
     requests = platform(handler)
@@ -244,6 +251,8 @@ def test_task_fork_checkout_failure_reports_already_created_fork(
     assert result.exit_code == 2, result.output
     assert FORK_QUALIFIED in result.stdout and "v1" in result.stdout
     assert FORK_ID in result.stdout
+    if failure == "payment":
+        assert "no prepaid credit left" in result.stderr
     expected = [("POST", "/api/ge/forks")]
     if failure in {"existing-default", "existing-recovery"}:
         assert "choose a new path" in result.stderr
@@ -352,3 +361,46 @@ def test_task_fork_server_refusals_show_detail(platform, status, detail, hint) -
     assert result.exit_code == 2, result.output
     assert detail in result.stderr and hint in result.stderr
     assert requests == [("POST", "/api/ge/forks")]
+
+
+@pytest.mark.parametrize(
+    ("detail", "printed"),
+    [
+        ("Finish billing setup in Settings, then retry.", None),
+        ("Finish billing setup in Settings", "Finish billing setup in Settings."),
+        ("Is billing set up?", None),
+        ("Billing check unavailable...", None),
+    ],
+)
+def test_task_fork_payment_refusal_shows_remedy_as_sent(
+    platform, detail: str, printed: str | None
+) -> None:
+    """A 402 on the write prints the reason with one closing mark; nothing downloads."""
+    requests = platform(lambda _req: httpx.Response(402, json={"detail": detail}))
+
+    result = runner.invoke(app, ["task", "fork", SOURCE_ID])
+
+    assert result.exit_code == 2, result.output
+    assert result.stdout == ""
+    assert result.stderr == f"error: task fork refused: {printed or detail}\n"
+    assert requests == [("POST", "/api/ge/forks")]
+
+
+@pytest.mark.parametrize(
+    ("detail", "printed"),
+    [
+        ("Storage is down.", None),
+        ("Storage is down", "Storage is down."),
+        ("Is storage down?", None),
+    ],
+)
+def test_task_fork_unconfirmed_write_closes_the_reason_once(
+    platform, detail: str, printed: str | None
+) -> None:
+    """A 5xx reason ends in one closing mark, then comes the check-My-tasks advice."""
+    platform(lambda _req: httpx.Response(503, json={"detail": detail}))
+
+    result = runner.invoke(app, ["task", "fork", SOURCE_ID])
+
+    assert result.exit_code == 2, result.output
+    assert f"could not confirm the fork: {printed or detail} " in result.stderr

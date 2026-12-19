@@ -208,6 +208,8 @@ The guide's Run scores paragraph explains when stored rounds can include a reada
 trial on a task version the reader cannot open and when the tab calculates scores live.
 The Benchmarks guide lists the three fork destinations. It and the Custom benchmarks
 guide explain why even admins cannot fork into a published benchmark. The Tasks and
+Benchmarks guides say a refused fork shows the platform's reason, and the Benchmarks
+guide says what a refusal before or after some copies keeps. The Tasks and
 Custom benchmarks guides describe who can read a fork in a shared private benchmark.
 The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide
 describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
@@ -347,8 +349,9 @@ It links to the public CLI reference at `https://standardenvs.com/docs/cli` (STA
 The CLI guide's and Task format guide's opening paragraphs say a task also runs under stock `harbor run` unless it
 relies on a change the platform has made to Harbor (2026-12-11; `test_docs_seed_content.py` checks both).
 The CLI and Validate and push guides cover `se task fork` (STA-783), including exact
-source versions, the vacant checkout path, recovery after an acknowledged or
-uncertain write, and keeping the assigned identity when pushing private edits.
+source versions, the vacant checkout path, a refused fork's printed reason, recovery
+after an acknowledged or uncertain write or a refused download, and keeping the
+assigned identity when pushing private edits.
 The Run setup guide describes admin refresh of a harness release card, the startup sync and the single refresh on an admitted unknown pick. It also describes when a launch through a saved API key uses a
 stored OpenRouter price and when it refreshes the list before refusing. Tasks in
 one launch share the list for each key and still check that key for each task.
