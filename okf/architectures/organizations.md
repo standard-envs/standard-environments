@@ -589,6 +589,13 @@ what joins or deletes.
 account, so a successful invitation never reveals one. An email a member already holds is
 a 409 "that person is already a member".
 
+`check_invite` reads membership without a lock, before WorkOS is asked, so `invite` reads it
+again after its insert, as a separate statement. Someone joins a shared organization only by
+accepting an invitation keyed, like the new one, by email and organization. The insert meets
+that open invitation (409 "that email is already invited"), waits for the accept claiming it,
+or follows one already committed; the read then sees the join, and the 409 "that person is
+already a member" rolls the insert back.
+
 Accounts remain invite-only in Staging. Production open sign-up is planned in [ADR-0051](../adrs/adr-0051-open-self-signup.md).
 When the platform owner invites someone to a shared organization they own, the route
 requests a sign-up if no account that can sign in has that email and People has no

@@ -328,6 +328,13 @@ async def check_invite(
     )
     if await session.scalar(sa.select(invited)):
         raise OrganizationRefused("that email is already invited")
+    return await _refuse_a_member(session, organization_id, email)
+
+
+async def _refuse_a_member(
+    session: AsyncSession, organization_id: UUID, email: str
+) -> bool:
+    """Whether *email* has an account; refuses one already in the organization."""
     joined = sa.exists().where(
         OrganizationMember.organization_id == organization_id,
         OrganizationMember.user_id == User.user_id,
@@ -379,6 +386,9 @@ async def invite(
     )
     if invitation is None:
         raise OrganizationRefused("that email is already invited")
+    # A separate read after the insert, which waited for any accept claiming this
+    # email's invitation, so someone who joined since `check_invite` is refused.
+    await _refuse_a_member(session, organization_id, email)
     return OrganizationInvitationRead.model_validate(invitation)
 
 
