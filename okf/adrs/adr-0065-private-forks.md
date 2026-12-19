@@ -55,6 +55,9 @@ Private work can reach teammates and named benchmark recipients under the
 existing access and security approval rules. A View grant alone does not
 let a recipient fork the task.
 
+Fork to edit, the fork dialog and `se task fork` show a refusal from the
+creation policy as the server words it; see ADR-0031.
+
 ## Open work
 
 This change enforces the private start. Checking billing setup at creation

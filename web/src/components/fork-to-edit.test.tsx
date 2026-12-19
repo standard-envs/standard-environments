@@ -14,10 +14,12 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 const TASK_A = "a0000000-0000-4000-8000-00000000000a";
 const TASK_B = "b0000000-0000-4000-8000-00000000000b";
+const REMEDY = "Finish billing setup in Settings, then retry.";
 
 afterEach(() => {
   push.mockReset();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /** Renders the button in a fresh query client, as both workbenches mount it. */
@@ -85,4 +87,44 @@ it("calls a reused copy's failed draft open a draft failure, not a failed fork",
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Forked, but its draft did not open: draft unavailable",
   );
+});
+
+it("shows the server's reason, and opens no draft, when the fork is refused for billing", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ detail: REMEDY }), {
+          status: 402,
+          headers: { "content-type": "application/json" },
+        }),
+    ),
+  );
+  const open = vi.spyOn(authoringApi, "openTaskDraft");
+
+  render(<ForkToEditButton taskId={TASK_A} />, { wrapper: providers });
+  fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Fork failed: ${REMEDY}`);
+  expect(open).not.toHaveBeenCalled();
+  expect(push).not.toHaveBeenCalled();
+});
+
+it("makes the fork on a retry after a refusal, since a refused fork left no copy", async () => {
+  const { CustomBenchmarkRequestError } = forkApi;
+  const fork = vi
+    .spyOn(forkApi, "forkTasks")
+    .mockRejectedValueOnce(new CustomBenchmarkRequestError(REMEDY, 402))
+    .mockResolvedValue(forked(TASK_A));
+  const open = vi.spyOn(authoringApi, "openTaskDraft").mockResolvedValue("draft-a");
+
+  render(<ForkToEditButton taskId={TASK_A} />, { wrapper: providers });
+  fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(REMEDY);
+  fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
+
+  await waitFor(() => expect(push).toHaveBeenCalledWith("/tasks/drafts/draft-a"));
+  expect(fork).toHaveBeenCalledTimes(2);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });

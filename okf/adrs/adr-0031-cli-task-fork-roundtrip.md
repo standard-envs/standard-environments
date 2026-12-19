@@ -65,6 +65,15 @@ A batch asks after source authorization and before copies, so a refusal answers
 402 before a later per-parent collision. With no policy bound creation is
 unchanged.
 
+The clients show a refusal as the server words it and add no billing check of
+their own. `se task fork` prints `error: task fork refused: <reason>` for a 402
+on the write, exits 2 and downloads nothing; `_raise_fork_refusal` drops a
+trailing period from the detail so the sentence ends once. When the write
+succeeded and the archive request is refused, it prints the fork's UUID, the
+paid-download refusal from `archive_error_detail` and the `se task pull <uuid>`
+command. Fork to edit and the fork dialog show the error `forkTasks` throws,
+whose message is the response's `detail` text.
+
 ## Consequences
 
 A checkout failure can leave a private server fork. The error supplies
