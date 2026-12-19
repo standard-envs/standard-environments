@@ -684,13 +684,13 @@ test('a kept digest is reported again for each new attempt',
     assert.match(zero.reports(), /--data running \S+zero@sha256:a{64} attempt a2(\s|$)/);
   });
 
-test('every metadata and bucket request the agent makes has a time limit, so one hung call cannot stall it',
-  /** Verify the metadata and GCS calls pass --max-time; the Pub/Sub calls added later carry no new cap (Code 12). */
+test('every request a pass makes has a time limit, so one hung call cannot stall it',
+  /** Verify each call of one pass, the report's publish included, passes --max-time; the pull waiting for a write runs outside a pass. */
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     zero.run();
-    const calls = zero.curls().trim().split('\n').filter(call => !call.includes('pubsub.googleapis.com'));
+    const calls = zero.curls().trim().split('\n');
     assert.ok(calls.length >= 5, zero.curls());
     for (const call of calls) assert.match(call, /--max-time \d+/, call);
   });
