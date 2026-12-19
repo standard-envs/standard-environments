@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import signal
 import subprocess
+import sys
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -217,6 +219,49 @@ async def test_cancelling_the_heartbeating_shell_ends_the_command() -> None:
     with pytest.raises(asyncio.CancelledError):
         await runner
     assert finished.is_set()
+
+
+async def test_run_argv_cancelled_during_spawn_kills_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancel during spawn while a child holds both pipes open."""
+    create = asyncio.create_subprocess_exec
+    spawned: asyncio.Future[asyncio.subprocess.Process] = asyncio.Future()
+    release = asyncio.Event()
+
+    async def hold_spawn(*args, **kwargs) -> asyncio.subprocess.Process:
+        """Keep creation pending until the caller cancels the runner."""
+        process = await create(*args, **kwargs)
+        spawned.set_result(process)
+        await release.wait()
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", hold_spawn)
+    command = (
+        "import os, signal\n"
+        "if not os.fork(): print(os.getpid(), flush=True)\n"
+        "signal.pause()"
+    )
+    runner = asyncio.create_task(
+        di._run_argv([sys.executable, "-c", command], timeout=60)
+    )
+    process = await spawned
+    try:
+        assert process.stdout is not None and process.stderr is not None
+        child = int(await process.stdout.readline())
+        runner.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await runner
+        assert process.returncode == -signal.SIGKILL
+        assert process.stdout.at_eof() and process.stderr.at_eof()
+        if not _is_zombie(child):
+            with pytest.raises(ProcessLookupError):
+                os.kill(child, 0)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        await process.wait()
 
 
 async def test_cancelled_run_argv_kills_its_subprocess(tmp_path: Path) -> None:

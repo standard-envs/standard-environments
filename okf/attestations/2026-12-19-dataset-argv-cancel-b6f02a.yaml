@@ -1,0 +1,12 @@
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/dataset-argv-cancel"
+  at: "2026-12-19T00:13:19.444513Z"
+  kind: reread
+  status: pass
+  method: "Checked the new cancellation paragraph against LocalShell.run, SshShell.run, _run_argv, _kill_command and joined. The rest of the runbook was outside this check."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "codex/dataset-argv-cancel"
+  at: "2026-12-19T00:13:22.111037Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for dataset_images.py, _run_argv, process group, subprocess and cancellation. The cleanup passage concerns Harbor task builds. Did not recheck the rest of the architecture."

@@ -154,6 +154,12 @@ When enabled on the dataset pipeline, its detached child uses
 `dataset-images/auto/<publication UUID>` and inventories the current publication
 of the catalog name.
 
+If cancellation arrives while the local shell or SSH client starts, the image
+publisher waits for startup to finish. If the process started, the publisher
+kills its local process group, drains stdout and stderr and reaps the leader
+before propagating cancellation. It uses the same cleanup when a running
+command is cancelled or times out.
+
 A task image whose path in this estate's own repository
 (`GE_GCPBATCH__REGISTRY_HOST`/`GE_GCPBATCH__PROJECT`/`ge`,
 `images.cleaned_repository`) starts with a cleaned package (`batch-runner`, from
