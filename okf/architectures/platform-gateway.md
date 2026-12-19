@@ -1639,19 +1639,27 @@ it no gateway lines), and otherwise
 records the key in `gateway_key_credentials` and sets its tracked name only if it is NULL. It writes
 the current name on the live gateway only when that name matches the tracked name; a pending rename
 therefore queues another worker ask and returns 503 so the caller can retry; the new name resolves
-after the worker processes it. The callback
-carries no gateway identity,
-so first use on a retained gateway is not repaired by this path. After its write, the API rereads the
-key and blanks its written name on live if the name changed or the key was revoked; a failed blank is
-reported. If the worker has already advanced the tracked name, its ask carries no superseded name to
-retry that failed blank. The worker can process a `saved_key_write` ask containing a name, gateway,
-database deadline and optional settlement time, although this version has no writer for that ask.
-It reads each ask separately: it preserves a live credential, and for a stale or revoked name blanks the
-recorded gateway unless another live key is recorded there under that name, in which case it queues a
-sync for that key. For an existing credential, it deletes an ask once settled or past the database
-deadline; a failed blank keeps it, and an ask whose credential was deleted is removed. The database requires a write
-ask's name, gateway and deadline. A hold that LiteLLM applies late, after a timeout, is the
-pre-existing unordered case.
+after the worker processes it. The callback carries no gateway identity, so this path still
+cannot repair first use on a retained gateway.
+
+After fetching the secret, the API commits a `saved_key_write` ask before each first-use hold.
+It records the credential ID, live gateway, name and a deadline on the database clock.
+The hold gets four of that gateway's client timeouts for identity and the possible PATCH, POST
+and second PATCH. The API reads the remaining time after commit and counts the read against it.
+A missing ask or spent deadline skips the hold and returns 503.
+
+The API marks the write settled when the hold returns or raises an error. After success it
+rereads the key, cleans up a rename or revoke, and deletes that write's ask. A failed hold
+also attempts cleanup and leaves the ask for the worker. If cleanup fails, the API returns
+503 and keeps the ask, restoring it if the worker already removed it.
+
+The worker processes each write separately. It leaves a live name alone and cleans up a
+stale name on the recorded gateway. During cleanup, the API and worker blank the name unless another live
+key has registered that name on that gateway and remains unretired. In that case the API
+queues a sync for the replacement, as does the worker once the write settles or expires.
+The worker removes an orphan ask. For an existing credential it deletes the ask once the
+write settles or expires and any required cleanup succeeds. A hold that LiteLLM applies
+late, after a timeout, is the pre-existing unordered case.
 A key never called never leaves the vault.
 
 **Edits and stops** (`services/api/src/ge_api/services/se_key_access.py`). Triggers append a

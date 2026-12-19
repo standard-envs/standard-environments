@@ -365,6 +365,11 @@ class LiteLlmProxyClient:
         self._timeout = timeout_seconds
         self._identity_token_provider = identity_token_provider
 
+    @property
+    def saved_key_write_timeout(self) -> float:
+        """Budget one timeout for identity and one each for PATCH, POST and PATCH."""
+        return self._timeout * 4
+
     async def is_ready(self) -> bool:
         try:
             response = await self._request("GET", "/health/readiness")

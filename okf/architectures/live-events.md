@@ -990,10 +990,11 @@ row's insert sends the notice. A pass settles each asked
 subject once and deletes only the asks it read, so one committed meanwhile wakes the
 next pass; an empty table waits for a notice, reconnect or shutdown, and a failed
 subject keeps its asks and backs off from 1 s, doubling with no ceiling (Code rule 12).
-The worker can also read `saved_key_write` asks individually, preserving unsettled writes whose
-deadline has not passed; settled or expired asks are eligible for deletion, and asks without a
-credential are removed. This version has no writer for them.
-A later edit notice or the shared reconcile wakes the next pass.
+Before each first-use hold, the API commits a `saved_key_write` ask for that name and gateway.
+The insert wakes the worker. It reads each write separately and keeps a pending ask until
+settlement or the database deadline, even if it already blanked a stale name. A failed
+cleanup keeps the ask. The worker removes asks for deleted credentials.
+An edit notice or the shared reconcile can wake the worker again.
 An ask's notice does not end that wait, so a signed-in user flipping `PUT /settings/gateway-calls`
 cannot drive a management write per flip while LiteLLM fails (the wait was already deaf to asks
 before the ceiling went). The single `remote-lane-reconcile` row runs `wake_gateway_sync_asks`

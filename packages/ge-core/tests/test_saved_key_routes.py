@@ -242,11 +242,16 @@ async def test_saved_key_writes_use_the_selected_gateway(tmp_path: Path) -> None
             ),
             retired_proxies=[
                 LiteLlmProxyClient(
-                    base_url="https://old.test", master_key="key", http=http
+                    base_url="https://old.test",
+                    master_key="key",
+                    http=http,
+                    timeout_seconds=2.5,
                 )
             ],
             secrets=LocalFileSecretStore(tmp_path / "secrets"),
         )
+        assert lifecycle.saved_key_write_timeout("https://old.test") == 10
+        assert lifecycle.saved_key_write_timeout("https://live.test") == 40
         await lifecycle.hold_saved_key(
             CREDENTIAL_NAME,
             _route(),

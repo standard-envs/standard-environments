@@ -1,0 +1,6 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent4/sta-1058-s10-writer"
+  at: "2026-12-19T12:50:01.493528Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, gateway, saved key, SE key, sync and keys. Did not reread the rest of the guide architecture."
