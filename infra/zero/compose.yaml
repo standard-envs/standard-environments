@@ -18,7 +18,7 @@ x-zero-common: &zero-common
     - no-new-privileges:true
   cap_drop:
     - ALL
-  # No healthcheck: Docker would probe for the container's whole life. ge-zero-release.sh --wait-ready reads the log line.
+  # No healthcheck: Docker would probe for the container's whole life. ge-zero-release.sh --wait-ready reads /keepalive once, else the log line.
   logging:
     driver: json-file
     options:
