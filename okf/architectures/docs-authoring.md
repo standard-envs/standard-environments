@@ -254,7 +254,8 @@ and the trial guide's `read-a-trial-not-on-leaderboard-p` paragraph about the re
 Since 2026-12-19 the benchmark guide's `benchmarks-open-a-benchmark-rows` paragraph says a run that named no
 reasoning level shows the level its CLI's log states, else its route's stated default, and `default effort` only
 when neither says; the trial guide's Grades row says a task graded by its own tests (a CTRF `ctrf.json`) lists each
-test as a criterion with its failure message, a skipped test counting toward nothing (ADR-0067).
+test that ran as a criterion with its failure message, a skipped test left out and the task's reward kept as the
+score (ADR-0067).
 `test_run_setup_harness_options_table_follows_the_pinned_harnesses` checks that the Run setup
 guide's harness options table lists each pinned harness's user-facing options. The test loads
 Harbor's LiteLLM dependency during collection, then reads the installed declarations. At 0.28 the

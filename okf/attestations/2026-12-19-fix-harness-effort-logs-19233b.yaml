@@ -19,3 +19,17 @@
   status: pass
   method: "Reread the changed paragraphs against the diff: docs-authoring's trial and benchmark guide lines against docs_seed/benchmarks.json and read-a-trial.json; run-outcome-classification's effort paragraph against results._route_default_efforts and reasoning_effort_backfill, and its format-registry paragraph against verifier_details._ctrf; ctrf-test-results' opening paragraph against the registry row. Other sections of these notes were not reread."
   details: "Route-default reasoning level for runs that named none; CTRF test reports read as criteria; guide sentences for both."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-harness-effort-logs"
+  at: "2026-12-19T15:48:54.232647Z"
+  kind: reread
+  status: pass
+  method: "Reread after review fixes: the effort paragraph against results._route_default_efforts (source trial first) and reasoning_effort_backfill.unlogged_levels/source_levels; the CTRF paragraph against verifier_details._ctrf (ran tests only, weight 0, all-pass score, bounded id); docs-authoring's guide line against read-a-trial.json. Other sections not reread."
+  details: "Review round: regrade takes its source trial's logged level; CTRF tests weigh 0, skipped ones are left out."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-harness-effort-logs"
+  at: "2026-12-19T15:48:54.232647Z"
+  kind: reread
+  status: pass
+  method: "Reread after review fixes: the effort paragraph against results._route_default_efforts (source trial first) and reasoning_effort_backfill.unlogged_levels/source_levels; the CTRF paragraph against verifier_details._ctrf (ran tests only, weight 0, all-pass score, bounded id); docs-authoring's guide line against read-a-trial.json. Other sections not reread."
+  details: "Review round: regrade takes its source trial's logged level; CTRF tests weigh 0, skipped ones are left out."

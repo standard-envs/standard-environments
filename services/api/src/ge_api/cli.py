@@ -936,7 +936,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     effort_backfill = sub.add_parser(
         "backfill-reasoning-efforts",
-        help="Store the level each default trial's own session log states.",
+        help=(
+            "Store the level each default trial ran at: its session log's, else its"
+            " regrade source's logged level, else its route's stated default."
+        ),
     )
     effort_backfill.add_argument("--limit", type=int, default=None)
     effort_backfill.add_argument(
@@ -4510,8 +4513,8 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
 
 
 async def _run_reasoning_effort_backfill(args: argparse.Namespace) -> int:
-    """Read each default trial's session logs as the files route serves them, store the
-    levels, then mark the pages that show a default effort once every trial is read."""
+    """Store each default trial's levels (its logs', its source's, else its route's),
+    then mark the pages that show a default effort once every trial is read."""
     if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
         print("error: --limit and --concurrency must be positive", file=sys.stderr)
         return 2

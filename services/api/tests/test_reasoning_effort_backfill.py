@@ -12,6 +12,7 @@ from ge_api.db.tables import Trial
 from ge_api.services.reasoning_effort_backfill import (
     logging_harnesses,
     needs_no_log,
+    unlogged_levels,
 )
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 
@@ -62,3 +63,19 @@ def test_a_trial_takes_its_routes_level_unread_only_where_no_log_can_name_one(
 ) -> None:
     """Logs already read with no level, or a harness writing none: the route answers."""
     assert needs_no_log(retained, harness, logging_harnesses()) is unread
+
+
+@pytest.mark.parametrize(
+    ("source", "route", "levels"),
+    [
+        (["medium"], "high", {"medium"}),
+        ([], "high", {"high"}),
+        (None, "high", {"high"}),
+        (None, None, set()),
+    ],
+)
+def test_a_regrade_takes_its_sources_logged_levels_before_its_route(
+    source: object, route: str | None, levels: set[str]
+) -> None:
+    """A source trial's logged levels win over the route's stated default."""
+    assert unlogged_levels(source, route) == levels

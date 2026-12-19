@@ -1862,13 +1862,22 @@ async def _route_default_efforts(
     session: AsyncSession,
     evaluated: tuple[dict[str, Any], str] | UnrecordedReason,
     agent_job_id: UUID | None,
+    source_trial_id: UUID | None = None,
 ) -> tuple[str, ...]:
-    """For a run that named no level, the default its provider stated when the agent's
-    route froze (a regrade's source job): what the model ran at when no log says."""
+    """For a run that named no level and logged none: a regrade's source trial's logged
+    levels, else the default its provider stated when the agent's route froze."""
     if agent_job_id is None or isinstance(evaluated, UnrecordedReason):
         return ()
     if evaluated[0].get("reasoning_effort") != PROVIDER_DEFAULT:
         return ()
+    if source_trial_id is not None:
+        logged = await session.scalar(
+            sa.select(Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY]).where(
+                Trial.trial_id == source_trial_id
+            )
+        )
+        if isinstance(logged, list) and logged:
+            return tuple(logged)
     default = await session.scalar(
         sa.select(JobGatewayRoute.model_default_reasoning_effort).where(
             JobGatewayRoute.job_id == agent_job_id
@@ -2898,7 +2907,10 @@ async def ingest_trial_result(
         else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
     )
     efforts_ran = evidence.reasoning_efforts or await _route_default_efforts(
-        session, evaluated, source_agent_job_id or job_id
+        session,
+        evaluated,
+        source_agent_job_id or job_id,
+        lineage.retry_of_trial_id if lineage is not None else None,
     )
     if efforts_ran:
         harbor_payload[RETAINED_REASONING_EFFORTS_KEY] = list(efforts_ran)

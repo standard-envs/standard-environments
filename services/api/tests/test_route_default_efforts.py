@@ -20,6 +20,7 @@ def _session(default: str | None) -> AsyncMock:
 
 @pytest.mark.asyncio
 async def test_a_default_request_takes_the_routes_stated_default() -> None:
+    """A default request with no log takes the level its route froze with."""
     session = _session("max")
     evaluated = ({"reasoning_effort": PROVIDER_DEFAULT, "harness": "pi"}, "sha256:x")
 
@@ -39,4 +40,23 @@ async def test_a_default_request_takes_the_routes_stated_default() -> None:
 async def test_a_named_level_a_silent_route_or_no_configuration_records_nothing(
     evaluated: object, default: str | None, job: object
 ) -> None:
+    """A named level, a route stating none, or no configuration records no level."""
     assert await _route_default_efforts(_session(default), evaluated, job) == ()  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [(["medium"], ("medium",)), ([], ("max",)), (None, ("max",))],
+)
+async def test_a_regrade_takes_its_source_runs_logged_level_before_the_route(
+    source: list[str] | None, expected: tuple[str, ...]
+) -> None:
+    """A regrade records the level its source trial logged; with none, its route's."""
+    session = AsyncMock()
+    session.scalar.side_effect = [source, "max"]
+    evaluated = ({"reasoning_effort": PROVIDER_DEFAULT}, "sha256:x")
+
+    assert (
+        await _route_default_efforts(session, evaluated, uuid4(), uuid4()) == expected
+    )

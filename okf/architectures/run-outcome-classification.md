@@ -1285,7 +1285,8 @@ differ, else `default effort`. `reasoning_effort` keeps meaning the request, and
 configuration and `completed_rounds` do not move. When no log states a level (a default Codex
 run, OpenCode, Pi, purged files), ingest takes the level the agent's route froze at submission:
 `job_gateway_routes.model_default_reasoning_effort`, the provider catalog's default for that model.
-A regrade reads it from its source job. This holds for every API-key, own-key and catalog route.
+A regrade first takes the level its source trial logged
+(`JobSubmission.retry_of_trial_id`), then its source job's route default. This holds for every API-key, own-key and catalog route.
 Only a run whose route states none shows `default effort`, and the completed-runs view's old "Not
 recorded" for an unresolved default reads the same. `ge-ingest backfill-reasoning-efforts` reads the existing
 default trials a few at a time (`--dry-run`, `--limit`, `--after`, `--concurrency`), stores each
@@ -2546,8 +2547,10 @@ behind it, though the grader had written four scores and the judge's notes (tria
 `e3e9887a`, task `pinchbench/humanizer`). `ctrf.json`, the CTRF test report pytest's
 `pytest-json-ctrf` and other runners write beside a pass-or-fail `reward.txt`, is the last row
 (`_ctrf`): each `results.tests` entry becomes a programmatic criterion named by the test, `raw` its
-status, its failure `message` the reasoning; `passed` and `failed` weigh 1 and any other status
-(skipped, pending, other) weighs 0. The task's reward file stays the score. Until that row
+status, its failure `message` the reasoning. Only `passed` and `failed` tests are kept (a skipped
+or pending one ran no check), each at weight 0: the task's reward file is the score, not a mean
+of the tests, so the panel shows no mismatch. The report's own dimension scores 1 only when every
+kept test passed, pytest's rule. An id is the test's index and name cut to 120 characters. Until that row
 existed every pytest-graded task showed a score with no rubric (trial `ec1de365`, task
 `benchflow/court-form-filling`: 3 of 5 tests passed, reward 0); CTRF criteria carry no
 description, so `verifier-details-backfill` selects those trials again on a later run.

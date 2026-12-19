@@ -13,6 +13,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     ConfigurationObservedEfforts,
@@ -85,6 +86,26 @@ def route_default() -> sa.ScalarSelect[Any]:
     )
 
 
+def source_levels() -> sa.ScalarSelect[Any]:
+    """A regrade's source trial's stored levels, by primary key."""
+    source = aliased(Trial)
+    return (
+        sa.select(source.harbor_payload[RETAINED_REASONING_EFFORTS_KEY])
+        .join(JobSubmission, JobSubmission.retry_of_trial_id == source.trial_id)
+        .where(JobSubmission.job_id == Trial.job_id)
+        .correlate(Trial)
+        .scalar_subquery()
+    )
+
+
+def unlogged_levels(source: object, route: str | None) -> set[str]:
+    """What ran when a trial's own logs name no level: its regrade source's logged
+    levels, else its route's stated default."""
+    if isinstance(source, list) and source:
+        return {str(level) for level in source}
+    return {route} if route else set()
+
+
 def needs_no_log(retained: object, agent_name: str, harnesses: list[str]) -> bool:
     """Whether a routed trial takes its route's level unread: its logs were read and
     stated none, or its harness writes no level to read."""
@@ -92,9 +113,8 @@ def needs_no_log(retained: object, agent_name: str, harnesses: list[str]) -> boo
 
 
 def _default_trials(harnesses: list[str]) -> tuple[Any, ...]:
-    """A default request with no level stored on a logging harness (an empty list means
-    the logs were read), or none stored where its route states one, or with stored
-    levels its digest does not hold yet."""
+    """A default request with no level stored on a logging harness or where its route
+    states one, or with stored levels its digest does not hold yet."""
     stored = Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY]
     # A digest row ends the copy: one default trial retains a level (2026-11-09) and
     # ingest records the rest, so no digest has a second level left to merge.
@@ -221,6 +241,7 @@ async def backfill_reasoning_efforts(
             Trial.evaluation_config_digest,
             Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("retained"),
             route_default().label("route"),
+            source_levels().label("source"),
         ).where(*where)
         if cursor is not None:
             query = query.where(Trial.trial_id > cursor)
@@ -232,7 +253,8 @@ async def backfill_reasoning_efforts(
         unread = {
             row.trial_id
             for row in rows
-            if row.route and needs_no_log(row.retained, row.agent_name, harnesses)
+            if unlogged_levels(row.source, row.route)
+            and needs_no_log(row.retained, row.agent_name, harnesses)
         }
         to_read = [r for r in rows if not r.retained and r.trial_id not in unread]
         read = dict(
@@ -253,10 +275,11 @@ async def backfill_reasoning_efforts(
                     )
                     await _commit_row(session, row.evaluation_config_digest, added)
                 continue
-            # The route states what ran when no log names a level.
-            levels = {row.route} if row.trial_id in unread else read[row.trial_id]
-            if row.route and not isinstance(levels, BaseException) and not levels:
-                levels = {row.route}
+            # The source run's log or the route says what ran when no log names a level.
+            fallback = unlogged_levels(row.source, row.route)
+            levels = fallback if row.trial_id in unread else read[row.trial_id]
+            if fallback and not isinstance(levels, BaseException) and not levels:
+                levels = fallback
             if isinstance(levels, BaseException):
                 logger.error(
                     "effort backfill read failed for %s: %s", row.trial_id, levels

@@ -13,6 +13,7 @@ import pytest
 from ge_core.harbor import verifier_details
 from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
 from ge_core.harbor.verifier_details import (
+    MAX_CHECK_NAME_CHARS,
     MAX_DETAILS_BYTES,
     VERIFIER_DETAIL_FORMATS,
     InvalidVerifierDetails,
@@ -632,7 +633,8 @@ def _ctrf_report(*tests: dict) -> dict:
     }
 
 
-def test_a_ctrf_report_becomes_one_criterion_per_test(tmp_path: Path) -> None:
+def test_a_ctrf_report_becomes_one_criterion_per_test_that_ran(tmp_path: Path) -> None:
+    """Passed and failed tests become weight-0 criteria; a skipped one is left out."""
     report = _ctrf_report(
         {
             "name": "test_outputs.py::TestPDFValid::test_output_file_valid",
@@ -650,9 +652,8 @@ def test_a_ctrf_report_becomes_one_criterion_per_test(tmp_path: Path) -> None:
     rows = parse_reward_details(collect_verifier_details(verifier, task_dir=None))
 
     assert [(r.criterion_name, r.passed, r.weight, r.raw) for r in rows] == [
-        ("test_outputs.py::TestPDFValid::test_output_file_valid", True, 1.0, "passed"),
-        ("test_outputs.py::test_claim", False, 1.0, "failed"),
-        ("test_outputs.py::test_later", False, 0.0, "skipped"),
+        ("test_outputs.py::TestPDFValid::test_output_file_valid", True, 0.0, "passed"),
+        ("test_outputs.py::test_claim", False, 0.0, "failed"),
     ]
     assert rows[1].reasoning == "assert 1 == 2"
     assert {r.dimension for r in rows} == {"reward"}
@@ -662,9 +663,44 @@ def test_a_ctrf_report_becomes_one_criterion_per_test(tmp_path: Path) -> None:
 def test_a_ctrf_report_without_tests_or_with_an_unnamed_test_is_refused(
     tmp_path: Path,
 ) -> None:
+    """A report with no test list, or a test with no name, is not a CTRF report."""
     for index, report in enumerate(
         ({"results": {}}, _ctrf_report({"status": "passed"}))
     ):
         verifier = _trial(tmp_path / str(index), "ctrf.json", report)
         with pytest.raises(InvalidVerifierDetails):
             collect_verifier_details(verifier, task_dir=None)
+
+
+def test_a_ctrf_dimension_scores_as_its_pass_or_fail_reward_and_bounds_its_ids(
+    tmp_path: Path,
+) -> None:
+    """The dimension scores 1 only when every test that ran passed, and a long test
+    name keeps its criterion id within the name limit."""
+    long_name = "test_outputs.py::test_case[" + "x" * 5000 + "]"
+    mixed = _trial(
+        tmp_path / "mixed",
+        "ctrf.json",
+        _ctrf_report(
+            {"name": "test_a", "status": "passed"},
+            {"name": long_name, "status": "failed"},
+        ),
+    )
+    clean = _trial(
+        tmp_path / "clean",
+        "ctrf.json",
+        _ctrf_report(
+            {"name": "test_a", "status": "passed"},
+            {"name": "test_b", "status": "skipped"},
+        ),
+    )
+
+    mixed_details = collect_verifier_details(mixed, task_dir=None)
+    clean_details = collect_verifier_details(clean, task_dir=None)
+
+    assert mixed_details is not None and clean_details is not None
+    assert mixed_details["reward"]["score"] == 0.0
+    assert clean_details["reward"]["score"] == 1.0
+    ids = [c["id"] for c in mixed_details["reward"]["criteria"]]
+    assert ids[1].startswith("2:test_outputs.py::test_case[")
+    assert len(ids[1]) <= MAX_CHECK_NAME_CHARS + len("2:")

@@ -19,7 +19,8 @@ related:
 
 # ADR-0067: Run facts and grade facts
 
-Agreed in the session of 2026-12-19, after an own-key Gradiated run (job `b9bc9d17`, pi on
+Agreed in the session of 2026-12-19 and planned in
+[STA-1085](https://linear.app/standard-environments/issue/STA-1085), after an own-key Gradiated run (job `b9bc9d17`, pi on
 `z-ai/glm-5.3-flash`) showed no model, no harness, `default effort` and no rubric once a Replace
 regrade had graded it.
 
@@ -33,11 +34,12 @@ regrade had graded it.
    and `trial_outcomes.root_trial_id` are the grade map; a Replace regrade adds a grading and
    moves `counted`, and leaves the run's facts where they are.
 3. **The level that ran is a run fact.** A run that named no level records the level its CLI's
-   log states, else the default its route froze at submission
+   log states (a regrade's source trial's log first), else the default its route froze at submission
    (`job_gateway_routes.model_default_reasoning_effort`, a regrade's source job's), for every
    API-key, own-key and catalog route; `default effort` shows only when neither states one.
 4. **A grader's own report is its rubric.** Every report format a verifier writes is a row of
-   `VERIFIER_DETAIL_FORMATS`; a CTRF test report (`ctrf.json`) is one, each test a criterion.
+   `VERIFIER_DETAIL_FORMATS`; a CTRF test report (`ctrf.json`) is one, each test that ran a
+   weight-0 criterion, since the task's own reward file is the score.
 
 ## Why
 
