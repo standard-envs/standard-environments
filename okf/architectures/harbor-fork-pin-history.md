@@ -1111,3 +1111,32 @@ test, and `uv.lock` changes only the `harbor` and `harbor-rewardkit` revisions.
   flag alone failed the install (`curl: (35) TLS connect error`), and the new code installed Muse
   1.4.25 and stopped at sign-in on a dummy key.
 - Not verified: a Muse run past sign-in, on any lane, and whether Muse loads the copied skills.
+
+## 2026-12-19 pin move for codex setup timeouts on allowlist tasks
+
+The pin moved from `1bf9a50b` to `5dc6e1290a03313edb733d2bd51ac6c0108ad9b1` (`patched/v0.28.0`,
+harbor-patches#136 to #146) with `harbor_update.py pin`; upstream's base did not move, and `uv.lock`
+changes only the `harbor` and `harbor-rewardkit` revisions.
+
+- **#146:** codex, opencode and opencode_v2 request `musl_nodejs`/`musl_npm`, rows that install
+  packaged Node only on Alpine, then take Node 22 from nvm as before. On glibc the apt step pulled
+  Debian's nodejs and npm first: 46 s of a 61 s install on `python:3.12-slim` behind Harbor's
+  allowlist egress sidecar, 7 s without it. Codex DeepSeek trials on allowlist tasks failed with
+  `AgentSetupTimeoutError` at Harbor's 360 s setup limit; a passing one used 354.6 s. claude-code and
+  custom agents keep the shared `nodejs`/`npm` rows, because claude-code's native binary leaves apt's
+  Node as the only `npx` its stdio MCP servers find.
+- **#136:** Docker trials record the verifier's peak memory and writable-layer size in trial and
+  step results (`verifier_resource_usage`).
+- **#140:** `continue_prompt` and `max_continues` agent kwargs resume Claude Code and Codex when a
+  turn ends without a tool call; unset, nothing changes.
+- **#138, #141:** the egress proxy closes connections to a host added to the denylist and applies
+  hostname denylists to client-first connections on any port.
+- **#142:** Claude Code cost is unknown, not estimated, when the cache-write split or resumed history
+  is incomplete.
+- **#143, #144:** finished-trial reads (viewer, trace export, analyze, regrade manifest) and directory
+  downloads refuse links a container planted.
+- **#145:** `harbor analyze` and `check` skip container-state copies and recording.
+- **#137:** dev-only SDKs; no runtime change.
+- `harbor_update.py pin` refused the move until each squash-merged commit had a row in
+  `scripts/harbor_patch_trailers.toml`; this move adds ten.
+- Not verified: a real codex trial on an allowlist task at this pin.
