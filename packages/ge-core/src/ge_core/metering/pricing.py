@@ -11,7 +11,7 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from fractions import Fraction
 from uuid import UUID
 
@@ -557,13 +557,29 @@ def rate_micros(
     return Decimal(rate.numerator) / Decimal(rate.denominator)
 
 
+def _round_cents(micros: Decimal, *, scale: Decimal = Decimal(1)) -> int:
+    """Snap and half-up round *micros* * *scale* to whole cents."""
+    if micros == 0 or scale == 0:
+        return 0
+    with localcontext() as ctx:
+        if micros.is_finite() and scale.is_finite():
+            # Product digits plus _CENT_SNAP fractional digits and carry margin.
+            needed = (
+                max(micros.adjusted() + scale.adjusted(), 0) - _CENT_SNAP.adjusted() + 5
+            )
+            operand_digits = len(micros.as_tuple().digits) + len(
+                scale.as_tuple().digits
+            )
+            ctx.prec = max(ctx.prec, needed, operand_digits)
+        cents = (micros * scale / MICROS_PER_CENT).quantize(_CENT_SNAP)
+        return int(cents.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
 def estimate_from_rate(
     lane: str, cost_micros_per_second: Decimal, seconds: Decimal
 ) -> int:
     """Whole cents (half up) for *seconds* at *cost_micros_per_second* on *lane*."""
-    billed = billable_seconds(lane, seconds)
-    cents = (cost_micros_per_second * billed / MICROS_PER_CENT).quantize(_CENT_SNAP)
-    return int(cents.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return _round_cents(cost_micros_per_second, scale=billable_seconds(lane, seconds))
 
 
 def estimate(
