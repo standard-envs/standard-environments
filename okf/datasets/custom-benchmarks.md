@@ -306,6 +306,10 @@ organization, its current members read and launch the benchmark as they would a 
 one, until it is archived or its deletion starts. Each task in it still goes by the task's own
 organization (`okf/architectures/organizations.md`, What members can use).
 
+## Training data downloads
+
+On a custom benchmark only its owner with edit access can export their own graded trials. Archived or locked benchmarks, shared readers and other submitters are excluded. The drawer accepts reviewed travel planning and CSV line count versions only. It lists missing evidence, unsupported versions and excluded attempts by reason. Users must leave out held-out tasks and confirm training rights. Downloads recheck access and grades before saving SFT or DPO JSONL. [ADR-0069](../adrs/adr-0069-benchmark-training-export.md) covers pairing, masking and validation families.
+
 ## Sharing
 
 `test_benchmark_publication_sharing.py` checks sharing and publication decisions with

@@ -6,6 +6,7 @@ import { createPromptWorkspaceTestFixture, SKILL, twoTasks } from "@/components/
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { DRAFT, REVISION, TASK } from "@/data/prompt-workspaces.test-support";
 import { focusManager, onlineManager, QueryClient } from "@tanstack/react-query";
+import { installTestDialog } from "@/components/training-export/test-dialog";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -3395,4 +3396,14 @@ it("keeps SSE ready catch-up on members when partial Zero keeps REST rows, and s
   await waitFor(() => expect(streamSubjects()).toContain(subject));
   await act(async () => { markReady(); });
   expect(partialClient.getQueryState(membersKey)?.isInvalidated).toBe(true);
+});
+
+it("opens the export drawer with the selected tasks", async (context) => {
+  context.onTestFinished(installTestDialog());
+  serve([member(1), member(2)]);
+  renderDetail();
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Export training data…" }));
+  expect(screen.getByRole("combobox", { name: "Tasks" })).toHaveDisplayValue("Selected (1)");
+  expect(screen.getByRole("option", { name: "Current page (2)" })).toBeInTheDocument();
 });

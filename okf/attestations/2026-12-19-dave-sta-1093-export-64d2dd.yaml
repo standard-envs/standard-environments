@@ -1,0 +1,18 @@
+- note: "okf/datasets/benchmark-suites.md"
+  by: "codex/sta-1093"
+  at: "2026-12-19T21:24:37.739337Z"
+  kind: reread
+  status: pass
+  method: "Read the export sections against both benchmark pages, the reviewed task registry, trial reader and JSONL converter. Verified menu and selection tests and replayed two scrubbed travel trials in Chromium. Other dataset inventory and sharing sections were not rechecked."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1093"
+  at: "2026-12-19T21:24:37.739337Z"
+  kind: reread
+  status: pass
+  method: "Read the export sections against both benchmark pages, the reviewed task registry, trial reader and JSONL converter. Verified menu and selection tests and replayed two scrubbed travel trials in Chromium. Other dataset inventory and sharing sections were not rechecked."
+- note: "okf/adrs/adr-0069-benchmark-training-export.md"
+  by: "codex/sta-1093"
+  at: "2026-12-19T21:24:37.739337Z"
+  kind: reread
+  status: pass
+  method: "Read the export sections against both benchmark pages, the reviewed task registry, trial reader and JSONL converter. Verified menu and selection tests and replayed two scrubbed travel trials in Chromium. Other dataset inventory and sharing sections were not rechecked."

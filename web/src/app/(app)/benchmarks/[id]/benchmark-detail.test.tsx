@@ -1,4 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
+import { installTestDialog } from "@/components/training-export/test-dialog";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -2777,4 +2778,17 @@ describe("BenchmarkDetail leaderboard tab", () => {
     expect(`${window.location.pathname}${window.location.search}`).toBe(`/benchmarks/${APEX_AGENTS_ID}?view=leaderboard`);
     expect(await screen.findByText("No completed benchmark rounds yet.")).toBeVisible();
   });
+});
+
+it("opens the export drawer from the public benchmark menu", async (context) => {
+  context.onTestFinished(installTestDialog());
+  vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+    datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
+  );
+  vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+  renderDetail(APEX_AGENTS_ID);
+  fireEvent.click(await screen.findByRole("button", { name: "Benchmark actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Export training data…" }));
+  expect(screen.getByRole("combobox", { name: "Tasks" })).toHaveDisplayValue(/Entire benchmark/);
+  expect(screen.getByRole("button", { name: "Preview dataset" })).toBeDisabled();
 });

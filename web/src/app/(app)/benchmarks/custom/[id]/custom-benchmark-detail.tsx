@@ -1,5 +1,8 @@
 "use client";
 
+import { TrainingExport } from "@/components/training-export/drawer";
+import type { Scope } from "@/components/training-export/source";
+
 import { TeamSetup } from "@/components/team-planner";
 
 import { BenchmarkDetails } from "@/components/benchmark-details";
@@ -10,7 +13,7 @@ import { TASK_QA_PLUGIN } from "@/components/task-qa/types";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 import {
   BenchmarkDeleteConfirm,
@@ -123,6 +126,8 @@ function CustomBenchmarkDetailView({
   issueId?: string;
 }) {
   const { identity, capabilities } = useIdentity();
+  const [exportScope, setExportScope] = useState<Scope>();
+  const exportPicks = useRef<Pick<Scope, "selected" | "page">>(null);
   const router = useRouter();
   const queryClient = useQueryClient();
   const label = useTaxonomyLabels();
@@ -327,12 +332,23 @@ function CustomBenchmarkDetailView({
   // Update all moves members only where `repoint_members` does: the owner's editable benchmark.
   const behind = useBehindForksSummary(identity.userId, benchmarkId, editable && owned);
   const hasBehindForks = editable && owned && behind.data === true;
+  const canExport = owned && editable;
+  /** The menu and selection toolbar share one export snapshot. */
+  function openExport() {
+    if (data) setExportScope({
+      id: benchmarkId, viewer: identity.userId, custom: true, name: data.name,
+      total: data.taskCount, ...exportPicks.current,
+    });
+  }
   const launchable = !!data && (data.canLaunch ?? settingsEditable) && !archived;
 
   return (
     <ZeroLeaderboardPageProvider input={comparisonInput} value={liveComparison} enabled={comparisonEnabled}>
     <CustomBenchmarkEditReset.Provider value={grant.reset}>
     <div className={view === "qa" ? "flex h-full min-h-0 flex-col min-w-0 overflow-clip [&>.workspace-header]:shrink-0" : "h-full overflow-y-auto"}>
+      {exportScope && exportScope.viewer === identity.userId && exportScope.id === benchmarkId && canExport && (
+        <TrainingExport scope={exportScope} close={() => setExportScope(undefined)} />
+      )}
       <WorkspaceHeader
         back={published && !owned
           ? { href: "/benchmarks/custom", breadcrumb: "community benchmark / detail" }
@@ -384,6 +400,9 @@ function CustomBenchmarkDetailView({
                       : [{ label: "List on public site", disabled: archived, onSelect: () => void list(true) }]
                     : []),
                   ...(mayShare ? [{ label: "Share…", onSelect: () => setSharing(true) }] : []),
+                  ...(canExport
+                    ? [{ label: "Export training data…", onSelect: openExport, disabled: orderDirty }]
+                    : []),
                   ...(hasBehindForks
                     ? [
                         {
@@ -634,6 +653,8 @@ function CustomBenchmarkDetailView({
                   <MemberTable
                     benchmark={data}
                     members={members.data}
+                    exportPicks={exportPicks}
+                    openExport={canExport ? openExport : undefined}
                     fromZero={members.fromZero}
                     readinessPending={members.restFallbackPending}
                     partial={members.partial}
@@ -692,6 +713,8 @@ function LoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
 
 /** The ordered members; reorders and removals stay local until Save order. */
 function MemberTable({
+  exportPicks,
+  openExport,
   active,
   benchmark,
   members,
@@ -709,6 +732,8 @@ function MemberTable({
   active: boolean;
   benchmark: CustomBenchmark;
   members: readonly CustomBenchmarkMember[];
+  exportPicks: React.Ref<Pick<Scope, "selected" | "page">>;
+  openExport?: () => void;
   /** True when *members* came from Zero and visible-page viewer facts come from batched counts. */
   fromZero?: boolean;
   /** True while kept rows wait for a fresh whole answer before selection and launch unlock. */
@@ -791,6 +816,7 @@ function MemberTable({
   }
   const membersMoved = dirty && base.join() !== savedKey;
   const visibleTaskIds = order.slice(pageStart, pageStart + pageSize);
+  useImperativeHandle(exportPicks, () => ({ page: visibleTaskIds, selected: [...selected] }));
   const {
     countsReady,
     pageRows,
@@ -976,6 +1002,9 @@ function MemberTable({
       {/* A launch captured this selection; nothing in the table moves until it lands. */}
       <fieldset disabled={launching} className="contents">
         <div className="flex flex-wrap items-center gap-2 px-3.5 py-2">
+          {openExport && selected.size > 0 && (
+            <Button size="sm" disabled={dirty} onClick={openExport}>Export training data…</Button>
+          )}
           {gradedTaskIds.length > 0 ? (
             <Button size="sm" variant="ghost" onClick={graded.toggleAll}>
               {graded.allExpanded ? "Hide all graded runs" : "Show all graded runs"}
