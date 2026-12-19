@@ -213,6 +213,22 @@ def held(
     return found.intersection(keys)
 
 
+def record_member_plan(session: AsyncSession, jobs: Iterable[UUID]) -> None:
+    """Tie the first queue scan to the same transaction and savepoint as its locks."""
+    reach_all(session, "members", ["score_plan", *(f"score_job:{j}" for j in jobs)])
+
+
+def unplanned_jobs(session: AsyncSession, jobs: set[UUID]) -> set[UUID] | None:
+    """Jobs outside the first member plan, or None before member locking."""
+    if not session.info.get(_LOCKS):
+        return None
+    keys = {job: f"score_job:{job}" for job in jobs}
+    planned = held(session, "members", ["score_plan", *keys.values()])
+    if "score_plan" not in planned:
+        return None
+    return {job for job, key in keys.items() if key not in planned}
+
+
 def held_owners(session: AsyncSession | Session, owners: Iterable[UUID]) -> set[UUID]:
     """Those of *owners* whose lock (`lock_owners`) this transaction holds."""
     chain = _open(session)

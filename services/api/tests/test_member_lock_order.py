@@ -739,3 +739,72 @@ async def test_a_key_named_without_its_task_row_locks_in_the_key_stage(
     (keys,) = [sql for sql in seen if sql.startswith("SELECT task_keys.task_id")]
     assert str(fork) in keys
     assert not [sql for sql in seen if "FROM tasks" in sql and "FOR " in sql]
+
+
+@pytest.mark.parametrize("phase", ["readiness", "dataset", "commit"])
+async def test_publish_leaves_late_shared_run_for_next_drain(
+    monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    """Another writer queues a shared run after ingest sealed the publication."""
+    from ge_api.services import score_projection
+
+    fork = ("dev-admin", "attrs-fork")
+    parent = ("agentdrift", "step-01172")
+    early, late = uuid4(), uuid4()
+    queue = [(early,)]
+    session = _session(answers={"score_refresh_queue": queue})
+
+    async def expand(session: Any, **named: Any) -> list[tuple[str, str]]:
+        """Only the late run adds a parent to the dataset family."""
+        return sorted(
+            {
+                fork,
+                *named.get("families", ()),
+                *([parent] if late in named.get("run_job_ids", ()) else []),
+            }
+        )
+
+    monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
+    _members_of_expanded(monkeypatch)
+    await canonical_task_counts.lock_task_writes(session, families=[fork])
+    session.scalars = AsyncMock(return_value=_result([]))
+    queue.append((late,))
+    if phase == "readiness":
+        await canonical_task_counts.refresh_canonical_member_readiness(
+            session, [uuid4()]
+        )
+    elif phase == "dataset":
+        await canonical_task_counts.lock_canonical_members(
+            session, dataset_ids=[uuid4()]
+        )
+
+    rows = [
+        SimpleNamespace(
+            queue_id=i,
+            task_org=fork[0],
+            task_name=fork[1],
+            job_id=job,
+            in_commit=i == 0,
+            drain_only=False,
+            queued_by_insert=True,
+        )
+        for i, job in enumerate([None, early, late])
+    ]
+    session.flush = AsyncMock()
+    read = session.execute
+    session.execute = AsyncMock(return_value=_result(rows))
+    drain, request = AsyncMock(), Mock()
+    monkeypatch.setattr(score_projection, "drain", drain)
+    monkeypatch.setattr(score_projection, "request_score_drain", request)
+    monkeypatch.setattr(score_projection, "can_drain", lambda: True)
+    await score_projection.project_pending(session)
+    drain.assert_awaited_once_with(session, rows[:2])
+    request.assert_called_once_with(session)
+
+    # Explicit work must still pass the seal. The next transaction can take it.
+    session.execute = read
+    with pytest.raises(lock_order.LockOrderError, match="agentdrift/step-01172"):
+        await canonical_task_counts.lock_canonical_members(session, run_job_ids=[late])
+    session.sync_session.root = SyncSession().root
+    held = await canonical_task_counts.lock_canonical_members(session, families=[fork])
+    assert held == sorted([fork, parent])

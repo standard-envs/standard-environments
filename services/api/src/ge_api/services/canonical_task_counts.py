@@ -883,6 +883,7 @@ async def lock_task_writes(
     """Before the first trigger-firing write, lock the *tasks* it writes or *referenced*
     by foreign key, then each member row and task key (*keys* too) its writes lock."""
     from ge_api.db.session import SETTLED_KEY
+    from ge_api.services.lock_order import record_member_plan, unplanned_jobs
 
     written = sorted(set(tasks))  # Read once: a caller may pass a one-shot result.
     await lock_task_rows(session, tasks=written, referenced=referenced)
@@ -903,22 +904,23 @@ async def lock_task_writes(
         dataset_ids=dataset_ids,
         run_job_ids=run_jobs,
     )
-    # The drain expands a queued family by its queued and settled runs and a fork hop,
-    # so repeat both until a pass adds no family; a job found then runs on held ones.
+    # Follow runs and fork returns until no family is added. Only the first lock
+    # can adopt new queue jobs, but explicit jobs and settled asks always count.
     settled = set(session.info.get(SETTLED_KEY) or ())
     while True:
-        jobs = (settled | await _queued_jobs(session, expanded)) - run_jobs
+        queued = await _queued_jobs(session, expanded)
+        late = unplanned_jobs(session, queued)
+        if late:
+            queued = queued - late
+        jobs = (settled | queued) - run_jobs
         grown = await _expand_families(session, families=expanded, run_job_ids=jobs)
+        run_jobs |= jobs
         if set(grown) <= set(expanded):
             break
-        run_jobs |= jobs
         expanded = grown
-    # Review (2026-12-06, #3619): a run another session queues after this scan can
-    # still widen the drain and raise `LockOrderError`, as `analyze-board.md` states
-    # (STA-413). It fails fast rather than deadlocking; closing it would need every
-    # queue writer to take this order.
-    # A family whose member rows this transaction writes later is held already.
     _reach_members(session, expanded, sorted(keyed))
+    if late is None and expanded:
+        record_member_plan(session, run_jobs)
     target_families = await _member_families(session, expanded)
     if target_families or keyed:
         await _lock_member_rows(

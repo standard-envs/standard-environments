@@ -2512,9 +2512,14 @@ the rows it deletes (`deleted`, `FOR UPDATE`), the predecessors it rewires (writ
 the surviving successors it points them at (referenced); before STA-485 it took the
 deleted rows in a statement of their own ahead of lower-id predecessors and never took
 the successor. A family outside its set
-raises `LockOrderError` rather than waiting; a commit by another session that
-adds member rows, a queued run or a return between the lock and that refresh can still
-raise there. `reach_all` records a stage's keys in one pass over the held records; a
+raises `LockOrderError` rather than waiting. A concurrent change to member rows
+or fork returns can still cause that error. The first member lock records the jobs
+it expanded, including the final pass, with its transaction and savepoint. Later
+queue scans follow only those jobs. If another writer queues a new job for a held
+family, `project_pending` leaves that row queued and requests a fresh drain after
+commit. This keeps a shared run from adding unrelated fork parents halfway through
+a publish. The writer's own inline rows, explicit jobs and settled asks still pass
+through the lock-order check. `reach_all` records a stage's keys in one pass over the held records; a
 record made before the session's transaction begins binds to the one its lock statement
 begins next.
 Task identity and org advisory locks come before all of these: a dataset publication
