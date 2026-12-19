@@ -13,6 +13,7 @@ from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import mark_access_looks
 from ge_api.services.board_keys import lock_board_keys, store_account_board_keys
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.identity_lifecycle import lock_user_identities
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import ADMIN_ROLES, Role
 
@@ -54,23 +55,29 @@ async def provision_contributor(session: AsyncSession, user_id: str) -> None:
     raise RuntimeError(f"could not allocate a contributor handle for {user_id!r}")
 
 
-async def set_role(session: AsyncSession, user_id: str, role: Role) -> Role:
+async def set_role(
+    session: AsyncSession, user_id: str, role: Role, *, via_people: bool = False
+) -> Role:
     """Give an active, undeleted account `role` and return the role it had."""
-    user = await session.get(User, user_id)
+    await lock_user_identities(session, user_id)
+    await lock_board_keys(session)
+    # A role cached before the lock may miss a change that committed while we waited.
+    user = await session.get(User, user_id, populate_existing=True)
     if user is None:
         raise NoSuchUser(f"no user {user_id!r}")
+    before = user.role
+    if via_people and (before not in PEOPLE_ROLES or role not in PEOPLE_ROLES):
+        raise RoleChangeRefused(
+            f"People moves accounts only between contributor and dev; "
+            f"{user_id!r} is {before.value}"
+        )
     if not user.is_active:
         raise RoleChangeRefused(f"user {user_id!r} is inactive")
-    # A tombstone leaves `is_active` untouched; the locked read on this same
-    # session serialises with reconcile() and never starves the pool (PR 276).
-    if await DatabasePrincipalRepository.locked_principal(session, user_id) is None:
+    # Reconciliation leaves is_active untouched when it records a tombstone.
+    if await DatabasePrincipalRepository.read_principal(session, user_id) is None:
         raise RoleChangeRefused(
             f"{user_id!r} has a deleted identity and cannot be granted a role"
         )
-    before = user.role
-    # Locked before the role is written: a narrowed list drops the account's keys in
-    # that statement, rows a key write in flight may be about to delete.
-    await lock_board_keys(session)
     user.role = role
     # An Admins-only chat of theirs stops at its next look, which no status change sets;
     # a role set to what it was costs their live chats one recheck.
@@ -92,10 +99,4 @@ async def set_role(session: AsyncSession, user_id: str, role: Role) -> Role:
 
 async def set_people_role(session: AsyncSession, user_id: str, role: Role) -> Role:
     """People's role change: only between contributor and dev."""
-    user = await session.get(User, user_id)
-    if user is not None and (user.role not in PEOPLE_ROLES or role not in PEOPLE_ROLES):
-        raise RoleChangeRefused(
-            f"People moves accounts only between contributor and dev; "
-            f"{user_id!r} is {user.role.value}"
-        )
-    return await set_role(session, user_id, role)
+    return await set_role(session, user_id, role, via_people=True)

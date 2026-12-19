@@ -87,8 +87,13 @@ an operator-level friend must not be able to spend them.
    invitation is on file. If WorkOS says the user already exists, the organization
    invitation stands without a new sign-up. Nobody joins until they accept ([Billing organizations](../architectures/organizations.md)).
    People in Settings sends, resends and revokes WorkOS invitations and moves
-   accounts only between `contributor` and `dev`. Since 2026-10-07 People lists each
-   account by its saved name ("Unnamed" when it has none), its WorkOS email ("no
+   accounts only between `contributor` and `dev`. People and `users set-role` lock
+   the account key and linked identities, take the board key lock, then reload
+   the account. People checks the role it reads under those locks. A successful
+   command reports that role as the previous one. Both refuse missing or inactive
+   accounts and accounts with a tombstoned identity.
+   Since 2026-10-07 People lists each account by its saved name ("Unnamed"
+   when it has none), its WorkOS email ("no
    email" when none is stored, "no WorkOS account" when no identity maps to the
    account) and its profile links, never by account id, and labels
    the `admin` role "admin"; email and links reach only the account itself and the

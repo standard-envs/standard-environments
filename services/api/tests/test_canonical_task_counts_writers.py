@@ -884,13 +884,14 @@ async def test_role_change_crossing_admin_boundary_refreshes_user_viewer_counts(
     monkeypatch.setattr(
         canonical_task_counts, "refresh_user_canonical_task_counts", refresh_user
     )
+    monkeypatch.setattr(user_roles, "lock_user_identities", AsyncMock())
     monkeypatch.setattr(user_roles, "lock_board_keys", AsyncMock())
     monkeypatch.setattr(user_roles, "mark_access_looks", AsyncMock())
     monkeypatch.setattr(user_roles, "provision_contributor", AsyncMock())
     monkeypatch.setattr(user_roles, "store_account_board_keys", AsyncMock())
     monkeypatch.setattr(
         user_roles.DatabasePrincipalRepository,
-        "locked_principal",
+        "read_principal",
         AsyncMock(return_value=SimpleNamespace(user_id="u1")),
     )
     user = SimpleNamespace(user_id="u1", role=Role.CONTRIBUTOR, is_active=True)

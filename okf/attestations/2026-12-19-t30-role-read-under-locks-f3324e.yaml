@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/t30-role-read-under-locks"
+  at: "2026-12-19T11:12:33.788218Z"
+  kind: reread
+  status: pass
+  method: "Checked decision 2's role changes against set_people_role, set_role, lock_user_identities, lock_board_keys, read_principal, the People route and the CLI. Other decisions were outside this check."
+  details: "People and the operator command reload the account after taking the identity and board locks. They use the refreshed role for eligibility and prior-role reporting."
