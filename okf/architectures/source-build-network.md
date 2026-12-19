@@ -122,8 +122,10 @@ proxy loads (daemon and RUN ports alike) and the agent setup hosts derived in
 `harness_hosts.py` carry the companions. A row needs an observed first-party redirect,
 installer download, official package index's first-party distribution link, or first-party
 replacement of a default package host.
-`BUILD_PLATFORM_HOSTS` (`dl.google.com`, `deb.nodesource.com`, and the inferred
-`node-precompiled-binaries.grpc.io`) joins the proxy's matchers for every allowlist-mode
+`BUILD_PLATFORM_HOSTS` (`dl.google.com`, `deb.nodesource.com`, the inferred
+`node-precompiled-binaries.grpc.io`, and `huggingface.co` with its Xet and CDN companions,
+added after job ec82b840's build got a 403 loading a tokenizer its task did not list) joins
+the proxy's matchers for every allowlist-mode
 source build and never an agent's setup hosts; `mode = "none"` builds stay offline. Only
 `TaskImageBuilder` turns on `BuildNetwork(platform_hosts=True)`, and not for `mode = "none"`, so an
 offline daemon reaches registries only. `TaskImageBuilder` is the only builder of this

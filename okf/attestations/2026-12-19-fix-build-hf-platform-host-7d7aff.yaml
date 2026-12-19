@@ -1,0 +1,6 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix-build-hf-platform-host"
+  at: "2026-12-19T17:38:28.283620Z"
+  kind: reread
+  status: pass
+  method: "Read the BUILD_PLATFORM_HOSTS paragraph and the companions table against host_companions.py, source_network.py _approved_hosts and image_build.py's policy assembly; the rest of the note was not re-read."
