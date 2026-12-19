@@ -1,0 +1,49 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-19T01:29:49.466195Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md changed (the deployer reads VM metadata and waits on Pub/Sub release reports instead of guest attributes). Searched both notes case-insensitively for: deployer, guest attribute, getGuestAttribute, release_report, release reports, Pub/Sub, ge-release, ge-zero-release, set-release, set-zero-release, zero.json, release.json, swap lock, keepalive, healthcheck, ready line, ready mark, flock, zero-dispatcher. No match in either (236 and 719 lines); neither note was re-read in full."
+  details: "No text in either note describes the deployer's rights or the release path, so nothing in them changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-19T01:29:49.466195Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md changed (the deployer reads VM metadata and waits on Pub/Sub release reports instead of guest attributes). Searched both notes case-insensitively for: deployer, guest attribute, getGuestAttribute, release_report, release reports, Pub/Sub, ge-release, ge-zero-release, set-release, set-zero-release, zero.json, release.json, swap lock, keepalive, healthcheck, ready line, ready mark, flock, zero-dispatcher. No match in either (236 and 719 lines); neither note was re-read in full."
+  details: "No text in either note describes the deployer's rights or the release path, so nothing in them changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-19T01:29:51.938126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md changed (release agents: bucket wake, Pub/Sub reports, readiness from a running container's own answer before its log, set-script lock waits bounded by the report deadline). Searched the note case-insensitively for: deployer, guest attribute, getGuestAttribute, release_report, release reports, Pub/Sub, ge-release, ge-zero-release, set-release, set-zero-release, zero.json, release.json, swap lock, keepalive, healthcheck, ready line, ready mark, flock, zero-dispatcher. No match (321 lines); not re-read in full."
+  details: "No text in the note describes the release agents, so nothing in it changed."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-19T01:29:54.389695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed (the Zero release agent's bucket wake, Pub/Sub report and readiness wait). Searched both notes case-insensitively for: deployer, guest attribute, getGuestAttribute, release_report, release reports, Pub/Sub, ge-release, ge-zero-release, set-release, set-zero-release, zero.json, release.json, swap lock, keepalive, healthcheck, ready line, ready mark, flock, zero-dispatcher. No match in either (252 and 85 lines); neither was re-read in full."
+  details: "No text in either note describes the Zero release agent, so nothing in them changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-19T01:29:54.389695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed (the Zero release agent's bucket wake, Pub/Sub report and readiness wait). Searched both notes case-insensitively for: deployer, guest attribute, getGuestAttribute, release_report, release reports, Pub/Sub, ge-release, ge-zero-release, set-release, set-zero-release, zero.json, release.json, swap lock, keepalive, healthcheck, ready line, ready mark, flock, zero-dispatcher. No match in either (252 and 85 lines); neither was re-read in full."
+  details: "No text in either note describes the Zero release agent, so nothing in them changed."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-19T01:29:56.842241Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because packages/ge-core/tests/test_release_report_wait.py was added (unit tests of scripts/release_report_wait.py). Searched the note case-insensitively for: deployer, guest attribute, getGuestAttribute, release_report, release reports, Pub/Sub, ge-release, ge-zero-release, set-release, set-zero-release, zero.json, release.json, swap lock, keepalive, healthcheck, ready line, ready mark, flock, zero-dispatcher. No match (174 lines); not re-read in full."
+  details: "No text in the note describes the release waiter or its tests, so nothing in it changed."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-19T01:33:03.693308Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0011 lines 1-198 in full at this head. Decision 7 checked against: main_vm.tf:256-258 (metadata ge-release-changes, ge-release-reports naming the main-deployer subscription, ge-release-report-topic); release_events.tf (topic ge-dev-release-changes :6-8, bucket notification :21-25, per-VM subscriptions filtered on objectId :48-52, topic ge-dev-release-reports :68-70, waiter subscriptions filtered on attributes.vm :84-88); deployer.tf's diff (compute.instances.get only, getGuestAttributes removed); set-release.sh :38,:70-75,:94 and set-zero-release.sh :31,:48-53,:59 (flock -w TIMEOUT -E 75 for stop and restart, stopped cleared on 75, restart after the write only when stopped); TIMEOUT 900 (set-release.sh:12-14) and 600 (set-zero-release.sh:12). Decisions 1-6, the web drain text (lines 142-159), the alternatives and the other consequences were read but not checked against code."
+  details: "Decision 7 and the release-start consequence now say each wait on the pass lock ends at the script's report deadline, that a pass still holding it leaves the agent running and unrestarted, and that a taken wake can then hold a release back as after a failed SSH call."
