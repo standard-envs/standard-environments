@@ -1,0 +1,7 @@
+- note: "okf/architectures/organizations.md"
+  by: "claude/12-18-26-user-model-t28"
+  at: "2026-12-19T10:38:01.150428Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 486-612 (routes, 409 refusals, last owner, locks around a membership, one shared organization, pending invitations, expiry, accept/decline, any owner may invite, the new invite re-read paragraph) against services/organizations.py check_invite/_refuse_a_member/invite (317-392 at 013067467), services/identity.py join_invited_organizations (160-205), routers/organizations.py invite_to_organization (123-168) and deps.py get_session rollback (84-94); writers of organization_members found by grep. Lines 1-485 and 613-end were not reread."
+  details: "T28: invite reads membership again after its insert; new paragraph after Any owner may invite any email."
