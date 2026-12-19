@@ -99,6 +99,8 @@ def _stage_runtime(context: Path) -> None:
 
 
 def _stage_control_plane(context: Path) -> None:
+    """Stage application wheels, requirements, app, contract metadata and CLIs;
+    the shared runtime supplies execution and Harbor wheels."""
     stage = context / "stage"
     stage.mkdir()
     execution = set(execution_members(REPO_ROOT))
