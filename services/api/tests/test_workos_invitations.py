@@ -168,8 +168,8 @@ async def test_invitations_send_resend_and_revoke_round_trip() -> None:
 
 
 @pytest.mark.anyio
-async def test_invitations_pending_paginates_filters_and_enforces_limits() -> None:
-    """pending follows `after` cursors, filters non-pending rows, and caps pages."""
+async def test_invitations_pending_paginates_and_filters() -> None:
+    """pending follows `after` cursors and drops non-pending rows."""
     seen_queries: list[dict[str, str]] = []
 
     def paged_handler(request: httpx.Request) -> httpx.Response:
@@ -205,18 +205,6 @@ async def test_invitations_pending_paginates_filters_and_enforces_limits() -> No
     assert [item.id for item in pending] == ["invitation_01P1", "invitation_01P2"]
     assert seen_queries == [{"limit": "100"}, {"limit": "100", "after": "cursor_2"}]
 
-    infinite_client = WorkOSInvitations(
-        "synth-workos-key",
-        transport=httpx.MockTransport(
-            lambda _req: httpx.Response(
-                200,
-                json={"data": [], "list_metadata": {"after": "next"}},
-            )
-        ),
-    )
-    with pytest.raises(InvitationsUnavailable, match="exceeds the page limit"):
-        await infinite_client.pending()
-
     bad_list_client = WorkOSInvitations(
         "synth-workos-key",
         transport=httpx.MockTransport(
@@ -228,8 +216,57 @@ async def test_invitations_pending_paginates_filters_and_enforces_limits() -> No
 
 
 @pytest.mark.anyio
+async def test_pending_follows_every_page_past_ten() -> None:
+    """A list longer than ten pages is read to its last page."""
+    pages = 12
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve page n with one pending row and a cursor to page n + 1."""
+        page = int(request.url.params.get("after", "page_1").removeprefix("page_"))
+        after = f"page_{page + 1}" if page < pages else ""
+        return httpx.Response(
+            200,
+            json={
+                "data": [_invite_payload(f"invitation_01P{page}")],
+                "list_metadata": {"after": after},
+            },
+        )
+
+    client = WorkOSInvitations(
+        "synth-workos-key", transport=httpx.MockTransport(handler)
+    )
+    pending = await client.pending()
+    assert [item.id for item in pending] == [
+        f"invitation_01P{page}" for page in range(1, pages + 1)
+    ]
+
+
+@pytest.mark.anyio
+async def test_a_257_character_invitation_id_reaches_workos() -> None:
+    """An id longer than 256 characters is listed as pending and sent on revoke."""
+    long_id = "invitation_" + "A" * 246
+    assert len(long_id) == 257
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """List the long id as pending and echo it back as revoked."""
+        paths.append(request.url.path)
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [_invite_payload(long_id)]})
+        return httpx.Response(200, json=_invite_payload(long_id, state="revoked"))
+
+    client = WorkOSInvitations(
+        "synth-workos-key", transport=httpx.MockTransport(handler)
+    )
+    assert [item.id for item in await client.pending()] == [long_id]
+    revoked = await client.revoke(long_id)
+    assert revoked.id == long_id
+    assert paths[-1] == f"/user_management/invitations/{long_id}/revoke"
+
+
+@pytest.mark.anyio
 async def test_invitations_rejects_malformed_invitation_ids_before_network() -> None:
-    """Malformed or overly long invitation IDs refuse locally with zero I/O."""
+    """Malformed invitation IDs refuse locally with zero I/O."""
     called = False
 
     def spy_handler(_request: httpx.Request) -> httpx.Response:
@@ -241,7 +278,7 @@ async def test_invitations_rejects_malformed_invitation_ids_before_network() -> 
     guard_client = WorkOSInvitations(
         "synth-workos-key", transport=httpx.MockTransport(spy_handler)
     )
-    for bad_id in ("../escape", "invitation_" + "x" * 250, "not_an_invite"):
+    for bad_id in ("../escape", "invitation_", "not_an_invite"):
         with pytest.raises(InvitationRefused, match="not a WorkOS invitation id"):
             await guard_client.revoke(bad_id)
     assert not called
