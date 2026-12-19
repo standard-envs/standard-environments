@@ -47,6 +47,9 @@ def wait_for_report(
     found.wait(timeout)
     if seen["match"] is None and future.done():
         raise StreamEnded(str(future.exception() or "the stream ended"))
+    # Review note (local review, 2026-12-19), shown invalid: cancel() shuts the stream
+    # down and result() waits for it; pubsub 2.42.0 sends every queued ack before it
+    # stops (helper_threads.py).
     future.cancel()
     # A cancelled stream ends with an error; the report already decided the outcome.
     with contextlib.suppress(Exception):
