@@ -303,6 +303,20 @@ test('the agent waits on its subscription until zero.json is written, then acks 
     assert.equal(readFileSync(join(zero.directory, 'acks'), 'utf8').trim(), '{"ackIds":["a1"]}');
   });
 
+test('the access token reaches curl through a header pipe, never its command line',
+  /** Verify the pull, ack, zero.json read and report keep the token out of `ps`, as the main VM agent's header file does. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    writeFileSync(join(zero.directory, 'pulls'), '{"receivedMessages":[{"ackId":"a1","message":{"attributes":{"objectId":"zero.json"}}}]}\n');
+    assert.equal(zero.call('wait_for_change').status, 0);
+    const pass = spawnScript([script, '--once'], zero.spawnEnv());
+    assert.equal(pass.status, 0, pass.stderr);
+    assert.doesNotMatch(zero.curls(), /Bearer/);
+    const headers = readFileSync(join(zero.directory, 'curl-headers'), 'utf8').trim().split('\n');
+    assert.ok(headers.length >= 4 && headers.every(header => header === 'Authorization: Bearer tok'), headers.join('\n'));
+  });
+
 test('a pull that fails returns 1, so the agent waits before asking again',
   /** Verify a failed pull is a failure the loop's retry wait answers, not a wake. */
   t => {

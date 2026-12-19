@@ -182,12 +182,14 @@ function stubFunction(name: string, source: string): Record<string, string> {
 
 type Slot = 'blue' | 'green' | 'legacy';
 
-/** Curl stub body. curl-fails rejects every call, curl-fails-access only the secret fetch; pulls answers each pull in turn.
+/** Curl stub body. curl-fails rejects every call, curl-fails-access only the secret fetch; pulls answers each pull in turn;
+ * a header passed as -H @<file> is appended to curl-headers.
  * A reports-stall FIFO stalls each publish (--max-time ends it with 28); a slot port answers /keepalive while listening-<port> exists. */
 function curlStub(): string {
   return `#!/usr/bin/env bash
 test ! -f "$TEST_STATE/curl-fails" || exit 22
 printf '%s\\n' "$*" >>"$TEST_STATE/curl-calls"
+prev=; for a in "$@"; do [ "$prev" = -H ] && [ "\${a#@}" != "$a" ] && cat "\${a#@}" >>"$TEST_STATE/curl-headers"; prev="$a"; done
 for url in "$@"; do :; done
 case "$url" in
   */attributes/ge-zero-release-bucket) echo release-bucket ;;
