@@ -1,0 +1,12 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4-sta-1050"
+  at: "2026-12-19T01:12:22.419300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for transfer, TransferKind, pricing.py, main.py, cli.py, compute_accounting and public_markup. Checked the API and CLI binding diff and TransferKind move. Address pricing and live event routing are unchanged. Did not reread either whole note."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "codex/agent4-sta-1050"
+  at: "2026-12-19T01:12:22.419300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for transfer, TransferKind, pricing.py, main.py, cli.py, compute_accounting and public_markup. Checked the API and CLI binding diff and TransferKind move. Address pricing and live event routing are unchanged. Did not reread either whole note."
