@@ -7,9 +7,12 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import Trial
 from ge_api.services.reasoning_effort_backfill import (
+    _default_trials,
     logging_harnesses,
     needs_no_log,
     unlogged_levels,
@@ -79,3 +82,12 @@ def test_a_regrade_takes_its_sources_logged_levels_before_its_route(
 ) -> None:
     """A source trial's logged levels win over the route's stated default."""
     assert unlogged_levels(source, route) == levels
+
+
+def test_a_regrade_with_no_route_default_is_selected_for_its_sources_levels() -> None:
+    """With no route default, a regrade whose own logs name no level is still selected
+    when its source trial logged one, so the backfill can copy it."""
+    where = sa.and_(*_default_trials(["pi"]))
+    sql = str(where.compile(dialect=postgresql.dialect()))
+    routed = sql.split("model_default_reasoning_effort", 1)[1]
+    assert "retry_of_trial_id" in routed

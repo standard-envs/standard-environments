@@ -129,8 +129,12 @@ def _default_trials(harnesses: list[str]) -> tuple[Any, ...]:
         Trial.agent_name.in_(harnesses),
         ~Trial.harbor_payload.has_key(RETAINED_REASONING_EFFORTS_KEY),
     )
+    sourced = source_levels()
     routed = sa.and_(
-        route_default().is_not(None),
+        sa.or_(
+            route_default().is_not(None),
+            sa.and_(sourced.is_not(None), sourced != sa.text("'[]'::jsonb")),
+        ),
         sa.or_(
             stored == sa.text("'[]'::jsonb"),
             ~Trial.harbor_payload.has_key(RETAINED_REASONING_EFFORTS_KEY),
