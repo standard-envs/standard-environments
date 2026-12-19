@@ -461,6 +461,25 @@ async def test_inviting_again_replaces_only_an_expired_invitation() -> None:
     assert isinstance(invited, sa.Insert)
 
 
+async def test_inviting_reads_membership_again_after_its_insert() -> None:
+    """Someone who joined after `check_invite`, by an accept the insert waited on or
+    one already committed, is refused, so no invitation is left for a member."""
+    session = _owner_session()
+    session.scalars.return_value = MagicMock(all=lambda: [True])
+
+    with pytest.raises(
+        organizations.OrganizationRefused, match="that person is already a member"
+    ):
+        await organizations.invite(
+            session, "ann", ORGANIZATION, "eve@example.com", MEMBER
+        )
+
+    ran = [each.args[0] for each in session.method_calls if each.args]
+    inserted = next(i for i, each in enumerate(ran) if isinstance(each, sa.Insert))
+    reads = [i for i, each in enumerate(ran) if "lower(users.email)" in str(each)]
+    assert reads and min(reads) > inserted
+
+
 async def _first_sign_in(
     join: AsyncMock, states: list[str | None], *, email_verified: bool
 ) -> tuple[object, MagicMock]:
