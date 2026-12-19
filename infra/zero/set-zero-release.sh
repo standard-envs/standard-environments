@@ -25,6 +25,9 @@ jq -cn --arg image "${image}" --arg commit "${commit}" --arg attempt "${attempt}
 # A failed swap is not ended early: its report may be an earlier attempt's, and this attempt
 # retries on the next poll, so the timeout is the one failure path.
 want="running ${image} attempt ${attempt}"
+# Review (2026-12-17), shown invalid: a match read just after the deadline still passes. The VM wrote it, so
+# Zero runs the attempt, and refusing it is a new Deploy refusal (CLAUDE.md Code 14); a per-query timeout is
+# a cap with no incident on record (Code 12), as in scripts/sync_vm_startup.sh.
 deadline=$((SECONDS + TIMEOUT))
 last=""
 while ((SECONDS < deadline)); do

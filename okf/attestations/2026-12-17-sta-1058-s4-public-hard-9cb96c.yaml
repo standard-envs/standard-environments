@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1058-s4-public-hard"
+  at: "2026-12-17T10:23:29.082065Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed (Zero release agent: zero.json read under the swap lock, a standby folder that cannot be deleted stops the swap, legacy restored only after blue stops). Searched both notes for ge-zero-release, zero.json, swap lock, litestream, lineage, teardown, start.sh, restart policy and unless-stopped. zero-comparison-2026-10-20.md: no match. campaigns.md: only 'lineage' at lines 132 and 138, about a campaign tile's trial lineage, not Litestream. Neither note was re-read."
+  details: "No text in either note describes the Zero release agent, so nothing in them changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1058-s4-public-hard"
+  at: "2026-12-17T10:23:29.082065Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed (Zero release agent: zero.json read under the swap lock, a standby folder that cannot be deleted stops the swap, legacy restored only after blue stops). Searched both notes for ge-zero-release, zero.json, swap lock, litestream, lineage, teardown, start.sh, restart policy and unless-stopped. zero-comparison-2026-10-20.md: no match. campaigns.md: only 'lineage' at lines 132 and 138, about a campaign tile's trial lineage, not Litestream. Neither note was re-read."
+  details: "No text in either note describes the Zero release agent, so nothing in them changed."

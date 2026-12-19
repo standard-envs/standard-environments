@@ -180,6 +180,26 @@ test('two new folders record the pair Zero logs',
     assert.equal(result.stderr.includes('prune skipped'), false);
   });
 
+test('a source the log does not name keeps a copy newer than the recorded active one',
+  /** Verify the fallback records no previous copy when the active slot wrote a newer one, so the prune deletes nothing. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.seedLineage(LIN.oldest);
+    zero.seedLineage(LIN.active, true);
+    // The active slot restarted after the last release and now writes this copy, which the standby restores from.
+    zero.seedLineage(LIN.rotated);
+    zero.nextLineage(LIN.green);
+    zero.logMessages('zero-green', settingUp(LIN.green));
+    const result = zero.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(zero.activeImage(), NEW);
+    assert.deepEqual([zero.lineage('active'), zero.lineage('previous')], [LIN.green, 'unknown']);
+    assert.equal(zero.dataExists(`litestream/${LIN.rotated}`), true);
+    assert.equal(zero.dataExists(`litestream/${LIN.oldest}`), true);
+    assert.match(result.stderr, /zero-green log gave no usable restore source lineage; litestream prune skipped this release/);
+  });
+
 test('a restarted standby keeps the copy it first forked from',
   /** Verify a copy the standby wrote itself is never taken as the rollback copy. */
   t => {
@@ -371,6 +391,31 @@ test('teardown_slot keeps slot data when stop and rm succeed but the container i
     assert.deepEqual(zero.order(), ['stop:zero-blue', 'rm:zero-blue']);
     assert.equal(zero.runningContainers()['zero-blue'], OLD);
   });
+
+/** A blue VM swapping to NEW whose green folder holds an old copy rm cannot delete, after a stopped green container or none. */
+function unwipedGreen(t: TestContext, stopped: boolean) {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  mkdirSync(join(zero.dataDir, 'green'));
+  writeFileSync(join(zero.dataDir, 'green', 'replica.db'), 'old-green-replica');
+  if (stopped) writeFileSync(join(zero.directory, 'containers', 'zero-green.stopped'), `${OLD}\n`);
+  zero.failWipe('green');
+  return zero;
+}
+
+for (const stopped of [true, false]) {
+  test(`a standby folder rm cannot wipe stops the swap before the standby starts (${stopped ? 'stopped container' : 'no container'})`,
+    /** Verify the standby never starts on the old copy and the serving slot keeps its restart policy. */
+    t => {
+      const zero = unwipedGreen(t, stopped);
+      const result = zero.locked();
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+      assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+      assert.equal(zero.dataExists('green/replica.db'), true);
+      assert.match(result.stderr, /could not remove .*\/green/);
+    });
+}
 
 test('a release poll without stub functions cannot reach the host docker or nft', {timeout: hookTimeoutMs},
   /** Verify a lost curl, docker, or nft function fails closed instead of calling the host binary. */
@@ -684,6 +729,20 @@ test('legacy retire failure in start.sh clears redirect and stops untracked blue
     assert.equal(zero.nftPort(), '');
     assert.deepEqual(zero.runningContainers(), {'ge-zero-zero-1': OLD});
     assert.equal(zero.activeSlot(), 'legacy');
+  });
+
+test('a failed legacy retire leaves legacy at restart=no when start.sh cannot stop blue',
+  /** Verify legacy gets unless-stopped back only once blue is down, so two slots never share the change log (STA-477). */
+  t => {
+    const zero = vm(undefined, undefined, 'legacy');
+    t.after(zero.clean);
+    zero.breakTeardown('ge-zero-zero-1');
+    zero.keepsRunning('ge-zero-zero-1');
+    zero.breakTeardown('zero-blue');
+    const res = zero.start();
+    assert.notEqual(res.status, 0);
+    assert.equal(zero.restartPolicy('ge-zero-zero-1'), 'no');
+    assert.equal(zero.runningContainers()['zero-blue'], OLD);
   });
 
 test('interrupted legacy migration with migrated .env and missing active-slot recovers on restart',

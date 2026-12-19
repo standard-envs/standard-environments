@@ -314,7 +314,8 @@ wait_healthy() {
   return 1
 }
 
-# Stop, remove, and wipe working replica files only after confirming the container stopped; 2 means stopped but not removed.
+# Stop, remove, and wipe working replica files only after confirming the container stopped.
+# 2 means stopped, but its container or its working files are still there.
 teardown_slot() {
   local slot="$1" image="$2" other_image="$3" stop_rc=0 rm_rc=0 running=""
   compose_with_images "$slot" "$image" "$other_image" stop "zero-$slot" >/dev/null 2>&1 || stop_rc=$?
@@ -324,7 +325,10 @@ teardown_slot() {
     echo "ge-zero-release: could not stop zero-$slot; keeping $data_dir/$slot" >&2
     return 1
   fi
-  rm -rf "$data_dir/$slot"
+  if ! rm -rf "$data_dir/$slot"; then
+    echo "ge-zero-release: could not remove $data_dir/$slot" >&2
+    return 2
+  fi
   if [ "$rm_rc" -ne 0 ]; then
     echo "ge-zero-release: could not remove stopped zero-$slot" >&2
     return 2
@@ -435,6 +439,11 @@ name_lineages() {
   # the older record and delete a second new folder, which is the real source.
   [ -z "$logged" ] || [ "$logged" = "$fallback" ] || fallback=unknown
   verified_new_lineage="$fallback"
+  # A copy numbered between the recorded active one and the new one (an active restart) may be the source.
+  if lineage_known "$fallback" && lineage_known "$prev_lineage" && list_lineages | awk -v lo="$prev_lineage" -v hi="$fallback" \
+    '/^[0-9]+$/ && $0 + 0 > lo + 0 && $0 + 0 < hi + 0 { found = 1 } END { exit !found }'; then
+    prev_lineage=unknown
+  fi
   lineage_known "$fallback" && lineage_known "$prev_lineage" && return 0
   [ -n "$new" ] || missing="backup"
   [ -n "$source" ] || missing="${missing:+$missing or }restore source"
@@ -492,7 +501,7 @@ swap_to_standby() {
     teardown_slot "$standby" "$new_image" "$keep_image" || return 1
   else
     [ ! -L "$data_dir/$standby" ] || return 1
-    rm -rf "$data_dir/$standby"
+    rm -rf "$data_dir/$standby" || { echo "ge-zero-release: could not remove $data_dir/$standby" >&2; return 1; }
   fi
   ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/$standby" || return 1
   # Review (2026-12-05), shown invalid: a marker that cannot be written stops the swap before green starts;
@@ -601,6 +610,9 @@ reconcile_active_slot() {
   if [ -s "$config_dir/pending-retire" ]; then
     retire_entry="$(cat "$config_dir/pending-retire" 2>/dev/null || true)"
     IFS='|' read -r target_slot old_slot old_image verified_new_lineage <<<"$retire_entry"
+    # Review (2026-12-17), shown invalid: dropping the record before this one try is kept. A retired blue or green
+    # slot is the next swap's standby, whose pre-start teardown removes it, and a retired legacy container stays
+    # at restart=no, holding no change log.
     rm -f "$config_dir/pending-retire"
     if [ "$target_slot" = "$active_slot" ] && [ -n "$old_slot" ] && [ "$old_slot" != "$active_slot" ]; then
       if retire_active_slot "$old_slot" "$old_image" "$current"; then
@@ -626,6 +638,9 @@ apply_locked() {
     *) active_slot="legacy"; current="$(read_env_var GE_ZERO_IMAGE)"; [ -n "$current" ] || current="$(read_env_var GE_ZERO_BLUE_IMAGE)"; standby="green" ;;
   esac
 
+  # Review (2026-12-17), shown invalid: this acknowledges the configured digest without a health check. The report
+  # keeps Zero from being older than the web, which an unchanged digest already ensures; a down Zero is served by
+  # REST and restarted by ge-zero.service, and a health gate here is a new Deploy refusal (CLAUDE.md Code 14).
   if [ "$image" = "$current" ]; then
     reconcile_active_slot "$active_slot" "$standby" "$current" "$running"
     return 0
@@ -668,8 +683,19 @@ apply_locked() {
 
 # Apply zero.json once; returns 0 whatever happens so the poller keeps polling.
 apply_once() {
-  local bucket registry project token body image attempt release running parsed commit
   [ -s "$config_dir/zero.env" ] || return 0
+  # Read zero.json under the lock, so a pass that waited applies the release named now, not before.
+  exec 9>"$lock_file"
+  if acquire_lock; then
+    apply_read
+  fi
+  exec 9>&-
+  return 0
+}
+
+# Read and parse zero.json, then apply it; the caller holds the swap lock.
+apply_read() {
+  local bucket registry project token body image attempt release running parsed commit
   bucket="$(attribute ge-zero-release-bucket)" || return 0
   registry="$(attribute ge-zero-registry)" || return 0
   project="$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0
@@ -683,16 +709,10 @@ apply_once() {
   IFS='|' read -r image attempt commit <<<"$parsed"
   release="$image $commit $attempt"
   running="running $image${attempt:+ attempt $attempt}"
-
-  exec 9>"$lock_file"
-  if acquire_lock; then
-    GE_ZERO_LOCK_HELD=1 apply_locked "$image" "$release" "$running" "$token" "$registry"
-  fi
-  exec 9>&-
-  return 0
+  GE_ZERO_LOCK_HELD=1 apply_locked "$image" "$release" "$running" "$token" "$registry"
 }
 
-# startup.sh:83-88 installs this file; ge-zero-release.service ExecStart is line 113.
+# startup.sh:86-91 installs this file; ge-zero-release.service ExecStart is line 116.
 # The poller runs only when this file is executed. Sourcing defines the functions.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 case "${1:-}" in
