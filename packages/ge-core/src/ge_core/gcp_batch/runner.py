@@ -440,15 +440,20 @@ def _task_direct_ar_targets(
     )
 
     found: set[tuple[str, str | None]] = set()
-    task_toml = task_root / "task.toml"
-    task_toml_bytes: bytes | None = None
+    try:
+        resolved_root = resolve_chosen_root(task_root)
+    except OSError:
+        return found
+    task_toml_text = _read_host_owned_evidence_text(
+        resolved_root / "task.toml", root=resolved_root
+    )
+    task_toml_bytes: bytes | None = (
+        task_toml_text.encode("utf-8") if task_toml_text is not None else None
+    )
     raw: dict[str, Any] | None = None
-    if task_toml.is_file():
-        with suppress(OSError):
-            task_toml_bytes = task_toml.read_bytes()
-    if task_toml_bytes is not None:
-        with suppress(tomllib.TOMLDecodeError, UnicodeDecodeError):
-            parsed = tomllib.loads(task_toml_bytes.decode("utf-8"))
+    if task_toml_text is not None:
+        with suppress(tomllib.TOMLDecodeError):
+            parsed = tomllib.loads(task_toml_text)
             if isinstance(parsed, dict):
                 raw = parsed
     include_environment, include_verifier = _active_direct_ar_roles(
@@ -465,25 +470,25 @@ def _task_direct_ar_targets(
     # Harbor executes only `docker-compose.yaml`; skip unused `.yml` siblings.
     compose_paths: list[Path] = []
     if include_environment:
-        compose_paths.append(task_root / "environment" / EXECUTED_COMPOSE_FILE)
+        compose_paths.append(resolved_root / "environment" / EXECUTED_COMPOSE_FILE)
     if include_verifier:
-        compose_paths.append(task_root / "tests" / EXECUTED_COMPOSE_FILE)
+        compose_paths.append(resolved_root / "tests" / EXECUTED_COMPOSE_FILE)
         steps = (
             step_compose_files(task_toml_bytes) if task_toml_bytes is not None else ()
         )
         if steps:
             compose_paths.extend(
-                task_root / name
+                resolved_root / name
                 for name in steps
                 if Path(name).name == EXECUTED_COMPOSE_FILE
             )
         else:
             compose_paths.extend(
-                sorted(task_root.glob(f"steps/*/tests/{EXECUTED_COMPOSE_FILE}"))
+                sorted(resolved_root.glob(f"steps/*/tests/{EXECUTED_COMPOSE_FILE}"))
             )
     seen_paths: set[Path] = set()
     base_env = env or {}
-    env_compose_path = task_root / "environment" / EXECUTED_COMPOSE_FILE
+    env_compose_path = resolved_root / "environment" / EXECUTED_COMPOSE_FILE
     task_env: dict[str, str] | None = None
     if raw is not None:
         env_table = raw.get("environment")
@@ -500,16 +505,19 @@ def _task_direct_ar_targets(
                 else:
                     task_env[k] = resolved_val
     for compose_path in compose_paths:
-        if compose_path in seen_paths or not compose_path.is_file():
+        if compose_path in seen_paths:
             continue
         seen_paths.add(compose_path)
+        compose_text = _read_host_owned_evidence_text(compose_path, root=resolved_root)
+        if compose_text is None:
+            continue
         path_env = (
             task_env
             if task_env is not None and compose_path == env_compose_path
             else base_env
         )
         with suppress(OSError, UnicodeDecodeError):
-            doc = parse_compose(compose_path.read_text(encoding="utf-8"))
+            doc = parse_compose(compose_text)
             services = doc.get("services")
             if not isinstance(services, Mapping):
                 continue
@@ -664,9 +672,13 @@ def _read_host_owned_evidence_text(path: Path, *, root: Path) -> str | None:
     host-owned, link-free, and within `MAX_INGEST_JSON_BYTES`."""
     try:
         resolved_root = resolve_chosen_root(root)
+        try:
+            target = resolved_root / path.relative_to(root)
+        except ValueError:
+            target = path
     except OSError:
         return None
-    fd = _open_host_owned_confined_fd(path, root=resolved_root)
+    fd = _open_host_owned_confined_fd(target, root=resolved_root)
     if fd is None:
         return None
     try:
@@ -1391,7 +1403,11 @@ async def run_phase(
         (job_dir / "source-image-approvals.json").write_text(
             json.dumps(approvals), encoding="utf-8"
         )
-    digests = collect_image_digests(job_dir, staged_images)
+    digests = (
+        image_digests(job_dir, staged_images, job_id=job_id)
+        if collect_image_digests is image_digests
+        else collect_image_digests(job_dir, staged_images)
+    )
     disk_used["finished"], disk_total = _disk_gib(work)
     # In the shipped tree, not done.json: a worker's `PhaseDone` refuses unknown keys.
     (job_dir / "disk.json").write_text(

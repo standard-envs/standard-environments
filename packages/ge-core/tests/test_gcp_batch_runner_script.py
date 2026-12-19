@@ -2230,3 +2230,75 @@ async def test_source_build_pull_plan_sta1006_reconciliation_and_resolver_integr
     assert await resolver.observed_layer_bytes(store.pulls) == ObservedLayerBytes(
         by_region={"us-east1": 107}, withheld=frozenset()
     )
+
+
+def test_task_direct_ar_targets_rejects_symlinked_task_files(tmp_path: Path) -> None:
+    """Direct AR target discovery refuses symlinked task.toml and Compose files."""
+    from ge_core.gcp_batch.runner import _task_direct_ar_targets
+
+    foreign_ref = "us-west1-docker.pkg.dev/p/r/foreign@sha256:" + "2" * 64
+    outside_compose = tmp_path / "outside-compose.yaml"
+    outside_compose.write_text(
+        f"services:\n  x:\n    image: {foreign_ref}\n", encoding="utf-8"
+    )
+    outside_toml = tmp_path / "outside-task.toml"
+    outside_toml.write_text(
+        f'[environment]\ndocker_image = "{foreign_ref}"\n', encoding="utf-8"
+    )
+    sym_task = tmp_path / "sym-task"
+    (sym_task / "environment").mkdir(parents=True)
+    (sym_task / "task.toml").symlink_to(outside_toml)
+    (sym_task / "environment" / "docker-compose.yaml").symlink_to(outside_compose)
+    assert _task_direct_ar_targets(sym_task) == set()
+
+
+async def test_run_phase_confines_default_image_digests_to_current_job_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Default run_phase image_digests scans only this job_id under jobs/."""
+    own_ref = "us-east1-docker.pkg.dev/p/r/own@sha256:" + "1" * 64
+    foreign_ref = "us-west1-docker.pkg.dev/p/r/foreign@sha256:" + "2" * 64
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    work = tmp_path / "work"
+    other_job_id = uuid4()
+
+    async def before_submit() -> None:
+        """Seed a foreign job's lock.json beside this job's lock.json under jobs/."""
+        base_jobs = work / "runner" / str(manifest.job_id) / "jobs"
+        own_trial = base_jobs / str(manifest.job_id) / "t1"
+        own_trial.mkdir(parents=True, exist_ok=True)
+        (own_trial / "lock.json").write_text(
+            json.dumps({"environment": {"image": own_ref}}), encoding="utf-8"
+        )
+        other_trial = base_jobs / str(other_job_id) / "t1"
+        other_trial.mkdir(parents=True, exist_ok=True)
+        (other_trial / "lock.json").write_text(
+            json.dumps({"environment": {"image": foreign_ref}}), encoding="utf-8"
+        )
+
+    inspected: list[str] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Record docker image inspect calls while allowing other commands."""
+        if cmd[:3] == ["docker", "image", "inspect"]:
+            inspected.append(cmd[-1])
+            return subprocess.CompletedProcess(cmd, 0, stdout="sha256:ok\n")
+        return subprocess.CompletedProcess(cmd, 0, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=work,
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        before_submit=before_submit,
+    )
+    assert own_ref in done.image_digests
+    assert foreign_ref not in done.image_digests
+    assert foreign_ref not in inspected

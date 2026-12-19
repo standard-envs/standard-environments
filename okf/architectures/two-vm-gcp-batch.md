@@ -354,10 +354,11 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    safe selectors, limits, and masked service-channel presence flags; no ambient host
    env or agent credentials) and keeping full-digest (`@sha256:<64-hex>`) strict AR
    refs with platforms validated via `registry._requested_platform`.
-   `_host_owned_trial_files` and `_read_host_owned_evidence_text` restrict `lock.json`
-   and `image-build-*.jsonl` reads (including `image_digests` and `_lock_ar_refs`,
+   `_host_owned_trial_files` and `_read_host_owned_evidence_text` restrict `task.toml`,
+   `docker-compose.yaml`, `lock.json`, and `image-build-*.jsonl` reads (including
+   `image_digests`, which `run_phase` confines to the current `job_id`, and `_lock_ar_refs`,
    which is discovery data rather than transfer proof) to host-UID regular files
-   directly under host-UID trial roots opened with `O_NOFOLLOW` on every directory
+   directly under host-UID roots opened with `O_NOFOLLOW` on every directory
    and leaf within `MAX_INGEST_JSON_BYTES`, skipping symlinks and nested subdirs such
    as `agent/`. `_source_build_pull_plan` reconciles host-owned `pull_candidates` by
    `builder` store ID into `SourceBuildStoreEvidence(builder, pulls, withheld, incomplete)`:

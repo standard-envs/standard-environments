@@ -630,10 +630,11 @@ not evidence that the threat is controlled.
   Harbor's Docker-client allowlist, non-credential selectors, limits, and `"1"`/`""`
   presence flags for `environment` secrets and the judge service slice, excluding
   ambient host variables and agent credentials (including `API_PROXY` per-agent
-  keys). Evidence discovery reads host-UID regular files directly under host-UID
-  trial roots via `O_NOFOLLOW` on every traversed directory and leaf within
-  `MAX_INGEST_JSON_BYTES`, rejecting symlinks, foreign UIDs, and nested
-  agent-writable directories such as `agent/`.
+  keys). Evidence discovery reads host-UID regular files (`task.toml`, executed
+  `docker-compose.yaml`, `lock.json`, and `image-build-*.jsonl`) via `O_NOFOLLOW`
+  on every traversed directory and leaf within `MAX_INGEST_JSON_BYTES`, rejecting
+  symlinks, foreign UIDs, sibling run directories (passing `job_id` in `run_phase`),
+  and nested agent-writable directories such as `agent/`.
 - On the local Docker lane every job shares one daemon, so an image alias is a
   mutable tag another job can move between staging and Harbor's build. A job that
   froze aliases runs `PinnedDockerEnvironment` (2026-10-03): from the model
