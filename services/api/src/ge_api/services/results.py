@@ -104,6 +104,7 @@ from ge_api.services.evaluation_config_lineage import (
 from ge_api.services.job_serving_providers import record_trial_serving_providers
 from ge_api.services.live_changes import notify_leaderboard_pages
 from ge_api.services.payload_patch import patch_payload
+from ge_api.services.reasoning_effort_backfill import source_trial_id
 from ge_api.services.regrade import (
     has_provenance_decision,
     proven_source_identity,
@@ -1862,7 +1863,7 @@ async def _route_default_efforts(
     session: AsyncSession,
     evaluated: tuple[dict[str, Any], str] | UnrecordedReason,
     agent_job_id: UUID | None,
-    source_trial_id: UUID | None = None,
+    regrade_job_id: UUID | None = None,
 ) -> tuple[str, ...]:
     """For a run that named no level and logged none: a regrade's source trial's logged
     levels, else the default its provider stated when the agent's route froze."""
@@ -1870,10 +1871,10 @@ async def _route_default_efforts(
         return ()
     if evaluated[0].get("reasoning_effort") != PROVIDER_DEFAULT:
         return ()
-    if source_trial_id is not None:
+    if regrade_job_id is not None:
         logged = await session.scalar(
             sa.select(Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY]).where(
-                Trial.trial_id == source_trial_id
+                Trial.trial_id == source_trial_id(sa.literal(regrade_job_id))
             )
         )
         if isinstance(logged, list) and logged:
@@ -2910,7 +2911,10 @@ async def ingest_trial_result(
         session,
         evaluated,
         source_agent_job_id or job_id,
-        lineage.retry_of_trial_id if lineage is not None else None,
+        job_id
+        if source_agent_job_id is not None
+        or (lineage is not None and lineage.retry_of_trial_id is not None)
+        else None,
     )
     if efforts_ran:
         harbor_payload[RETAINED_REASONING_EFFORTS_KEY] = list(efforts_ran)

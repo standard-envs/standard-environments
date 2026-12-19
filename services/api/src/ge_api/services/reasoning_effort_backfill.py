@@ -6,9 +6,9 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -86,24 +86,66 @@ def route_default() -> sa.ScalarSelect[Any]:
     )
 
 
-def source_levels() -> sa.ScalarSelect[Any]:
-    """A regrade's source trial's stored levels, by primary key."""
+def source_trial_id(job_id: Any) -> sa.ColumnElement[Any]:
+    """A regrade job's source trial, by key: the trial it retries, else its source agent
+    job's trial (a job-level regrade's source backs one slot, `_is_grader_regrade`)."""
+    retry = (
+        sa.select(JobSubmission.retry_of_trial_id)
+        .where(JobSubmission.job_id == job_id)
+        .correlate(Trial)
+        .scalar_subquery()
+    )
+    agent_job = (
+        sa.select(JobSubmission.source_agent_job_id)
+        .where(JobSubmission.job_id == job_id)
+        .correlate(Trial)
+        .scalar_subquery()
+    )
+    source = aliased(Trial)
+    by_job = (
+        sa.select(source.trial_id)
+        .where(source.job_id == agent_job)
+        .order_by(source.trial_id)
+        .limit(1)
+        .correlate(Trial)
+        .scalar_subquery()
+    )
+    return sa.func.coalesce(retry, by_job)
+
+
+def _of_source(pick: Callable[[Any], Any]) -> sa.ScalarSelect[Any]:
+    """A value `pick` takes from a trial's regrade source trial, by primary key."""
     source = aliased(Trial)
     return (
-        sa.select(source.harbor_payload[RETAINED_REASONING_EFFORTS_KEY])
-        .join(JobSubmission, JobSubmission.retry_of_trial_id == source.trial_id)
-        .where(JobSubmission.job_id == Trial.job_id)
+        sa.select(pick(source))
+        .where(source.trial_id == source_trial_id(Trial.job_id))
         .correlate(Trial)
         .scalar_subquery()
     )
 
 
-def unlogged_levels(source: object, route: str | None) -> set[str]:
-    """What ran when a trial's own logs name no level: its regrade source's logged
-    levels, else its route's stated default."""
+def source_levels() -> sa.ScalarSelect[Any]:
+    """A regrade's source trial's stored levels, by primary key."""
+    return _of_source(lambda t: t.harbor_payload[RETAINED_REASONING_EFFORTS_KEY])
+
+
+def unlogged_levels(
+    source: object, route: str | None, source_read: object = None
+) -> set[str]:
+    """What ran when a trial's own logs name no level: its regrade source's stored or
+    just-read logged levels, else its route's stated default."""
     if isinstance(source, list) and source:
         return {str(level) for level in source}
+    if isinstance(source_read, set) and source_read:
+        return source_read
     return {route} if route else set()
+
+
+class _SourceRow(NamedTuple):
+    """A regrade's source trial, read like a page row."""
+
+    trial_id: UUID
+    agent_name: str
 
 
 def needs_no_log(retained: object, agent_name: str, harnesses: list[str]) -> bool:
@@ -246,6 +288,8 @@ async def backfill_reasoning_efforts(
             Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("retained"),
             route_default().label("route"),
             source_levels().label("source"),
+            source_trial_id(Trial.job_id).label("source_trial"),
+            _of_source(lambda t: t.agent_name).label("source_harness"),
         ).where(*where)
         if cursor is not None:
             query = query.where(Trial.trial_id > cursor)
@@ -254,10 +298,34 @@ async def backfill_reasoning_efforts(
             break
         # A slow artifact read must not hold the page's transaction open.
         await session.commit()
+        # A source not backfilled yet is read now, so its regrade never stores the route
+        # default where the source's own logs name a level.
+        pending = [
+            r
+            for r in rows
+            if not r.retained and r.source is None and r.source_trial is not None
+        ]
+        sources = dict(
+            zip(
+                (row.trial_id for row in pending),
+                await _read_page(
+                    resolve,
+                    [_SourceRow(r.source_trial, r.source_harness) for r in pending],
+                    concurrency,
+                ),
+                strict=True,
+            )
+        )
+        fallbacks = {
+            row.trial_id: unlogged_levels(
+                row.source, row.route, sources.get(row.trial_id)
+            )
+            for row in rows
+        }
         unread = {
             row.trial_id
             for row in rows
-            if unlogged_levels(row.source, row.route)
+            if fallbacks[row.trial_id]
             and needs_no_log(row.retained, row.agent_name, harnesses)
         }
         to_read = [r for r in rows if not r.retained and r.trial_id not in unread]
@@ -280,8 +348,15 @@ async def backfill_reasoning_efforts(
                     await _commit_row(session, row.evaluation_config_digest, added)
                 continue
             # The source run's log or the route says what ran when no log names a level.
-            fallback = unlogged_levels(row.source, row.route)
-            levels = fallback if row.trial_id in unread else read[row.trial_id]
+            fallback = fallbacks[row.trial_id]
+            source_read = sources.get(row.trial_id)
+            levels: set[str] | None | BaseException
+            if isinstance(source_read, BaseException):
+                levels = source_read
+            elif row.trial_id in unread:
+                levels = fallback
+            else:
+                levels = read[row.trial_id]
             if fallback and not isinstance(levels, BaseException) and not levels:
                 levels = fallback
             if isinstance(levels, BaseException):

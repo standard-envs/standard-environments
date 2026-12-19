@@ -1285,8 +1285,12 @@ differ, else `default effort`. `reasoning_effort` keeps meaning the request, and
 configuration and `completed_rounds` do not move. When no log states a level (a default Codex
 run, OpenCode, Pi, purged files), ingest takes the level the agent's route froze at submission:
 `job_gateway_routes.model_default_reasoning_effort`, the provider catalog's default for that model.
-A regrade first takes the level its source trial logged
-(`JobSubmission.retry_of_trial_id`), then its source job's route default. This holds for every API-key, own-key and catalog route.
+A regrade first takes the level its source trial logged, then its source job's route default.
+Its source trial is `JobSubmission.retry_of_trial_id`, else the one trial of its
+`source_agent_job_id` (a job-level grader regrade names no trial), both read through
+`reasoning_effort_backfill.source_trial_id`. The backfill reads a source not backfilled yet
+before it falls back to the route, so a regrade never stores the route default where its source's
+logs name a level. This holds for every API-key, own-key and catalog route.
 Only a run whose route states none shows `default effort`, and the completed-runs view's old "Not
 recorded" for an unresolved default reads the same. `ge-ingest backfill-reasoning-efforts` reads the existing
 default trials a few at a time (`--dry-run`, `--limit`, `--after`, `--concurrency`), stores each

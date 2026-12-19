@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT, UnrecordedReason
 from ge_api.services.results import _route_default_efforts
@@ -60,3 +61,19 @@ async def test_a_regrade_takes_its_source_runs_logged_level_before_the_route(
     assert (
         await _route_default_efforts(session, evaluated, uuid4(), uuid4()) == expected
     )
+
+
+@pytest.mark.asyncio
+async def test_a_job_level_regrade_finds_its_source_trial_through_its_source_job() -> (
+    None
+):
+    """A regrade naming no trial it retries reads its source agent job's trial."""
+    session = AsyncMock()
+    session.scalar.side_effect = [["medium"], "max"]
+    evaluated = ({"reasoning_effort": PROVIDER_DEFAULT}, "sha256:x")
+
+    assert await _route_default_efforts(session, evaluated, uuid4(), uuid4()) == (
+        "medium",
+    )
+    query = session.scalar.await_args_list[0].args[0]
+    assert "source_agent_job_id" in str(query.compile(dialect=postgresql.dialect()))
