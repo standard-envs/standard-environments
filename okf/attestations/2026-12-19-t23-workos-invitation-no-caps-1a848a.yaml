@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/t23-workos-invitation-no-caps"
+  at: "2026-12-19T04:56:12.446269Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the whole file case-insensitively for page, 256, limit, cap, caps, id length, max_length, _MAX_PAGES, cursor, 1000, pending and ten pages. The page hits (lines 4, 52, 69, 70, 104, 107, 110, 122, 125) are web pages and the lines 36 and 37 are attestation text; no sentence states a page count or an id length. The rest of the note was not read."
+  details: "workos_invitations.py no longer limits the invitation list to ten pages or an invitation id to 256 characters; this ADR names the file as a source but states neither limit."
