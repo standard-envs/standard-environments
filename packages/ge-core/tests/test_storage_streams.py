@@ -77,9 +77,9 @@ async def test_open_reader_refuses_altered_bytes_at_end_of_stream(
     """Altered bytes raise CorruptObject when the stream ends."""
     storage, bucket = _storage("gcs", tmp_path)
     assert bucket is not None
-    data = _payload(3 * MIB)
+    data = _payload(3 * MIB - 1) + b"\x00"
     digest = digest_bytes(data)
-    bucket.put_digest(digest, data[:-1] + b"\x00")
+    bucket.put_digest(digest, data[:-1] + bytes([data[-1] ^ 1]))
     reader = storage.open_reader(digest, expected_size=len(data))
     with pytest.raises(CorruptObject):
         _read_all(reader)
