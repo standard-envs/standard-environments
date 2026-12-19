@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -27,6 +26,18 @@ from ge_api.db.tables import (
     TransferUsageEvent,
 )
 from ge_api.services.compute_usage import public_markup
+from ge_api.services.transfer_accounting import (
+    DEFAULT_TRANSFER_REGION as DEFAULT_TRANSFER_REGION,
+)
+from ge_api.services.transfer_accounting import (
+    RecordedTransfer as RecordedTransfer,
+)
+from ge_api.services.transfer_accounting import (
+    TransferMeta as TransferMeta,
+)
+from ge_api.services.transfer_accounting import (
+    current_transfer_accounting,
+)
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, STRIPE_USAGE_SUBJECT
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
@@ -34,10 +45,10 @@ from ge_core.metering.pricing import (
     MICROS_PER_CENT,
     TRANSFER_SKU,
     PriceRow,
-    TransferKind,
     transfer_micros,
     transfer_rate_micros,
 )
+from ge_core.metering.transfer import TransferKind
 from ge_core.metering.usage import (
     BILL_DAY,
     PLATFORM_TRANSFER_ACCOUNT,
@@ -46,35 +57,6 @@ from ge_core.metering.usage import (
 from ge_core.models.market import LedgerEntryKind
 
 logger = logging.getLogger(__name__)
-
-#: Default GCP region for control-plane API egress (`ge-dev-main` in `us-east1`).
-DEFAULT_TRANSFER_REGION = "us-east1"
-
-
-@dataclass(frozen=True, slots=True)
-class TransferMeta:
-    """Attribution and classification metadata for one metered transfer."""
-
-    user_id: str | None
-    organization_id: str | None
-    feature: str
-    subject_kind: str
-    subject_id: str
-    transfer_kind: TransferKind | str = TransferKind.API_EGRESS
-    direction: str = "egress"
-    region: str | None = DEFAULT_TRANSFER_REGION
-    payer: Payer = Payer.USER
-    event_key: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class RecordedTransfer:
-    """Outcome of recording one transfer event (`event_id` is None on duplicate key)."""
-
-    event_id: UUID | None
-    cost_micros: Decimal | None
-    charge_micros: Decimal | None
-    posted_cents: int = 0
 
 
 def _parse_uuid(value: str | None) -> UUID | None:
@@ -254,6 +236,9 @@ async def record_transfer_event(
     if n_bytes < 0:
         raise ValueError(f"n_bytes must be non-negative, got {n_bytes}")
     when = occurred_at or datetime.now(UTC)
+    writer = current_transfer_accounting()
+    if writer is not None:
+        return await writer(session, meta, n_bytes, occurred_at=when)
     cost_rate, charge_rate = await _transfer_rates(
         session, meta.transfer_kind, meta.region, when
     )

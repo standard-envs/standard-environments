@@ -191,6 +191,10 @@ from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
     configure_runner_publications,
 )
+from ge_api.services.transfer_accounting import (
+    TransferAccounting,
+    transfer_accounting_scope,
+)
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, worker_wakes
 from ge_api.services.workos_users import WorkOSUsers
 from ge_api.settings import (
@@ -735,12 +739,14 @@ def _fork_admission(app: ASGIApp, policy: ForkAdmission | None) -> ASGIApp:
     return bound
 
 
-def _compute_accounting(app: ASGIApp, policy: ComputeAccounting | None) -> ASGIApp:
+def _accounting(
+    app: ASGIApp, compute: ComputeAccounting | None, transfer: TransferAccounting | None
+) -> ASGIApp:
     """ASGI starts the lifespan and each request in separate tasks."""
 
     async def bound(scope: Scope, receive: Receive, send: Send) -> None:
-        """Keep the policy through response background work."""
-        with compute_accounting_scope(policy):
+        """Keep both accounting policies through response background work."""
+        with compute_accounting_scope(compute), transfer_accounting_scope(transfer):
             await app(scope, receive, send)
 
     return bound
@@ -753,6 +759,7 @@ def create_app(
     launch_admission: LaunchAdmission | None = None,
     fork_admission: ForkAdmission | None = None,
     compute_accounting: ComputeAccounting | None = None,
+    transfer_accounting: TransferAccounting | None = None,
 ) -> FastAPI:
     """Build the API. Include additional routers before the first OpenAPI read."""
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
@@ -782,7 +789,9 @@ def create_app(
     app.middleware("http")(_private_cache_boundary)
     app.add_middleware(_launch_admission, policy=launch_admission)
     app.add_middleware(_fork_admission, policy=fork_admission)
-    app.add_middleware(_compute_accounting, policy=compute_accounting)
+    app.add_middleware(
+        _accounting, compute=compute_accounting, transfer=transfer_accounting
+    )
 
     # Registered before the routers so nothing can 422 with an echoed body.
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)

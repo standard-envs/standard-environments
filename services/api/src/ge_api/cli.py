@@ -299,6 +299,10 @@ from ge_api.services.trace_metrics import (
     save_trial_metrics,
     trials_missing_metrics,
 )
+from ge_api.services.transfer_accounting import (
+    TransferAccounting,
+    transfer_accounting_scope,
+)
 from ge_api.services.trial_artifacts import (
     Resolve,
     ResolvedTrialArtifacts,
@@ -6021,12 +6025,14 @@ def main(
     launch_admission: LaunchAdmission | None = None,
     fork_admission: ForkAdmission | None = None,
     compute_accounting: ComputeAccounting | None = None,
+    transfer_accounting: TransferAccounting | None = None,
 ) -> int:
     """Run an operator command with its admission policies and accounting."""
     with (
         admission_scope(launch_admission),
         fork_admission_scope(fork_admission),
         compute_accounting_scope(compute_accounting),
+        transfer_accounting_scope(transfer_accounting),
     ):
         return asyncio.run(_main(argv))
 

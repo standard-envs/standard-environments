@@ -196,3 +196,49 @@ async def test_worker_accounting_reaches_child_tasks_and_unwinds(monkeypatch):
     default_session = AsyncMock()
     default_session.scalar.return_value = None
     assert await current_markup(default_session, date(2026, 12, 18)) is None
+
+
+async def test_worker_passes_vm_transfer_evidence_to_child_tasks(monkeypatch):
+    """Preserve the original VM leg, payer and timestamp through the worker scope."""
+    import asyncio
+    from datetime import UTC, datetime
+    from uuid import UUID
+
+    from ge_api.services.transfer_metering import (
+        RecordedTransfer,
+        TransferMeta,
+        record_transfer_event,
+    )
+    from ge_core.metering.payer import Payer
+
+    when = datetime(2026, 12, 8, 8, tzinfo=UTC)
+    meta = TransferMeta(
+        "ann",
+        str(UUID(int=7)),
+        "vm_transfer",
+        "attempt",
+        "a1",
+        transfer_kind="unknown_route",
+        region=None,
+        payer=Payer.PLATFORM,
+        event_key="a1:cas",
+    )
+    session = AsyncMock()
+    writer = AsyncMock(return_value=RecordedTransfer(UUID(int=8), None, None))
+
+    async def serve_scores(*args):
+        """Preserve the unknown route and original event time."""
+        await asyncio.create_task(
+            record_transfer_event(session, meta, 512, occurred_at=when)
+        )
+
+    monkeypatch.setattr(main, "served_queues", lambda *args: {"scores": "scores"})
+    monkeypatch.setattr(main, "serve_scores", serve_scores)
+    await main.serve(WorkerSettings(), transfer_accounting=writer)
+    writer.assert_awaited_once_with(session, meta, 512, occurred_at=when)
+    session.scalar.assert_not_awaited()
+    session.scalar.return_value = UUID(int=9)
+    recorded = await record_transfer_event(session, meta, 512, occurred_at=when)
+    assert recorded.event_id == UUID(int=9)
+    assert recorded.cost_micros is None and recorded.charge_micros is None
+    writer.assert_awaited_once()

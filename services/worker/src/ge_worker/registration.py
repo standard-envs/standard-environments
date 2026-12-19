@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from ge_api.main import OidcFactory
     from ge_api.services.compute_accounting import ComputeAccounting
     from ge_api.services.launch_admission import LaunchAdmission
+    from ge_api.services.transfer_accounting import TransferAccounting
 
 
 @dataclass(frozen=True)
@@ -63,3 +64,4 @@ class WorkerOptions(TypedDict, total=False):
     oidc_factory: OidcFactory
     launch_admission: LaunchAdmission
     compute_accounting: ComputeAccounting
+    transfer_accounting: TransferAccounting

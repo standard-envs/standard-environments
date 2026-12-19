@@ -58,6 +58,7 @@ from ge_api.services.score_drain import ask_waiting_beside, set_score_drain_star
 from ge_api.services.stripe_client import StripeClient, stripe_http
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+from ge_api.services.transfer_accounting import transfer_accounting_scope
 from ge_api.services.worker_wakes import (
     LIVE_CHANNEL,
     QUEUE_CHANNEL,
@@ -554,6 +555,7 @@ async def serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> N
     with (
         admission_scope(options.get("launch_admission")),
         compute_accounting_scope(options.get("compute_accounting")),
+        transfer_accounting_scope(options.get("transfer_accounting")),
     ):
         await _serve(settings, **options)
 
