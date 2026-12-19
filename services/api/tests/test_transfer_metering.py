@@ -366,8 +366,7 @@ async def test_recorder_rejects_negative_bytes() -> None:
 
 
 async def test_transfer_charge_ignores_a_bound_compute_accounting_markup() -> None:
-    """A bound compute policy does not change transfer pricing; the stored public
-    markup applies until STA-1050 moves transfer pricing and charges."""
+    """The default transfer recorder uses stored markup even with a compute policy."""
     session = _FakeSession(prices=[_price_row()], markup=_markup_row("1.25"))
     policy = SimpleNamespace(
         current_markup=AsyncMock(

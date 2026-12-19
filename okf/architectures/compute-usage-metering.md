@@ -17,6 +17,7 @@ covers:
   - "packages/ge-core/src/ge_core/metering/payer.py"
   - "packages/ge-core/src/ge_core/metering/pricing.py"
   - "packages/ge-core/src/ge_core/metering/shapes.py"
+  - "packages/ge-core/src/ge_core/metering/transfer.py"
   - "packages/ge-core/src/ge_core/metering/usage.py"
   - "packages/ge-core/src/ge_core/adapters/billing_export.py"
   - "packages/ge-core/src/ge_core/adapters/google_rest.py"
@@ -62,6 +63,7 @@ covers:
   - "services/api/src/ge_api/services/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage_projection.py"
   - "services/api/src/ge_api/services/compute_usage_stored.py"
+  - "services/api/src/ge_api/services/transfer_accounting.py"
   - "services/api/src/ge_api/services/transfer_metering.py"
   - "services/api/tests/test_compute_charges.py"
   - "services/api/tests/test_compute_usage_active_migration.py"
@@ -69,6 +71,7 @@ covers:
   - "services/api/tests/test_compute_usage_projection.py"
   - "services/api/tests/test_compute_usage_stored.py"
   - "services/api/tests/test_compute_usage_view_rebuild.py"
+  - "services/api/tests/test_transfer_accounting.py"
   - "services/api/tests/test_transfer_metering.py"
   - "services/api/tests/test_transfer_metering_migration.py"
   - "services/api/tests/test_stripe_transfer_delivery_migration.py"
@@ -160,6 +163,17 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
   month's lines sum to the invoice exactly.
 - `compute_prices` (tagged by `source`: `bill_export` or `catalog`), `compute_markups` (2.0 from 2026-08-01, 1.25 from 2026-12-08) and `compute_month_closes`.
 - `transfer_usage_events` (since 2026-12-14, STA-957, [ADR-0048](../adrs/adr-0048-per-user-transfer-metering.md)), recording per-user/org transfer events (`task_pull`, `harness_pull`, `mcp_pull`, `artifact_download`, `vm_transfer`, `task_push`, `trace_push`) with exact `bytes` and `Numeric` micro-dollar cost/charge (`cost_micros_per_gib`, `charge_micros_per_gib`, `cost_micros`, `charge_micros`) plus optional unique `event_key` for idempotency. An `AFTER INSERT` statement trigger appends affected Pacific `YYYY-MM` months into `compute_usage_view_asks`. Its mutable companion `transfer_ledger_watermarks(organization_id, unposted_micros, updated_at)` accumulates sub-cent micro-dollars per enrolled organization and settles whole-cent `transfer_charge` ledger debits (`organization:<id>` -> `platform:transfer`) atomically in `record_transfer_event` (`services/api/src/ge_api/services/transfer_metering.py`), also enqueuing `stripe_usage_deliveries` (`attempt_id = NULL`, `transfer_event_id = event_id`, `identifier = ge:transfer:{event_id}`) and sending `queue:stripe-usage` when `stripe_usage_from` covers `occurred_at` (STA-983). `MeteredStreamingResponse` and `MeteredResponse` wrap ASGI `send` to count exact transmitted body bytes on non-`HEAD` 2xx responses and record once in a shielded `finally:` session.
+
+Pass `transfer_accounting=` to `ge_api.main.create_app`, `ge_api.cli.main` and
+`ge_worker.main.main` to register a `TransferAccounting` writer (STA-1050).
+`record_transfer_event` rejects negative counts, uses the supplied occurrence
+time or the current UTC time and passes it with the session, `TransferMeta`
+and byte count to the writer. The writer returns `RecordedTransfer` and owns
+the event and settlement described above. A writer error does not trigger a
+second recording attempt. Downloads log recording failures and uploads catch
+SQLAlchemy errors inside the upload transaction.
+Without a writer, transfer pricing uses `public_markup` on the Pacific event
+date for priced egress and NAT, independent of the compute policy.
 
 STA-958 records local upload and download traffic in that book. The owner transfer
 reconciliation includes zero-cost ingress for accepted task, harness, skill overlay and
@@ -256,9 +270,8 @@ STA-1049). With one bound, `_launch_rates` asks it for the launch-day cost and
 marked-up charge rates, `record_close` stores its payer decision and rule version
 and asks `record_close_accounting` for the winning close's estimate and ledger/Stripe
 writes, `current_markup` asks it for the compute markup row, and run-group retries
-read its payer. Transfer metering reads the stored public `compute_markups` row through
-`public_markup`, not the bound compute policy, until STA-1050 moves transfer pricing and
-charges. The policy owns the unpriced check and returns `(None, None)`; with no policy
+read its payer. The compute policy returns `(None, None)` for an unpriced shape.
+With no compute policy
 bound, the public pricing, markup, payer and close-accounting functions run unchanged.
 Public reconciliation and backfill (`write_estimates`, the billing job) stay outside
 this seam until STA-1049-PRIVATE replaces them.

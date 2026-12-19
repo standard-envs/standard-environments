@@ -12,10 +12,10 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from enum import StrEnum
 from fractions import Fraction
 from uuid import UUID
 
+from ge_core.metering.transfer import TransferKind as TransferKind
 from ge_core.metering.usage import PriceSource
 
 #: Machine family -> the name its core and RAM SKUs start with (catalog names in
@@ -74,57 +74,6 @@ _BYTES_PER: dict[str, int] = {
     "gigabyte": 1_000_000_000,
     "byte": 1,
 }
-
-
-class TransferKind(StrEnum):
-    """Billable and telemetry transfer classes (ADR-0048)."""
-
-    API_EGRESS = "api_egress"
-    GCS_INTERNET_EGRESS = "gcs_internet_egress"
-    GCS_INTER_REGION_NA = "gcs_inter_region_na"
-    GCS_INTER_REGION_EU = "gcs_inter_region_eu"
-    GCS_INTER_REGION_ASIA = "gcs_inter_region_asia"
-    GCS_INTER_REGION_OCEANIA = "gcs_inter_region_oceania"
-    GCS_INTER_REGION_LATAM = "gcs_inter_region_latam"
-    GCS_INTER_REGION_ME = "gcs_inter_region_me"
-    GCS_INTER_NA_EU = "gcs_inter_na_eu"
-    GCS_INTER_NA_ASIA = "gcs_inter_na_asia"
-    GCS_INTER_NA_ID = "gcs_inter_na_id"
-    GCS_INTER_NA_OCEANIA = "gcs_inter_na_oceania"
-    GCS_INTER_NA_LATAM = "gcs_inter_na_latam"
-    GCS_INTER_NA_ME = "gcs_inter_na_me"
-    GCS_INTER_NA_AF = "gcs_inter_na_af"
-    GCS_INTER_EU_ASIA = "gcs_inter_eu_asia"
-    GCS_INTER_EU_ID = "gcs_inter_eu_id"
-    GCS_INTER_EU_OCEANIA = "gcs_inter_eu_oceania"
-    GCS_INTER_EU_LATAM = "gcs_inter_eu_latam"
-    GCS_INTER_EU_ME = "gcs_inter_eu_me"
-    GCS_INTER_EU_AF = "gcs_inter_eu_af"
-    GCS_INTER_ASIA_ID = "gcs_inter_asia_id"
-    GCS_INTER_ASIA_OCEANIA = "gcs_inter_asia_oceania"
-    GCS_INTER_ASIA_LATAM = "gcs_inter_asia_latam"
-    GCS_INTER_ASIA_ME = "gcs_inter_asia_me"
-    GCS_INTER_ASIA_AF = "gcs_inter_asia_af"
-    GCS_INTER_ID_OCEANIA = "gcs_inter_id_oceania"
-    GCS_INTER_ID_LATAM = "gcs_inter_id_latam"
-    GCS_INTER_ID_ME = "gcs_inter_id_me"
-    GCS_INTER_ID_AF = "gcs_inter_id_af"
-    GCS_INTER_OCEANIA_LATAM = "gcs_inter_oceania_latam"
-    GCS_INTER_OCEANIA_ME = "gcs_inter_oceania_me"
-    GCS_INTER_OCEANIA_AF = "gcs_inter_oceania_af"
-    GCS_INTER_LATAM_ME = "gcs_inter_latam_me"
-    GCS_INTER_LATAM_AF = "gcs_inter_latam_af"
-    GCS_INTER_ME_AF = "gcs_inter_me_af"
-    AR_INTER_REGION_US = "ar_inter_region_us"
-    AR_INTER_REGION_EU = "ar_inter_region_eu"
-    AR_INTER_REGION_ASIA = "ar_inter_region_asia"
-    AR_INTER_REGION_ME = "ar_inter_region_me"
-    AR_INTER_CONTINENTAL_OCEANIA = "ar_inter_continental_oceania"
-    AR_INTER_CONTINENTAL_AFRICA = "ar_inter_continental_africa"
-    AR_INTER_CONTINENTAL_ME = "ar_inter_continental_me"
-    AR_INTER_CONTINENTAL = "ar_inter_continental"
-    CLOUD_NAT_PROCESSING = "cloud_nat_processing"
-    INGRESS = "ingress"
 
 
 @dataclass(frozen=True, slots=True)

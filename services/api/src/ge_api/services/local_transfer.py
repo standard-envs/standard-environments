@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services.launch_admission import admit_launch
 from ge_api.services.transfer_metering import TransferMeta, record_transfer_event
-from ge_core.metering.pricing import TransferKind
+from ge_core.metering.transfer import TransferKind
 from ge_core.ports.meter import SpendRefused
 
 logger = logging.getLogger(__name__)

@@ -477,6 +477,10 @@ The worker binds it alongside admission before selecting queues, so launches,
 closes and child tasks inherit it; with nothing bound, public pricing, markup,
 payer and close accounting run unchanged.
 
+Pass `transfer_accounting=` to `main`, `run` or `serve` to bind a transfer
+writer for the worker and its child tasks. Omitting it keeps the public
+transfer recorder, even when a compute policy is bound.
+
 To add handlers, pass `factory=` to `ge_worker.main.main`, `run` or `serve`.
 The factory takes a `WorkerContext` and returns an async context manager that
 yields a `WorkerRegistration` (both in `ge_worker.registration`). It opens once
