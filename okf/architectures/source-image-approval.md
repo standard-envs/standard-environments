@@ -126,8 +126,8 @@ serves subsequent pulls from GCP; it does not resolve a newer tag or approve a
 new image. Its first request for uncached content still needs upstream access.
 A remote repository fetches at most 9.9 GiB per upstream request, so a mirrored layer
 above that is refused with HTTP 400 (job 0ab9480f's `cybench/cybench`, 2026-12-19).
-`TaskImageBuilder.unmirror_oversized`, run at the start of each build, reads each
-mirrored image's manifests once, for every platform in its index since a recipe may pin
+`TaskImageBuilder.unmirror_oversized`, run before each build's own deadline starts, reads each
+mirrored image's manifests once, for every platform in its index at the same time since a recipe may pin
 any of them, and moves every alias of an image whose largest compressed layer exceeds
 `MIRROR_LAYER_LIMIT` back to its approved upstream reference, with the same digest. It
 then rebuilds the daemon's fetch allowlist and writes `mirror_skipped` to the build's

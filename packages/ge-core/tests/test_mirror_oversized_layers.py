@@ -3,6 +3,7 @@ approved registry instead (job 0ab9480f, 2026-12-19)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -120,5 +121,37 @@ async def test_aliases_of_one_image_are_sized_once_and_move_together(
         await builder.unmirror_oversized()
         assert set(builder.registry_images.values()) == {BASE}
         assert calls.count(MIRROR) == 1
+    finally:
+        await builder.close()
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_size_read_keeps_the_mirror_and_the_build_deadline(
+    tmp_path, monkeypatch
+):
+    """A manifest read that outlasts the build's own deadline keeps the mirror and
+    leaves that deadline to the build, instead of failing it as a setup timeout."""
+    builder, _ = _builder(tmp_path, monkeypatch, {ARM: OVER, AMD: OVER})
+    started = []
+
+    async def stall(*args, **kwargs):
+        """Hang like a registry that never answers, until the probe's own timeout."""
+        if "imagetools" not in args:
+            return ""
+        await asyncio.sleep(0.2)
+        raise TimeoutError
+
+    async def start(command):
+        """Stand in for the build network; reaching it means the deadline survived."""
+        started.append(True)
+        raise RuntimeError("stop after setup began")
+
+    monkeypatch.setattr(builder, "command", stall)
+    monkeypatch.setattr(builder.network, "start", start)
+    try:
+        with pytest.raises(image_build.TaskImageBuildSetupError) as raised:
+            await builder.build(timeout=0.1)
+        assert started and "timed out" not in str(raised.value)
+        assert builder.registry_images == {"alpine:3.22": MIRROR}
     finally:
         await builder.close()

@@ -364,19 +364,20 @@ class TaskImageBuilder:
             document = _json_document(raw)
             manifests = [document]
             if isinstance(document.get("manifests"), list):
-                manifests = [
-                    _json_document(
-                        await self.command(
+                reads = await asyncio.gather(
+                    *(
+                        self.command(
                             "buildx",
                             "imagetools",
                             "inspect",
                             "--raw",
                             f"{repository}@{entry['digest']}",
                         )  # fmt: skip
+                        for entry in document["manifests"]
+                        if "unknown" not in (entry.get("platform") or {}).values()
                     )
-                    for entry in document["manifests"]
-                    if "unknown" not in (entry.get("platform") or {}).values()
-                ]
+                )
+                manifests = [_json_document(read) for read in reads]
             return max(
                 int(layer["size"])
                 for manifest in manifests
@@ -511,8 +512,8 @@ class TaskImageBuilder:
     async def build(self, timeout: float) -> dict[str, str]:
         setup_complete = False
         try:
+            await self.unmirror_oversized()  # its reads fail open on their own timeout
             async with asyncio.timeout(timeout):
-                await self.unmirror_oversized()
                 self.network_created = True
                 self.save()
                 await self.network.start(self.command)
