@@ -357,7 +357,7 @@ async def settle_saved_key(
         if first_use and held.synced_name != credential.label:
             session.add(GatewaySyncAsk(kind="saved_key", subject=str(credential_id)))
             await session.commit()
-            return True
+            return False
         state = _saved_key_state(credential)
         # With own-key routing off only a revoke reaches the gateway.
         if state == applied or (not byok_enabled and not state[2]):
@@ -424,9 +424,9 @@ async def hold_on_first_use(
     *,
     user_id: str,
     name: str,
-) -> bool:
+) -> bool | None:
     """Copy this saved key from the vault into LiteLLM, as a task does on first use;
-    False when the owner has no live saved key by that name."""
+    False when the owner has no live saved key, None when the worker must settle it."""
     credential = await _live_saved_key(session, user_id, name)
     if credential is None:
         await session.commit()
@@ -453,7 +453,7 @@ async def hold_on_first_use(
         .values(synced_name=name)
     )
     await session.commit()
-    await settle_saved_key(
+    settled = await settle_saved_key(
         session,
         lifecycle,
         store,
@@ -461,7 +461,7 @@ async def hold_on_first_use(
         byok_enabled=True,
         first_use=True,
     )
-    return True
+    return True if settled else None
 
 
 def _gateways(lifecycle: GatewayRouteLifecycle) -> tuple[str, ...]:

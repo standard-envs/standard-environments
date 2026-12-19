@@ -40,6 +40,10 @@ async def hold_saved_key(
     held = await hold_on_first_use(
         session, lifecycle, services.secrets, user_id=body.user_id, name=body.name
     )
+    if held is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "saved key sync pending"
+        )
     if not held:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such saved key")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

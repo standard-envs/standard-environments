@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +23,7 @@ from ge_api.db.tables import (
     SeKeyAccess,
     UserCredential,
 )
+from ge_api.routers import internal_gateway
 from ge_api.services import se_key_access
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -725,7 +727,13 @@ async def test_a_live_saved_key_is_recorded_then_settled_with_own_keys_on(
     credential = _credential()
     session = _session(events, credential)
     session.execute.side_effect = lambda *_a, **_k: events.append(("execute",))
-    settle = AsyncMock(side_effect=lambda *_a, **_k: events.append(("settle",)))
+
+    async def record_settle(*_a: Any, **_k: Any) -> bool:
+        """Record a successful settle as the real function returns it."""
+        events.append(("settle",))
+        return True
+
+    settle = AsyncMock(side_effect=record_settle)
     monkeypatch.setattr(se_key_access, "settle_saved_key", settle)
     lifecycle, store = _lifecycle(events), _store()
 
@@ -957,8 +965,11 @@ async def test_first_use_with_a_pending_rename_asks_the_worker_again(
         se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
     )
 
-    assert await se_key_access.hold_on_first_use(
-        session, _lifecycle([]), _store(), user_id=USER, name="old_name"
+    assert (
+        await se_key_access.hold_on_first_use(
+            session, _lifecycle([]), _store(), user_id=USER, name="old_name"
+        )
+        is None
     )
 
     asks = _added(session)
@@ -969,6 +980,42 @@ async def test_first_use_with_a_pending_rename_asks_the_worker_again(
         str(credential.credential_id),
     )
     assert session.commit.await_count == 2
+
+
+async def test_pending_saved_key_ask_returns_retryable_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A queued rename reports 503 until the worker can publish the new name."""
+    credential = _credential(label="new_name")
+    held = _held(credential, synced_name="old_name")
+    session = _vault([], credential, held)
+    events: Events = []
+    services = MagicMock()
+    services.settings.meter.gateway_hook_token = "local-token"
+    services.settings.cheaperinference_byok_enabled = True
+    services.gateway_route_lifecycle = _lifecycle(events)
+    services.secrets = _store()
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
+    )
+
+    with pytest.raises(HTTPException) as caught:
+        await internal_gateway.hold_saved_key(
+            internal_gateway.SavedKeyAsk(user_id=USER, name="new_name"),
+            session,
+            services,
+            token="local-token",
+        )
+
+    assert caught.value.status_code == 503
+    asks = _added(session)
+    assert len(asks) == 1
+    assert (asks[0].kind, asks[0].subject) == (
+        "saved_key",
+        str(credential.credential_id),
+    )
+    assert session.commit.await_count == 2
+    assert events == []
 
 
 @pytest.mark.parametrize("worker_first", [False, True])
@@ -997,9 +1044,10 @@ async def test_first_use_and_worker_preserve_the_old_name_until_all_retirements(
 
     async def first_use() -> None:
         """Perform the live-only callback."""
-        assert await se_key_access.hold_on_first_use(
+        result = await se_key_access.hold_on_first_use(
             session, lifecycle, _store(), user_id=USER, name="new_name"
         )
+        assert result is (True if worker_first else None)
 
     async def worker() -> None:
         """Settle the already queued edit."""
