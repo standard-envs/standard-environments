@@ -41,6 +41,26 @@ async def test_profile_lookup_is_scoped_to_the_configured_provider():
     )
 
 
+async def test_profile_lookup_reads_a_subject_of_any_length():
+    """A long WorkOS user id is still looked up, not dropped before the request."""
+    subject = "user_" + "a" * 260
+    calls = []
+
+    def reply(request):
+        """Record the lookup and answer for the long subject."""
+        calls.append(request)
+        return httpx.Response(200, json={"id": subject, "email": "long@example.com"})
+
+    client = WorkOSUsers(
+        "secret", "oidc:configured", transport=httpx.MockTransport(reply)
+    )
+    profile = await client.get("oidc:configured", subject)
+    assert profile is not None and profile.email == "long@example.com"
+    assert [request.url.path for request in calls] == [
+        f"/user_management/users/{subject}"
+    ]
+
+
 @pytest.mark.parametrize(
     "status,body",
     [

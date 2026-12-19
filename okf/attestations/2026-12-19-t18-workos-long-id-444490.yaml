@@ -1,0 +1,21 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/t18-workos-long-id"
+  at: "2026-12-19T04:13:46.249845Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for max_length, event id, event_, DeletionEvent, identity_lifecycle, any length and length cap (0 hits each), and read the two sentences naming user.deleted (line 474) and the deletion feed (line 404): neither states an id length. The rest of the note was not read."
+  details: "T18 removes the 256-character cap on WorkOS deletion event and user ids in identity_lifecycle.py; this note names no id length."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/t18-workos-long-id"
+  at: "2026-12-19T04:23:17.866382Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body, case-insensitively as fixed strings, for OwnerMapping, WorkOSUsers, workos_users, {1,250}, owner mapping, profile lookup and 256 char (0 hits each), on top of the earlier id-length searches. Not re-read otherwise."
+  details: "T18 also drops the length limit on OwnerMapping.subject and in WorkOSUsers.get; this note names neither."
+- note: "okf/architectures/organizations.md"
+  by: "claude/t18-workos-long-id"
+  at: "2026-12-19T04:24:39.312313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for workos_users, WorkOSUsers, {1,250}, 250, 256, max_length, any length, length limit and OwnerMapping (0 hits each except the one frontmatter resource line for workos_users), printed lines 568-578 (the verified-email passage that reads the WorkOS profile) and listed every line naming subject (151, 158, 160, 199, 425: SQL subject_kind and ADR text, not WorkOS subjects). The rest of the note was not read."
+  details: "T18 drops the 250-character limit on the WorkOS user subject in workos_users.py (WorkOSUsers.get); this note's frontmatter lists that file but its body names no subject length."
