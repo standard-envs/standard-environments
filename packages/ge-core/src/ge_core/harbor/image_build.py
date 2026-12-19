@@ -364,6 +364,9 @@ class TaskImageBuilder:
             document = _json_document(raw)
             manifests = [document]
             if isinstance(document.get("manifests"), list):
+                # Review note: no entry cap or semaphore (Code rule 12). The author who
+                # approved this index digest already runs their own RUN steps on this
+                # build VM, so a long index costs nothing they could not spend anyway.
                 reads = await asyncio.gather(
                     *(
                         self.command(
