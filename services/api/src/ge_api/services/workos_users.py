@@ -64,9 +64,7 @@ class WorkOSUsers:
         self, provider: str, subject: str, *, raise_on_error: bool = False
     ) -> WorkOSUser | None:
         """Read a verified subject; sign-in ignores faults while webhooks retry."""
-        if provider != self.provider or not re.fullmatch(
-            r"user_[A-Za-z0-9]{1,250}", subject
-        ):
+        if provider != self.provider or not re.fullmatch(r"user_[A-Za-z0-9]+", subject):
             return None
         return await self._fetch(subject, raise_on_error=raise_on_error)
 

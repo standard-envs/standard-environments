@@ -84,8 +84,10 @@ class SessionRevokedEvent(BaseModel):
 
 
 class OwnerMapping(BaseModel):
+    """A WorkOS subject and the GE owner it is mapped to."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
-    subject: str = Field(pattern=r"^user_[A-Za-z0-9]+$", max_length=256)
+    subject: str = Field(pattern=r"^user_[A-Za-z0-9]+$")
     user_id: str = Field(min_length=1, max_length=256)
 
 

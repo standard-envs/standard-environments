@@ -26,6 +26,7 @@ from ge_api.services import identity as identity_service
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import (
     IdentityLifecycle,
+    OwnerMapping,
     SessionRevokedEvent,
     WorkOSEventFeed,
 )
@@ -136,6 +137,12 @@ async def test_deletion_feed_accepts_provider_identifiers_without_local_length_c
     (event,) = await feed.fetch(None)
 
     assert (event.id, event.data.id) == (event_id, user_id)
+
+
+def test_owner_mapping_accepts_a_workos_subject_of_any_length():
+    """The mapping file must not drop a WorkOS user id for its length."""
+    subject = "user_" + "c" * 260
+    assert OwnerMapping(subject=subject, user_id="ge-alice").subject == subject
 
 
 async def test_revocation_query_rides_with_the_existing_principal_lookup():

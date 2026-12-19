@@ -83,6 +83,8 @@ run; each page is its own transaction, so a failure between pages keeps what com
 `WorkOSEventFeed.fetch` checks each `user.deleted` row's event id (`event_` and letters or
 digits) and user id (`user_` and letters or digits) with no length limit, so a long id
 keeps its place in the page instead of failing the whole page and holding the cursor.
+The owner mapping file's `subject` and the profile lookup `WorkOSUsers.get` take the same
+`user_` form at any length; the mapping's `user_id`, a GE id, stays at 256 characters.
 A page that stores tombstones also sets `look_at` on the live plugin runs and Task QA chats
 those accounts submitted, own or pay for, that this stack runs, in the same transaction, so
 each stops at its next look instead of the sweep's next pass (`access_looks.mark_access_looks`).
