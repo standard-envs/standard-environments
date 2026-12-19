@@ -244,6 +244,9 @@ retained trajectory shows No steps recorded, and that `empty_if_unavailable=true
 empty 204 instead of a 404 for the combined, root or step trajectory of a trial the caller may read, while other files,
 a purged run, an unreadable trial and server errors answer as before (`prepared-display-reads.md`);
 `test_docs_seed_content.py` checks the option, the step path and those unchanged answers.
+Since 2026-12-18 the Runs guide's `runs-not-on-leaderboard` section is titled What reaches the leaderboard: it lists
+the check behind each reason a trial can be left off, says pages show no notice and models show by their own name,
+and the trial guide's `read-a-trial-not-on-leaderboard-p` paragraph about the removed notice is gone.
 `test_run_setup_harness_options_table_follows_the_pinned_harnesses` checks that the Run setup
 guide's harness options table lists each pinned harness's user-facing options. The test loads
 Harbor's LiteLLM dependency during collection, then reads the installed declarations. At 0.28 the
