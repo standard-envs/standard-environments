@@ -530,7 +530,7 @@ People says sign-up is open when `GE_WEB_OPEN_SIGN_UP=true`, says access is by
 invitation when unset or `false` on WorkOS deployments, and makes neither claim
 for local fixtures.
 
-The pending list follows WorkOS's `after` cursor, up to ten pages of 100, so older pending invitations are not dropped.
+The pending list follows WorkOS's `after` cursor, 100 rows a page, to the last page, so older pending invitations are not dropped. Since 2026-12-19 the client sets no page limit and takes an invitation id of any length (`invitation_` and letters or digits) in the list, resend and revoke, so neither a long list nor a long id turns the list into a 503.
 
 Since 2026-12-07 (STA-65) `POST /organizations/{organization_id}/invitations` also requests a sign-up when the platform owner invites someone to a shared organization they own, no account that can sign in has that email and no unexpired WorkOS invitation is on file. If WorkOS says the user already exists, the organization invitation still goes through without a new People entry ([Billing organizations](../architectures/organizations.md)). A direct invitation from People still reports the refusal.
 

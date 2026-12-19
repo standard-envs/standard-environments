@@ -15,7 +15,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ge_api.services.workos_http import WorkOSUnavailable, workos_request
 
 _API = "https://api.workos.com/user_management/invitations"
-_MAX_PAGES = 10
 _ID_PATTERN = r"^invitation_[A-Za-z0-9]+$"
 
 
@@ -24,7 +23,7 @@ class Invitation(BaseModel):
 
     model_config = ConfigDict(extra="ignore", frozen=True)
 
-    id: str = Field(pattern=_ID_PATTERN, max_length=256)
+    id: str = Field(pattern=_ID_PATTERN)
     email: str
     state: Literal["pending", "accepted", "expired", "revoked"]
     expires_at: datetime
@@ -60,7 +59,7 @@ class WorkOSInvitations:
         """Every pending invitation, following WorkOS's `after` cursor page by page."""
         pending: list[Invitation] = []
         params = {"limit": "100"}
-        for _ in range(_MAX_PAGES):
+        while True:
             document = await self._request("GET", _API, params=params)
             rows = document.get("data")
             if not isinstance(rows, list):
@@ -75,7 +74,6 @@ class WorkOSInvitations:
             if not isinstance(after, str) or not after:
                 return pending
             params = {"limit": "100", "after": after}
-        raise InvitationsUnavailable("WorkOS invitation list exceeds the page limit")
 
     async def resend(self, invitation_id: str) -> Invitation:
         return _invitation(
@@ -121,7 +119,8 @@ def _invitation(document: object) -> Invitation:
 
 
 def _path_id(invitation_id: str) -> str:
-    if len(invitation_id) > 256 or not re.fullmatch(_ID_PATTERN, invitation_id):
+    """An id safe to put in the URL path, refused before any request."""
+    if not re.fullmatch(_ID_PATTERN, invitation_id):
         raise InvitationRefused("not a WorkOS invitation id")
     return invitation_id
 
