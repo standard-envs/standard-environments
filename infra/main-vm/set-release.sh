@@ -34,10 +34,13 @@ on_vm() {
     --ssh-flag=-oBatchMode=yes --command "$1" </dev/null
 }
 
+# A command run on the VM under the pass lock, whose wait ends at this script's report deadline with 75.
+locked() { on_vm "sudo flock -w ${TIMEOUT} -E 75 /run/ge-release.lock systemctl $1"; }
+
 # Run the agent stopped for the write again; its start pass reads release.json itself. A failed restart
 # leaves `stopped` set, so the exit trap tries once more.
 start_agent() {
-  if on_vm "sudo flock /run/ge-release.lock systemctl restart ge-release"; then
+  if locked "restart ge-release"; then
     stopped=""
   else
     echo "set-release: could not restart ge-release on ${instance}; a stopped agent takes no wake" >&2
@@ -62,11 +65,14 @@ trap 'exit 1' INT TERM
 # From a mode-0600 file, not argv, so the token stays out of `ps`.
 printf 'Authorization: Bearer %s\n' "$(gcloud auth print-access-token)" >"${auth}"
 
-# A container holding the VM's account can take the bucket's wake (release_events.tf), so the agent
-# stops, after any pass under way, until the write is made; any exit from here starts it again.
+# A container holding the VM's account can take the bucket's wake (release_events.tf), so the agent stops,
+# after any pass under way, until the write is made; an agent stopped here starts again on any exit.
 stopped=1
-on_vm "sudo flock /run/ge-release.lock systemctl stop ge-release" \
-  || echo "set-release: could not stop ge-release on ${instance}; the write still wakes it" >&2
+locked "stop ge-release" || case $? in
+  75) stopped=""
+    echo "set-release: a pass on ${instance} held /run/ge-release.lock for ${TIMEOUT}s; the write still wakes it" >&2 ;;
+  *) echo "set-release: could not stop ge-release on ${instance}; the write still wakes it" >&2 ;;
+esac
 
 # The write carries the generation read here (0: only if absent), so a release written
 # meanwhile, from the Mac or the nightly job, is refused rather than replaced.
@@ -85,7 +91,7 @@ case "${status}" in
   412) echo "set-release: another release was written to gs://${bucket} meanwhile; nothing was set" >&2; exit 1 ;;
   *) echo "set-release: writing gs://${bucket}/release.json answered HTTP ${status}" >&2; exit 1 ;;
 esac
-start_agent
+[[ -z "${stopped}" ]] || start_agent
 
 report="$(GE_RELEASE_WAIT_TOKEN="$(sed -n 's/^Authorization: Bearer //p' "${auth}")" "${wait_report[@]}" "${reports}" \
   --timeout "${TIMEOUT}" --generation "${generation}")" \
