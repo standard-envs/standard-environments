@@ -80,3 +80,11 @@ it("does not learn from contradictory scores on a single transcript", () => {
 it("rejects hidden reasoning mixed into a final answer", () => {
   expect(() => conversation(inventory(step, "<think>secret</think>12"), ["inventory"])).toThrow(/reasoning/);
 });
+
+it("never uses the same winning transcript in two pairs", () => {
+  const alternative = { ...failed, trial: "alternative", messages: conversation(inventory(step, "7 mugs"), ["inventory"]) };
+  const rows = [attempt, { ...attempt, trial: "retry" }, failed, alternative];
+  const result = selectExamples(rows, { ...options, all: true });
+  expect(result.examples).toHaveLength(1);
+  expect(result.issues).toContainEqual({ trial: "retry", task: "inventory", reason: "Duplicate conversation" });
+});

@@ -125,15 +125,15 @@ export function selectExamples(attempts: Attempt[], filters: Filters) {
       continue;
     }
     used.add(row.trial);
-    const key = JSON.stringify([row.task, row.digest]);
-    const group = groups.get(key) ?? [];
+    const taskKey = JSON.stringify([row.task, row.digest]);
+    const group = groups.get(taskKey) ?? [];
     group.push(row);
-    const transcript = JSON.stringify([key, row.judge, signature(row.messages)]);
+    const transcript = JSON.stringify([taskKey, row.judge, signature(row.messages)]);
     const scores = grades.get(transcript) ?? new Set<string>();
     scores.add(JSON.stringify([row.reward, row.solved]));
     grades.set(transcript, scores);
     conflicts.set(row, scores);
-    groups.set(key, group);
+    groups.set(taskKey, group);
   }
   const emitted = new Set<string>();
   for (const rows of groups.values()) {
@@ -149,8 +149,8 @@ export function selectExamples(attempts: Attempt[], filters: Filters) {
         skip(best, "No qualifying demonstration");
         continue;
       }
-      const key = signature(best.messages);
-      if (emitted.has(key)) {
+      const chosenSignature = signature(best.messages);
+      if (emitted.has(chosenSignature)) {
         skip(best, "Duplicate conversation");
         continue;
       }
@@ -175,7 +175,8 @@ export function selectExamples(attempts: Attempt[], filters: Filters) {
           prompt, chosen: best.messages.slice(cut), rejected: other.messages.slice(cut),
         } });
       }
-      emitted.add(key);
+      // The duplicate-attempt test checks this conversation signature. The task key only groups candidates.
+      emitted.add(chosenSignature);
       if (!filters.all) {
         for (const rest of available) skip(rest, "Best per task");
         break;

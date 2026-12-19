@@ -21,6 +21,19 @@ function Evidence({ row, label }: { row: Attempt; label: string }) {
       {row.harness} · {row.model} · {row.trial.slice(0, 8)}
     </a>
     <p className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words">{row.messages.at(-1)?.content}</p>
+    <details className="mt-2">
+      <summary className="cursor-pointer text-accent">Inspect conversation</summary>
+      <div className="mt-2 max-h-96 space-y-2 overflow-auto">
+        {row.messages.map((message, index) => <div key={index} className="border-t border-border py-1">
+          <span className="text-xs font-semibold text-muted">{message.role} {message.tool_call_id}</span>
+          {message.content && <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all">{message.content}</pre>}
+          {message.tool_calls?.map((call) => <details key={call.id}>
+            <summary className="cursor-pointer break-all text-accent">{call.function.name}</summary>
+            <pre className="whitespace-pre-wrap break-all">{JSON.stringify(JSON.parse(call.function.arguments), null, 2)}</pre>
+          </details>)}
+        </div>)}
+      </div>
+    </details>
   </div>;
 }
 
@@ -160,7 +173,7 @@ export function TrainingExport({ scope, close }: { scope: Scope; close: () => vo
         <Button variant="primary" disabled={!permission || (source.kind !== "all" && !source.id)} onClick={preview}>Preview dataset</Button>
       </> : <>
         <div className="flex items-center justify-between">
-          <span>{snapshot.tasks} tasks · {snapshot.trials} source trials · {snapshot.attempts.length} readable</span>
+          <span>{snapshot.tasks} {snapshot.tasks === 1 ? "task" : "tasks"} · {snapshot.trials} source trials · {snapshot.attempts.length} readable</span>
           <Button onClick={reset}>Change source</Button>
         </div>
         <div className={grid}>
@@ -177,12 +190,12 @@ export function TrainingExport({ scope, close }: { scope: Scope; close: () => vo
         </div>
         <div className="rounded border border-border bg-elev p-3">
           <h3 className="font-semibold">Dataset quality</h3>
-          <p>{rows.length} {dpo ? "pairs" : "demonstrations"} · {dataSize.toLocaleString()} bytes · {snapshot.tasks - new Set(rows.map((r) => r.sources[0].task)).size} tasks without records</p>
+          <p>{rows.length} {dpo ? "pair" : "demonstration"}{rows.length === 1 ? "" : "s"} · {dataSize.toLocaleString()} bytes · {snapshot.tasks - new Set(rows.map((r) => r.sources[0].task)).size} tasks without records</p>
           <p>{excluded} unreadable or invalid · {filtered} filtered out · {sizes.length} trials in file · {snapshot.attempts.length - filtered - sizes.length} removed</p>
           <p className="text-xs text-muted">Duplicate removal and credential masking on. About {sizes.reduce((a, b) => a + b, 0).toLocaleString()} tokens at four characters per token, counting both DPO branches. Exact token count unavailable.</p>
           <label>Target context in tokens (optional)<input type="number" min="1" step="1" className={field}
             value={context} onChange={(e) => setContext(e.target.value)} /></label>
-          {over > 0 && <p className="text-warn">{over} conversations may exceed this context. Review or remove them. Nothing is truncated.</p>}
+          {over > 0 && <p className="text-warn">{over} conversation{over === 1 ? "" : "s"} may exceed this context. Review or remove them. Nothing is truncated.</p>}
         </div>
         <details><summary className="cursor-pointer text-accent">Review excluded ({issues.length} issues)</summary>
           <div className="max-h-64 overflow-auto">
