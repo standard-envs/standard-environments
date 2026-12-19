@@ -596,6 +596,30 @@ def test_image_export_retains_locked_hashes_and_markers_without_workspace_member
     assert (root / "uv.lock").read_bytes() == original
 
 
+def test_export_requirements_includes_the_hosted_plugin_ge_core_extras() -> None:
+    """The image export can request ge-core extras for the plugin-run harness."""
+    import re
+
+    from ge_core.runner_code import export_requirements
+
+    root = repo_root()
+    assert root is not None
+    plain = export_requirements(root)
+    assert "deepagents==" not in plain
+    assert "claude-agent-sdk==" not in plain
+    text = export_requirements(root, extras=("anthropic-usage", "langgraph-runner"))
+    for name in (
+        "claude-agent-sdk",
+        "deepagents",
+        "fastmcp",
+        "langchain",
+        "langchain-anthropic",
+        "langchain-openai",
+        "langgraph",
+    ):
+        assert re.search(rf"^{re.escape(name)}==", text, re.MULTILINE), name
+
+
 def test_requirement_digest_keeps_each_hash_bound_to_its_requirement_and_marker() -> (
     None
 ):

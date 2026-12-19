@@ -612,7 +612,9 @@ digest both match that record. A missing, expired or mismatched record causes a
 build. The next record comes from the fresh push or the verified reused digest.
 
 Web hashes its archived files and build URL. Runtime hashes its staged execution wheels,
-Harbor wheels and locked requirements; control-plane hashes its staged application files
+Harbor wheels and locked requirements, including the ge-core extras named by
+`services/api`'s `ge-core` dependency so plugin-run keeps the harness packages
+control-plane supplied before the split; control-plane hashes its staged application files
 including the baked CLIs, runner contract and Python requirements, and takes its base
 from the same Build job's runtime digest. Pip verifies the artifact hashes exported from
 `uv.lock`. Build fetches Git history on Beast so it can check the recorded runner source
@@ -624,7 +626,8 @@ after verifying its SHA-256 against `images/web/bun-releases.json`, and
 `uv` pre-installs `.python-version` into `/opt/uv-python`.
 The plugin-run content key hashes that locator from the web manifest,
 `.python-version`, `.bun-version` (also in `scripts/deploy_decide.py` `DEPLOYABLE`),
-and the staged Node and Bun installer files.
+the staged Node and Bun installer files, and the plugin definitions it copies to
+`/app/packages/plugins`.
 
 The Debian images resolve packages on their pinned amd64 bases and check the
 same plan before installing. An unresolved fingerprint builds under the release
@@ -651,7 +654,10 @@ gateway-proven and the roster shows most harnesses unavailable. Editing that led
 `main` rebuilds and releases the image like a code change.
 
 The same `/app` holds `packages/plugins` (2026-10-11), the in-app plugins the API and
-worker find through `ge_core.run_plugins.plugins_root()`; `GE_PLUGINS_ROOT` in the
+worker find through `ge_core.run_plugins.plugins_root()`; the plugin-run image also
+copies that tree to `/app/packages/plugins` and sets `GE_PLUGINS_ROOT` to it, so its
+build-time Claude plugin install and `plugin_exec.main()` find the plugin definitions;
+`GE_PLUGINS_ROOT` in the
 process environment overrides it (Settings and `.env` do not). Each plugin ships only its
 `plugin.toml` and `src/`; without them Analyze reports no plugin. An external plugin
 (2026-11-12, `external = true`) ships its `plugin.toml` alone: the app shows its card and

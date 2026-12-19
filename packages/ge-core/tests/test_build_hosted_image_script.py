@@ -129,7 +129,7 @@ def test_the_plugin_run_image_inherits_only_the_shared_runtime_base(
     monkeypatch.setattr(
         mod,
         "export_requirements",
-        lambda _root: "pydantic==1.0 --hash=sha256:" + "a" * 64 + "\n",
+        lambda _root, **_kwargs: "pydantic==1.0 --hash=sha256:" + "a" * 64 + "\n",
     )
     monkeypatch.setattr(mod, "runner_contract_digest", lambda: "c" * 64)
 
@@ -180,11 +180,126 @@ def test_the_runtime_image_carries_no_application_or_private_layers() -> None:
     assert "COPY clis/" in control
 
 
+def test_the_plugin_run_image_ships_plugin_tree_for_install_and_runtime(
+    tmp_path: Path,
+) -> None:
+    """plugin-run carries the plugin tree its build install and entrypoint read."""
+    mod = _load()
+    mod._stage_plugin_run(tmp_path)
+    plugins = tmp_path / "packages" / "plugins"
+    assert (plugins / "run-analysis" / "plugin.toml").is_file()
+    assert (plugins / "run-analysis" / "src").is_dir()
+    assert (plugins / "shared" / "failure-analysis" / "METHOD.md").is_file()
+    assert (plugins / "code-review" / "plugin.toml").is_file()
+    assert not (plugins / "code-review" / "src").exists()
+    assert not (plugins / "run-analysis" / "tests").exists()
+    dockerfile = (SCRIPTS.parent / "images" / "plugin-run" / "Dockerfile").read_text()
+    copy = "COPY packages/plugins /app/packages/plugins"
+    env = "ENV GE_PLUGINS_ROOT=/app/packages/plugins"
+    install = "RUN python -m ge_core.claude_plugins install"
+    assert copy in dockerfile and env in dockerfile
+    assert dockerfile.index(copy) < dockerfile.index(install)
+    assert dockerfile.index(env) < dockerfile.index(install)
+    assert "WORKDIR /app" in dockerfile
+
+
+def test_plugin_run_content_key_hashes_plugin_definitions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Changing a staged plugin manifest changes the plugin-run content key."""
+    mod = _load()
+    original = mod.REPO_ROOT
+    image = mod.IMAGES["plugin-run"]
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    for name in (*image.inputs, str(image.dockerfile.relative_to(original))):
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((original / name).read_bytes())
+    _commit(
+        repo,
+        "web/package.json",
+        json.dumps({"packageManager": "pnpm@10.32.1+sha512." + "a" * 128}),
+    )
+    _commit(repo, "packages/plugins/demo/plugin.toml", 'name = "demo"\n')
+    _commit(repo, "packages/plugins/demo/src/app.py", "X = 1\n")
+    image = replace(image, dockerfile=repo / image.dockerfile.relative_to(original))
+    monkeypatch.setattr(mod, "REPO_ROOT", repo)
+    monkeypatch.setattr(
+        mod,
+        "plugin_paths",
+        lambda: ("packages/plugins/demo/plugin.toml", "packages/plugins/demo/src"),
+    )
+    first = mod.content_version(image, {})
+    _commit(repo, "packages/plugins/demo/plugin.toml", 'name = "demo2"\n')
+    assert mod.content_version(image, {}) != first
+    context = tmp_path / "context"
+    context.mkdir()
+    image.stage(context)
+    assert (context / "packages/plugins/demo/plugin.toml").is_file()
+
+
+def _api_ge_core_extras(root: Path) -> tuple[str, ...]:
+    """Parse the ge-core extras services/api names, independently of the script."""
+    import tomllib
+
+    from packaging.requirements import Requirement
+
+    project = tomllib.loads((root / "services" / "api" / "pyproject.toml").read_text())
+    extras: set[str] = set()
+    for raw in project["project"]["dependencies"]:
+        requirement = Requirement(raw)
+        if requirement.name == "ge-core":
+            extras.update(requirement.extras)
+    return tuple(sorted(extras))
+
+
+def test_the_runtime_requirements_include_plugin_core_extras(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runtime exports the ge-core extras services/api's dependency names."""
+    script = _load()
+    captured: list[tuple[Path, dict[str, object]]] = []
+    monkeypatch.setattr(script, "harbor_fork_pin", lambda: None)
+    monkeypatch.setattr(script, "stage_harbor_wheels", lambda _pin, _out: None)
+
+    def fake_export(root: Path, **kwargs: object) -> str:
+        """Record the export inputs and return a marker requirements file."""
+        captured.append((root, kwargs))
+        return "deepagents==0.7.30 --hash=sha256:" + "a" * 64 + "\n"
+
+    monkeypatch.setattr(script, "export_requirements", fake_export)
+    monkeypatch.setattr(script, "_stage_runner_code", lambda _context: None)
+    script._stage_runtime(tmp_path)
+    assert (tmp_path / "stage" / "requirements.txt").read_text() == (
+        "deepagents==0.7.30 --hash=sha256:" + "a" * 64 + "\n"
+    )
+    expected = _api_ge_core_extras(script.REPO_ROOT)
+    assert expected == ("anthropic-usage", "langgraph-runner")
+    assert captured == [(script.REPO_ROOT, {"extras": expected})]
+
+
+def test_runtime_ge_core_extras_follow_the_api_pyproject(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adding an extra in services/api reaches the runtime export with no code edit."""
+    script = _load()
+    api = tmp_path / "services" / "api"
+    api.mkdir(parents=True)
+    (api / "pyproject.toml").write_text(
+        '[project]\ndependencies = ["ge-core[zeta, alpha]"]\n'
+    )
+    monkeypatch.setattr(script, "REPO_ROOT", tmp_path)
+    assert script._runtime_ge_core_extras() == ("alpha", "zeta")
+
+
 def test_plugin_run_only_hashes_the_shared_pnpm_locator(
     tmp_path: Path, monkeypatch
 ) -> None:
     """Web dependency edits leave the plugin key alone, and locator edits change it."""
     mod = _load()
+    monkeypatch.setattr(mod, "plugin_paths", lambda: ())
     original = mod.REPO_ROOT
     image = mod.IMAGES["plugin-run"]
     repo = tmp_path / "repo"
@@ -222,6 +337,7 @@ def test_plugin_run_stages_and_hashes_python_version_pin(
 ) -> None:
     """Moving `.python-version` changes the plugin-run key and stages the new pin."""
     mod = _load()
+    monkeypatch.setattr(mod, "plugin_paths", lambda: ())
     original = mod.REPO_ROOT
     image = mod.IMAGES["plugin-run"]
     assert ".python-version" in image.inputs
@@ -253,6 +369,7 @@ def test_plugin_run_stages_and_hashes_bun_pin_and_assets(
 ) -> None:
     """Changing `.bun-version`, `bun-releases.json` or `fetch_bun.py` moves the key."""
     mod = _load()
+    monkeypatch.setattr(mod, "plugin_paths", lambda: ())
     original = mod.REPO_ROOT
     image = mod.IMAGES["plugin-run"]
     bun_inputs = (
@@ -838,7 +955,7 @@ def test_the_runtime_image_keeps_the_harbor_wheel_manifest(
     monkeypatch.setattr(
         script, "stage_harbor_wheels", lambda _pin, out: staged.append(out)
     )
-    monkeypatch.setattr(script, "export_requirements", lambda _root: "")
+    monkeypatch.setattr(script, "export_requirements", lambda _root, **_kwargs: "")
     monkeypatch.setattr(script, "_stage_runner_code", lambda _context: None)
 
     script._stage_runtime(tmp_path)

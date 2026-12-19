@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,7 @@ from build_batch_runner_image import (
     stage_harbor_wheels,
 )
 from hosted_image_plugins import plugin_paths
+from packaging.requirements import Requirement
 from zero_runtime_inputs import normalize_zero_input
 
 from ge_core.baked_clis import baked_rows, render_rows
@@ -89,12 +91,27 @@ def control_plane_export(*extra: str) -> str:
     ).stdout
 
 
+def _runtime_ge_core_extras() -> tuple[str, ...]:
+    """The ge-core extras services/api names in its dependency, sorted."""
+    project = tomllib.loads(
+        (REPO_ROOT / "services" / "api" / "pyproject.toml").read_text()
+    )
+    extras: set[str] = set()
+    for raw in project["project"]["dependencies"]:
+        requirement = Requirement(raw)
+        if requirement.name == "ge-core":
+            extras.update(requirement.extras)
+    return tuple(sorted(extras))
+
+
 def _stage_runtime(context: Path) -> None:
     """Stage the shared execution wheels, Harbor wheels and runtime requirements."""
     stage = context / "stage"
     stage.mkdir()
     stage_harbor_wheels(harbor_fork_pin(), stage)
-    (stage / "requirements.txt").write_text(export_requirements(REPO_ROOT))
+    (stage / "requirements.txt").write_text(
+        export_requirements(REPO_ROOT, extras=_runtime_ge_core_extras())
+    )
     _stage_runner_code(context)
 
 
@@ -285,8 +302,8 @@ def _plugin_pnpm_manifest() -> bytes:
 
 
 def _stage_plugin_run(context: Path) -> None:
-    """Stage Node, Bun, pnpm and Python pins and the gate's Postgres starter."""
-    _archive(context, *_PLUGIN_INPUTS)
+    """Stage image pins, plugin definitions and the gate's Postgres starter."""
+    _archive(context, *_PLUGIN_INPUTS, *plugin_paths())
     (context / "pnpm-package.json").write_bytes(_plugin_pnpm_manifest())
 
 
@@ -318,6 +335,7 @@ class HostedImage:
     package_manager_manifest: Callable[[], bytes] | None = None
     normalized_inputs: tuple[str, ...] = ()
     normalize_input: Callable[[str, bytes], bytes | None] | None = None
+    extra_inputs: Callable[[], tuple[str, ...]] | None = None
 
 
 IMAGES: dict[str, HostedImage] = {
@@ -357,6 +375,7 @@ IMAGES: dict[str, HostedImage] = {
         inputs=_PLUGIN_INPUTS,
         apt_packages=("git", "jq", "make", "postgresql", "postgresql-contrib"),
         package_manager_manifest=_plugin_pnpm_manifest,
+        extra_inputs=lambda: tuple(plugin_paths()),
     ),
 }
 
@@ -416,14 +435,18 @@ def offered_files(image: HostedImage) -> dict[str, str]:
 
 def _listed_inputs(image: HostedImage) -> bytes:
     """Return canonical tree entries for `image.inputs`, normalizing selected paths."""
-    if not image.inputs:
+    paths = (
+        *image.inputs,
+        *(image.extra_inputs() if image.extra_inputs is not None else ()),
+    )
+    if not paths:
         return b""
     use_norm = bool(image.normalize_input and image.normalized_inputs)
     ls_cmd = ["git", "-C", str(REPO_ROOT), "ls-tree", "-r"] + (
         ["-z"] if use_norm else []
     )
     raw_tree = subprocess.run(
-        [*ls_cmd, "HEAD", "--", *image.inputs], check=True, capture_output=True
+        [*ls_cmd, "HEAD", "--", *paths], check=True, capture_output=True
     ).stdout
     if not use_norm:
         return raw_tree

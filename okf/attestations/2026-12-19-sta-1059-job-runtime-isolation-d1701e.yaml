@@ -88,3 +88,23 @@
   kind: reread
   status: pass
   method: "Read decision 6's amended sentences (lines 94-103) against .github/workflows/build-images.yml:84-91 (runtime first; control-plane and plugin-run get --base-ref runtime), .github/workflows/deploy.yml:115 (runtime first) and .github/workflows/deploy.yml:138-142 (payload fields commit, control_plane, web, plugin_run, zero, sidecar, billing_job, alembic_head; no runtime). The rest of the ADR was not re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T02:41:20.414086Z"
+  kind: reread
+  status: unknown
+  method: "Reread sections 4 and 5's changed sentences against scripts/build_hosted_image.py (_stage_runtime requests ge-core extras anthropic-usage and langgraph-runner; _stage_plugin_run archives plugin_paths() and IMAGES['plugin-run'] hashes them through extra_inputs), packages/ge-core/src/ge_core/runner_code.py export_requirements(extras=...), images/plugin-run/Dockerfile (COPY packages/plugins /app/packages/plugins, WORKDIR /app, ENV GE_PLUGINS_ROOT=/app/packages/plugins before claude_plugins install) and the plugin-run content-key tests. The rest of the runbook was not re-read."
+  details: "Retraction: Retracted the 02:41:20 reread because the edited runbook text had not been printed after the edit before recording it."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T02:43:39.083624Z"
+  kind: reread
+  status: unknown
+  method: "Printed and read the edited okf/runbooks/main-vm.md sections 4 and 5 passages after the edit (runtime requirements lines 614-625; plugin-run content key lines 627-631; same /app plugin tree lines 656-662) against scripts/build_hosted_image.py _stage_runtime (extras anthropic-usage and langgraph-runner), _stage_plugin_run (archives plugin_paths()), IMAGES['plugin-run'] (extra_inputs hashes plugin_paths()), _listed_inputs (includes extra_inputs), packages/ge-core/src/ge_core/runner_code.py export_requirements(extras...), and images/plugin-run/Dockerfile lines 94-99 (COPY packages/plugins /app/packages/plugins, WORKDIR /app, ENV GE_PLUGINS_ROOT=/app/packages/plugins before claude_plugins install). The rest of the runbook was not re-read."
+  details: "Retraction: Retracted the 02:43:39 reread after rewriting the runtime/plugin-run sentences to name services/api's ge-core dependency instead of hard-coding the extras."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T02:44:58.286347Z"
+  kind: reread
+  status: pass
+  method: "Printed and read edited okf/runbooks/main-vm.md lines 612-632 after the edit against scripts/build_hosted_image.py _runtime_ge_core_extras and _stage_runtime (reads services/api/pyproject.toml with tomllib, parses the ge-core requirement with packaging.requirements.Requirement, sorts its extras, and passes them to export_requirements), services/api/pyproject.toml lines 9-13 ge-core[anthropic-usage,langgraph-runner], packages/ge-core/src/ge_core/runner_code.py export_requirements(extras=...), and the already-read images/plugin-run/Dockerfile lines 94-99 (COPY/WORKDIR/ENV before claude_plugins install) and plugin-run content-key tests. The rest of the runbook was not re-read."

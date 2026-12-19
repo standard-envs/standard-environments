@@ -91,6 +91,10 @@ RUN --mount=type=bind,source=pnpm-package.json,target=/opt/pnpm-package.json \
     node --version; pnpm --version; bun --version; bunx --version; gh --version; docker --version; uv --version; mise --version; \
     ls /usr/lib/postgresql
 COPY images/plugin-run/start-test-postgres.sh /usr/local/bin/start-test-postgres
+# The plugin tree the base no longer carries from control-plane; plugin roles read both.
+COPY packages/plugins /app/packages/plugins
+WORKDIR /app
+ENV GE_PLUGINS_ROOT=/app/packages/plugins
 # Every Claude Code plugin a plugin role pins (`[[roles.claude_plugins]]`), at its commit.
 RUN python -m ge_core.claude_plugins install --dest /opt/ge/claude-plugins
 # Every pinned CLI with run instructions, so a one-shot plugin's CLI need not be baked.
