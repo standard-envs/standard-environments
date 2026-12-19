@@ -1332,6 +1332,18 @@ async def _backfill_replayed_usage(
         await patch_payload(session, job, {RETAINED_METRICS_KEY: summary})
 
 
+def _gateway_meters_agent_cost(
+    provider: str | None, agent_record: object, *, grading_only: bool
+) -> bool:
+    """Whether a self-hosted agent's cost is its gateway key's: never for a regrade,
+    whose route (if any) metered only its judge, nor when the agent record kept one."""
+    return (
+        provider == SELF_HOSTED_MODEL_PREFIX
+        and agent_record is None
+        and not grading_only
+    )
+
+
 async def _agent_route_of(
     session: AsyncSession,
     job_id: UUID | None,
@@ -2426,9 +2438,8 @@ async def ingest_trial_result(
             _trials_in_job,
         ),
     )
-    if (
-        _canonical_model_provider == SELF_HOSTED_MODEL_PREFIX
-        and evidence.agent_record is None
+    if _gateway_meters_agent_cost(
+        _canonical_model_provider, evidence.agent_record, grading_only=grading_only
     ):
         cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
     harbor_payload = dict(scrubbed_trial)
