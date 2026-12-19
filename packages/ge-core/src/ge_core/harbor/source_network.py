@@ -23,6 +23,9 @@ from ge_core.task_tree import TaskPath
 _PORT = 3128
 #: RUN steps' own proxy port when they are held to narrower hosts than the daemon.
 _RUN_PORT = 3129
+#: Where RUN steps' direct 80/443 and DNS land when a tool drops proxy variables
+#: (`sudo wget` in cybench tasks, 2026-12-19); gost checks SNI, Host or queried name.
+_SNI_PORT, _DNS_PORT = 3130, 5353
 #: gost 503s at 15 s without upstream headers, yet mirrors stall 26-30 s first. 120 s is
 #: well past apt's 30 s, so apt gives up first; a string, as gost ignores a JSON number.
 _HEADER_WAIT = "120s"
@@ -137,13 +140,25 @@ def _proxy_rules() -> str:
 
 
 def _builder_rules(proxy_ip: str | None, run_port: int = _PORT) -> str:
-    """The daemon (output) reaches the daemon port; RUN workers (forward) theirs."""
-    daemon = run = ""
+    """The daemon (output) reaches the daemon port; RUN workers (forward) theirs, and
+    their direct web and DNS traffic is sent to the proxy's SNI and DNS listeners."""
+    daemon = run = redirect = ""
     if proxy_ip is not None:
         ipaddress.IPv4Address(proxy_ip)
         daemon = f"ip daddr {proxy_ip} tcp dport {_PORT} accept"
         run = f"ip daddr {proxy_ip} tcp dport {run_port} accept"
-    return f"""table inet ge_build_client {{
+    if proxy_ip is not None and run_port != _PORT:
+        run += (
+            f"\n  ip daddr {proxy_ip} tcp dport {_SNI_PORT} accept"
+            f"\n  ip daddr {proxy_ip} udp dport {_DNS_PORT} accept"
+        )
+        redirect = f"""
+ chain prerouting {{
+  type nat hook prerouting priority dstnat; policy accept;
+  udp dport 53 dnat ip to {proxy_ip}:{_DNS_PORT}
+  ip daddr != {proxy_ip} tcp dport {{ 80, 443 }} dnat ip to {proxy_ip}:{_SNI_PORT}
+ }}"""
+    return f"""table inet ge_build_client {{{redirect}
  chain output {{
   type filter hook output priority -150; policy drop;
   {daemon}
@@ -220,6 +235,23 @@ class BuildNetwork:
                 listeners.append(("run", _RUN_PORT, self.run_policy))
             # Fetch-only registry hosts get companions too: a registry's row names
             # the token and layer hosts its pulls are sent to (ghcr.io, quay.io, ...).
+            direct = [
+                {
+                    "name": "run-sni",
+                    "addr": f":{_SNI_PORT}",
+                    "bypass": "run-approved",
+                    "handler": {"type": "sni"},
+                    "listener": {"type": "tcp"},
+                },
+                {
+                    "name": "run-dns",
+                    "addr": f":{_DNS_PORT}",
+                    "bypass": "run-approved",
+                    "handler": {"type": "dns"},
+                    "listener": {"type": "dns", "metadata": {"mode": "udp"}},
+                    "forwarder": {"nodes": [{"name": "dns", "addr": "127.0.0.11:53"}]},
+                },
+            ]
             config = {
                 "services": [
                     {
@@ -233,7 +265,8 @@ class BuildNetwork:
                         "listener": {"type": "tcp"},
                     }
                     for name, port, _ in listeners
-                ],
+                ]
+                + (direct if self.run_policy is not None else []),
                 "bypasses": [
                     {
                         "name": name + "-approved",
@@ -278,7 +311,14 @@ class BuildNetwork:
                 'i=0; while [ "$i" -lt 100 ]; do '
                 f"grep -q ':{_PORT:04X} .* 0A ' /proc/net/tcp /proc/net/tcp6 && "
                 f"grep -q ':{run_port:04X} .* 0A ' /proc/net/tcp /proc/net/tcp6 && "
-                "exit 0; i=$((i+1)); sleep 0.1; done; exit 1",
+                + (
+                    f"grep -q ':{_SNI_PORT:04X} .* 0A ' /proc/net/tcp /proc/net/tcp6 "
+                    "&& "
+                    f"grep -q ':{_DNS_PORT:04X} ' /proc/net/udp /proc/net/udp6 && "
+                    if self.run_policy is not None
+                    else ""
+                )
+                + "exit 0; i=$((i+1)); sleep 0.1; done; exit 1",
                 timeout=15,
             )
         else:
@@ -300,7 +340,16 @@ class BuildNetwork:
                 )
             )[self.network]["IPAddress"]
             ipaddress.IPv4Address(client_ip)
-            ports = f"{{ {_PORT}, {run_port} }}" if run_port != _PORT else str(_PORT)
+            ports = (
+                f"{{ {_PORT}, {run_port}, {_SNI_PORT} }}"
+                if run_port != _PORT
+                else str(_PORT)
+            )
+            dns = (
+                f"\n  ip saddr {client_ip} udp dport {_DNS_PORT} accept"
+                if run_port != _PORT
+                else ""
+            )
             self._write_public_policy(
                 "build-proxy-input.nft",
                 f"""table inet ge_build_proxy_input {{
@@ -308,7 +357,7 @@ class BuildNetwork:
   type filter hook input priority filter; policy drop;
   ct state established,related accept
   iifname "lo" ip daddr 127.0.0.11 meta l4proto udp accept
-  ip saddr {client_ip} tcp dport {ports} accept
+  ip saddr {client_ip} tcp dport {ports} accept{dns}
  }}
 }}
 """,
