@@ -1641,16 +1641,15 @@ the current name on the live gateway only when that name matches the tracked nam
 therefore queues another worker ask and returns 503 so the caller can retry; the new name resolves
 after the worker processes it. The callback
 carries no gateway identity,
-so first use on a retained gateway is not repaired by this path. After fetching the key, the API
-commits a `saved_key_write` ask with the name, gateway and database-clock hold deadline before its
-bounded write. The API marks the write settled, rereads the key and blanks its written name on live
-if the name changed or the key was revoked; a failed blank leaves a named ask and returns 503.
-The worker reads each such ask separately: it leaves a live name alone, and for a stale or revoked
-name blanks the recorded gateway unless a different live key is recorded there under that name, in
-which case it asks the worker to sync the replacement. It deletes a stale ask only after the write
-is marked settled or the database deadline has passed; a failed blank keeps the ask. The existing
-insert notice, edit notice and shared reconcile wake the worker. A hold that LiteLLM applies late,
-after a timeout, is the pre-existing unordered case; this PR does not claim to fix it.
+so first use on a retained gateway is not repaired by this path. After its write, the API rereads the
+key and blanks its written name on live if the name changed or the key was revoked; a failed blank is
+reported. If the worker has already advanced the tracked name, its ask carries no superseded name to
+retry that failed blank. The worker can process a `saved_key_write` ask containing a name, gateway,
+database deadline and optional settlement time, although this version has no writer for that ask.
+It reads each ask separately: it leaves a live name alone, and for a stale or revoked name blanks the
+recorded gateway unless another live key is recorded there under that name, in which case it queues a
+sync for that key. It deletes a stale ask only once settled or past the database deadline; a failed
+blank keeps it. A hold that LiteLLM applies late, after a timeout, is the pre-existing unordered case.
 A key never called never leaves the vault.
 
 **Edits and stops** (`services/api/src/ge_api/services/se_key_access.py`). Triggers append a
