@@ -189,16 +189,21 @@ async def test_the_se_key_ask_runs_the_stop_adapter_and_clears_its_asks(
     class _Session:
         """One pass's session: the asked select, then the ask delete."""
 
-        def __init__(self) -> None:
+        def __init__(self, *, grouped: bool) -> None:
             """No statement yet."""
             self.statements: list[object] = []
             self.commits = 0
+            self.grouped = grouped
 
         async def execute(self, statement) -> _Result:  # noqa: ANN001
             """Answer the asked select, and the delete with no rows."""
             self.statements.append(statement)
             if isinstance(statement, sa.sql.dml.Delete):
                 return _Result()
+            if not self.grouped:
+                result = _Result()
+                result.all = lambda: []
+                return result
             return _Result()
 
         async def commit(self) -> None:
@@ -210,7 +215,7 @@ async def test_the_se_key_ask_runs_the_stop_adapter_and_clears_its_asks(
     @asynccontextmanager
     async def sessions() -> AsyncIterator[_Session]:
         """One fake session per pass, as the worker opens them."""
-        made.append(_Session())
+        made.append(_Session(grouped=not made))
         yield made[-1]
 
     lifecycle = object()

@@ -336,7 +336,8 @@ class GatewaySyncAsk(Base):
     __tablename__ = "gateway_sync_asks"
     __table_args__ = (
         sa.CheckConstraint(
-            "kind IN ('saved_key', 'se_key', 'record_switch')", name="kind"
+            "kind IN ('saved_key', 'saved_key_write', 'se_key', 'record_switch')",
+            name="kind",
         ),
         sa.Index("ix_gateway_sync_asks_kind_subject", "kind", "subject"),
     )
@@ -350,6 +351,14 @@ class GatewaySyncAsk(Base):
     subject: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: The gateway an `se_key` token lives on, kept so a deleted row can still stop it.
     gateway_id: Mapped[str | None] = mapped_column(sa.Text)
+    #: The saved name and deadline for a first-use write, without its key material.
+    saved_key_name: Mapped[str | None] = mapped_column(sa.Text)
+    hold_deadline_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    write_settled_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
 
 
 def _own_route_id(context: DefaultExecutionContext) -> UUID:

@@ -1,0 +1,6 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent5/sta-1058-s10-stale-keys"
+  at: "2026-12-19T01:06:27.461591Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched gateway, saved-key, SE-key and sync; one unrelated occurrence of keys; note not otherwise read."
