@@ -312,6 +312,14 @@ def test_every_source_build_reaches_the_hub_and_its_download_hosts() -> None:
     )
 
 
+def test_every_source_build_reaches_pypi_and_its_file_host() -> None:
+    """Job 66a7de08: a `uv tool install` from GitHub fetched setuptools from PyPI,
+    which the task's own list omits, so the platform list must carry PyPI's hosts."""
+    assert {"pypi.org", "files.pythonhosted.org"} <= set(
+        with_platform_hosts(["github.com"])
+    )
+
+
 #: Each reviewed installer host and the one download host it adds to a task image build.
 _INSTALLER_DOWNLOADS = [
     (

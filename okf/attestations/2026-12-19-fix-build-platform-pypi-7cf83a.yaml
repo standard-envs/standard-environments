@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-build-platform-pypi"
+  at: "2026-12-19T20:22:57.023821Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/task-format.json changed; the change adds PyPI hosts to the build_network row's text only. Searched the note for docs_seed and task-format (lines 17-21, its watched paths); did not re-read the note's body, since no seeding, schema or authoring flow changed."

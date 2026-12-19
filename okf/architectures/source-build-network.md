@@ -125,9 +125,12 @@ installer download, official package index's first-party distribution link, or f
 replacement of a default package host.
 `BUILD_PLATFORM_HOSTS` (`dl.google.com`, `deb.nodesource.com`, the inferred
 `node-precompiled-binaries.grpc.io`, and `huggingface.co` with its Xet and CDN companions,
-added after job ec82b840's build got a 403 loading a tokenizer its task did not list) joins
+added after job ec82b840's build got a 403 loading a tokenizer its task did not list, and
+PyPI's `pypi.org` and `files.pythonhosted.org`, added on 2026-12-19 after job 66a7de08's
+`uv tool install` from GitHub could not fetch setuptools its task did not list) joins
 the proxy's matchers for every allowlist-mode
-source build and never an agent's setup hosts; `mode = "none"` builds stay offline. The Hub is
+source build and adds nothing to an agent's setup hosts, which reach PyPI already through
+`INSTALLER_HOSTS`; `mode = "none"` builds stay offline. The Hub is
 third-party public content that build steps reach without credentials, unlike
 `storage.googleapis.com`, which serves every customer's bucket and so stays the task's to list. Only
 `TaskImageBuilder` turns on `BuildNetwork(platform_hosts=True)`, and not for `mode = "none"`, so an
