@@ -14,51 +14,62 @@ from ge_core.harbor.image_build import MIRROR_LAYER_LIMIT, TaskImageBuilder
 from ge_core.harbor.image_sources import inspect_image_sources
 
 MIRROR = "us-east1-docker.pkg.dev/p/ge-source-mirror/library/alpine@sha256:" + "a" * 64
-CHILD = "sha256:" + "b" * 64
+ARM, AMD = "sha256:" + "c" * 64, "sha256:" + "b" * 64
+OVER = MIRROR_LAYER_LIMIT + 1
 
 
-def _builder(tmp_path, monkeypatch, largest: int | None) -> TaskImageBuilder:
-    """A builder whose mirror answers an index, then a linux/amd64 manifest whose
-    largest layer is *largest* bytes (None: the registry refuses)."""
+def _builder(
+    tmp_path, monkeypatch, sizes, *, fail=None, aliases=("alpine:3.22",)
+) -> tuple[TaskImageBuilder, list[str]]:
+    """A builder on an amd64 host whose mirror answers an index of an arm64 and an
+    amd64 manifest with largest layers *sizes*; *fail* is raised on index call N."""
     root = source_task(tmp_path / "task", approved=False)
-    (root / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
-    approve(root, {"alpine:3.22": BASE})
+    (root / "environment/Dockerfile").write_text(
+        "".join(f"FROM {alias} AS s{n}\n" for n, alias in enumerate(aliases))
+        + "".join(
+            f"COPY --from=s{n} /etc/os-release /{n}\n" for n in range(len(aliases) - 1)
+        )
+    )
+    approve(root, dict.fromkeys(aliases, BASE))
     builder = TaskImageBuilder(
         inspect_image_sources(root),
         "environment",
         tmp_path / "receipt",
-        registry_images={"alpine:3.22": MIRROR},
+        registry_images=dict.fromkeys(aliases, MIRROR),
     )
     monkeypatch.setattr(image_build, "host_platform", lambda: "linux/amd64")
-    arm = {"os": "linux", "architecture": "arm64"}
-    amd = {"os": "linux", "architecture": "amd64"}
     index = {
         "manifests": [
-            {"digest": "sha256:" + "c" * 64, "platform": arm},
-            {"digest": CHILD, "platform": amd},
+            {"digest": ARM, "platform": {"os": "linux", "architecture": "arm64"}},
+            {"digest": AMD, "platform": {"os": "linux", "architecture": "amd64"}},
+            {"digest": "sha256:" + "d" * 64, "platform": {"os": "unknown"}},
         ]
-    }
+    }  # fmt: skip
+    calls: list[str] = []
 
     async def command(*args, **kwargs):
         """Answer `imagetools inspect --raw` like the mirror does."""
-        if largest is None:
-            raise image_build.TaskImageBuildError("inspect failed")
-        if args[-1] == MIRROR:
+        ref = args[-1]
+        calls.append(ref)
+        if ref == MIRROR:
+            if fail and calls.count(MIRROR) == fail[0]:
+                raise fail[1]
             return "WARNING: noise\n" + json.dumps(index)
-        assert args[-1].endswith("@" + CHILD)
-        return json.dumps({"layers": [{"size": 10}, {"size": largest}]})
+        digest = ref.rsplit("@", 1)[1]
+        return json.dumps({"layers": [{"size": 10}, {"size": sizes[digest]}]})
 
     monkeypatch.setattr(builder, "command", command)
-    return builder
+    return builder, calls
 
 
+@pytest.mark.parametrize("sizes", [{ARM: 10, AMD: OVER}, {ARM: OVER, AMD: 10}])
 @pytest.mark.asyncio
-async def test_an_oversized_layer_moves_the_base_to_its_approved_registry(
-    tmp_path, monkeypatch
+async def test_an_oversized_layer_on_any_platform_moves_the_base_upstream(
+    tmp_path, monkeypatch, sizes
 ):
     """The cybench/cybench layer the mirror answered 400 for is pulled from Docker
-    Hub, and the daemon may reach Docker Hub for it."""
-    builder = _builder(tmp_path, monkeypatch, MIRROR_LAYER_LIMIT + 1)
+    Hub, whichever platform a recipe pins, and the daemon may reach Docker Hub."""
+    builder, _ = _builder(tmp_path, monkeypatch, sizes)
     try:
         await builder.unmirror_oversized()
         assert builder.registry_images == {"alpine:3.22": BASE}
@@ -71,15 +82,43 @@ async def test_an_oversized_layer_moves_the_base_to_its_approved_registry(
         await builder.close()
 
 
-@pytest.mark.parametrize("largest", [MIRROR_LAYER_LIMIT, None])
+@pytest.mark.parametrize(
+    "fail",
+    [None, (1, image_build.TaskImageBuildError("inspect failed")), (1, TimeoutError())],
+)
 @pytest.mark.asyncio
 async def test_a_servable_or_unreadable_base_stays_on_the_mirror(
-    tmp_path, monkeypatch, largest
+    tmp_path, monkeypatch, fail
 ):
-    """A layer within the limit, or a size the registry cannot give, stays mirrored."""
-    builder = _builder(tmp_path, monkeypatch, largest)
+    """Layers within the limit, or a registry that errors or times out, keep the
+    mirror and leave the build running."""
+    sizes = (
+        {ARM: MIRROR_LAYER_LIMIT, AMD: 10} if fail is None else {ARM: OVER, AMD: OVER}
+    )
+    builder, _ = _builder(tmp_path, monkeypatch, sizes, fail=fail)
     try:
         await builder.unmirror_oversized()
         assert builder.registry_images == {"alpine:3.22": MIRROR}
+    finally:
+        await builder.close()
+
+
+@pytest.mark.asyncio
+async def test_aliases_of_one_image_are_sized_once_and_move_together(
+    tmp_path, monkeypatch
+):
+    """A second read failing cannot split two aliases of one digest between the
+    mirror and upstream, which approved_mirrors refuses as conflicting."""
+    builder, calls = _builder(
+        tmp_path,
+        monkeypatch,
+        {ARM: OVER, AMD: OVER},
+        fail=(2, image_build.TaskImageBuildError("inspect failed")),
+        aliases=("alpine:3.22", "alpine:3"),
+    )
+    try:
+        await builder.unmirror_oversized()
+        assert set(builder.registry_images.values()) == {BASE}
+        assert calls.count(MIRROR) == 1
     finally:
         await builder.close()

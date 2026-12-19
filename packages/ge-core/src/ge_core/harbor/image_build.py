@@ -356,44 +356,47 @@ class TaskImageBuilder:
         )
 
     async def largest_layer(self, ref: str) -> int | None:
-        """The largest compressed layer of *ref*'s image for this host's platform, or
-        None when the registry cannot say."""
+        """The largest compressed layer in any platform of *ref*'s image, since a recipe
+        may pin any of them; None when the registry cannot say in time."""
+        repository = ref.split("@", 1)[0]
         try:
-            document = _json_document(
-                await self.command("buildx", "imagetools", "inspect", "--raw", ref)
-            )
+            raw = await self.command("buildx", "imagetools", "inspect", "--raw", ref)
+            document = _json_document(raw)
+            manifests = [document]
             if isinstance(document.get("manifests"), list):
-                offered = {
-                    "{os}/{architecture}".format_map(entry["platform"]): entry["digest"]
+                manifests = [
+                    _json_document(
+                        await self.command(
+                            "buildx",
+                            "imagetools",
+                            "inspect",
+                            "--raw",
+                            f"{repository}@{entry['digest']}",
+                        )  # fmt: skip
+                    )
                     for entry in document["manifests"]
-                    if isinstance(entry.get("platform"), dict)
-                    and {"os", "architecture"} <= entry["platform"].keys()
-                }
-                digest = (
-                    offered.get(host_platform()) or offered[CENTRAL_REGISTRY_PLATFORM]
-                )
-                document = _json_document(
-                    await self.command(
-                        "buildx",
-                        "imagetools",
-                        "inspect",
-                        "--raw",
-                        f"{ref.split('@', 1)[0]}@{digest}",
-                    )  # fmt: skip
-                )
-            return max(int(layer["size"]) for layer in document["layers"])
-        except (TaskImageBuildError, ValueError, KeyError, TypeError):
+                    if "unknown" not in (entry.get("platform") or {}).values()
+                ]
+            return max(
+                int(layer["size"])
+                for manifest in manifests
+                for layer in manifest["layers"]
+            )
+        except (TaskImageBuildError, TimeoutError, ValueError, KeyError, TypeError):
             return None
 
     async def unmirror_oversized(self) -> None:
         """Fetch from its approved registry any mirrored base with a layer the mirror
         cannot serve; the digest, and so the approval, is the same."""
+        sizes: dict[str, int | None] = {}
         moved = {}
         for alias, ref in self.registry_images.items():
             original = self.approved[alias]
             if ref == original:
                 continue
-            size = await self.largest_layer(ref)
+            if ref not in sizes:  # aliases of one image share one answer
+                sizes[ref] = await self.largest_layer(ref)
+            size = sizes[ref]
             if size is not None and size > MIRROR_LAYER_LIMIT:
                 moved[alias] = original
                 self.record(mirror_skipped=ref, approved=original, largest_layer=size)
