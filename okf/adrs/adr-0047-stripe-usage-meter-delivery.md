@@ -67,7 +67,10 @@ An outbox insert sends `queue:stripe-usage` on commit. The worker subscribes
 before it reads on startup and reads again on notifications and reconnect.
 It waits without a timer when idle and uses the earliest failed event's retry
 deadline when one is scheduled. The deployment's existing reconcile resends
-the wake when pending work is due.
+the wake when pending work is due. A deployment's `WorkerRegistration` can
+replace the built-in control-queue consumer (`usage_delivery_consumers`) and
+reconcile wake (`usage_delivery_recovery`) while keeping the same lease,
+outbox, and wake contract (STA-1053).
 
 The request uses `ge:attempt:{attempt_id}` (compute) or `ge:transfer:{event_id}`
 (transfer) as its identifier and

@@ -503,8 +503,12 @@ Set `identity_startup` or `identity_recovery` to replace the built-in identity
 startup pass and its two recovery steps; leave either unset and that one runs.
 Set `invitation_expiries` to replace the built-in invitation expiry consumer;
 leave it unset and that one runs, on the control queue only (STA-1057).
+Set `usage_delivery_consumers` or `usage_delivery_recovery` to replace the
+built-in Stripe usage drain consumer and reconcile wake on `control`; leave
+either unset and that one runs.
 
-With the [Stripe meter key and name](main-vm.md#2-fill-the-secrets) configured,
+Unless `usage_delivery_consumers` replaces it, with the
+[Stripe meter key and name](main-vm.md#2-fill-the-secrets) configured,
 the control worker starts one Stripe usage drain under that lease. It reads
 pending deliveries at startup and after a queue wake, reports permanent failures
 by ledger entry ID, and stops taking rows when the worker shuts down.

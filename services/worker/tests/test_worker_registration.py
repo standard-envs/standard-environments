@@ -157,6 +157,108 @@ def test_identity_replacement_takes_the_built_in_slots():
         assert built_in not in empty_names
 
 
+def test_omitted_usage_delivery_keeps_today_recovery_order():
+    """None leaves remote_lanes bound to the unmodified service method."""
+    service = Mock()
+    steps = dict(
+        JobActivities(
+            service, Mock(), TemporalSettings(), host_queue=None
+        )._reconcile_steps()
+    )
+    assert steps["remote_lanes"] is service.reconcile_remote_lanes
+
+
+async def test_usage_delivery_replacement_skips_built_in_wake_and_isolates_steps(
+    monkeypatch,
+):
+    """A tuple replaces the built-in Stripe wake and preserves step isolation."""
+    from pydantic import SecretStr
+
+    from ge_worker import stripe_usage
+    from ge_worker.service import JobService
+
+    built_in_wake = AsyncMock(return_value=1)
+    monkeypatch.setattr(stripe_usage, "wake_due_stripe_usage", built_in_wake)
+    service = JobService.__new__(JobService)
+    service._sessionmaker = Mock()
+    service._settings = WorkerSettings(
+        reconcile_interval_seconds=0,
+        stripe_meter_secret_key=SecretStr("meter-test-key"),
+        stripe_meter_event_name="compute_charge_cents",
+    )
+
+    # Default (None) still runs the built-in wake inside reconcile_remote_lanes.
+    await service.reconcile_remote_lanes()
+    built_in_wake.assert_awaited_once_with(service._sessionmaker)
+    built_in_wake.reset_mock()
+
+    calls: list[str] = []
+
+    async def broken_step() -> int:
+        """Fail before the second replacement step runs."""
+        calls.append("broken")
+        raise RuntimeError("boom")
+
+    async def replacement_wake() -> int:
+        """Record the replacement wake and return its count."""
+        calls.append("replacement")
+        return 3
+
+    replaced = JobActivities(
+        service,
+        Mock(),
+        TemporalSettings(),
+        host_queue=None,
+        usage_delivery_recovery=(
+            ("broken_wake", broken_step),
+            ("stripe_usage_wake", replacement_wake),
+        ),
+    )
+    monkeypatch.setattr(replaced, "recover_local", AsyncMock(return_value=0))
+    monkeypatch.setattr(replaced, "reconcile_orphans", AsyncMock(return_value=0))
+    for attr in (
+        "wake_gateway_sync_asks",
+        "reconcile_workos_deletions",
+        "reconcile_workos_revocations",
+        "recover_image_build_progress",
+        "reconcile_campaigns_residual",
+        "close_usage_attempts",
+        "maintain_activity_counts",
+        "relaunch_review_runners",
+        "prepare_human_reviews",
+    ):
+        setattr(service, attr, AsyncMock(return_value=None))
+
+    names = [name for name, _ in replaced._reconcile_steps()]
+    assert _between(names, "activity_counts", "remote_lanes") == [
+        "broken_wake",
+        "stripe_usage_wake",
+    ]
+    assert await replaced.reconcile_remote_lanes() == 3
+    assert calls == ["broken", "replacement"]
+    built_in_wake.assert_not_awaited()
+
+    empty = JobActivities(
+        service,
+        Mock(),
+        TemporalSettings(),
+        host_queue=None,
+        usage_delivery_recovery=(),
+    )
+    monkeypatch.setattr(empty, "recover_local", AsyncMock(return_value=0))
+    monkeypatch.setattr(empty, "reconcile_orphans", AsyncMock(return_value=0))
+    assert (
+        _between(
+            [name for name, _ in empty._reconcile_steps()],
+            "activity_counts",
+            "remote_lanes",
+        )
+        == []
+    )
+    assert await empty.reconcile_remote_lanes() == 0
+    built_in_wake.assert_not_awaited()
+
+
 def test_entrypoint_forwards_factory_under_watchdog(monkeypatch):
     """The original application can register its factory through main and run."""
 
