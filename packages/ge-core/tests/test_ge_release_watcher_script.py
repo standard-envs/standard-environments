@@ -1,10 +1,12 @@
-"""infra/main-vm/ge-release.sh against a fake metadata server and a fake `docker`."""
+"""infra/main-vm/ge-release.sh against fake metadata, GCS, Pub/Sub and `docker`."""
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -12,6 +14,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 from http_server_support import start_http_server, stop_http_server
@@ -36,8 +39,12 @@ SERVICES = "api worker identity-sync web"
 # and `ps` answer from FAKE_SERVICES / FAKE_RUNNING, FAKE_DOCKER_FAIL fails a verb.
 # `inspect` counts restarts: each call adds one for a service in FAKE_CRASHLOOP.
 # `ps -q <service>` names its running container `<service>-old`; `ps -aq` adds the
-# `<service>-new` a scale-up started.
+# `<service>-new` a scale-up started. A container's start time is FAKE_STARTED.
 FAKE_DOCKER = """#!/usr/bin/env bash
+# `compose pull` appends whether the agent's lock is held to FAKE_LOCK_PROBE.
+if [[ -n "${FAKE_LOCK_PROBE:-}" && " $* " == *" pull "* ]]; then
+  lock-probe >>"$FAKE_LOCK_PROBE"
+fi
 stall_child() {
   python3 -c 'import os,sys,threading
 print(f"CHILD_PID={os.getpid()}", file=sys.stderr, flush=True)
@@ -99,6 +106,21 @@ case " $* " in
   *" ps -q "*)
     [[ "${FAKE_QUERY_ERROR:-}" != "${FAKE_SETTLED:-before}-ps" ]] || exit 1
     printf '%s\\n' ${FAKE_RUNNING-$FAKE_SERVICES}; exit 0 ;;
+  *" {{.State.StartedAt}} "*)
+    [[ -z "${FAKE_DOCKER_FAIL:-}" || " $* " != *" $FAKE_DOCKER_FAIL "* ]] || exit 1
+    [[ " $* " != *" {{.Id}} "* ]] || printf '%s ' "${*: -1}"
+    echo "${FAKE_STARTED:-2026-12-17T10:00:00.000000000Z}"; exit 0 ;;
+  " logs "*)
+    # Each server's line once it serves, except for a container in FAKE_NEVER_SERVES.
+    echo "$*" >>"$FAKE_DOCKER_LOG"
+    container="${*: -1}"
+    echo "INFO:     Waiting for application startup."
+    [[ " ${FAKE_NEVER_SERVES:-} " == *" $container "* ]] && exit 0
+    case "$container" in
+      api-*) echo "INFO:     Application startup complete." ;;
+      web-*) echo " ✓ Ready in 312ms" ;;
+    esac
+    exit 0 ;;
   " inspect "*)
     service="${*: -1}" count=0
     query="${FAKE_SETTLED:-before}-inspect-$service"
@@ -153,41 +175,42 @@ signal.setitimer(signal.ITIMER_REAL, 0)
 raise SystemExit(rc)
 """
 
-# `ss -Hltn "sport = :<port>"` for a GE_SWAPS port: the old container's listener, plus
-# one per scale-up of its service not yet matched by a stop of the old container.
-FAKE_SS = """#!/usr/bin/env bash
-port="${!#}" port="${port##*:}" service=""
-for pair in $GE_SWAPS; do [[ "${pair#*=}" == "$port" ]] && service="${pair%%=*}"; done
-ups=$(grep -c -- "--scale $service=2 $service" "$FAKE_DOCKER_LOG" 2>/dev/null || true)
-stops=$(grep -cx "stop $service-old" "$FAKE_DOCKER_LOG" 2>/dev/null || true)
-[[ " ${FAKE_NEVER_LISTENS:-} " == *" $service "* ]] && ups=0
-for _ in $(seq 1 $((1 + ${ups:-0} - ${stops:-0}))); do
-  echo "LISTEN 0 2048 127.0.0.1:$port 0.0.0.0:*"
-done
-"""
-
 BUCKET = f"{PROJECT}-main-vm-release"
 TOKEN = "ya29.fake-runtime-token"
+REPORT_TOPIC = f"projects/{PROJECT}/topics/ge-dev-release-reports"
+CHANGES = f"projects/{PROJECT}/subscriptions/ge-dev-main-release-changes"
+STARTED = "2026-12-17T10:00:00.000000000Z"
 
 
 @dataclass
 class Vm:
-    """The VM's view of GCP: the metadata server (token, guest attributes) and the
-    release object in its bucket. Each write of `release` is a new generation."""
+    """The VM's view of GCP: the metadata server, the release object in its bucket and
+    the Pub/Sub topic and subscription. Each write of `release` is a new generation."""
 
     generation: int = 0
     release: str | None = None
     health: dict[str, int] = field(default_factory=lambda: {"api": 200, "web": 200})
     status: dict[str, str] = field(default_factory=lambda: {"api": "ok", "web": "ok"})
-    release_polls: int = 0
+    release_reads: int = 0
     refuse: bool = False
     omit_generation: bool = False
     reports: list[str] = field(default_factory=list)
     generations: list[str] = field(default_factory=list)
+    refuse_reports: bool = False
+    # Each pull answers the next entry's ack ids ([] is the server's empty answer),
+    # then 503 once none are left.
+    pulls: list[list[str]] = field(default_factory=list)
+    pull_bodies: list[dict[str, object]] = field(default_factory=list)
+    acks: list[list[str]] = field(default_factory=list)
+    # Set, each pull records whether the agent held its lock while it waited.
+    lock: Path | None = None
+    lock_at_pull: list[str] = field(default_factory=list)
     attributes: dict[str, str] = field(
         default_factory=lambda: {
             "ge-registry-host": "us-east1-docker.pkg.dev",
             "ge-compose": "name: ge\n",
+            "ge-release-report-topic": REPORT_TOPIC,
+            "ge-release-changes": CHANGES,
         }
     )
 
@@ -231,7 +254,7 @@ def _handler(state: Vm) -> type[BaseHTTPRequestHandler]:
 
         def _release(self, query: dict[str, str]) -> None:
             # As probed against GCS on 2026-09-28 (see ge-release.sh).
-            state.release_polls += 1
+            state.release_reads += 1
             if state.refuse or self.headers.get("Authorization") != f"Bearer {TOKEN}":
                 self._send(403)
             elif query.get("alt") != "media":
@@ -246,23 +269,69 @@ def _handler(state: Vm) -> type[BaseHTTPRequestHandler]:
                     200, state.release, {} if state.omit_generation else generation
                 )
 
-        def do_PUT(self) -> None:
-            if self.headers.get("Metadata-Flavor") != "Google":
+        def do_POST(self) -> None:
+            """Pub/Sub's publish, pull and acknowledge, for the VM's token only."""
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.headers.get("Authorization") != f"Bearer {TOKEN}":
                 self._send(403)
+            elif self.path == f"/v1/{REPORT_TOPIC}:publish":
+                self._publish(body["messages"])
+            elif self.path == f"/v1/{CHANGES}:pull":
+                state.pull_bodies.append(body)
+                if state.lock is not None:
+                    state.lock_at_pull.append(_lock_state(state.lock))
+                if not state.pulls:
+                    self._send(503)
+                    return
+                ids = state.pulls.pop(0)
+                received = [{"ackId": ack, "message": {}} for ack in ids]
+                self._send(
+                    200, json.dumps({"receivedMessages": received} if ids else {})
+                )
+            elif self.path == f"/v1/{CHANGES}:acknowledge":
+                state.acks.append(body["ackIds"])
+                self._send(200, "{}")
+            else:
+                self._send(404)
+
+        def _publish(self, messages: list[dict[str, Any]]) -> None:
+            """Record each report; one not naming this VM is refused, as the deployer's
+            subscription filter would never deliver it."""
+            if state.refuse_reports or any(
+                m["attributes"].get("vm") != "main" for m in messages
+            ):
+                self._send(400)
                 return
-            key = self.path.removeprefix(
-                "/computeMetadata/v1/instance/guest-attributes/"
-            )
-            written = {
-                "ge/release": state.reports,
-                "ge/release-generation": state.generations,
-            }[key]
-            written.append(
-                self.rfile.read(int(self.headers["Content-Length"])).decode()
-            )
-            self._send(200)
+            for message in messages:
+                state.reports.append(base64.b64decode(message["data"]).decode())
+                state.generations.append(message["attributes"]["generation"])
+            self._send(200, json.dumps({"messageIds": ["1"]}))
 
     return Handler
+
+
+# Prints `held` while another open of GE_RELEASE_LOCK holds it, else `free`.
+LOCK_PROBE = """import fcntl, os
+with open(os.environ["GE_RELEASE_LOCK"], "a") as lock:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("held")
+    else:
+        print("free")
+"""
+
+
+def _lock_state(path: Path) -> str:
+    """`held` while the agent holds its lock at `path`, else `free`."""
+    done = subprocess.run(
+        [sys.executable, "-c", LOCK_PROBE],
+        env={**os.environ, "GE_RELEASE_LOCK": str(path)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.strip()
 
 
 @dataclass
@@ -296,7 +365,7 @@ class Watcher:
 
 @pytest.fixture
 def watcher(tmp_path: Path) -> Iterator[Watcher]:
-    """Fake metadata/storage server; BASH_ENV replaces the external sleep."""
+    """Fake metadata, storage and Pub/Sub server; BASH_ENV replaces `sleep`."""
     state = Vm()
     server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(state))
     stop, thread = start_http_server(server)
@@ -305,10 +374,10 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
     bin_dir.mkdir()
     (bin_dir / "docker").write_text(FAKE_DOCKER)
     (bin_dir / "docker").chmod(0o755)
-    (bin_dir / "ss").write_text(FAKE_SS)
-    (bin_dir / "ss").chmod(0o755)
     (bin_dir / "timeout").write_text(f"#!{sys.executable}\n{FAKE_TIMEOUT}")
     (bin_dir / "timeout").chmod(0o755)
+    (bin_dir / "lock-probe").write_text(f"#!{sys.executable}\n{LOCK_PROBE}")
+    (bin_dir / "lock-probe").chmod(0o755)
     sleep_env = tmp_path / "sleep-env.sh"
     sleep_env.write_text(
         'sleep() { if [[ "$1" == "$GE_RELEASE_SETTLE_SECONDS" ]]; then '
@@ -339,9 +408,10 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         "FAKE_TIMEOUT_LOG": str(timeout_log),
         "GE_METADATA_URL": f"{base}/computeMetadata/v1",
         "GE_STORAGE_URL": base,
-        "GE_RELEASE_POLL_SECONDS": "0.2",
+        "GE_PUBSUB_URL": base,
         "GE_ROOT": str(root),
         "GE_RELEASE_CONF": str(conf),
+        "GE_RELEASE_LOCK": str(tmp_path / "ge-release.lock"),
         "GE_HEALTH_TIMEOUT_SECONDS": "1",
         "GE_RELEASE_SETTLE_SECONDS": "0",
         "GE_HEALTH_CHECKS": f"api={base}/health/api web={base}/health/web",
@@ -365,17 +435,29 @@ def _compose(root: Path, *args: str) -> str:
     )
 
 
+def _follow(container: str) -> str:
+    """The wait on a container's log since it started, for its ready line."""
+    return f"logs --follow --since {STARTED} {container}"
+
+
 def _swapped(root: Path, *services: str) -> list[str]:
-    """The calls that start each service's new container before removing the old one."""
+    """The calls that start each service's new container, wait for its ready line,
+    and only then remove the old one."""
     calls = []
     for service in services:
         scale = ("up", "-d", "--no-deps", "--no-recreate", "--scale", f"{service}=2")
         calls += [
             _compose(root, *scale, service),
+            _follow(f"{service}-new"),
             f"stop {service}-old",
             f"rm {service}-old",
         ]
     return calls
+
+
+def _served(*containers: str) -> list[str]:
+    """The health check's waits on each running HTTP container's ready line."""
+    return [_follow(container) for container in containers]
 
 
 _IN_CONTAINER_CMD = (
@@ -425,12 +507,19 @@ def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
         _compose(watcher.root, "pull"),
         *_swapped(watcher.root, "api", "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        *_served("api-old", "web-old"),
         _catalog_publish(),
         "image prune -af",
     ]
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
     timeout_lines = Path(watcher.env["FAKE_TIMEOUT_LOG"]).read_text().splitlines()
-    assert timeout_lines == ["foreground=False dur=1s cmd=bash"]
+    assert [line for line in timeout_lines if line.endswith("cmd=bash")] == [
+        "foreground=False dur=1s cmd=bash"
+    ]
+    # Each log wait is bounded by the health timeout, never `timeout 0` (no limit).
+    assert [line for line in timeout_lines if line.endswith("cmd=docker")] == [
+        "foreground=False dur=1 cmd=docker"
+    ] * 4
 
 
 @pytest.mark.parametrize(
@@ -627,7 +716,7 @@ def test_a_sidecar_outside_the_registry_is_refused(watcher: Watcher) -> None:
 
 
 def test_each_report_names_the_generation_it_answers(watcher: Watcher) -> None:
-    """set-release.sh waits on ge/release-generation, not on the report text."""
+    """set-release.sh waits on the report's generation attribute, not on its text."""
     watcher.state.release = json.dumps(RELEASE)
     watcher.once()
     watcher.state.release = json.dumps(RELEASE)
@@ -657,7 +746,7 @@ def test_instance_metadata_never_widens_a_release(watcher: Watcher) -> None:
     assert (watcher.root / "compose.yaml").read_text() == "name: ge\n"
 
 
-def test_a_boot_config_without_a_bucket_polls_nothing(
+def test_a_boot_config_without_a_bucket_reads_nothing(
     watcher: Watcher, tmp_path: Path
 ) -> None:
     watcher.env["GE_RELEASE_CONF"] = str(tmp_path / "absent.conf")
@@ -665,7 +754,7 @@ def test_a_boot_config_without_a_bucket_polls_nothing(
 
     done = watcher.once()
 
-    assert watcher.state.release_polls == 0
+    assert watcher.state.release_reads == 0
     assert watcher.docker_calls() == []
     assert watcher.state.reports == []
     assert "GE_RELEASE_BUCKET" in done.stderr
@@ -868,8 +957,8 @@ def test_a_rebuilt_commit_keeps_the_healthy_build_it_replaces(
 
 
 def test_an_answer_without_a_generation_is_not_applied(watcher: Watcher) -> None:
-    """Without x-goog-generation the next poll could not answer 304, and the stack
-    would be pulled and restarted on every poll."""
+    """Without x-goog-generation the next read could not answer 304, and the stack
+    would be pulled and restarted on every wake."""
     watcher.state.release = json.dumps(RELEASE)
     watcher.state.omit_generation = True
 
@@ -880,72 +969,402 @@ def test_an_answer_without_a_generation_is_not_applied(watcher: Watcher) -> None
     assert "no x-goog-generation" in done.stderr
 
 
-def test_the_loop_applies_a_release_once_while_it_is_unchanged(
-    watcher: Watcher, tmp_path: Path
-) -> None:
-    """Each poll of an unchanged generation answers 304; the watcher must not
-    pull and restart the stack again for it."""
-    watcher.state.release = json.dumps(RELEASE)
+def _loop(watcher: Watcher, tmp_path: Path, stop_after: int) -> list[str]:
+    """Run the agent's loop until its `stop_after`-th sleep; returns their seconds."""
     sleeps = tmp_path / "sleeps"
-    sleep_env = tmp_path / "loop-unchanged-env.sh"
+    sleep_env = tmp_path / "loop-env.sh"
     sleep_env.write_text(
-        f'sleep() {{\n  if [ "$1" = "$GE_RELEASE_POLL_SECONDS" ]; then\n'
+        f'sleep() {{\n  if [ "$1" = "$GE_RELEASE_RETRY_SECONDS" ]; then\n'
+        f'    [ -z "${{FAKE_LOCK_PROBE:-}}" ] || lock-probe >> "$FAKE_LOCK_PROBE"\n'
         f'    echo "$1" >> "{sleeps}"\n'
-        f'    if [ "$(wc -l < "{sleeps}")" -ge 3 ]; then exit 0; fi\n'
+        f'    if [ "$(wc -l < "{sleeps}")" -ge {stop_after} ]; then exit 0; fi\n'
         f"  else\n"
         f"    SECONDS=$((SECONDS + 2))\n"
         f"  fi\n}}\n"
     )
     done = subprocess.run(
         ["bash", str(SCRIPT)],
-        env={**watcher.env, "BASH_ENV": str(sleep_env)},
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert done.returncode == 0, done.stderr
-
-    assert _normalize_catalog_exec(watcher.docker_calls()) == [
-        _compose(watcher.root, "pull"),
-        *_swapped(watcher.root, "api", "web"),
-        _compose(watcher.root, "up", "-d", "--remove-orphans"),
-        _catalog_publish(),
-        "image prune -af",
-    ]
-    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
-    assert watcher.state.release_polls >= 3
-
-
-def test_the_loop_waits_its_poll_interval_while_no_release_is_set(
-    watcher: Watcher, tmp_path: Path
-) -> None:
-    """With no release set, each loop iteration polls once and sleeps POLL."""
-    sleeps = tmp_path / "sleeps"
-    sleep_env = tmp_path / "loop-interval-env.sh"
-    sleep_env.write_text(f'sleep() {{\n  echo "$1" >> "{sleeps}"\n  exit 0\n}}\n')
-    done = subprocess.run(
-        ["bash", str(SCRIPT)],
         env={
             **watcher.env,
             "BASH_ENV": str(sleep_env),
-            "GE_RELEASE_POLL_SECONDS": "5",
+            "GE_RELEASE_RETRY_SECONDS": "7",
         },
         capture_output=True,
         text=True,
         timeout=30,
     )
     assert done.returncode == 0, done.stderr
-
-    assert watcher.state.release_polls == 1
-    assert sleeps.read_text().splitlines() == ["5"]
+    return sleeps.read_text().splitlines()
 
 
-def test_a_new_api_that_never_listens_is_removed_and_recreated_as_before(
+def test_a_pass_holds_the_lock_set_release_takes_to_stop_the_agent(
+    watcher: Watcher,
+) -> None:
+    """set-release.sh stops this agent under GE_RELEASE_LOCK, so a stop waits for the
+    apply under way instead of cutting a swap short."""
+    probe = watcher.root.parent / "lock-probe.log"
+    watcher.env["FAKE_LOCK_PROBE"] = str(probe)
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert probe.read_text().splitlines() == ["held"]
+
+
+def test_the_lock_is_free_while_the_agent_waits_for_a_wake_or_a_retry(
+    watcher: Watcher, tmp_path: Path
+) -> None:
+    """The lock covers a pass only, so a stop never waits on an idle agent."""
+    probe = tmp_path / "lock-probe.log"
+    watcher.env["FAKE_LOCK_PROBE"] = str(probe)
+    watcher.state.lock = Path(watcher.env["GE_RELEASE_LOCK"])
+    watcher.state.pulls = [["wake-1"]]
+
+    sleeps = _loop(watcher, tmp_path, stop_after=1)
+
+    assert watcher.state.release_reads == 2
+    assert watcher.state.lock_at_pull == ["free", "free"]
+    assert sleeps == ["7"]
+    assert probe.read_text().splitlines() == ["free"]
+
+
+def test_the_loop_applies_at_start_then_reads_once_per_announced_write(
+    watcher: Watcher, tmp_path: Path
+) -> None:
+    """The start pass applies the release; each announced write wakes one read, which
+    answers 304 for an unchanged generation and does not restart the stack."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.state.pulls = [["wake-1"], ["wake-2", "wake-3"]]
+
+    sleeps = _loop(watcher, tmp_path, stop_after=1)
+
+    assert _normalize_catalog_exec(watcher.docker_calls()) == [
+        _compose(watcher.root, "pull"),
+        *_swapped(watcher.root, "api", "web"),
+        _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        *_served("api-old", "web-old"),
+        _catalog_publish(),
+        "image prune -af",
+    ]
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert watcher.state.acks == [["wake-1"], ["wake-2", "wake-3"]]
+    assert watcher.state.release_reads == 3
+    # The third pull found nothing left and failed; only that failure waited.
+    assert len(watcher.state.pull_bodies) == 3
+    assert sleeps == ["7"]
+
+
+def test_the_loop_reads_the_release_only_when_woken(
+    watcher: Watcher, tmp_path: Path
+) -> None:
+    """A pull the server ends with no message is asked again at once, with no read of
+    release.json and no timer between pulls."""
+    watcher.state.pulls = [[], [], []]
+
+    sleeps = _loop(watcher, tmp_path, stop_after=1)
+
+    assert watcher.state.release_reads == 1
+    assert watcher.state.acks == []
+    assert watcher.state.pull_bodies == [{"maxMessages": 1000}] * 4
+    assert sleeps == ["7"]
+
+
+def test_a_failed_read_is_made_again_after_the_retry_wait_without_a_wake(
+    watcher: Watcher, tmp_path: Path
+) -> None:
+    """A read that failed (403 here) waits the retry interval and reads again, so a
+    write announced while it failed is not lost."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.state.refuse = True
+
+    sleeps = _loop(watcher, tmp_path, stop_after=2)
+
+    assert watcher.state.release_reads == 2
+    assert watcher.state.pull_bodies == []
+    assert sleeps == ["7", "7"]
+
+
+def _released(watcher: Watcher, tmp_path: Path) -> None:
+    """A release is set, so the start pass reads 200 and applies it."""
+    watcher.state.release = json.dumps(RELEASE)
+
+
+def _released_unhealthy(watcher: Watcher, tmp_path: Path) -> None:
+    """A release whose web never answers ok: applied and reported failed."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.state.health["web"] = 500
+
+
+def _released_unreported(watcher: Watcher, tmp_path: Path) -> None:
+    """A release applied healthy whose report Pub/Sub refuses."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.state.refuse_reports = True
+
+
+def _released_then_woken(watcher: Watcher, tmp_path: Path) -> None:
+    """A release, then one wake whose read finds it unchanged (304)."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.state.pulls = [["wake-1"]]
+
+
+def _refused(watcher: Watcher, tmp_path: Path) -> None:
+    """The bucket answers 403."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.state.refuse = True
+
+
+def _no_generation(watcher: Watcher, tmp_path: Path) -> None:
+    """A 200 without x-goog-generation."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.state.omit_generation = True
+
+
+def _no_bucket(watcher: Watcher, tmp_path: Path) -> None:
+    """A release.conf that names no bucket."""
+    conf = tmp_path / "no-bucket.conf"
+    text = Path(watcher.env["GE_RELEASE_CONF"]).read_text()
+    conf.write_text(text.replace(f"GE_RELEASE_BUCKET={BUCKET}\n", ""))
+    watcher.env["GE_RELEASE_CONF"] = str(conf)
+
+
+@pytest.mark.parametrize(
+    ("setup", "pulls_before_the_wait"),
+    [
+        (lambda w, p: None, 1),
+        (_released, 1),
+        (_released_unhealthy, 1),
+        (_released_unreported, 0),
+        (_released_then_woken, 2),
+        (_refused, 0),
+        (_no_generation, 0),
+        (_no_bucket, 0),
+    ],
+    ids=[
+        "404",
+        "200 applied",
+        "200 reported failed",
+        "200 applied, report not published",
+        "304",
+        "403",
+        "no generation",
+        "no bucket",
+    ],
+)
+def test_a_pass_runs_again_unless_its_read_finished(
+    watcher: Watcher, tmp_path: Path, setup, pulls_before_the_wait: int
+) -> None:
+    """A finished read (200 applied, 304, 404) with no report kept goes on to pull; any
+    other waits the retry interval first. A pull past the fake's queue answers 503."""
+    setup(watcher, tmp_path)
+
+    sleeps = _loop(watcher, tmp_path, stop_after=1)
+
+    assert len(watcher.state.pull_bodies) == pulls_before_the_wait
+    assert sleeps == ["7"]
+
+
+def test_a_vm_without_its_subscription_waits_the_retry_interval(
+    watcher: Watcher, tmp_path: Path
+) -> None:
+    """Before Terraform names the subscription, the agent says so and waits."""
+    del watcher.state.attributes["ge-release-changes"]
+
+    sleeps = _loop(watcher, tmp_path, stop_after=1)
+
+    assert watcher.state.release_reads == 1
+    assert sleeps == ["7"]
+
+
+def _unchanged(watcher: Watcher, tmp_path: Path) -> None:
+    """A restart with release.conf and compose.yaml unchanged, as Deploy makes."""
+
+
+def _new_compose(watcher: Watcher, tmp_path: Path) -> None:
+    """The runtime install wrote a changed compose.yaml before its restart."""
+    (watcher.root / "compose.yaml").write_text("name: ge\n# changed\n")
+
+
+def _new_conf(watcher: Watcher, tmp_path: Path) -> None:
+    """release.conf names another plugin-run region."""
+    conf = Path(watcher.env["GE_RELEASE_CONF"])
+    conf.write_text(conf.read_text().replace("REGION=us-east1", "REGION=us-central1"))
+
+
+def _boot(watcher: Watcher, tmp_path: Path) -> None:
+    """startup.sh's block that stops ge-release before a boot, run on this root."""
+    text = (SCRIPT.parent / "startup.sh").read_text()
+    start = "# Failed provisioning leaves releases stopped"
+    block = start + text.split(start, 1)[1].split("\nif ! command -v docker", 1)[0]
+    block = block.replace("/opt/ge/", f"{watcher.root}/").replace(
+        "/run/", f"{tmp_path}/"
+    )
+    done = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", "systemctl() { :; }\n" + block],
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize(
+    ("between", "applied_again"),
+    [(_unchanged, False), (_new_compose, True), (_new_conf, True), (_boot, True)],
+    ids=["unchanged", "compose.yaml changed", "release.conf changed", "boot"],
+)
+def test_a_restart_applies_the_running_release_again_only_when_its_inputs_changed(
+    watcher: Watcher, tmp_path: Path, between, applied_again: bool
+) -> None:
+    """Deploy restarts ge-release just before it writes the next release; re-applying
+    the running one first ran Deploys 49952728899 and 50040086441 out of time."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    between(watcher, tmp_path)
+
+    watcher.once()
+
+    times = 2 if applied_again else 1
+    pulls = [call for call in watcher.docker_calls() if call.endswith(" pull")]
+    assert pulls == [_compose(watcher.root, "pull")] * times
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"] * times
+
+
+def test_a_restart_applies_a_release_whose_last_apply_failed_again(
+    watcher: Watcher,
+) -> None:
+    """Only a healthy apply is recorded, so a restart still retries a failed one."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.state.health["web"] = 500
+    watcher.once()
+    watcher.state.health["web"] = 200
+
+    watcher.once()
+
+    assert watcher.state.reports == [
+        f"{RELEASE['commit']} failed:web",
+        f"{RELEASE['commit']} healthy",
+    ]
+
+
+def test_a_report_that_cannot_be_published_is_logged_and_the_release_stands(
+    watcher: Watcher,
+) -> None:
+    """The report is the deployer's answer; failing to send it leaves the release."""
+    watcher.state.refuse_reports = True
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    assert f"could not publish the report to {REPORT_TOPIC}" in done.stderr
+    assert "image prune -af" in watcher.docker_calls()
+
+
+def test_a_report_that_did_not_publish_is_sent_once_by_a_later_pass(
+    watcher: Watcher,
+) -> None:
+    """The report is kept until Pub/Sub takes it, across a failed resend and Deploy's
+    restart, so set-release.sh still gets its answer, once, with no second apply."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.state.refuse_reports = True
+    watcher.once()
+    watcher.once()
+    watcher.state.refuse_reports = False
+
+    watcher.once()
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert watcher.state.generations == ["1"]
+    pulls = [call for call in watcher.docker_calls() if call.endswith(" pull")]
+    assert pulls == [_compose(watcher.root, "pull")]
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="Linux's /dev/full")
+def test_a_report_that_cannot_be_kept_is_still_sent(watcher: Watcher) -> None:
+    """A keep that fails (a full disk) leaves nothing for a later pass to resend, so the
+    report goes out from the message it built."""
+    (watcher.root / "release.owed").symlink_to("/dev/full")
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    assert "could not keep the report" in done.stderr
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+
+
+# A stalled endpoint: a call naming FAKE_STALL never answers unless --max-time ends it.
+STALLING_CURL = """#!/usr/bin/env bash
+if [[ "$*" == *"$FAKE_STALL"* ]]; then
+  [[ " $* " != *" --max-time "* ]] || exit 28
+  exec sleep 30
+fi
+exec "$REAL_CURL" "$@"
+"""
+
+
+@pytest.mark.parametrize(
+    ("stalled", "logged"),
+    [
+        ("/attributes/ge-release-report-topic", "could not publish the report to"),
+        ("/service-accounts/default/token", "no access token from the metadata server"),
+        (":publish", f"could not publish the report to {REPORT_TOPIC}"),
+        ("/o/release.json", "release.json answered HTTP 000"),
+    ],
+)
+def test_a_request_that_stalls_under_the_lock_ends_at_its_deadline(
+    watcher: Watcher, stalled: str, logged: str
+) -> None:
+    """set-release.sh waits on the pass lock to stop the agent, so no request a pass
+    makes under it may wait without end."""
+    bin_dir = Path(watcher.env["PATH"].split(":", 1)[0])
+    (bin_dir / "curl").write_text(STALLING_CURL)
+    (bin_dir / "curl").chmod(0o755)
+    watcher.env["REAL_CURL"] = str(shutil.which("curl"))
+    watcher.env["FAKE_STALL"] = stalled
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once(timeout=10)
+
+    assert logged in done.stderr
+
+
+def test_a_container_seen_serving_stays_ready_once_its_ready_line_rotates_out(
+    watcher: Watcher,
+) -> None:
+    """After a failed scale-up the plain `up` keeps an unchanged api running, whose
+    ready line its log may have dropped since; that start was already seen serving."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    watcher.env["FAKE_NEVER_SERVES"] = "api-old web-old"
+    watcher.env["FAKE_DOCKER_FAIL"] = "--scale"
+    watcher.state.release = json.dumps({**RELEASE, "commit": "3" * 40})
+
+    watcher.once()
+
+    assert watcher.state.reports[-1] == f"{'3' * 40} healthy"
+
+
+def test_a_container_started_again_must_log_that_it_serves_again(
+    watcher: Watcher,
+) -> None:
+    """A ready mark holds one container start: after a restart the log decides again."""
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    watcher.env["FAKE_NEVER_SERVES"] = "api-old"
+    watcher.env["FAKE_DOCKER_FAIL"] = "--scale"
+    watcher.env["FAKE_STARTED"] = "2026-12-17T11:00:00.000000000Z"
+    watcher.state.release = json.dumps({**RELEASE, "commit": "3" * 40})
+
+    watcher.once()
+
+    assert watcher.state.reports[-1] == f"{'3' * 40} failed:api"
+
+
+def test_a_new_api_that_never_serves_is_removed_and_recreated_as_before(
     watcher: Watcher,
 ) -> None:
     """An old api that does not share its port (one started before ge_api.serve) keeps
-    the new one from listening; the release drops it and the plain `up` recreates."""
-    watcher.env["FAKE_NEVER_LISTENS"] = "api"
+    the new one from binding, so it exits before its ready line and `up` replaces it."""
+    watcher.env["FAKE_NEVER_SERVES"] = "api-new"
     watcher.state.release = json.dumps(RELEASE)
 
     done = watcher.once()
@@ -954,14 +1373,28 @@ def test_a_new_api_that_never_listens_is_removed_and_recreated_as_before(
     assert _normalize_catalog_exec(watcher.docker_calls()) == [
         _compose(watcher.root, "pull"),
         _compose(watcher.root, *scale),
+        _follow("api-new"),
         "rm -f api-new",
         *_swapped(watcher.root, "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        *_served("api-old", "web-old"),
         _catalog_publish(),
         "image prune -af",
     ]
-    assert "the new api did not listen on :18001" in done.stderr
+    assert "the new api did not serve :18001; recreating it instead" in done.stderr
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+
+
+def test_a_running_api_that_never_logs_it_serves_fails_the_release(
+    watcher: Watcher,
+) -> None:
+    """The health check reads /health/ready only once the container said it serves."""
+    watcher.env["FAKE_NEVER_SERVES"] = "api-old"
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} failed:api"]
 
 
 def test_a_service_with_nothing_running_is_left_to_the_plain_up(
@@ -976,14 +1409,16 @@ def test_a_service_with_nothing_running_is_left_to_the_plain_up(
     assert not any("--scale" in call for call in watcher.docker_calls())
 
 
-def test_a_failing_ss_leaves_the_release_to_the_plain_up(watcher: Watcher) -> None:
-    """Review (pre-push): under `set -e` a failing `ss` used to kill the watcher."""
-    (Path(watcher.env["PATH"].split(":")[0]) / "ss").write_text("#!/bin/sh\nexit 1\n")
+def test_a_failing_inspect_leaves_the_release_to_the_plain_up(watcher: Watcher) -> None:
+    """Review (pre-push): under `set -e` a failed readiness read must not kill it."""
+    watcher.env["FAKE_DOCKER_FAIL"] = "api-new"
     watcher.state.release = json.dumps(RELEASE)
 
     watcher.once()
 
-    assert not any("--scale" in call for call in watcher.docker_calls())
+    calls = watcher.docker_calls()
+    assert "rm -f api-new" in calls
+    assert "stop api-old" not in calls
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
 
 
@@ -1244,7 +1679,9 @@ def test_host_timeout_kills_process_group_and_child_holding_stderr(
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
     assert watcher.docker_calls().count("image prune -af") == 1
     timeout_lines = Path(watcher.env["FAKE_TIMEOUT_LOG"]).read_text().splitlines()
-    assert timeout_lines == ["foreground=False dur=1s cmd=bash"]
+    assert [line for line in timeout_lines if line.endswith("cmd=bash")] == [
+        "foreground=False dur=1s cmd=bash"
+    ]
 
 
 @pytest.mark.parametrize("offset", [0, -5])

@@ -329,6 +329,9 @@ jobs:
       # runs before its web (#1195); a rollback moves Zero after the web, below.
       - name: Release Zero first and wait for its report
         if: env.SUPERSEDED != 'true' && env.BUILT != ''
+        # Deploy waits on its own report subscription; a hand release waits on the operator's (release_events.tf).
+        env:
+          GE_RELEASE_READER: deployer
         run: |
           set -euo pipefail
           items="$(gcloud compute instances describe "$MAIN_VM_INSTANCE" --zone "$MAIN_VM_ZONE" --format=json | jq -c '.metadata.items')"
@@ -358,6 +361,8 @@ jobs:
             uv run python scripts/install_main_vm_runtime.py "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE"
       - name: Release to the main VM and wait for its report
         if: env.SUPERSEDED != 'true'
+        env:
+          GE_RELEASE_READER: deployer
         run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
 
       - name: Point the plugin-run job at the release

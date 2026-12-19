@@ -277,6 +277,10 @@ resource "google_compute_instance" "main_vm" {
     ge-temporal-endpoint    = "${module.temporal_server.internal_ip}:7233"
     ge-temporal-tls-prefix  = module.temporal_server.tls_secret_prefix
     ge-release-bucket       = google_storage_bucket.main_vm_release[each.key].name
+    # ge-release.sh reads these on start, set-release.sh the last: its wake, its report and Deploy's wait.
+    ge-release-changes      = google_pubsub_subscription.release_changes["main"].id
+    ge-release-reports      = google_pubsub_subscription.release_reports["main-deployer"].id
+    ge-release-report-topic = google_pubsub_topic.release_reports[each.key].id
     # The worker launches in-app plugins as this account (deploy.env carries it).
     ge-plugin-run-service-account = google_service_account.plugin_run.email
     ge-plugin-run-job             = google_cloud_run_v2_job.plugin_run.name

@@ -1729,64 +1729,66 @@ ZERO_VM_METADATA = [
 ]
 
 
+ZERO_REPORTS = "projects/p/subscriptions/ge-dev-zero-release-reports"
+
+
 def _release_zero_first(
     tmp_path: Path,
     payload: dict[str, str],
     *,
     metadata: list[dict[str, str]] = ZERO_VM_METADATA,
+    zero_metadata: list[dict[str, str]] | None = None,
     reported: str | None = None,
     later: str | None = None,
-    poll_seconds: str | None = "0.1",
     timeout_seconds: str = "1",
 ) -> tuple[int, str, str, str]:
-    """Run deploy.yml's forward Zero step (stubbing sleep via BASH_ENV if *poll_seconds*
-    is set); return status, output, gcloud args and `storage cp -` bytes."""
+    """Run deploy.yml's forward Zero step with a stub `gcloud` and report waiter (which
+    holds *reported* before the write and *later* for its attempt); return status,
+    output, gcloud and waiter args, and `storage cp -` bytes."""
     (step,) = [
         s
         for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]
         if s.get("name") == ZERO_FIRST
     ]
     (tmp_path / "payload.json").write_text(json.dumps(payload))
-    if reported is not None:
-        (tmp_path / "attribute").write_text(reported)
+    if zero_metadata is None:
+        zero_metadata = [{"key": "ge-release-reports", "value": ZERO_REPORTS}]
     described = json.dumps({"metadata": {"items": metadata}})
+    zero_described = json.dumps({"metadata": {"items": zero_metadata}})
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "gcloud").write_text(
         f'#!/bin/bash\necho "$*" >> {tmp_path}/gcloud.args\n'
-        'case "$1 $2 $3" in\n'
-        f"  'compute instances describe') echo {described!r} ;;\n"
-        "  'compute instances get-guest-attributes')\n"
-        + (
-            f'    if [ -s {tmp_path}/reads ]; then echo "{later} attempt '
-            f'$(jq -r .attempt {tmp_path}/gcloud.stdin)"; '
-            f"else cat {tmp_path}/attribute 2>/dev/null; fi\n"
-            if later is not None
-            else f"    cat {tmp_path}/attribute 2>/dev/null\n"
-        )
-        + f"    echo read >> {tmp_path}/reads ;;\n"
-        f"  'storage cp -') cat > {tmp_path}/gcloud.stdin ;;\n"
+        'case "$*" in\n'
+        f"  'compute instances describe ge-dev-zero '*) echo {zero_described!r} ;;\n"
+        f"  'compute instances describe '*) echo {described!r} ;;\n"
+        "  'auth print-access-token') echo ya29.deployer ;;\n"
+        f"  'storage cp -'*) cat > {tmp_path}/gcloud.stdin ;;\n"
         "esac\n"
     )
     (bin_dir / "gcloud").chmod(0o755)
-    if poll_seconds is None:
-        # A sleep that records its interval, then fails the step to end the wait.
-        (bin_dir / "sleep").write_text(
-            f'#!/bin/bash\necho "$1" > {tmp_path}/slept\nexit 1\n'
-        )
-        (bin_dir / "sleep").chmod(0o755)
-        sleep_env_vars: dict[str, str] = {}
-    else:
-        sleep_env = tmp_path / "sleep-env.sh"
-        sleep_env.write_text("sleep() { SECONDS=$((SECONDS + 1)); }\n")
-        sleep_env_vars = {
-            "BASH_ENV": str(sleep_env),
-            "GE_ZERO_RELEASE_POLL_SECONDS": poll_seconds,
-        }
+    # The waiter's contract: print the report equal to --text, else fail.
+    later_line = (
+        f'reports+=("{later} attempt $(jq -r .attempt {tmp_path}/gcloud.stdin)")\n'
+        if later is not None
+        else ""
+    )
+    (bin_dir / "wait-report").write_text(
+        "#!/bin/bash\n"
+        f'echo "wait $* token=$GE_RELEASE_WAIT_TOKEN" >> {tmp_path}/gcloud.args\n'
+        f"reports=({'' if reported is None else repr(reported)})\n"
+        + later_line
+        + 'for r in "${reports[@]}"; do\n'
+        '  [ "$r" = "${*: -1}" ] && { echo "$r"; exit 0; }\n'
+        "done\n"
+        "exit 1\n"
+    )
+    (bin_dir / "wait-report").chmod(0o755)
     done = subprocess.run(
         ["bash", "-c", step["run"]],
         env={
             **dict(os.environ),
+            **step.get("env", {}),
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "RUNNER_TEMP": str(tmp_path),
             "COMMIT": "c" * 40,
@@ -1794,7 +1796,7 @@ def _release_zero_first(
             "MAIN_VM_ZONE": "us-east1-b",
             "MAIN_VM_RELEASE_BUCKET": "ge-main-vm-release",
             "GE_ZERO_RELEASE_TIMEOUT_SECONDS": timeout_seconds,
-            **sleep_env_vars,
+            "GE_RELEASE_WAIT": str(bin_dir / "wait-report"),
         },
         capture_output=True,
         cwd=ROOT,
@@ -1827,6 +1829,15 @@ def test_a_forward_release_moves_zero_before_the_web_and_a_rollback_after() -> N
     assert "env.BUILT == ''" in by_name["Point the Zero VM at the release"]["if"]
 
 
+def test_deploys_release_steps_wait_on_the_deployers_own_report_subscription() -> None:
+    """A hand release reads the operator's copy of a VM's reports (release_events.tf),
+    so Deploy's two waits name the deployer's and never take a report it needs."""
+    steps = {s.get("name"): s for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]}
+
+    for name in (ZERO_FIRST, "Release to the main VM and wait for its report"):
+        assert steps[name].get("env", {}).get("GE_RELEASE_READER") == "deployer", name
+
+
 def test_the_web_waits_until_the_zero_vm_runs_the_releases_image(
     tmp_path: Path,
 ) -> None:
@@ -1836,18 +1847,21 @@ def test_the_web_waits_until_the_zero_vm_runs_the_releases_image(
         tmp_path,
         {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "zero": image},
         later=f"running {image}",
-        # Bash counts whole seconds, so a 1 s wait can end after the first read.
         timeout_seconds="30",
     )
 
     assert status == 0, out
     written = json.loads(body)
-    assert written.pop("attempt")  # a rerun is a new attempt the poller retries
+    attempt = written.pop("attempt")  # a rerun is a new attempt the agent retries
+    assert attempt
     assert written == {"image": image, "commit": "c" * 40}
     assert "storage cp - gs://ge-main-vm-release/zero.json" in args
+    # The Zero VM's own metadata names its report subscription; the token goes in env.
+    assert "compute instances describe ge-dev-zero --zone us-east1-b" in args
     assert (
-        "compute instances get-guest-attributes ge-dev-zero --zone us-east1-b" in args
-    )
+        f"wait {ZERO_REPORTS} --timeout 30 --text running {image} attempt {attempt} "
+        "token=ya29.deployer"
+    ) in args
 
 
 @pytest.mark.parametrize(
@@ -1928,19 +1942,21 @@ def test_a_zero_key_with_no_value_reads_as_zero_off(tmp_path: Path) -> None:
     assert "storage cp" not in args
 
 
-def test_the_zero_wait_stays_under_the_guest_attribute_quota(tmp_path: Path) -> None:
-    """Review, #1203: Compute Engine allows 10 guest-attribute queries a minute per VM
-    and may drop an attribute being written past that, so Deploy reads at most 6."""
-    _release_zero_first(
+def test_a_zero_vm_whose_metadata_names_no_report_subscription_holds_the_web(
+    tmp_path: Path,
+) -> None:
+    """Before Terraform sets it nothing can hear the VM, so nothing is written."""
+    status, out, args, _ = _release_zero_first(
         tmp_path,
         {
             "control_plane": f"{REGISTRY}/control-plane@{DIGEST}",
             "zero": f"{REGISTRY}/zero@{DIGEST}",
         },
-        poll_seconds=None,
+        zero_metadata=[],
     )
 
-    assert float((tmp_path / "slept").read_text()) >= 10
+    assert status != 0 and "storage cp" not in args
+    assert "names no ge-release-reports; apply Terraform" in out
 
 
 @pytest.mark.parametrize("zero", [f"{REGISTRY}/zero@{DIGEST}", ""])

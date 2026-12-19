@@ -7,6 +7,13 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {spawnScript} from './release-helpers.ts';
 
+/** Docker's answers to the readiness wait: the slot runs, and zero-cache logged that it listens. */
+const READY = `case "$1" in
+  inspect) case "$*" in *StartedAt*) echo 2026-12-17T10:00:00.000000000Z ;; *) echo running ;; esac; exit 0 ;;
+  logs) echo 'zero-dispatcher listening at http://[::]:4848'; exit 0 ;;
+esac
+`;
+
 test('first boot installs a retrying service before attempting to retrieve an unpublished secret', () => {
   const startup = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
   assert.match(startup, /Restart=on-failure/);
@@ -49,7 +56,7 @@ esac
 set -euo pipefail
 printf '%s\\n' "$*" >>"$TEST_STATE/docker-calls"
 if test "$1" = login; then cat >"$TEST_STATE/login-token"; fi
-`;
+${READY}`;
   const nft = `#!/usr/bin/env bash
 set -euo pipefail
 cat >"$TEST_STATE/nft-rule"
@@ -83,7 +90,7 @@ cat >"$TEST_STATE/nft-rule"
     const calls = readFileSync(join(directory, 'docker-calls'), 'utf8');
     assert.match(calls, /compose .* stop zero-blue/);
     assert.match(calls, /compose .* pull zero-green/);
-    assert.match(calls, /compose .* up --detach --wait zero-green/);
+    assert.match(calls, /compose .* up --detach zero-green\n(.*\n)*logs --follow --since \S+ ge-zero-zero-green-1$/m);
     assert.match(calls, /^update --restart=unless-stopped ge-zero-zero-green-1\nstart ge-zero-zero-green-1$/m);
     assert.match(readFileSync(join(directory, 'nft-rule'), 'utf8'), /tcp dport 4848 redirect to :24848/);
     assert.equal(existsSync(join(dataDir, 'green')), true);
@@ -199,7 +206,7 @@ cat >"$TEST_STATE/nft-rule"
   writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"$TEST_STATE/docker-calls"
 if test "$1" = login; then cat >/dev/null; fi
-${docker}`);
+${READY}${docker}`);
   writeFileSync(join(bin, 'nft'), nft);
   for (const name of ['curl', 'docker', 'nft']) chmodSync(join(bin, name), 0o700);
   const helper = new URL('../../../infra/zero/start.sh', import.meta.url);
@@ -226,7 +233,7 @@ test('a reboot from legacy .env without active-slot retires ge-zero-zero-1 and l
     assert.equal(res.status, 0, res.stderr);
     assert.match(calls, /^stop ge-zero-zero-1$/m);
     assert.match(calls, /^rm -f ge-zero-zero-1$/m);
-    assert.match(calls, /compose .* up --detach --wait zero-blue/);
+    assert.match(calls, /compose .* up --detach zero-blue\n(.*\n)*logs --follow --since \S+ ge-zero-zero-blue-1$/m);
     assert.equal(dataExists('replica.db'), false);
     assert.equal(dataExists('replica.db-wal'), false);
     assert.equal(dataExists('published.fingerprint'), false);
@@ -306,7 +313,7 @@ case "$url" in
   *) exit 99 ;;
 esac
 `);
-    writeFileSync(join(bin, 'docker'), '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$TEST_STATE/docker-calls"\nif test "$1" = login; then cat >/dev/null; fi\n');
+    writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$TEST_STATE/docker-calls"\nif test "$1" = login; then cat >/dev/null; fi\n${READY}`);
     writeFileSync(join(bin, 'nft'), '#!/usr/bin/env bash\ncat >"$TEST_STATE/nft-rule"\n');
     for (const name of ['curl', 'docker', 'nft']) chmodSync(join(bin, name), 0o700);
     const startHelper = new URL('../../../infra/zero/start.sh', import.meta.url);
@@ -329,7 +336,7 @@ esac
       assert.match(envText, /^GE_ZERO_GREEN_IMAGE=us-east1-docker\.pkg\.dev\/p\/ge\/zero@sha256:a{64}$/m);
       const startRes = spawnScript([startHelper.pathname], env);
       assert.equal(startRes.status, 0, startRes.stderr);
-      assert.match(readFileSync(join(directory, 'docker-calls'), 'utf8'), /compose .* up --detach --wait zero-blue/);
+      assert.match(readFileSync(join(directory, 'docker-calls'), 'utf8'), /compose .* up --detach zero-blue\n(.*\n)*logs --follow --since \S+ ge-zero-zero-blue-1$/m);
       assert.match(readFileSync(join(directory, 'nft-rule'), 'utf8'), /redirect to :14848/);
     } finally {
       rmSync(directory, {recursive: true, force: true});

@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0011: Production on One Main VM, Released Through a Bucket"
-description: "Production leaves the laptop for one e2-standard-2 VM behind a Cloudflare tunnel, on hosted Temporal and the KMS vault; every merge builds its images, and a published release migrates and ships through a bucket the VM polls (ADR-0028)."
+description: "Production leaves the laptop for one e2-standard-2 VM behind a Cloudflare tunnel, on hosted Temporal and the KMS vault; every merge builds its images, and a published release migrates and ships through a bucket whose writes wake the VM (ADR-0028)."
 resource: "infra/control-plane/dev/main_vm.tf"
 tags:
   - adr
@@ -14,12 +14,14 @@ status: stable
 sources:
   - "infra/control-plane/dev/main_vm.tf"
   - "infra/control-plane/dev/deployer.tf"
+  - "infra/control-plane/dev/release_events.tf"
   - "infra/control-plane/dev/network_app.tf"
   - "infra/control-plane/dev/vault.tf"
   - "infra/main-vm/compose.yaml"
   - "infra/main-vm/startup.sh"
   - "infra/main-vm/ge-release.sh"
   - "infra/main-vm/set-release.sh"
+  - "scripts/release_report_wait.py"
   - ".github/workflows/build-images.yml"
   - ".github/workflows/migrate-database.yml"
   - ".github/workflows/deploy.yml"
@@ -102,15 +104,42 @@ nightly window this ADR first set.
    Migrate decided on, so production's code and schema change with the same merge;
    its payload names the sidecar digest, and the VM's API/worker read it. Dispatching
    Migrate from the Mac makes the same decision by hand.
-7. **The VM pulls its release.** Deploy writes `release.json` (commit, digests, Alembic
-   head) to a private bucket with a generation precondition. The VM polls it every 30 s
-   with its own read-only identity and reports the generation it applied as a guest
-   attribute. The deployer can write that bucket, read the report and the VM's metadata, and since 2026-10-12 set the
+7. **The VM reads its release when the bucket announces it.** Deploy writes `release.json`
+   (commit, digests, Alembic head) to a private bucket with a generation precondition.
+   Since 2026-12-17 (STA-1058) the bucket's notification announces each write on the
+   `ge-dev-release-changes` topic (`release_events.tf`). Each VM holds a Pub/Sub pull on its
+   own subscription, filtered to its object, and reads the object at start and once per write
+   with its own read-only identity. A pass runs again after 30 s unless it reached a finished
+   outcome, and a failed pull waits the same 30 s. The main VM keeps the generation of its last
+   healthy apply with the `release.conf` and `compose.yaml` it ran with, so a restart with both
+   unchanged resumes from it instead of applying the running release again. `startup.sh` drops
+   that record, so a boot still applies it. The VM's containers share its account, so one can take
+   a wake from the subscription. Since 2026-12-18 `set-release.sh` and `set-zero-release.sh`,
+   which Deploy and hand releases both run, therefore stop the agent over IAP SSH as the caller's
+   own login (beast's in Deploy, since the deployer has no SSH) once its pass under way ends,
+   write, and restart it, so its start pass reads the object itself. A restart that fails is tried
+   once more as the script exits, and Zero's is queued (`--no-block`), since its agent starts after
+   `ge-zero.service`, whose start takes the same swap lock. A taken wake can hold back a
+   release in one case only, an SSH call that failed, where the script warns and goes on rather
+   than failing the release (CLAUDE.md Code 14); a write made outside the two scripts also rests
+   on the wake.
+   The VM publishes the outcome, naming the generation it applied, to
+   `ge-dev-release-reports` with a `vm` attribute. A report Pub/Sub refused goes again on the
+   next pass, and the main VM keeps it in `release.owed` until then, or publishes it once without
+   keeping it when it cannot write that file. Deploy and an operator each read that VM's reports
+   on their own subscription (`ge-dev-<vm>-release-reports`, and the same name with `-operator`
+   for a hand release), since waiters sharing one subscription ack the reports each skips (2026-12-18). They
+   wait with `scripts/release_report_wait.py` until one
+   deadline: 900 s for the main VM, where 600 s ran out on Deploys 49952728899 and
+   50040086441 (2026-12-17), and 600 s for Zero; a stream that ends by itself, as on a refused
+   grant, fails the wait at once with its error (2026-12-18). Before that the
+   VM polled every 30 s and reported in guest attributes. The deployer can write that bucket,
+   read the VM's metadata and its reports, and since 2026-10-12 set the
    in-app plugin job's image, acting as the plugin-run account (`plugin_run.tf`, #827),
    so the image it sets runs any code as `ge-dev-plugin-run` with that account's
    grants, as it already does for the VM's runtime account; it reads the `ge` image
    repository to do so (#854). Since 2026-10-26 it reads the Zero VM's metadata and report, and
-   Deploy writes `zero.json` beside `release.json`. Since 2026-10-30 it also sets the
+   Deploy writes `zero.json` beside `release.json`; the Zero VM is woken and reports the same way. Since 2026-10-30 it also sets the
    `ge-billing` job's image, acting as the runtime account (`billing_job.tf`), and since
    2026-11-22 it mints the alert-triage resolver's token (`alert_triage.tf`). It holds
    nothing else. The swapped `api` container (`uvicorn` via `ge_api.serve`, left unchanged by
@@ -162,8 +191,9 @@ nightly window this ADR first set.
 - The chain runs only for merges pushed and releases published by the owner, since the
   triggering actor carries through each workflow_run and Migrate database admits only
   the owner's actor id.
-- A release waits up to 30 s for the VM's next poll; overlapping releases are refused
-  rather than one replacing the other.
+- A release starts when its set script restarts the VM's agent after the write, or, after a
+  failed SSH call or for a write made outside the scripts, once Pub/Sub delivers the write's
+  notification; overlapping releases are refused rather than one replacing the other.
 - The VM has no docker worker, so gates and image builds stay on local stacks and beast.
 - The runtime account holds no credential for a VM outside GCP. The AWS Batch key it once
   mounted (`ge-main-awsbatch-credentials`) left with that lane on 2026-10-02, and the

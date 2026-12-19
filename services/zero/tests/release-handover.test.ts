@@ -6,7 +6,7 @@ import test, {type TestContext} from 'node:test';
 import {parse as parseYaml} from 'yaml';
 import {LIN, NEW, OLD, REGISTRY, THIRD, composed, hookTimeoutMs, script, spawnScript, startScript, trySwapLock, vm} from './release-helpers.ts';
 
-test('compose.yaml resolves both blue and green services cleanly with distinct ports, healthchecks, and shared Litestream',
+test('compose.yaml resolves both blue and green services cleanly with distinct ports, no healthcheck, and shared Litestream',
   /** Parse compose YAML anchors/merges via yaml and assert resolved slot service definitions. */
   () => {
   const compose = readFileSync(new URL('../../../infra/zero/compose.yaml', import.meta.url), 'utf8');
@@ -24,9 +24,8 @@ test('compose.yaml resolves both blue and green services cleanly with distinct p
     assert.equal(svc.read_only, true, `${name} must keep read-only rootfs`);
     assert.equal(svc.env_file, '/etc/ge-zero/zero.env', `${name} must read operator env`);
     assert.deepEqual(svc.volumes, ['/var/lib/ge-zero:/data'], `${name} must mount /var/lib/ge-zero:/data`);
-    const hc = svc.healthcheck as {test: string[]} | undefined;
-    assert.ok(hc?.test?.some(part => part.includes('process.env.ZERO_PORT')), `${name} healthcheck must target ZERO_PORT`);
-    assert.equal(hc?.test?.some(part => part.includes('127.0.0.1:4848')), false, `${name} healthcheck must not hardcode 4848`);
+    // Docker would probe a healthcheck for the container's whole life; readiness is zero-cache's log line.
+    assert.equal(svc.healthcheck, undefined, `${name} must carry no healthcheck`);
     const env = svc.environment as Record<string, unknown>;
     assert.equal(String(env.ZERO_PORT), expected.port);
     assert.equal(String(env.ZERO_CHANGE_STREAMER_PORT), expected.cs);
@@ -428,7 +427,8 @@ test('a release poll without stub functions cannot reach the host docker or nft'
     delete env['BASH_FUNC_nft%%'];
     const which = spawnScript(['-c', 'command -v docker || echo NO_DOCKER; command -v nft || echo NO_NFT; command -v curl || echo NO_CURL'],
       env);
-    assert.match(which.stdout, /NO_DOCKER/);
+    // The readiness wait runs docker under timeout, so the stub is a file too; it is still never the host's.
+    assert.equal(which.stdout.split('\n')[0], join(zero.bin, 'docker'));
     assert.match(which.stdout, /NO_NFT/);
     assert.match(which.stdout, /NO_CURL/);
     const res = spawnScript(['-c', 'source "$GE_ZERO_RELEASE_BIN"; set -uo pipefail; umask 077; apply_once'], env);
