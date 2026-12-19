@@ -13,7 +13,9 @@ readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 # and a runtime change that restarts ge-release took 690 s including the prior apply.
 readonly TIMEOUT="${GE_RELEASE_TIMEOUT_SECONDS:-900}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-read -r -a wait_report <<<"${GE_RELEASE_WAIT:-uv run --project ${root} python ${root}/scripts/release_report_wait.py}"
+# GE_RELEASE_WAIT is split on spaces; the default keeps a checkout path with spaces whole.
+wait_report=(uv run --project "${root}" python "${root}/scripts/release_report_wait.py")
+[[ -z "${GE_RELEASE_WAIT:-}" ]] || read -r -a wait_report <<<"${GE_RELEASE_WAIT}"
 
 if [[ "${release}" == none ]]; then
   expect=none

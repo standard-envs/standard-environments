@@ -11,7 +11,9 @@ image="${4:?${usage}}"
 commit="${5:?${usage}}"
 readonly TIMEOUT="${GE_ZERO_RELEASE_TIMEOUT_SECONDS:-600}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-read -r -a wait_report <<<"${GE_RELEASE_WAIT:-uv run --project ${root} python ${root}/scripts/release_report_wait.py}"
+# GE_RELEASE_WAIT is split on spaces; the default keeps a checkout path with spaces whole.
+wait_report=(uv run --project "${root}" python "${root}/scripts/release_report_wait.py")
+[[ -z "${GE_RELEASE_WAIT:-}" ]] || read -r -a wait_report <<<"${GE_RELEASE_WAIT}"
 
 # The VM's metadata names where its reports arrive (release_events.tf); found before anything is written.
 reports="$(gcloud compute instances describe "${instance}" --zone "${zone}" --format=json \

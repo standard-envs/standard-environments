@@ -82,6 +82,14 @@ class VM:
         ]
 
 
+# `uv run --project <root> python <root>/scripts/release_report_wait.py <args>`:
+# records the root and the script, then runs the fake waiter on <args>.
+FAKE_UV = """#!/usr/bin/env bash
+printf '%s\\n' "$3" "$5" >"$FAKE_VM/uv-args"
+exec "$(dirname "$0")/wait-report" "${@:6}"
+"""
+
+
 @pytest.fixture
 def vm(tmp_path: Path) -> VM:
     """Fake gcloud and report waiter for the Zero VM."""
@@ -193,6 +201,34 @@ def test_a_stop_that_waits_out_the_pass_lock_writes_and_waits_without_a_restart(
     assert done.returncode == 0, done.stderr
     assert vm.sequence() == [STOP, "upload", "wait"]
     assert "a swap on ge-dev-zero held /run/ge-zero-swap.lock for 600s" in done.stderr
+
+
+def test_the_default_waiter_keeps_a_checkout_path_with_a_space_whole(
+    vm: VM, tmp_path: Path
+) -> None:
+    """Without GE_RELEASE_WAIT the script runs release_report_wait.py from its own
+    checkout, whose path reaches uv as one argument however many spaces it holds."""
+    checkout = tmp_path / "a b"
+    copy = checkout / "infra" / "zero" / "set-zero-release.sh"
+    copy.parent.mkdir(parents=True)
+    copy.write_text(SCRIPT.read_text())
+    bin_dir = Path(vm.env.pop("GE_RELEASE_WAIT")).parent
+    (bin_dir / "uv").write_text(FAKE_UV)
+    (bin_dir / "uv").chmod(0o755)
+
+    done = subprocess.run(
+        ["bash", str(copy), "ge-dev-zero", "us-east1-b", BUCKET, IMAGE, COMMIT],
+        env=vm.env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert (vm.root / "uv-args").read_text().splitlines() == [
+        str(checkout),
+        str(checkout / "scripts" / "release_report_wait.py"),
+    ]
 
 
 def test_a_failed_ssh_warns_and_the_release_still_goes_through_the_wake(vm: VM) -> None:
