@@ -117,12 +117,14 @@ nightly window this ADR first set.
    a wake from the subscription. Since 2026-12-18 `set-release.sh` and `set-zero-release.sh`,
    which Deploy and hand releases both run, therefore stop the agent over IAP SSH as the caller's
    own login (beast's in Deploy, since the deployer has no SSH) once its pass under way ends,
-   write, and restart it, so its start pass reads the object itself. A restart that fails is tried
+   write, and restart it, so its start pass reads the object itself. Each wait on that lock ends at
+   the script's report deadline (2026-12-19): a pass still holding it leaves the agent running, and
+   the script writes and waits without restarting it. A restart that fails is tried
    once more as the script exits, and Zero's is queued (`--no-block`), since its agent starts after
    `ge-zero.service`, whose start takes the same swap lock. A taken wake can hold back a
-   release in one case only, an SSH call that failed, where the script warns and goes on rather
-   than failing the release (CLAUDE.md Code 14); a write made outside the two scripts also rests
-   on the wake.
+   release only where the agent was not stopped, after an SSH call that failed or a lock wait that
+   reached the deadline, where the script warns and goes on rather than failing the release
+   (CLAUDE.md Code 14); a write made outside the two scripts also rests on the wake.
    The VM publishes the outcome, naming the generation it applied, to
    `ge-dev-release-reports` with a `vm` attribute. A report Pub/Sub refused goes again on the
    next pass, and the main VM keeps it in `release.owed` until then, or publishes it once without
@@ -192,8 +194,8 @@ nightly window this ADR first set.
   triggering actor carries through each workflow_run and Migrate database admits only
   the owner's actor id.
 - A release starts when its set script restarts the VM's agent after the write, or, after a
-  failed SSH call or for a write made outside the scripts, once Pub/Sub delivers the write's
-  notification; overlapping releases are refused rather than one replacing the other.
+  failed SSH call, a lock wait that reached the deadline, or for a write made outside the scripts,
+  once Pub/Sub delivers the write's notification; overlapping releases are refused rather than one replacing the other.
 - The VM has no docker worker, so gates and image builds stay on local stacks and beast.
 - The runtime account holds no credential for a VM outside GCP. The AWS Batch key it once
   mounted (`ge-main-awsbatch-credentials`) left with that lane on 2026-10-02, and the
