@@ -6,9 +6,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-from ge_api.services.results import _gateway_meters_agent_cost
+from ge_api.services.results import _agent_gateway_usage, _gateway_meters_agent_cost
 from ge_cli_core.models.model_shapes import SELF_HOSTED_MODEL_PREFIX
 from ge_core.models.credential import CredentialProvider
+from ge_core.ports.gateway_route import GatewayUsage
 from ge_worker.service import _agent_model_identity
 
 # The shape production stores for a Gradiated own-key route (job b9bc9d17, 2026-12-19).
@@ -66,3 +67,18 @@ def test_a_self_hosted_regrade_keeps_harbors_cost_not_its_judges_key() -> None:
     assert not _gateway_meters_agent_cost(
         SELF_HOSTED_MODEL_PREFIX, None, grading_only=True
     )
+
+
+def test_a_regrades_judge_reading_never_fills_the_agents_cost_or_tokens() -> None:
+    """A regrade's gateway reading is its judge's, so it fills no agent counters."""
+    judge = GatewayUsage(
+        requests=3,
+        prompt_tokens=900,
+        completion_tokens=40,
+        spend_usd=0.01,
+        failed_requests=0,
+        providers=(),
+    )
+
+    assert _agent_gateway_usage(judge, None, grading_only=False) is judge
+    assert _agent_gateway_usage(judge, None, grading_only=True) is None

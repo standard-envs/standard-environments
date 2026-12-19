@@ -10,3 +10,9 @@
   kind: reread
   status: pass
   method: "Review round: re-read the user-funded-run bullet against service.py _agent_model_identity (source route whenever source_agent_job_id is set, judge route ignored) and results.py _gateway_meters_agent_cost (grading_only excluded); mutating either back makes test_regrade_route_identity fail. Production read-only count: exactly two grading-only trials carry a harbor-endpoint resolved name (2677b870, ce92e88e). The rest of the note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-regrade-own-key-identity"
+  at: "2026-12-19T04:08:06.587539Z"
+  kind: reread
+  status: pass
+  method: "Codex review round: re-read the user-funded-run bullet against results.py _agent_gateway_usage (the token/cost merge takes no gateway reading for grading_only) and _gateway_meters_agent_cost; removing the grading_only exclusion makes test_regrade_route_identity fail. The rest of the note was not re-read."

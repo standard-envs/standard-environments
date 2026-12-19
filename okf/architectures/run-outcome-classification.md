@@ -730,7 +730,8 @@ Rules that keep it honest:
   (`_route_model_identity`). Results stay comparable across repeated submissions.
   A grader-only regrade is named by its source agent job's route
   (`_agent_model_identity`), since its own route, when it has one, is its judge's; its
-  cost is never swapped for that route's gateway reading (`_gateway_meters_agent_cost`).
+  cost and tokens never come from that route's gateway reading (`_agent_gateway_usage`,
+  `_gateway_meters_agent_cost`).
   Before this, a regrade of an own-key run was stored under Harbor's
   `harbor-endpoint/<provider>/<model>`, and the leaderboard refused it as
   `model_identity_unproven` (regrade 2677b870 of trial ee5357ea, 2026-12-19). The two
