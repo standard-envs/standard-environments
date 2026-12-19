@@ -405,6 +405,10 @@ class TaskImageBuilder:
                 moved[alias] = original
                 self.record(mirror_skipped=ref, approved=original, largest_layer=size)
         if moved:
+            # Review note: no auth scope change. The builder only ever holds credentials
+            # for the mirror host (adapters/factory.py, gcp_batch/runner.py), so a base
+            # moved back to its approved registry pulls anonymously, as every base the
+            # mirror does not carry already does.
             self.registry_images = approved_mirrors(
                 self.approved, {**self.registry_images, **moved}
             )
