@@ -11,6 +11,7 @@ import type {
   ModelEndpoint,
   ServerKind,
 } from "@/contracts";
+import { KNOWN_CREDENTIAL_PROVIDERS } from "@/contracts";
 
 /** Mirrors `SELF_HOSTED_ALIAS_PATTERN` in `ge_cli_core.models.model_shapes`. */
 const SELF_HOSTED_ALIAS = /^sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,60}$/;
@@ -35,7 +36,18 @@ function bareModel(id: string): string {
  * codex and other OpenAI-protocol harnesses carry in front of a self-hosted name. */
 const SELF_HOSTED_ROUTE = new RegExp(`^openai/(?=${SELF_HOSTED_MODEL_PREFIX})`);
 
-/** A run's model name for display: hide BYOK routing and self-hosted server prefixes.
+const PROVIDERS: ReadonlySet<string> = new Set(KNOWN_CREDENTIAL_PROVIDERS);
+
+/** The model id after a leading provider; `openai/` may also be the gateway route in
+ * front of another provider (`openai/gradiated/z-ai/glm-5.3` is `z-ai/glm-5.3`). */
+function withoutProvider(name: string): string {
+  const [provider, ...rest] = name.split("/");
+  if (rest.length === 0 || !PROVIDERS.has(provider)) return name;
+  const model = rest.join("/");
+  return provider === "openai" ? withoutProvider(model) : model;
+}
+
+/** A run's model name for display: the model alone, without its route or provider.
  * Display only, never a key. */
 export function displayModelName<T>(name: T): T extends string ? string : T {
   type Label = T extends string ? string : T;
@@ -43,13 +55,13 @@ export function displayModelName<T>(name: T): T extends string ? string : T {
   // the 2026-10-14 display choice, and stored values and leaderboard keys keep the full name.
   if (typeof name !== "string") return name as Label;
   const unrouted = name.replace(BYOK_MODEL_ROUTE, "").replace(SELF_HOSTED_ROUTE, "");
-  if (!unrouted.startsWith(SELF_HOSTED_MODEL_PREFIX)) return unrouted as Label;
+  if (!unrouted.startsWith(SELF_HOSTED_MODEL_PREFIX)) return withoutProvider(unrouted) as Label;
   return bareModel(unrouted.slice(SELF_HOSTED_MODEL_PREFIX.length)) as Label;
 }
 
-/** `provider/name` for a frozen configuration; only a self-hosted provider's shows the model alone. */
+/** A frozen configuration's model alone; a self-hosted one shows its server's last segment. */
 export function configurationModelLabel(provider: string, name: string): string {
-  return provider === SELF_HOSTED_PROVIDER ? bareModel(name) : `${provider}/${name}`;
+  return provider === SELF_HOSTED_PROVIDER ? bareModel(name) : name;
 }
 
 export const SERVER_KIND_LABEL: Record<KnownServerKind, string> = {

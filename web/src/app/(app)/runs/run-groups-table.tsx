@@ -77,7 +77,6 @@ import {
 import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
 import { skillOverlayName } from "@/data/run-skill-overlay";
 import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
-import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { outcomeSummary, VoidTrialLinks } from "./trial-outcomes";
 import { RunGroupBuildLogs } from "./run-group-build-logs";
 import { taskJobHref } from "./run-link";
@@ -723,7 +722,6 @@ function GroupRow({
               ) : (
                 <span>—</span>
               )}
-              <LeaderboardUnrecordedNotice reasons={group.leaderboardUnrecorded ?? []} />
               {group.rootError == null ? null : (
                 <div role="alert" aria-label="Run group failure">
                   <FailureTrace

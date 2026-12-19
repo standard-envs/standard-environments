@@ -267,7 +267,7 @@ describe("ModuleInstance, end to end", () => {
       />,
     );
 
-    expect(await screen.findByText(fixtures.transcript.model)).toBeInTheDocument();
+    expect(await screen.findByText("claude-sonnet-4-5")).toBeInTheDocument();
     expect(screen.getByText("final answer")).toBeInTheDocument();
   });
 
@@ -282,7 +282,7 @@ describe("ModuleInstance, end to end", () => {
         capabilities={CAPS.admin}
       />,
     );
-    await screen.findByText(fixtures.transcript.model);
+    await screen.findByText("claude-sonnet-4-5");
     expect(screen.queryByText(/↓/)).not.toBeInTheDocument();
   });
 

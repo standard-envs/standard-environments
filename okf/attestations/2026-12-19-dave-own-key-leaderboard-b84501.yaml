@@ -1,0 +1,64 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/dave-own-key-leaderboard"
+  at: "2026-12-19T01:23:32.979496Z"
+  kind: reread
+  status: pass
+  method: "Read the unrecorded-reason paragraph against evaluation_config._stored_gateway_model and the web pages that rendered LeaderboardUnrecordedNotice (all five removed); test_evaluation_config.py's own-key parity test fails without the fix (10 failed) and passes with it. The rest of the note was not re-read."
+  details: "No page shows the unrecorded notice; own-key runs stored under provider/model record on every prefixed channel."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/dave-own-key-leaderboard"
+  at: "2026-12-19T01:23:34.152427Z"
+  kind: reread
+  status: pass
+  method: "Read the trial-header notice paragraph against trial-review.tsx and task-sections.tsx after the notice was removed, and the model-label sentence against web/src/lib/self-hosted.ts. The rest of the note was not re-read."
+  details: "Notice paragraph replaced: no notice on any page; models show by their own name."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/dave-own-key-leaderboard"
+  at: "2026-12-19T01:23:35.379577Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group summary sentence against run-groups-table.tsx (notice removed) and the BYOK judge labels section against displayModelName and configurationModelLabel in self-hosted.ts. The rest of the note was not re-read."
+  details: "Group panel no longer shows unrecorded reasons; judge and model labels drop the known provider."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/dave-own-key-leaderboard"
+  at: "2026-12-19T01:23:36.571097Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against docs_seed/runs.json and read-a-trial.json; test_docs_seed_content, test_docs_seed_guides and test_docs_seed_targets_unit pass. The rest of the note was not re-read."
+  details: "Runs guide section retitled; trial guide notice paragraph removed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/dave-own-key-leaderboard"
+  at: "2026-12-19T01:23:37.764103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed; searched each for Not on the leaderboard, leaderboard_unrecorded, displayModelName, configurationModelLabel, pricing unavailable and _stored_gateway_model with no hits. Not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/dave-own-key-leaderboard"
+  at: "2026-12-19T01:23:37.764103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed; searched each for Not on the leaderboard, leaderboard_unrecorded, displayModelName, configurationModelLabel, pricing unavailable and _stored_gateway_model with no hits. Not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dave-own-key-leaderboard"
+  at: "2026-12-19T01:23:37.764103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed; searched each for Not on the leaderboard, leaderboard_unrecorded, displayModelName, configurationModelLabel, pricing unavailable and _stored_gateway_model with no hits. Not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/dave-own-key-leaderboard"
+  at: "2026-12-19T01:23:37.764103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed; searched each for Not on the leaderboard, leaderboard_unrecorded, displayModelName, configurationModelLabel, pricing unavailable and _stored_gateway_model with no hits. Not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/dave-own-key-leaderboard"
+  at: "2026-12-19T01:23:37.764103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed; searched each for Not on the leaderboard, leaderboard_unrecorded, displayModelName, configurationModelLabel, pricing unavailable and _stored_gateway_model with no hits. Not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dave-own-key-leaderboard"
+  at: "2026-12-19T01:35:41.819280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because board-charts.test.ts and board-tables.test.tsx changed their expected judge labels to the model alone; searched the note for byok, displayModelName, judge label and anthropic/ with no hits. Not re-read."

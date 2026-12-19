@@ -4077,8 +4077,8 @@ writer's commit, with no foreign or unique key, so concurrent job ends never wai
 other. An insert or delete asks once per group per statement (a transition table), and an
 update per row whose read columns moved. Since migration `7c4e1a9d2f60` (2026-11-13) a `trials`
 update also asks when `evaluation_config_digest` or `evaluation_config_unrecorded` moves, because
-a row counts its scored trials with no leaderboard record by reason (`RunGroupRead.leaderboard_unrecorded`,
-shown in the expanded group under its outcome counts; see [Run outcome classification](run-outcome-classification.md)).
+a row counts its scored trials with no leaderboard record by reason (`RunGroupRead.leaderboard_unrecorded`;
+since 2026-12-18 no page shows it; see [Run outcome classification](run-outcome-classification.md)).
 Since migration `fcc1fa9bc54b` (2026-11-14) a job's shipped run tree asks too. The row lists a
 void or failed trial for regrade only when its run kept the tree (`trial_policy._run_tree_kept`):
 a worker-local job's `output_dir` and its `job_provider_phases` row for the `grader` phase with
@@ -5544,8 +5544,10 @@ and 125-second response deadlines, and its existing authorization checks.
 Across all run lanes, Run Groups target metadata, the transcript viewer, benchmark index,
 custom benchmark rounds, leaderboard tables and round-completion views display judge backend
 and model through `displayModelName` or `judgesText`. A `REWARDKIT_JUDGE` value shaped as
-`openai/byok/<provider>/<model>` loses only that prefix in the label; the stored judge
-snapshot and transcript retain the original fields.
+`openai/byok/<provider>/<model>` shows as `<model>`: since 2026-12-18 `displayModelName` and
+`configurationModelLabel` also drop a known provider (`KNOWN_CREDENTIAL_PROVIDERS`), recursing
+past `openai/` when it is the gateway route, so every model and judge label is the model alone.
+The stored judge snapshot and transcript retain the original fields.
 
 ## Catalog harnesses in launch selectors (2026-11-30)
 

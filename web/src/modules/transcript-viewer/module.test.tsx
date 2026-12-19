@@ -85,7 +85,7 @@ describe("header", () => {
   it("shows model, token, cost, and measurement provenance", () => {
     renderViewer(fixtures.transcript);
     expect(screen.getByText(fixtures.transcript.status)).toBeInTheDocument();
-    expect(screen.getByText(fixtures.transcript.model)).toBeInTheDocument();
+    expect(screen.getByText("claude-sonnet-4-5")).toBeInTheDocument();
     expect(screen.getByText(fixtures.transcript.agent)).toBeInTheDocument();
     expect(screen.getByText("anthropic")).toBeInTheDocument();
     expect(screen.getByText("28,100 input")).toBeInTheDocument();
@@ -226,7 +226,7 @@ describe("header", () => {
     );
     const label = screen.getByTitle("Judge backend, model, and effort");
     expect(label).toHaveTextContent(
-      "judge: anthropic/claude-haiku-5-5 · task_default · medium",
+      "judge: claude-haiku-5-5 · task_default · medium",
     );
     expect(label).not.toHaveTextContent("openai/byok/");
   });

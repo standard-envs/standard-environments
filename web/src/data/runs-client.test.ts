@@ -199,7 +199,6 @@ describe("fetchRuns", () => {
       reasoningEfforts: [],
       evaluationConfigurations: [],
       evaluationConfigurationUnresolvedCount: 0,
-      evaluationConfigurationUnrecorded: [],
     });
   });
 
@@ -315,23 +314,6 @@ describe("fetchRuns", () => {
     expect(result?.items[0]?.reasoningEfforts).toEqual(["xhigh"]);
     expect(result?.items[0]?.evaluationConfigurations).toEqual([]);
     expect(result?.items[0]?.evaluationConfigurationUnresolvedCount).toBe(1);
-  });
-
-  /** The runs client maps each run's per-reason counts. */
-  it("maps why each unrecorded trial has no leaderboard record", async () => {
-    // RunRead.evaluation_configuration_unrecorded, as `UnrecordedReasonCountRead.listed` writes it.
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({
-      evaluation_configuration_unresolved_count: 1,
-      evaluation_configuration_unrecorded: [
-        { reason: "cli_version_missing", text: "The CLI or its version was not recorded.", count: 1 },
-      ],
-    })])));
-
-    const result = await fetchRuns();
-
-    expect(result?.items[0]?.evaluationConfigurationUnrecorded).toEqual([
-      { reason: "cli_version_missing", text: "The CLI or its version was not recorded.", count: 1 },
-    ]);
   });
 
   it("maps a self-hosted run's frozen quant, reasoning and sampling", async () => {
@@ -755,8 +737,8 @@ describe("displayRunModels", () => {
   it("shortens each model of a joined list, so no member is dropped", async () => {
     const { displayRunModels } = await import("./runs-client");
     // wire.models is joined with " + " (runRow); a self-hosted member is self-hosted/<server model id>.
-    expect(displayRunModels("self-hosted/org/a + openai/b")).toBe("a + openai/b");
-    expect(displayRunModels("openai/b")).toBe("openai/b");
+    expect(displayRunModels("self-hosted/org/a + openai/b")).toBe("a + b");
+    expect(displayRunModels("openai/b")).toBe("b");
     expect(displayRunModels(null)).toBeNull();
   });
 });

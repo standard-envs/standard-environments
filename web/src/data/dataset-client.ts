@@ -1,5 +1,4 @@
 import { humanPreferenceFromWire, type HumanPreference } from "@/lib/human-preference";
-import type { UnrecordedReason } from "@/lib/leaderboard-unrecorded";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 import { trimSearchSeparators } from "../../../services/zero/src/search-words";
 /**
@@ -1727,8 +1726,6 @@ export interface TaskRun {
       before scoring; `reward` is then never a score. */
   readonly attemptOutcome?: "failed" | null;
   readonly attemptFailure?: AttemptFailure | null;
-  /** Why no leaderboard can record this trial, in the server's words (TrialRead.leaderboard_unrecorded). */
-  readonly leaderboardUnrecorded?: UnrecordedReason | null;
   /** Null while the trial has not started (queued). */
   readonly startedAt: string | null;
   /** Null while the trial is still running. */
@@ -1865,7 +1862,6 @@ function taskRunFromTrial(trial: z.infer<typeof trialWireSchema>): TaskRun {
     exceptionType: trial.exception_type,
     attemptOutcome: trial.attempt_outcome ?? null,
     attemptFailure: trial.attempt_failure ?? null,
-    leaderboardUnrecorded: trial.leaderboard_unrecorded,
     startedAt: trial.started_at,
     finishedAt: trial.finished_at,
     source: "api",

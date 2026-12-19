@@ -274,13 +274,19 @@ describe("displayModelName", () => {
     // Codex runs carry `openai/self-hosted/<id>`; claude-code runs carry `self-hosted/<id>`.
     expect(displayModelName(`openai/self-hosted/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
     // Another provider's own `self-hosted/...` id is that provider's model, not ours.
-    expect(displayModelName("openrouter/self-hosted/foo")).toBe("openrouter/self-hosted/foo");
+    expect(displayModelName("openrouter/self-hosted/foo")).toBe("self-hosted/foo");
   });
 
-  it("hides the OpenAI BYOK route prefix", () => {
+  it("hides the OpenAI BYOK route prefix and the provider behind it", () => {
     expect(
       displayModelName("openai/byok/anthropic/claude-haiku-5-5"),
-    ).toBe("anthropic/claude-haiku-5-5");
+    ).toBe("claude-haiku-5-5");
+  });
+
+  it("shows an own-key run's model without the gateway route or its provider", () => {
+    expect(displayModelName("openai/gradiated/z-ai/glm-5.3-flash")).toBe("z-ai/glm-5.3-flash");
+    expect(displayModelName("openai/openrouter/anthropic/claude-x")).toBe("anthropic/claude-x");
+    expect(displayModelName("openai/gpt-6-astra")).toBe("gpt-6-astra");
   });
 
   it("keeps a single-segment name whole", () => {
@@ -292,8 +298,10 @@ describe("displayModelName", () => {
     expect(displayModelName(`self-hosted/models/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
   });
 
-  it("leaves every other id alone so distinct models stay distinct", () => {
-    for (const id of ["openrouter/anthropic/claude-x", "anthropic/claude-x", "sh-1a2b3c4d-qwen"]) {
+  it("drops only a known provider, leaving the model's own namespace", () => {
+    expect(displayModelName("openrouter/anthropic/claude-x")).toBe("anthropic/claude-x");
+    expect(displayModelName("anthropic/claude-x")).toBe("claude-x");
+    for (const id of ["z-ai/glm-5.3", "sh-1a2b3c4d-qwen", "gpt-oss"]) {
       expect(displayModelName(id)).toBe(id);
     }
     expect(displayModelName(null)).toBeNull();
@@ -305,17 +313,16 @@ describe("displayModelName", () => {
     expectTypeOf(displayModelName(null)).toEqualTypeOf<null>();
   });
 
-  it("strips only a self-hosted provider's configuration", () => {
+  it("strips only a self-hosted provider's configuration down to its last segment", () => {
     // OpenRouter admits a two-segment provider-relative name (platform_gateway_providers.py).
-    expect(configurationModelLabel("openrouter", "self-hosted/foo")).toBe("openrouter/self-hosted/foo");
+    expect(configurationModelLabel("openrouter", "self-hosted/foo")).toBe("self-hosted/foo");
   });
 
   it("labels a frozen configuration without repeating the provider", () => {
     expect(configurationModelLabel("self-hosted", `self-hosted/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
     // A self-hosted configuration whose name carries no prefix still shows the bare model.
     expect(configurationModelLabel("self-hosted", `unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
-    expect(configurationModelLabel("openrouter", "anthropic/claude-x")).toBe(
-      "openrouter/anthropic/claude-x",
-    );
+    expect(configurationModelLabel("openrouter", "anthropic/claude-x")).toBe("anthropic/claude-x");
+    expect(configurationModelLabel("gradiated", "z-ai/glm-5.3-flash")).toBe("z-ai/glm-5.3-flash");
   });
 });

@@ -16,6 +16,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.effective_effort import DEFAULT_EFFORT_LABEL
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT
+from ge_core.models.credential import CredentialProvider
 
 DASH = "—"
 NOT_RECORDED = "Not recorded"
@@ -25,6 +26,9 @@ LIST_JOIN = " + "
 SELF_HOSTED = "self-hosted"
 _SELF_HOSTED_PREFIX = f"{SELF_HOSTED}/"
 _SELF_HOSTED_ROUTE = re.compile(rf"^openai/(?={_SELF_HOSTED_PREFIX})")
+#: The web's `BYOK_MODEL_ROUTE`, the `openai/byok/` own-key judge route.
+_BYOK_ROUTE = re.compile(r"^openai/byok/")
+_PROVIDERS = frozenset(provider.value for provider in CredentialProvider)
 _REASONING = "reasoning"
 
 #: What a row's Tokens and Cost cells read: its best trial's evidence, or the run's own.
@@ -49,19 +53,28 @@ def _bare_model(model: str) -> str:
     return segments[-1] if segments else model
 
 
-def _display_model(name: str) -> str:
-    """A self-hosted name, routed or not, as the model alone; any other unchanged."""
-    unrouted = _SELF_HOSTED_ROUTE.sub("", name)
-    if not unrouted.startswith(_SELF_HOSTED_PREFIX):
+def _without_provider(name: str) -> str:
+    """The model id after a leading provider; `openai/` may also be the gateway route
+    in front of another provider (`openai/gradiated/z-ai/glm-5.3` is `z-ai/glm-5.3`)."""
+    provider, separator, model = name.partition("/")
+    if not separator or provider not in _PROVIDERS:
         return name
+    return _without_provider(model) if provider == "openai" else model
+
+
+def _display_model(name: str) -> str:
+    """A run's model alone, without its route, provider or self-hosted server."""
+    unrouted = _BYOK_ROUTE.sub("", _SELF_HOSTED_ROUTE.sub("", name))
+    if not unrouted.startswith(_SELF_HOSTED_PREFIX):
+        return _without_provider(unrouted)
     return _bare_model(unrouted.removeprefix(_SELF_HOSTED_PREFIX))
 
 
 def _configuration_model(configuration: EvaluationConfigurationRead) -> str:
-    """`provider/name`; only a self-hosted provider's shows the model alone."""
+    """The configuration's model alone; self-hosted shows its server's last segment."""
     if configuration.model_provider == SELF_HOSTED:
         return _bare_model(configuration.model_name)
-    return f"{configuration.model_provider}/{configuration.model_name}"
+    return configuration.model_name
 
 
 def _with_quant(model: str | None, quant: str | None) -> str | None:
@@ -202,6 +215,4 @@ def cost_label(usage: Usage | None) -> str:
         return f"${_fixed(metrics.estimated_cost_usd, 4)} estimated"
     if metrics is not None and metrics.known_cost_usd is not None:
         return f"${_fixed(metrics.known_cost_usd, 4)} recorded · partial"
-    if metrics is not None and (metrics.pricing_basis or "").startswith("No matching"):
-        return f"{NOT_RECORDED} · pricing unavailable"
     return NOT_RECORDED

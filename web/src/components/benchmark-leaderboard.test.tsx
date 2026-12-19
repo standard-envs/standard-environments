@@ -280,12 +280,12 @@ describe("BenchmarkLeaderboard", () => {
     // them do not read alike.
     expect(
       screen.getByText(
-        "openai/gpt-5.5 · fp8 · temperature 0.7 · cache_type_kv q4_0 · llama_extra_args sha256:9dc40f1f0d99",
+        "gpt-5.5 · fp8 · temperature 0.7 · cache_type_kv q4_0 · llama_extra_args sha256:9dc40f1f0d99",
       ),
     ).toBeInTheDocument();
     expect(
       await screen.findByText(
-        /anthropic\/claude-sonnet-5 · context_length 128000 · temperature 0\.6 · cache_type_kv q8_0 · claude-code 2\.1\.266/,
+        /^claude-sonnet-5 · context_length 128000 · temperature 0\.6 · cache_type_kv q8_0 · claude-code 2\.1\.266/,
       ),
     ).toBeInTheDocument();
     expect(within(table).getByText("gpt-5.2")).toBeInTheDocument();
@@ -1435,7 +1435,7 @@ describe("BenchmarkLeaderboard", () => {
         "re-rungh-issue-triage",
       ]);
       expect(screen.getByRole("group", { name: "Confirm round completion" })).toHaveTextContent(
-        "model · lockedopenai/gpt-6.1-sol · codex 0.159.2 · high · byo_oauth",
+        "model · lockedgpt-6.1-sol · codex 0.159.2 · high · byo_oauth",
       );
       await user.click(screen.getByRole("button", { name: "Launch 2 tasks" }));
 

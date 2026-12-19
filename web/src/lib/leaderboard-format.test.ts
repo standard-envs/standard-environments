@@ -26,7 +26,7 @@ describe("shared leaderboard formatting", () => {
       trialCount: 3,
     } as Parameters<typeof judgesText>[0][number];
     expect(judgesText([judge])).toBe(
-      "anthropic/claude-haiku-5-5/task_default · medium (3)",
+      "claude-haiku-5-5/task_default · medium (3)",
     );
   });
 });

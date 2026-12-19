@@ -23,7 +23,6 @@ import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useRef, useState } from "react";
 
 import { TranscriptReadContext, usePreparedDisplay } from "@/data/prepared-display-hooks";
-import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { TranscriptReadStatus } from "@/components/transcript-read-status";
 
 import { Button } from "@/components/ui/button";
@@ -240,10 +239,6 @@ export function TrialReview({ trialId }: { trialId: string }) {
             {referenceMeaning}
           </span>
         ) : null}
-        <LeaderboardUnrecordedNotice
-          reasons={verifierData?.leaderboardUnrecorded ? [verifierData.leaderboardUnrecorded] : []}
-          className="max-w-[48ch]"
-        />
         <div className="flex-1" />
         {apiTrial ? (
           <TrialGradingRetryControl

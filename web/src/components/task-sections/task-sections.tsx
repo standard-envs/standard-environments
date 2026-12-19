@@ -20,7 +20,6 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { Fragment, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 import { AnalyzeControl } from "@/components/analyze-control";
-import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { SourceBrowser } from "@/components/source-browser";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { Button } from "@/components/ui/button";
@@ -446,7 +445,6 @@ function RunsTable({ runs, devUserId, scrollRoot }: {
                           )}
                         </span>
                         {run.reward !== null && run.rewardDimension && run.rewardDimension !== "reward" && preference === null ? <small className={styles.rewardDimension}>{run.rewardDimension}</small> : null}
-                        <LeaderboardUnrecordedNotice reasons={run.leaderboardUnrecorded ? [run.leaderboardUnrecorded] : []} className="mt-1 max-w-[28ch]" />
                       </td>
                       <td>
                         <strong>{run.agent}{run.taskVersion ? <Chip size="sm" className={styles.runVersion}><Chip.Label>v{run.taskVersion}</Chip.Label></Chip> : null}</strong>

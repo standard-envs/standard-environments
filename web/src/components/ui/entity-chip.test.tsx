@@ -14,14 +14,14 @@ describe("EntityChip model name", () => {
     expect(chip.getAttribute("data-palette")).toBe(paletteForEntity("model", stored));
   });
 
-  it("leaves other models and other kinds as stored", () => {
+  it("shows a routed model alone and leaves other kinds as stored", () => {
     render(
       <>
         <EntityChip kind="model" value="openrouter/anthropic/claude-x" />
         <EntityChip kind="agent" value="self-hosted/unsloth/x" />
       </>,
     );
-    expect(screen.getByText("openrouter/anthropic/claude-x")).not.toHaveAttribute("title");
+    expect(screen.getByText("anthropic/claude-x")).toHaveAttribute("title", "openrouter/anthropic/claude-x");
     expect(screen.getByText("self-hosted/unsloth/x")).toBeInTheDocument();
   });
 });
