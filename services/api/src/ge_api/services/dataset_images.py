@@ -50,6 +50,7 @@ from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import TooLarge
+from ge_core.thread_work import joined
 
 AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build", "build_on_run"]
@@ -162,15 +163,31 @@ class HeartbeatingShell:
             raise
 
 
+async def _kill_command(process: asyncio.subprocess.Process) -> None:
+    """Kill the group and drain both pipes so buffered output cannot stall reaping."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
+    await joined(asyncio.create_task(process.communicate()))
+
+
 async def _run_argv(argv: list[str], *, timeout: float) -> ShellResult:
-    try:
-        process = await asyncio.create_subprocess_exec(
+    """Keep ownership of the process group through startup and cancellation."""
+    spawning = asyncio.create_task(
+        asyncio.create_subprocess_exec(
             *argv,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             stdin=asyncio.subprocess.DEVNULL,
             start_new_session=True,
         )
+    )
+    try:
+        process = await joined(spawning)
+    except asyncio.CancelledError:
+        # Cancelling asyncio's pipe setup directly would kill just the leader.
+        if not spawning.cancelled() and spawning.exception() is None:
+            await _kill_command(spawning.result())
+        raise
     except OSError as exc:
         # A missing binary or an OS resource error (EMFILE/ENOMEM) is an
         # infra failure, not a registry result; normalize it so callers see
@@ -179,9 +196,7 @@ async def _run_argv(argv: list[str], *, timeout: float) -> ShellResult:
     try:
         out, err = await asyncio.wait_for(process.communicate(), timeout=timeout)
     except (TimeoutError, asyncio.CancelledError) as exc:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
-        await process.wait()
+        await _kill_command(process)
         if isinstance(exc, asyncio.CancelledError):
             raise
         raise ImagePublishError("command_timeout", " ".join(argv)[:200]) from None
