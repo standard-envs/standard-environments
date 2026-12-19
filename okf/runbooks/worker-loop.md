@@ -506,6 +506,9 @@ leave it unset and that one runs, on the control queue only (STA-1057).
 Set `usage_delivery_consumers` or `usage_delivery_recovery` to replace the
 built-in Stripe usage drain consumer and reconcile wake on `control`; leave
 either unset and that one runs.
+Set `compute_usage_stored` to replace the built-in stored compute usage consumer
+on `control` (passing `()` disables it); leave it unset and the built-in runs
+when `GE_WORKER_USAGE_CLOSE_ENABLED` is on or no Cloud SQL instance is set.
 
 Unless `usage_delivery_consumers` replaces it, with the
 [Stripe meter key and name](main-vm.md#2-fill-the-secrets) configured,

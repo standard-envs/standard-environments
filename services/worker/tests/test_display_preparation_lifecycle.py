@@ -1817,6 +1817,104 @@ async def test_usage_delivery_consumer_skipped_outside_control_scope(
     consumer.assert_not_awaited()
 
 
+async def test_compute_usage_stored_default_starts_built_in_consumer(
+    lifecycle, monkeypatch
+):
+    """Omitting compute_usage_stored keeps the built-in stored views consumer."""
+    import ge_api.services.compute_usage_stored as stored_mod
+
+    lifecycle.settings.usage_close_enabled = True
+    built_in = asyncio.Event()
+    thresholds: list[int | None] = []
+
+    async def built_in_consumer(sessionmaker, stop, *, spend_alert_threshold_cents):
+        """Record built-in start arguments and wait for shutdown."""
+        assert sessionmaker is lifecycle.sessionmaker
+        thresholds.append(spend_alert_threshold_cents)
+        built_in.set()
+        await stop.wait()
+
+    monkeypatch.setattr(stored_mod, "compute_usage_stored", built_in_consumer)
+    await _serve_until_entered(lifecycle)
+    assert built_in.is_set()
+    assert thresholds == [int(lifecycle.settings.spend_alert_usd * 100)]
+
+
+@pytest.mark.parametrize("replacement", ["one", "none", "fault", "early_exit"])
+async def test_compute_usage_stored_replacement_skips_built_in_consumer(
+    lifecycle, monkeypatch, replacement
+):
+    """A tuple replaces built-in compute_usage_stored, () disables, faults cancel."""
+    import ge_api.services.compute_usage_stored as stored_mod
+
+    lifecycle.settings.usage_close_enabled = True
+    built_in = AsyncMock()
+    monkeypatch.setattr(stored_mod, "compute_usage_stored", built_in)
+    events: list[str] = []
+
+    async def consume(stop):
+        """Exercise drain, fail_fast cancellation, or unexpected early stop."""
+        events.append("started")
+        try:
+            if replacement == "early_exit":
+                await lifecycle.entered.wait()
+                return
+            if replacement == "fault":
+                await lifecycle.entered.wait()
+                main.fail_fast_causes.append(WorkerFailFast("lease lost"))
+                main.fail_fast.set()
+                await asyncio.Event().wait()
+            await stop.wait()
+            events.append("drained")
+        except asyncio.CancelledError:
+            events.append("cancelled")
+            raise
+
+    registered = () if replacement == "none" else (("compute usage", consume),)
+
+    @asynccontextmanager
+    async def bind(_context):
+        """Replace the built-in compute_usage_stored consumer."""
+        yield WorkerRegistration(compute_usage_stored=registered)
+
+    if replacement == "fault":
+        with pytest.raises(WorkerFailFast, match="lease lost"):
+            await asyncio.wait_for(main.serve(lifecycle.settings, factory=bind), 2)
+    elif replacement == "early_exit":
+        with pytest.raises(
+            WorkerFailFast, match="compute usage consumer stopped unexpectedly"
+        ):
+            await asyncio.wait_for(main.serve(lifecycle.settings, factory=bind), 2)
+    else:
+        await _serve_until_entered(lifecycle, bind)
+
+    built_in.assert_not_awaited()
+    if replacement == "one":
+        assert events == ["started", "drained"]
+    elif replacement == "fault":
+        assert events == ["started", "cancelled"]
+    elif replacement == "early_exit":
+        assert events == ["started"]
+    else:
+        assert events == []
+
+
+async def test_compute_usage_stored_skipped_outside_control_scope(
+    lifecycle, monkeypatch
+):
+    """A non-control worker never starts registered compute_usage_stored consumers."""
+    lifecycle.settings.serves = ["shared"]
+    consumer = AsyncMock()
+
+    @asynccontextmanager
+    async def bind(_context):
+        """Supply a compute_usage_stored consumer that must stay idle off control."""
+        yield WorkerRegistration(compute_usage_stored=(("compute usage", consumer),))
+
+    await _serve_until_entered(lifecycle, bind)
+    consumer.assert_not_awaited()
+
+
 async def _serve_until_entered(lifecycle, factory=None, seen=None):
     """Serve until the worker enters, then stop it."""
     running = asyncio.create_task(main.serve(lifecycle.settings, factory=factory))

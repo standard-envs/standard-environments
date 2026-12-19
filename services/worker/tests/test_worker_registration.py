@@ -402,3 +402,8 @@ async def test_worker_passes_vm_transfer_evidence_to_child_tasks(monkeypatch):
     assert recorded.event_id == UUID(int=9)
     assert recorded.cost_micros is None and recorded.charge_micros is None
     writer.assert_awaited_once()
+
+
+def test_worker_registration_defaults_compute_usage_stored_to_none():
+    """Omitting compute_usage_stored leaves it None so the built-in consumer runs."""
+    assert WorkerRegistration().compute_usage_stored is None
