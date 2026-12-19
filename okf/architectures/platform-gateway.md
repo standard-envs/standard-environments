@@ -1649,9 +1649,12 @@ and second PATCH. The API reads the remaining time after commit and counts the r
 A missing ask or spent deadline skips the hold and returns 503.
 
 The API marks the write settled when the hold returns or raises an error. After success it
-rereads the key, cleans up a rename or revoke, and deletes that write's ask. A failed hold
-also attempts cleanup and leaves the ask for the worker. If cleanup fails, the API returns
-503 and keeps the ask, restoring it if the worker already removed it.
+rereads the key, cleans up a rename or revoke, and deletes that write's ask. On failure the
+same commit that marks settlement adds a `saved_key` ask for the credential. A lost reply
+can hide an overwrite of a newer value under the same name, so the worker must sync the
+current value even if the name is still live. The API also attempts cleanup and leaves the
+named ask for the worker. If cleanup fails, the API returns 503 and keeps the named ask,
+restoring it if the worker already removed it.
 
 The worker processes each write separately. It leaves a live name alone and cleans up a
 stale name on the recorded gateway. During cleanup, the API and worker blank the name unless another live

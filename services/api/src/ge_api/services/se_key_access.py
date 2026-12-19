@@ -330,6 +330,9 @@ async def _hold_first_use(
         async with asyncio.timeout_at(deadline):
             await hold(gateway_id=gateway_id)
     except Exception as exc:
+        # A lost reply can hide an overwrite of a newer value under the same
+        # name. The named cleanup leaves live names alone, so sync the value too.
+        session.add(GatewaySyncAsk(kind="saved_key", subject=ask.subject))
         error: Exception | None = exc
     else:
         error = None

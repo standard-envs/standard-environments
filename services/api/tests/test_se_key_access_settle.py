@@ -1378,6 +1378,50 @@ async def test_first_use_queues_the_key_that_reused_the_written_name(
     ]
 
 
+async def test_failed_hold_commits_current_key_sync_before_a_failed_blank(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hold overtaken by a same-name rotation must leave work to restore its value."""
+    credential = _credential()
+    held = _held(credential, synced_name="anthro")
+    session = _vault([], credential, held)
+    lifecycle = _lifecycle([])
+    monkeypatch.setattr(
+        se_key_access, "_live_saved_key", AsyncMock(return_value=credential)
+    )
+    settlements: list[list[tuple[str, str]]] = []
+
+    async def commit() -> None:
+        """Record the visible asks at each commit after the hold settles."""
+        asks = _added(session)
+        if asks and asks[0].write_settled_at is not None:
+            settlements.append([(ask.kind, ask.subject) for ask in asks])
+
+    async def rotate(*_args: Any, **_kwargs: Any) -> None:
+        """The worker installed the new value before the old hold lost its reply."""
+        credential.fingerprint = held.synced_fingerprint = "fp-2"
+        credential.secret_ref = "ref-2"
+        raise TimeoutError
+
+    async def blank(*_args: Any, **_kwargs: Any) -> None:
+        """Lose the cleanup after recording the obligations visible to the worker."""
+        visible.extend(settlements)
+        raise RuntimeError("cleanup unavailable")
+
+    visible: list[list[tuple[str, str]]] = []
+    session.commit.side_effect = commit
+    lifecycle.hold_saved_key = rotate
+    lifecycle.retire_saved_key = blank
+    assert (
+        await se_key_access.hold_on_first_use(
+            session, lifecycle, _store(), user_id=USER, name="anthro"
+        )
+        is None
+    )
+    subject = str(credential.credential_id)
+    assert visible == [[("saved_key_write", subject), ("saved_key", subject)]]
+
+
 @pytest.mark.parametrize("failure", [None, TimeoutError, asyncio.CancelledError])
 async def test_first_use_removes_only_a_confirmed_write(
     monkeypatch: pytest.MonkeyPatch,
@@ -1399,7 +1443,13 @@ async def test_first_use_removes_only_a_confirmed_write(
     else:
         with pytest.raises(failure):
             await call
-    (ask,) = _added(session)
+    ask, *syncs = _added(session)
+    assert ask.kind == "saved_key_write"
+    assert [(item.kind, item.subject) for item in syncs] == (
+        [("saved_key", str(credential.credential_id))]
+        if failure is TimeoutError
+        else []
+    )
     assert (ask.write_settled_at is None) == (failure is asyncio.CancelledError)
     deletes = [
         c.args[0] for c in session.execute.await_args_list if c.args[0].is_delete

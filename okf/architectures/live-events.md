@@ -994,6 +994,8 @@ Before each first-use hold, the API commits a `saved_key_write` ask for that nam
 The insert wakes the worker. It reads each write separately and keeps a pending ask until
 settlement or the database deadline, even if it already blanked a stale name. A failed
 cleanup keeps the ask. The worker removes asks for deleted credentials.
+When a hold fails, the API commits settlement and a `saved_key` ask together. That insert
+wakes the worker to sync the current value even if the name stayed the same.
 An edit notice or the shared reconcile can wake the worker again.
 An ask's notice does not end that wait, so a signed-in user flipping `PUT /settings/gateway-calls`
 cannot drive a management write per flip while LiteLLM fails (the wait was already deaf to asks
