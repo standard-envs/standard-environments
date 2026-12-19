@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "codex/t31-stripe-usage-retry-order"
+  at: "2026-12-19T11:51:48.417341Z"
+  kind: reread
+  status: pass
+  method: "Checked the worker delivery and wait paragraphs against drain_stripe_usage, wake_due_stripe_usage, the Stripe usage supervisor and the pending predicate. Other sections were outside this check."
+  details: "The built-in drain handles pending retries at or before the current time before fresh deliveries. When none are due it returns the earliest future pending deadline or None."

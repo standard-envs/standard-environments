@@ -65,8 +65,11 @@ idempotent customer create that Checkout uses.
 
 An outbox insert sends `queue:stripe-usage` on commit. The worker subscribes
 before it reads on startup and reads again on notifications and reconnect.
-It waits without a timer when idle and uses the earliest failed event's retry
-deadline when one is scheduled. The deployment's existing reconcile resends
+The built-in worker sends pending retries whose deadlines have arrived, earliest
+deadline first, before pending deliveries with no deadline. It uses creation
+time to order rows with equal deadlines and rows with no deadline. When no
+delivery is due, it waits for a wake or the earliest future retry, without a
+timer if no retry is scheduled. The deployment's existing reconcile resends
 the wake when pending work is due. A deployment's `WorkerRegistration` can
 replace the built-in control-queue consumer (`usage_delivery_consumers`) and
 reconcile wake (`usage_delivery_recovery`) while keeping the same lease,

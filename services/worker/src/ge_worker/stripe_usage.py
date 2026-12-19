@@ -35,24 +35,35 @@ async def drain_stripe_usage(
     *,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> datetime | None:
-    """Send due rows serially, returning the first future retry deadline, if any."""
-    stmt = (
-        sa.select(StripeUsageDelivery)
-        .where(STRIPE_USAGE_PENDING)
-        .order_by(
-            StripeUsageDelivery.next_attempt_at.nulls_first(),
-            StripeUsageDelivery.created_at,
-        )
-        .limit(1)
-    )
+    """Send due retries before fresh rows and return the next retry deadline."""
     while not stop.is_set():
+        now = clock()
+        # The pending index puts NULLs first. Keep it until measurements show
+        # the sort is a bottleneck for the outbox (CLAUDE.md, Evidence 4–5).
+        due_stmt = (
+            sa.select(StripeUsageDelivery)
+            .where(
+                STRIPE_USAGE_PENDING,
+                sa.or_(
+                    StripeUsageDelivery.next_attempt_at.is_(None),
+                    StripeUsageDelivery.next_attempt_at <= now,
+                ),
+            )
+            .order_by(
+                StripeUsageDelivery.next_attempt_at.asc().nulls_last(),
+                StripeUsageDelivery.created_at,
+            )
+            .limit(1)
+        )
         async with sessionmaker() as session:
-            delivery = await session.scalar(stmt)
-        if delivery is None:
-            return None
-        due = delivery.next_attempt_at
-        if due is not None and due > clock():
-            return due
+            delivery = await session.scalar(due_stmt)
+            if delivery is None:
+                return await session.scalar(
+                    sa.select(sa.func.min(StripeUsageDelivery.next_attempt_at)).where(
+                        STRIPE_USAGE_PENDING,
+                        StripeUsageDelivery.next_attempt_at > now,
+                    )
+                )
         await _deliver(sessionmaker, stripe, event_name, delivery, clock)
     return None
 
