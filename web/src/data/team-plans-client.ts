@@ -16,7 +16,12 @@ export type Seat = {
 };
 type Plan = { members: Seat[]; trials: string; lineups: string; experiment: string };
 type Preview = { tasks: Record<string, Plan | null>; trials: string };
-export type TeamRequest = { tasks: Record<string, Choices>; rounds: number; concurrency: number };
+export type TeamRequest = {
+  tasks: Record<string, Choices>;
+  rounds: number;
+  concurrency: number;
+  judge?: { env: Record<string, string>; credential_id?: string };
+};
 
 /** Keep the credential reference and the chosen launch values, never a catalog snapshot. */
 function wirePick(pick: SeatPick) {
@@ -37,7 +42,7 @@ async function previewPage(body: TeamRequest, signal: AbortSignal): Promise<(Pre
   });
   if (response.status === 413) return null;
   if (!response.ok) {
-    throw new Error(response.status === 422 ? "Check the selected seats and profiles." : "Could not read the selected task versions.");
+    throw new Error(response.status === 422 ? "Check the selected seats and judge." : "Could not read the selected task versions.");
   }
   return response.json();
 }

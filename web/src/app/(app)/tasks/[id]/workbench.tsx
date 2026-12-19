@@ -542,9 +542,14 @@ export function Workbench({
                 capabilities={definitionCapabilities}
               />
               {task.tags?.length ? (
-                <div className="flex flex-wrap gap-1 px-3 pb-3">
-                  {task.tags.map((tag) => <Chip key={tag} tone="taxonomy">{tag}</Chip>)}
-                </div>
+                <details className="px-3 pb-3">
+                  <summary className="cursor-pointer text-xs text-muted hover:text-accent">
+                    Task metadata · {task.tags.length} {task.tags.length === 1 ? "tag" : "tags"}
+                  </summary>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {task.tags.map((tag) => <Chip key={tag} tone="taxonomy">{tag}</Chip>)}
+                  </div>
+                </details>
               ) : null}
             </TaskPageSection>
             {workbenchLayout.slots.criteria ? (

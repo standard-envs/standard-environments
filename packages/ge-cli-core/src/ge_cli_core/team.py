@@ -14,7 +14,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, FiniteFloat, PositiveInt
+from pydantic import BaseModel, Field, FiniteFloat, PositiveInt, field_validator
+
+from ge_cli_core.models.job_env import refused_job_env_selector_names
 
 TEAM_HARNESS = "team-harness"
 SEAT_PATH = re.compile(r"agent/([A-Za-z0-9][A-Za-z0-9_.-]*)/trajectory\.json")
@@ -111,11 +113,27 @@ class LineupChoices(SeatChoices):
     axes: list[Axis] = Field(default_factory=list)
 
 
+class TeamJudge(BaseModel, extra="forbid"):
+    """A verifier selection shared by every lineup in an experiment."""
+
+    env: dict[str, str]
+    credential_id: UUID | None = None
+
+    @field_validator("env")
+    @classmethod
+    def reviewed_selectors(cls, env: dict[str, str]) -> dict[str, str]:
+        """Keep only the judge selectors admitted by the normal run contract."""
+        if not env.get("REWARDKIT_JUDGE") or refused_job_env_selector_names(env):
+            raise ValueError("Expected a supported judge and its selectors")
+        return env
+
+
 class Experiment(LineupChoices):
     """Apply the trial settings to one task's lineup choices."""
 
     rounds: PositiveInt = 1
     concurrency: PositiveInt = 1
+    judge: TeamJudge | None = None
 
     def explicit(self) -> Iterator[str | dict[str, str]]:
         """Yield the selections outside the Cartesian grid in authored order."""
@@ -384,12 +402,14 @@ def preview(task: bytes, experiment: bytes, *, summary: bool = False) -> Iterato
     grid = LineupPlan(team, plan)
     for member in team["members"]:
         json.dumps([_runtime(member), _public(member)], allow_nan=False)
-    counts = {
+    counts: dict[str, Any] = {
         "lineups": grid.count,
         "rounds": plan.rounds,
         "concurrency": plan.concurrency,
         "trials": grid.count * plan.rounds,
     }
+    if plan.judge:
+        counts["judge"] = plan.judge.model_dump(mode="json", exclude_none=True)
     if summary:
         yield json.dumps(counts)
         return

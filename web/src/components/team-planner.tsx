@@ -8,6 +8,8 @@ import { Chip } from "@/components/ui/chip";
 import { useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick } from "@/data/team-plans-client";
+import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
+import { JudgeControls, useJudgeSetup } from "./run-setup";
 import { TeamSeatPicker } from "./team-seat-picker";
 
 type Version = { id: string; title: string; version: number | string; tags?: readonly string[] };
@@ -28,6 +30,8 @@ export function TeamSetup({ tasks, devUserId, children }: {
 function Planner({ versions, user, children, selection }: {
   versions: Version[]; user: string; children: ReactNode; selection: number;
 }) {
+  const judge = useJudgeSetup(user);
+  const [review, setReview] = useState(0);
   const [original] = useState<TeamRequest>(() => ({
     tasks: Object.fromEntries(versions.map(({ id }) => [id, {}])), rounds: 1, concurrency: 1,
   }));
@@ -57,9 +61,19 @@ function Planner({ versions, user, children, selection }: {
   const members = plans[id]!.members;
   const choices = draft.tasks[id];
   const compatible = teams.filter((task) => JSON.stringify(plans[task.id]?.members) === JSON.stringify(members));
+  const selectionArgs = [
+    judge.judgeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort, judge.judgeCredentialId,
+  ] as const;
+  const refusal = judge.judgeBackend
+    ? judge.judgeCatalogRefusal ?? judgeConfigurationRefusal(...selectionArgs)
+    : null;
+  const env = judgeSelectionEnvironment(...selectionArgs);
   const valid = [rounds, parallel].every((value) => Number.isSafeInteger(Number(value)) && Number(value) > 0);
-  const body = { ...draft, rounds: Number(rounds), concurrency: Number(parallel) };
-  const current = valid && JSON.stringify(submitted) === JSON.stringify(body);
+  const body: TeamRequest = {
+    ...draft, rounds: Number(rounds), concurrency: Number(parallel),
+    ...(env && { judge: { env, credential_id: judge.judgeCredentialId || undefined } }),
+  };
+  const current = valid && !refusal && JSON.stringify(submitted) === JSON.stringify(body);
   const confirmed = current && !result.isError ? result.data : undefined;
 
   /** Copy only across identical workflow seats, retaining task-specific rules. */
@@ -97,19 +111,81 @@ function Planner({ versions, user, children, selection }: {
           );
         })}
       </div>
+      <div className="mb-3 grid min-w-0 gap-2 rounded border border-border p-3">
+        <h4 className="text-sm font-semibold">Grading</h4>
+        <div className="grid min-w-0 items-end gap-3 @xl:grid-cols-2 @4xl:grid-cols-4 [&_select]:min-w-0 [&_select]:max-w-full">
+          <JudgeControls
+            {...judge}
+            onPickJudgeBackend={judge.pickJudgeBackend}
+            onPickJudgeCredential={judge.setJudgeCredentialId}
+            onPickJudgeModel={judge.pickJudgeModel}
+            onPickJudgeEffort={judge.setJudgeEffort}
+            onRetryJudgeCatalog={judge.retryJudgeCatalog}
+            onRetryJudgeCredentials={judge.retryJudgeCredentials}
+          />
+        </div>
+        {refusal && <p role="status" className="text-warn">{refusal}</p>}
+      </div>
       <Editor key={id} user={user} members={members} value={choices} change={update} />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
         onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
       <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
         <label className="grid gap-1">Rounds<input className={input + " w-24"} type="number" min={1} value={rounds} onChange={(event) => setRounds(event.target.value)} /></label>
         <label className="grid gap-1">Max concurrent trials<input className={input + " w-32"} type="number" min={1} value={parallel} onChange={(event) => setParallel(event.target.value)} /></label>
-        <Button type="button" variant="primary" disabled={!valid || (current && result.isFetching)}
-          onClick={() => current ? void result.refetch() : setSubmitted(body)}>Preview trials</Button>
+        <Button type="button" variant="primary" disabled={!valid || !!refusal || (current && result.isFetching)}
+          onClick={() => {
+            setReview((n) => n + 1);
+            if (current && result.isError) void result.refetch();
+            else setSubmitted(body);
+          }}>{current && result.isFetching ? "Preparing preview…" : "Preview trials"}</Button>
+        <span className="text-muted">Team launches are unavailable. Preview and download the plan without using credits.</span>
       </div>
+      {review > 0 && confirmed && (
+        <section key={review} aria-label="Trial preview" tabIndex={-1}
+          ref={focusReview} className="mt-3 grid gap-3 rounded border border-accent bg-elev p-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <h4 className="text-sm font-semibold">Trial preview</h4>
+            <span className="font-mono text-ok">Total trials · {confirmed.trials}</span>
+            <span>Rounds · {submitted.rounds}</span>
+            <span>Concurrency · {submitted.concurrency}</span>
+            <Button className="ml-auto" type="button" size="sm" onClick={() => setReview(0)}>Close preview</Button>
+          </div>
+          <p className="break-words text-model">{submitted.judge
+            ? ["Judge", judge.judgeBackend, judge.judgeModel, judge.judgeEffort,
+              judge.judgeChoices.find((c) => c.id === judge.judgeCredentialId)?.label].filter(Boolean).join(" · ")
+            : "No judge selected"}</p>
+          {teams.map((task) => {
+            const plan = confirmed.tasks[task.id];
+            if (!plan) return null;
+            const seats = submitted.tasks[task.id].seats ?? {};
+            return <details key={task.id} open={task.id === id} className="min-w-0 border-t border-border pt-2">
+              <summary className="cursor-pointer break-words font-semibold text-accent">
+                {task.title} · v{task.version} · {plan.members.length} seats · {plan.lineups} × {submitted.rounds} = {plan.trials}
+              </summary>
+              <dl className="my-2 grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] gap-1 break-words font-mono">
+                {plan.members.map((member) => {
+                  const pick = Object.hasOwn(seats, member.name) ? seats[member.name] : undefined;
+                  return <div key={member.name} className="contents">
+                    <dt>{member.name}</dt><dd className="text-muted">{description(member, pick)}</dd>
+                  </div>;
+                })}
+              </dl>
+              <a download={`team-${task.id}.toml`} className={buttonVariants({ size: "sm" })}
+                href={`data:text/plain;charset=utf-8,${encodeURIComponent(plan.experiment)}`}>Download {task.title} TOML</a>
+            </details>;
+          })}
+        </section>
+      )}
       {!valid && <p role="alert" className="mt-2 text-err">Enter positive whole numbers for rounds and concurrency.</p>}
       {current && result.error && <p role="alert" className="mt-2 text-err">{result.error.message}</p>}
     </section>
   );
+}
+
+/** Move the review into view even when the unchanged plan came from cache. */
+function focusReview(node: HTMLElement | null) {
+  node?.focus({ preventScroll: true });
+  node?.scrollIntoView?.({ block: "nearest" });
 }
 
 /** Display the actual selection or the member's task-defined command arguments. */
@@ -143,7 +219,7 @@ function Editor({ user, members, value, change }: {
   return <>
     <div className="mb-2 flex items-center justify-between">
       <h4 className="text-sm font-semibold">Team members</h4>
-      <span className={caption}>{members.length} seats · Fixed judge</span>
+      <span className={caption}>{members.length} seats</span>
     </div>
     <div className={active ? "grid min-w-0 items-start gap-4 @[960px]:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]" : ""}>
       <div className="min-w-0 divide-y divide-border-soft rounded border border-border">

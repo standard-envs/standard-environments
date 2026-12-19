@@ -25,6 +25,7 @@ from ge_cli_core.team import (
     Experiment,
     LineupPlan,
     SeatChoices,
+    TeamJudge,
     command_inputs,
     workflow,
 )
@@ -63,6 +64,7 @@ class TeamPlanRequest(BaseModel, extra="forbid"):
     tasks: dict[UUID, SeatChoices] = Field(max_length=TASK_ID_PAGE_SIZE)
     rounds: PositiveInt = 1
     concurrency: PositiveInt = 1
+    judge: TeamJudge | None = None
 
     @field_validator("tasks", mode="before")
     @classmethod
@@ -121,13 +123,19 @@ class TeamPreview(BaseModel):
 
 
 def plan_version(
-    raw: bytes, choices: SeatChoices, rounds: int, concurrency: int
+    raw: bytes,
+    choices: SeatChoices,
+    rounds: int,
+    concurrency: int,
+    judge: TeamJudge | None = None,
 ) -> PlannedTask | None:
     """Count unique runtimes with the CLI planner without expanding the grid."""
     team = workflow(raw)
     if not team:
         return None
-    plan = Experiment(**choices.model_dump(), rounds=rounds, concurrency=concurrency)
+    plan = Experiment(
+        **choices.model_dump(), rounds=rounds, concurrency=concurrency, judge=judge
+    )
     grid = LineupPlan(team, plan)
     return PlannedTask(
         members=[TeamSeat.from_member(member) for member in team["members"]],
@@ -135,7 +143,7 @@ def plan_version(
             {
                 "rounds": rounds,
                 "concurrency": concurrency,
-                **choices.model_dump(
+                **plan.model_dump(
                     mode="json", exclude_none=True, exclude_defaults=True
                 ),
             }
@@ -200,11 +208,12 @@ async def plan_tasks(
                             body.tasks[task_id],
                             body.rounds,
                             body.concurrency,
+                            body.judge,
                         )
                     except (ValueError, TypeError) as exc:
                         raise HTTPException(
                             422,
-                            detail=f"Check seats and profiles for {task_id}",
+                            detail=f"Check the team configuration for {task_id}",
                         ) from exc
                     # Return an oversized roster whole when it starts the page.
                     member_count += len(task.members) if task else 0

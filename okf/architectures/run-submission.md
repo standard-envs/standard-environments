@@ -5581,7 +5581,10 @@ Hidden tasks return 404, unavailable files 409, and invalid choices 422.
 Each team returns the public roster, the CLI experiment and decimal strings for
 lineups and trials. Ordinary versions return null and add no trials.
 A worker thread parses one lineup per version. The endpoint accepts named
-seat choices only. Profiles, linked axes and mixed experiments remain local
+seat choices and an optional judge for the selection. Each exported experiment
+includes that judge's reviewed selectors under `[judge.env]` and its optional
+saved `credential_id` under `[judge]`. The CLI shows the same judge in full and
+summary output. Preview checks selector shapes without resolving secrets. Profiles, linked axes and mixed experiments remain local
 CLI inputs. It creates no jobs, run groups or ledger entries.
 The web client sends a seats map keyed by the task's agent names.
 An entry contains a saved credential UUID alone or a catalog harness with

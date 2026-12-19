@@ -86,7 +86,9 @@ The Task format guide covers API downloads by version UUID and distinguishes err
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
 STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP,
 Read a trial and Settings → Charges. The billing guide also explains zero-charge upload transfer.
-Custom benchmarks covers seat defaults, catalog overrides and CLI downloads.
+Evaluations locates the tag list under Task metadata. Custom benchmarks covers
+seat defaults, catalog overrides, the shared judge and the trial preview.
+The CLI guide describes the judge fields in each downloaded experiment.
 It shows where to select a credential, how to identify it on a closed row
 and where to add one when the account has no usable credentials. The CLI guide specifies finite numeric options. The CLI also supports linked grids. The guide distinguishes counting trials
 from verifying provider access and starting a run.
