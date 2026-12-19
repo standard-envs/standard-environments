@@ -1082,12 +1082,14 @@ jobs outside its slots, counts a replaced trial by its regrade's reason (`regrad
 `RunRead.evaluation_configuration_unrecorded` counting the run's authoritative such trials by
 label (`evaluation_configuration_unresolved_count` still counts every authoritative trial with
 no public record), and `RunGroupRead.leaderboard_unrecorded` counting the group's. Migration `7c4e1a9d2f60` widens the `trials` update ask so a change to either column
-recalculates the group's stored summary (`run_group_summaries.py`). The web shows one
-warn-colored text notice, "Not on the leaderboard: <sentence>", on the trial page header,
-the task page's runs table, the runs list status cell, the completed-runs reward cell and the
-expanded run-group panel; it hides nothing and applies to every lane, harness and route alike.
-The campaign board is left out: its tile already marks a trial with no record and links to the
-trial page. The backfill prints `unresolved because <label>: <count>` per label and, unless
+recalculates the group's stored summary (`run_group_summaries.py`). The web shows no notice
+for these labels on any page or lane (2026-12-18: the "Not on the leaderboard" notice was
+removed from the trial header, task runs table, runs list, completed-runs table and run groups).
+The campaign board keeps its own scored-not-counted tile mark, which links to the trial page.
+An own-key run's agent entry is stored under `<provider>/<model>` without the gateway
+channel's prefix (`_route_model_identity` in the worker); `_stored_gateway_model` accepts that
+name when it does not start with the channel's route, so every own-key provider records on
+every prefixed channel (trial ee5357ea, Gradiated on pi, was refused as an agent option). The backfill prints `unresolved because <label>: <count>` per label and, unless
 `--dry-run`, stamps each label on trials that still have no record. Each label write checks
 the job, payload, credential source, model and stored label it read, as the record write does;
 a trial an ingest changed meanwhile keeps the ingest's label and is reported raced, not counted.

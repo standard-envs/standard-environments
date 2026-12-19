@@ -71,11 +71,11 @@ function run(overrides: Partial<Run> = {}): Run {
 describe("runModelLabel", () => {
   it("labels a self-hosted run with its frozen quant", () => {
     expect(runModelLabel(run({ modelQuantization: "UD-IQ1_M" }))).toBe(
-      `${LEGACY} · UD-IQ1_M`,
+      `${LEGACY.slice("openai/".length)} · UD-IQ1_M`,
     );
     // An alias that already names the build is not labelled twice.
-    const named = "openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-ud-iq1-m";
-    expect(runModelLabel(run({ model: named, modelQuantization: "UD-IQ1_M" }))).toBe(
+    const named = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-ud-iq1-m";
+    expect(runModelLabel(run({ model: `openai/${named}`, modelQuantization: "UD-IQ1_M" }))).toBe(
       named,
     );
   });
@@ -295,8 +295,8 @@ it("prefers recorded effort over an unresolved configured default", () => {
   expect(runReasoningLabel(run({ reasoningEfforts: ["high"], evaluationConfigurations: [{ digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "provider_default", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } }] }))).toBe("high");
 });
 
-/** A run no leaderboard can record says why under its reward, and stays its own row. */
-it("says why an ungrouped run is not on the leaderboard under its reward", () => {
+/** A run with a stored unrecorded reason shows its reward with no notice under it. */
+it("shows no leaderboard notice under an unrecorded run's reward", () => {
   renderTable(<CompletedRunsTable ariaLabel="Completed runs" groupRounds runs={[run({
     trialIds: ["9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f"],
     evaluationConfigurationUnresolvedCount: 1,
@@ -305,9 +305,9 @@ it("says why an ungrouped run is not on the leaderboard under its reward", () =>
     ],
   })]} />);
 
-  expect(screen.getByText(/^Not on the leaderboard:/)).toHaveTextContent(
-    "How the run was paid for was not recorded. (1 trial)",
-  );
+  expect(screen.getByRole("table", { name: "Completed runs" })).toBeInTheDocument();
+  expect(screen.queryByText(/Not on the leaderboard/)).toBeNull();
+  expect(screen.queryByText(/was not recorded\./)).toBeNull();
 });
 
 /** No Configuration column; continuation and prompt-overlay notes sit under the harness. */

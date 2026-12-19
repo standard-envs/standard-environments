@@ -45,7 +45,7 @@ function formatRetainedCost(
   if (metrics?.known_cost_usd != null) {
     return `$${metrics.known_cost_usd.toFixed(4)} recorded · partial`;
   }
-  return metrics?.pricing_basis?.startsWith("No matching") ? `${missing} · pricing unavailable` : missing;
+  return missing;
 }
 
 /** Label retained costs on run, trial and Run scores views, keeping "estimated";

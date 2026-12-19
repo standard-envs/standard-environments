@@ -17,7 +17,10 @@ from ge_api.services.evaluation_config import (
     same_judge_selectors,
     same_options,
 )
-from ge_cli_core.models.model_providers import MODEL_PROVIDERS
+from ge_cli_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    litellm_byok_provider_for_model,
+)
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.launch_options import LaunchOptionRefused
 from ge_core.harbor.provider_support import (
@@ -2523,3 +2526,52 @@ def test_antigravity_proxy_uses_the_recorded_cli_protocol(override):
     assert digest
     trial["agent_info"]["model_info"]["name"] = "other"
     assert resolved_config(trial, agent_proxy=True) is None
+
+
+_OWN_KEY_ROWS = [
+    row
+    for row in MODEL_PROVIDERS.values()
+    if litellm_byok_provider_for_model(row.harbor_model_name("m")) is row
+]
+
+
+@pytest.mark.parametrize("row", _OWN_KEY_ROWS, ids=lambda row: row.harbor_model_prefix)
+@pytest.mark.parametrize("harness", ("pi", "kimi-code", "openclaw", "vibe"))
+def test_an_own_key_run_stored_under_its_canonical_name_is_recorded(
+    harness: str, row
+) -> None:
+    """Ingest stores an own-key run as `<provider>/<model>` without the channel's prefix
+    (2026-12-18: trial ee5357ea on pi and Gradiated was refused as an agent option)."""
+    channel = gateway_channel_for(harness)
+    canonical = row.harbor_model_name(
+        "claude-haiku-5-5" if row.harbor_model_prefix == "anthropic" else "z-ai/glm-5.3"
+    )
+    agent_env = channel.runtime_env(key="unused", base_url="https://gateway.test")
+    agent_env[channel.api_key_env] = "[redacted:credential]"
+    trial = {
+        "agent_info": {
+            "name": harness,
+            "version": "1.10.0",
+            "model_info": {"name": canonical, "provider": row.harbor_model_prefix},
+        },
+        "config": {
+            "agent": {
+                "name": harness,
+                "model_name": canonical,
+                "env": agent_env,
+                "kwargs": channel.agent_kwargs_for(
+                    base_url="https://gateway.test", gateway_model=canonical
+                ),
+            }
+        },
+    }
+
+    projected = evaluation_config(
+        trial,
+        credential_source=CredentialSource.BYO_API_KEY,
+        resolved_model_name=canonical,
+        uses_gateway_route=True,
+    )
+
+    assert projected is not None
+    assert projected[0]["agent_options"] == {}

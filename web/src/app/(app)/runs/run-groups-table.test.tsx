@@ -425,7 +425,7 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   renderTable();
 
   expect(await screen.findByText("grok-build")).toBeInTheDocument();
-  expect(screen.getByText("openrouter/acme/model")).toBeInTheDocument();
+  expect(screen.getByText("acme/model")).toBeInTheDocument();
   expect(screen.getByText("deerflow")).toBeInTheDocument();
   expect(screen.getByText("1 of 3 tasks terminal")).toBeInTheDocument();
   expect(screen.getByText("4 rounds · pass@4 enabled")).toBeInTheDocument();
@@ -455,8 +455,8 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   );
 });
 
-/** A group counts its unrecorded scored trials by reason under its outcomes. */
-it("counts a group's scored trials no leaderboard can record, by reason, under its outcomes", async () => {
+/** A group with unrecorded scored trials shows its outcomes with no notice under them. */
+it("shows no leaderboard notice under a group's outcomes", async () => {
   // RunGroupRead.leaderboard_unrecorded, as `UnrecordedReasonCountRead.listed` orders it.
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire({
     leaderboard_unrecorded: [
@@ -467,9 +467,8 @@ it("counts a group's scored trials no leaderboard can record, by reason, under i
 
   fireEvent.click(await screen.findByText("63e9790c"));
 
-  expect(screen.getByText(/^Not on the leaderboard:/)).toHaveTextContent(
-    "How the run was paid for was not recorded. (2 trials)",
-  );
+  expect(screen.queryByText(/Not on the leaderboard/)).toBeNull();
+  expect(screen.queryByText(/was not recorded\./)).toBeNull();
 });
 
 /** A group whose scored trials all have a record shows no notice. */
@@ -520,7 +519,7 @@ it("shows a metadata line under a target for whatever the launch snapshot resolv
   ).toBeInTheDocument();
   // The unlaunched target names only its harness and model -- no line invented.
   expect(screen.getByText("deerflow")).toBeInTheDocument();
-  expect(screen.getByText("openrouter/acme/other")).toBeInTheDocument();
+  expect(screen.getByText("acme/other")).toBeInTheDocument();
 });
 
 it("hides a BYOK route prefix from target judge metadata", async () => {
@@ -550,7 +549,7 @@ it("hides a BYOK route prefix from target judge metadata", async () => {
   renderTable();
 
   expect(
-    await screen.findByText("judge anthropic/claude-haiku-5-5 · task_default"),
+    await screen.findByText("judge claude-haiku-5-5 · task_default"),
   ).toBeInTheDocument();
 });
 
@@ -841,8 +840,8 @@ it("presents graded cohort counts with the exact visible comparison inputs", asy
     await screen.findByText("3 graded runs · 2 contributors"),
   ).toBeVisible();
   expect(screen.getByText(taskSetDigest)).toBeVisible();
-  expect(screen.getByText("grok-build · openrouter/acme/model")).toBeVisible();
-  expect(screen.getByText("deerflow · openrouter/acme/other")).toBeVisible();
+  expect(screen.getByText("grok-build · acme/model")).toBeVisible();
+  expect(screen.getByText("deerflow · acme/other")).toBeVisible();
   expect(screen.getByText("Harbor n_attempts = 4")).toBeVisible();
   expect(screen.getByText("ge.comparison-fingerprint/v1")).toBeVisible();
   expect(screen.getByText(fingerprintDigest)).toBeVisible();

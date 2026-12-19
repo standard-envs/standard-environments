@@ -238,7 +238,7 @@ it("says a reference-solution refusal is a task defect", async () => {
 });
 
 /** The trial page header names why a scored trial has no leaderboard record. */
-it("says why a scored trial is not on the leaderboard", async () => {
+it("shows no leaderboard notice in a scored trial's header", async () => {
   // TrialRead.leaderboard_unrecorded, as `trial_read` sets it for a trial with no record.
   renderPage(TRIAL, undefined, {
     leaderboard_unrecorded: { reason: "agent_option_not_accepted", text: "The run used an agent option the leaderboard does not accept." },
@@ -247,9 +247,9 @@ it("says why a scored trial is not on the leaderboard", async () => {
     rewardsRead(String(url), [{ dimension: "reward", value: 1, status: "scored" }])
     ?? new Response("{}", { status: 404 }));
 
-  expect(await screen.findByText(/^Not on the leaderboard:/)).toHaveTextContent(
-    "Not on the leaderboard: The run used an agent option the leaderboard does not accept.",
-  );
+  await screen.findByRole("button", { name: "SE analyze" });
+  expect(screen.queryByText(/Not on the leaderboard/)).toBeNull();
+  expect(screen.queryByText(/agent option the leaderboard does not accept/)).toBeNull();
 });
 
 it("offers no SE analyze on a replay trial, which has no run of its own", async () => {

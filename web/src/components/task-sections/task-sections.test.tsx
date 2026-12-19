@@ -786,16 +786,15 @@ describe("TaskRunsSection", () => {
     expect(within(row).getByText("agent_environment_error")).toHaveAttribute("title", "step security: ApiOverloadedError: Command failed (exit 3)");
   });
 
-  /** The task page Runs table names why a scored trial has no record. */
-  it("says under a scored trial's outcome why no leaderboard records it", async () => {
+  /** The task page Runs table shows an unrecorded scored trial with no notice. */
+  it("shows no leaderboard notice under a scored trial's outcome", async () => {
     const unrecorded = { ...runs().items[1], trialId: "unrecorded-1", agent: "codex", reward: 1, leaderboardUnrecorded: { reason: "cli_version_missing", text: "The CLI or its version was not recorded." }, href: "/trials/unrecorded-1" };
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [unrecorded] });
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
     const row = (await screen.findByRole("link", { name: "Open codex run" })).closest("tr")!;
-    expect(within(row).getByText(/^Not on the leaderboard:/)).toHaveTextContent(
-      "Not on the leaderboard: The CLI or its version was not recorded.",
-    );
+    expect(within(row).queryByText(/Not on the leaderboard/)).toBeNull();
+    expect(within(row).queryByText(/was not recorded\./)).toBeNull();
   });
 
   it("shows one Harbor analysis at a time across run rows", async () => {

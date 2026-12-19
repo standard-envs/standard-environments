@@ -597,8 +597,8 @@ describe("RunsLists table", () => {
     expect(cancel).toHaveBeenCalled();
   });
 
-  /** The runs list status cell names why a finished run is off the leaderboard. */
-  it("says in the status cell why a finished run is not on the leaderboard", async () => {
+  /** A finished run off the leaderboard shows its status cell with no notice. */
+  it("shows no leaderboard notice in a finished run's status cell", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
       pageOf([
         run({
@@ -612,9 +612,9 @@ describe("RunsLists table", () => {
 
     renderRuns();
 
-    expect(
-      await screen.findByText(/^Not on the leaderboard:/),
-    ).toHaveTextContent("The judge's model was left to its CLI and never named. (1 trial)");
+    expect((await screen.findAllByRole("row")).length).toBeGreaterThan(1);
+    expect(screen.queryByText(/Not on the leaderboard/)).toBeNull();
+    expect(screen.queryByText(/never named/)).toBeNull();
   });
 
   it("offers one agent retry only for a typed retryable agent failure", async () => {

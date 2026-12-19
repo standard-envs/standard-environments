@@ -20,7 +20,11 @@ from ge_cli_core.models.job_env import (
     safe_job_env_selectors,
     with_default_judge_effort,
 )
-from ge_cli_core.models.model_providers import MODEL_PROVIDERS, JudgeSelector
+from ge_cli_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    JudgeSelector,
+    litellm_byok_provider_for_model,
+)
 from ge_cli_core.models.model_shapes import (
     is_own_key_judge_route,
     is_self_hosted_alias,
@@ -756,11 +760,20 @@ def _gateway_model(channel: GatewayChannel, requested_model: object) -> str | No
 
 
 def _stored_gateway_model(channel: GatewayChannel, requested: object) -> str | None:
-    """The gateway model a stored agent entry ran on: ingest stores a self-hosted run
-    under the model's own name, any other name still carries the channel's prefix."""
+    """The gateway model a stored agent entry ran on: ingest stores self-hosted and
+    own-key runs under their own name, any other still carries the channel's prefix."""
     if isinstance(requested, str) and is_self_hosted_model(requested):
         return requested
-    return _gateway_model(channel, requested)
+    gateway_model = _gateway_model(channel, requested)
+    route = (channel.harbor_model_prefix or "").partition("/")[0]
+    if (
+        gateway_model is None
+        and isinstance(requested, str)
+        and not (route and requested.startswith(f"{route}/"))
+        and litellm_byok_provider_for_model(requested) is not None
+    ):
+        return requested
+    return gateway_model
 
 
 def _recorded_channel(harness: str, agent: object) -> GatewayChannel:
