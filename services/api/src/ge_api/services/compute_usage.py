@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from enum import StrEnum
 from functools import cache
 from typing import Any, Protocol
@@ -34,6 +34,10 @@ from ge_api.db.tables import (
     ComputeUsageMonthLines,
     Organization,
     TransferUsageEvent,
+)
+from ge_api.services.compute_accounting import (
+    Markup,
+    current_compute_accounting,
 )
 from ge_core.metering.charges import charge_cents, transfer_charge_cents
 from ge_core.metering.cost_classes import CostClass
@@ -587,21 +591,8 @@ def user_paid(view: AttemptView) -> bool:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class Markup:
-    """The markup row prices are shown at."""
-
-    markup_id: UUID
-    multiplier: Decimal
-    effective_from: date
-
-    def price(self, cents: int) -> int:
-        """*cents* at this markup, whole cents half up."""
-        return int((cents * self.multiplier).quantize(Decimal(1), ROUND_HALF_UP))
-
-
-async def current_markup(session: AsyncSession, today: date) -> Markup | None:
-    """The markup row in effect *today*."""
+async def public_markup(session: AsyncSession, today: date) -> Markup | None:
+    """The stored public markup row in effect *today*, ignoring any bound policy."""
     row = await session.scalar(
         sa.select(ComputeMarkup)
         .where(ComputeMarkup.effective_from <= today)
@@ -613,6 +604,14 @@ async def current_markup(session: AsyncSession, today: date) -> Markup | None:
         if row
         else None
     )
+
+
+async def current_markup(session: AsyncSession, today: date) -> Markup | None:
+    """The markup row in effect *today*: the bound policy's, else the stored row."""
+    policy = current_compute_accounting()
+    if policy is not None:
+        return await policy.current_markup(session, today)
+    return await public_markup(session, today)
 
 
 def _month_bounds(month: str) -> tuple[datetime, datetime]:

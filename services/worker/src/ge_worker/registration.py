@@ -16,6 +16,7 @@ from ge_worker.settings import WorkerSettings
 
 if TYPE_CHECKING:
     from ge_api.main import OidcFactory
+    from ge_api.services.compute_accounting import ComputeAccounting
     from ge_api.services.launch_admission import LaunchAdmission
 
 
@@ -61,3 +62,4 @@ class WorkerOptions(TypedDict, total=False):
     factory: WorkerFactory
     oidc_factory: OidcFactory
     launch_admission: LaunchAdmission
+    compute_accounting: ComputeAccounting

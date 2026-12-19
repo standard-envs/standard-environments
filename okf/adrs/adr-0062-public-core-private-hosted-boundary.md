@@ -82,11 +82,21 @@ running product or its data.
      `cli.main(fork_admission=)` bind it per request or command, including the
      builder's inherited task context. With none bound the public build performs no
      lookup and adds no refusal.
+   - Compute pricing, markup, payer decisions and close accounting call
+     `ge_api.services.compute_accounting` (STA-1049). The policy receives the
+     caller's session and supplies launch rates, current markup, a payer decision
+     with its rule version, and the winning close's estimate and ledger/Stripe
+     accounting. Attempts, starts, closes and measurements stay public; with no
+     policy bound, the public pricing, markup, payer and close-accounting
+     functions run unchanged. Public reconciliation and backfill stay outside this
+     seam until STA-1049-PRIVATE replaces them.
 
    Transfer settlement still needs a separate interface.
    `record_transfer_event` in `services/api/src/ge_api/services/transfer_metering.py`
    records a transfer and posts its ledger debit in one call. STA-1050 keeps the byte
-   measurement public and moves transfer pricing and charges.
+   measurement public and moves transfer pricing and charges. Until then transfer
+   metering reads the stored public markup (`compute_usage.public_markup`), not a bound
+   `ComputeAccounting` policy.
 
 3. **Composition.** A private hosted repository pins a reviewed public commit in
    `core.lock`. Its build fetches that revision with the private source and the pinned
@@ -114,11 +124,13 @@ running product or its data.
    registrations. STA-1044 owns the private repository and pin, and STA-1046 owns
    web and Zero composition.
 
-   Pass the same `launch_admission=` callable to `ge_api.main.create_app`,
-   `ge_worker.main.main` and `ge_api.cli.main`. Each ASGI scope, worker or command
-   binds its policy for the duration of its work. Child tasks inherit the callable,
-   including those that open a fresh session. Omitting it keeps the
-   [prepaid gate](adr-0046-prepaid-launch-gate.md) during the transition.
+   Pass the same `launch_admission=` and `compute_accounting=` callables to
+   `ge_api.main.create_app`, `ge_worker.main.main` and `ge_api.cli.main`. Each ASGI
+   scope, worker or command binds both policies for the duration of its work. Child
+   tasks inherit them, including those that open a fresh session. Omitting
+   `launch_admission` keeps the
+   [prepaid gate](adr-0046-prepaid-launch-gate.md) during the transition; omitting
+   `compute_accounting` keeps public pricing and close accounting.
 
    Web and Zero build-time seams (STA-1046) keep core definitions in place and pair each
    surface with an empty extension module (`settings-extensions.ts`,

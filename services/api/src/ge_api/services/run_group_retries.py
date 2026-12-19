@@ -61,6 +61,7 @@ from ge_api.services.benchmark_access import (
     slot_version_readable,
 )
 from ge_api.services.campaign_cells import LIVE_STATUSES
+from ge_api.services.compute_accounting import payer_decision_for
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -163,7 +164,7 @@ from ge_core.harbor.regrade_policy import (
     source_agent_failure_refusal,
     source_agent_refusal,
 )
-from ge_core.metering.payer import AttemptOutcome, Payer, payer_for
+from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_core.models.credential import CredentialRole, provider_display_name
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
@@ -3252,7 +3253,7 @@ async def _create_run_group_attempt_replacement(
     )
     # The failed attempt's payer and organization, read before `source` may become the
     # run it clones.
-    payer = payer_for(AttemptOutcome.FAILED, source.failure_reason)
+    payer = payer_decision_for(AttemptOutcome.FAILED, source.failure_reason).payer
     admitted_organization = source.organization_id
     source_attempt_number = current.attempt_number
     cas_regrade = _is_grading_replacement(source.harbor_job_config)

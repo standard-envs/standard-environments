@@ -21,6 +21,10 @@ from ge_api.db.tables import (
     ComputeUsageClose,
     JobSubmission,
 )
+from ge_api.services.compute_accounting import (
+    PayerDecision,
+    compute_accounting_scope,
+)
 from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, Payer
 from ge_core.metering.usage import AmountKind, PriceSource, UsageSource
 from ge_core.ports.runner import RunStatus
@@ -745,6 +749,162 @@ async def test_usage_close_retries_a_failed_job_without_losing_its_mark(
     assert await close_terminal_attempts(session, no_report, end) == 1  # type: ignore[arg-type]
     assert session.closed_ids == {attempt.attempt_id}
     assert job.usage_close_pending is False
+
+
+async def test_bound_accounting_policy_drives_launch_and_close_and_unwinds() -> None:
+    """A bound policy supplies rates, payer and close accounting, then unwinds."""
+
+    class _Policy:
+        """Fixed policy used to observe recorder dispatch."""
+
+        def __init__(self) -> None:
+            """Set the fixed launch rates and counted hooks."""
+            self.launch = AsyncMock(return_value=(Decimal("100"), Decimal("125")))
+            self.close = AsyncMock(return_value=None)
+            self.payers: list[AttemptOutcome] = []
+
+        async def launch_rates(self, session, shape, started_at):
+            """Return the fixed launch rates."""
+            return await self.launch(session, shape, started_at)
+
+        async def current_markup(self, session, today):
+            """Return no markup in this test."""
+            return None
+
+        def payer_for(
+            self, outcome: AttemptOutcome, failure_reason: str | None = None
+        ) -> PayerDecision:
+            """Return the fixed payer decision and record the outcome asked."""
+            self.payers.append(outcome)
+            return PayerDecision(Payer.PLATFORM, "test-version")
+
+        async def record_close_accounting(self, *args, **kwargs) -> None:
+            """Record the call on the counted stub."""
+            await self.close(*args, **kwargs)
+
+    policy = _Policy()
+    launch_session = _FakeSession(prices=BASE_PRICES)
+    with compute_accounting_scope(policy):
+        await record_launch(launch_session, _batch_launch())  # type: ignore[arg-type]
+
+    _, _, params = launch_session.inserts[0]
+    assert params["cost_micros_per_second"] == Decimal("100")
+    assert params["charge_micros_per_second"] == Decimal("125")
+    assert policy.launch.await_count == 1
+    assert policy.launch.await_args.args[0] is launch_session
+    assert policy.launch.await_args.args[2] == LAUNCH_AT
+
+    attempt = _attempt_orm(cost_rate=Decimal("100"), charge_rate=Decimal("125"))
+    close_session = _FakeSession(attempts={attempt.attempt_key: attempt})
+    with compute_accounting_scope(policy):
+        first = await record_close(
+            close_session,  # type: ignore[arg-type]
+            attempt.attempt_key,
+            running_at=LAUNCH_AT,
+            ended_at=LAUNCH_AT + timedelta(seconds=60),
+            outcome=AttemptOutcome.COMPLETED,
+        )
+        second = await record_close(
+            close_session,  # type: ignore[arg-type]
+            attempt.attempt_key,
+            running_at=LAUNCH_AT,
+            ended_at=LAUNCH_AT + timedelta(seconds=60),
+            outcome=AttemptOutcome.COMPLETED,
+        )
+    assert first is True and second is True
+    close_insert = next(
+        params
+        for table, _, params in close_session.inserts
+        if table == "compute_usage_closes"
+    )
+    assert close_insert["payer"] is Payer.PLATFORM
+    assert close_insert["payer_rule_version"] == "test-version"
+    assert policy.close.await_count == 1
+    kwargs = policy.close.await_args.kwargs
+    assert kwargs["payer"] is Payer.PLATFORM
+    assert kwargs["running_at"] == LAUNCH_AT
+    assert kwargs["ended_at"] == LAUNCH_AT + timedelta(seconds=60)
+    assert _estimate_rows(close_session) == []
+
+    never = _attempt_orm(
+        attempt_key="ge-job-never",
+        user_id=None,
+        cost_rate=Decimal("100"),
+        charge_rate=Decimal("125"),
+    )
+    never_session = _FakeSession(attempts={never.attempt_key: never})
+    with compute_accounting_scope(policy):
+        await record_close(
+            never_session,  # type: ignore[arg-type]
+            never.attempt_key,
+            running_at=None,
+            ended_at=LAUNCH_AT,
+            outcome=AttemptOutcome.FAILED,
+            failure_reason="platform_failure",
+        )
+    assert policy.payers == [
+        AttemptOutcome.COMPLETED,
+        AttemptOutcome.COMPLETED,
+        AttemptOutcome.NEVER_STARTED,
+    ]
+
+    default_session = _FakeSession(
+        prices=BASE_PRICES,
+        markup=ComputeMarkup(
+            markup_id=uuid4(), multiplier=Decimal("2.0"), effective_from=AUG
+        ),
+    )
+    await record_launch(default_session, _batch_launch())  # type: ignore[arg-type]
+    _, _, default_params = default_session.inserts[0]
+    assert default_params["cost_micros_per_second"] == Decimal("560")
+    assert default_params["charge_micros_per_second"] == Decimal("1120")
+
+
+async def test_default_rates_survive_launch_unpriced_close_and_markup_boundary() -> (
+    None
+):
+    """Unbound pricing keeps fixed launch, close, unpriced and boundary values."""
+    before = ComputeMarkup(
+        markup_id=uuid4(), multiplier=Decimal("2.0"), effective_from=AUG
+    )
+    after = ComputeMarkup(
+        markup_id=uuid4(),
+        multiplier=Decimal("3.0"),
+        effective_from=date(2026, 10, 20),
+    )
+    launch_session = _FakeSession(prices=BASE_PRICES, markups=[before, after])
+    await record_launch(launch_session, _batch_launch())  # type: ignore[arg-type]
+    _, _, params = launch_session.inserts[0]
+    assert params["cost_micros_per_second"] == Decimal("560")
+    assert params["charge_micros_per_second"] == Decimal("1120")
+
+    boundary_at = datetime(2026, 10, 21, 0, 0, tzinfo=UTC)
+    attempt = _attempt_orm(
+        cost_rate=params["cost_micros_per_second"],
+        charge_rate=params["charge_micros_per_second"],
+    )
+    close_session = _FakeSession(
+        markups=[before, after], attempts={attempt.attempt_key: attempt}
+    )
+    await record_close(
+        close_session,  # type: ignore[arg-type]
+        attempt.attempt_key,
+        running_at=boundary_at - timedelta(seconds=60),
+        ended_at=boundary_at,
+        outcome=AttemptOutcome.COMPLETED,
+    )
+    assert not any("compute_markups" in s for s in close_session.selects)
+    _, rows = _estimate_rows(close_session)[0]
+    assert rows[0]["cents"] == 3
+
+    unpriced = _FakeSession(prices=BASE_PRICES)
+    await record_launch(
+        unpriced,  # type: ignore[arg-type]
+        _batch_launch(region="europe-west1"),
+    )
+    _, _, unpriced_params = unpriced.inserts[0]
+    assert unpriced_params["cost_micros_per_second"] is None
+    assert unpriced_params["charge_micros_per_second"] is None
 
 
 async def test_worker_pricing_preserves_compute_price_source_precedence() -> None:
