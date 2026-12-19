@@ -280,6 +280,26 @@ it("selects an owned shared org on Checkout success return, confirms strictly on
   expect(billing.confirmStripeCheckout).toHaveBeenCalledTimes(1);
 });
 
+it("refreshes the balance when a completed confirmation lands after Charges unmounted", /** A remounted card must not keep the pre-credit REST balance. */ async () => {
+  data.organizations = [
+    { organizationId: "personal", kind: "personal", role: "owner", name: "Personal" },
+    { organizationId: "org", kind: "shared", role: "owner", name: "Team" },
+  ];
+  nav.search = new URLSearchParams("section=charges&org=org&checkout=success&session_id=cs_late");
+  let finish: (result: { checkoutSessionId: string; status: string }) => void = () => {};
+  billing.confirmStripeCheckout.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+
+  const { unmount } = renderCharges();
+  await waitFor(/** Wait for the one-shot confirmation to start. */ () => {
+    expect(billing.confirmStripeCheckout).toHaveBeenCalledWith("org", "cs_late");
+  });
+  unmount();
+  finish({ checkoutSessionId: "cs_late", status: "completed" });
+  await waitFor(/** Wait for the late result to refresh the balance. */ () => {
+    expect(billing.invalidateOrganizationBalance).toHaveBeenCalledWith(queryClient, "me", "org");
+  });
+});
+
 it("refuses to confirm a Checkout return for an unowned organization and still strips query params", /** Enforce return-URL org ownership validation before confirm. */ async () => {
   data.organizations = [
     { organizationId: "personal", kind: "personal", role: "owner", name: "Personal" },

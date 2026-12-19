@@ -1,0 +1,7 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/agent2-T29"
+  at: "2026-12-19T10:50:26.120309Z"
+  kind: reread
+  status: pass
+  method: "Read lines 668-678 of the note (the Settings \u2192 Charges Balance card paragraph at 675) and web/src/app/(app)/settings/charges.tsx lines 86-113 in this worktree; the added clause matches charges.tsx:94 (invalidation before the mounted guard) and :95-110 (every notice behind the guard). The rest of the note was not read."
+  details: "Balance card sentence now says the return confirmation refreshes the REST balance on a completed result after unmount and shows its notice only while mounted."

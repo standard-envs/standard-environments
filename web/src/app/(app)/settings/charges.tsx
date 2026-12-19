@@ -91,10 +91,10 @@ function AccountCharges({ viewer, email }: { viewer: string; email?: string | nu
     confirmedSessions.current.add(sessionIdParam);
     void confirmStripeCheckout(matchedReturnOrgId, sessionIdParam).then(
       /** Show the settled status and refresh REST balance fallback when completed. */ (result) => {
+        if (result.status === "completed") void invalidateOrganizationBalance(queryClient, viewer, matchedReturnOrgId);
         if (!mounted.current) return;
         if (result.status === "completed") {
           setNotice({ organizationId: matchedReturnOrgId, tone: "ok", message: "Credit added." });
-          void invalidateOrganizationBalance(queryClient, viewer, matchedReturnOrgId);
         } else if (result.status === "expired") {
           setNotice({ organizationId: matchedReturnOrgId, tone: "warn", message: "Checkout session expired." });
         } else {
