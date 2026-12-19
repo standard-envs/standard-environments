@@ -1008,7 +1008,9 @@ with an enrolled charge inserts a pending delivery and sends the notice in
 the same commit. The consumer reads the pending index on wake or reconnect.
 With an empty queue it waits for an event. With future retries it also waits
 for the first stored retry time. The existing `remote-lane-reconcile` step
-probes the pending index for due deliveries and resends a notice if needed.
+probes the pending index for due deliveries and resends a notice if needed
+(or runs the steps supplied via `WorkerRegistration.usage_delivery_recovery`
+when set, skipping the built-in wake).
 
 ## Browser: one EventSource, many queries
 

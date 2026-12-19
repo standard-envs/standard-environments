@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "agent9/sta-1053-worker-usage-delivery-seam"
+  at: "2026-12-19T04:23:17.800163Z"
+  kind: reread
+  status: pass
+  method: "Printed and re-read the edited passages of adr-0062 (L119-131), worker-loop.md (L500-516), temporal-orchestration.md (L481-493), adr-0047 (L66-76), and live-events.md (L1005-1016) against registration.py (L53-66), main.py (L946-960,1184-1194), activities.py (L803-836), and service.py (L9178-9189). The rest of each note was not read."
+  details: "usage_delivery_consumers and usage_delivery_recovery on WorkerRegistration replace the built-in Stripe usage drain and reconcile wake on control; leaving either None keeps the built-in behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-1053-worker-usage-delivery-seam"
+  at: "2026-12-19T04:23:17.800163Z"
+  kind: reread
+  status: pass
+  method: "Printed and re-read the edited passages of adr-0062 (L119-131), worker-loop.md (L500-516), temporal-orchestration.md (L481-493), adr-0047 (L66-76), and live-events.md (L1005-1016) against registration.py (L53-66), main.py (L946-960,1184-1194), activities.py (L803-836), and service.py (L9178-9189). The rest of each note was not read."
+  details: "usage_delivery_consumers and usage_delivery_recovery on WorkerRegistration replace the built-in Stripe usage drain and reconcile wake on control; leaving either None keeps the built-in behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9/sta-1053-worker-usage-delivery-seam"
+  at: "2026-12-19T04:23:17.800163Z"
+  kind: reread
+  status: pass
+  method: "Printed and re-read the edited passages of adr-0062 (L119-131), worker-loop.md (L500-516), temporal-orchestration.md (L481-493), adr-0047 (L66-76), and live-events.md (L1005-1016) against registration.py (L53-66), main.py (L946-960,1184-1194), activities.py (L803-836), and service.py (L9178-9189). The rest of each note was not read."
+  details: "usage_delivery_consumers and usage_delivery_recovery on WorkerRegistration replace the built-in Stripe usage drain and reconcile wake on control; leaving either None keeps the built-in behavior."
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "agent9/sta-1053-worker-usage-delivery-seam"
+  at: "2026-12-19T04:23:17.800163Z"
+  kind: reread
+  status: pass
+  method: "Printed and re-read the edited passages of adr-0062 (L119-131), worker-loop.md (L500-516), temporal-orchestration.md (L481-493), adr-0047 (L66-76), and live-events.md (L1005-1016) against registration.py (L53-66), main.py (L946-960,1184-1194), activities.py (L803-836), and service.py (L9178-9189). The rest of each note was not read."
+  details: "usage_delivery_consumers and usage_delivery_recovery on WorkerRegistration replace the built-in Stripe usage drain and reconcile wake on control; leaving either None keeps the built-in behavior."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-1053-worker-usage-delivery-seam"
+  at: "2026-12-19T04:23:17.800163Z"
+  kind: reread
+  status: pass
+  method: "Printed and re-read the edited passages of adr-0062 (L119-131), worker-loop.md (L500-516), temporal-orchestration.md (L481-493), adr-0047 (L66-76), and live-events.md (L1005-1016) against registration.py (L53-66), main.py (L946-960,1184-1194), activities.py (L803-836), and service.py (L9178-9189). The rest of each note was not read."
+  details: "usage_delivery_consumers and usage_delivery_recovery on WorkerRegistration replace the built-in Stripe usage drain and reconcile wake on control; leaving either None keeps the built-in behavior."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-1053-worker-usage-delivery-seam"
+  at: "2026-12-19T04:24:32.900891Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped okf/architectures/in-app-docs.md and okf/architectures/capacity-model.md for stripe_usage|usage_delivery|WorkerRegistration|reconcile_remote_lanes|Stripe usage|stripe_meter (0 matches). Neither note was read; both appeared only as dependents of live-events.md and temporal-orchestration.md."
+  details: "Dependency-only check: no Stripe usage delivery or WorkerRegistration references in either dependent note."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent9/sta-1053-worker-usage-delivery-seam"
+  at: "2026-12-19T04:24:32.900891Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped okf/architectures/in-app-docs.md and okf/architectures/capacity-model.md for stripe_usage|usage_delivery|WorkerRegistration|reconcile_remote_lanes|Stripe usage|stripe_meter (0 matches). Neither note was read; both appeared only as dependents of live-events.md and temporal-orchestration.md."
+  details: "Dependency-only check: no Stripe usage delivery or WorkerRegistration references in either dependent note."

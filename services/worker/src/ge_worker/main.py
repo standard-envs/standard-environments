@@ -660,6 +660,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
             temporal,
             recovery=control.recovery,
             identity_recovery=control.identity_recovery,
+            usage_delivery_recovery=control.usage_delivery_recovery,
             host_queue=host_queue_for(
                 settings, temporal, get_settings().runner_work_dir
             ),
@@ -944,7 +945,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                 else None
             )
             stripe_usage = None
-            if "control" in queues:
+            if "control" in queues and control.usage_delivery_consumers is None:
                 if settings.stripe_usage_enabled:
                     stripe_usage = asyncio.create_task(
                         _supervise_stripe_usage_drain(sessionmaker, settings, stop)
@@ -1184,6 +1185,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                 (name, asyncio.create_task(_consume(consume, stop)))
                 for name, consume in (
                     *(expiry_consumers if "control" in queues else ()),
+                    *(control.usage_delivery_consumers or ()),
                     *control.consumers,
                 )
             ]
