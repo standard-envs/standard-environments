@@ -44,16 +44,10 @@ CATALOG_CONTEXT_WINDOWS = "context_windows"
 #: The launch option that names a run's reasoning level.
 EFFORT_OPTION = "reasoning_effort"
 #: Gateway providers accepting each harness-declared launch option: every registry row,
-#: as each route carries the level (wire check 2026-12-19); the model's tiers bound it.
+#: since every route carries the level upstream (wire check 2026-12-19).
 GATEWAY_OPTION_PROVIDERS = {
     EFFORT_OPTION: tuple(
-        dict.fromkeys(
-            str(name)
-            for row in MODEL_PROVIDERS.values()
-            # The page names a route by credential provider, admission by model prefix.
-            for name in (row.credential_provider, row.harbor_model_prefix)
-            if name
-        )
+        dict.fromkeys(str(row.credential_provider) for row in MODEL_PROVIDERS.values())
     )
 }
 #: Free strings an agent hands to the model untouched (mini-swe-agent, swe-agent):

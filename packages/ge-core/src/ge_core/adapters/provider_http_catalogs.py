@@ -372,6 +372,7 @@ class _HttpCatalog:
             provider_model_id=model_id,
             harbor_model_name=self._provider.harbor_model_name(model_id),
             display_name=display_name or model_id,
+            provider=self._provider.credential_provider,
         )
 
     def _unavailable(

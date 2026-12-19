@@ -241,14 +241,13 @@ def test_a_free_string_effort_takes_the_picked_models_tiers(harness: str) -> Non
     assert effort.kind == "enum"
     assert effort.catalog_field == "efforts"
     assert effort.choices == ()
-    # Self-hosted routes: the page names `self_hosted`, admission the `openai` prefix.
     assert {
         "openrouter",
         "deepseek",
         "gradiated",
         "cheaperinference",
-        "self_hosted",
         "openai",
+        "anthropic",
     } <= set(effort.gateway_providers)
 
 

@@ -869,9 +869,10 @@ option into an enum over `effort_values`, and a picked catalog model narrows it
 further at admission. Since 2026-10-12, bounded reasoning options publish
 `gateway_providers: ["openrouter"]`; gateway admission also requires the picked
 model's fresh catalog to offer that effort. Since 2026-12-19 (ADR-0068) the list holds every
-provider row's credential provider and model prefix, so DeepSeek, Gradiated, CheaperInference,
-OpenAI, Anthropic and self-hosted routes take a level too, and an own-key route checks it
-against its key's listing (`gateway_option_models(credential=...)`). Since 2026-10-28,
+provider row's credential provider, so CheaperInference, DeepSeek and Gradiated routes take a
+level too; OpenAI, Anthropic and Google listings carry no tiers and self-hosted routes are left
+out. An own-key route with no fresh public list reads its key's listing, the one pricing kept
+(`gateway_option_models(credential=...)`), for runs and Harbor Checks alike. Since 2026-10-28,
 mini-swe-agent, swe-agent, openhands, openhands-sdk, aider and computer-1 offer
 `reasoning_effort` too. Harbor declares it as a free string because each hands the value
 to the model as given, so `PASSTHROUGH_CATALOG_BINDINGS` binds it to the picked model's

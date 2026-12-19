@@ -443,6 +443,8 @@ async def test_deepseek_catalog_reads_the_recorded_models_body() -> None:
     ]
     assert all(m.efforts == ("low", "high", "max") for m in result.models)
     assert all(m.default_effort == "high" for m in result.models)
+    # The page offers a gateway route's tiers only to a row naming its provider.
+    assert {m.provider for m in result.models} == {"deepseek"}
     # Peak cache-hit rates from DeepSeek's pricing page, read 2026-10-18.
     assert [m.price.input_cache_read_usd_per_token for m in result.models] == [
         Decimal("0.006") / 1_000_000,

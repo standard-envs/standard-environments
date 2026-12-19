@@ -1492,6 +1492,8 @@ async def admit_own_key_price(
         if admission is not None
         else None,
     )
+    if admission is not None and catalog.freshness is CatalogFreshness.FRESH:
+        admission.keep_own_key_listing(row.id, ref, catalog)
     await session.refresh(credential)
     if (
         credential_health(credential) not in RUNNABLE_HEALTH
@@ -3844,6 +3846,12 @@ class ModelAdmission:
         """Reuse the listing for children admitted on the same credential."""
         return self._own_key_listings.get((provider_id, ref))
 
+    def keep_own_key_listing(
+        self, provider_id: str, ref: ModelCredentialRef, listing: ModelCatalog
+    ) -> None:
+        """Keep a listing pricing read, so option admission does not list it again."""
+        self._own_key_listings.setdefault((provider_id, ref), listing)
+
     async def own_key_public_catalog(
         self, session: AsyncSession, catalogs: ModelCatalogService
     ) -> ModelCatalog:
@@ -4009,7 +4017,7 @@ async def gateway_option_models(
     credential: ModelCredentialRef | None = None,
 ) -> tuple[CatalogModel, ...]:
     """The routed model's fresh catalog rows a gateway route admits launch options
-    against, an own-key route's from its *credential*'s listing."""
+    against; an own-key route with no fresh public list reads its *credential*'s."""
     gateway_provider, _, _ = gateway_model.partition("/")
     try:
         gateway_options = user_facing_launch_options(agent)
@@ -4028,10 +4036,12 @@ async def gateway_option_models(
     ):
         raise JobSubmissionRefused("this gateway route does not accept launch options")
     admission = admission or ModelAdmission()
-    if credential is None:
-        gateway_catalog = await admission.catalog(session, catalogs, gateway_provider)
-    else:
-        # The key's listing priced this route (`admit_own_key_price`); no public one.
+    gateway_catalog = await admission.catalog(session, catalogs, gateway_provider)
+    if (
+        credential is not None
+        and gateway_catalog.freshness is not CatalogFreshness.FRESH
+    ):
+        # Reuse the listing that priced this route (`admit_own_key_price`).
         gateway_catalog = admission.own_key_listing(
             gateway_provider, credential
         ) or await catalogs.own_key_listing(
