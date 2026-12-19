@@ -19,3 +19,10 @@
   status: pass
   method: "Read registration.py identity fields, main.py identity startup selection, activities.py _reconcile_steps, and the edited passages of adr-0062, worker-loop.md and workos-identity-lifecycle.md against them. The rest of each note was not read."
   details: "identity_startup and identity_recovery on WorkerRegistration replace the built-in identity startup pass and the workos_deletions and workos_revocations reconcile steps; leaving either unset keeps it."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent8/sta-1056-worker-hook"
+  at: "2026-12-19T00:02:43.429260Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-32 row's mitigation sentence against activities.py _reconcile_steps and main.py's identity startup selection. The rest of the note was not read."
+  details: "TM-32 now says a worker registration's identity_startup and identity_recovery replace the startup pass and the two reconcile steps on the control queue of a deployment that sets them."
