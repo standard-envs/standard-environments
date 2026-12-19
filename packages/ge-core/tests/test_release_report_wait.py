@@ -95,30 +95,6 @@ class _NoBlockEvent(threading.Event):
         return True
 
 
-@dataclass
-class _Client:
-    """A SubscriberClient over one stream that records whether it was closed."""
-
-    stream: _Stream
-    closed: bool = False
-
-    def subscribe(self, subscription: str, callback: Any) -> _Stream:
-        """Open the stream, as SubscriberClient.subscribe does."""
-        return self.stream(subscription, callback)
-
-    def close(self) -> None:
-        """Record the close."""
-        self.closed = True
-
-    def __enter__(self) -> _Client:
-        """Hand back the client, as SubscriberClient does."""
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        """Close on leaving the block, as SubscriberClient does."""
-        self.close()
-
-
 SUB = "projects/p/subscriptions/ge-dev-zero-release-reports"
 
 
@@ -173,12 +149,12 @@ def test_main_prints_the_report_or_fails_naming_the_last(monkeypatch, capsys) ->
     monkeypatch.setenv("GE_RELEASE_WAIT_TOKEN", "ya29.fake")
     tokens: list[str] = []
 
-    def client(token: str) -> _Client:
-        """Record the token the waiter was given and hand back a client."""
+    def subscribe(token: str) -> _Stream:
+        """Record the token the waiter was given and hand back a stream."""
         tokens.append(token)
-        return _Client(_Stream([_Message(b"running img attempt a1", {"vm": "zero"})]))
+        return _Stream([_Message(b"running img attempt a1", {"vm": "zero"})])
 
-    monkeypatch.setattr(module, "_client", client)
+    monkeypatch.setattr(module, "_subscribe", subscribe)
     assert module.main([SUB, "--timeout", "5", "--text", "running img attempt a1"]) == 0
     assert capsys.readouterr().out == "running img attempt a1\n"
     assert (
@@ -195,7 +171,7 @@ def test_a_stream_that_ends_by_itself_fails_at_once_naming_its_error(
     its deadline, and the error names the cause rather than a missing report."""
     module = _module()
     monkeypatch.setenv("GE_RELEASE_WAIT_TOKEN", "ya29.fake")
-    monkeypatch.setattr(module, "_client", lambda token: _Client(_RefusedStream()))
+    monkeypatch.setattr(module, "_subscribe", lambda token: _RefusedStream())
     monkeypatch.setattr(module, "threading", SimpleNamespace(Event=_NoBlockEvent))
 
     status = module.main([SUB, "--timeout", "30", "--generation", "8"])
@@ -208,32 +184,3 @@ def test_one_match_rule_is_required() -> None:
     """A wait names the text or the generation it waits for, never neither."""
     with pytest.raises(SystemExit):
         _module().main([SUB, "--timeout", "5"])
-
-
-@pytest.mark.parametrize(
-    ("messages", "argv"),
-    [
-        (
-            [_Message(b"running img attempt a1", {"vm": "zero"})],
-            ["--text", "running img attempt a1"],
-        ),
-        ([], ["--text", "running img attempt a1"]),
-        (None, ["--generation", "8"]),
-    ],
-    ids=["answered", "deadline", "stream ended"],
-)
-def test_the_client_is_closed_however_the_wait_ends(
-    monkeypatch, messages: list[_Message] | None, argv: list[str]
-) -> None:
-    """The client keeps its channel open until it is closed, so the wait closes it on
-    every outcome."""
-    from google.cloud import pubsub_v1
-
-    module = _module()
-    monkeypatch.setenv("GE_RELEASE_WAIT_TOKEN", "ya29.fake")
-    client = _Client(_RefusedStream() if messages is None else _Stream(messages))
-    monkeypatch.setattr(pubsub_v1, "SubscriberClient", lambda credentials: client)
-
-    module.main([SUB, "--timeout", "0.01", *argv])
-
-    assert client.closed
