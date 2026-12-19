@@ -1516,7 +1516,8 @@ authorization and durable evidence rules.
   reconcile. Private recovery writes add no Zero event or timer.
   Control workers also run one
   full `reconcile_campaigns`, `sync_workos_identities` and harness release sync passes asynchronously
-  at startup (with failure-only backoff), and supervise `invitation_expiries` to delete expired
+  at startup (with failure-only backoff), and supervise `invitation_expiries` (replaced
+  by a registration's `invitation_expiries`, STA-1057) to delete expired
   `people_invitations` at their stored `expires_at` via `pg_notify('ge_worker_queues', 'queue:invitation-expiry')`.
   `plugin-trigger-renew` moved to `ge_worker.plugin_triggers.trigger_renewals`, which runs one loop
   per plugin: it wakes at that plugin's stored `renew-at` deadline (`RENEW_AT_KEY`) or on its own

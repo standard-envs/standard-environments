@@ -44,7 +44,7 @@ async def lifecycle(monkeypatch, tmp_path):
         identity=SimpleNamespace(workos_client_id=None),
         gcpbatch=GcpBatchSettings(),
     )
-    api = ApiSettings(
+    api = ApiSettings(  # type: ignore[call-arg]  # pydantic-settings reads _env_file
         _env_file=None,
         database_url="postgresql+asyncpg://ge:ge@localhost:5432/ge_test_t14b_lifecycle",
         cloud_sql_instance="",
@@ -262,7 +262,7 @@ async def lifecycle(monkeypatch, tmp_path):
 async def test_schema_refusal_does_not_initialize_listener(lifecycle, monkeypatch):
     """Schema admission precedes listener construction and releases the lock."""
     failure = WorkerFailFast("schema refused")
-    main.assert_database_schema_current.side_effect = failure
+    cast(AsyncMock, main.assert_database_schema_current).side_effect = failure
     constructor = Mock()
     monkeypatch.setattr(main, "TaskShareAuthorizationListener", constructor)
 
@@ -536,7 +536,9 @@ async def test_the_control_worker_gives_the_record_refresh_the_secret_store(
         await asyncio.wait_for(running, 2)
         records_refresh.assert_awaited_once()
         assert (
-            records_refresh.await_args.kwargs["secrets"] is lifecycle.services.secrets
+            records_refresh.await_args is not None
+            and records_refresh.await_args.kwargs["secrets"]
+            is lifecycle.services.secrets
         )
     finally:
         if not running.done():
@@ -689,7 +691,13 @@ async def test_a_failed_rekey_is_retried_after_backoff_until_it_moves(
 
     caplog.set_level(logging.INFO, logger="ge_worker")
     sessionmaker = object()
-    await asyncio.wait_for(main._rekey_recent_trials_at_start(sessionmaker, wait), 2)
+    await asyncio.wait_for(
+        main._rekey_recent_trials_at_start(
+            sessionmaker,  # type: ignore[arg-type]
+            wait,
+        ),
+        2,
+    )
     assert rekey.await_count == 3
     assert all(call.args == (sessionmaker,) for call in rekey.await_args_list)
     assert waits == [5, 10]
@@ -747,7 +755,13 @@ async def test_a_failed_listing_ask_is_retried_after_backoff_until_it_asks(
 
     caplog.set_level(logging.INFO, logger="ge_worker")
     sessionmaker = object()
-    await asyncio.wait_for(main._ask_unsourced_listings(sessionmaker, wait), 2)
+    await asyncio.wait_for(
+        main._ask_unsourced_listings(
+            sessionmaker,  # type: ignore[arg-type]
+            wait,
+        ),
+        2,
+    )
     assert asks.await_count == 6
     assert all(call.args == (sessionmaker,) for call in asks.await_args_list)
     assert waits == [5, 10, 20, 30, 30]
@@ -769,7 +783,9 @@ async def test_a_listing_ask_cancelled_during_its_backoff_exits_clean(monkeypatc
         waiting.set()
         await asyncio.Event().wait()
 
-    task = asyncio.create_task(main._ask_unsourced_listings(object(), wait))
+    task = asyncio.create_task(
+        main._ask_unsourced_listings(object(), wait)  # type: ignore[arg-type]
+    )
     await asyncio.wait_for(waiting.wait(), 2)
     task.cancel()
     finished = await asyncio.gather(task, return_exceptions=True)
@@ -1610,11 +1626,110 @@ async def test_identity_startup_replacement(lifecycle, monkeypatch, replacement)
     assert ran == (["replacement"] if replacement == "one" else [])
 
 
-async def _serve_until_entered(lifecycle, factory=None):
+def _record_consumers(monkeypatch) -> tuple[list, asyncio.Event]:
+    """The callback of each task the worker creates, in order."""
+    order: list = []
+    seen = asyncio.Event()
+    created = asyncio.create_task
+
+    def record(coroutine, **kwargs):
+        """Keep the callback while its frame is still alive."""
+        local = coroutine.cr_frame.f_locals
+        callback = local.get("consumer", local.get("func", local.get("self")))
+        order.append((coroutine.cr_code.co_name, getattr(callback, "func", callback)))
+        if coroutine.cr_code.co_name == "_consume":
+            seen.set()
+        return created(coroutine, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_task", record)
+    return order, seen
+
+
+def _names(started: list) -> list:
+    """The coroutine name, or the wrapped callback's name for a partial."""
+    return [
+        callback.__name__ if name == "partial" and callback is not None else name
+        for name, callback in started
+    ]
+
+
+def _supervised(started: list) -> list:
+    """The callbacks the worker supervises through its consumer wrapper."""
+    return [
+        callback.__name__
+        for name, callback in started
+        if name == "_consume" and callback is not None
+    ]
+
+
+async def test_invitation_expiry_order(lifecycle, monkeypatch):
+    """Omitting the field keeps the built-in consumer between its neighbours."""
+    order, seen = _record_consumers(monkeypatch)
+    await _serve_until_entered(lifecycle, seen=seen)
+    assert _supervised(order) == ["wait_for_shutdown"]
+
+
+@pytest.mark.parametrize("replacement", ["one", "none"])
+async def test_invitation_expiry_replacement(lifecycle, monkeypatch, replacement):
+    """A tuple replaces the built-in consumer, and () starts none in its slot."""
+    order, seen = _record_consumers(monkeypatch)
+    ran: list[str] = []
+    if replacement == "none":
+        monkeypatch.setattr(
+            "ge_api.services.campaign_expiry.campaign_expiries",
+            AsyncMock(side_effect=lambda *_args, **_kwargs: seen.set()),
+        )
+
+    async def once(stop):
+        """Record that the replacement ran, then wait for shutdown."""
+        ran.append("replacement")
+        await stop.wait()
+
+    registered = (("replacement", once),) if replacement == "one" else ()
+
+    @asynccontextmanager
+    async def bind(_context):
+        """Replace the built-in invitation expiry consumer."""
+        yield WorkerRegistration(invitation_expiries=registered)
+
+    await _serve_until_entered(lifecycle, bind, seen=seen)
+    supervised = _supervised(order)
+    assert supervised == (["once"] if replacement == "one" else [])
+    assert "invitation_expiries" not in supervised
+    assert ran == (["replacement"] if replacement == "one" else [])
+
+
+@pytest.mark.parametrize("scope", ["host", "scores"])
+async def test_invitation_expiry_stays_off_a_non_control_worker(
+    lifecycle, monkeypatch, scope
+):
+    """A worker that does not serve control starts no expiry consumer."""
+    order, _seen = _record_consumers(monkeypatch)
+    lifecycle.settings.serves = [scope]
+
+    async def once(stop):
+        """A replacement that must not start off the control queue."""
+        await stop.wait()
+
+    @asynccontextmanager
+    async def bind(_context):
+        """Offer a replacement the non-control worker must ignore."""
+        yield WorkerRegistration(invitation_expiries=(("replacement", once),))
+
+    await _serve_until_entered(lifecycle, bind)
+    names = _names(order)
+    assert "invitation_expiries" not in names and "wait_for_shutdown" not in names
+    assert "once" not in names
+    assert "relay_lapses" not in names and "agent_verdict_rows" not in names
+
+
+async def _serve_until_entered(lifecycle, factory=None, seen=None):
     """Serve until the worker enters, then stop it."""
     running = asyncio.create_task(main.serve(lifecycle.settings, factory=factory))
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        if seen is not None:
+            await asyncio.wait_for(seen.wait(), 2)
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
     finally:

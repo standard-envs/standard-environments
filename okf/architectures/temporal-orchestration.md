@@ -669,7 +669,8 @@ a stack reading that subscription. The weekly vault orphan sweep (`secret-gc`) w
 on 2026-12-07 (STA-576; see Gateway cleanup), so the reconcile is the only periodic row left. The trigger renewal (`plugin-trigger-renew`) is retired into `ge_worker.plugin_triggers.trigger_renewals` on `QUEUE_CHANNEL` (one loop per plugin at its `RENEW_AT_KEY` deadline, with `JobService.renew_plugin_triggers` kept callable for open `HousekeepingWorkflow` runs). Note that
 `workos-identity` is retired (STA-577) into control-worker startup
 (`sync_workos_identities`) plus `remote-lane-reconcile`'s `workos_deletions` and
-`workos_revocations` steps (with `invitation_expiries` deleting expired `people_invitations` at
+`workos_revocations` steps (with `invitation_expiries`, replaced by a registration's
+`invitation_expiries` (STA-1057), deleting expired `people_invitations` at
 their stored `expires_at` and webhooks refreshing profiles and invitations on change),
 `campaign-reconcile` is retired into startup plus `remote-lane-reconcile`'s `campaigns`
 step (deadlines live in `campaign_expiries` and follow/publish asks in `campaign_follows`),

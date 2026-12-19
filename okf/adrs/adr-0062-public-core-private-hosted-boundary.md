@@ -121,7 +121,9 @@ running product or its data.
    for the scopes the process serves. Omitting these arguments keeps the built-in
    registrations. `identity_startup` and `identity_recovery` on that registration
    replace the built-in identity startup pass and its two recovery steps; leaving
-   either unset keeps it (STA-1056). STA-1044 owns the private repository and pin,
+   either unset keeps it (STA-1056). `invitation_expiries` on that registration
+   replaces the built-in invitation expiry consumer; leaving it unset keeps it,
+   on the control queue only (STA-1057). STA-1044 owns the private repository and pin,
    and STA-1046 owns web and Zero composition.
 
    Pass the same `launch_admission=`, `compute_accounting=` and

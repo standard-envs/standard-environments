@@ -908,11 +908,11 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                 if "control" in queues
                 else None
             )
-            invitation_expiry_checks = (
-                asyncio.create_task(invitation_expiries(sessionmaker, stop))
-                if "control" in queues
-                else None
-            )
+            expiry_consumers = control.invitation_expiries
+            if expiry_consumers is None:
+                expiry_consumers = (
+                    ("invitation expiries", partial(invitation_expiries, sessionmaker)),
+                )
             agent_verdicts = (
                 asyncio.create_task(
                     agent_verdict_rows(
@@ -1170,7 +1170,6 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                     ("credential display deadlines", credential_displays),
                     ("endpoint displays", endpoint_displays),
                     ("relay lapses", relay_lapse_checks),
-                    ("invitation expiries", invitation_expiry_checks),
                     ("agent verdicts", agent_verdicts),
                     ("compute usage", usage),
                     ("Stripe usage", stripe_usage),
@@ -1183,7 +1182,10 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
             ]
             extra_consumers = [
                 (name, asyncio.create_task(_consume(consume, stop)))
-                for name, consume in control.consumers
+                for name, consume in (
+                    *(expiry_consumers if "control" in queues else ()),
+                    *control.consumers,
+                )
             ]
             consumers.extend(extra_consumers)
             watched: set[asyncio.Task[Any]] = {stopped, failed}
