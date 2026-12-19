@@ -1,5 +1,8 @@
 "use client";
 
+import { TrainingExport } from "@/components/training-export/drawer";
+import type { Scope } from "@/components/training-export/source";
+
 import { Fragment, useEffect, useRef, useState } from "react";
 
 import { ForkDialog, type ForkCandidate } from "@/components/fork-dialog";
@@ -14,6 +17,7 @@ import {
 import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
+import { RowMenu } from "@/components/ui/row-menu";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { BENCHMARK_PAGE_SIZES, PageSizeSelect } from "@/components/page-size-select";
@@ -133,6 +137,7 @@ function BenchmarkDetailForDataset({
   initialGroupId?: string;
 }) {
   const { identity, capabilities } = useIdentity();
+  const [exportScope, setExportScope] = useState<Scope>();
   const views = catalogViews(datasetId);
   const [view, selectView] = useUrlView(initialView, views);
   const groupId = useUrlParam("group", initialGroupId);
@@ -412,10 +417,23 @@ function BenchmarkDetailForDataset({
     });
   }
 
+  /** Snapshot the export selection independently of launch readiness. */
+  function openExport() {
+    setExportScope({
+      id: datasetId, viewer: identity.userId, custom: false, total: totalTaskCount,
+      name: dataset.data ? qualifiedSlug(dataset.data) : datasetId,
+      page: page?.items.map((task) => task.id),
+      selected: wholeBenchmarkSelected ? undefined : [...selectedTaskIds],
+    });
+  }
+
   const license = knownLicense(dataset.data?.provenance.licenseExpression ?? null);
 
   return (
     <div className="h-full overflow-y-auto">
+      {exportScope && exportScope.viewer === identity.userId && exportScope.id === datasetId && capabilities.canWrite && (
+        <TrainingExport scope={exportScope} close={() => setExportScope(undefined)} />
+      )}
       <WorkspaceHeader
         back={{ href: "/benchmarks", breadcrumb: "benchmark / detail" }}
         title={dataset.data ? qualifiedSlug(dataset.data) : datasetId}
@@ -443,6 +461,9 @@ function BenchmarkDetailForDataset({
                   cursors.current = { 0: undefined };
                 }}
               />
+              {scoped && capabilities.canWrite && dataset.data && (
+                <RowMenu label="Benchmark actions" items={[{ label: "Export training data…", onSelect: openExport }]} />
+              )}
             </>
           ) : undefined
         }
@@ -552,6 +573,9 @@ function BenchmarkDetailForDataset({
                 Fork selected ({selectedTaskCount})
               </Button>
             ) : null}
+            {selectedTaskCount > 0 && capabilities.canWrite && (
+              <Button size="sm" onClick={openExport}>Export training data…</Button>
+            )}
             {selectedTaskCount > 0 ? (
               <Button size="sm" variant="ghost" onClick={clearSelection}>
                 Clear selection

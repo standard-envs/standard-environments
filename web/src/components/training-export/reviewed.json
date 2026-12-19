@@ -1,0 +1,19 @@
+[
+  {
+    "family": "deepplanning-travel",
+    "digest": "sha256:772ede16d9d848366eb3b363a113fd9949f835f2a18efdf84e7a0e3a137b7b08",
+    "tools": [
+      "ToolSearch", "Write",
+      "mcp__travel__query_attraction_details", "mcp__travel__query_flight_info",
+      "mcp__travel__query_hotel_info", "mcp__travel__query_restaurant_details",
+      "mcp__travel__query_road_route_info", "mcp__travel__query_train_info",
+      "mcp__travel__recommend_attractions", "mcp__travel__recommend_restaurants",
+      "mcp__travel__search_location"
+    ]
+  },
+  {
+    "family": "csv-line-count",
+    "digest": "sha256:5e1b9227081374fe016d9ea8046bf543fc6e7d18daa08a0fdf30ed7f06c70508",
+    "tools": ["exec"]
+  }
+]

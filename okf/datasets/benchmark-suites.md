@@ -29,6 +29,10 @@ supersedes: []
 
 # Supported Benchmark Suites and Corpus Inventory
 
+## Training data downloads
+
+On a published suite, a signed-in user with write access can export their own graded trials from the benchmark menu or the selection toolbar. The drawer accepts reviewed travel planning and CSV line count versions only. It lists missing evidence, unsupported versions and excluded attempts by reason. Users must leave out held-out tasks and confirm training rights. Downloads recheck access and grades before saving SFT or DPO JSONL. [ADR-0069](../adrs/adr-0069-benchmark-training-export.md) covers pairing, masking and validation families.
+
 ## Corpus Overview
 
 `.notes/planning/dataset_inventory.jsonl` holds one JSON row per inventoried task: 21,548 rows across 36 datasets. By `conversion_status`, 16,597 are `converted_unvalidated`, 2,790 `partially_blocked`, 1,351 `conversion_in_progress` and 810 `validated`. Each row names its `dataset`, `task_id`, `conversion_status`, `catalog_readiness`, `validation_status` and `verifier_type`, plus `criteria_count`, `dimensions`, `apps`, `environment_image` and `has_solution`. Counts below are rows per dataset in that file. The inventory carries no total-task or subset field.
