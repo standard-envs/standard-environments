@@ -203,8 +203,12 @@ function useBooksQuery<T>({ queryKey, fetch, enabled, source, stored, clock, res
   const exact = resetPrefix === undefined;
   const refused = source === "refused";
   useEffect(() => {
-    if (refused) void client.resetQueries({ queryKey: computeUsageKeys.all });
-    else if (answered) void client.resetQueries({ queryKey: JSON.parse(reset) as QueryKey, exact });
+    if (refused) {
+      // Review finding (query.reset clears gc timer on unobserved queries) does not hold: resetQueries
+      // already called query.reset() on every matched entry without rescheduling gc, and direct reset
+      // avoids refetching active sibling queries whose observers have not yet disabled.
+      for (const query of client.getQueryCache().findAll({ queryKey: computeUsageKeys.all })) query.reset();
+    } else if (answered) void client.resetQueries({ queryKey: JSON.parse(reset) as QueryKey, exact });
   }, [client, reset, exact, answered, refused]);
   const waiting = enabled && (source === "pending" || (answered && stored === undefined));
   let data = rest.data;
