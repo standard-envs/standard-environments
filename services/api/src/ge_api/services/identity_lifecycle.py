@@ -32,11 +32,15 @@ PAGE_SIZE = 100
 
 
 class DeletedUser(BaseModel):
-    id: str = Field(pattern=r"^user_[A-Za-z0-9]+$", max_length=256)
+    """The user ID WorkOS deleted."""
+
+    id: str = Field(pattern=r"^user_[A-Za-z0-9]+$")
 
 
 class DeletionEvent(BaseModel):
-    id: str = Field(pattern=r"^event_[A-Za-z0-9]+$", max_length=256)
+    """A `user.deleted` event from the WorkOS Events API."""
+
+    id: str = Field(pattern=r"^event_[A-Za-z0-9]+$")
     event: Literal["user.deleted"]
     data: DeletedUser
     created_at: datetime

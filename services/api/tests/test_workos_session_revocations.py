@@ -117,6 +117,27 @@ def test_revocation_event_accepts_provider_identifiers_without_local_length_caps
     assert event.may_match_application(client_id)
 
 
+async def test_deletion_feed_accepts_provider_identifiers_without_local_length_caps():
+    """A long event or user id must reach the cursor path, not fail the whole page."""
+    event_id, user_id = "event_" + "b" * 260, "user_" + "c" * 260
+    row = {
+        "id": event_id,
+        "event": "user.deleted",
+        "data": {"id": user_id},
+        "created_at": "2026-12-01T00:00:00+00:00",
+    }
+    feed = WorkOSEventFeed(
+        "synthetic",
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json={"data": [row]})
+        ),
+    )
+
+    (event,) = await feed.fetch(None)
+
+    assert (event.id, event.data.id) == (event_id, user_id)
+
+
 async def test_revocation_query_rides_with_the_existing_principal_lookup():
     """Assert one lookup contains both identity and revocation predicates."""
     sessions, session = mock_database()

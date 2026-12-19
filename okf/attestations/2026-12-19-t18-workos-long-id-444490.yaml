@@ -1,0 +1,7 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/t18-workos-long-id"
+  at: "2026-12-19T04:13:46.249845Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for max_length, event id, event_, DeletionEvent, identity_lifecycle, any length and length cap (0 hits each), and read the two sentences naming user.deleted (line 474) and the deletion feed (line 404): neither states an id length. The rest of the note was not read."
+  details: "T18 removes the 256-character cap on WorkOS deletion event and user ids in identity_lifecycle.py; this note names no id length."
