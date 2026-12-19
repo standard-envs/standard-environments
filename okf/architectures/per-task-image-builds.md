@@ -136,6 +136,8 @@ and temporary local OCI layouts for dependency handoff. The builder honors the
 Harbor environment CPU/memory limits and build timeout. Only Docker client settings
 are passed to build commands; agent and judge environment credentials are not passed.
 No image push, cache export to a cloud service, or boot-image baking is involved.
+Before its network starts, a build moves any mirrored base with a compressed layer over
+`MIRROR_LAYER_LIMIT` back to its approved reference ([source image approval](source-image-approval.md)).
 
 On a host that is not `linux/amd64`, a recipe whose approved registry base has no
 native platform is built with `--platform` set to a manifest platform the builder

@@ -421,7 +421,8 @@ content; uncached content still needs an upstream fetch. Unconfigured registries
 and existing frozen jobs retain their original references. Private Batch mirrors
 require the runner's configured Artifact Registry host and reader access; local
 Docker uses operator credentials scoped to configured mirror hosts. Digest checks
-remain unchanged. The separately pinned `moby/buildkit` bootstrap still pulls from
+remain unchanged. A build pulls a base with a layer past the remote repository's 9.9 GiB
+fetch limit from its approved registry instead ([source image approval](../architectures/source-image-approval.md)). The separately pinned `moby/buildkit` bootstrap still pulls from
 Docker Hub and is outside this task-dependency mapping.
 
 Package self-contained `environment/` and `tests/` contexts, regenerate admission

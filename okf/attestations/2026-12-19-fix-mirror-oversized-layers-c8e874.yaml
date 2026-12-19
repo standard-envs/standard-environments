@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-mirror-oversized-layers"
+  at: "2026-12-19T20:38:27.985364Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because image_build.py, a source, changed. Searched the body for mirror, image_build, TaskImageBuilder and source build: its sole mirror hit is LiveRelayPush (unrelated) and it does not describe base fetching. Not re-read in full."
+  details: "No text change: the build now moves an oversized mirrored base upstream, which this note does not cover."

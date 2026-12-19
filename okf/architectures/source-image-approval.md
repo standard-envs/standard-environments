@@ -16,6 +16,7 @@ sources:
   - "services/api/src/ge_api/services/owner_trust.py"
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
+  - "packages/ge-core/src/ge_core/harbor/image_build.py"
 verified:
   - by: "claude/storage-unreachable-503"
     at: "2026-10-12T09:05:46Z"
@@ -123,6 +124,15 @@ The deployed Docker Hub prefix is `us-east1-docker.pkg.dev/general-envs-poc-2026
 This Artifact Registry remote repository caches requested upstream content and
 serves subsequent pulls from GCP; it does not resolve a newer tag or approve a
 new image. Its first request for uncached content still needs upstream access.
+A remote repository fetches at most 9.9 GiB per upstream request, so a mirrored layer
+above that is refused with HTTP 400 (job 0ab9480f's `cybench/cybench`, 2026-12-19).
+`TaskImageBuilder.unmirror_oversized`, run before each build's own deadline starts, reads each
+mirrored image's manifests once, for every platform in its index at the same time since a recipe may pin
+any of them, and moves every alias of an image whose largest compressed layer exceeds
+`MIRROR_LAYER_LIMIT` back to its approved upstream reference, with the same digest. It
+then rebuilds the daemon's fetch allowlist and writes `mirror_skipped` to the build's
+evidence. A manifest it cannot read, or a read that times out, keeps the mirror. The
+upstream pull is anonymous, so Docker Hub's unauthenticated pull limit applies to it.
 
 The phase manifest freezes task archive digests, the skill overlays its agent injects
 (`skill_overlay_digests`), and selected image references.

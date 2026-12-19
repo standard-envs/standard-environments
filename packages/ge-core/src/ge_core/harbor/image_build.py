@@ -65,6 +65,9 @@ BUILDKIT_IMAGE = (
 )
 #: Prefix of the build arguments carrying tool settings, never a recipe's own name.
 TOOL_PROXY_ARG = "GE_BUILD_PROXY_"
+#: Artifact Registry remote repositories fetch at most 9.9 GiB per upstream request: job
+#: 0ab9480f's cybench/cybench layer got a 400 through the source mirror (2026-12-19).
+MIRROR_LAYER_LIMIT = int(9.9 * 2**30)
 
 # Buildx uses decimal SI. The offset can include a resumed prefix.
 _SIZE = r"(?:[0-9]+B|[0-9]+\.[0-9]{2}(?:kB|MB|GB|TB))"
@@ -231,6 +234,15 @@ class _BuildPullTracker:
         return rows
 
 
+def _json_document(raw: str) -> dict:
+    """The JSON object in Docker's output, which merges stderr, so a warning can
+    precede it."""
+    document, _ = json.JSONDecoder().raw_decode(raw, raw.index("{"))
+    if not isinstance(document, dict):
+        raise ValueError("not a JSON object")
+    return document
+
+
 def _same_pin(displayed: str, approved: str) -> bool:
     """Compare Docker identities, including the repository and full pin."""
     try:
@@ -271,21 +283,13 @@ class TaskImageBuilder:
             self.offline_runs = policy.mode == "none"
             if self.offline_runs and any(r.frontend for r in sources.recipes):
                 raise ImageSourceError("offline builds cannot use external frontends")
-            approved = approved_source_images(sources.task_root, sources)
+            self.approved = approved_source_images(sources.task_root, sources)
             self.registry_images = approved_mirrors(
-                approved, approved if registry_images is None else registry_images
+                self.approved,
+                self.approved if registry_images is None else registry_images,
             )
-            fetches = registry_fetch_policy(self.registry_images)
-            # The daemon fetches approved bases in every mode; RUN steps keep the
-            # task's own hosts, on their own proxy port.
-            daemon_policy = (
-                fetches
-                if self.offline_runs
-                else BuildNetworkPolicy(
-                    "allowlist",
-                    tuple(sorted({*policy.allowed_hosts, *fetches.allowed_hosts})),
-                )
-            )
+            self.task_policy = policy
+            daemon_policy = self.daemon_policy()
             run_policy = None if self.offline_runs else policy
         except ImageSourceError as exc:
             raise TaskImageBuildError(f"{role}: source image policy: {exc}") from exc
@@ -323,20 +327,94 @@ class TaskImageBuilder:
             self.created = False
             self.network_created = False
             self._client_setup_pending = False
-            # Task builds share the platform hosts; `mode = "none"` stays registry-only.
-            self.network = BuildNetwork(
-                self.name,
-                self.root,
-                daemon_policy,
-                run_policy,
-                platform_hosts=not self.offline_runs,
-            )
+            self.run_policy = run_policy
+            self.network = self.build_network(daemon_policy)
             self.journal = self.root / "state.json"
             self.save()
         except BaseException:
             if state is None:
                 shutil.rmtree(self.root, ignore_errors=True)
             raise
+
+    def daemon_policy(self) -> BuildNetworkPolicy:
+        """The daemon fetches approved bases in every mode; RUN steps keep the task's
+        own hosts, on their own proxy port."""
+        fetches = registry_fetch_policy(self.registry_images)
+        if self.offline_runs:
+            return fetches
+        hosts = {*self.task_policy.allowed_hosts, *fetches.allowed_hosts}
+        return BuildNetworkPolicy("allowlist", tuple(sorted(hosts)))
+
+    def build_network(self, daemon_policy: BuildNetworkPolicy) -> BuildNetwork:
+        """Task builds share the platform hosts; `mode = "none"` stays registry-only."""
+        return BuildNetwork(
+            self.name,
+            self.root,
+            daemon_policy,
+            self.run_policy,
+            platform_hosts=not self.offline_runs,
+        )
+
+    async def largest_layer(self, ref: str) -> int | None:
+        """The largest compressed layer in any platform of *ref*'s image, since a recipe
+        may pin any of them; None when the registry cannot say in time."""
+        repository = ref.split("@", 1)[0]
+        try:
+            raw = await self.command("buildx", "imagetools", "inspect", "--raw", ref)
+            document = _json_document(raw)
+            manifests = [document]
+            if isinstance(document.get("manifests"), list):
+                # Review note: no entry cap or semaphore (Code rule 12). The author who
+                # approved this index digest already runs their own RUN steps on this
+                # build VM, so a long index costs nothing they could not spend anyway.
+                # A read left running after a sibling fails ends on its own timeout,
+                # which kills its process group (`command`), so nothing outlives 120 s.
+                reads = await asyncio.gather(
+                    *(
+                        self.command(
+                            "buildx",
+                            "imagetools",
+                            "inspect",
+                            "--raw",
+                            f"{repository}@{entry['digest']}",
+                        )  # fmt: skip
+                        for entry in document["manifests"]
+                        if "unknown" not in (entry.get("platform") or {}).values()
+                    )
+                )
+                manifests = [_json_document(read) for read in reads]
+            return max(
+                int(layer["size"])
+                for manifest in manifests
+                for layer in manifest["layers"]
+            )
+        except (TaskImageBuildError, TimeoutError, ValueError, KeyError, TypeError):
+            return None
+
+    async def unmirror_oversized(self) -> None:
+        """Fetch from its approved registry any mirrored base with a layer the mirror
+        cannot serve; the digest, and so the approval, is the same."""
+        sizes: dict[str, int | None] = {}
+        moved = {}
+        for alias, ref in self.registry_images.items():
+            original = self.approved[alias]
+            if ref == original:
+                continue
+            if ref not in sizes:  # aliases of one image share one answer
+                sizes[ref] = await self.largest_layer(ref)
+            size = sizes[ref]
+            if size is not None and size > MIRROR_LAYER_LIMIT:
+                moved[alias] = original
+                self.record(mirror_skipped=ref, approved=original, largest_layer=size)
+        if moved:
+            # Review note: no auth scope change. The builder only ever holds credentials
+            # for the mirror host (adapters/factory.py, gcp_batch/runner.py), so a base
+            # moved back to its approved registry pulls anonymously, as every base the
+            # mirror does not carry already does.
+            self.registry_images = approved_mirrors(
+                self.approved, {**self.registry_images, **moved}
+            )
+            self.network = self.build_network(self.daemon_policy())
 
     def save(self) -> None:
         pending = self.journal.with_suffix(".tmp")
@@ -443,6 +521,11 @@ class TaskImageBuilder:
     async def build(self, timeout: float) -> dict[str, str]:
         setup_complete = False
         try:
+            # Review note: outside the build deadline on purpose. Each read fails open
+            # on its own 120 s timeout, and a stalled registry would stall the build's
+            # own pulls from it anyway; spending the budget here would fail a build the
+            # mirror can still serve (test_a_stalled_size_read_keeps_the_mirror_...).
+            await self.unmirror_oversized()
             async with asyncio.timeout(timeout):
                 self.network_created = True
                 self.save()

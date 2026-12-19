@@ -49,7 +49,9 @@ allowed_hosts = ["dl-cdn.alpinelinux.org"]
 
 List the package hosts the recipe actually needs. The builder adds the registry
 transport hosts of the approved bases (`registry_fetch_policy`) for the daemon in
-both modes, so a task need not list them. `RUN` steps never reach those hosts unless
+both modes, so a task need not list them; when a build moves an oversized mirrored base
+back to its approved registry ([source image approval](source-image-approval.md)), the
+daemon list is rebuilt for that registry. `RUN` steps never reach those hosts unless
 the task lists them: in `allowlist` mode they use their own proxy port, which allows
 the task's hosts, their companions and, for a task image build,
 `BUILD_PLATFORM_HOSTS`. Entries are exact lowercase DNS names: no wildcards, IP literals,
