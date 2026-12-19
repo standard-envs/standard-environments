@@ -84,12 +84,15 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     }
 )
 #: Reached by source builds whatever the task lists, never by agent setup: 403s in jobs
-#: a41886a8 (Chrome, NodeSource) and ec82b840 (the Hub); grpc: 8fbe2428's ECONNRESET.
+#: a41886a8 (Chrome, NodeSource) and ec82b840 (the Hub); grpc: 8fbe2428's ECONNRESET;
+#: PyPI: job 66a7de08's `uv tool install` could not fetch setuptools (2026-12-19).
 BUILD_PLATFORM_HOSTS: tuple[str, ...] = (
     "dl.google.com",
     "deb.nodesource.com",
     "node-precompiled-binaries.grpc.io",
     "huggingface.co",
+    "pypi.org",
+    "files.pythonhosted.org",
 )
 
 
