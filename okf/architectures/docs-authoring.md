@@ -307,7 +307,7 @@ directory scores 0.0 in the `ge_criteria` checks in every grading mode. Judge ev
 checks such as `rk.file_exists` enforce the same four refusals on the agent path, `rk.file_not_exists` checks `lstat` so a dangling symlink counts as present and fails, and a rubric's own reference and schema files (such as `expected_path` and `rk.image_similarity` `path2`) still resolve
 (`ge_criteria/_evidence.py`, `resolve_artifact` in `_sheets.py`, RewardKit `_evidence.py`). It also says (STA-83) that a database check on a data
 file lets the rubric's SQL read only that file and write no file, and a query that reads another file or writes one errors with a permission error. The
-Admin guide's Compute usage section lists the page's parts, which months the list holds, each line of the month's books, what a closed month
+Admin guide's Compute usage section lists the page's parts, which months the list holds, that a month in the address the list does not hold shows the first listed month while the address keeps what it had, each line of the month's books, what a closed month
 shows (Invoice, Difference, Credits difference), the three amounts and the five states a missing amount names
 (`compute-usage-metering.md`). Since STA-65 (2026-12-07) its parts table has an Organizations row, which follows the books too. Since STA-221 it also says the month list, Lines, People, Estimate accuracy and Cloud Run by day
 follow the books with no reload, a month keeps its last figures while new ones are worked out and fills in once its first
