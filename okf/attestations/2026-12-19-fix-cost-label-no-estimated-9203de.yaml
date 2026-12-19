@@ -63,3 +63,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because run-submission.md changed (one sentence on the completed-runs Cost cell dropping 'estimated'). Searched each note for 'estimated', retainedCostLabel and cost_label; none describes the cost cell's wording. Bodies were not otherwise re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-cost-label-no-estimated"
+  at: "2026-12-19T19:54:02.768444Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask and shape-digest passages against public_benchmarks._SHAPE_DIGEST (now hashing LABELS_VERSION), ask_unsourced_listings, refresh_listing's moved check and _fingerprints' labels entry. The rest of each note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-cost-label-no-estimated"
+  at: "2026-12-19T19:54:02.768444Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask and shape-digest passages against public_benchmarks._SHAPE_DIGEST (now hashing LABELS_VERSION), ask_unsourced_listings, refresh_listing's moved check and _fingerprints' labels entry. The rest of each note was not re-read."

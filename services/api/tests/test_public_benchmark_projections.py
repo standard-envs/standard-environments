@@ -414,6 +414,29 @@ async def test_fingerprint_moves_every_chunk_when_the_cell_wording_changes(
     assert before[1] != after[1]
 
 
+def test_shape_digest_follows_the_cell_wording_so_recovery_asks_every_listing() -> None:
+    """A listing with no new runs is asked at deployment once its cell wording moves."""
+    without_labels = subject._digest(
+        [
+            subject._bare(model.model_json_schema(mode="serialization"))
+            for model in (
+                subject.PublicLeaderboard,
+                subject.PublicAnalysis,
+                subject.PublicMeasures,
+                subject.PublicByTask,
+            )
+        ]
+        + [
+            [subject._FINE, subject._DIGITS, subject._NOISE],
+            [subject.BYTASK, subject.CHUNK],
+            list(subject.MEASURED),
+            "full_rounds",
+        ]
+    )
+
+    assert without_labels != subject._SHAPE_DIGEST
+
+
 async def test_fingerprint_follows_outcome_facts_and_not_job_config() -> None:
     """A chunk's digest moves when an outcome fact does, and job config is not one."""
     quiet, _calls = await _prints([], [])
