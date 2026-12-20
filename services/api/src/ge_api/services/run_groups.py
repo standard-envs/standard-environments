@@ -435,8 +435,9 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     order = {target.harness for target in body.run.targets or []} | set(body.run.agents)
     # Intent keeps each stated choice of a card that could compact (gateway route, in
     # the order, row has a setting), so a stored `false` replays with its own digest.
-    # Review (a group from before off became the default hashes like an off one):
-    # accepted, since compaction is never scoring and the old digests stay valid.
+    # Review (an old default-on group hashes like an off one; an old explicit `true`,
+    # once hashed as nothing, now differs): accepted, as compaction is never scoring
+    # and no client sent `true` then (the form sent only `false`, the CLI has no flag).
     stated = {
         harness: chosen
         for harness, chosen in sorted(body.run.compaction.items())
