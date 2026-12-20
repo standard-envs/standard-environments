@@ -1,0 +1,57 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:17:41.118060Z"
+  kind: reread
+  status: pass
+  method: "Read the round identity paragraph against ROUND_EXCLUDED_PATHS, round_model_parameters and migration 1ae50c8d0c40 (2026-12-20)."
+  details: "context_length and compact_at are recorded but outside round identity; board rows show the rest."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:17:42.412452Z"
+  kind: reread
+  status: pass
+  method: "Read the Compaction switch record paragraph and bullets against _frozen_build, _replayed_launch and ROUND_EXCLUDED_PATHS (2026-12-20); the rest of the note was not reread."
+  details: "Compaction on and off are one round; the cohort build holds no window; round completion sends no compaction choice."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:17:43.626136Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group fingerprint sentence against _frozen_build in run_groups.py (2026-12-20); the rest not reread."
+  details: "The fingerprint holds no context window or compaction."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:17:44.823123Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of run-submission.md and ge-analyze-implementation.md; searched each for context_length, compact_at, compaction and window: none states round or cohort identity. Not reread otherwise."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:17:44.823123Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of run-submission.md and ge-analyze-implementation.md; searched each for context_length, compact_at, compaction and window: none states round or cohort identity. Not reread otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:17:44.823123Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of run-submission.md and ge-analyze-implementation.md; searched each for context_length, compact_at, compaction and window: none states round or cohort identity. Not reread otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:17:44.823123Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of run-submission.md and ge-analyze-implementation.md; searched each for context_length, compact_at, compaction and window: none states round or cohort identity. Not reread otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:17:44.823123Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of run-submission.md and ge-analyze-implementation.md; searched each for context_length, compact_at, compaction and window: none states round or cohort identity. Not reread otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:17:44.823123Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependents of run-submission.md and ge-analyze-implementation.md; searched each for context_length, compact_at, compaction and window: none states round or cohort identity. Not reread otherwise."

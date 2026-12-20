@@ -51,6 +51,7 @@ from ge_api.services.effective_effort import (
 from ge_api.services.evaluation_config import (
     ROUND_EXCLUDED_PATHS,
     public_evaluation_configuration_digest,
+    round_model_parameters,
 )
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
@@ -1667,7 +1668,7 @@ def progress_configuration(
             "model_provider": document["model_provider"],
             "model_name": document["model_name"],
             "model_quantization": document.get("model_quantization"),
-            "model_parameters": document.get("model_parameters"),
+            "model_parameters": round_model_parameters(document),
             "model_load_settings": (
                 published_load_settings(document.get("model_load_settings")) or None
             ),

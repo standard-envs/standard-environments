@@ -338,7 +338,7 @@ class ExecutionSnapshot:
     model_sampling: tuple[tuple[str, float | int], ...] = ()
     judge_model_sampling: tuple[tuple[str, float | int], ...] = ()
     #: A route under the model's own name also freezes its build: quantization and
-    #: context window. Empty for every earlier route, so those digests are unchanged.
+    #: load settings. Empty for every earlier route, so those digests are unchanged.
     model_build: tuple[tuple[str, str | int | tuple[str, ...]], ...] = ()
     #: The injected skill overlay's manifest digest; None runs the image's skills.
     skill_overlay: str | None = None
@@ -571,7 +571,7 @@ def _group_comparison_fingerprint(
                         if snapshot.model_sampling
                         else {}
                     ),
-                    # Nor are runs of another quantization or context window.
+                    # Nor are runs of another quantization or load settings.
                     **(
                         {"model_build": dict(snapshot.model_build)}
                         if snapshot.model_build
@@ -682,9 +682,7 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
         targets=targets,
         model_sampling=_frozen_sampling(route, "model_sampling"),
         judge_model_sampling=_frozen_sampling(route, "judge_model_sampling"),
-        model_build=_frozen_build(
-            route, job.harbor_job_config.get("gateway_compaction") or ()
-        ),
+        model_build=_frozen_build(route),
         harness_versions=tuple(sorted(versions.items())),
         agent_kwargs=next(iter(kwargs_by_entry)),
         credentials=tuple(
@@ -712,20 +710,15 @@ def _frozen_sampling(route: object, name: str) -> tuple[tuple[str, float | int],
     return tuple(sorted((getattr(route, name, None) or {}).items()))
 
 
-def _frozen_build(
-    route: object, compacted: Collection[str] = ()
-) -> tuple[tuple[str, str | int | tuple[str, ...]], ...]:
-    """The quantization, context window and round-defining load settings a self-hosted
-    route froze under its model's name, and the agents told to compact; else empty."""
+def _frozen_build(route: object) -> tuple[tuple[str, str | int | tuple[str, ...]], ...]:
+    """The quantization and round-defining load settings a self-hosted route froze
+    under its model's name, else empty; the window and compaction are not the build."""
     model = getattr(route, "model", None)
     if not isinstance(model, str) or not is_self_hosted_model(model):
         return ()
     build: dict[str, str | int | tuple[str, ...] | None] = {
         "quantization": getattr(route, "model_quantization", None),
-        "context_length": getattr(route, "model_context_length", None),
         **configuration_settings(getattr(route, "model_load_settings", None)),
-        # None applied reads as a route from before the switch: those digests stay.
-        "compaction": ",".join(sorted(compacted)) or None,
     }
     return tuple(sorted((k, v) for k, v in build.items() if v is not None))
 

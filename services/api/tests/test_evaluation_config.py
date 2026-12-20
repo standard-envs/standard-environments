@@ -1641,14 +1641,16 @@ def test_a_self_hosted_run_compares_by_model_quant_and_every_frozen_parameter() 
             "model_quantization": "UD-Q4_K_XL",
             "model_parameters": {**parameters, "temperature": 0.7},
         },
-        {
-            "model_quantization": "UD-Q4_K_XL",
-            "model_parameters": {**parameters, "context_length": 32768},
-        },
         {"model_quantization": "UD-Q4_K_XL", "model_parameters": None},
     ):
         other = _named_run(**changed)
         assert other is not None and other[1] != base[1]
+    # The window is recorded but is not the configuration.
+    window = _named_run(
+        model_quantization="UD-Q4_K_XL",
+        model_parameters={**parameters, "context_length": 32768},
+    )
+    assert window is not None and window[1] == base[1]
 
 
 _COMPACTED = {"context_length": 128000, "compact_at": 115200}
@@ -1707,8 +1709,9 @@ def test_a_trial_with_its_agents_compaction_values_resolves_and_states_compact_a
     assert resolved[0]["agent_options"] == {}
 
 
-def test_compaction_off_is_a_different_configuration() -> None:
-    """Off is also every run from before the switch: no values, no `compact_at`."""
+def test_compaction_on_and_off_are_one_configuration() -> None:
+    """Off is also every run from before the switch: no values, no `compact_at`; a run
+    told to compact records `compact_at` and is still the same round."""
     on = _claude_run(_CLAUDE_WINDOW, _COMPACTED)
     off = _claude_run({}, {"context_length": 128000})
     before = _named_run(
@@ -1717,7 +1720,8 @@ def test_compaction_off_is_a_different_configuration() -> None:
 
     assert on is not None and off is not None and before is not None
     assert off == before
-    assert on[1] != off[1]
+    assert on[1] == off[1]
+    assert on[0]["model_parameters"]["compact_at"] == 115200
     assert "compact_at" not in off[0]["model_parameters"]
 
 
@@ -1731,7 +1735,7 @@ def test_an_agent_switched_off_in_a_job_that_compacts_is_the_off_configuration()
     on = _claude_run(_CLAUDE_WINDOW, _COMPACTED)
 
     assert off_in_job is not None and off_in_job == off
-    assert on is not None and on[1] != off_in_job[1]
+    assert on is not None and on[1] == off_in_job[1]
     assert "compact_at" not in off_in_job[0]["model_parameters"]
     assert _terminus_run({}, _COMPACTED, {}) == _terminus_run(
         {}, {"context_length": 128000}
@@ -1797,14 +1801,14 @@ def _summarize_below(free: int) -> dict:
 
 
 def test_a_trial_with_its_agents_compaction_kwargs_resolves() -> None:
-    """A trial holding its agent's filled kwarg resolves and differs from off."""
+    """A trial holding its agent's filled kwarg resolves into the same round as off."""
     resolved = _terminus_run(_summarize_below(884800), _COMPACTED)
     off = _terminus_run({}, {"context_length": 128000})
 
     assert resolved is not None and off is not None
     assert resolved[0]["model_parameters"] == _COMPACTED
     assert resolved[0]["agent_options"] == {}
-    assert resolved[1] != off[1]
+    assert resolved[1] == off[1]
 
 
 @pytest.mark.parametrize(
@@ -2168,6 +2172,23 @@ def test_the_round_identity_ignores_what_follows_the_task() -> None:
     assert round_identity_digest(other_lane) != digest
     # The stored document is untouched: a run still shows what it recorded.
     assert continued["agent_options"]["continue_until_budget"] is True
+
+
+def test_the_round_identity_ignores_the_window_and_compaction() -> None:
+    """Runs on a 32k and a 128k window, compacting or not, are one round; another
+    sampling value still splits rounds."""
+    projected = resolved_config(payload())
+    assert projected is not None
+    document, _ = projected
+    small = {
+        **document,
+        "model_parameters": {"context_length": 32768, "compact_at": 29491, "top_k": 20},
+    }
+    large = {**document, "model_parameters": {"context_length": 131072, "top_k": 20}}
+    sampled = {**document, "model_parameters": {"context_length": 32768, "top_k": 40}}
+
+    assert round_identity_digest(small) == round_identity_digest(large)
+    assert round_identity_digest(sampled) != round_identity_digest(small)
 
 
 def test_a_native_run_on_a_harness_with_a_gateway_channel_keeps_its_provider() -> None:

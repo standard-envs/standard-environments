@@ -1189,7 +1189,11 @@ lane, so it can join comparisons. Its identity is
 model (each set sampling field, and `context_length`), and since 2026-10-06 `compact_at`,
 the token count the agent was told to compact at, when its own compaction setting was
 sent (`run-submission.md`, "Compaction switch"). Two runs compare equal only when
-all of these match, whoever's endpoint served them. The key is absent on a run that
+all of these match, whoever's endpoint served them, except `context_length` and
+`compact_at`: since 2026-12-20 (ADR-0070) both are recorded but listed in
+`ROUND_EXCLUDED_PATHS`, so runs that differ only in window or compaction point share a
+round, and a board row shows the remaining values (`round_model_parameters`), never a
+window. Migration `1ae50c8d0c40` re-keyed the stored trials. The key is absent on a run that
 froze none, and is left out of the public digest then, so no hosted configuration's
 digest moved. Until 2026-10-06 such a run was left unresolved on purpose (#473), because
 its only name was the gateway alias, which names an endpoint, not a model.

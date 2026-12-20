@@ -5,7 +5,10 @@ from typing import Any
 
 from ge_api.schemas import DatasetLeaderboardConfigurationRead
 from ge_api.services.effective_effort import effective_effort
-from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.evaluation_config import (
+    public_evaluation_configuration_digest,
+    round_model_parameters,
+)
 from ge_core.models.load_settings import published_load_settings
 
 
@@ -49,9 +52,9 @@ def public_configuration(
         "reasoning_effort": document["reasoning_effort"],
         "agent_options": document["agent_options"],
     }
-    if document.get("model_parameters"):
+    if parameters := round_model_parameters(document):
         # Only when present, so a hosted configuration's public digest does not move.
-        public_document["model_parameters"] = document["model_parameters"]
+        public_document["model_parameters"] = parameters
     if document.get("model_load_settings"):
         # The same rule: a run that set neither keeps its public digest. Arguments
         # are published as a fingerprint, never as their text.
