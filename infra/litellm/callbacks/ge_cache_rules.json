@@ -13,6 +13,7 @@
     "models": [
       "claude-*"
     ],
+    "one_system_message": false,
     "points": [],
     "price_rows": ""
   },
@@ -32,6 +33,7 @@
       "qwen3.5-flash",
       "qwen3.7-flash"
     ],
+    "one_system_message": false,
     "points": [],
     "price_rows": ""
   },
@@ -47,6 +49,7 @@
       }
     ],
     "models": [],
+    "one_system_message": false,
     "points": [],
     "price_rows": ""
   },
@@ -62,6 +65,7 @@
       }
     ],
     "models": [],
+    "one_system_message": true,
     "points": [],
     "price_rows": ""
   },
@@ -77,6 +81,7 @@
       }
     ],
     "models": [],
+    "one_system_message": false,
     "points": [],
     "price_rows": ""
   },
@@ -94,6 +99,7 @@
     "models": [
       "anthropic/*"
     ],
+    "one_system_message": false,
     "points": [
       [
         "google/*",

@@ -567,6 +567,15 @@ cannot be read, every id the key returns is listed unpriced, so the key is never
 refused for it. A `grad_` token of 16 or more characters is a masked key shape
 (`sensitive-key-policy.json`) and is never admitted as a model id. Ids are author-namespaced
 (`gradiated/Qwen/Qwen3.8-27B`); the own-key judge route keeps the second slash.
+Gradiated refuses a `developer` message and any second system message (`instructions`
+counts as one) with a bare 400, which failed Codex's first call (probe 2026-12-20). Its row
+sets `one_system_message`, which `scripts/gateway_cache_rules.py` writes into
+`ge_cache_rules.json` by `api_base`. The LiteLLM deployment hook (`one_system_message` in
+`ge_callbacks.py`) then folds a call's leading system and developer messages and
+`instructions` into one system message, and sends later ones as user turns. It does this
+for Responses and chat calls alike, touches only message items (a Responses
+`additional_tools` item keeps its developer role and place), and leaves a call with one plain
+system message, or none, and no developer message as sent. Every other row's calls go as sent.
 `OpenAICompatibleModelsCatalog`
 (`provider_http_catalogs.py`) lists any such row: it reads each entry's `name`,
 `effort.supported_levels`, context window and modalities, and prices a listed

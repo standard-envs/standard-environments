@@ -1,0 +1,28 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-one-system-message"
+  at: "2026-12-20T02:37:25.678532Z"
+  kind: reread
+  status: pass
+  method: "Read the Gradiated provider-row paragraph against provider_upstreams.py (one_system_message), gateway_cache_rules, ge_cache_rules.json and ge_callbacks.one_system_message; the two fold tests fail on main's hook and pass here; the third (other providers unchanged) is a regression guard that passes on both. The rest of the note was not re-read."
+  details: "Gradiated paragraph: the one_system_message row flag and the deployment hook that folds system and developer messages for it."
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "claude/fix-one-system-message"
+  at: "2026-12-20T02:37:29.049443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because ge_callbacks.py changed. Searched both for ge_callbacks, deployment hook, one_system_message and cache rules: they name the callback file only as part of the gateway image; no step they describe changed. Not re-read."
+  details: "No change: the gateway hook gained a message fold for one-system-message providers."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/fix-one-system-message"
+  at: "2026-12-20T02:37:29.049443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because ge_callbacks.py changed. Searched both for ge_callbacks, deployment hook, one_system_message and cache rules: they name the callback file only as part of the gateway image; no step they describe changed. Not re-read."
+  details: "No change: the gateway hook gained a message fold for one-system-message providers."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-one-system-message"
+  at: "2026-12-20T02:46:33.981521Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because settings-api-keys.json changed. The change adds one paragraph block in the existing seed shape (id, type paragraph, content text); searched the note for docs_seed, paragraph and block id rules; how guides are authored did not change. Not re-read."
+  details: "No change: one guide paragraph added."

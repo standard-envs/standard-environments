@@ -342,6 +342,123 @@ async def test_guard_ignores_a_call_naming_no_credential(monkeypatch) -> None:
     assert returned is kwargs
 
 
+def _text(role: str, text: str) -> dict:
+    """A Responses input message as codex sends it."""
+    return {
+        "type": "message",
+        "role": role,
+        "content": [{"type": "input_text", "text": text}],
+    }
+
+
+async def test_a_one_system_message_provider_gets_codexs_instructions_as_one() -> None:
+    """Gradiated refuses a developer role and a second system message (probe
+    2026-12-20): the leading ones become one system message, later ones user turns."""
+    base = PROVIDER_UPSTREAMS[CredentialProvider.GRADIATED].api_base
+    kwargs = {
+        "api_base": base,
+        "model": "openai/Qwen/Qwen3.8-27B",
+        "instructions": "Base.",
+        "input": [
+            _text("developer", "Sandbox."),
+            _text("developer", "Skills."),
+            _text("user", "Fix it."),
+            _text("developer", "Context changed."),
+        ],
+    }
+
+    sent = await _callbacks().proxy_handler_instance.async_pre_call_deployment_hook(
+        kwargs, "aresponses"
+    )
+
+    assert "instructions" not in sent
+    assert sent["input"] == [
+        {
+            "type": "message",
+            "role": "system",
+            "content": [
+                {"type": "input_text", "text": "Base."},
+                {"type": "input_text", "text": "Sandbox."},
+                {"type": "input_text", "text": "Skills."},
+            ],
+        },
+        _text("user", "Fix it."),
+        _text("user", "Context changed."),
+    ]
+
+
+async def test_a_one_system_message_provider_gets_one_on_chat_calls_too() -> None:
+    """Chat completions to the same provider fold the same way."""
+    base = PROVIDER_UPSTREAMS[CredentialProvider.GRADIATED].api_base
+    kwargs = {
+        "api_base": base,
+        "messages": [
+            {"role": "system", "content": "Base."},
+            {"role": "developer", "content": [{"type": "text", "text": "Rules."}]},
+            {"role": "user", "content": "Hi."},
+        ],
+    }
+
+    sent = await _callbacks().proxy_handler_instance.async_pre_call_deployment_hook(
+        kwargs, "acompletion"
+    )
+
+    assert sent["messages"] == [
+        {
+            "role": "system",
+            "content": [
+                {"type": "text", "text": "Base."},
+                {"type": "text", "text": "Rules."},
+            ],
+        },
+        {"role": "user", "content": "Hi."},
+    ]
+
+
+async def test_other_providers_keep_their_developer_and_system_messages() -> None:
+    """A provider without the row flag gets the call exactly as the client sent it."""
+    base = PROVIDER_UPSTREAMS[CredentialProvider.DEEPSEEK].api_base
+    items = [_text("developer", "Sandbox."), _text("developer", "Skills.")]
+    kwargs = {"api_base": base, "instructions": "Base.", "input": items}
+
+    sent = await _callbacks().proxy_handler_instance.async_pre_call_deployment_hook(
+        kwargs, "aresponses"
+    )
+
+    assert sent["input"] == items
+    assert sent["instructions"] == "Base."
+
+
+async def test_the_fold_leaves_a_developer_role_item_that_is_not_a_message() -> None:
+    """An `additional_tools` input item carries a developer role but no content, so it
+    stays where it is; only messages fold or turn into user turns."""
+    base = PROVIDER_UPSTREAMS[CredentialProvider.GRADIATED].api_base
+    tools = {"type": "additional_tools", "role": "developer", "tools": [{"name": "sh"}]}
+    kwargs = {
+        "api_base": base,
+        "input": [_text("developer", "Rules."), tools, _text("user", "Hi."), tools],
+    }
+
+    sent = await _callbacks().proxy_handler_instance.async_pre_call_deployment_hook(
+        kwargs, "aresponses"
+    )
+
+    assert sent["input"][1:] == [tools, _text("user", "Hi."), tools]
+
+
+async def test_a_call_with_nothing_to_fold_goes_as_sent() -> None:
+    """One plain system message and no developer message is already what the
+    provider takes, so its string content is not rewritten as parts."""
+    base = PROVIDER_UPSTREAMS[CredentialProvider.GRADIATED].api_base
+    messages = [{"role": "system", "content": "S"}, {"role": "user", "content": "Hi."}]
+
+    sent = await _callbacks().proxy_handler_instance.async_pre_call_deployment_hook(
+        {"api_base": base, "messages": messages}, "acompletion"
+    )
+
+    assert sent["messages"] == messages
+
+
 async def test_a_caller_cannot_name_a_credential_in_its_request() -> None:
     """The name picks whose key pays, so only an entry's own settings may hold it."""
     data = {"model": "ge-se-a/mine/x", "litellm_credential_name": "ge-gw-cred-other"}

@@ -50,14 +50,16 @@ MARKED_CALL_TYPES = frozenset({"acompletion", "anthropic_messages", "aresponses"
 FILLED_CALL_TYPES = MARKED_CALL_TYPES - {"aresponses"}
 #: The marker LiteLLM's own last-message point adds; the gateway sets no TTL override.
 END_MARKER = {"type": "ephemeral"}
-#: ge-core's cache marker rule per provider API origin, the `api_base` a saved key's
-#: credential holds; `scripts/gateway_cache_rules.py` writes the file from the registry.
+#: Per provider API origin (a saved key's `api_base`): ge-core's cache marker rule and
+#: `one_system_message` flag; `scripts/gateway_cache_rules.py` writes the file.
 # No catalog vendor reaches this hook, as an own-key login passes none.
 CACHE_RULES: dict[str, dict] = json.loads(
     Path(__file__).with_name("ge_cache_rules.json").read_text(encoding="utf-8")
 )
 #: Where on `proxy_server_request` they are kept; LiteLLM sends it to no provider.
 CLIENT_FIELDS = "ge_client_fields"
+#: Roles a one-system-message provider takes only as that single leading message.
+INSTRUCTION_ROLES = frozenset({"system", "developer"})
 
 
 class ServingProviderStamp(CustomLogger):
@@ -107,7 +109,7 @@ class ServingProviderStamp(CustomLogger):
                 llm_provider="ge-gateway",
                 model=str(kwargs.get("model")),
             )
-        return fill_end_marker(kwargs, call_type)
+        return one_system_message(fill_end_marker(kwargs, call_type), call_type)
 
 
 def saved_key_credential_name(user_id: str, name: str) -> str:
@@ -301,6 +303,57 @@ def fill_end_marker(kwargs: dict, call_type: object) -> dict:
     if end is messages[-1]:
         return kwargs
     return {**kwargs, "messages": [*messages[:-1], end]}
+
+
+def _text_parts(content: object, kind: str) -> list:
+    """*content* as a list of parts, a plain string becoming one part of *kind*."""
+    if isinstance(content, str):
+        return [{"type": kind, "text": content}] if content else []
+    return list(content) if isinstance(content, list) else []
+
+
+def _instruction(item: object) -> bool:
+    """Whether *item* is a system or developer message; other item types that carry a
+    role, such as a Responses `additional_tools` item, are not messages."""
+    return (
+        isinstance(item, dict)
+        and item.get("type", "message") == "message"
+        and item.get("role") in INSTRUCTION_ROLES
+    )
+
+
+def one_system_message(kwargs: dict, call_type: object) -> dict:
+    """For a provider that takes one system message, fold the leading system and
+    developer messages and `instructions` into it; later ones go as user turns."""
+    rule = CACHE_RULES.get(str(kwargs.get("api_base") or "")) or {}
+    responses = call_type == "aresponses"
+    field, kind = ("input", "input_text") if responses else ("messages", "text")
+    items = kwargs.get(field)
+    # String `input` holds no system or developer message, and `instructions` alone is
+    # the one system message Gradiated takes (replay 2026-12-20 got a 200): sent as is.
+    if not rule.get("one_system_message") or not isinstance(items, list):
+        return kwargs
+    lead = 0
+    while lead < len(items) and _instruction(items[lead]):
+        lead += 1
+    instructions = kwargs.get("instructions") if responses else None
+    roles = [item["role"] for item in items[:lead]]
+    nothing_to_fold = not instructions and roles in ([], ["system"])
+    if nothing_to_fold and not any(_instruction(item) for item in items[lead:]):
+        return kwargs
+    parts = _text_parts(instructions, kind)
+    for message in items[:lead]:
+        parts.extend(_text_parts(message.get("content"), kind))
+    later = [
+        {**item, "role": "user"} if _instruction(item) else item
+        for item in items[lead:]
+    ]
+    head = {"role": "system", "content": parts}
+    if responses:
+        head = {"type": "message", **head}
+    out = {key: value for key, value in kwargs.items() if key != "instructions"}
+    out[field] = [head, *later] if parts else later
+    return out
 
 
 async def _serve_from_saved_key(
