@@ -99,6 +99,7 @@ from ge_api.services.run_groups import (
 from ge_api.services.task_access import public_benchmark
 from ge_api.services.visibility import (
     campaign_readable,
+    carried_tile,
     carried_trial_clause,
     public_task_clause,
     public_task_trial_clause,
@@ -1946,6 +1947,29 @@ def _same_compaction(harness: str, locked: int | str | None, scored: Any) -> boo
     return bool(scored == locked)
 
 
+async def _reopen_other_compaction(
+    session: AsyncSession,
+    campaign_id: UUID,
+    setup: Mapping[str, Any],
+    harness: str,
+    now: datetime,
+) -> None:
+    """Reopen the carried tiles a start left on took at another `compact_at` than the
+    window its launch froze, so the campaign keeps one compaction point."""
+    compact_at = Trial.evaluation_config["model_parameters"]["compact_at"].as_integer()
+    other = sa.exists().where(
+        Trial.trial_id == CampaignTask.trial_id,
+        compact_at.is_distinct_from(_compacts(setup, harness)),
+    )
+    reopened = await session.execute(
+        sa.update(CampaignTask)
+        .where(CampaignTask.campaign_id == campaign_id, carried_tile(), other)
+        .values(**open_cell(now))
+        .returning(CampaignTask.campaign_id, CampaignTask.task_id)
+    )
+    await follow_new_versions(session, [(row[0], row[1]) for row in reopened])
+
+
 async def start_campaign(
     session: AsyncSession,
     principal: Principal,
@@ -2099,6 +2123,8 @@ async def start_campaign(
                 updated_at=now,
             )
         )
+        if picked_compaction == _WHERE_WINDOW:
+            await _reopen_other_compaction(session, campaign_id, setup, harness, now)
         await recount_campaigns(session, {campaign_id})
         from ge_api.services.campaign_comparison import mark_campaign_comparisons
 

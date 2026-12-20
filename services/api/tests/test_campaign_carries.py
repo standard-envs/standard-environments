@@ -690,6 +690,27 @@ def test_a_hosted_start_takes_uncompacted_scores() -> None:
     assert not campaigns._same_compaction("codex", starting, 29_491)
 
 
+async def test_a_start_reopens_carries_at_another_compact_at_than_its_window() -> None:
+    """Once its launch freezes a window, a start left on reopens each carried tile
+    whose trial compacted elsewhere, so its campaign keeps one compaction point."""
+    session, campaign_id = AsyncMock(), uuid4()
+    session.execute.return_value = []
+    setup = {"compaction": "codex", "context_length": 32_768}
+
+    await campaigns._reopen_other_compaction(
+        session, campaign_id, setup, "codex", datetime(2026, 12, 20, tzinfo=UTC)
+    )
+
+    statement = session.execute.await_args.args[0]
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    params = statement.compile(dialect=postgresql.dialect()).params
+    assert sql.startswith("UPDATE campaign_tasks")
+    assert "IS DISTINCT FROM" in sql
+    assert "open" in params.values()
+    assert 29_491 in params.values()
+    assert campaign_id in params.values()
+
+
 @pytest.mark.parametrize(
     ("follow", "dataset", "fenced", "asks"),
     [
