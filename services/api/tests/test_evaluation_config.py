@@ -1666,7 +1666,10 @@ def _frozen(harness: str) -> dict:
 
 
 def _claude_run(
-    own_env: dict[str, str], parameters: dict | None, frozen: dict | None = None
+    own_env: dict[str, str],
+    parameters: dict | None,
+    frozen: dict | None = None,
+    source: CredentialSource = CredentialSource.OWNER_KEYS,
 ):
     """`_named_run` with the agent's own env as `supervisor._inject_channels`
     writes it beside the channel's, from `LocalRunner._credential_channels`."""
@@ -1686,13 +1689,26 @@ def _claude_run(
     )
     return evaluation_config(
         trial,
-        credential_source=CredentialSource.OWNER_KEYS,
+        credential_source=source,
         resolved_model_name=f"self-hosted/{_NEMOTRON}",
         uses_gateway_route=True,
         model_quantization="UD-Q4_K_XL",
         model_parameters=parameters,
         compaction_settings=_frozen("claude-code") if frozen is None else frozen,
     )
+
+
+def test_an_own_key_agent_switched_off_drops_the_window_kept_for_compaction() -> None:
+    """An own-key route keeps its window only for the agents that compact, so one
+    switched off in that job matches the same agent launched off alone."""
+    own, goose = CredentialSource.BYO_API_KEY, {"goose": _frozen("goose")["goose"]}
+    off_in_job = _claude_run({}, _COMPACTED, goose, own)
+    alone = _claude_run({}, None, {}, own)
+
+    assert off_in_job is not None and off_in_job == alone
+    # A self-hosted route serves its window to every agent, so it stays there.
+    hosted = _claude_run({}, _COMPACTED, goose)
+    assert hosted is not None and "context_length" in hosted[0]["model_parameters"]
 
 
 def test_a_trial_with_its_agents_compaction_values_resolves_and_states_compact_at() -> (

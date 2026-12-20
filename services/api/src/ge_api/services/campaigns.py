@@ -107,8 +107,10 @@ from ge_cli_core.models.model_shapes import (
     is_self_hosted_alias,
     is_self_hosted_model,
 )
+from ge_core.harbor.compaction import compaction_values
 from ge_core.harbor.harness_releases import UNPINNED_VERSION
 from ge_core.harbor.launch_options import provider_row_for_harness
+from ge_core.harbor.provider_support import compaction_setting_for
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal, Role
 
@@ -122,8 +124,13 @@ _CARRY_BATCH = 2_000
 Launch = Callable[[RunGroupSubmitRequest, UUID], Awaitable[RunGroupRead]]
 
 #: What a setup locks that a trial is compared by: its options as the trial records
-#: them, its judge selectors, and its attempts per task.
-_Locked = tuple[Mapping[str, Any], Mapping[str, str], int]
+#: them, its judge selectors, its attempts per task and its compaction (`_compacts`).
+_Locked = tuple[Mapping[str, Any], Mapping[str, str], int, int | str | None]
+
+#: A setup locked before compaction was, which takes any score as it did then.
+_ANY_COMPACTION = "any"
+#: A start left on, before its launch reads a window: it compacts wherever one lands.
+_WHERE_WINDOW = "window"
 
 #: Every judge selector a launch can carry, read from the accepted selector shapes.
 _JUDGE_SELECTORS = frozenset(
@@ -1066,6 +1073,7 @@ async def _carry_rows(
     version: str,
     options: Mapping[str, Any],
     judge: Mapping[str, str],
+    compaction: int | str | None,
 ) -> dict[UUID, dict[str, Any]]:
     """Prepare the finished tile values for scores matching the campaign's setup."""
     trial_tasks = {trial_id: task_id for task_id, trial_id in covered}
@@ -1094,6 +1102,7 @@ async def _carry_rows(
             User.display_name,
             config["agent_options"],
             config["judge"],
+            config["model_parameters"]["compact_at"].as_integer(),
         )
         # Review finding shown invalid: a finished tile needs a contributor (the tile
         # CHECK), production has no eligible trial without one (2026-11-06), and a task
@@ -1126,9 +1135,14 @@ async def _carry_rows(
         credit,
         recorded,
         graded_by,
+        compact_at,
     ) in outcomes:
         task_id = trial_tasks[trial_id]
-        fits = _fits(harness, options, recorded) and same_judge(judge, graded_by)
+        fits = (
+            _fits(harness, options, recorded)
+            and same_judge(judge, graded_by)
+            and _same_compaction(harness, compaction, compact_at)
+        )
         if task_id not in listed or task_id in tiles or not fits:
             continue
         ordinal, name = listed[task_id]
@@ -1158,12 +1172,21 @@ async def _carry(
     version: str,
     options: Mapping[str, Any],
     judge: Mapping[str, str],
+    compaction: int | str | None,
     *,
     skip_locked: bool = False,
 ) -> int:
     """Write matching scores onto open tiles, credited to each trial's submitter."""
     tiles = await _carry_rows(
-        session, campaign_id, source, covered, harness, version, options, judge
+        session,
+        campaign_id,
+        source,
+        covered,
+        harness,
+        version,
+        options,
+        judge,
+        compaction,
     )
     # A restore gives a tile its own group finished back to it; no carry fills one.
     own = await returned_finished_tiles(session, [(campaign_id, t) for t in tiles])
@@ -1433,6 +1456,9 @@ def _outside_score_reads(
                 config["judge"].label("scored_judge"),
                 TrialOutcome.task_org.label("source_org"),
                 TrialOutcome.task_name.label("source_name"),
+                config["model_parameters"]["compact_at"]
+                .as_integer()
+                .label("scored_compact_at"),
             )
             .join(open_tasks, open_tasks.c.campaign_id == Campaign.campaign_id)
             .join(tile, tile.task_id == open_tasks.c.task_id)
@@ -1534,8 +1560,11 @@ def _pick_outside_scores(
         graded_by,
         source_org,
         source_name,
+        compact_at,
     ) in rows:
-        options, judge, attempts = starting or _locked(campaign.setup)
+        options, judge, attempts, compaction = starting or _locked(
+            campaign.setup, campaign.harness
+        )
         _, picked = found.setdefault(campaign.campaign_id, (campaign, {}))
         if (
             # A tile of several attempts is their mean, which one outside run is not.
@@ -1544,6 +1573,7 @@ def _pick_outside_scores(
             and is_round_model(f"{campaign.provider}/{campaign.model}", model_name)
             and same_judge(judge, graded_by)
             and _fits(campaign.harness, options, recorded)
+            and _same_compaction(campaign.harness, compaction, compact_at)
         ):
             if refused_grades:
                 refused = refused_grades.get((campaign.campaign_id, task_id, trial_id))
@@ -1596,6 +1626,7 @@ async def follow_score_candidates(
         score_rows.c.scored_judge,
         score_rows.c.source_org,
         score_rows.c.source_name,
+        score_rows.c.scored_compact_at,
     )
     no_score = tuple(sa.cast(sa.null(), column.type) for column in detail)
     arms = [
@@ -1725,6 +1756,7 @@ async def prepare_library_follow_tiles(
             scored.c.scored_judge,
             scored.c.source_org,
             scored.c.source_name,
+            scored.c.scored_compact_at,
         ).execution_options(populate_existing=True)
     )
     prepared: dict[tuple[UUID, UUID], dict[str, Any]] = {}
@@ -1735,7 +1767,7 @@ async def prepare_library_follow_tiles(
     ).items():
         if not picked:
             continue
-        options, judge, _ = _locked(campaign.setup)
+        options, judge, _, compaction = _locked(campaign.setup, campaign.harness)
         tiles = await _carry_rows(
             session,
             campaign_id,
@@ -1745,6 +1777,7 @@ async def prepare_library_follow_tiles(
             campaign.harness_version,
             options,
             judge,
+            compaction,
         )
         prepared.update(
             ((campaign_id, task_id), tile) for task_id, tile in tiles.items()
@@ -1862,7 +1895,9 @@ async def _adopt_open_tasks(
     )
     filled: set[UUID] = set()
     for _, (campaign, picked) in sorted(found.items()):
-        options, judge, _ = starting or _locked(campaign.setup)
+        options, judge, _, compaction = starting or _locked(
+            campaign.setup, campaign.harness
+        )
         if picked and await _carry(
             session,
             campaign.campaign_id,
@@ -1872,15 +1907,47 @@ async def _adopt_open_tasks(
             campaign.harness_version,
             options,
             judge,
+            compaction,
             skip_locked=skip_locked,
         ):
             filled.add(campaign.campaign_id)
     return filled
 
 
-def _locked(setup: Mapping[str, Any]) -> _Locked:
-    """The options, judge and attempts per task a stored setup locks."""
-    return _locked_options(setup), setup["judge"], setup["n_attempts"]
+def _locked(setup: Mapping[str, Any], harness: str) -> _Locked:
+    """The options, judge, attempts per task and compaction a stored setup locks."""
+    return (
+        _locked_options(setup),
+        setup["judge"],
+        setup["n_attempts"],
+        _compacts(setup, harness),
+    )
+
+
+def _compacts(setup: Mapping[str, Any], harness: str) -> int | str | None:
+    """The `compact_at` a stored setup's agent ran at: None when it did not compact,
+    `_ANY_COMPACTION` for a setup locked before compaction was."""
+    if "compaction" not in setup:
+        return _ANY_COMPACTION
+    if harness not in (setup["compaction"] or "").split(","):
+        return None
+    return int(compaction_values(setup["context_length"])["compact_at"])
+
+
+def _starting_compaction(run: RunGroupLaunchRequest, harness: str) -> str | None:
+    """A start's compaction before it launches: None when its agent is switched off,
+    else `_WHERE_WINDOW`, since only the launch reads the model's window."""
+    return None if run.compaction.get(harness) is False else _WHERE_WINDOW
+
+
+def _same_compaction(harness: str, locked: int | str | None, scored: Any) -> bool:
+    """Whether a score ran at the compaction a setup locks; a start left on takes a
+    score that compacted, or any for an agent that takes no setting."""
+    if locked == _ANY_COMPACTION:
+        return True
+    if locked == _WHERE_WINDOW:
+        return scored is not None or compaction_setting_for(harness) is None
+    return bool(scored == locked)
 
 
 async def start_campaign(
@@ -1988,6 +2055,7 @@ async def start_campaign(
         if effort is not None:
             picked_options.setdefault(reasoning_effort_kwarg(harness), effort)
         picked_judge = body.run.env.as_mapping()
+        picked_compaction = _starting_compaction(body.run, harness)
         if converting is not None:
             await _carry(
                 session,
@@ -1998,13 +2066,19 @@ async def start_campaign(
                 version,
                 picked_options,
                 picked_judge,
+                picked_compaction,
             )
         # Whatever this setup already scored in the benchmark starts finished, so the
         # claim below takes only tasks nobody has run.
         if join.only is None and await adopt_scored(
             session,
             {campaign_id},
-            starting=(picked_options, picked_judge, body.run.n_attempts),
+            starting=(
+                picked_options,
+                picked_judge,
+                body.run.n_attempts,
+                picked_compaction,
+            ),
         ):
             # The start still pledges as many tasks as it asked for: the next open ones.
             # Review finding shown invalid: a start of more than one launch (500) whose

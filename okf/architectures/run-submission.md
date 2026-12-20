@@ -4950,7 +4950,7 @@ null, default false) is the job-level fact: true when at least one agent has an 
 An own-key route (2026-12-20, `_own_key_window`) freezes the context length its key's
 listing gives the model only when an agent on it compacts, so an own-key run with every
 card off records no window, as every own-key run did before; a replay reads its
-source's length the same way. Both own-key intents in `submit_job` (the first and the
+source's length the same way, and reads the listing again when its kept quote holds no window but an agent on it would compact (`_quote_holds_compaction`), so a switch turned on is never lost. A switched-off agent on an own-key route records no length even when another agent there compacted (`evaluate_configuration`), so it files in the same round as that agent run off alone. Both own-key intents in `submit_job` (the first and the
 one rebuilt under the submission lock) pass the launch's choices, except that a direct
 OpenRouter-key pick the server reroutes onto its key's gateway route
 (`_own_key_gateway_model`) has every agent off, since its form cannot tell it will be

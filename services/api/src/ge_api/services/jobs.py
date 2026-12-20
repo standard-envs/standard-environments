@@ -1327,6 +1327,22 @@ def _own_key_window(
     }
 
 
+def _quote_holds_compaction(
+    route: JobGatewayRoute,
+    agents: Sequence[str],
+    harnesses: Iterable[str],
+    choices: Mapping[str, bool] | None,
+) -> bool:
+    """Whether a kept quote can settle this launch's compaction: it kept a window, or
+    no agent here would compact on one, since an uncompacted quote keeps no window."""
+    return route.model_context_length is not None or not any(
+        compaction_setting_for(harness) is not None
+        and (choices or {}).get(harness, True)
+        for harness in set(harnesses)
+        if not _is_team_agents(agents)
+    )
+
+
 async def _litellm_byok_intent(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
@@ -1418,6 +1434,7 @@ async def _litellm_byok_intent(
         and replay_route.upstream_model == upstream_model
         and replay_route.deployment_alias == alias
         and replay_route.protocol == proof.protocol.value
+        and _quote_holds_compaction(replay_route, agents, harnesses, compaction)
     ):
         channel = proof.delivery()
         return PlatformGatewayIntent(

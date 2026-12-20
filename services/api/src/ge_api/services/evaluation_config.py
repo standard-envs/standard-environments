@@ -1432,6 +1432,9 @@ def evaluate_configuration(
     if not compacted:
         # The route states it for the job; the record states it per agent.
         frozen.pop("compact_at", None)
+        if credential_source is CredentialSource.BYO_API_KEY:
+            # An own-key route keeps its window only for agents that compact.
+            frozen.pop("context_length", None)
     frozen_reasoning = _text(frozen.pop(REASONING, None))
     # The load settings that define a round move out too, into a key of their own.
     load_settings = {

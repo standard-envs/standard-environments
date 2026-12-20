@@ -234,7 +234,7 @@ def campaign_stub(*, library: bool, attempts: int = 1) -> Any:
 
 
 class ScoreRow(NamedTuple):
-    """The ten columns the outside-score picker consumes."""
+    """The eleven columns the outside-score picker consumes."""
 
     campaign: Any
     tile_id: UUID
@@ -246,10 +246,11 @@ class ScoreRow(NamedTuple):
     scored_judge: Any
     source_org: str | None
     source_name: str | None
+    scored_compact_at: int | None
 
 
 class CandidateRow(NamedTuple):
-    """The twelve columns of the combined candidate query."""
+    """The thirteen columns of the combined candidate query."""
 
     campaign: Any
     tile_id: UUID | None
@@ -261,6 +262,7 @@ class CandidateRow(NamedTuple):
     scored_judge: Any
     source_org: str | None
     source_name: str | None
+    scored_compact_at: int | None
     kind: str | None
     tile_ordinal: int | None
 
@@ -278,13 +280,14 @@ def score(here: Any, task: UUID, trial: UUID) -> ScoreRow:
         judge_identity({}),
         "acme",
         "alpha",
+        None,
     )
 
 
 def candidate(here: Any, task: UUID | None, kind: str) -> CandidateRow:
     """A non-score arm of the union with null score details."""
     return CandidateRow(
-        here, task, None, None, None, None, None, None, None, None, kind, None
+        here, task, None, None, None, None, None, None, None, None, None, kind, None
     )
 
 
@@ -299,6 +302,7 @@ CANDIDATE_COLUMNS = (
     "scored_judge",
     "source_org",
     "source_name",
+    "scored_compact_at",
     "kind",
     "tile_ordinal",
 )
@@ -393,7 +397,7 @@ async def test_prepare_library_follow_only_carries_selected_matching_scores(
     row["trial_id"] = trial
     session = Reads(
         {
-            (None, *CANDIDATE_COLUMNS[1:10]): [
+            (None, *CANDIDATE_COLUMNS[1:11]): [
                 [score(here, task, trial), score(repeated, refused, uuid4())]
             ]
         }
@@ -408,7 +412,7 @@ async def test_prepare_library_follow_only_carries_selected_matching_scores(
     )
 
     assert result == {(here.campaign_id, task): row}
-    (query,) = session.asked[(None, *CANDIDATE_COLUMNS[1:10])]
+    (query,) = session.asked[(None, *CANDIDATE_COLUMNS[1:11])]
     arrays = [
         value
         for value in bound(query)
@@ -428,6 +432,8 @@ async def test_prepare_library_follow_only_carries_selected_matching_scores(
         "0.156.0",
         {},
         {},
+        # The stub's setup predates the compaction lock, so any score fits it.
+        campaigns._ANY_COMPACTION,
     )
 
 

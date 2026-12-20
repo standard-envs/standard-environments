@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -56,6 +56,7 @@ OUTCOMES = asked(
         User.display_name,
         Trial.evaluation_config["agent_options"],
         Trial.evaluation_config["judge"],
+        Trial.evaluation_config["model_parameters"]["compact_at"].as_integer(),
     )
 )[0]
 TILE = ("task_id",)
@@ -118,7 +119,7 @@ def outcome(
 ) -> tuple[Any, ...]:
     """One scored trial as `_carry_rows` reads it, finished *minutes* after `NOW`."""
     finished = NOW + timedelta(minutes=minutes)
-    return (trial_id, uuid4(), reward, finished, user, name, options or {}, judge)
+    return (trial_id, uuid4(), reward, finished, user, name, options or {}, judge, None)
 
 
 async def carry_rows(
@@ -130,7 +131,7 @@ async def carry_rows(
     """`_carry_rows` for a codex campaign at *version* with no options on `JUDGE`."""
     source = CampaignSource(dataset_id=uuid4())
     return await campaigns._carry_rows(
-        session, campaign_id, source, covered, "codex", version, {}, JUDGE
+        session, campaign_id, source, covered, "codex", version, {}, JUDGE, None
     )
 
 
@@ -274,7 +275,7 @@ async def test_a_carry_reads_only_trials_a_tile_may_rest_on() -> None:
     source = CampaignSource(custom_benchmark_id=benchmark)
 
     await campaigns._carry_rows(
-        session, uuid4(), source, [(task, uuid4())], "codex", "0.156.0", {}, JUDGE
+        session, uuid4(), source, [(task, uuid4())], "codex", "0.156.0", {}, JUDGE, None
     )
 
     where = session.asked[OUTCOMES][0].whereclause
@@ -398,6 +399,7 @@ async def test_a_carry_fills_open_tiles_in_ordinal_batches_past_its_own_finished
         "0.156.0",
         {},
         JUDGE,
+        None,
     )
 
     assert filled == 1
@@ -434,6 +436,7 @@ async def test_a_sweep_carry_skips_a_tile_another_transaction_wrote(
         "0.156.0",
         {},
         JUDGE,
+        None,
         skip_locked=True,
     )
 
@@ -572,6 +575,7 @@ def scored(
         GRADED,
         "acme",
         "alpha",
+        None,
     )
 
 
@@ -601,7 +605,9 @@ def test_a_refused_score_is_carried_only_while_its_grade_still_counts(
     rows = [scored(here, task, second, 2), scored(here, task, first, 1)]
     refused = {(here.campaign_id, task, first): regraded(counts)}
 
-    found = campaigns._pick_outside_scores(rows, ({}, JUDGE, 1), refused_grades=refused)
+    found = campaigns._pick_outside_scores(
+        rows, ({}, JUDGE, 1, None), refused_grades=refused
+    )
 
     assert found[here.campaign_id][1] == {task: first if counts else second}
 
@@ -615,7 +621,7 @@ def test_a_follow_carries_an_outside_score_only_into_one_attempt_campaigns(
     here, task, trial = library(), uuid4(), uuid4()
 
     found = campaigns._pick_outside_scores(
-        [scored(here, task, trial, 1)], ({}, JUDGE, attempts)
+        [scored(here, task, trial, 1)], ({}, JUDGE, attempts, None)
     )
 
     assert found[here.campaign_id][1] == ({task: trial} if carries else {})
@@ -630,9 +636,49 @@ def test_a_follow_takes_the_newest_versions_score_over_an_earlier_finish() -> No
         scored(here, task, new, 2, version=2),
     ]
 
-    found = campaigns._pick_outside_scores(rows, ({}, JUDGE, 1))
+    found = campaigns._pick_outside_scores(rows, ({}, JUDGE, 1, None))
 
     assert found[here.campaign_id][1] == {task: new}
+
+
+@pytest.mark.parametrize(
+    ("lock", "kept"),
+    [
+        (29_491, {29_491}),
+        (None, {None}),
+        (campaigns._WHERE_WINDOW, {29_491, 20_000}),
+        (campaigns._ANY_COMPACTION, {29_491, 20_000, None}),
+    ],
+)
+def test_an_outside_score_carries_only_at_the_compaction_its_campaign_locks(
+    lock: int | str | None, kept: set[int | None]
+) -> None:
+    """A campaign that compacted takes only scores run at its `compact_at`, one that
+    did not only uncompacted ones, and a start left on any that compacted."""
+    here = library()
+    picked = set()
+    for compact_at in (29_491, 20_000, None):
+        row = (*scored(here, uuid4(), uuid4(), 1)[:-1], compact_at)
+        found = campaigns._pick_outside_scores([row], ({}, JUDGE, 1, lock))
+        if found[here.campaign_id][1]:
+            picked.add(compact_at)
+
+    assert picked == kept
+
+
+def test_a_setup_locks_the_compact_at_its_agent_ran_at() -> None:
+    """A stored lock names 90% of its window for an agent that compacted and none for
+    one that did not; a setup locked before compaction was takes any score."""
+    setup = {"compaction": "codex", "context_length": 32_768}
+
+    assert campaigns._compacts(setup, "codex") == 29_491
+    assert campaigns._compacts(setup, "goose") is None
+    assert campaigns._compacts({**setup, "compaction": None}, "codex") is None
+    assert campaigns._compacts({}, "codex") == campaigns._ANY_COMPACTION
+    off = cast(Any, SimpleNamespace(compaction={"codex": False}))
+    assert campaigns._starting_compaction(off, "codex") is None
+    on = cast(Any, SimpleNamespace(compaction={}))
+    assert campaigns._starting_compaction(on, "codex") == campaigns._WHERE_WINDOW
 
 
 @pytest.mark.parametrize(
@@ -668,11 +714,11 @@ def test_a_follow_carries_a_library_score_only_under_its_fence(
     if asks and not fenced:
         with pytest.raises(RuntimeError, match="Library score needs a fenced follow"):
             campaigns._pick_outside_scores(
-                rows, ({}, JUDGE, 1), follow_session=follow_session
+                rows, ({}, JUDGE, 1, None), follow_session=follow_session
             )
     else:
         found = campaigns._pick_outside_scores(
-            rows, ({}, JUDGE, 1), follow_session=follow_session
+            rows, ({}, JUDGE, 1, None), follow_session=follow_session
         )
         assert found[here.campaign_id][1] == {task: trial}
     assert asked_fences == ([(("acme", "alpha"), here.dataset_id)] if asks else [])

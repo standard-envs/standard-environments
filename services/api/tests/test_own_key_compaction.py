@@ -86,7 +86,9 @@ def credential(monkeypatch: pytest.MonkeyPatch) -> UserCredential:
 
 
 async def _intent(
-    credential: UserCredential, compaction: dict[str, bool] | None = None
+    credential: UserCredential,
+    compaction: dict[str, bool] | None = None,
+    replay: JobGatewayRoute | None = None,
 ) -> jobs.PlatformGatewayIntent:
     """The route a codex launch on *credential* freezes."""
     intent = await jobs._litellm_byok_intent(
@@ -103,6 +105,7 @@ async def _intent(
         self_hosted={},
         judge_selector=None,
         judge_credential_id=None,
+        replay_route=replay,
         compaction=compaction,
     )
     assert intent is not None
@@ -126,6 +129,34 @@ async def test_a_card_switched_off_records_no_window_as_before(
     intent = await _intent(credential, {"codex": False})
     assert intent.model_context_length is None
     assert intent.compaction == ()
+
+
+async def test_reusing_a_quote_that_did_not_compact_still_compacts_when_asked(
+    credential: UserCredential,
+) -> None:
+    """A quote kept from a run switched off holds no window, so a launch that leaves
+    compaction on reads the listing again instead of running off."""
+    off = await _intent(credential, {"codex": False})
+    replay = JobGatewayRoute(
+        model=off.plan.gateway_model,
+        gateway_id=_Lifecycle.gateway_id,
+        provider=credential.provider,
+        credential_id=credential.credential_id,
+        credential_secret_ref=credential.secret_ref,
+        upstream_model=off.upstream_model,
+        deployment_alias=off.deployment_alias,
+        protocol=off.plan.protocol.value,
+        input_cost_per_token=0.0,
+        output_cost_per_token=0.0,
+        token_id="token-1",
+        model_context_length=None,
+    )
+
+    reused = await _intent(credential, replay=replay)
+    assert (reused.model_context_length, reused.compaction) == (32_768, ("codex",))
+    kept = await _intent(credential, {"codex": False}, replay=replay)
+    # The listing quotes no rates, so a rate of 0.0 is the kept quote's own.
+    assert (kept.input_cost_per_token, kept.compaction) == (0.0, ())
 
 
 def _route(*, credential: UUID | None, window: int | None) -> JobGatewayRoute:
