@@ -1793,11 +1793,11 @@ def _replay_version(configuration: DatasetLeaderboardProgressConfigurationRead) 
 def replay_compaction(
     harness: str, route: JobGatewayRoute | None, frozen: object
 ) -> dict[str, bool]:
-    """Off for the round's agent when its job froze it no setting on a route with a
-    window or on a user's own key, which records one only to compact; else nothing."""
+    """Returns the agent switched off when its job froze no setting for it on a user's
+    own key or a route with a window; returns nothing for any other round."""
     if route is None or harness in (frozen if isinstance(frozen, Mapping) else {}):
         return {}
-    # A hosted round says nothing, so its completion's digest stays.
+    # A hosted round returns no choice, so its completion keeps its digest.
     return (
         {harness: False}
         if route.model_context_length is not None or route.is_byok

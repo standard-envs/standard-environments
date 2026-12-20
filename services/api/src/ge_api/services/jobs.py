@@ -1319,7 +1319,7 @@ def _own_key_window(
     listed: int | None,
 ) -> dict[str, Any]:
     """An own-key route's window and compacting agents: the window is kept only when an
-    agent compacts, so a route that does not compact records what it did before."""
+    agent compacts, so a route that does not compact records no window, as before."""
     compacting = _compacting(agents, harnesses, choices, listed)
     return {
         "model_context_length": listed if compacting else None,

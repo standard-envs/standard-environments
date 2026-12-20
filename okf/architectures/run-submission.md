@@ -4949,15 +4949,15 @@ setting, has no entry. `job_gateway_routes.compaction` (migration `f1c62d8a3e47`
 null, default false) is the job-level fact: true when at least one agent has an entry.
 An own-key route (2026-12-20, `_own_key_window`) freezes the context length its key's
 listing gives the model only when an agent on it compacts, so an own-key run with every
-card off records what it did before; a replay reads its source's length the same way.
-Both own-key intents in `submit_job` (the first and the one rebuilt under the
-submission lock) pass the launch's choices, except that a direct OpenRouter-key pick
-the server reroutes onto its key's gateway route (`_own_key_gateway_model`) has every
-agent off, since its form cannot tell it will be rerouted and offers no switch. A route on the owner's keys freezes none,
-so its column is always false, as is every route from before it. Completing an own-key
-round from before 2026-12-20 sends its agent off (`replay_compaction`: a source on a
-user's key, or with a window, that froze the agent no setting), so it fills the round
-it came from. `_frozen_build` adds an own-key route's length and compacting agents to
+card off records no window, as every own-key run did before; a replay reads its
+source's length the same way. Both own-key intents in `submit_job` (the first and the
+one rebuilt under the submission lock) pass the launch's choices, except that a direct
+OpenRouter-key pick the server reroutes onto its key's gateway route
+(`_own_key_gateway_model`) has every agent off, since its form cannot tell it will be
+rerouted and offers no switch. A route on the owner's keys freezes none, so its column
+is always false, as is every route from before it. Completing an own-key round from
+before 2026-12-20 sends its agent off (`replay_compaction`), because the source job
+froze no setting for that agent; it then fills the round it came from. `_frozen_build` adds an own-key route's length and compacting agents to
 the comparison fingerprint, as for a self-hosted route; a route that froze no length
 adds nothing. A campaign start that compacted locks `compaction` in its setup, and each
 join takes the lock's choice (`locked_compaction`): off unless the start compacted, so
