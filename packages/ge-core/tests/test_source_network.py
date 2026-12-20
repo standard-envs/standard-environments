@@ -216,6 +216,26 @@ async def test_both_proxy_ports_outwait_a_mirrors_stall_before_headers(tmp_path)
 
 
 @pytest.mark.asyncio
+async def test_run_dns_answers_every_query_upstream_never_from_cache(tmp_path):
+    """A cached answer carries its first asker's DNS cookie, which c-ares drops."""
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    policy = BuildNetworkPolicy("allowlist", ("archive.ubuntu.com",))
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    dns = [s for s in proxy["services"] if s["handler"]["type"] == "dns"]
+    assert [s["handler"].get("metadata", {}).get("ttl") for s in dns] == ["-1s"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("existing_policy_root", [False, True])
 async def test_public_policy_is_readable_under_restrictive_umask(
     tmp_path, existing_policy_root

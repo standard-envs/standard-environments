@@ -167,7 +167,8 @@ sharing the daemon's OUTPUT path. Proxy variables make supported downloads work;
 replacing those variables does not grant a direct route. A tool that drops them (`sudo wget`,
 which every cybench recipe runs) still gets through: in the builder's namespace a nat
 prerouting chain sends `RUN` workers' UDP 53 to the proxy's DNS listener on 5353, which
-answers only the `RUN` hosts, and their direct TCP 80/443 to its SNI listener on 3130,
+answers only the `RUN` hosts and caches nothing (a cached answer carried its first asker's
+DNS cookie, which alpine curl's c-ares dropped, hanging lookups 15 s), and their direct TCP 80/443 to its SNI listener on 3130,
 which reads the TLS SNI or HTTP Host and admits only those same hosts (2026-12-19: 13 of
 14 failed cybench builds stopped at `sudo wget` with "Temporary failure in name resolution"). The JVM, corepack's fetch and Yarn 2+
 ignore them, so each recipe is built from a copy whose every stage (heredoc text skipped) declares

@@ -11,3 +11,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because docs_seed/task-format.json changed; only the build_network entry's text gained one sentence, no guide structure, target or seeding code changed. Searched the note for task-format and build_network; the note was not re-read."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix-build-egress-transparent"
+  at: "2026-12-20T00:07:48.130911Z"
+  kind: reread
+  status: pass
+  method: "Re-read the enforcement paragraph against source_network.py after setting the RUN DNS listener's handler ttl to -1s (_NO_DNS_CACHE); confirmed with gost's cache Store code (ttl < 0 stores nothing) and a probe on the pinned sidecar image."

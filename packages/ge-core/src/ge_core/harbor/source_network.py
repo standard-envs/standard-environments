@@ -26,6 +26,9 @@ _RUN_PORT = 3129
 #: Where RUN steps' direct 80/443 and DNS land when a tool drops proxy variables
 #: (`sudo wget` in cybench tasks, 2026-12-19); gost checks SNI, Host or queried name.
 _SNI_PORT, _DNS_PORT = 3130, 5353
+#: gost replays a cached answer whole, another client's DNS cookie too, which c-ares
+#: (alpine curl) drops (2026-12-19, 15 s lookup hangs); a negative ttl stores nothing.
+_NO_DNS_CACHE = "-1s"
 #: gost 503s at 15 s without upstream headers, yet mirrors stall 26-30 s first. 120 s is
 #: well past apt's 30 s, so apt gives up first; a string, as gost ignores a JSON number.
 _HEADER_WAIT = "120s"
@@ -250,7 +253,7 @@ class BuildNetwork:
                     "name": "run-dns",
                     "addr": f":{_DNS_PORT}",
                     "bypass": "run-approved",
-                    "handler": {"type": "dns"},
+                    "handler": {"type": "dns", "metadata": {"ttl": _NO_DNS_CACHE}},
                     "listener": {"type": "dns", "metadata": {"mode": "udp"}},
                     "forwarder": {"nodes": [{"name": "dns", "addr": "127.0.0.11:53"}]},
                 },
