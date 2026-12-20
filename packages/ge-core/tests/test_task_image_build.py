@@ -777,6 +777,7 @@ def _write_layouts(args):
 
 
 def _oci_layouts(call):
+    """The OCI layout outputs a build command asks for."""
     return [value for value in call if value.startswith("type=oci,dest=")]
 
 
@@ -792,6 +793,7 @@ async def test_only_an_image_built_from_is_written_as_a_layout(
     calls = []
 
     async def command(*args, **kwargs):
+        """Record each command and emulate the layouts it asks for."""
         calls.append(args)
         _write_layouts(args)
         return network_command_result(args)
@@ -799,6 +801,8 @@ async def test_only_an_image_built_from_is_written_as_a_layout(
     monkeypatch.setattr(builder, "command", command)
     try:
         images = await builder.build(10)
+        assert builder.release_task is not None
+        await builder.release_task
         builds = [call for call in calls if call[:2] == ("buildx", "build")]
         tags = [call[call.index("--tag") + 1] for call in builds]
         if role == "environment":
@@ -833,6 +837,7 @@ async def test_a_failed_release_is_finished_by_close(tmp_path, monkeypatch):
     removals = []
 
     async def command(*args, **kwargs):
+        """Refuse the first builder removal, as a busy daemon would."""
         if args[:2] == ("buildx", "rm"):
             removals.append(args)
             if len(removals) == 1:
@@ -842,6 +847,8 @@ async def test_a_failed_release_is_finished_by_close(tmp_path, monkeypatch):
 
     monkeypatch.setattr(builder, "command", command)
     await builder.build(10)
+    assert builder.release_task is not None
+    await builder.release_task
     assert builder.created
     events = [json.loads(line) for line in builder.evidence.read_text().splitlines()]
     assert any(event.get("status") == "release_deferred" for event in events)

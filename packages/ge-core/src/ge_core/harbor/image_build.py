@@ -323,6 +323,7 @@ class TaskImageBuilder:
             self.images: dict[str, str] = {}
             self.layouts: dict[str, Path] = {}
             self.layout_keys: frozenset[str] = frozenset()
+            self.release_task: asyncio.Future[None] | None = None
             self.platforms: dict[str, str] = {}
             self._builder_platform: str | None = None
             self.created = False
@@ -612,7 +613,8 @@ class TaskImageBuilder:
                 f"{self.role}: task image builder setup failed; "
                 f"see {self.evidence.name}"
             ) from exc
-        await self.release_build_store()
+        # Off the caller's start deadline: removing a large store is slow; close waits.
+        self.release_task = asyncio.ensure_future(self.release_build_store())
         images = {
             r.service: self.images[r.key]
             for r in self.sources.recipes
@@ -730,9 +732,8 @@ class TaskImageBuilder:
         )
 
     async def release_build_store(self) -> None:
-        """Remove the builder, its network and the OCI layouts once every image is in
-        the daemon: each holds another copy of the task's bases, which a trial never
-        reads. A failure leaves the journal as it was, for `close` to finish."""
+        """Remove the builder, network and layouts once the images are in the daemon:
+        each copies the bases. A failure is left for `close` to finish."""
         try:
             if self.created:
                 await self.command("buildx", "rm", "--force", self.name)
@@ -749,10 +750,8 @@ class TaskImageBuilder:
         self.layouts.clear()
 
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
-        """Build *recipe* to its tag within *timeout*, behind the build network, from
-        tool_proxied's copy when its tools need the proxy passed. Only a recipe
-        another one builds FROM is also written as an OCI layout, which that later
-        build reads; each layout is a full copy of the image, bases included."""
+        """Build *recipe* to its tag within *timeout* behind the build network, plus an
+        OCI layout only when a later recipe builds FROM it (it copies the bases)."""
         tag = f"{self.name}:{recipe.key.replace('/', '-')}"
         layout = (
             self.root / recipe.key.replace("/", "-")
@@ -857,6 +856,9 @@ class TaskImageBuilder:
         )
 
     async def close(self) -> None:
+        release = getattr(self, "release_task", None)
+        if release is not None:
+            await asyncio.shield(release)
         errors = []
         if self.created:
             try:

@@ -8,7 +8,7 @@ tags:
   - source-builds
   - images
   - compose
-timestamp: "2026-12-20T16:30:00Z"
+timestamp: "2026-11-11T23:39:00Z"
 status: draft
 sources:
   - "packages/ge-core/src/ge_core/harbor/image_sources.py"
@@ -16,11 +16,6 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "services/api/src/ge_api/services/dataset_images.py"
 verified:
-  - by: "claude/task-build-single-copy"
-    at: "2026-12-20T16:30:00Z"
-    method: "Read the dependency-handoff and cleanup paragraphs against TaskImageBuilder.build, build_recipe and release_build_store; test_only_an_image_built_from_is_written_as_a_layout (both roles) and test_a_failed_release_is_finished_by_close fail on main and pass; the disk figures are du of the builder container and df of the Docker disk sampled every 5 s while the real task built on beast, main and branch. The rest of the note was not re-read."
-    details: "One copy per build (2026-12-20): a layout only for a recipe another reads FROM, and the builder, network and layouts released once the images are in the daemon, with measured sizes."
-    status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"
     details: "Attestation only: gcpbatch grades a task Harbor cannot regrade in place (new job column, sandbox kwarg and handle schema 6) instead of refusing it. Nothing this note describes changes."
@@ -141,7 +136,8 @@ and temporary local OCI layouts for dependency handoff. Only a recipe another re
 the same build reads `FROM` (or `COPY --from`) is written as a layout; every recipe is
 loaded into the Docker daemon (`--output type=docker`). Once a role's images are in the
 daemon, `TaskImageBuilder.release_build_store` removes the BuildKit container, the build
-network and the layouts, before Harbor starts the trial; the images stay until cleanup.
+network and the layouts in a task started as the build returns, so the removal does not
+spend the start deadline; cleanup waits for it, and the images stay until cleanup.
 A removal that fails is recorded as `release_deferred` and finished by cleanup.
 Each of the builder's store, the daemon and a layout holds the whole image, bases
 included. Measured on beast (2026-12-20, a cybench fork FROM `cybench/cybench`, 19.08 GiB

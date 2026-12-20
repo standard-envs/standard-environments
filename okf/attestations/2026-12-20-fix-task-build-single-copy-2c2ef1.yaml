@@ -1,0 +1,7 @@
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/task-build-single-copy"
+  at: "2026-12-20T16:11:13.943539Z"
+  kind: reread
+  status: pass
+  method: "Read the dependency-handoff and cleanup paragraphs against TaskImageBuilder.build, build_recipe, release_build_store and close; test_only_an_image_built_from_is_written_as_a_layout (both roles) and test_a_failed_release_is_finished_by_close fail on main and pass on the branch; the disk figures are du of the BuildKit container and df of the Docker disk sampled every 5 s while the real cybench fork built on beast, on main and on the branch. The rest of the note was not re-read."
+  details: "One copy per build (2026-12-20): a layout only for a recipe another reads FROM; builder, network and layouts released once the images are in the daemon; measured sizes."
