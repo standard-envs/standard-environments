@@ -241,17 +241,18 @@ _GATEWAY_ORDER = {
 
 
 def test_default_compaction_keeps_the_pre_upgrade_intent_digest() -> None:
-    """Every card off is the default and stays out of the digest; a card on is intent,
-    and which card is on matters."""
+    """No choice stays out of the digest; a stated choice is intent, and which card is
+    on matters."""
     default = _compaction_group(_GATEWAY_ORDER, {})
     digest = run_groups_service.request_intent_digest
 
     assert default.run.compaction == {}
     assert "compaction" not in run_groups_service._canonical_run_intent(default)["run"]
-    # An explicit off is the default said aloud.
-    assert digest(_compaction_group(_GATEWAY_ORDER, {"goose": False})) == digest(
-        default
-    )
+    # A stored explicit off (the old clients' shape) keeps the digest it was saved with.
+    goose_off = _compaction_group(_GATEWAY_ORDER, {"goose": False})
+    assert run_groups_service._canonical_run_intent(goose_off)["run"]["compaction"] == {
+        "goose": False
+    }
     goose_on = _compaction_group(_GATEWAY_ORDER, {"goose": True})
     codex_on = _compaction_group(_GATEWAY_ORDER, {"codex": True})
     assert run_groups_service._canonical_run_intent(goose_on)["run"]["compaction"] == {

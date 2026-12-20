@@ -90,3 +90,54 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because run-submission.md or the run-setup guide changed; searched each body for compaction, context window and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:58:33.429725Z"
+  kind: reread
+  status: pass
+  method: "Re-read the intent-digest bullet and ADR-0070's request paragraph against run_groups.py's stated-choice filter and main's prior off-only filter."
+  details: "Codex fix: the digest keeps each stated choice of a card that could compact, so an older explicit false replays."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:58:33.429725Z"
+  kind: reread
+  status: pass
+  method: "Re-read the intent-digest bullet and ADR-0070's request paragraph against run_groups.py's stated-choice filter and main's prior off-only filter."
+  details: "Codex fix: the digest keeps each stated choice of a card that could compact, so an older explicit false replays."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:59:04.516391Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Compaction switch paragraph against run_groups.py's stated-choice digest filter and test_run_groups_api_intent.py."
+  details: "The digest keeps each stated choice of a card that could compact."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:59:05.716439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md's digest bullet changed; searched each body for compaction, intent digest and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:59:05.716439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md's digest bullet changed; searched each body for compaction, intent digest and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:59:05.716439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md's digest bullet changed; searched each body for compaction, intent digest and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:59:05.716439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md's digest bullet changed; searched each body for compaction, intent digest and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:59:05.716439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md's digest bullet changed; searched each body for compaction, intent digest and gateway_route; no passage describes them. Not otherwise re-read."

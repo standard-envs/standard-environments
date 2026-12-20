@@ -4986,10 +4986,11 @@ What follows the per-agent choice:
   re-lists a window does not refuse a resubmit of a route that compacts nothing.
 - The launch sends one choice per harness, so the selector ticks every card of the
   same harness together; the team seat picker offers no checkbox.
-- A run group's intent digest keeps only a card that is on and could compact: the run
-  is on a gateway route, the agent is in the order, and its row states a setting. Every
-  card off, or a choice that cannot apply (a native run, an agent with no setting),
-  leaves the field out, so digests stored before the field replay unchanged.
+- A run group's intent digest keeps each stated choice (`true` or `false`) of a card that
+  could compact: the run is on a gateway route, the agent is in the order, and its row
+  states a setting. No choice, or a choice that cannot apply (a native run, an agent
+  with no setting), leaves the field out. A stored `{"<harness>": false}` from an older
+  client therefore keeps its digest, and the web form now sends only cards that are on.
 - A self-hosted child's comparison snapshot (`_frozen_build`) holds its quantization
   and load settings only; since 2026-12-20 neither the window nor compaction is in it
   (ADR-0070). The 18 earlier groups keep the fingerprint stored at launch.

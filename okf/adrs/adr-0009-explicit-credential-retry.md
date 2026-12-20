@@ -248,8 +248,8 @@ is unchanged.
 ## Compaction switch (2026-10-06)
 
 The request models gained `compaction`, a per-agent map that is dropped from the run
-intent digest unless a card that could compact is switched on (off by default since
-2026-12-20, ADR-0070), so the two pre-change
+intent digest unless a card that could compact states a choice (`true` or `false`;
+off by default since 2026-12-20, ADR-0070), so the two pre-change
 digest emulations in `test_run_groups_api.py` pop it too. Both retry clones copy the
 child job's frozen compaction settings and the route's `compaction` column; credential
 selection and binding are unchanged.
