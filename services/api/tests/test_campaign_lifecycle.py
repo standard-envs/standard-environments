@@ -482,7 +482,7 @@ def starting(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
     async def carry(session: Reads, campaign_id: UUID, *setup: Any) -> None:
         """Record the scores carried and the options and judge they were matched on."""
-        _, covered, _, _, options, judge = setup
+        _, covered, _, _, options, judge, _ = setup
         session.log.append(("carry", covered, options, judge))
 
     async def adopt(session: Reads, ids: Any, *, starting: Any) -> set[UUID]:
@@ -619,7 +619,7 @@ async def test_a_start_whose_setup_already_scored_tasks_still_pledges_its_count(
     (claimed,) = starting.claims
     assert (claimed.from_ordinal, claimed.to_ordinal) == (0, to_ordinal)
     assert claimed.max_tasks == (pledged if adopted else max_tasks)
-    assert ("adopt", ({"reasoning_effort": "high"}, {}, 1)) in session.log
+    assert ("adopt", ({"reasoning_effort": "high"}, {}, 1, "window")) in session.log
 
 
 async def test_a_start_that_fails_after_reserving_deletes_its_campaign(

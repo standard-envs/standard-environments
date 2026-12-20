@@ -643,6 +643,7 @@ async def test_join_queues_the_comparison_after_adopting_an_outside_trial(
             judge_identity(setup["judge"]),
             "org",
             "task",
+            None,
         )
     ]
     session = AsyncMock()
