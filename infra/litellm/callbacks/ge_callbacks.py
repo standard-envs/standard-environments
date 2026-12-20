@@ -50,8 +50,8 @@ MARKED_CALL_TYPES = frozenset({"acompletion", "anthropic_messages", "aresponses"
 FILLED_CALL_TYPES = MARKED_CALL_TYPES - {"aresponses"}
 #: The marker LiteLLM's own last-message point adds; the gateway sets no TTL override.
 END_MARKER = {"type": "ephemeral"}
-#: ge-core's cache marker rule per provider API origin, the `api_base` a saved key's
-#: credential holds; `scripts/gateway_cache_rules.py` writes the file from the registry.
+#: Per provider API origin (a saved key's `api_base`): ge-core's cache marker rule and
+#: `one_system_message` flag; `scripts/gateway_cache_rules.py` writes the file.
 # No catalog vendor reaches this hook, as an own-key login passes none.
 CACHE_RULES: dict[str, dict] = json.loads(
     Path(__file__).with_name("ge_cache_rules.json").read_text(encoding="utf-8")
@@ -312,6 +312,16 @@ def _text_parts(content: object, kind: str) -> list:
     return list(content) if isinstance(content, list) else []
 
 
+def _instruction(item: object) -> bool:
+    """Whether *item* is a system or developer message; other item types that carry a
+    role, such as a Responses `additional_tools` item, are not messages."""
+    return (
+        isinstance(item, dict)
+        and item.get("type", "message") == "message"
+        and item.get("role") in INSTRUCTION_ROLES
+    )
+
+
 def one_system_message(kwargs: dict, call_type: object) -> dict:
     """For a provider that takes one system message, fold the leading system and
     developer messages and `instructions` into it; later ones go as user turns."""
@@ -322,19 +332,18 @@ def one_system_message(kwargs: dict, call_type: object) -> dict:
     if not rule.get("one_system_message") or not isinstance(items, list):
         return kwargs
     lead = 0
-    while (
-        lead < len(items)
-        and isinstance(items[lead], dict)
-        and items[lead].get("role") in INSTRUCTION_ROLES
-    ):
+    while lead < len(items) and _instruction(items[lead]):
         lead += 1
-    parts = _text_parts(kwargs.get("instructions") if responses else None, kind)
+    instructions = kwargs.get("instructions") if responses else None
+    roles = [item["role"] for item in items[:lead]]
+    nothing_to_fold = not instructions and roles in ([], ["system"])
+    if nothing_to_fold and not any(_instruction(item) for item in items[lead:]):
+        return kwargs
+    parts = _text_parts(instructions, kind)
     for message in items[:lead]:
         parts.extend(_text_parts(message.get("content"), kind))
     later = [
-        {**item, "role": "user"}
-        if isinstance(item, dict) and item.get("role") in INSTRUCTION_ROLES
-        else item
+        {**item, "role": "user"} if _instruction(item) else item
         for item in items[lead:]
     ]
     head = {"role": "system", "content": parts}

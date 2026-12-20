@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Write the gateway hook's cache rules file from the provider upstream registry.
-Run it after a `ProviderUpstream` row's cache marker fields change."""
+Run it after a `ProviderUpstream` row's cache marker fields or
+`one_system_message` change."""
 
 from __future__ import annotations
 

@@ -3,7 +3,7 @@
   at: "2026-12-20T02:37:25.678532Z"
   kind: reread
   status: pass
-  method: "Read the Gradiated provider-row paragraph against provider_upstreams.py (one_system_message), gateway_cache_rules, ge_cache_rules.json and ge_callbacks.one_system_message; the three new hook tests fail on main's hook and pass here. The rest of the note was not re-read."
+  method: "Read the Gradiated provider-row paragraph against provider_upstreams.py (one_system_message), gateway_cache_rules, ge_cache_rules.json and ge_callbacks.one_system_message; the two fold tests fail on main's hook and pass here; the third (other providers unchanged) is a regression guard that passes on both. The rest of the note was not re-read."
   details: "Gradiated paragraph: the one_system_message row flag and the deployment hook that folds system and developer messages for it."
 - note: "okf/runbooks/cloud-sql-clone-drill.md"
   by: "claude/fix-one-system-message"

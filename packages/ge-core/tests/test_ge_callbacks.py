@@ -429,6 +429,36 @@ async def test_other_providers_keep_their_developer_and_system_messages() -> Non
     assert sent["instructions"] == "Base."
 
 
+async def test_the_fold_leaves_a_developer_role_item_that_is_not_a_message() -> None:
+    """An `additional_tools` input item carries a developer role but no content, so it
+    stays where it is; only messages fold or turn into user turns."""
+    base = PROVIDER_UPSTREAMS[CredentialProvider.GRADIATED].api_base
+    tools = {"type": "additional_tools", "role": "developer", "tools": [{"name": "sh"}]}
+    kwargs = {
+        "api_base": base,
+        "input": [_text("developer", "Rules."), tools, _text("user", "Hi."), tools],
+    }
+
+    sent = await _callbacks().proxy_handler_instance.async_pre_call_deployment_hook(
+        kwargs, "aresponses"
+    )
+
+    assert sent["input"][1:] == [tools, _text("user", "Hi."), tools]
+
+
+async def test_a_call_with_nothing_to_fold_goes_as_sent() -> None:
+    """One plain system message and no developer message is already what the
+    provider takes, so its string content is not rewritten as parts."""
+    base = PROVIDER_UPSTREAMS[CredentialProvider.GRADIATED].api_base
+    messages = [{"role": "system", "content": "S"}, {"role": "user", "content": "Hi."}]
+
+    sent = await _callbacks().proxy_handler_instance.async_pre_call_deployment_hook(
+        {"api_base": base, "messages": messages}, "acompletion"
+    )
+
+    assert sent["messages"] == messages
+
+
 async def test_a_caller_cannot_name_a_credential_in_its_request() -> None:
     """The name picks whose key pays, so only an entry's own settings may hold it."""
     data = {"model": "ge-se-a/mine/x", "litellm_credential_name": "ge-gw-cred-other"}
