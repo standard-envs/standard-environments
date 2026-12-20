@@ -1242,9 +1242,12 @@ def merge_original_configurations(
             effective_effort(row.configuration.reasoning_effort, included_levels)
         )
     parameters = [round_model_parameters(document) for document in documents]
-    row.configuration.model_parameters = (
-        parameters[0] if all(value == parameters[0] for value in parameters) else None
-    )
+    if parameters:
+        row.configuration.model_parameters = (
+            parameters[0]
+            if all(value == parameters[0] for value in parameters)
+            else None
+        )
     variants = [document.get("model_load_settings") for document in documents]
     if any(value != variants[0] for value in variants[1:]):
         row.configuration.model_load_settings = None

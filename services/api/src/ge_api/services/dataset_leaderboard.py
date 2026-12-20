@@ -50,6 +50,7 @@ from ge_api.services.effective_effort import (
 )
 from ge_api.services.evaluation_config import (
     ROUND_EXCLUDED_PATHS,
+    ROUND_OPTIONAL_KEYS,
     public_evaluation_configuration_digest,
     round_model_parameters,
 )
@@ -212,6 +213,12 @@ def round_identity_sql(document: Any) -> sa.ColumnElement[Any]:
     path, so the two cannot name different keys."""
     for path in ROUND_EXCLUDED_PATHS:
         document = document.op("#-")(sa.cast(list(path), ARRAY(sa.Text())))
+    for key in ROUND_OPTIONAL_KEYS:
+        stripped = sa.type_coerce(document, JSONB)
+        document = sa.case(
+            (stripped[key] == sa.cast({}, JSONB), stripped.op("-")(key)),
+            else_=stripped,
+        )
     return document
 
 

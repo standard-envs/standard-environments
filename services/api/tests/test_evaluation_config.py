@@ -2191,6 +2191,23 @@ def test_the_round_identity_ignores_the_window_and_compaction() -> None:
     assert round_identity_digest(sampled) != round_identity_digest(small)
 
 
+def test_a_run_that_froze_only_a_window_is_the_round_of_one_that_froze_none() -> None:
+    """The stored document leaves out an empty `model_parameters`, so a window alone
+    leaves the identity of a run that froze nothing."""
+    projected = resolved_config(payload())
+    assert projected is not None
+    document, _ = projected
+    bare = {key: value for key, value in document.items() if key != "model_parameters"}
+    windowed = {**bare, "model_parameters": {"context_length": 32768}}
+    compacted = {
+        **windowed,
+        "model_parameters": {"context_length": 32768, "compact_at": 29491},
+    }
+
+    assert round_identity_digest(windowed) == round_identity_digest(bare)
+    assert round_identity_digest(compacted) == round_identity_digest(bare)
+
+
 def test_a_native_run_on_a_harness_with_a_gateway_channel_keeps_its_provider() -> None:
     """A grok-build run on the owner's xAI sign-in names `xai/grok-4.7`, not the gateway
     channel's `openai/` prefix; it is the native provider's model, not unresolved."""

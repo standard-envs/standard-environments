@@ -12,12 +12,17 @@ Paths = tuple[tuple[str, ...], ...]
 _NAME = re.compile(r"[a-z_]+")
 
 
-def _stripped(column: str, paths: Paths) -> str:
-    """SQL for the jsonb `column` without `paths`, one `#-` each."""
-    for path in paths:
-        if not all(_NAME.fullmatch(name) for name in path):
-            raise ValueError(f"not a document path: {path}")
-    return column + "".join(f" #- '{{{','.join(path)}}}'" for path in paths)
+def _stripped(column: str, paths: Paths, optional: tuple[str, ...] = ()) -> str:
+    """SQL for the jsonb `column` without `paths`, one `#-` each, and without each
+    `optional` key those leave as an empty object."""
+    for name in (*(name for path in paths for name in path), *optional):
+        if not _NAME.fullmatch(name):
+            raise ValueError(f"not a document key: {name}")
+    sql = "(" + column + "".join(f" #- '{{{','.join(path)}}}'" for path in paths) + ")"
+    for key in optional:
+        empty = f"{sql} -> '{key}' = '{{}}'::jsonb"
+        sql = f"(CASE WHEN {empty} THEN {sql} - '{key}' ELSE {sql} END)"
+    return sql
 
 
 def _digest(identity: Any) -> str:
@@ -28,13 +33,15 @@ def _digest(identity: Any) -> str:
     return f"sha256:{hashlib.sha256(encoded).hexdigest()}"
 
 
-def _rekey_trials(conn: sa.Connection, paths: Paths) -> dict[str, set[str]]:
+def _rekey_trials(
+    conn: sa.Connection, paths: Paths, optional: tuple[str, ...]
+) -> dict[str, set[str]]:
     """Move each trial and its outcome to the digest of its own identity; returns the
     digests each old digest now holds, which is several only when a rule splits."""
     rows = conn.execute(
         sa.text(
             "SELECT DISTINCT evaluation_config_digest, "
-            f"{_stripped('evaluation_config', paths)} "
+            f"{_stripped('evaluation_config', paths, optional)} "
             "FROM trials WHERE evaluation_config_digest IS NOT NULL"
         )
     ).all()
@@ -51,7 +58,8 @@ def _rekey_trials(conn: sa.Connection, paths: Paths) -> dict[str, set[str]]:
             "FROM unnest(CAST(:sources AS text[]), CAST(:identities AS text[]), "
             "CAST(:targets AS text[])) AS m(source, identity, target) "
             "WHERE t.evaluation_config_digest = m.source AND m.source <> m.target "
-            f"AND {_stripped('t.evaluation_config', paths)} = CAST(m.identity AS jsonb)"
+            f"AND {_stripped('t.evaluation_config', paths, optional)} "
+            "= CAST(m.identity AS jsonb)"
         ),
         {
             "sources": [source for source, _, _ in moves],
@@ -176,10 +184,10 @@ def _rekey_efforts(conn: sa.Connection, targets: dict[str, set[str]]) -> None:
         )
 
 
-def rekey(conn: sa.Connection, paths: Paths) -> None:
+def rekey(conn: sa.Connection, paths: Paths, optional: tuple[str, ...] = ()) -> None:
     """Re-key trials, outcomes, completed rounds, campaigns and effort rows to the
-    identity that leaves `paths` out; the same call merges or splits."""
-    targets = _rekey_trials(conn, paths)
+    identity without `paths` and emptied `optional` keys; it merges or splits."""
+    targets = _rekey_trials(conn, paths, optional)
     _rekey_rounds(conn)
     _rekey_campaigns(conn, targets)
     _rekey_efforts(conn, targets)

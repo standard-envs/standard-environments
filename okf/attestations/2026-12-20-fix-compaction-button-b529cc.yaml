@@ -55,3 +55,28 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only as dependents of run-submission.md and ge-analyze-implementation.md; searched each for context_length, compact_at, compaction and window: none states round or cohort identity. Not reread otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:24:01.688541Z"
+  kind: reread
+  status: pass
+  method: "Reread the round identity paragraph against ROUND_OPTIONAL_KEYS in evaluation_config.py and round_identity_sql (2026-12-20)."
+  details: "An emptied model_parameters leaves the identity."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:24:16.446862Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because llms.txt and getting-started.json changed by one sentence each on what a round's setup excludes; searched these for round definitions and found none to change. Not reread otherwise."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:24:16.446862Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because llms.txt and getting-started.json changed by one sentence each on what a round's setup excludes; searched these for round definitions and found none to change. Not reread otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:24:16.446862Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because llms.txt and getting-started.json changed by one sentence each on what a round's setup excludes; searched these for round definitions and found none to change. Not reread otherwise."
