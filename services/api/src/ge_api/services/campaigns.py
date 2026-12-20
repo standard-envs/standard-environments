@@ -207,11 +207,13 @@ def resolved_setup(
     credential ids and sandbox fields; continuation is each task's own, so not here."""
     harness = snapshot.targets[0][0]
     options = dict(snapshot.agent_kwargs)
-    # Review finding shown invalid: sampling, compaction and sandbox fields stay out of
-    # this lock. Sampling and compaction reach only a self-hosted route, which a
-    # campaign refuses, and the sandbox only feeds the group fingerprint: a trial's
-    # environment records its type and source build alone.
+    # Review finding shown invalid: sampling and sandbox fields stay out of this lock.
+    # Sampling reaches only a self-hosted route, which a campaign refuses, and the
+    # sandbox only feeds the group fingerprint: a trial's environment records its type
+    # and source build alone. Compaction is kept only when on, so older locks hold.
+    compacted = dict(snapshot.model_build).get("compaction")
     return {
+        **({"compaction": compacted} if compacted else {}),
         "harness": harness,
         "harness_version": dict(snapshot.harness_versions).get(harness),
         "provider": provider,
@@ -222,6 +224,17 @@ def resolved_setup(
         "judge": {k: v for k, v in snapshot.env if k in _JUDGE_SELECTORS},
         "lane": snapshot.environment,
     }
+
+
+def locked_compaction(
+    run: RunGroupLaunchRequest, harness: str, locked: Mapping[str, Any] | None
+) -> RunGroupLaunchRequest:
+    """A join takes the lock's compaction, off unless the start compacted, so no join
+    records another configuration; a start (no lock yet) keeps its own pick."""
+    if locked is None:
+        return run
+    off = {} if locked.get("compaction") else {harness: False}
+    return run.model_copy(update={"compaction": off})
 
 
 def _picked_setup(run: RunGroupLaunchRequest) -> dict[str, Any]:
@@ -870,10 +883,14 @@ async def _claim_launch_bind(
                 ),
                 idempotency_key=_launch_key(join),
                 # An unpinned campaign keeps the joiner's own pick; any release counts.
-                run=join.run
-                if join.version == UNPINNED_VERSION
-                else join.run.model_copy(
-                    update={"harness_versions": {join.harness: join.version}}
+                run=locked_compaction(
+                    join.run
+                    if join.version == UNPINNED_VERSION
+                    else join.run.model_copy(
+                        update={"harness_versions": {join.harness: join.version}}
+                    ),
+                    join.harness,
+                    locked,
                 ),
             ),
             join.campaign_id,

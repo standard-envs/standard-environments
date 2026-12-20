@@ -2453,6 +2453,26 @@ describe("self-hosted models beside a stale native catalog", () => {
     expect(screen.getByRole("checkbox", { name: "aider compaction" })).toBeChecked();
   });
 
+  it("shows the compaction switch on a campaign form, whose own-key runs compact", () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const agent: AgentRosterEntry = {
+      ...fresh,
+      compaction: true,
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: selfHosted,
+    };
+    render(
+      <AgentSelector
+        {...selectorRoster([agent])}
+        targets={[{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+        ownRoutesOnly
+      />,
+    );
+
+    expect(screen.getByRole("checkbox", { name: "goose compaction" })).toBeChecked();
+  });
+
   it("hides the compaction switch on an agent that takes no setting, and on a hosted model", () => {
     const fresh = openRouterAgent("goose", [model("vendor/native")]);
     const plain: AgentRosterEntry = {

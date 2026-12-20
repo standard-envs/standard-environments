@@ -476,6 +476,20 @@ describe("the compaction switch", () => {
     expect(offersCompaction(unlisted, ownKeyPick)).toBe(false);
   });
 
+  it("is offered for an OpenRouter key's native pick, which the server runs on the gateway", () => {
+    const listed = { ...deepseek, contextLength: 32_768 };
+    const row: AgentRosterEntry = {
+      ...claudeCode,
+      compaction: true,
+      credentialProvider: "openrouter",
+      modelCatalog: { ...claudeCode.modelCatalog, models: [listed] },
+    };
+    const native = { ...ownKeyPick, gateway: undefined };
+    expect(offersCompaction(row, native)).toBe(true);
+    // Another provider's native key runs off the gateway, where nothing compacts.
+    expect(offersCompaction({ ...row, credentialProvider: "anthropic" }, native)).toBe(false);
+  });
+
   it("stores off on the target and on as absent", () => {
     const off = withCompaction(picked, false);
     expect(off).toEqual({ ...picked, compaction: false });

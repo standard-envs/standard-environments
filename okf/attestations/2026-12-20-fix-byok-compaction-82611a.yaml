@@ -10,12 +10,6 @@
   kind: reread
   status: pass
   method: "Own-key compaction (2026-12-20): read the Compaction switch section of run-submission.md against _compacting, _platform_gateway_intent and both returns of _litellm_byok_intent in services/jobs.py, and round_completion's compaction argument; read the roster compaction bullet against offersCompaction and pickedCatalogModel in web/src/lib/launch-options.ts. test_own_key_compaction.py and the new launch-options test fail before and pass after. The rest of both notes was not re-read."
-- note: "okf/architectures/campaigns.md"
-  by: "claude/fix-byok-compaction"
-  at: "2026-12-20T14:22:30.911834Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Own-key compaction (2026-12-20): named only because run-submission.md or launch-options.ts changed. Searched each for compaction, context length and own-key; none states which routes freeze a context window or when the compaction checkbox shows. Not re-read otherwise."
 - note: "okf/architectures/human-review-artifacts.md"
   by: "claude/fix-byok-compaction"
   at: "2026-12-20T14:22:30.911834Z"
@@ -46,3 +40,49 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Own-key compaction (2026-12-20): named only because run-submission.md or launch-options.ts changed. Searched each for compaction, context length and own-key; none states which routes freeze a context window or when the compaction checkbox shows. Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:33:15.298433Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (2026-12-20): reread run-submission.md's Compaction switch section against _own_key_window, both _litellm_byok_intent calls in submit_job, replay_compaction, _frozen_build and locked_compaction; agent-roster.md's compaction bullet against offersCompaction and the campaign form; campaigns.md's setup paragraph against resolved_setup and locked_compaction; harbor-harness-matrix.md's compaction section intro against _compacting. The new API and web tests fail before and pass after. The rest of each note was not re-read."
+  details: "Own-key window kept only when compacting; replay, fingerprint, campaign lock and OpenRouter-key form parity."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:33:15.298433Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (2026-12-20): reread run-submission.md's Compaction switch section against _own_key_window, both _litellm_byok_intent calls in submit_job, replay_compaction, _frozen_build and locked_compaction; agent-roster.md's compaction bullet against offersCompaction and the campaign form; campaigns.md's setup paragraph against resolved_setup and locked_compaction; harbor-harness-matrix.md's compaction section intro against _compacting. The new API and web tests fail before and pass after. The rest of each note was not re-read."
+  details: "Own-key window kept only when compacting; replay, fingerprint, campaign lock and OpenRouter-key form parity."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:33:15.298433Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (2026-12-20): reread run-submission.md's Compaction switch section against _own_key_window, both _litellm_byok_intent calls in submit_job, replay_compaction, _frozen_build and locked_compaction; agent-roster.md's compaction bullet against offersCompaction and the campaign form; campaigns.md's setup paragraph against resolved_setup and locked_compaction; harbor-harness-matrix.md's compaction section intro against _compacting. The new API and web tests fail before and pass after. The rest of each note was not re-read."
+  details: "Own-key window kept only when compacting; replay, fingerprint, campaign lock and OpenRouter-key form parity."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:33:15.298433Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (2026-12-20): reread run-submission.md's Compaction switch section against _own_key_window, both _litellm_byok_intent calls in submit_job, replay_compaction, _frozen_build and locked_compaction; agent-roster.md's compaction bullet against offersCompaction and the campaign form; campaigns.md's setup paragraph against resolved_setup and locked_compaction; harbor-harness-matrix.md's compaction section intro against _compacting. The new API and web tests fail before and pass after. The rest of each note was not re-read."
+  details: "Own-key window kept only when compacting; replay, fingerprint, campaign lock and OpenRouter-key form parity."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:33:16.439012Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-setup.json or round_completion.py changed. Searched each body for compaction, context length, replay_compaction, campaign form and own-key; the only hits (dataset-taxonomy-publication.md lines 599 and 605) concern credential kinds, not compaction. Not re-read otherwise."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:33:16.439012Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-setup.json or round_completion.py changed. Searched each body for compaction, context length, replay_compaction, campaign form and own-key; the only hits (dataset-taxonomy-publication.md lines 599 and 605) concern credential kinds, not compaction. Not re-read otherwise."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:33:16.439012Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-setup.json or round_completion.py changed. Searched each body for compaction, context length, replay_compaction, campaign form and own-key; the only hits (dataset-taxonomy-publication.md lines 599 and 605) concern credential kinds, not compaction. Not re-read otherwise."

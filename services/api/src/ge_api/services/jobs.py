@@ -1312,6 +1312,21 @@ def _compacting(
     )
 
 
+def _own_key_window(
+    agents: Sequence[str],
+    harnesses: Iterable[str],
+    choices: Mapping[str, bool] | None,
+    listed: int | None,
+) -> dict[str, Any]:
+    """An own-key route's window and compacting agents: the window is kept only when an
+    agent compacts, so a route that does not compact records what it did before."""
+    compacting = _compacting(agents, harnesses, choices, listed)
+    return {
+        "model_context_length": listed if compacting else None,
+        "compaction": compacting,
+    }
+
+
 async def _litellm_byok_intent(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
@@ -1330,7 +1345,7 @@ async def _litellm_byok_intent(
     admission: ModelAdmission | None = None,
     replay_route: JobGatewayRoute | None = None,
     agent_options: Mapping[str, Any] | None = None,
-    compaction: Mapping[str, bool] | None = None,
+    compaction: Mapping[str, bool] | None,
 ) -> PlatformGatewayIntent | None:
     """Freeze a user-funded route on the credential's own-key row (460): priced by
     its listing, else the row, else OpenRouter's price for the same model."""
@@ -1435,8 +1450,7 @@ async def _litellm_byok_intent(
             catalog_observed_at=replay_route.catalog_observed_at,
             model_supports_reasoning=replay_route.model_supports_reasoning,
             model_default_reasoning_effort=replay_route.model_default_reasoning_effort,
-            model_context_length=replay_route.model_context_length,
-            compaction=_compacting(
+            **_own_key_window(
                 agents, harnesses, compaction, replay_route.model_context_length
             ),
         )
@@ -1473,11 +1487,7 @@ async def _litellm_byok_intent(
         catalog_observed_at=price.catalog_observed_at,
         model_supports_reasoning=catalog_reasoning(price.model)[0],
         model_default_reasoning_effort=catalog_reasoning(price.model)[1],
-        # The listing's window, so a harness compacts before a short one fills.
-        model_context_length=price.model.context_length,
-        compaction=_compacting(
-            agents, harnesses, compaction, price.model.context_length
-        ),
+        **_own_key_window(agents, harnesses, compaction, price.model.context_length),
     )
 
 
@@ -5607,6 +5617,7 @@ async def submit_task_job(
             admission=model_admission,
             replay_route=active.gateway_route if active is not None else None,
             agent_options=agent_options,
+            compaction=compaction,
         )
         assert gateway_intent is not None
         gateway_model = gateway_intent.plan.gateway_model

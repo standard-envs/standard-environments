@@ -257,6 +257,32 @@ def test_a_job_resolves_to_its_lockable_setup() -> None:
     }
 
 
+def test_a_compacting_start_locks_its_compaction() -> None:
+    """A start whose own-key route compacted locks that; one that did not adds no
+    field, so a lock taken before compaction reached own keys still matches."""
+    compacting = snapshot(
+        model_build=(("compaction", "codex"), ("context_length", 32_768))
+    )
+
+    assert setup_of(compacting)["compaction"] == "codex"
+    assert "compaction" not in setup_of(snapshot())
+
+
+def test_a_join_takes_the_locks_compaction() -> None:
+    """A join compacts only when the start did, whatever its own form sent; a start,
+    with no lock yet, keeps its own pick."""
+    joined = launch(compaction={"codex": False})
+
+    assert (
+        campaigns.locked_compaction(joined, "codex", {"compaction": "codex"}).compaction
+        == {}
+    )
+    assert campaigns.locked_compaction(
+        launch(), "codex", {"lane": "gcp-batch"}
+    ).compaction == {"codex": False}
+    assert campaigns.locked_compaction(joined, "codex", None) is joined
+
+
 @pytest.mark.parametrize(
     ("fields", "differences"),
     [

@@ -10,7 +10,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.credentials import UserCredential
-from ge_api.services import jobs
+from ge_api.db.tables.gateway_routes import JobGatewayRoute
+from ge_api.services import jobs, round_completion, run_groups
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -102,7 +103,7 @@ async def _intent(
         self_hosted={},
         judge_selector=None,
         judge_credential_id=None,
-        **({} if compaction is None else {"compaction": compaction}),
+        compaction=compaction,
     )
     assert intent is not None
     return intent
@@ -117,10 +118,41 @@ async def test_an_own_key_route_freezes_the_listed_window_and_compacts(
     assert intent.compaction == ("codex",)
 
 
-async def test_a_card_switched_off_keeps_the_window_but_sends_no_setting(
+async def test_a_card_switched_off_records_no_window_as_before(
     credential: UserCredential,
 ) -> None:
-    """Off on the launch is honored on an own-key route as on a self-hosted one."""
+    """Off sends no setting and records no window, so the run's configuration is the
+    one an own-key run had before compaction reached these routes."""
     intent = await _intent(credential, {"codex": False})
-    assert intent.model_context_length == 32_768
+    assert intent.model_context_length is None
     assert intent.compaction == ()
+
+
+def _route(*, credential: UUID | None, window: int | None) -> JobGatewayRoute:
+    """A frozen route on a user's key (or the owner's), with or without a window."""
+    return JobGatewayRoute(
+        model=MODEL, credential_id=credential, model_context_length=window
+    )
+
+
+def test_completing_a_windowless_own_key_round_replays_with_compaction_off() -> None:
+    """A round run before own-key routes compacted fills as it ran; a hosted round
+    and an agent the source froze a setting for say nothing."""
+    old = _route(credential=uuid4(), window=None)
+
+    assert round_completion.replay_compaction("codex", old, None) == {"codex": False}
+    hosted = _route(credential=None, window=None)
+    assert round_completion.replay_compaction("codex", hosted, None) == {}
+    assert round_completion.replay_compaction("codex", old, {"codex": {}}) == {}
+
+
+def test_an_own_key_window_reaches_the_comparison_fingerprint() -> None:
+    """Groups whose own-key runs compacted differently do not fingerprint alike; a
+    route that froze no window keeps the digest it had."""
+    compacted = _route(credential=uuid4(), window=32_768)
+
+    assert run_groups._frozen_build(compacted, ("codex",)) == (
+        ("compaction", "codex"),
+        ("context_length", 32_768),
+    )
+    assert run_groups._frozen_build(_route(credential=uuid4(), window=None)) == ()

@@ -4947,11 +4947,19 @@ least_context, most_context}}`, as templates,
 beside `gateway_channel` (Harbor ignores the key). An agent that is off, or has no
 setting, has no entry. `job_gateway_routes.compaction` (migration `f1c62d8a3e47`, not
 null, default false) is the job-level fact: true when at least one agent has an entry.
-An own-key route (2026-12-20) freezes the context length its key's listing gives the
-model, and a replay of one freezes the length its source froze. A route on the owner's
-keys freezes none, so its column is always false, as is every route from before it.
-An own-key round launched before 2026-12-20 froze no length, so completing it adds
-jobs that compact and record the length, which read as their own configuration.
+An own-key route (2026-12-20, `_own_key_window`) freezes the context length its key's
+listing gives the model only when an agent on it compacts, so an own-key run with every
+card off records what it did before; a replay reads its source's length the same way.
+Both own-key intents in `submit_job` (the first and the one rebuilt under the
+submission lock) pass the launch's choices. A route on the owner's keys freezes none,
+so its column is always false, as is every route from before it. Completing an own-key
+round from before 2026-12-20 sends its agent off (`replay_compaction`: a source on a
+user's key, or with a window, that froze the agent no setting), so it fills the round
+it came from. `_frozen_build` adds an own-key route's length and compacting agents to
+the comparison fingerprint, as for a self-hosted route; a route that froze no length
+adds nothing. A campaign start that compacted locks `compaction` in its setup, and each
+join takes the lock's choice (`locked_compaction`): off unless the start compacted, so
+a campaign opened before 2026-12-20 keeps joining off.
 
 The job keeps one shared channel, so an order that mixes agents on one model is still
 one job, and in it one agent can be on and another off. The worker puts the context

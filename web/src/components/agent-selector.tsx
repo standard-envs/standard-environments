@@ -2077,7 +2077,7 @@ export function AgentSelector({
                   </>
                 ) : null}
               </fieldset>
-              {!ownRoutesOnly && offersCompaction(agent, target) ? (
+              {offersCompaction(agent, target) ? (
                 <label
                   data-launch-step="compaction"
                   className="flex items-center gap-2 font-mono text-[10.5px] text-faint"

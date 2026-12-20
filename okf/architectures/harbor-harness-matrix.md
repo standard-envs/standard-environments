@@ -942,7 +942,8 @@ agent's own compaction setting and never tells an agent a context size. A regist
 state a `compaction` setting (`CompactionSetting` in `ge_core/harbor/compaction.py`): env
 and kwargs templates for that agent alone, with the agent's own numbers. It is not part of
 the row's gateway channel. The target is N = floor(0.9 x C), where C is the context length
-the run's self-hosted model was loaded with. Values below are for C = 128,000, N = 115,200.
+the run's self-hosted model was loaded with or, since 2026-12-20, the one an own-key
+route's listing gives its model. Values below are for C = 128,000, N = 115,200.
 
 Each agent measures its trigger against the window it assumes for a model it does not
 know, so a setting lands on N only inside a range of C. Outside the row's range the launch

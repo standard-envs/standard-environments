@@ -716,9 +716,13 @@ def _frozen_build(
     route: object, compacted: Collection[str] = ()
 ) -> tuple[tuple[str, str | int | tuple[str, ...]], ...]:
     """The quantization, context window and round-defining load settings a self-hosted
-    route froze under its model's name, and the agents told to compact; else empty."""
+    route froze, or the window an own-key route froze to compact, and the agents told
+    to compact; empty for a route that froze neither, so its digest is unchanged."""
     model = getattr(route, "model", None)
-    if not isinstance(model, str) or not is_self_hosted_model(model):
+    if not isinstance(model, str) or not (
+        is_self_hosted_model(model)
+        or getattr(route, "model_context_length", None) is not None
+    ):
         return ()
     build: dict[str, str | int | tuple[str, ...] | None] = {
         "quantization": getattr(route, "model_quantization", None),

@@ -1790,6 +1790,21 @@ def _replay_version(configuration: DatasetLeaderboardProgressConfigurationRead) 
     return version
 
 
+def replay_compaction(
+    harness: str, route: JobGatewayRoute | None, frozen: object
+) -> dict[str, bool]:
+    """Off for the round's agent when its job froze it no setting on a route with a
+    window or on a user's own key, which records one only to compact; else nothing."""
+    if route is None or harness in (frozen if isinstance(frozen, Mapping) else {}):
+        return {}
+    # A hosted round says nothing, so its completion's digest stays.
+    return (
+        {harness: False}
+        if route.model_context_length is not None or route.is_byok
+        else {}
+    )
+
+
 async def _replayed_launch(
     session: AsyncSession,
     principal: Principal,
@@ -1855,17 +1870,12 @@ async def _replayed_launch(
         agent_options=kwargs,
         # A round recorded at the CLI's default is filled the way it ran: no level.
         keeps_default_effort=configuration.reasoning_effort == PROVIDER_DEFAULT,
-        # Off for the round's agent only when its run had a window and sent it no
-        # setting; a hosted round says nothing, so its completion's digest stays.
         # Review 761: a row removed or re-ranged since the round is not refused here;
         # the replay runs off and fills no digest (a refusal is the owner's call).
-        compaction=(
-            {configuration.harness: False}
-            if gateway_route is not None
-            and gateway_route.model_context_length is not None
-            and configuration.harness
-            not in (job.harbor_job_config.get("gateway_compaction") or {})
-            else {}
+        compaction=replay_compaction(
+            configuration.harness,
+            gateway_route,
+            job.harbor_job_config.get("gateway_compaction"),
         ),
         gateway="litellm" if snapshot.gateway else None,
         n_attempts=1,

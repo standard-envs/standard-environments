@@ -714,7 +714,8 @@ default, the roster no longer hides the native path. Each item carries:
   setting (`harness_takes_compaction`). The web maps it to `AgentRosterEntry.compaction`
   (absent when false) and shows the launch form's compaction checkbox on a card only
   when it is true and the picked self-hosted model, or since 2026-12-20 the own-key pick's
-  listing on its key's route, states a context length. Each card's
+  listing on its key's route (or an OpenRouter key's native catalog, whose pick the
+  server runs on that route), states a context length, on campaign forms too. Each card's
   checkbox is its own; the request states `compaction: {<harness>: false}` for a card
   that is off.
 - `compaction_least_context`, `compaction_most_context` (2026-10-07): the context
