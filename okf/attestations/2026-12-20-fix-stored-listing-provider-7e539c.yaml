@@ -29,9 +29,27 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because model_catalogs.py changed: a stored list's rows now read back with their provider row's credential provider when they carry none. Searched the note for provider, stored list and listing claims; none states what a stored row's provider is. Not re-read otherwise."
-- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
   by: "claude/fix-stored-listing-provider"
-  at: "2026-12-20T01:56:04.599565Z"
+  at: "2026-12-20T01:56:54.526106Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Decision 3 and its new sentence were read against model_catalogs._release_catalog (models-API lists take provider.credential_provider when a stored row has none; CLI lists keep none) and _HttpCatalog._model and direct_openrouter_gateway, which stamp the same value on a fresh listing. Decision 1 was checked by printing GATEWAY_OPTION_PROVIDERS and codex's options; decision 2's page half by reading offeredLaunchOptions. Decisions 4 to 6 and the admission side were not re-read."
+  method: "Dependency-only: Named because model_catalogs.py changed again: a stored models-API list's rows read back with their provider row's credential provider when they carry none, and a CLI list keeps none. Searched the note for provider, stored list and listing claims; none states what a stored row's provider is. Not re-read otherwise."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-stored-listing-provider"
+  at: "2026-12-20T01:56:55.699801Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because model_catalogs.py changed again: a stored models-API list's rows read back with their provider row's credential provider when they carry none, and a CLI list keeps none. Searched the note for provider, stored list and listing claims; none states what a stored row's provider is. Not re-read otherwise."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/fix-stored-listing-provider"
+  at: "2026-12-20T01:56:56.861704Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because model_catalogs.py changed again: a stored models-API list's rows read back with their provider row's credential provider when they carry none, and a CLI list keeps none. Searched the note for provider, stored list and listing claims; none states what a stored row's provider is. Not re-read otherwise."
+- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
+  by: "claude/fix-stored-listing-provider"
+  at: "2026-12-20T01:56:58.031104Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because model_catalogs.py changed again: a stored models-API list's rows read back with their provider row's credential provider when they carry none, and a CLI list keeps none. Searched the note for provider, stored list and listing claims; none states what a stored row's provider is. Not re-read otherwise."
