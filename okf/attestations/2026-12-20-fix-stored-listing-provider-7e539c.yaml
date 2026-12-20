@@ -2,8 +2,9 @@
   by: "claude/fix-stored-listing-provider"
   at: "2026-12-20T01:51:21.552050Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read decision 3 and its new sentence against model_catalogs._release_catalog (provider filled from provider.credential_provider when a stored row has none) and _HttpCatalog._model, which stamps the same value on a fresh listing; test_a_list_saved_without_providers_reads_back_with_its_own fails before and passes after. The rest of the ADR was not re-read."
+  details: "Retraction: Retracted: only decision 3 was read, so this was no full re-read."
 - note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
   by: "claude/fix-stored-listing-provider"
   at: "2026-12-20T01:51:24.247935Z"
@@ -28,3 +29,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because model_catalogs.py changed: a stored list's rows now read back with their provider row's credential provider when they carry none. Searched the note for provider, stored list and listing claims; none states what a stored row's provider is. Not re-read otherwise."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "claude/fix-stored-listing-provider"
+  at: "2026-12-20T01:56:04.599565Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Decision 3 and its new sentence were read against model_catalogs._release_catalog (models-API lists take provider.credential_provider when a stored row has none; CLI lists keep none) and _HttpCatalog._model and direct_openrouter_gateway, which stamp the same value on a fresh listing. Decision 1 was checked by printing GATEWAY_OPTION_PROVIDERS and codex's options; decision 2's page half by reading offeredLaunchOptions. Decisions 4 to 6 and the admission side were not re-read."

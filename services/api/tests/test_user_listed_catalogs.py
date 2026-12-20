@@ -149,3 +149,41 @@ async def test_a_list_saved_without_providers_reads_back_with_its_own() -> None:
     )
 
     assert [model.provider for model in catalog.models] == ["gradiated"]
+
+
+async def test_a_stored_cli_list_names_no_provider(monkeypatch) -> None:
+    """A CLI's list reads back as the CLI wrote it, with no provider on its rows."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    from ge_api.services import model_catalogs
+    from ge_api.services.model_catalogs import _group_of, listed_catalog
+
+    monkeypatch.setattr(model_catalogs, "listing_key", AsyncMock(return_value="*"))
+    credential = SimpleNamespace(
+        user_id=uuid4(), credential_id=uuid4(), kind=CredentialKind.OAUTH_SUBSCRIPTION
+    )
+    entry = {
+        "cause": None,
+        "models": [
+            {
+                "id": "gpt-6",
+                "display_name": "gpt-6",
+                "harbor_model_name": "openai/gpt-6",
+            }
+        ],
+        "reason": None,
+        "unusable": [],
+        "listed_at": "2026-12-19T00:20:21.952659+00:00",
+        "listed_with": str(credential.credential_id),
+    }
+    row = SimpleNamespace(
+        versions={"*": {_group_of(CODEX, credential).key: entry}}, requested=[]
+    )
+
+    catalog = await listed_catalog(
+        MagicMock(spec=AsyncSession), CODEX, credential, row, version=None
+    )
+
+    assert [model.provider for model in catalog.models] == [None]

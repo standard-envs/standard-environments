@@ -248,6 +248,7 @@ async def test_old_openrouter_stored_prices_leave_model_selectable_on_both_reads
         "openrouter/vendor/model",
         "Model",
         price=ModelPrice(Decimal("0.000001"), Decimal("0.000002"), old),
+        provider="openrouter",
     )
     entry = _entry(
         models=[model_to_json(model)],

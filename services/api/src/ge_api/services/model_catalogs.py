@@ -44,7 +44,12 @@ from ge_cli_core.models.model_providers import (
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
 from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
-from ge_core.cli_listing import listing_provider_id, model_from_json
+from ge_core.cli_listing import (
+    ListingKind,
+    listing_provider_id,
+    listing_row,
+    model_from_json,
+)
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     credential_source_for,
@@ -281,10 +286,16 @@ async def _release_catalog(
             else CatalogUnavailableReason(entry["reason"])
         )
     listed_at = datetime.fromisoformat(entry["listed_at"])
-    # A list saved before rows named their provider (2026-12-19) takes the one it was
-    # listed for, as a fresh listing sets it; the page matches effort tiers on it.
+    # A models-API list saved before its rows named a provider (2026-12-19) takes the
+    # row's, as a fresh one does; a CLI list names none. The page matches tiers on it.
+    listed = listing_row(harness)
+    named = (
+        provider.credential_provider
+        if listed is not None and listed.kind is ListingKind.MODELS_API
+        else None
+    )
     models = tuple(
-        replace(loaded, provider=loaded.provider or provider.credential_provider)
+        replace(loaded, provider=loaded.provider or named)
         for loaded in map(model_from_json, entry["models"])
     )
     return ModelCatalog(
