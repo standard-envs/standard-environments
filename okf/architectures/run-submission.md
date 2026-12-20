@@ -4981,7 +4981,11 @@ What follows the per-agent choice:
 - An active job and a new request on the same task compare the agents compaction is
   applied to, so another choice for any agent is refused as
   `active job has incompatible intent: gateway_route`. A choice that cannot apply
-  changes nothing and replays the active job.
+  changes nothing and replays the active job. The route's window enters that
+  comparison only when the route compacts (`_compacting_window`), so a catalog that
+  re-lists a window does not refuse a resubmit of a route that compacts nothing.
+- The launch sends one choice per harness, so the selector ticks every card of the
+  same harness together; the team seat picker offers no checkbox.
 - A run group's intent digest keeps only a card that is on and could compact: the run
   is on a gateway route, the agent is in the order, and its row states a setting. Every
   card off, or a choice that cannot apply (a native run, an agent with no setting),

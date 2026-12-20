@@ -2432,6 +2432,47 @@ describe("self-hosted models beside a stale native catalog", () => {
     ]);
   });
 
+  it("ticks every card of the same harness, since the launch sends one choice per harness", async () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const agent: AgentRosterEntry = {
+      ...fresh,
+      compaction: true,
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: selfHosted,
+    };
+    const target = { harness: "goose", providerModelId: ALIAS, gateway: "litellm" as const };
+    const onTargetsChange = vi.fn();
+    renderSelector([agent], [target, { ...target }], onTargetsChange);
+
+    await userEvent.click(screen.getAllByRole("checkbox", { name: "goose compaction" })[0]);
+
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { ...target, compaction: true },
+      { ...target, compaction: true },
+    ]);
+  });
+
+  it("offers no compaction switch where the caller turns it off, as a team seat does", () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const agent: AgentRosterEntry = {
+      ...fresh,
+      compaction: true,
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: selfHosted,
+    };
+    render(
+      <AgentSelector
+        {...selectorRoster([agent])}
+        targets={[{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+        maxTargets={1}
+        offerCompaction={false}
+      />,
+    );
+
+    expect(screen.queryByRole("checkbox", { name: "goose compaction" })).toBeNull();
+  });
+
   it("shows two cards holding different compaction choices", () => {
     const fresh = openRouterAgent("goose", [model("vendor/native")]);
     const agent: AgentRosterEntry = {

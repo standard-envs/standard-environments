@@ -2,6 +2,7 @@
 window lands it at 90%; every provider is treated alike."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -73,3 +74,13 @@ def test_a_row_with_no_setting_never_compacts() -> None:
         _with_compaction(_route(32_768), ["opencode"], {"opencode": True}).compaction
         == ()
     )
+
+
+def test_a_route_that_does_not_compact_compares_without_its_window() -> None:
+    """A re-listed window does not make a non-compacting resubmit a new job."""
+    route = replace(
+        _route(32_768), lifecycle=SimpleNamespace(gateway_id="gw"), compaction=()
+    )
+    assert route.identity == replace(route, model_context_length=65_536).identity
+    on = replace(route, compaction=("goose",))
+    assert on.identity != replace(on, model_context_length=65_536).identity

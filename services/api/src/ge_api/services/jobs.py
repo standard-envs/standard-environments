@@ -605,7 +605,7 @@ class PlatformGatewayIntent:
             self.upstream_model,
             self.model_sampling or None,
             self.judge_model_sampling or None,
-            self.model_context_length,
+            _compacting_window(self.model_context_length, bool(self.compaction)),
             self.judge_model_context_length,
             configuration_settings(self.model_load_settings),
             self.compaction,
@@ -969,6 +969,15 @@ async def _with_catalog_facts(
     return intent
 
 
+def _compacting_window(window: int | None, compacts: bool) -> int | None:
+    """The window a route's identity compares: only a compacting route is told
+    anything from it, so a catalog that re-lists a window changes no other job."""
+    return window if compacts else None
+
+
+# Review (a ticked card the catalog read at submit cannot size is dropped, not
+# refused): the card reads the same catalog row the route freezes, and a launch
+# refusal is barred by CLAUDE.md Code rule 14; the run's settings show no compact_at.
 def _with_compaction(
     intent: PlatformGatewayIntent,
     harnesses: Sequence[str],
@@ -4643,7 +4652,10 @@ def _incompatible_active_fields(
             active.gateway_route.upstream_model,
             active.gateway_route.model_sampling or None,
             active.gateway_route.judge_model_sampling or None,
-            active.gateway_route.model_context_length,
+            _compacting_window(
+                active.gateway_route.model_context_length,
+                active.gateway_route.compaction,
+            ),
             active.gateway_route.judge_model_context_length,
             configuration_settings(active.gateway_route.model_load_settings),
             tuple(sorted(active.harbor_job_config.get("gateway_compaction") or ())),

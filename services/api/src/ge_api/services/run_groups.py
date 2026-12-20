@@ -435,6 +435,8 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     order = {target.harness for target in body.run.targets or []} | set(body.run.agents)
     # Intent keeps a card only when it is on and could compact (gateway route, in the
     # order, row has a setting); off is left out, so older digests stay the same.
+    # Review (a group from before off became the default hashes like an off one):
+    # accepted, since compaction is never scoring and the old digests stay valid.
     on = {
         harness: True
         for harness, chosen in sorted(body.run.compaction.items())

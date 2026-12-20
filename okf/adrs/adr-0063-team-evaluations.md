@@ -59,7 +59,7 @@ The hosted design uses the private `team-harness` integration. Existing Bespoke
 execution machine for the hub, member containers, service replicas and verifier.
 Harbor owns execution and grading. The operator supplies the runtime and its
 contract separately from user task files. Keep agent credentials scoped to their
-seat and verifier credentials separate. Restore the same version and lineup on
+seat and verifier credentials separate. A seat's picker offers no compaction checkbox, since a team launch sets none (ADR-0070). Restore the same version and lineup on
 retry with fresh external state.
 
 ## Implementation boundary
