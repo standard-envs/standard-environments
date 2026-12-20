@@ -329,6 +329,8 @@ def one_system_message(kwargs: dict, call_type: object) -> dict:
     responses = call_type == "aresponses"
     field, kind = ("input", "input_text") if responses else ("messages", "text")
     items = kwargs.get(field)
+    # String `input` holds no system or developer message, and `instructions` alone is
+    # the one system message Gradiated takes (replay 2026-12-20 got a 200): sent as is.
     if not rule.get("one_system_message") or not isinstance(items, list):
         return kwargs
     lead = 0
