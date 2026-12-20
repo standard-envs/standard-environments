@@ -763,6 +763,92 @@ def test_a_builder_that_fails_to_construct_leaves_no_temp_root(tmp_path, monkeyp
     assert _stateless_roots(tmp_path / "tmp") == []
 
 
+def _write_layouts(args):
+    """Emulate the OCI layout a build writes when it is asked for one."""
+    if args[:2] != ("buildx", "build"):
+        return
+    for value in args:
+        if value.startswith("type=oci,dest="):
+            layout = Path(value.split("dest=", 1)[1].split(",", 1)[0])
+            layout.mkdir()
+            (layout / "index.json").write_text(
+                json.dumps({"manifests": [{"digest": "sha256:" + "a" * 64}]})
+            )
+
+
+def _oci_layouts(call):
+    return [value for value in call if value.startswith("type=oci,dest=")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["environment", "tests"])
+async def test_only_an_image_built_from_is_written_as_a_layout(
+    tmp_path, monkeypatch, role
+):
+    """The task image gets an OCI layout only when the verifier builds FROM it; the
+    builder and its layouts are gone before the image is handed to the trial."""
+    sources = inspect_image_sources(offline_source_task(tmp_path / "task"))
+    builder = TaskImageBuilder(sources, role, tmp_path / "events.jsonl")
+    calls = []
+
+    async def command(*args, **kwargs):
+        calls.append(args)
+        _write_layouts(args)
+        return network_command_result(args)
+
+    monkeypatch.setattr(builder, "command", command)
+    try:
+        images = await builder.build(10)
+        builds = [call for call in calls if call[:2] == ("buildx", "build")]
+        tags = [call[call.index("--tag") + 1] for call in builds]
+        if role == "environment":
+            assert tags == [builder.name + ":environment-main"]
+            assert [_oci_layouts(call) for call in builds] == [[]]
+        else:
+            assert tags == [
+                builder.name + ":environment-main",
+                builder.name + ":tests-main",
+            ]
+            assert [len(_oci_layouts(call)) for call in builds] == [1, 0]
+            assert any(
+                value.startswith("task-base:1=oci-layout://") for value in builds[1]
+            )
+        released = calls.index(("buildx", "rm", "--force", builder.name))
+        assert released > calls.index(builds[-1])
+        assert not builder.created and not builder.network_created
+        assert builder.layouts == {}
+        assert not (builder.root / "environment-main").exists()
+        assert not (builder.root / "tests-main").exists()
+        assert images["main"] == tags[-1]
+    finally:
+        await builder.close()
+    assert calls.count(("buildx", "rm", "--force", builder.name)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_release_is_finished_by_close(tmp_path, monkeypatch):
+    """A builder that cannot be removed after the build stays journaled for close."""
+    sources = inspect_image_sources(offline_source_task(tmp_path / "task"))
+    builder = TaskImageBuilder(sources, "environment", tmp_path / "events.jsonl")
+    removals = []
+
+    async def command(*args, **kwargs):
+        if args[:2] == ("buildx", "rm"):
+            removals.append(args)
+            if len(removals) == 1:
+                raise TaskImageBuildError("daemon busy")
+        _write_layouts(args)
+        return network_command_result(args)
+
+    monkeypatch.setattr(builder, "command", command)
+    await builder.build(10)
+    assert builder.created
+    events = [json.loads(line) for line in builder.evidence.read_text().splitlines()]
+    assert any(event.get("status") == "release_deferred" for event in events)
+    await builder.close()
+    assert len(removals) == 2 and not builder.created
+
+
 def offline_source_task(root):
     """Build both roles from a pinned base with kernel-level offline assertions."""
     source_task(root)
@@ -796,13 +882,7 @@ async def test_offline_runs_keep_approved_registry_fetches_separate(
     async def command(*args, **kwargs):
         """Capture the actual builder contract and emulate its OCI handoff."""
         calls.append(args)
-        if args[:2] == ("buildx", "build"):
-            output = next(value for value in args if value.startswith("type=oci,dest="))
-            layout = Path(output.split("dest=", 1)[1].split(",", 1)[0])
-            layout.mkdir()
-            (layout / "index.json").write_text(
-                json.dumps({"manifests": [{"digest": "sha256:" + "a" * 64}]})
-            )
+        _write_layouts(args)
         return network_command_result(args)
 
     monkeypatch.setattr(builder, "command", command)

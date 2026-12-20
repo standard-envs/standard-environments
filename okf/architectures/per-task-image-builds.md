@@ -8,7 +8,7 @@ tags:
   - source-builds
   - images
   - compose
-timestamp: "2026-11-11T23:39:00Z"
+timestamp: "2026-12-20T16:30:00Z"
 status: draft
 sources:
   - "packages/ge-core/src/ge_core/harbor/image_sources.py"
@@ -16,6 +16,11 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "services/api/src/ge_api/services/dataset_images.py"
 verified:
+  - by: "claude/task-build-single-copy"
+    at: "2026-12-20T16:30:00Z"
+    method: "Read the dependency-handoff and cleanup paragraphs against TaskImageBuilder.build, build_recipe and release_build_store; test_only_an_image_built_from_is_written_as_a_layout (both roles) and test_a_failed_release_is_finished_by_close fail on main and pass; the disk figures are du of the builder container and df of the Docker disk sampled every 5 s while the real task built on beast, main and branch. The rest of the note was not re-read."
+    details: "One copy per build (2026-12-20): a layout only for a recipe another reads FROM, and the builder, network and layouts released once the images are in the daemon, with measured sizes."
+    status: pass
   - by: "claude/batch-graded-in-place"
     at: "2026-10-12T00:51:35Z"
     details: "Attestation only: gcpbatch grades a task Harbor cannot regrade in place (new job column, sandbox kwarg and handle schema 6) instead of refusing it. Nothing this note describes changes."
@@ -132,7 +137,18 @@ Individual and grouped cloud submissions use source
 requirements rather than stale image aliases from the flattened runtime index.
 
 Each Harbor environment owns a digest-pinned BuildKit container, unique image tags,
-and temporary local OCI layouts for dependency handoff. The builder honors the
+and temporary local OCI layouts for dependency handoff. Only a recipe another recipe in
+the same build reads `FROM` (or `COPY --from`) is written as a layout; every recipe is
+loaded into the Docker daemon (`--output type=docker`). Once a role's images are in the
+daemon, `TaskImageBuilder.release_build_store` removes the BuildKit container, the build
+network and the layouts, before Harbor starts the trial; the images stay until cleanup.
+A removal that fails is recorded as `release_deferred` and finished by cleanup.
+Each of the builder's store, the daemon and a layout holds the whole image, bases
+included. Measured on beast (2026-12-20, a cybench fork FROM `cybench/cybench`, 19.08 GiB
+compressed): the BuildKit store and the daemon each held 51.7 GiB, so the build peaked
+at 103 GiB and the trial then held 52 GiB. Before layouts were limited, the environment
+build added a 19.1 GiB layout and held all three copies through the trial, and the
+verifier's rebuild wrote 38 GiB of layouts. The builder honors the
 Harbor environment CPU/memory limits and build timeout. Only Docker client settings
 are passed to build commands; agent and judge environment credentials are not passed.
 No image push, cache export to a cloud service, or boot-image baking is involved.
@@ -191,7 +207,7 @@ Conflicting source hints leave the source `unknown`. Missing reference and
 platform hints are null. Each candidate records `delivery` as `unknown`,
 even after a commit. An empty list gives no evidence of a cache hit.
 
-Cleanup removes only this builder, its local cache, runtime images, and OCI layouts.
+Cleanup removes only this builder, its local cache, runtime images, and OCI layouts, whichever the release after the build left.
 A private journal outside uploaded job output lets the VM runner retry cleanup after
 Harbor exits or is interrupted. Failed cleanup is surfaced alongside the original failure or cancellation; build
 timeouts retain the non-retryable task-build classification. Host termination is the
