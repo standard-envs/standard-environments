@@ -258,7 +258,10 @@ origin have no source-build credential grant. The trusted Docker endpoint and TL
 transport are preserved, and client credentials are never mounted into the proxy,
 network owner, or task build context.
 
-Cleanup removes the builder before its network resources. The private build
+Cleanup removes the builder before its network resources. Since 2026-12-20 that
+release runs as soon as the build returns, in the same order and journaled the same way,
+so neither outlives the build into the trial; a failed release is recorded as
+`release_deferred` and cleanup finishes it. The private build
 journal records network ownership before allocation so cancellation and partial
 startup can be recovered using the same exact resource names. Failed cleanup
 remains visible and retryable; no global Docker prune is used.
