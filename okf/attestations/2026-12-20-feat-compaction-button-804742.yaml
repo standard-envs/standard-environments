@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:33:51.407330Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compaction passages against jobs.py (_with_catalog_facts, _with_compaction), run_groups.py's intent digest, launch-options.ts and agent-selector.tsx on this branch; other sections not re-read."
+  details: "Off-by-default compaction checkbox on every provider: a card is on only when true, and every route records the model's window."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:33:51.407330Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compaction passages against jobs.py (_with_catalog_facts, _with_compaction), run_groups.py's intent digest, launch-options.ts and agent-selector.tsx on this branch; other sections not re-read."
+  details: "Off-by-default compaction checkbox on every provider: a card is on only when true, and every route records the model's window."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:33:51.407330Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compaction passages against jobs.py (_with_catalog_facts, _with_compaction), run_groups.py's intent digest, launch-options.ts and agent-selector.tsx on this branch; other sections not re-read."
+  details: "Off-by-default compaction checkbox on every provider: a card is on only when true, and every route records the model's window."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:33:51.407330Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compaction passages against jobs.py (_with_catalog_facts, _with_compaction), run_groups.py's intent digest, launch-options.ts and agent-selector.tsx on this branch; other sections not re-read."
+  details: "Off-by-default compaction checkbox on every provider: a card is on only when true, and every route records the model's window."
