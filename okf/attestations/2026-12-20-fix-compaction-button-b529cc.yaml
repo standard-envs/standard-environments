@@ -80,3 +80,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because llms.txt and getting-started.json changed by one sentence each on what a round's setup excludes; searched these for round definitions and found none to change. Not reread otherwise."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/fix-compaction-button"
+  at: "2026-12-20T17:25:35.551816Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0070 against ROUND_EXCLUDED_PATHS and ROUND_OPTIONAL_KEYS (evaluation_config.py), round_identity_sql, _frozen_build, _replayed_launch and migration 1ae50c8d0c40 (2026-12-20); the button section is stated as planned and matches main's on-by-default switch."
+  details: "New ADR."
