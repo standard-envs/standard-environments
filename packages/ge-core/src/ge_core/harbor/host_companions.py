@@ -13,11 +13,21 @@ __all__ = [
     "without_companions",
 ]
 
+_KALI_MIRRORS = (
+    "kali.download",
+    "mirror.us.cdn-perfprod.com",
+    "us.mirror.ionos.com",
+    "kali.mirror.rafal.ca",
+)
 #: Observed first-party redirects, downloads and replacements for default package
 #: hosts. Each row names exact hosts an installer reaches.
 COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "astral.sh": ("releases.astral.sh",),
+        # http.kali.org redirects each file to a mirror; these four took 500 requests
+        # from us-east1 (2026-12-20, job 89c847d2's 403). archive.kali.org's apt is it.
+        "archive.kali.org": ("http.kali.org", *_KALI_MIRRORS),
+        "http.kali.org": _KALI_MIRRORS,
         # Alpine 3.25 switched its default package repository to this host.
         "dl-cdn.alpinelinux.org": ("cdn.alpinelinux.org",),
         "download.pytorch.org": ("download-r2.pytorch.org",),

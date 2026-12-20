@@ -412,3 +412,16 @@ async def test_a_shared_storage_host_in_a_setup_list_stays_the_tasks(
     for bypass in proxy["bypasses"]:
         assert "dl.example-cli.dev" in bypass["matchers"]
         assert "blob.example-storage.net" not in bypass["matchers"]
+
+
+def test_a_kali_build_reaches_the_package_host_and_the_mirrors_it_redirects_to():
+    """Job 89c847d2: cybench lists archive.kali.org, but apt reads http.kali.org, which
+    sends each file to a mirror, and the RUN proxy refused it with a 403."""
+    hosts = set(with_platform_hosts(["archive.kali.org"]))
+    assert {
+        "http.kali.org",
+        "kali.download",
+        "mirror.us.cdn-perfprod.com",
+        "us.mirror.ionos.com",
+        "kali.mirror.rafal.ca",
+    } <= hosts
