@@ -9368,6 +9368,7 @@ class JobService:
             source_job_ids=source_job_ids,
             exclude_source_job_ids=exclude_source_job_ids,
             deployment=self.deployment,
+            catalogs=self._model_catalogs,
         )
         if result.evaluated:
             logger.info(

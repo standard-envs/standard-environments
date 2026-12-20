@@ -10,7 +10,11 @@ from uuid import UUID
 
 import pytest
 
-from ge_api.services.jobs import admit_own_key_price
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    OwnKeyCatalogUnreadable,
+    admit_own_key_price,
+)
 from ge_api.services.model_catalogs import (
     StoredAccountCatalogs,
     credential_live_account_catalog,
@@ -192,6 +196,42 @@ async def test_pending_openrouter_display_does_not_gate_saved_pick_admission() -
     ref, freshness = gateway.list_models.await_args.args
     assert ref.credential_id == LISTED
     assert freshness is FreshnessRequirement.ADMISSION_FRESH
+
+
+async def test_a_rejected_key_is_refused_rather_than_read_as_an_unreadable_list() -> (
+    None
+):
+    """A key the provider rejects ends a retry, which keeps an old quote only when
+    the list cannot be read, so the refusal is no unreadable-list error."""
+    key = _key(LISTED, default=True)
+    key.provider = CredentialProvider.OPENROUTER
+    row = MODEL_PROVIDERS["openrouter"]
+    now = datetime.now(UTC)
+    rejected = ModelCatalog(
+        provider=key.provider,
+        credential_id=LISTED,
+        endpoint="openrouter",
+        freshness=CatalogFreshness.UNAVAILABLE,
+        models=(),
+        observed_at=now,
+        fresh_until=now,
+        stale_until=now,
+        provider_total=0,
+        reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+    )
+    gateway = SimpleNamespace(list_models=AsyncMock(return_value=rejected))
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=key),
+        scalar=AsyncMock(return_value=None),
+        refresh=AsyncMock(),
+    )
+    service = ModelCatalogService(
+        {"openrouter": GatewayCatalogSource(row, gateway)}
+    ).reading(StoredAccountCatalogs(session))
+
+    with pytest.raises(JobSubmissionRefused, match="rejected this API key") as refused:
+        await admit_own_key_price(session, service, row, key, model_id="vendor/model")
+    assert not isinstance(refused.value, OwnKeyCatalogUnreadable)
 
 
 async def test_old_openrouter_stored_prices_leave_model_selectable_on_both_reads() -> (

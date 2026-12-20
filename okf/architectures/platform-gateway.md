@@ -827,9 +827,23 @@ route and credential-scoped catalog so the user can select any stored key, not o
 a designated default. If more than one key can fund a model and the platform route
 is absent, the launch UI clears any prior route and requires an explicit matching
 credential instead of silently falling back. A user-funded route is offered only to harnesses with retained
-LiteLLM delivery proof. Automatic replacement retries are refused because they
-would reuse a stale credential catalog and price snapshot; a new user submission
-performs fresh admission.
+LiteLLM delivery proof. Since 2026-12-19 a retry of a user-funded route (an agent retry,
+an operator run-group retry or an automatic one) keeps the source's key, model, alias and
+protocol and takes its quote from `own_key_retry_prices` (`jobs.py`). It keeps the
+source's quote while that quote is under `PRICE_MAX_AGE` and the key secret is unchanged.
+Otherwise it prices the model from the key's list with `admit_own_key_price`, sharing one
+`ModelAdmission` per retry batch, which also remembers a failed listing so later slots
+skip it. When that list cannot be read (`OwnKeyCatalogUnreadable`, retryable or not), or
+lists the model with no token rates while the source had them, the retry keeps the
+source's quote with the key's current secret, since the key's owner knows its price. A key that is no longer runnable or that its provider rejects
+(`CREDENTIAL_UNUSABLE`, raised as a plain refusal rather than an unreadable list), or a model its list no
+longer offers, is refused. Before this every such retry was refused with "BYOK retries
+require a fresh model admission". A run-group retry of one is refused unless the requester
+submitted the run (automatic retries act as the submitter), so the owner's group-retry
+right never spends another user's own-key route. Directly bound credentials are
+unchanged: an owner's group retry still re-resolves them for the submitter. Regrades of a user-funded route still refuse, and so
+does the automatic retry of one that failed while grading (a grader regrade): a regrade
+runs only the judge, and the user's key funds the agent.
 
 An identical active-job submission is not a replacement retry. It rehydrates
 the retained gateway alias, upstream model, credential UUID, prices, and catalog

@@ -85,11 +85,13 @@ from ge_api.services.jobs import (
     RETAINED_AGENT_RESULT_MISSING,
     AdmitTaskVersion,
     JobSubmissionRefused,
+    ModelAdmission,
     _billed_gateway_judge,
     grading_evidence_refusal,
     grading_replacement_is_active,
     judge_key_secret_ref,
     no_task_refusal,
+    own_key_retry_prices,
     regrade_root_trial,
     replacement_gradings,
     replacement_hold,
@@ -153,6 +155,7 @@ from ge_api.services.trial_policy import (
     rerunnable_trial,
 )
 from ge_api.services.visibility import campaign_readable, runnable_to, visible_to
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import retired_lane_refusal
 from ge_core.harbor.attempt_outcome import AttemptFailure
 from ge_core.harbor.batch_evidence import attested_handle_key
@@ -2521,6 +2524,7 @@ def _clone_gateway_route(
     replacement_job_id: UUID,
     *,
     compaction: bool | None = None,
+    own_key_prices: Mapping[str, Any] | None = None,
 ) -> JobGatewayRoute | None:
     """The source's route for a replacement job; `compaction` overrides its column
     when the replacement keeps fewer agents than the source ran."""
@@ -2528,11 +2532,21 @@ def _clone_gateway_route(
         return None
     if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
         raise RunGroupRefused("retry replacement gateway route is unavailable")
-    if source.is_byok:
+    if source.is_byok and own_key_prices is None:
         name = provider_display_name(source.provider) if source.provider else "BYOK"
         raise RunGroupRefused(
             f"{name} BYOK retries require a fresh model admission; submit a new run"
         )
+    prices = (
+        own_key_prices
+        if source.is_byok and own_key_prices is not None
+        else {
+            "input_cost_per_token": source.input_cost_per_token,
+            "output_cost_per_token": source.output_cost_per_token,
+            "catalog_endpoint": source.catalog_endpoint,
+            "catalog_observed_at": source.catalog_observed_at,
+        }
+    )
     return JobGatewayRoute(
         gateway_id=source.gateway_id,
         key_alias=f"ge-job-{replacement_job_id}",
@@ -2561,10 +2575,7 @@ def _clone_gateway_route(
         upstream_model=source.upstream_model,
         # The same login's entry serves the replacement; no entry is made per job.
         deployment_alias=source.deployment_alias,
-        input_cost_per_token=source.input_cost_per_token,
-        output_cost_per_token=source.output_cost_per_token,
-        catalog_endpoint=source.catalog_endpoint,
-        catalog_observed_at=source.catalog_observed_at,
+        **prices,
     )
 
 
@@ -2604,6 +2615,7 @@ def _build_frozen_replacement(
     publish_hold: Mapping[str, Any] | None = None,
     sandbox_images: Sequence[JobSandboxImage] | None = None,
     organization_id: UUID | None = None,
+    own_key_prices: Mapping[str, Any] | None = None,
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
@@ -2670,6 +2682,7 @@ def _build_frozen_replacement(
             gateway_route_lifecycle,
             replacement_job_id,
             compaction=compaction,
+            own_key_prices=own_key_prices,
         ),
         sandbox_images=images,
         **replacement_hold(images, publish_hold),
@@ -3083,6 +3096,8 @@ async def create_run_group_attempt_replacement(
     storage: ObjectStorage | None = None,
     source_snapshots: Mapping[UUID, _SourceProvenanceSnapshot] | None = None,
     organization_cache: OrganizationCache | None = None,
+    catalogs: ModelCatalogService | None = None,
+    model_admission: ModelAdmission | None = None,
 ) -> AttemptReplacementResult:
     """Create a retry, using storage to verify a retained Batch source when needed."""
     if source_snapshots is None:
@@ -3122,6 +3137,8 @@ async def create_run_group_attempt_replacement(
         source_snapshots=source_snapshots,
         operator_request_id=None,
         organization_cache=organization_cache,
+        catalogs=catalogs,
+        model_admission=model_admission,
     )
 
 
@@ -3143,6 +3160,8 @@ async def _create_run_group_attempt_replacement(
     storage: ObjectStorage | None = None,
     source_snapshots: Mapping[UUID, _SourceProvenanceSnapshot] | None = None,
     organization_cache: OrganizationCache | None = None,
+    catalogs: ModelCatalogService | None = None,
+    model_admission: ModelAdmission | None = None,
 ) -> AttemptReplacementResult:
     """Create the replacement job for a failed attempt slot under the retry policy, or
     for *replaces_trial_id*, a void or failed trial of a succeeded job."""
@@ -3477,6 +3496,32 @@ async def _create_run_group_attempt_replacement(
                 )
             except SpendRefused as exc:
                 raise RunGroupRefused(str(exc)) from exc
+        own_key_prices = None
+        route = source.gateway_route
+        if not grader_regrade and route is not None and route.is_byok:
+            # An own-key gateway route is retried only by its submitter (automatic
+            # retries act as them), so the owner's group retry never spends it.
+            if principal.user_id != source.submitted_by:
+                raise RunGroupCredentialRefused(
+                    "only the run's submitter retries it on their own API key"
+                )
+            # Review (2026-12-19: the copied estimate dodges the ceiling) does not hold:
+            # the ceiling adds the estimate to the group's actual spend, which counts
+            # what each retry really cost, and platform retries copy it the same way.
+            try:
+                own_key_prices = await own_key_retry_prices(
+                    session,
+                    route,
+                    catalogs,
+                    user_id=source.submitted_by or "",
+                    admission=model_admission,
+                )
+            except (CredentialNotFound, CredentialForbidden) as exc:
+                raise RunGroupCredentialRefused(
+                    "the original credential is unavailable to the run owner"
+                ) from exc
+            except JobSubmissionRefused as exc:
+                raise RunGroupRefused(str(exc)) from exc
         replacement = (
             _build_version_regrade_retry(
                 source,
@@ -3506,6 +3551,7 @@ async def _create_run_group_attempt_replacement(
                 publish_hold=hold,
                 sandbox_images=images,
                 organization_id=organization_id,
+                own_key_prices=own_key_prices,
             )
         )
     attempt_number = current.attempt_number + 1
@@ -3625,6 +3671,7 @@ async def retry_run_group_failures(
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
     regrade: GradingRegrade | None = None,
     job_ids: frozenset[UUID] | None = None,
+    catalogs: ModelCatalogService | None = None,
 ) -> OperatorRetryResult:
     """`_retry_run_group_failures` under the ceiling and prepaid gate: a rerun is new
     spend, put to both as a first submit is (Codex, PR 441); a refusal adds nothing."""
@@ -3655,6 +3702,7 @@ async def retry_run_group_failures(
             job_ids=job_ids,
             source_snapshots=source_snapshots,
             budgeted_source_ids=budgeted_source_ids,
+            catalogs=catalogs,
         )
         if not result.replayed and result.replacement_job_ids:
             for submitted_by, estimated_usd in await replacement_estimates(
@@ -3779,6 +3827,7 @@ async def _retry_run_group_failures(
     job_ids: frozenset[UUID] | None = None,
     source_snapshots: Mapping[UUID, _SourceProvenanceSnapshot],
     budgeted_source_ids: set[UUID] | None = None,
+    catalogs: ModelCatalogService | None = None,
 ) -> OperatorRetryResult:
     """Replace failed current slots and void trials of succeeded jobs (only those of
     *job_ids* when given), or regrade with *regrade*; a repeated key replays."""
@@ -3973,6 +4022,8 @@ async def _retry_run_group_failures(
     )
     batch_trials: set[UUID] | None = None
     organization_cache: OrganizationCache = {}
+    # One admission per batch reads each own key's model list once.
+    model_admission = ModelAdmission()
     for source_job_id, source_rows in rows_by_source.items():
         if len(source_rows) > remaining:
             skipped_reasons["replacement_limit"] += len(source_rows)
@@ -4019,6 +4070,8 @@ async def _retry_run_group_failures(
                         replaces_trial_id=void_pairs.get(candidate.slot.slot_id),
                         source_snapshots=source_snapshots,
                         organization_cache=organization_cache,
+                        catalogs=catalogs,
+                        model_admission=model_admission,
                     )
                     source_replacements.append(result.execution.job_id)
         except RunGroupCredentialRefused as exc:
@@ -4075,6 +4128,7 @@ async def retry_run_group_job(
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
     may_spend_owner_keys: bool,
     lane_refusal: Callable[[str], str | None],
+    catalogs: ModelCatalogService | None = None,
 ) -> JobSubmission:
     """Rerun one run-group job through its slots (a failed job's slots, or a succeeded
     job's void trials) and return the first replacement; a repeat returns it again."""
@@ -4134,6 +4188,7 @@ async def retry_run_group_job(
             may_spend_owner_keys=may_spend_owner_keys,
             lane_refusal=lane_refusal,
             job_ids=frozenset({source.job_id}),
+            catalogs=catalogs,
         )
     except RunGroupRefused as exc:
         raise JobSubmissionRefused(str(exc)) from exc
@@ -4252,6 +4307,7 @@ async def schedule_automatic_run_group_retries(
     exclude_source_job_ids: Sequence[UUID] = (),
     deployment: str | None = None,
     storage: ObjectStorage | None = None,
+    catalogs: ModelCatalogService | None = None,
 ) -> AutomaticRetryBatchResult:
     """Evaluate a bounded batch of failed sources atomically, in one `deployment`.
     Named `source_job_ids` wait for locks that a batch over all due sources skips."""
@@ -4527,6 +4583,8 @@ async def schedule_automatic_run_group_retries(
         # Only the three waits above are bounded; the writes below wait as before.
         await _set_lock_timeout(session, previous_lock_timeout)
     organization_cache: OrganizationCache = {}
+    # One admission per batch reads each own key's model list once.
+    model_admission = ModelAdmission()
     for source_job_id in source_job_ids:
         source_rows = rows_by_source.get(source_job_id, [])
         if source_job_id not in locked_source_ids:
@@ -4582,6 +4640,8 @@ async def schedule_automatic_run_group_retries(
                         storage=storage,
                         source_snapshots=source_snapshots,
                         organization_cache=organization_cache,
+                        catalogs=catalogs,
+                        model_admission=model_admission,
                     )
         except RunGroupRetryExhausted as exc:
             decision = exc.reason.value

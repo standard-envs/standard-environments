@@ -145,7 +145,14 @@ def test_group_retry_builders_copy_source_organization(monkeypatch, builder, all
     assert constructor.call_args.kwargs["organization_id"] == allowed
 
 
-def _replacement_harness(monkeypatch, allowed, failure_reason=None, regrades=None):
+def _replacement_harness(
+    monkeypatch,
+    allowed,
+    failure_reason=None,
+    regrades=None,
+    requester="alice",
+    gateway_route=None,
+):
     """An automatic retry of a failed source run (a local regrade of trial *regrades*)
     up to its job builder, which raises "captured"; returns the call, the builder and
     the entitlement read."""
@@ -173,7 +180,7 @@ def _replacement_harness(monkeypatch, allowed, failure_reason=None, regrades=Non
         retry_of_trial_id=regrades,
         task_id=slot.task_id,
         source_agent_job_id=None,
-        gateway_route=None,
+        gateway_route=gateway_route,
         credentials=[],
         failure_reason=failure_reason,
         organization_id=ADMITTED,
@@ -214,7 +221,7 @@ def _replacement_harness(monkeypatch, allowed, failure_reason=None, regrades=Non
         return retries._create_run_group_attempt_replacement(
             session,
             slot.slot_id,
-            SimpleNamespace(user_id="alice"),
+            SimpleNamespace(user_id=requester),
             idempotency_key="key",
             policy=policy,
             now=now,
@@ -223,6 +230,33 @@ def _replacement_harness(monkeypatch, allowed, failure_reason=None, regrades=Non
         )
 
     return call, builder, entitlement
+
+
+@pytest.mark.parametrize("requester", ["alice", "owner"])
+async def test_only_the_submitter_retries_a_group_run_on_their_own_key(
+    monkeypatch, requester
+):
+    """An own-key run's retry spends its submitter's personal key, so the platform
+    owner retrying someone else's group is refused; the submitter's goes ahead."""
+    call, _, _ = _replacement_harness(
+        monkeypatch,
+        UUID(int=1),
+        requester=requester,
+        gateway_route=MagicMock(is_byok=True),
+    )
+    monkeypatch.setattr(
+        retries, "self_hosted_route_refusal", AsyncMock(return_value=None)
+    )
+    prices = AsyncMock(return_value={})
+    monkeypatch.setattr(retries, "own_key_retry_prices", prices)
+    if requester == "owner":
+        with pytest.raises(retries.RunGroupCredentialRefused, match="submitter"):
+            await call()
+        prices.assert_not_awaited()
+    else:
+        with pytest.raises(RuntimeError, match="captured"):
+            await call()
+        prices.assert_awaited_once()
 
 
 @pytest.mark.parametrize("allowed", [UUID(int=1), None])

@@ -577,7 +577,11 @@ credential IDs stay distinct. Vendor rounds stay separate.
 The public OpenRouter list a launch or an agent retry checks a native model against is its
 stored row, read once per request before the first write, and fetched again only when it
 is missing or a day old. A retry of a priced own-key route (`model_route`) still checks
-its key's own list through the gateway (`prepare_run`), as before. A retry whose
+its key's own list through the gateway (`prepare_run`), as before. Since 2026-12-19 a
+retry of a user-funded gateway route keeps its key and model and takes its quote from
+`own_key_retry_prices` instead of being refused, as the platform gateway note describes;
+the operator run-group route and the worker's automatic retries pass their model catalog
+for it, and a regrade of such a route is still refused. A retry whose
 replacement already exists returns that job and runs neither check; [the platform
 gateway note](platform-gateway.md) lists the routes and checks.
 
