@@ -89,8 +89,8 @@ export function withLaunchOption(
   return Object.keys(next).length > 0 ? { ...rest, options: next } : rest;
 }
 
-/** The compaction switch is offered when the agent's row takes a setting and the
- *  picked self-hosted model's context length is one that setting lands on. */
+/** The compaction switch is offered when the agent's row takes a setting and the picked
+ *  self-hosted or own-key model's context length is one that setting lands on. */
 export function offersCompaction(
   agent: AgentRosterEntry | undefined,
   target: RunTargetSelection,
@@ -99,7 +99,11 @@ export function offersCompaction(
   const model = agent.selfHostedModels?.models?.find(
     (candidate) => candidate.providerModelId === target.providerModelId,
   );
-  const length = model?.contextLength;
+  const listed =
+    target.gateway && target.credentialId
+      ? pickedCatalogModel(agent, target, true)?.contextLength
+      : undefined;
+  const length = model?.contextLength ?? listed;
   if (!length) return false;
   const most = agent.compactionMostContext ?? null;
   return length >= (agent.compactionLeastContext ?? 0) && (most === null || length <= most);

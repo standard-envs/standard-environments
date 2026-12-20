@@ -462,6 +462,20 @@ describe("the compaction switch", () => {
     ).toBe(true);
   });
 
+  it("is offered for an own-key pick whose key's listing states a window", () => {
+    const route = claudeCode.modelRoutes![0];
+    const listed = { ...deepseek, contextLength: 32_768 };
+    const row = {
+      ...claudeCode,
+      compaction: true,
+      modelRoutes: [{ ...route, catalog: { ...route.catalog, models: [listed] } }],
+    };
+    expect(offersCompaction(row, ownKeyPick)).toBe(true);
+    expect(offersCompaction(row, { ...ownKeyPick, credentialId: undefined })).toBe(false);
+    const unlisted = { ...row, modelRoutes: [{ ...route, catalog: { ...route.catalog, models: [deepseek] } }] };
+    expect(offersCompaction(unlisted, ownKeyPick)).toBe(false);
+  });
+
   it("stores off on the target and on as absent", () => {
     const off = withCompaction(picked, false);
     expect(off).toEqual({ ...picked, compaction: false });

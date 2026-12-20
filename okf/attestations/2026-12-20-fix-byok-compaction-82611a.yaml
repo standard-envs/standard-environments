@@ -1,0 +1,48 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:20:41.805158Z"
+  kind: reread
+  status: pass
+  method: "Own-key compaction (2026-12-20): read the Compaction switch section of run-submission.md against _compacting, _platform_gateway_intent and both returns of _litellm_byok_intent in services/jobs.py, and round_completion's compaction argument; read the roster compaction bullet against offersCompaction and pickedCatalogModel in web/src/lib/launch-options.ts. test_own_key_compaction.py and the new launch-options test fail before and pass after. The rest of both notes was not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:20:41.805158Z"
+  kind: reread
+  status: pass
+  method: "Own-key compaction (2026-12-20): read the Compaction switch section of run-submission.md against _compacting, _platform_gateway_intent and both returns of _litellm_byok_intent in services/jobs.py, and round_completion's compaction argument; read the roster compaction bullet against offersCompaction and pickedCatalogModel in web/src/lib/launch-options.ts. test_own_key_compaction.py and the new launch-options test fail before and pass after. The rest of both notes was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:22:30.911834Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Own-key compaction (2026-12-20): named only because run-submission.md or launch-options.ts changed. Searched each for compaction, context length and own-key; none states which routes freeze a context window or when the compaction checkbox shows. Not re-read otherwise."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:22:30.911834Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Own-key compaction (2026-12-20): named only because run-submission.md or launch-options.ts changed. Searched each for compaction, context length and own-key; none states which routes freeze a context window or when the compaction checkbox shows. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:22:30.911834Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Own-key compaction (2026-12-20): named only because run-submission.md or launch-options.ts changed. Searched each for compaction, context length and own-key; none states which routes freeze a context window or when the compaction checkbox shows. Not re-read otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:22:30.911834Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Own-key compaction (2026-12-20): named only because run-submission.md or launch-options.ts changed. Searched each for compaction, context length and own-key; none states which routes freeze a context window or when the compaction checkbox shows. Not re-read otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:22:30.911834Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Own-key compaction (2026-12-20): named only because run-submission.md or launch-options.ts changed. Searched each for compaction, context length and own-key; none states which routes freeze a context window or when the compaction checkbox shows. Not re-read otherwise."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:22:30.911834Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Own-key compaction (2026-12-20): named only because run-submission.md or launch-options.ts changed. Searched each for compaction, context length and own-key; none states which routes freeze a context window or when the compaction checkbox shows. Not re-read otherwise."

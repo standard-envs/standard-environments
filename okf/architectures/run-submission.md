@@ -4939,15 +4939,19 @@ context length itself is never sent to an agent. Off sends that agent nothing.
 Compaction is applied to an agent only when its card is not off, the route froze a
 context length, and its registry row states a compaction setting that lands on N for
 that length (`compaction_lands`; each row states its range, in
-`harbor-harness-matrix.md`). `_platform_gateway_intent` works that out per agent.
+`harbor-harness-matrix.md`). `_compacting` works that out per agent, for a self-hosted
+route (`_platform_gateway_intent`) and an own-key route (`_litellm_byok_intent`) alike.
 `task_job_config` freezes each such agent's row setting into the job config as
 `gateway_compaction: {<agent name>: {env, kwargs, reserve, assumed_window,
 least_context, most_context}}`, as templates,
 beside `gateway_channel` (Harbor ignores the key). An agent that is off, or has no
 setting, has no entry. `job_gateway_routes.compaction` (migration `f1c62d8a3e47`, not
 null, default false) is the job-level fact: true when at least one agent has an entry.
-A hosted model freezes no context length, so its route is always false, and so is
-every route from before the column.
+An own-key route (2026-12-20) freezes the context length its key's listing gives the
+model, and a replay of one freezes the length its source froze. A route on the owner's
+keys freezes none, so its column is always false, as is every route from before it.
+An own-key round launched before 2026-12-20 froze no length, so completing it adds
+jobs that compact and record the length, which read as their own configuration.
 
 The job keeps one shared channel, so an order that mixes agents on one model is still
 one job, and in it one agent can be on and another off. The worker puts the context

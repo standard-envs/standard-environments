@@ -1122,16 +1122,7 @@ def _platform_gateway_intent(
         # setting lands on 90% of the window the route froze. A name this launch does
         # not run is not refused: on is the default, so a stray key switches nothing
         # off, and a new refusal needs the owner's yes (review, 2026-10-07).
-        compaction=()
-        if _is_team_agents(agents)
-        else tuple(
-            sorted(
-                harness
-                for harness in set(harnesses)
-                if (compaction or {}).get(harness, True)
-                and compaction_lands(harness, model_context_length)
-            )
-        ),
+        compaction=_compacting(agents, harnesses, compaction, model_context_length),
         model_supports_reasoning=reasoning[0],
         model_default_reasoning_effort=reasoning[1],
         model_sampling=model_sampling,
@@ -1301,6 +1292,26 @@ async def _save_legacy_replay_price(
             raise JobSubmissionRefused("active job's gateway quote changed; resubmit")
 
 
+def _compacting(
+    agents: Sequence[str],
+    harnesses: Iterable[str],
+    choices: Mapping[str, bool] | None,
+    context_length: int | None,
+) -> tuple[str, ...]:
+    """The harnesses a route tells to compact: those whose card is not switched off
+    and whose row's setting lands on 90% of *context_length*; none for a team."""
+    if _is_team_agents(agents):
+        return ()
+    return tuple(
+        sorted(
+            harness
+            for harness in set(harnesses)
+            if (choices or {}).get(harness, True)
+            and compaction_lands(harness, context_length)
+        )
+    )
+
+
 async def _litellm_byok_intent(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
@@ -1319,6 +1330,7 @@ async def _litellm_byok_intent(
     admission: ModelAdmission | None = None,
     replay_route: JobGatewayRoute | None = None,
     agent_options: Mapping[str, Any] | None = None,
+    compaction: Mapping[str, bool] | None = None,
 ) -> PlatformGatewayIntent | None:
     """Freeze a user-funded route on the credential's own-key row (460): priced by
     its listing, else the row, else OpenRouter's price for the same model."""
@@ -1423,6 +1435,10 @@ async def _litellm_byok_intent(
             catalog_observed_at=replay_route.catalog_observed_at,
             model_supports_reasoning=replay_route.model_supports_reasoning,
             model_default_reasoning_effort=replay_route.model_default_reasoning_effort,
+            model_context_length=replay_route.model_context_length,
+            compaction=_compacting(
+                agents, harnesses, compaction, replay_route.model_context_length
+            ),
         )
     price = await admit_own_key_price(
         session, catalogs, row, credential, model_id=model_id, admission=admission
@@ -1457,6 +1473,11 @@ async def _litellm_byok_intent(
         catalog_observed_at=price.catalog_observed_at,
         model_supports_reasoning=catalog_reasoning(price.model)[0],
         model_default_reasoning_effort=catalog_reasoning(price.model)[1],
+        # The listing's window, so a harness compacts before a short one fills.
+        model_context_length=price.model.context_length,
+        compaction=_compacting(
+            agents, harnesses, compaction, price.model.context_length
+        ),
     )
 
 
@@ -5124,6 +5145,7 @@ async def submit_task_job(
                     replay_active.gateway_route if replay_active is not None else None
                 ),
                 agent_options=agent_options,
+                compaction=compaction,
             )
         except JobSubmissionRefused:
             if not redirected:
