@@ -89,23 +89,24 @@ export function withLaunchOption(
   return Object.keys(next).length > 0 ? { ...rest, options: next } : rest;
 }
 
-/** The compaction switch is offered when the agent's row takes a setting and the
- *  picked self-hosted model's context length is one that setting lands on. */
+/** The compaction switch is offered on a gateway pick when the agent's row takes a
+ *  setting and the model's listed window, from any provider, is one it lands on. */
 export function offersCompaction(
   agent: AgentRosterEntry | undefined,
   target: RunTargetSelection,
 ): boolean {
-  if (!agent?.compaction) return false;
-  const model = agent.selfHostedModels?.models?.find(
+  if (!agent?.compaction || !target.gateway) return false;
+  const selfHosted = agent.selfHostedModels?.models?.find(
     (candidate) => candidate.providerModelId === target.providerModelId,
   );
-  const length = model?.contextLength;
+  const length =
+    selfHosted?.contextLength ?? pickedCatalogModel(agent, target, true)?.contextLength;
   if (!length) return false;
   const most = agent.compactionMostContext ?? null;
   return length >= (agent.compactionLeastContext ?? 0) && (most === null || length <= most);
 }
 
-/** Switch a target's compaction; on is the default and is stored as absent. */
+/** Switch a target's compaction; off is the default and is stored as absent. */
 export function withCompaction(
   target: RunTargetSelection,
   on: boolean,
@@ -114,17 +115,17 @@ export function withCompaction(
     ...target,
   };
   delete next.compaction;
-  return on ? next : { ...next, compaction: false };
+  return on ? { ...next, compaction: true } : next;
 }
 
-/** A rebuilt target keeps the previous options and a switched-off compaction;
+/** A rebuilt target keeps the previous options and a switched-on compaction;
  *  model-bound options reset when either the model or route changes. */
 export function carryLaunchOptions(
   agent: AgentRosterEntry,
   previous: RunTargetSelection,
   rebuilt: RunTargetSelection,
 ): RunTargetSelection {
-  const next = previous.compaction === false ? withCompaction(rebuilt, false) : rebuilt;
+  const next = previous.compaction === true ? withCompaction(rebuilt, true) : rebuilt;
   if (!previous.options || previous.gateway !== next.gateway) return next;
   if (next.gateway) {
     if (previous.providerModelId !== next.providerModelId || previous.credentialId !== next.credentialId) return next;

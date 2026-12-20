@@ -4930,23 +4930,29 @@ only when the viewer owns the group and REST or expanded detail confirmed
 
 The switch is per agent. A launch carries `compaction` on `POST /jobs` and on a run
 group's `run`: a map of harness to boolean, in the shape `harness_versions` uses for a
-per-card value. An agent left out is on, so a request states only the cards that are
-off (`{"codex": false}`). On asks that the agent be told to compact at
+per-card value. Since 2026-12-20 (ADR-0070) an agent left out is off, so a request
+states only the cards that are on (`{"codex": true}`); `false` is also off. On asks that
+the agent be told to compact at
 N = floor(0.9 x C), where C is the run's frozen context length
 (`job_gateway_routes.model_context_length`), through its own compaction setting; the
 context length itself is never sent to an agent. Off sends that agent nothing.
 
-Compaction is applied to an agent only when its card is not off, the route froze a
+Compaction is applied to an agent only when its card is `true`, the route froze a
 context length, and its registry row states a compaction setting that lands on N for
 that length (`compaction_lands`; each row states its range, in
-`harbor-harness-matrix.md`). `_platform_gateway_intent` works that out per agent.
+`harbor-harness-matrix.md`). Every route freezes the model's window when its source
+lists one, one rule for every provider: a self-hosted route from its endpoint, an
+own-key route from the key's model listing (`CatalogModel.context_length`), and a
+platform route from the platform catalog (`_with_catalog_facts`, which keeps a window
+already frozen). `_with_compaction` then works out the agents per card, after the
+window is known, for every route but a team agent's.
 `task_job_config` freezes each such agent's row setting into the job config as
 `gateway_compaction: {<agent name>: {env, kwargs, reserve, assumed_window,
 least_context, most_context}}`, as templates,
 beside `gateway_channel` (Harbor ignores the key). An agent that is off, or has no
 setting, has no entry. `job_gateway_routes.compaction` (migration `f1c62d8a3e47`, not
 null, default false) is the job-level fact: true when at least one agent has an entry.
-A hosted model freezes no context length, so its route is always false, and so is
+A model whose catalog lists no window freezes none, so its route is false, and so is
 every route from before the column.
 
 The job keeps one shared channel, so an order that mixes agents on one model is still
@@ -4963,23 +4969,28 @@ manifest's `harbor_job_config`, which `GcpBatchRunner` copies whole, and the con
 length travels in `SecretPayload.gateway_runtime`; the VM's runner rebuilds the job spec
 from the two and fills the settings with the same code. A manifest or payload written
 before this change loads and sends nothing. The regrade phase has no agent entries and
-gets no agent values. No lane is left out. A route with no frozen context length (every
-hosted model, platform or own-key) gets no setting on either lane, by the rule above.
+gets no agent values. No lane is left out. A route with no frozen context length gets
+no setting on either lane, by the rule above.
 
 What follows the per-agent choice:
 
 - The two retry clones copy the job config, with its frozen settings, and the column.
   A run group's retry of one agent out of a mixed job keeps that agent's setting alone
   and sets the column from it, so retrying an agent whose switch was off is a job
-  with no compaction.
+  with no compaction. A retry or a replayed own-key route keeps the window it froze.
 - An active job and a new request on the same task compare the agents compaction is
   applied to, so another choice for any agent is refused as
   `active job has incompatible intent: gateway_route`. A choice that cannot apply
-  changes nothing and replays the active job.
-- A run group's intent digest keeps only a card that is off and could have been on: the
-  run is on a gateway route, the agent is in the order, and its row states a setting.
-  Every card on, or a choice that cannot apply (a native run, an agent with no setting),
-  leaves the field out, so digests stored before the field replay unchanged.
+  changes nothing and replays the active job. The route's window enters that
+  comparison only when the route compacts (`_compacting_window`), so a catalog that
+  re-lists a window does not refuse a resubmit of a route that compacts nothing.
+- The launch sends one choice per harness, so the selector ticks every card of the
+  same harness together; the team seat picker offers no checkbox.
+- A run group's intent digest keeps each stated choice (`true` or `false`) of a card that
+  could compact: the run is on a gateway route, the agent is in the order, and its row
+  states a setting. No choice, or a choice that cannot apply (a native run, an agent
+  with no setting), leaves the field out. A stored `{"<harness>": false}` from an older
+  client therefore keeps its digest, and the web form now sends only cards that are on.
 - A self-hosted child's comparison snapshot (`_frozen_build`) holds its quantization
   and load settings only; since 2026-12-20 neither the window nor compaction is in it
   (ADR-0070). The 18 earlier groups keep the fingerprint stored at launch.

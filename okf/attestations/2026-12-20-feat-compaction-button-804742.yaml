@@ -1,0 +1,143 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:33:51.407330Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compaction passages against jobs.py (_with_catalog_facts, _with_compaction), run_groups.py's intent digest, launch-options.ts and agent-selector.tsx on this branch; other sections not re-read."
+  details: "Off-by-default compaction checkbox on every provider: a card is on only when true, and every route records the model's window."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:33:51.407330Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compaction passages against jobs.py (_with_catalog_facts, _with_compaction), run_groups.py's intent digest, launch-options.ts and agent-selector.tsx on this branch; other sections not re-read."
+  details: "Off-by-default compaction checkbox on every provider: a card is on only when true, and every route records the model's window."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:33:51.407330Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compaction passages against jobs.py (_with_catalog_facts, _with_compaction), run_groups.py's intent digest, launch-options.ts and agent-selector.tsx on this branch; other sections not re-read."
+  details: "Off-by-default compaction checkbox on every provider: a card is on only when true, and every route records the model's window."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:33:51.407330Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compaction passages against jobs.py (_with_catalog_facts, _with_compaction), run_groups.py's intent digest, launch-options.ts and agent-selector.tsx on this branch; other sections not re-read."
+  details: "Off-by-default compaction checkbox on every provider: a card is on only when true, and every route records the model's window."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:39:30.673695Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compaction passages against jobs.py (_compacting_window, _with_compaction), agent-selector.tsx (offerCompaction, same-harness tick), team-seat-picker.tsx and run-setup.json on this branch; other sections not re-read."
+  details: "Review fixes: window compared for active jobs only when the route compacts; same-harness cards tick together; team seats offer no checkbox."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:39:30.673695Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compaction passages against jobs.py (_compacting_window, _with_compaction), agent-selector.tsx (offerCompaction, same-harness tick), team-seat-picker.tsx and run-setup.json on this branch; other sections not re-read."
+  details: "Review fixes: window compared for active jobs only when the route compacts; same-harness cards tick together; team seats offer no checkbox."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:39:30.673695Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compaction passages against jobs.py (_compacting_window, _with_compaction), agent-selector.tsx (offerCompaction, same-harness tick), team-seat-picker.tsx and run-setup.json on this branch; other sections not re-read."
+  details: "Review fixes: window compared for active jobs only when the route compacts; same-harness cards tick together; team seats offer no checkbox."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:39:30.673695Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compaction passages against jobs.py (_compacting_window, _with_compaction), agent-selector.tsx (offerCompaction, same-harness tick), team-seat-picker.tsx and run-setup.json on this branch; other sections not re-read."
+  details: "Review fixes: window compared for active jobs only when the route compacts; same-harness cards tick together; team seats offer no checkbox."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:39:31.852942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or the run-setup guide changed; searched each body for compaction, context window and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:39:31.852942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or the run-setup guide changed; searched each body for compaction, context window and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:39:31.852942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or the run-setup guide changed; searched each body for compaction, context window and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:39:31.852942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or the run-setup guide changed; searched each body for compaction, context window and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:39:31.852942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or the run-setup guide changed; searched each body for compaction, context window and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:39:31.852942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or the run-setup guide changed; searched each body for compaction, context window and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:58:33.429725Z"
+  kind: reread
+  status: pass
+  method: "Re-read the intent-digest bullet and ADR-0070's request paragraph against run_groups.py's stated-choice filter and main's prior off-only filter."
+  details: "Codex fix: the digest keeps each stated choice of a card that could compact, so an older explicit false replays."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:58:33.429725Z"
+  kind: reread
+  status: pass
+  method: "Re-read the intent-digest bullet and ADR-0070's request paragraph against run_groups.py's stated-choice filter and main's prior off-only filter."
+  details: "Codex fix: the digest keeps each stated choice of a card that could compact, so an older explicit false replays."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:59:04.516391Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Compaction switch paragraph against run_groups.py's stated-choice digest filter and test_run_groups_api_intent.py."
+  details: "The digest keeps each stated choice of a card that could compact."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:59:05.716439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md's digest bullet changed; searched each body for compaction, intent digest and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:59:05.716439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md's digest bullet changed; searched each body for compaction, intent digest and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:59:05.716439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md's digest bullet changed; searched each body for compaction, intent digest and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:59:05.716439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md's digest bullet changed; searched each body for compaction, intent digest and gateway_route; no passage describes them. Not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-compaction-button"
+  at: "2026-12-20T20:59:05.716439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md's digest bullet changed; searched each body for compaction, intent digest and gateway_route; no passage describes them. Not otherwise re-read."

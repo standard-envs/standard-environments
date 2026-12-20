@@ -624,6 +624,7 @@ export function AgentSelector({
   pickHarnessVersions = false,
   harnessVersionError,
   ownRoutesOnly = false,
+  offerCompaction = true,
   onDemandReads = false,
   storedListings = NO_LISTINGS,
   targetLocked = false,
@@ -697,6 +698,8 @@ export function AgentSelector({
   /** A campaign launch or a plugin pick: the caller's own routes only, each with why it
    *  cannot be used; the platform key's routes are neither offered nor counted. */
   ownRoutesOnly?: boolean;
+  /** False where the pick never reaches a compacting launch, such as a team seat. */
+  offerCompaction?: boolean;
   /** A plugin pick: only the selected keys are listed on open, and the model search waits for the viewer. */
   onDemandReads?: boolean;
   /** Listings the rows carry whole (`storedListings`, STA-872): used as read ones, never read. */
@@ -2077,20 +2080,21 @@ export function AgentSelector({
                   </>
                 ) : null}
               </fieldset>
-              {!ownRoutesOnly && offersCompaction(agent, target) ? (
+              {offerCompaction && !ownRoutesOnly && offersCompaction(agent, target) ? (
                 <label
                   data-launch-step="compaction"
                   className="flex items-center gap-2 font-mono text-[10.5px] text-faint"
-                  title="Tell the agent to compact its history before it reaches this model's context window."
+                  title="Off by default. On, the agent's own setting compacts its history at 90% of this model's context window."
                 >
                   <input
                     type="checkbox"
                     aria-label={`${target.harness} compaction`}
-                    checked={target.compaction !== false}
+                    checked={target.compaction === true}
                     onChange={(event) =>
                       onTargetsChange(
-                        targets.map((item, itemIndex) =>
-                          itemIndex === index
+                        // The launch sends one choice per harness, so its cards move together.
+                        targets.map((item) =>
+                          item.harness === target.harness
                             ? withCompaction(item, event.target.checked)
                             : item,
                         ),

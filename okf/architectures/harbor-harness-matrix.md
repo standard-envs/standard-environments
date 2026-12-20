@@ -941,8 +941,9 @@ Compaction and a model's max context are two different settings. The launch sets
 agent's own compaction setting and never tells an agent a context size. A registry row may
 state a `compaction` setting (`CompactionSetting` in `ge_core/harbor/compaction.py`): env
 and kwargs templates for that agent alone, with the agent's own numbers. It is not part of
-the row's gateway channel. The target is N = floor(0.9 x C), where C is the context length
-the run's self-hosted model was loaded with. Values below are for C = 128,000, N = 115,200.
+the row's gateway channel. The target is N = floor(0.9 x C), where C is the model's context
+window the run's route froze: a self-hosted model's loaded length, or the length an own-key
+or platform catalog lists. Values below are for C = 128,000, N = 115,200.
 
 Each agent measures its trigger against the window it assumes for a model it does not
 know, so a setting lands on N only inside a range of C. Outside the row's range the launch
@@ -1001,8 +1002,8 @@ version named, on 2026-10-06 and 2026-10-07, and Harbor installs these agents at
 newest release unless a version is pinned. Claude Code's row was run live on 2026-10-07
 (2.1.292, a 128,000 model, 14 files of about 10,000 tokens): it compacted at 122,470 and
 123,520 tokens and finished with no overflow. No other row has been run live. The roster
-carries each row's range, so a card offers the checkbox only for a model whose context
-length the row lands on.
+carries each row's range, so a card on a gateway route offers the checkbox, unticked by
+default, only for a model whose listed context length the row lands on, from any provider.
 
 The next agent costs one `compaction` entry on its row and one live run, with no code,
 when Harbor already hands that agent an env value or an argument.

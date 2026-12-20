@@ -134,8 +134,8 @@ export type StartRunInput = RunSubject & {
   readonly env?: Record<string, string>;
   /** Execution lane (121): the worker's own lane, or a GCP Batch VM pair. */
   readonly sandbox?: SandboxProvider;
-  /** Harness -> false sends that agent no compaction setting; left out is on. */
-  readonly compaction?: Readonly<Record<string, false>>;
+  /** Harness -> true compacts that agent at 90% of the window; left out is off. */
+  readonly compaction?: Readonly<Record<string, true>>;
   /** GCP Batch boot disk in GB (415); the worker default applies when absent. */
   readonly sandboxDiskGb?: number;
 };

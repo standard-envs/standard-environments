@@ -437,12 +437,23 @@ describe("the compaction switch", () => {
     expect(offersCompaction(goose, picked)).toBe(true);
   });
 
-  it("is not offered without the agent's flag, a window, or a self-hosted pick", () => {
+  it("is offered for any provider's gateway model that lists a window", () => {
+    const qwen = { ...catalogModel("qwen/qwen3.6-27b"), contextLength: 131_072 };
+    const hosted = { ...goose, gatewayModels: { state: "gateway_proven" as const, freshness: "fresh" as const, choices: [qwen.providerModelId], models: [qwen] } };
+    expect(offersCompaction(hosted, { ...picked, providerModelId: qwen.providerModelId })).toBe(true);
+    // A pick kept past the roster's page carries its own row and window.
+    expect(
+      offersCompaction(goose, { ...picked, providerModelId: "qwen/far", gatewayCatalogModel: { ...qwen, providerModelId: "qwen/far" } }),
+    ).toBe(true);
+  });
+
+  it("is not offered without the agent's flag, a window, or a gateway route", () => {
     expect(offersCompaction({ ...goose, compaction: false }, picked)).toBe(false);
     expect(
       offersCompaction(goose, { ...picked, providerModelId: "sh-0123abcd-bare" }),
     ).toBe(false);
     expect(offersCompaction(goose, { ...picked, providerModelId: "gpt-5.5" })).toBe(false);
+    expect(offersCompaction(goose, { harness: "goose", providerModelId: ALIAS })).toBe(false);
     expect(offersCompaction(undefined, picked)).toBe(false);
   });
 
@@ -462,15 +473,15 @@ describe("the compaction switch", () => {
     ).toBe(true);
   });
 
-  it("stores off on the target and on as absent", () => {
-    const off = withCompaction(picked, false);
-    expect(off).toEqual({ ...picked, compaction: false });
-    expect(withCompaction(off, true)).toEqual(picked);
+  it("stores on on the target and off as absent", () => {
+    const on = withCompaction(picked, true);
+    expect(on).toEqual({ ...picked, compaction: true });
+    expect(withCompaction(on, false)).toEqual(picked);
   });
 
-  it("stays off when the card's target is rebuilt for another model", () => {
+  it("stays on when the card's target is rebuilt for another model", () => {
     expect(
-      carryLaunchOptions(goose, withCompaction(picked, false), {
+      carryLaunchOptions(goose, withCompaction(picked, true), {
         harness: "goose",
         providerModelId: "sh-0123abcd-bare",
         gateway: "litellm",
@@ -479,7 +490,7 @@ describe("the compaction switch", () => {
       harness: "goose",
       providerModelId: "sh-0123abcd-bare",
       gateway: "litellm",
-      compaction: false,
+      compaction: true,
     });
   });
 });

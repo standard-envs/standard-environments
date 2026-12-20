@@ -238,9 +238,9 @@ export interface RunLaunchRequest {
   sandbox?: SandboxProvider;
   sandboxDiskGb?: number;
   gateway?: "litellm";
-  /** Harness -> false for each card that offers the compaction switch and has
-   *  it off; a card left out is on. */
-  compaction?: Readonly<Record<string, false>>;
+  /** Harness -> true for each card that offers the compaction switch and has
+   *  it on; a card left out is off. */
+  compaction?: Readonly<Record<string, true>>;
 }
 
 type RunStarter = (request: RunLaunchRequest) => Promise<PlatformJob>;
@@ -361,11 +361,11 @@ export function configuredRunRequest({
     judgeEffort,
     judgeCredentialId,
   );
-  // Each card's switch stands alone; only a card that offers it can be off.
-  const compactionOff: Record<string, false> = Object.fromEntries(
+  // Each card's switch stands alone; only a card that offers it can be on.
+  const compactionOn: Record<string, true> = Object.fromEntries(
     selectedTargets.flatMap((target, index) =>
-      target.compaction === false && offersCompaction(selectedAgents[index], target)
-        ? [[target.harness, false as const]]
+      target.compaction === true && offersCompaction(selectedAgents[index], target)
+        ? [[target.harness, true as const]]
         : [],
     ),
   );
@@ -379,8 +379,8 @@ export function configuredRunRequest({
         ...(sandboxDiskGb !== undefined ? { sandboxDiskGb } : {}),
         gateway: "litellm",
         ...(selectedTargets.length === 1 && first.options ? { agentOptions: first.options } : {}),
-        ...(Object.keys(compactionOff).length > 0
-          ? { compaction: compactionOff }
+        ...(Object.keys(compactionOn).length > 0
+          ? { compaction: compactionOn }
           : {}),
       }
     : routed

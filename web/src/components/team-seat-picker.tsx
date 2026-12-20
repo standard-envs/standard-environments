@@ -45,7 +45,7 @@ export function TeamSeatPicker({ user, credentials, vaultError, pick, change }: 
       <AgentSelector agents={options} rows={agents.rows} rowErrors={agents.rowErrors}
         unreadable={agents.unreadable} targets={targets} onTargetsChange={(next) => change(next[0])}
         isLoading={agents.isPending} devUserId={user} credentials={credentials}
-        maxTargets={1} onLoadAgentModels={agents.loadAgentModels} />
+        maxTargets={1} offerCompaction={false} onLoadAgentModels={agents.loadAgentModels} />
     </div>
   </div>;
 }

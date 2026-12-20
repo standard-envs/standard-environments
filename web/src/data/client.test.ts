@@ -2215,7 +2215,7 @@ describe("platform jobs", () => {
     });
   });
 
-  it("sends each agent's compaction choice only when a card is switched off", async () => {
+  it("sends each agent's compaction choice only when a card is switched on", async () => {
     const fetch = vi
       .fn()
       .mockImplementation(async (url: string) =>
@@ -2242,14 +2242,14 @@ describe("platform jobs", () => {
       gateway: "litellm" as const,
     };
 
-    await client.startRun({ ...base, compaction: { goose: false } });
+    await client.startRun({ ...base, compaction: { goose: true } });
     await client.startRun(base);
     await client.startRun({ ...base, compaction: {} });
 
     const bodies = fetch.mock.calls
       .filter(([url]) => String(url).includes("/jobs"))
       .map(([, init]) => JSON.parse((init as RequestInit).body as string));
-    expect(bodies[0].compaction).toEqual({ goose: false });
+    expect(bodies[0].compaction).toEqual({ goose: true });
     expect(bodies[1]).not.toHaveProperty("compaction");
     expect(bodies[2]).not.toHaveProperty("compaction");
   });

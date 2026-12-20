@@ -55,6 +55,7 @@ def _active_job(*, estimated: float, credential_id: str | None) -> SimpleNamespa
             model_context_length=None,
             judge_model_context_length=None,
             model_load_settings=None,
+            compaction=False,
             token_id="minted",
             credential_secret_ref=None,
             is_byok=True,
@@ -122,3 +123,29 @@ def test_replay_accepts_an_own_key_float_rebuild_and_refuses_an_ordinary_one() -
     assert "gateway_route" not in matching
     assert "estimated_usd" in fields(None, rebuilt)
     assert "estimated_usd" in fields("credential", 1.76)
+
+
+def test_a_relisted_window_on_a_non_compacting_route_is_not_a_route_conflict() -> None:
+    """The stored route froze a window and compacts nothing; the resubmit froze none."""
+    job = _active_job(estimated=1.0, credential_id="credential")
+    request = _gateway_identity(job)
+    job.gateway_route.model_context_length = 131_072
+
+    def fields() -> list[str]:
+        """The replay fields against the window-less request identity."""
+        return _incompatible_active_fields(
+            job,
+            config={},
+            environment="local",
+            estimated_usd=1.0,
+            max_attempts=1,
+            litellm_key=None,
+            bindings={},
+            env_rows=[],
+            model_route=None,
+            gateway_route_identity=request,
+        )
+
+    assert "gateway_route" not in fields()
+    job.gateway_route.compaction = True
+    assert "gateway_route" in fields()

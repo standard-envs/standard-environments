@@ -595,7 +595,7 @@ export interface RunTargetSelection {
   readonly gatewayCatalogModel?: AgentCatalogModel;
   /** The picked harness CLI release; absent freezes the newest at launch. */
   readonly harnessVersion?: string;
-  /** False switches compaction off for this card's agent alone; absent is on. */
+  /** True switches compaction on for this card's agent alone; absent is off. */
   readonly compaction?: boolean;
   /** A join to a campaign locked at the CLI's default effort: it names no level. */
   readonly keepsDefaultEffort?: boolean;
