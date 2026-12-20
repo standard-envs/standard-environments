@@ -439,7 +439,7 @@ describe("the compaction switch", () => {
 
   it("is offered for any provider's gateway model that lists a window", () => {
     const qwen = { ...catalogModel("qwen/qwen3.6-27b"), contextLength: 131_072 };
-    const hosted = { ...goose, gatewayModels: { state: "available" as const, choices: [qwen.providerModelId], models: [qwen] } };
+    const hosted = { ...goose, gatewayModels: { state: "gateway_proven" as const, freshness: "fresh" as const, choices: [qwen.providerModelId], models: [qwen] } };
     expect(offersCompaction(hosted, { ...picked, providerModelId: qwen.providerModelId })).toBe(true);
     // A pick kept past the roster's page carries its own row and window.
     expect(
