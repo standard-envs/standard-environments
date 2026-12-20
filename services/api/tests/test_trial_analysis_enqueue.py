@@ -502,6 +502,8 @@ async def test_a_byok_analysis_is_admitted_on_the_named_or_stored_key(
         "self_hosted": {},
         "judge_selector": None,
         "judge_credential_id": None,
+        # An analysis freezes no agent's compaction setting, so it asks for none.
+        "compaction": {"goose": False},
     }
     intent.route_row.assert_called_once_with(job_id=job.job_id)
     assert job.gateway_route is intent.route_row.return_value

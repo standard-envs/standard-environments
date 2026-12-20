@@ -53,6 +53,8 @@ HOLDER = ("campaign_id", "status", "setup")
 
 #: What `job()` resolves to, which a campaign on that setup holds locked.
 SETUP: dict[str, Any] = {
+    "compaction": None,
+    "context_length": None,
     "harness": "codex",
     "harness_version": VERSION,
     "provider": "openai",
