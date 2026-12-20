@@ -249,6 +249,8 @@ class BuildNetwork:
                     },
                     "listener": {"type": "tcp"},
                 },
+                # UDP only on purpose: a lookup falls back to TCP 53 only after a
+                # truncated answer; a package host's A or AAAA answer fits one datagram.
                 {
                     "name": "run-dns",
                     "addr": f":{_DNS_PORT}",
