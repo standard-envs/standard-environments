@@ -1191,7 +1191,10 @@ the token count the agent was told to compact at, when its own compaction settin
 sent (`run-submission.md`, "Compaction switch"). Two runs compare equal only when
 all of these match, whoever's endpoint served them. The key is absent on a run that
 froze none, and is left out of the public digest then, so no hosted configuration's
-digest moved. Until 2026-10-06 such a run was left unresolved on purpose (#473), because
+digest moved. Since 2026-12-20 an own-key run that compacts records the same
+`context_length` and `compact_at` in `model_parameters`, so it is its own configuration;
+an own-key run that does not compact records neither and keeps its earlier digest.
+Until 2026-10-06 such a run was left unresolved on purpose (#473), because
 its only name was the gateway alias, which names an endpoint, not a model.
 
 Live ingest reads the endpoint model through the same `self_hosted_route_facts` the

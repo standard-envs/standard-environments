@@ -86,3 +86,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because run-setup.json or round_completion.py changed. Searched each body for compaction, context length, replay_compaction, campaign form and own-key; the only hits (dataset-taxonomy-publication.md lines 599 and 605) concern credential kinds, not compaction. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:38:07.745030Z"
+  kind: reread
+  status: pass
+  method: "Reread the self-hosted evaluation-configuration paragraph against evaluation_config_lineage._parameters and route_model_parameters, which read context_length and compaction from any job route, and against _own_key_window, which freezes a length only when an agent compacts. The rest of the note was not re-read."
+  details: "Own-key runs that compact record context_length and compact_at."
