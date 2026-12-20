@@ -1,0 +1,19 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix-build-egress-transparent"
+  at: "2026-12-19T23:35:53.174406Z"
+  kind: reread
+  status: pass
+  method: "Read the enforcement, readTimeout and DNS paragraphs against BuildNetwork.start (run-sni and run-dns services, readiness loop, proxy input rule) and _builder_rules (prerouting nat chain, forward accepts for 3130/5353); 7 real Docker tests in test_source_network.py pass on beast with the egress sidecar image at sha-5cceeec5. The rest of the note was not re-read."
+  details: "Proxy-variable-free RUN egress (2026-12-19): the enforcement paragraph adds the nat prerouting chain that sends RUN workers' DNS to the proxy's DNS listener (5353) and direct 80/443 to its SNI listener (3130), both limited to the RUN hosts; the readTimeout paragraph names the SNI listener; the resolver paragraph says RUN UDP 53 reaches it only through the DNS listener."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-build-egress-transparent"
+  at: "2026-12-19T23:36:15.604434Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/task-format.json changed; only the build_network entry's text gained one sentence, no guide structure, target or seeding code changed. Searched the note for task-format and build_network; the note was not re-read."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix-build-egress-transparent"
+  at: "2026-12-20T00:07:48.130911Z"
+  kind: reread
+  status: pass
+  method: "Re-read the enforcement paragraph against source_network.py after setting the RUN DNS listener's handler ttl to -1s (_NO_DNS_CACHE); confirmed with gost's cache Store code (ttl < 0 stores nothing) and a probe on the pinned sidecar image."

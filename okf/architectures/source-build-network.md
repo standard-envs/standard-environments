@@ -164,7 +164,13 @@ the `RUN` port (the task's hosts); both ports add companions and, for a task ima
 `BUILD_PLATFORM_HOSTS`; BuildKit then runs `RUN` workers on its bridge
 network (`--oci-worker-net=bridge`), so their traffic crosses FORWARD rather than
 sharing the daemon's OUTPUT path. Proxy variables make supported downloads work; removing or
-replacing those variables does not grant a direct route. The JVM, corepack's fetch and Yarn 2+
+replacing those variables does not grant a direct route. A tool that drops them (`sudo wget`,
+which every cybench recipe runs) still gets through: in the builder's namespace a nat
+prerouting chain sends `RUN` workers' UDP 53 to the proxy's DNS listener on 5353, which
+answers only the `RUN` hosts and caches nothing (a cached answer carried its first asker's
+DNS cookie, which alpine curl's c-ares dropped, hanging lookups 15 s), and their direct TCP 80/443 to its SNI listener on 3130,
+which reads the TLS SNI or HTTP Host and admits only those same hosts (2026-12-19: 13 of
+14 failed cybench builds stopped at `sudo wget` with "Temporary failure in name resolution"). The JVM, corepack's fetch and Yarn 2+
 ignore them, so each recipe is built from a copy whose every stage (heredoc text skipped) declares
 `ARG GE_BUILD_PROXY_<NAME>` and `ARG <NAME>=${<NAME>:-$GE_BUILD_PROXY_<NAME>}`, and the build passes the
 `RUN` proxy only under those private names: `JAVA_TOOL_OPTIONS` as `-Dhttp(s).proxyHost`/`-Dhttp(s).proxyPort`
@@ -180,7 +186,7 @@ the daemon proxy from `RUN`. The pinned base fetch remains online while task
 commands have no external routes. No client grants host-network or insecure
 entitlements.
 
-Both proxy listeners set the HTTP handler's `readTimeout` to 120 s (`_HEADER_WAIT`;
+The daemon and `RUN` HTTP listeners and the `RUN` SNI listener set the handler's `readTimeout` to 120 s (`_HEADER_WAIT`;
 gost's default is 15 s), how long a plain-HTTP request waits for the upstream's
 response headers. Canonical's Ubuntu mirrors sometimes stall 26-30 s before the first
 byte and still answer 200, and at 15 s gost answered `503` with an empty body, which
@@ -202,8 +208,9 @@ immutable image identities.
 
 The proxy alone can query Docker's embedded resolver at `127.0.0.11` over UDP53.
 The corresponding loopback INPUT exception accounts for Docker's DNS DNAT; it
-cannot be reached directly from a build. TCP DNS fallback is blocked, so an answer
-that requires it fails closed. IPv6 private-address denial is enforced; public
+cannot be reached directly from a build; a `RUN` step's UDP 53 reaches it only
+through the proxy's DNS listener, which answers the `RUN` hosts alone. TCP DNS
+fallback is blocked, so an answer that requires it fails closed. IPv6 private-address denial is enforced; public
 IPv6-only download availability is not an acceptance claim.
 
 Only trusted platform bootstrap images are staged with the host Docker daemon.

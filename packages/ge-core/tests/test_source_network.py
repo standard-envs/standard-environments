@@ -153,6 +153,8 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
     assert {s["addr"]: s["bypass"] for s in proxy["services"]} == {
         ":3128": "build-approved",
         ":3129": "run-approved",
+        ":3130": "run-approved",
+        ":5353": "run-approved",
     }
     assert {b["name"]: b["matchers"] for b in proxy["bypasses"]} == {
         "build-approved": [
@@ -166,6 +168,10 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
     output, forward = rules.split("chain forward")
     assert "dport 3128 accept" in output and "3129" not in output
     assert "dport 3129 accept" in forward and "3128" not in forward
+    # RUN steps' own DNS and 80/443, which skip proxy variables, go to the proxy too
+    assert "udp dport 53 dnat ip to 172.18.0.2:5353" in rules
+    assert "tcp dport { 80, 443 } dnat ip to 172.18.0.2:3130" in rules
+    assert "dnat" not in output.split("chain output")[1]
     options = network.driver_options()
     assert "env.HTTPS_PROXY=http://172.18.0.2:3128" in options
     assert options[options.index("--buildkitd-flags") + 1] == "--oci-worker-net=bridge"
@@ -199,11 +205,34 @@ async def test_both_proxy_ports_outwait_a_mirrors_stall_before_headers(tmp_path)
     network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
     await network.start(command)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
-    assert [s["addr"] for s in proxy["services"]] == [":3128", ":3129"]
-    assert [s["handler"]["metadata"] for s in proxy["services"]] == [
+    http = [s for s in proxy["services"] if s["handler"]["type"] == "http"]
+    assert [s["addr"] for s in http] == [":3128", ":3129"]
+    sni = [s for s in proxy["services"] if s["handler"]["type"] == "sni"]
+    assert [s["handler"]["metadata"] for s in sni] == [{"readTimeout": "120s"}]
+    assert [s["handler"]["metadata"] for s in http] == [
         {"readTimeout": "120s"},
         {"readTimeout": "120s"},
     ]
+
+
+@pytest.mark.asyncio
+async def test_run_dns_answers_every_query_upstream_never_from_cache(tmp_path):
+    """A cached answer carries its first asker's DNS cookie, which c-ares drops."""
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    policy = BuildNetworkPolicy("allowlist", ("archive.ubuntu.com",))
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    dns = [s for s in proxy["services"] if s["handler"]["type"] == "dns"]
+    assert [s["handler"].get("metadata", {}).get("ttl") for s in dns] == ["-1s"]
 
 
 @pytest.mark.asyncio
@@ -486,6 +515,72 @@ async def test_real_run_steps_cannot_reach_the_daemons_registry_hosts(
             assert 'failed to solve: process "/bin/sh -c ! curl' in str(failure.value)
         else:
             await builder.command(*args, str(context), timeout=180)
+    finally:
+        if builder.created:
+            await builder.command("buildx", "rm", "--force", builder.name)
+            builder.created = False
+        await network.close(builder.command)
+        await builder.close()
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+async def test_real_run_steps_that_ignore_proxy_variables_reach_only_their_hosts(
+    tmp_path, monkeypatch
+):
+    """`sudo` drops proxy variables (2026-12-19, every cybench task's `sudo wget`); a
+    bridged RUN step's own DNS and 80/443 reach its hosts and nothing else."""
+    hub = (
+        "registry-1.docker.io",
+        "auth.docker.io",
+        "production.cloudflare.docker.com",
+        "production.cloudfront.docker.com",
+        "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com",
+    )
+    task = BuildNetworkPolicy("allowlist", ("dl-cdn.alpinelinux.org", "example.com"))
+    daemon = BuildNetworkPolicy("allowlist", (*hub, *task.allowed_hosts))
+    builder = DockerFixture(tmp_path)
+    network = BuildNetwork(builder.name, builder.root, daemon, task)
+    await _local_sidecar(builder, monkeypatch)
+    try:
+        await network.start(builder.command)
+        builder.created = True
+        await builder.command(
+            "buildx",
+            "create",
+            "--name",
+            builder.name,
+            "--driver",
+            "docker-container",
+            "--driver-opt",
+            f"image={BUILDKIT_IMAGE}",
+            *network.driver_options(),
+        )
+        context = tmp_path / "context"
+        context.mkdir()
+        digest = json.loads(
+            await builder.command(
+                "image", "inspect", "--format", "{{json .RepoDigests}}", "alpine:3"
+            )
+        )[0]
+        direct = "curl --noproxy '*' -fsS --max-time 15 -o /dev/null"
+        (context / "Dockerfile").write_text(
+            f"FROM {digest}\nRUN apk add --no-cache curl\n"
+            f"RUN {direct} https://example.com && {direct} http://example.com"
+            f" && {{ {direct} https://example.org; test $? -eq 6; }}"
+            f" && ip=$({direct} -4 -w '%{{remote_ip}}' http://example.com)"
+            f" && ! {direct} --resolve example.org:443:$ip https://example.org"
+            f" && ! {direct} -H 'Host: example.org' http://$ip/\n"
+        )
+        await builder.command(
+            "buildx",
+            "build",
+            "--builder",
+            builder.name,
+            *network.build_args(),
+            str(context),
+            timeout=180,
+        )
     finally:
         if builder.created:
             await builder.command("buildx", "rm", "--force", builder.name)
