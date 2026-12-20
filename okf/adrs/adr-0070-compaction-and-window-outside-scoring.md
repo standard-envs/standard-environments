@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0070: A model's window and compaction are never part of scoring"
-description: "Round identity, board rows and new cohort fingerprints leave out the context window and the compaction point; a later change makes compaction an off-by-default per-card button set through each harness's own knob."
+description: "Round identity, board rows and new cohort fingerprints leave out the context window and the compaction point; compaction is an off-by-default per-card checkbox set through each harness's own knob, on every provider."
 resource: "services/api/src/ge_api/services/evaluation_config.py"
 tags: [adr, rounds, scoring, compaction]
 status: stable
@@ -13,6 +13,8 @@ sources:
   - "services/api/src/ge_api/services/dataset_leaderboard.py"
   - "services/api/src/ge_api/services/run_groups.py"
   - "services/api/src/ge_api/services/round_completion.py"
+  - "services/api/src/ge_api/services/jobs.py"
+  - "web/src/lib/launch-options.ts"
   - "services/api/migrations/versions/20261220_round_identity_without_window.py"
 related:
   - "okf/architectures/run-outcome-classification.md"
@@ -34,7 +36,7 @@ A model's context window and the token count its agent compacts at have no relat
 
 Every agent compacts. Each harness does it with its own mechanism, and only the point differs. We never compact for an agent. We only set the knob in that harness's registry row (`CompactionSetting` in `ge_core/harbor/compaction.py`). That knob makes the harness compact at 90% of the model's window instead of at the window its own models assume. A harness with no knob in its row is sent nothing and keeps its own default.
 
-Planned, not yet built (STA-1098, PR 2): the launch form will offer this as a per-card button, off by default. It will appear only when the card's harness has a knob and the picked model lists a window inside the knob's range, with one rule for every provider: self-hosted, own key and platform. Until then the earlier switch stays as it is: on by default, and applied only on self-hosted routes, the only ones that record a window.
+The launch form offers this as a per-card checkbox, off by default (STA-1098, second change). It appears on a gateway pick only when the card's harness has a knob and the picked model lists a window inside the knob's range, with one rule for every provider. Every route records the model's window: a self-hosted route from its endpoint, an own-key route from the key's model listing, and a platform route from the platform catalog. A request states only the cards that are on (`{"<harness>": true}`); left out or `false` sends nothing. A run group's intent digest keeps only those on cards. Campaign forms do not offer it.
 
 ## Consequences
 
@@ -42,3 +44,4 @@ Planned, not yet built (STA-1098, PR 2): the launch form will offer this as a pe
 - New run groups no longer put the window or compaction in their comparison fingerprint. Only the digest of the 18 earlier self-hosted groups is stored. It was hashed from the prepared task set at launch, so it cannot be rebuilt safely, and those groups keep their old fingerprint.
 - Completing a round no longer forces compaction to match the source run.
 - The active-job check still compares what each agent is told. It decides whether a new request is the same job, not whether two scores are comparable.
+- Off by default changes what a request with no `compaction` means: a self-hosted run that compacted before now compacts only when its card is ticked. Recording a window on platform and own-key routes changes no round, since the window is not identity.

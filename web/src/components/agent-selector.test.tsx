@@ -2407,7 +2407,7 @@ describe("self-hosted models beside a stale native catalog", () => {
     ).not.toBeDisabled();
   });
 
-  it("shows the compaction switch, on, for a self-hosted model on an agent that takes a setting", async () => {
+  it("shows the compaction switch, off, for a self-hosted model on an agent that takes a setting", async () => {
     const fresh = openRouterAgent("goose", [model("vendor/native")]);
     const agent: AgentRosterEntry = {
       ...fresh,
@@ -2421,13 +2421,13 @@ describe("self-hosted models beside a stale native catalog", () => {
     renderSelector([agent, { ...agent, name: "aider" }], [target, other], onTargetsChange);
 
     const box = screen.getByRole("checkbox", { name: "goose compaction" });
-    expect(box).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "aider compaction" })).toBeChecked();
+    expect(box).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "aider compaction" })).not.toBeChecked();
     await userEvent.click(box);
 
     // Each card's switch stands alone: the other card keeps its own choice.
     expect(onTargetsChange).toHaveBeenLastCalledWith([
-      { ...target, compaction: false },
+      { ...target, compaction: true },
       other,
     ]);
   });
@@ -2444,16 +2444,16 @@ describe("self-hosted models beside a stale native catalog", () => {
     renderSelector(
       [agent, { ...agent, name: "aider" }],
       [
-        { ...target, compaction: false },
+        { ...target, compaction: true },
         { ...target, harness: "aider" },
       ],
     );
 
-    expect(screen.getByRole("checkbox", { name: "goose compaction" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "aider compaction" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "goose compaction" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "aider compaction" })).not.toBeChecked();
   });
 
-  it("hides the compaction switch on an agent that takes no setting, and on a hosted model", () => {
+  it("hides the compaction switch on an agent that takes no setting, and on a native pick", () => {
     const fresh = openRouterAgent("goose", [model("vendor/native")]);
     const plain: AgentRosterEntry = {
       ...fresh,

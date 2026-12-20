@@ -2081,12 +2081,12 @@ export function AgentSelector({
                 <label
                   data-launch-step="compaction"
                   className="flex items-center gap-2 font-mono text-[10.5px] text-faint"
-                  title="Tell the agent to compact its history before it reaches this model's context window."
+                  title="Off by default. On, the agent's own setting compacts its history at 90% of this model's context window."
                 >
                   <input
                     type="checkbox"
                     aria-label={`${target.harness} compaction`}
-                    checked={target.compaction !== false}
+                    checked={target.compaction === true}
                     onChange={(event) =>
                       onTargetsChange(
                         targets.map((item, itemIndex) =>

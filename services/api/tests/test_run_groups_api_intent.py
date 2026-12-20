@@ -241,37 +241,39 @@ _GATEWAY_ORDER = {
 
 
 def test_default_compaction_keeps_the_pre_upgrade_intent_digest() -> None:
-    """Every card on is the default and stays out of the digest; a card off is intent,
-    and which card is off matters."""
+    """Every card off is the default and stays out of the digest; a card on is intent,
+    and which card is on matters."""
     default = _compaction_group(_GATEWAY_ORDER, {})
     digest = run_groups_service.request_intent_digest
 
     assert default.run.compaction == {}
     assert "compaction" not in run_groups_service._canonical_run_intent(default)["run"]
-    # An explicit on is the default said aloud.
-    assert digest(_compaction_group(_GATEWAY_ORDER, {"goose": True})) == digest(default)
-    goose_off = _compaction_group(_GATEWAY_ORDER, {"goose": False})
-    codex_off = _compaction_group(_GATEWAY_ORDER, {"codex": False})
-    assert run_groups_service._canonical_run_intent(goose_off)["run"]["compaction"] == {
-        "goose": False
+    # An explicit off is the default said aloud.
+    assert digest(_compaction_group(_GATEWAY_ORDER, {"goose": False})) == digest(
+        default
+    )
+    goose_on = _compaction_group(_GATEWAY_ORDER, {"goose": True})
+    codex_on = _compaction_group(_GATEWAY_ORDER, {"codex": True})
+    assert run_groups_service._canonical_run_intent(goose_on)["run"]["compaction"] == {
+        "goose": True
     }
-    assert len({digest(default), digest(goose_off), digest(codex_off)}) == 3
+    assert len({digest(default), digest(goose_on), digest(codex_on)}) == 3
 
 
 @pytest.mark.parametrize(
     ("run", "compaction"),
     [
         # opencode's row states no setting; swe-agent is not in the order.
-        (_GATEWAY_ORDER, {"opencode": False}),
-        (_GATEWAY_ORDER, {"swe-agent": False}),
+        (_GATEWAY_ORDER, {"opencode": True}),
+        (_GATEWAY_ORDER, {"swe-agent": True}),
         # A native run has no gateway route, so nothing is ever sent.
-        ({"agents": ["goose"], "models": ["openai/gpt-5.5"]}, {"goose": False}),
+        ({"agents": ["goose"], "models": ["openai/gpt-5.5"]}, {"goose": True}),
     ],
 )
 def test_a_compaction_choice_that_cannot_apply_never_moves_the_digest(
     run: dict, compaction: dict[str, bool]
 ) -> None:
-    """A card switched off that could never compact leaves the digest unchanged."""
+    """A card switched on that could never compact leaves the digest unchanged."""
     digest = run_groups_service.request_intent_digest
 
     assert digest(_compaction_group(run, compaction)) == digest(

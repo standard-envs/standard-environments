@@ -745,8 +745,8 @@ export interface SubmitRunGroupInput {
     /** User-set cap on concurrent trials for a run riding a subscription
      *  CLI's own rate limiter (429); every lane honours it. */
     readonly maxConcurrency?: number;
-    /** Harness -> false sends that agent no compaction setting; left out is on. */
-    readonly compaction?: Readonly<Record<string, false>>;
+    /** Harness -> true compacts that agent at 90% of the window; left out is off. */
+    readonly compaction?: Readonly<Record<string, true>>;
     /** 194: sent explicitly; server default is 1 when this is omitted. */
     readonly automaticRetryMaxRetries?: number;
     readonly credentialId?: string;

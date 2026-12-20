@@ -238,10 +238,10 @@ describe("configuredRunRequest and the compaction switch", () => {
       sandboxProvider: "docker",
     });
 
-  it("sends compaction off only for the card that switched it off", () => {
-    expect(request([goose], { ...target, compaction: false })).toMatchObject({
+  it("sends compaction on only for the card that switched it on", () => {
+    expect(request([goose], { ...target, compaction: true })).toMatchObject({
       gateway: "litellm",
-      compaction: { goose: false },
+      compaction: { goose: true },
     });
     expect(request([goose], target)).not.toHaveProperty("compaction");
   });
@@ -251,7 +251,7 @@ describe("configuredRunRequest and the compaction switch", () => {
     const order = configuredRunRequest({
       roster: [goose, aider],
       selectedTargets: [
-        { ...target, compaction: false },
+        { ...target, compaction: true },
         { ...target, harness: "aider" },
       ],
       judgeSources: [],
@@ -262,13 +262,13 @@ describe("configuredRunRequest and the compaction switch", () => {
       sandboxProvider: "docker",
     });
 
-    // goose is off and aider, left alone, is on: only the off card is stated.
-    expect(order?.compaction).toEqual({ goose: false });
+    // goose is on and aider, left alone, is off: only the on card is stated.
+    expect(order?.compaction).toEqual({ goose: true });
   });
 
-  it("sends nothing for an off left on a card that no longer offers the switch", () => {
+  it("sends nothing for an on left on a card that no longer offers the switch", () => {
     const plain = { ...goose, compaction: false };
-    expect(request([plain], { ...target, compaction: false })).not.toHaveProperty(
+    expect(request([plain], { ...target, compaction: true })).not.toHaveProperty(
       "compaction",
     );
   });

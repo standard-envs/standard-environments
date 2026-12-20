@@ -5,7 +5,7 @@ import pytest
 from ge_api.services.jobs import (
     ModelAdmission,
     PlatformGatewayIntent,
-    _with_catalog_reasoning,
+    _with_catalog_facts,
     catalog_reasoning,
 )
 from ge_core.ports.gateway_route import (
@@ -52,6 +52,7 @@ class _Catalogs:
                     efforts=("high", "low", "none"),
                     default_effort="high",
                     provider="openrouter",
+                    context_length=163_840,
                 ),
             )
         )
@@ -77,7 +78,7 @@ async def test_a_platform_route_freezes_the_providers_default_effort() -> None:
     """A platform route to a catalog model freezes its effort support and default."""
     # 2026-10-19: a DeepSeek run with no chosen effort reasoned at OpenRouter's
     # default (high), but its Reasoning cell said "Not recorded".
-    frozen = await _with_catalog_reasoning(
+    frozen = await _with_catalog_facts(
         _intent(DEEPSEEK),
         _Catalogs(),  # type: ignore[arg-type]
         session=None,  # type: ignore[arg-type]
@@ -85,6 +86,7 @@ async def test_a_platform_route_freezes_the_providers_default_effort() -> None:
     )
     assert frozen.model_supports_reasoning is True
     assert frozen.model_default_reasoning_effort == "high"
+    assert frozen.model_context_length == 163_840
 
 
 @pytest.mark.parametrize(
@@ -100,7 +102,7 @@ async def test_a_route_the_catalog_does_not_describe_freezes_nothing(
     model: str, alias: str | None
 ) -> None:
     """Nothing is frozen without a catalog row, or for a self-hosted route."""
-    frozen = await _with_catalog_reasoning(
+    frozen = await _with_catalog_facts(
         _intent(model, deployment_alias=alias),
         _Catalogs(),  # type: ignore[arg-type]
         session=None,  # type: ignore[arg-type]
@@ -108,6 +110,20 @@ async def test_a_route_the_catalog_does_not_describe_freezes_nothing(
     )
     assert frozen.model_supports_reasoning is None
     assert frozen.model_default_reasoning_effort is None
+    assert frozen.model_context_length is None
+
+
+async def test_a_window_the_endpoint_froze_is_not_replaced_by_the_catalogs() -> None:
+    """A route that already holds a window keeps it over the catalog's."""
+    from dataclasses import replace
+
+    frozen = await _with_catalog_facts(
+        replace(_intent(DEEPSEEK), model_context_length=32_768),
+        _Catalogs(),  # type: ignore[arg-type]
+        session=None,  # type: ignore[arg-type]
+        admission=ModelAdmission(),
+    )
+    assert frozen.model_context_length == 32_768
 
 
 def test_a_row_without_efforts_says_nothing_about_reasoning() -> None:

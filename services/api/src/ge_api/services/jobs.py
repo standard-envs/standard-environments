@@ -935,15 +935,15 @@ def catalog_reasoning(model: CatalogModel | None) -> tuple[bool | None, str | No
     return True, model.default_effort or None
 
 
-async def _with_catalog_reasoning(
+async def _with_catalog_facts(
     intent: PlatformGatewayIntent,
     catalogs: ModelCatalogService | None,
     *,
     session: AsyncSession,
     admission: ModelAdmission,
 ) -> PlatformGatewayIntent:
-    """Freeze a platform route's catalog reasoning, so a run naming no effort shows the
-    provider's default; a catalog it cannot read freezes nothing and refuses nothing."""
+    """Freeze a platform route's catalog reasoning and window; a catalog it cannot
+    read freezes nothing and refuses nothing."""
     if catalogs is None or intent.deployment_alias is not None:
         return intent
     model = intent.plan.gateway_model
@@ -956,15 +956,36 @@ async def _with_catalog_reasoning(
         )
     except KeyError:
         return intent
-    supports, default = catalog_reasoning(
-        next((m for m in catalog.models if m.harbor_model_name == model), None)
-    )
-    if supports is None:
-        return intent
+    listed = next((m for m in catalog.models if m.harbor_model_name == model), None)
+    supports, default = catalog_reasoning(listed)
+    if supports is not None:
+        intent = replace(
+            intent,
+            model_supports_reasoning=supports,
+            model_default_reasoning_effort=default,
+        )
+    if listed is not None and intent.model_context_length is None:
+        intent = replace(intent, model_context_length=listed.context_length)
+    return intent
+
+
+def _with_compaction(
+    intent: PlatformGatewayIntent,
+    harnesses: Sequence[str],
+    choices: Mapping[str, bool] | None,
+) -> PlatformGatewayIntent:
+    """Compact each agent whose card is switched on and whose setting lands on 90% of
+    the route's window; a card left out, or `false`, sends no setting."""
     return replace(
         intent,
-        model_supports_reasoning=supports,
-        model_default_reasoning_effort=default,
+        compaction=tuple(
+            sorted(
+                harness
+                for harness in set(harnesses)
+                if (choices or {}).get(harness) is True
+                and compaction_lands(harness, intent.model_context_length)
+            )
+        ),
     )
 
 
@@ -999,7 +1020,6 @@ def _platform_gateway_intent(
     self_hosted: Mapping[str, SelfHostedAliasFacts] | None = None,
     judge_selector: str | None = None,
     judge_credential_id: UUID | None = None,
-    compaction: Mapping[str, bool] | None = None,
     agent_options: Mapping[str, Any] | None = None,
 ) -> PlatformGatewayIntent | None:
     """Validate explicit platform routing and bind its durable intent."""
@@ -1118,20 +1138,6 @@ def _platform_gateway_intent(
         judge_model_context_length=facts[judge_model].context_length
         if judge_model is not None and judge_model in facts
         else None,
-        # Applied per agent, only where its card is not switched off and its row's
-        # setting lands on 90% of the window the route froze. A name this launch does
-        # not run is not refused: on is the default, so a stray key switches nothing
-        # off, and a new refusal needs the owner's yes (review, 2026-10-07).
-        compaction=()
-        if _is_team_agents(agents)
-        else tuple(
-            sorted(
-                harness
-                for harness in set(harnesses)
-                if (compaction or {}).get(harness, True)
-                and compaction_lands(harness, model_context_length)
-            )
-        ),
         model_supports_reasoning=reasoning[0],
         model_default_reasoning_effort=reasoning[1],
         model_sampling=model_sampling,
@@ -1412,6 +1418,7 @@ async def _litellm_byok_intent(
             provider=credential.provider,
             upstream_model=replay_route.upstream_model,
             deployment_alias=replay_route.deployment_alias,
+            model_context_length=replay_route.model_context_length,
             input_cost_per_token=replay_route.input_cost_per_token,
             output_cost_per_token=replay_route.output_cost_per_token,
             cache_read_input_token_cost=replay_route.cache_read_input_token_cost,
@@ -1448,6 +1455,7 @@ async def _litellm_byok_intent(
         provider=credential.provider,
         upstream_model=upstream_model,
         deployment_alias=alias,
+        model_context_length=price.model.context_length,
         input_cost_per_token=price.input_cost_per_token,
         output_cost_per_token=price.output_cost_per_token,
         cache_read_input_token_cost=price.cache_read_input_token_cost,
@@ -5183,7 +5191,6 @@ async def submit_task_job(
             self_hosted=self_hosted_facts,
             judge_selector=judge_selector,
             judge_credential_id=judge_credential_id,
-            compaction=compaction,
             agent_options=agent_options,
         )
     if (
@@ -5198,9 +5205,15 @@ async def submit_task_job(
         raise JobSubmissionRefused(OWNER_KEYS_SPEND_REFUSAL)
     if gateway_intent is not None:
         # After the spend check: only a launch that may use the route reads its catalog.
-        gateway_intent = await _with_catalog_reasoning(
+        gateway_intent = await _with_catalog_facts(
             gateway_intent, catalogs, session=session, admission=admission
         )
+        if not _is_team_agents(agents):
+            gateway_intent = _with_compaction(
+                gateway_intent,
+                _gateway_harnesses(agents, normalized_targets, agent_options),
+                compaction,
+            )
     gateway_model = gateway_intent.plan.gateway_model if gateway_intent else None
     effective_agents = (
         list(dict.fromkeys(target.harness for target in normalized_targets))

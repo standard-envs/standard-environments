@@ -433,21 +433,19 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
             "keeps_default_effort", None
         )  # a launch naming its level keeps them too
     order = {target.harness for target in body.run.targets or []} | set(body.run.agents)
-    # Only a card switched off that could have been on is intent: on a gateway
-    # route, in the order, with a setting. Anything else keeps older digests.
-    # Review 761: a hosted model's `false` stays in the digest; the form never sends
-    # it, and dropping it needs the target's context length, unknown at digest time.
-    off = {
-        harness: False
-        for harness, on in sorted(body.run.compaction.items())
-        if not on
+    # Only a card switched on that could compact is intent: on a gateway route, in
+    # the order, with a setting. Off is the default, so it keeps older digests.
+    on = {
+        harness: True
+        for harness, chosen in sorted(body.run.compaction.items())
+        if chosen is True
         and body.run.gateway is not None
         and harness in order
         and harness_takes_compaction(harness)
     }
     run.pop("compaction", None)
-    if off:
-        run["compaction"] = off
+    if on:
+        run["compaction"] = on
     options = dict(run.get("agent_options") or {})
     targets = body.run.targets or []
     harness = (

@@ -768,8 +768,8 @@ HarnessVersionPicks = dict[
 ]
 
 
-#: Harness -> whether that agent is told to compact against the model's frozen
-#: context window; an agent left out is on, so a request states only what is off.
+#: Harness -> whether that agent compacts at 90% of the model's frozen window; an
+#: agent left out is off, so a request states only what is on.
 CompactionChoices = dict[
     Annotated[str, StringConstraints(min_length=1, max_length=200)], bool
 ]
@@ -916,8 +916,8 @@ class JobSubmitRequest(BaseModel):
     )
     #: Alias for `agent_options[<effort kwarg>]`, kept one release for callers.
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
-    #: Per agent: false sends that agent no compaction setting, which is a
-    #: different configuration; an agent left out is told to compact.
+    #: Per agent: true sets its harness's own compaction at 90% of the model's
+    #: window; false or left out sends no setting. Never part of scoring.
     compaction: CompactionChoices = Field(default_factory=dict, max_length=32)
     #: Harness -> picked CLI release; a pickable harness left out takes the newest.
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)

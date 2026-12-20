@@ -94,7 +94,7 @@ describe("targetForCredential onto a key whose list lacks the pick (T14b)", () =
   it("clears a restored Studio alias on a CLI proxy even without a gateway flag", () => {
     const proxy = { ...keyB, kind: "api_proxy" as const };
     const next = targetForCredential(codex(true), {
-      harness: "codex", providerModelId: "sh-128abc01-muse-gguf", compaction: false,
+      harness: "codex", providerModelId: "sh-128abc01-muse-gguf", compaction: true,
     }, proxy);
     expect(next.providerModelId).toBe("gpt-5.4");
     expect(next).not.toHaveProperty("gateway");
@@ -169,7 +169,7 @@ describe("targetForByokRoute (T14b)", () => {
     const alias = "sh-128abc01-muse-gguf";
     const fromStudio = { ...codex, selfHostedModels: { ...route.catalog, choices: [alias] } };
     const next = targetForByokRoute(fromStudio, {
-      harness: "codex", providerModelId: alias, gateway: "litellm", compaction: false,
+      harness: "codex", providerModelId: alias, gateway: "litellm", compaction: true,
     }, route);
     expect(next.providerModelId).toBe("cheaperinference/acme");
     expect(next).not.toHaveProperty("compaction");
