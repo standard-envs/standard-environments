@@ -675,10 +675,20 @@ def test_a_setup_locks_the_compact_at_its_agent_ran_at() -> None:
     assert campaigns._compacts(setup, "goose") is None
     assert campaigns._compacts({**setup, "compaction": None}, "codex") is None
     assert campaigns._compacts({}, "codex") == campaigns._ANY_COMPACTION
-    off = cast(Any, SimpleNamespace(compaction={"codex": False}))
+    off = cast(Any, SimpleNamespace(compaction={"codex": False}, gateway="litellm"))
     assert campaigns._starting_compaction(off, "codex") is None
-    on = cast(Any, SimpleNamespace(compaction={}))
+    on = cast(Any, SimpleNamespace(compaction={}, gateway="litellm"))
     assert campaigns._starting_compaction(on, "codex") == campaigns._WHERE_WINDOW
+
+
+def test_a_hosted_start_takes_uncompacted_scores() -> None:
+    """Only the own-key gateway compacts, so a hosted start left on adopts the
+    uncompacted scores its route runs at, as a hosted round's conversion carries."""
+    hosted = cast(Any, SimpleNamespace(compaction={}, gateway=None))
+    starting = campaigns._starting_compaction(hosted, "codex")
+
+    assert campaigns._same_compaction("codex", starting, None)
+    assert not campaigns._same_compaction("codex", starting, 29_491)
 
 
 @pytest.mark.parametrize(

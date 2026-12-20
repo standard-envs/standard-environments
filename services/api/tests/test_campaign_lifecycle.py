@@ -619,7 +619,7 @@ async def test_a_start_whose_setup_already_scored_tasks_still_pledges_its_count(
     (claimed,) = starting.claims
     assert (claimed.from_ordinal, claimed.to_ordinal) == (0, to_ordinal)
     assert claimed.max_tasks == (pledged if adopted else max_tasks)
-    assert ("adopt", ({"reasoning_effort": "high"}, {}, 1, "window")) in session.log
+    assert ("adopt", ({"reasoning_effort": "high"}, {}, 1, None)) in session.log
 
 
 async def test_a_start_that_fails_after_reserving_deletes_its_campaign(

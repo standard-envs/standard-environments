@@ -1935,9 +1935,11 @@ def _compacts(setup: Mapping[str, Any], harness: str) -> int | str | None:
 
 
 def _starting_compaction(run: RunGroupLaunchRequest, harness: str) -> str | None:
-    """A start's compaction before it launches: None when its agent is switched off,
-    else `_WHERE_WINDOW`, since only the launch reads the model's window."""
-    return None if run.compaction.get(harness) is False else _WHERE_WINDOW
+    """A start's compaction before it launches: None off the own-key gateway, the only
+    route that compacts, or when switched off; else `_WHERE_WINDOW` until launch."""
+    if run.gateway != "litellm" or run.compaction.get(harness) is False:
+        return None
+    return _WHERE_WINDOW
 
 
 def _same_compaction(harness: str, locked: int | str | None, scored: Any) -> bool:
