@@ -107,3 +107,45 @@ def test_settings_offers_refresh_models_only_on_a_key_a_cli_lists_with(
     )
 
     assert _read(credential).lists_models is lists
+
+
+async def test_a_list_saved_without_providers_reads_back_with_its_own() -> None:
+    """Gradiated's list saved before rows named a provider still offers its tiers."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+
+    from ge_api.services.model_catalogs import _group_of, listed_catalog
+
+    gradiated = MODEL_PROVIDERS["gradiated"]
+    credential = SimpleNamespace(
+        user_id=uuid4(), credential_id=uuid4(), kind=CredentialKind.API_KEY
+    )
+    # The shape production kept on 2026-12-19 00:20, before rows carried `provider`.
+    entry = {
+        "cause": None,
+        "models": [
+            {
+                "id": "Qwen/Qwen3.8-27B",
+                "efforts": ["none", "low", "medium", "xhigh"],
+                "display_name": "Qwen3.8 27B",
+                "context_length": 32768,
+                "default_effort": "xhigh",
+                "context_windows": [],
+                "harbor_model_name": "openai/Qwen/Qwen3.8-27B",
+            }
+        ],
+        "reason": None,
+        "unusable": [],
+        "listed_at": "2026-12-19T00:20:21.952659+00:00",
+        "listed_with": str(credential.credential_id),
+    }
+    row = SimpleNamespace(
+        versions={"*": {_group_of(gradiated, credential).key: entry}}, requested=[]
+    )
+
+    catalog = await listed_catalog(
+        MagicMock(spec=AsyncSession), gradiated, credential, row, version=None
+    )
+
+    assert [model.provider for model in catalog.models] == ["gradiated"]

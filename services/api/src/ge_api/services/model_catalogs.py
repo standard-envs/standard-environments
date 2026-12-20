@@ -281,7 +281,12 @@ async def _release_catalog(
             else CatalogUnavailableReason(entry["reason"])
         )
     listed_at = datetime.fromisoformat(entry["listed_at"])
-    models = tuple(model_from_json(model) for model in entry["models"])
+    # A list saved before rows named their provider (2026-12-19) takes the one it was
+    # listed for, as a fresh listing sets it; the page matches effort tiers on it.
+    models = tuple(
+        replace(loaded, provider=loaded.provider or provider.credential_provider)
+        for loaded in map(model_from_json, entry["models"])
+    )
     return ModelCatalog(
         provider=provider.credential_provider,
         credential_id=credential.credential_id,
