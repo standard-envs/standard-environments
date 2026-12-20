@@ -5088,6 +5088,9 @@ async def submit_task_job(
         # 1610: only the gateway records which provider served a CLI's calls.
         platform_gateway = gateway_lifecycle
         redirected = True
+        # The form cannot tell a direct pick will be rerouted, so it offers no switch
+        # and the rerouted run compacts nothing, as before own-key routes compacted.
+        compaction = {target.harness: False for target in normalized_targets}
     proxy_targets: tuple[ModelTarget, ...] = ()
     if selected_key is not None and selected_key.kind is CredentialKind.API_PROXY:
         # Older cards sent the proxy as an exact gateway target.

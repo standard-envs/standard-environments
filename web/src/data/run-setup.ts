@@ -396,9 +396,6 @@ export function configuredRunRequest({
           env: judgeEnv,
           sandbox: sandboxProvider,
           ...(sandboxDiskGb !== undefined ? { sandboxDiskGb } : {}),
-          ...(Object.keys(compactionOff).length > 0
-            ? { compaction: compactionOff }
-            : {}),
         }
       : {
           selection: first.harness,

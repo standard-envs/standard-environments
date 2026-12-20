@@ -93,3 +93,17 @@
   status: pass
   method: "Reread the self-hosted evaluation-configuration paragraph against evaluation_config_lineage._parameters and route_model_parameters, which read context_length and compaction from any job route, and against _own_key_window, which freezes a length only when an agent compacts. The rest of the note was not re-read."
   details: "Own-key runs that compact record context_length and compact_at."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:49:52.462127Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 (2026-12-20): reread the reroute sentence of run-submission.md against submit_job, where a rerouted direct OpenRouter-key pick sets every target's agent off before both own-key intents, and agent-roster.md's compaction bullet against offersCompaction, which offers the switch only for a gateway pick on a key. The rest of both notes was not re-read."
+  details: "A rerouted direct OpenRouter-key pick compacts nothing and shows no switch."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-byok-compaction"
+  at: "2026-12-20T14:49:52.462127Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 (2026-12-20): reread the reroute sentence of run-submission.md against submit_job, where a rerouted direct OpenRouter-key pick sets every target's agent off before both own-key intents, and agent-roster.md's compaction bullet against offersCompaction, which offers the switch only for a gateway pick on a key. The rest of both notes was not re-read."
+  details: "A rerouted direct OpenRouter-key pick compacts nothing and shows no switch."

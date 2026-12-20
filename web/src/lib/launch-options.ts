@@ -5,7 +5,7 @@ import type {
   LaunchOptionValue,
   RunTargetSelection,
 } from "@/contracts";
-import { agentForCredential, isByokRoute, ownKeyCatalogModel } from "@/lib/harness-routing";
+import { isByokRoute, ownKeyCatalogModel } from "@/lib/harness-routing";
 
 /** The launch option a run's reasoning level rides on (`reasoning_effort_kwarg`). */
 export const EFFORT_OPTION = "reasoning_effort";
@@ -99,18 +99,11 @@ export function offersCompaction(
   const model = agent.selfHostedModels?.models?.find(
     (candidate) => candidate.providerModelId === target.providerModelId,
   );
-  // An OpenRouter key's native pick also runs on its own-key gateway route.
-  const ownKey =
-    target.credentialId &&
-    (target.gateway ||
-      agentForCredential(agent, target.credentialId).credentialProvider === "openrouter");
-  const listed = ownKey
-    ? pickedCatalogModel(
-        target.gateway ? agent : agentForCredential(agent, target.credentialId),
-        target,
-        Boolean(target.gateway),
-      )?.contextLength
-    : undefined;
+  // A direct pick the server may reroute offers none: its run compacts nothing.
+  const listed =
+    target.gateway && target.credentialId
+      ? pickedCatalogModel(agent, target, true)?.contextLength
+      : undefined;
   const length = model?.contextLength ?? listed;
   if (!length) return false;
   const most = agent.compactionMostContext ?? null;

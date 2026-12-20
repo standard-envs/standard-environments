@@ -266,26 +266,6 @@ describe("configuredRunRequest and the compaction switch", () => {
     expect(order?.compaction).toEqual({ goose: false });
   });
 
-  it("sends off on a direct OpenRouter-key launch, which the server runs on the gateway", () => {
-    const listed = goose.selfHostedModels!.models![0];
-    const routed: AgentRosterEntry = {
-      ...goose,
-      credentialProvider: "openrouter",
-      selfHostedModels: undefined,
-      modelCatalog: { state: "credential_derived", choices: [ALIAS], models: [listed] },
-    };
-    const native: RunTargetSelection = {
-      harness: "goose",
-      providerModelId: ALIAS,
-      credentialId: "cred-or",
-      compaction: false,
-    };
-    const order = request([routed], native);
-
-    expect(order).not.toHaveProperty("gateway");
-    expect(order?.compaction).toEqual({ goose: false });
-  });
-
   it("sends nothing for an off left on a card that no longer offers the switch", () => {
     const plain = { ...goose, compaction: false };
     expect(request([plain], { ...target, compaction: false })).not.toHaveProperty(
