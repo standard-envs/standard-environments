@@ -60,6 +60,10 @@ Private and special IP destinations remain forbidden even for an approved name.
 A host with a reviewed companion row (`ge_core/harbor/host_companions.py`) brings its
 companions into the proxy's matchers for redirects, downloads and changes to default
 package hosts. `astral.sh` sends the uv installer to `releases.astral.sh`.
+Tasks list `archive.kali.org`, but apt reads `http.kali.org`, which redirects each file to a
+mirror; that host and the six mirrors seen from the nine gcpbatch regions on 2026-12-20
+follow `archive.kali.org` (job 89c847d2's build got a 403 on `http.kali.org`). The proxy
+matches whole hosts, so a step can also fetch the other distributions those mirrors carry.
 The script from `sh.rustup.rs` downloads Rust binaries from `static.rust-lang.org`, and the
 cargo it installs reads `index.crates.io` and `static.crates.io`; a task that lists
 `deb.nodesource.com` also reaches `nodejs.org`, where node-gyp fetches headers for a native

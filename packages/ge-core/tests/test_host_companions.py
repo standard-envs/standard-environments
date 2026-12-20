@@ -424,4 +424,6 @@ def test_a_kali_build_reaches_the_package_host_and_the_mirrors_it_redirects_to()
         "mirror.us.cdn-perfprod.com",
         "us.mirror.ionos.com",
         "kali.mirror.rafal.ca",
+        "kali.darklab.sh",
+        "mirrors.ocf.berkeley.edu",
     } <= hosts
