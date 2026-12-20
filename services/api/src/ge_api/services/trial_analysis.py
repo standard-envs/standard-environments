@@ -392,6 +392,8 @@ async def enqueue_trial_analysis(
                     self_hosted={},
                     judge_selector=None,
                     judge_credential_id=None,
+                    # An analysis job freezes no agent's compaction setting.
+                    compaction={agent: False},
                 )
                 if intent is None:
                     raise TrialAnalysisRefused(

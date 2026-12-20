@@ -245,6 +245,8 @@ def test_a_job_resolves_to_its_lockable_setup() -> None:
     job = snapshot(credentials=((CredentialRole.AGENT, uuid4()),), sandbox_region="x")
 
     assert setup_of(job) == {
+        "compaction": None,
+        "context_length": None,
         "harness": "codex",
         "harness_version": "0.50.0",
         "provider": "openai",
@@ -257,15 +259,21 @@ def test_a_job_resolves_to_its_lockable_setup() -> None:
     }
 
 
-def test_a_compacting_start_locks_its_compaction() -> None:
-    """A start whose own-key route compacted locks that; one that did not adds no
-    field, so a lock taken before compaction reached own keys still matches."""
-    compacting = snapshot(
-        model_build=(("compaction", "codex"), ("context_length", 32_768))
+def test_a_compacting_start_locks_its_compaction_both_ways() -> None:
+    """A join that does not compact differs from a compacting lock, and one that does
+    from a lock that did not; a lock from before compaction reached own keys has no
+    such fields and still matches a join that froze none."""
+    compacting = setup_of(
+        snapshot(model_build=(("compaction", "codex"), ("context_length", 32_768)))
     )
+    plain = setup_of(snapshot())
 
-    assert setup_of(compacting)["compaction"] == "codex"
-    assert "compaction" not in setup_of(snapshot())
+    assert campaigns._differences(compacting, plain) == ["compaction", "context_length"]
+    assert campaigns._differences(plain, compacting) == ["compaction", "context_length"]
+    older = {
+        k: v for k, v in plain.items() if k not in {"compaction", "context_length"}
+    }
+    assert campaigns._differences(older, plain) == []
 
 
 def test_a_join_takes_the_locks_compaction() -> None:

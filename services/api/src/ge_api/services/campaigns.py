@@ -210,10 +210,12 @@ def resolved_setup(
     # Review finding shown invalid: sampling and sandbox fields stay out of this lock.
     # Sampling reaches only a self-hosted route, which a campaign refuses, and the
     # sandbox only feeds the group fingerprint: a trial's environment records its type
-    # and source build alone. Compaction is kept only when on, so older locks hold.
-    compacted = dict(snapshot.model_build).get("compaction")
+    # and source build alone. An own-key build is always locked; an older lock lacks
+    # it and reads as None, as a run that froze none does.
+    build = dict(snapshot.model_build)
     return {
-        **({"compaction": compacted} if compacted else {}),
+        "compaction": build.get("compaction"),
+        "context_length": build.get("context_length"),
         "harness": harness,
         "harness_version": dict(snapshot.harness_versions).get(harness),
         "provider": provider,

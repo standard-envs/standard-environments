@@ -575,6 +575,8 @@ async def enqueue_harbor_checks(
                 self_hosted={},
                 judge_selector=None,
                 judge_credential_id=None,
+                # A check job freezes no agent's compaction setting.
+                compaction={agent: False},
             )
             if intent is None:
                 raise HarborChecksRefused("the gateway cannot call this key's provider")
