@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ge_api.leaderboard_serialization import public_configuration
 from ge_api.services.evaluation_config import (
     ROUND_EXCLUDED_PATHS,
     round_identity_document,
@@ -18,6 +19,8 @@ STORED = {
     "agent_options": {"reasoning_effort": "high", "continue_until_budget": True},
     "credential_source": "byo_api_key",
     "environment": {"type": "docker", "source_build": True},
+    # A self-hosted route that compacted (`_parameters`, 2026-12-20).
+    "model_parameters": {"context_length": 32768, "compact_at": 29491, "top_k": 20},
     "judge": {
         "backend": "claude-code",
         "model": "claude-haiku-4-5-20251001",
@@ -37,3 +40,17 @@ def test_the_stored_shape_holds_every_registry_path() -> None:
             value, stripped = value[key], stripped[key]
         assert isinstance(value, dict) and isinstance(stripped, dict)
         assert path[-1] in value and path[-1] not in stripped, path
+
+
+def test_a_board_row_shows_the_round_values_without_the_window() -> None:
+    """Two rounds that differ only in window and compaction show the same values and
+    public digest; the sampling value they share still shows."""
+    small = public_configuration(STORED, [], levels=())
+    large = public_configuration(
+        {**STORED, "model_parameters": {"context_length": 131072, "top_k": 20}},
+        [],
+        levels=(),
+    )
+
+    assert small.model_parameters == {"top_k": 20}
+    assert small.digest == large.digest

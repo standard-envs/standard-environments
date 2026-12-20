@@ -284,8 +284,8 @@ def test_a_groups_frozen_sampling_is_part_of_its_comparison_fingerprint() -> Non
 def test_a_named_self_hosted_groups_build_is_part_of_its_comparison_fingerprint() -> (
     None
 ):
-    """Groups on one self-hosted model with another quantization or context window
-    are not one cohort; a route admitted under its alias keeps its fingerprint."""
+    """Groups on one self-hosted model with another quantization are not one cohort,
+    another window is; a route admitted under its alias keeps its fingerprint."""
     name = "self-hosted/qwen/qwen3.8-27b"
 
     def group(model: str, **build: object) -> SimpleNamespace:
@@ -305,7 +305,8 @@ def test_a_named_self_hosted_groups_build_is_part_of_its_comparison_fingerprint(
         group(name, model_quantization="UD-Q4_K_XL", model_context_length=32768)
     )
 
-    assert len({q4, q8, short}) == 3
+    assert q4 != q8
+    assert short == q4
     assert q4 == _fingerprint(
         group(name, model_quantization="UD-Q4_K_XL", model_context_length=128000)
     )

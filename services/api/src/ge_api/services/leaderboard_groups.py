@@ -60,7 +60,10 @@ from ge_api.services.effective_effort import (
     logged_levels,
     mixed_label,
 )
-from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.evaluation_config import (
+    public_evaluation_configuration_digest,
+    round_model_parameters,
+)
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
@@ -1238,10 +1241,16 @@ def merge_original_configurations(
         row.with_included_effort(
             effective_effort(row.configuration.reasoning_effort, included_levels)
         )
-    for field in ("model_parameters", "model_load_settings"):
-        variants = [document.get(field) for document in documents]
-        if any(value != variants[0] for value in variants[1:]):
-            setattr(row.configuration, field, None)
+    parameters = [round_model_parameters(document) for document in documents]
+    if parameters:
+        row.configuration.model_parameters = (
+            parameters[0]
+            if all(value == parameters[0] for value in parameters)
+            else None
+        )
+    variants = [document.get("model_load_settings") for document in documents]
+    if any(value != variants[0] for value in variants[1:]):
+        row.configuration.model_load_settings = None
     # Review finding shown invalid (2026-11-12): continuation is never "Mixed" here by
     # design. It is each task's own setting, outside a round's identity
     # (`ROUND_EXCLUDED_PATHS`), so a row names none and each run shows its own note.

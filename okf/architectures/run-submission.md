@@ -4980,11 +4980,10 @@ What follows the per-agent choice:
   run is on a gateway route, the agent is in the order, and its row states a setting.
   Every card on, or a choice that cannot apply (a native run, an agent with no setting),
   leaves the field out, so digests stored before the field replay unchanged.
-- A self-hosted child's comparison snapshot (`_frozen_build`) names the agents
-  compaction was applied to; with none, it is as before the switch.
-- Round completion replays a round with `{<its agent>: false}` only when the source
-  route froze a context length and the source job froze no setting for that agent; a
-  hosted round says nothing.
+- A self-hosted child's comparison snapshot (`_frozen_build`) holds its quantization
+  and load settings only; since 2026-12-20 neither the window nor compaction is in it
+  (ADR-0070). The 18 earlier groups keep the fingerprint stored at launch.
+- Round completion says nothing about compaction: the round does not depend on it.
 
 The record is per agent. A route that applied compaction adds `compact_at` (N) to its
 model parameters. `evaluation_config` then reads the trial's own stored agent entry
@@ -4994,8 +4993,9 @@ later does not unresolve earlier trials. When the job froze a setting for the ag
 the entry carries its values, exactly as filled for the route's context length, the
 configuration keeps `compact_at`. When the job froze none for it, that agent ran with
 its switch off and the configuration has no `compact_at`, the same configuration as a
-run from before the switch. So on and off are different configurations inside one job,
-and no earlier digest moves. An entry that carries none or some of a frozen setting's
+run from before the switch. Since 2026-12-20 (ADR-0070) `compact_at` and
+`context_length` are outside the round identity, so on and off are recorded
+differently but are one round. An entry that carries none or some of a frozen setting's
 values, other values, or values the job froze no setting for has no evaluation
 configuration and is shown unresolved, on both lanes.
 

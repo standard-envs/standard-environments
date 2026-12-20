@@ -10,7 +10,11 @@ from pydantic import ValidationError
 
 from ge_api.routers import run_groups
 from ge_api.schemas import RunGroupCohortIneligibleRead, RunGroupCohortRead
-from ge_api.services.run_groups import RunGroupCohortIneligible, RunGroupNotFound
+from ge_api.services.run_groups import (
+    RunGroupCohortIneligible,
+    RunGroupNotFound,
+    _frozen_build,
+)
 
 
 @pytest.mark.asyncio
@@ -130,3 +134,22 @@ def test_ineligible_variant_rejects_extra_fields():
     """The ineligible wire variant cannot be confused with a cohort."""
     with pytest.raises(ValidationError):
         RunGroupCohortIneligibleRead(ineligible_reason="reason", run_count=1)
+
+
+def test_a_cohort_is_not_split_by_the_window_or_compaction() -> None:
+    """Self-hosted runs on a 32k and a 128k window are one build; another
+    quantization is not."""
+
+    def route(context_length: int, quantization: str) -> SimpleNamespace:
+        """A self-hosted route frozen with this window and quantization."""
+        return SimpleNamespace(
+            model="self-hosted/qwen/qwen3.8-27b",
+            model_quantization=quantization,
+            model_context_length=context_length,
+            model_load_settings=None,
+        )
+
+    assert _frozen_build(route(32768, "Q4_K_M")) == _frozen_build(
+        route(131072, "Q4_K_M")
+    )
+    assert _frozen_build(route(32768, "Q4_K_M")) != _frozen_build(route(32768, "Q8_0"))

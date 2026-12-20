@@ -1041,9 +1041,10 @@ execution lane, agent/judge quantization and sampling, model load settings, and
 parallel slots, including failed launches with no trial. `execution_lane` is
 separate from the observed Harbor `environment`; nested object key order is ignored
 while array order is retained. This projection is not the complete internal
-run-group fingerprint: unexposed context windows, compaction and credential or
-infrastructure identity are not inferred. The shared frozen-configuration fixture
-checks each exposed field on both projections, plus order-only equivalence.
+run-group fingerprint: unexposed credential or infrastructure identity is not
+inferred (since 2026-12-20 the fingerprint holds no context window or
+compaction). The shared frozen-configuration fixture checks each exposed field on
+both projections, plus order-only equivalence.
 
 Execution status follows the projected trial exception, not raw Harbor exception
 metadata. Ingestion clears that field for admitted graded timeouts, including

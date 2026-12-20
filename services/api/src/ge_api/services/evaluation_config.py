@@ -84,7 +84,12 @@ ROUND_EXCLUDED_PATHS: tuple[tuple[str, ...], ...] = (
     ("credential_source",),  # how it was paid for
     ("agent_options", "continue_until_budget"),  # the task's own task.toml setting
     ("environment", "source_build"),  # how the lane got the task's image
+    ("model_parameters", "context_length"),  # the model's window
+    ("model_parameters", "compact_at"),  # when the agent compacts
 )
+#: Keys the stored document leaves out when empty; an identity that empties one drops
+#: it too, so a run that froze only a window matches a run that froze none.
+ROUND_OPTIONAL_KEYS: tuple[str, ...] = ("model_parameters",)
 #: The `agent_options` label naming the skill overlay a run injected, by digest.
 SKILL_OVERLAY_OPTION = "skill_overlay"
 PROVIDER_DEFAULT = "provider_default"
@@ -1558,7 +1563,18 @@ def round_identity_document(document: Mapping[str, object]) -> object:
     identity: object = document
     for path in ROUND_EXCLUDED_PATHS:
         identity = _without(identity, path)
+    for key in ROUND_OPTIONAL_KEYS:
+        if isinstance(identity, Mapping) and identity.get(key) == {}:
+            identity = _without(identity, (key,))
     return identity
+
+
+def round_model_parameters(document: Mapping[str, object]) -> dict[str, Any] | None:
+    """The frozen model values a round shows: its document's without the excluded
+    window and compaction point; None when none is left."""
+    identity = round_identity_document(document)
+    values = identity.get("model_parameters") if isinstance(identity, Mapping) else None
+    return dict(values) if isinstance(values, Mapping) and values else None
 
 
 def round_identity_digest(document: Mapping[str, object]) -> str | None:
