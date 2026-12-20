@@ -30,6 +30,7 @@ const SETUP: CampaignSetup = {
   nAttempts: 2,
   judge: {},
   lane: "docker",
+  compacts: false,
 };
 const CODEX_JUDGE: JudgeSourceCatalog = {
   id: "codex",

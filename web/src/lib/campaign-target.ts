@@ -5,7 +5,7 @@ import { customBenchmarkSource, datasetSource, sourceHref, type BenchmarkSource 
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 
 import { agentForCredential } from "./harness-routing";
-import { EFFORT_OPTION } from "./launch-options";
+import { EFFORT_OPTION, withCompaction } from "./launch-options";
 
 /** A stored option as a launch sends it: a snapshot keeps each value as `str(value)`,
  *  and the option's declared kind says what it was. */
@@ -52,7 +52,7 @@ function lockedFields(setup: CampaignSetup, row: AgentRosterEntry | undefined) {
 
 /** What a join's card starts as, before its roster row has loaded. */
 export function seedTarget(setup: CampaignSetup): RunTargetSelection {
-  return { harness: setup.harness, ...lockedFields(setup, undefined) };
+  return withCompaction({ harness: setup.harness, ...lockedFields(setup, undefined) }, setup.compacts);
 }
 
 /** *target* with its route as picked and everything else as the campaign locked it. */
@@ -65,7 +65,8 @@ export function lockedTarget(
   // Review finding shown invalid (PR 1762): a join's card never holds a level of its own:
   // it starts from `seedTarget`, its option fields are disabled (`onLockedOption`), and
   // a route switch carries only options it already had (`carryLaunchOptions`).
-  return { ...target, harness: setup.harness, ...lockedFields(setup, seen) };
+  // The server runs a join at the lock's compaction, so the card shows that switch.
+  return withCompaction({ ...target, harness: setup.harness, ...lockedFields(setup, seen) }, setup.compacts);
 }
 
 /** Whether a Community benchmark can open a campaign: the viewer may run it, and it

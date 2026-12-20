@@ -59,6 +59,7 @@ export const setupWireSchema = z.object({
   n_attempts: z.number().int().positive(),
   judge: z.record(z.string(), z.string()),
   lane: z.string(),
+  compaction: z.string().nullable().optional(),
 });
 
 export const campaignWireSchema = z.object({
@@ -163,6 +164,8 @@ export interface CampaignSetup {
   readonly nAttempts: number;
   readonly judge: Readonly<Record<string, string>>;
   readonly lane: string;
+  /** Whether the start compacted: each join then runs with the same switch. */
+  readonly compacts: boolean;
 }
 
 /** A campaign as a card reads it; the `viewer` fields come only from a single read. */
@@ -312,6 +315,7 @@ export function campaignSetupFromWire(setup: CampaignSetupWire | null | undefine
     nAttempts: setup.n_attempts,
     judge: setup.judge ?? {},
     lane: setup.lane,
+    compacts: Boolean(setup.compaction),
   };
 }
 

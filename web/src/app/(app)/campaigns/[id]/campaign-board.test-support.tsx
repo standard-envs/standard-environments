@@ -107,6 +107,7 @@ function campaign(overrides: Partial<Campaign> = {}): Campaign {
       nAttempts: 1,
       judge: {},
       lane: "gcpbatch",
+      compacts: false,
     },
     viewerRef: ME,
     viewerGroupIds: [],

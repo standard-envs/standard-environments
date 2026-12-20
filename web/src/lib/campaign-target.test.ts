@@ -16,6 +16,7 @@ const setup: CampaignSetup = {
   nAttempts: 2,
   judge: {},
   lane: "gcpbatch",
+  compacts: false,
 };
 
 /** A roster row listing *ids* on its native route, with its launch options declared. */
@@ -31,6 +32,16 @@ function row(ids: readonly string[]): AgentRosterEntry {
 }
 
 describe("a join's locked target", () => {
+  it("takes the campaign's compaction, whatever the card had picked", () => {
+    const compacting = { ...setup, compacts: true };
+    const off = { harness: "codex", compaction: false as const };
+
+    expect(seedTarget(setup).compaction).toBe(false);
+    expect(seedTarget(compacting)).not.toHaveProperty("compaction");
+    expect(lockedTarget({ harness: "codex" }, setup, undefined).compaction).toBe(false);
+    expect(lockedTarget(off, compacting, undefined)).not.toHaveProperty("compaction");
+  });
+
   it("seeds the card from the setup", () => {
     expect(seedTarget(setup)).toMatchObject({
       harness: "codex",
@@ -80,6 +91,7 @@ describe("a join's locked target", () => {
       nAttempts: 1,
       judge: {},
       lane: "gcpbatch",
+      compacts: false,
     };
     const grokBuild = {
       name: "grok-build",

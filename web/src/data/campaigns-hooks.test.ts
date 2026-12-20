@@ -45,7 +45,7 @@ it("maps the replica's snake-case setup to the campaign setup shape", /** The jo
   const campaign = campaignFromZeroDetail(row as never, identity);
 
   expect(campaign.setup).toEqual({ harness: "codex", harnessVersion: "1.2", provider: "openai", model: "m",
-    reasoningEffort: "high", options: { sandbox: "docker" }, nAttempts: 2, judge: { model: "j" }, lane: "docker" });
+    reasoningEffort: "high", options: { sandbox: "docker" }, nAttempts: 2, judge: { model: "j" }, lane: "docker", compacts: false });
   expect(campaign.viewerRef).toBe("my-ref");
   expect(campaign.viewerGroupIds).toEqual(["g1"]);
 });

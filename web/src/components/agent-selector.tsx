@@ -2087,6 +2087,7 @@ export function AgentSelector({
                     type="checkbox"
                     aria-label={`${target.harness} compaction`}
                     checked={target.compaction !== false}
+                    disabled={targetLocked}
                     onChange={(event) =>
                       onTargetsChange(
                         targets.map((item, itemIndex) =>
