@@ -243,12 +243,15 @@ def _picked_setup(run: RunGroupLaunchRequest) -> dict[str, Any]:
     """The lockable fields of a start before it launches, to say how it differs."""
     options = {name: str(value) for name, value in run.agent_options.items()}
     effort = options.pop("reasoning_effort", None) or run.model_effort
+    # Only an off is certain before launch: an on compacts only where a window lands.
+    off = {"compaction": False} if False in run.compaction.values() else {}
     return {
         "reasoning_effort": effort,
         "options": options,
         "n_attempts": run.n_attempts,
         "judge": run.env.as_mapping(),
         "lane": run.sandbox.provider,
+        **off,
     }
 
 
@@ -260,6 +263,8 @@ def _differences(locked: Mapping[str, Any], other: Mapping[str, Any]) -> list[st
         """Whether `other` keeps the locked value of this field."""
         if name == "judge":
             return same_judge_selectors(locked.get(name) or {}, other[name])
+        if name == "compaction" and other[name] is False:
+            return not locked.get(name)
         return bool(locked.get(name) == other[name])
 
     return sorted(name for name in other if not same(name))

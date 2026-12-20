@@ -903,6 +903,27 @@ async def test_a_start_on_a_live_setup_lands_on_its_holder_before_pricing() -> N
     assert list(PINNED_STATUSES) in params
 
 
+async def test_a_start_switching_compaction_off_differs_from_a_compacting_holder() -> (
+    None
+):
+    """A start with compaction off names `compaction` against a campaign that
+    compacts, whose choice its joins run, and matches one that does not."""
+    off = start()
+    off.run = off.run.model_copy(update={"compaction": {"codex": False}})
+    found = []
+
+    async def prime() -> None:
+        """Price nothing: the holder is found before pricing."""
+
+    for locked in (["codex"], None):
+        holder = Holder(uuid4(), "open", PICKED | {"compaction": locked})
+        with pytest.raises(campaigns.CampaignDuplicate) as raised:
+            await reserve(Reads({HOLDER: [[holder]]}), off, prime=prime)
+        found.append(raised.value.differences)
+
+    assert found == [["compaction"], []]
+
+
 async def test_a_start_on_a_starting_setup_is_told_to_retry_before_pricing() -> None:
     """Before pricing, a start whose setup another start is still writing is told to
     try again, and nothing is written."""
