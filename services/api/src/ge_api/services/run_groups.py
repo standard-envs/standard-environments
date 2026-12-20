@@ -433,8 +433,8 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
             "keeps_default_effort", None
         )  # a launch naming its level keeps them too
     order = {target.harness for target in body.run.targets or []} | set(body.run.agents)
-    # Only a card switched on that could compact is intent: on a gateway route, in
-    # the order, with a setting. Off is the default, so it keeps older digests.
+    # Intent keeps a card only when it is on and could compact (gateway route, in the
+    # order, row has a setting); off is left out, so older digests stay the same.
     on = {
         harness: True
         for harness, chosen in sorted(body.run.compaction.items())
