@@ -432,8 +432,8 @@ async def test_prepare_library_follow_only_carries_selected_matching_scores(
         "0.156.0",
         {},
         {},
-        # The stub's setup predates the compaction lock, so any score fits it.
-        campaigns._ANY_COMPACTION,
+        # A setup from before the compaction lock takes only uncompacted scores.
+        None,
     )
 
 

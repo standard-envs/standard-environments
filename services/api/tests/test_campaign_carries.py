@@ -647,7 +647,6 @@ def test_a_follow_takes_the_newest_versions_score_over_an_earlier_finish() -> No
         (29_491, {29_491}),
         (None, {None}),
         (campaigns._WHERE_WINDOW, {29_491, 20_000}),
-        (campaigns._ANY_COMPACTION, {29_491, 20_000, None}),
     ],
 )
 def test_an_outside_score_carries_only_at_the_compaction_its_campaign_locks(
@@ -668,13 +667,13 @@ def test_an_outside_score_carries_only_at_the_compaction_its_campaign_locks(
 
 def test_a_setup_locks_the_compact_at_its_agent_ran_at() -> None:
     """A stored lock names 90% of its window for an agent that compacted and none for
-    one that did not; a setup locked before compaction was takes any score."""
+    one that did not, as for a setup locked before compaction was."""
     setup = {"compaction": "codex", "context_length": 32_768}
 
     assert campaigns._compacts(setup, "codex") == 29_491
     assert campaigns._compacts(setup, "goose") is None
     assert campaigns._compacts({**setup, "compaction": None}, "codex") is None
-    assert campaigns._compacts({}, "codex") == campaigns._ANY_COMPACTION
+    assert campaigns._compacts({}, "codex") is None
     off = cast(Any, SimpleNamespace(compaction={"codex": False}, gateway="litellm"))
     assert campaigns._starting_compaction(off, "codex") is None
     on = cast(Any, SimpleNamespace(compaction={}, gateway="litellm"))

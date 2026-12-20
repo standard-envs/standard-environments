@@ -127,8 +127,6 @@ Launch = Callable[[RunGroupSubmitRequest, UUID], Awaitable[RunGroupRead]]
 #: them, its judge selectors, its attempts per task and its compaction (`_compacts`).
 _Locked = tuple[Mapping[str, Any], Mapping[str, str], int, int | str | None]
 
-#: A setup locked before compaction was, which takes any score as it did then.
-_ANY_COMPACTION = "any"
 #: A start left on, before its launch reads a window: it compacts wherever one lands.
 _WHERE_WINDOW = "window"
 
@@ -1926,10 +1924,8 @@ def _locked(setup: Mapping[str, Any], harness: str) -> _Locked:
 
 def _compacts(setup: Mapping[str, Any], harness: str) -> int | str | None:
     """The `compact_at` a stored setup's agent ran at: None when it did not compact,
-    `_ANY_COMPACTION` for a setup locked before compaction was."""
-    if "compaction" not in setup:
-        return _ANY_COMPACTION
-    if harness not in (setup["compaction"] or "").split(","):
+    as for a setup locked before compaction was, whose joins run off."""
+    if harness not in (setup.get("compaction") or "").split(","):
         return None
     return int(compaction_values(setup["context_length"])["compact_at"])
 
@@ -1945,8 +1941,6 @@ def _starting_compaction(run: RunGroupLaunchRequest, harness: str) -> str | None
 def _same_compaction(harness: str, locked: int | str | None, scored: Any) -> bool:
     """Whether a score ran at the compaction a setup locks; a start left on takes a
     score that compacted, or any for an agent that takes no setting."""
-    if locked == _ANY_COMPACTION:
-        return True
     if locked == _WHERE_WINDOW:
         return scored is not None or compaction_setting_for(harness) is None
     return bool(scored == locked)
