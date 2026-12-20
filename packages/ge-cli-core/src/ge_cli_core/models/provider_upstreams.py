@@ -77,6 +77,9 @@ class ProviderUpstream:
     #: Request fields this provider refuses whatever their value, which the gateway
     #: drops from every call on this upstream's entries (DeepSeek, probe 2026-11-09).
     gateway_drop_params: tuple[str, ...] = ()
+    #: True when the provider takes one leading system message and no developer role;
+    #: the gateway folds them into one (Gradiated: codex got a 400, probe 2026-12-20).
+    one_system_message: bool = False
     #: The wire protocol this provider's own SDK speaks, which picks the base URL
     #: and key variables a caller sets to reach a saved key of this provider.
     client_protocol: GatewayProtocol = GatewayProtocol.OPENAI_COMPATIBLE
@@ -206,6 +209,7 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 litellm_provider="openai",
                 api_base="https://api.gradiated.com/v1",
                 catalog_path="/models",
+                one_system_message=True,
             ),
         )
     }
@@ -218,9 +222,12 @@ def provider_upstream(provider: CredentialProvider) -> ProviderUpstream | None:
 
 
 def gateway_cache_rules() -> dict[str, dict[str, object]]:
-    """Every upstream's cache marker rule by its API origin, the `api_base` a saved
-    key's credential holds; `scripts/gateway_cache_rules.py` writes it for the hook."""
+    """Every upstream's cache marker rule and message shape by API origin (a saved
+    key's `api_base`); `scripts/gateway_cache_rules.py` writes it for the hook."""
     return {
-        upstream.api_base: upstream.cache_marker_rule()
+        upstream.api_base: {
+            **upstream.cache_marker_rule(),
+            "one_system_message": upstream.one_system_message,
+        }
         for upstream in PROVIDER_UPSTREAMS.values()
     }
