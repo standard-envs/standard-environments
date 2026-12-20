@@ -132,7 +132,19 @@ Individual and grouped cloud submissions use source
 requirements rather than stale image aliases from the flattened runtime index.
 
 Each Harbor environment owns a digest-pinned BuildKit container, unique image tags,
-and temporary local OCI layouts for dependency handoff. The builder honors the
+and temporary local OCI layouts for dependency handoff. Only a recipe another recipe in
+the same build reads `FROM` (or `COPY --from`) is written as a layout; every recipe is
+loaded into the Docker daemon (`--output type=docker`). Once a role's images are in the
+daemon, `TaskImageBuilder.release_build_store` removes the BuildKit container, the build
+network and the layouts in a task started as the build returns, so the removal does not
+spend the start deadline; cleanup waits for it, and the images stay until cleanup.
+A removal that fails is recorded as `release_deferred` and finished by cleanup.
+Each of the builder's store, the daemon and a layout holds the whole image, bases
+included. Measured on beast (2026-12-20, a cybench fork FROM `cybench/cybench`, 19.08 GiB
+compressed): the BuildKit store and the daemon each held 51.7 GiB, so the build peaked
+at 103 GiB and the trial then held 52 GiB. Before layouts were limited, the environment
+build added a 19.1 GiB layout and held all three copies through the trial, and the
+verifier's rebuild wrote 38 GiB of layouts. The builder honors the
 Harbor environment CPU/memory limits and build timeout. Only Docker client settings
 are passed to build commands; agent and judge environment credentials are not passed.
 No image push, cache export to a cloud service, or boot-image baking is involved.
@@ -191,7 +203,7 @@ Conflicting source hints leave the source `unknown`. Missing reference and
 platform hints are null. Each candidate records `delivery` as `unknown`,
 even after a commit. An empty list gives no evidence of a cache hit.
 
-Cleanup removes only this builder, its local cache, runtime images, and OCI layouts.
+Cleanup removes only this builder, its local cache, runtime images, and OCI layouts, whichever the release after the build left.
 A private journal outside uploaded job output lets the VM runner retry cleanup after
 Harbor exits or is interrupted. Failed cleanup is surfaced alongside the original failure or cancellation; build
 timeouts retain the non-retryable task-build classification. Host termination is the

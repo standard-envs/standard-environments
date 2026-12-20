@@ -120,12 +120,13 @@ async def test_run_steps_get_the_build_proxy_for_tools_that_ignore_it(
         calls.append(args)
         if args[:2] == ("buildx", "build"):
             recipes.append(Path(args[args.index("--file") + 1]).read_text())
-            output = next(value for value in args if value.startswith("type=oci,dest="))
-            layout = Path(output.split("dest=", 1)[1].split(",", 1)[0])
-            layout.mkdir()
-            (layout / "index.json").write_text(
-                json.dumps({"manifests": [{"digest": "sha256:" + "a" * 64}]})
-            )
+            for output in args:
+                if output.startswith("type=oci,dest="):
+                    layout = Path(output.split("dest=", 1)[1].split(",", 1)[0])
+                    layout.mkdir()
+                    (layout / "index.json").write_text(
+                        json.dumps({"manifests": [{"digest": "sha256:" + "a" * 64}]})
+                    )
         return network_command_result(args)
 
     monkeypatch.setattr(builder, "command", command)
@@ -182,12 +183,13 @@ async def test_a_recipe_setting_a_tool_proxy_variable_keeps_its_own(
             calls.append(
                 ("ignore", file.with_name(f"{file.name}.dockerignore").is_file())
             )
-            output = next(value for value in args if value.startswith("type=oci,dest="))
-            layout = Path(output.split("dest=", 1)[1].split(",", 1)[0])
-            layout.mkdir()
-            (layout / "index.json").write_text(
-                json.dumps({"manifests": [{"digest": "sha256:" + "a" * 64}]})
-            )
+            for output in args:
+                if output.startswith("type=oci,dest="):
+                    layout = Path(output.split("dest=", 1)[1].split(",", 1)[0])
+                    layout.mkdir()
+                    (layout / "index.json").write_text(
+                        json.dumps({"manifests": [{"digest": "sha256:" + "a" * 64}]})
+                    )
         return network_command_result(args)
 
     monkeypatch.setattr(builder, "command", command)

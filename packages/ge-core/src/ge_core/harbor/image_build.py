@@ -322,6 +322,8 @@ class TaskImageBuilder:
             self.evidence = evidence
             self.images: dict[str, str] = {}
             self.layouts: dict[str, Path] = {}
+            self.layout_keys: frozenset[str] = frozenset()
+            self.release_task: asyncio.Future[None] | None = None
             self.platforms: dict[str, str] = {}
             self._builder_platform: str | None = None
             self.created = False
@@ -562,7 +564,14 @@ class TaskImageBuilder:
                         f"see {self.evidence.name}"
                     ) from exc
                 setup_complete = True
-                for recipe in self.sources.ordered(self.role):
+                recipes = self.sources.ordered(self.role)
+                self.layout_keys = frozenset(
+                    self.sources.aliases[dep].key
+                    for recipe in recipes
+                    for dep in recipe.dependencies
+                    if dep in self.sources.aliases
+                )
+                for recipe in recipes:
                     await self.build_recipe(recipe, timeout)
                 for key, alias in self.sources.image_services.items():
                     if (
@@ -604,6 +613,8 @@ class TaskImageBuilder:
                 f"{self.role}: task image builder setup failed; "
                 f"see {self.evidence.name}"
             ) from exc
+        # Off the caller's start deadline: removing a large store is slow; close waits.
+        self.release_task = asyncio.ensure_future(self.release_build_store())
         images = {
             r.service: self.images[r.key]
             for r in self.sources.recipes
@@ -720,11 +731,33 @@ class TaskImageBuilder:
             recipe, self.registry_images, layouts, self._builder_platform, stages
         )
 
+    async def release_build_store(self) -> None:
+        """Remove the builder, network and layouts once the images are in the daemon:
+        each copies the bases. A failure is left for `close` to finish."""
+        try:
+            if self.created:
+                await self.command("buildx", "rm", "--force", self.name)
+                self.created = False
+                self.save()
+            if self.network_created:
+                await self.network.close(self.command)
+                self.network_created = False
+                self.save()
+        except Exception as exc:  # noqa: BLE001 - close() repeats and raises
+            self.record(status="release_deferred", error=str(exc))
+        for layout in self.layouts.values():
+            await asyncio.to_thread(shutil.rmtree, layout, ignore_errors=True)
+        self.layouts.clear()
+
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
-        """Build *recipe* to its tag and OCI layout within *timeout*, behind the build
-        network, from tool_proxied's copy when its tools need the proxy passed."""
+        """Build *recipe* to its tag within *timeout* behind the build network, plus an
+        OCI layout only when a later recipe builds FROM it (it copies the bases)."""
         tag = f"{self.name}:{recipe.key.replace('/', '-')}"
-        layout = self.root / recipe.key.replace("/", "-")
+        layout = (
+            self.root / recipe.key.replace("/", "-")
+            if recipe.key in self.layout_keys
+            else None
+        )
         self.images[recipe.key] = tag
         self.save()
         started = time.monotonic()
@@ -744,8 +777,7 @@ class TaskImageBuilder:
             tag,
             "--output",
             "type=docker",
-            "--output",
-            f"type=oci,dest={layout},tar=false",
+            *(["--output", f"type=oci,dest={layout},tar=false"] if layout else []),
             "--provenance=false",
             "--label",
             f"ge.task-build={self.name}",
@@ -810,7 +842,8 @@ class TaskImageBuilder:
                 duration_seconds=time.monotonic() - started,
             )
             raise
-        self.layouts[recipe.key] = layout
+        if layout:
+            self.layouts[recipe.key] = layout
         image_id = (
             await self.command("image", "inspect", "--format", "{{.Id}}", tag)
         ).strip()
@@ -823,6 +856,9 @@ class TaskImageBuilder:
         )
 
     async def close(self) -> None:
+        release = getattr(self, "release_task", None)
+        if release is not None:
+            await asyncio.shield(release)
         errors = []
         if self.created:
             try:
