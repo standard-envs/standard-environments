@@ -38,6 +38,8 @@ own-key route showed "This harness cannot set reasoning effort on the selected r
    source exists.
 3. **Listing rows name their provider.** Every provider HTTP listing sets
    `CatalogModel.provider`, so the page can match an own-key model to the provider list.
+   A list `user_cli_models` kept from before then reads back with the provider it was listed
+   for, so a key listed earlier shows its tiers without being listed again.
 4. **An own-key route falls back to its key's listing.** `gateway_option_models` reads the public
    list first, so OpenRouter is unchanged. When that list is not fresh it reads the listing
    `admit_own_key_price` kept on the `ModelAdmission`, and lists the key live only when nothing was
