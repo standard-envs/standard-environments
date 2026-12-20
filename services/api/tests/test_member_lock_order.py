@@ -739,3 +739,145 @@ async def test_a_key_named_without_its_task_row_locks_in_the_key_stage(
     (keys,) = [sql for sql in seen if sql.startswith("SELECT task_keys.task_id")]
     assert str(fork) in keys
     assert not [sql for sql in seen if "FROM tasks" in sql and "FOR " in sql]
+
+
+@pytest.mark.parametrize("phase", ["readiness", "dataset", "commit"])
+async def test_publish_leaves_late_shared_run_for_next_drain(
+    monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    """Another writer queues a shared run after ingest sealed the publication."""
+    from ge_api.services import score_projection
+
+    fork = ("dev-admin", "attrs-fork")
+    parent = ("agentdrift", "step-01172")
+    early, late = uuid4(), uuid4()
+    queue = [(early,)]
+    session = _session(answers={"score_refresh_queue": queue})
+
+    async def expand(session: Any, **named: Any) -> list[tuple[str, str]]:
+        """Only the late run adds a parent to the dataset family."""
+        return sorted(
+            {
+                fork,
+                *named.get("families", ()),
+                *([parent] if late in named.get("run_job_ids", ()) else []),
+            }
+        )
+
+    monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
+    _members_of_expanded(monkeypatch)
+    await canonical_task_counts.lock_task_writes(session, families=[fork])
+    session.scalars = AsyncMock(return_value=_result([]))
+    queue.append((late,))
+    if phase == "readiness":
+        await canonical_task_counts.refresh_canonical_member_readiness(
+            session, [uuid4()]
+        )
+    elif phase == "dataset":
+        await canonical_task_counts.lock_canonical_members(
+            session, dataset_ids=[uuid4()]
+        )
+
+    rows = [
+        SimpleNamespace(
+            queue_id=i,
+            task_org=fork[0],
+            task_name=fork[1],
+            job_id=job,
+            in_commit=i == 0,
+            drain_only=False,
+            queued_by_insert=True,
+        )
+        for i, job in enumerate([None, early, late])
+    ]
+    session.flush = AsyncMock()
+    read = session.execute
+    session.execute = AsyncMock(return_value=_result(rows))
+    drain, request = AsyncMock(), Mock()
+    monkeypatch.setattr(score_projection, "drain", drain)
+    monkeypatch.setattr(score_projection, "request_score_drain", request)
+    monkeypatch.setattr(score_projection, "can_drain", lambda: True)
+    await score_projection.project_pending(session)
+    drain.assert_awaited_once_with(session, rows[:2])
+    request.assert_called_once_with(session)
+
+    # Explicit work must still pass the seal. The next transaction can take it.
+    session.execute = read
+    with pytest.raises(lock_order.LockOrderError, match="agentdrift/step-01172"):
+        await canonical_task_counts.lock_canonical_members(session, run_job_ids=[late])
+    session.sync_session.root = SyncSession().root
+    held = await canonical_task_counts.lock_canonical_members(session, families=[fork])
+    assert held == sorted([fork, parent])
+
+
+async def test_publish_plans_jobs_its_membership_trigger_will_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The queue is empty until membership insertion queues a descendant's trial."""
+    from ge_api.services import harbor_dataset_publish as publish
+    from ge_api.services import publication_ranking
+
+    job = uuid4()
+    fork = ("dev-admin", "attrs-fork")
+    other = ("dev-admin", "step-01172-fork")
+    parent = ("agentdrift", "step-01172")
+    digest = "sha256:" + "a" * 64
+    item = SimpleNamespace(
+        metadata=SimpleNamespace(org="o", name="attrs"), digest=digest
+    )
+    monkeypatch.setattr(
+        publication_ranking,
+        "publication_families_for_name",
+        AsyncMock(return_value=set()),
+    )
+    monkeypatch.setattr(
+        publication_ranking, "returned_fork_families", AsyncMock(return_value=set())
+    )
+    session = _session()
+
+    async def read(stmt: Any) -> MagicMock:
+        """Answer the future trigger's recursive read and the shared run expansion."""
+        sql = str(
+            stmt.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        if "WITH RECURSIVE" in sql:
+            assert digest in sql and "forked_from_digest" in sql and "trials" in sql
+            # A deleted root may still have forks. Seed from the incoming bytes.
+            assert "unnest(" in sql.split("UNION")[0]
+            return _result([(*fork, job)])
+        if "run_group_attempt_executions" in sql and str(job) in sql:
+            return _result([other])
+        if (
+            "task_run_returns.parent_org" in sql
+            and other[1] in sql
+            and "SELECT DISTINCT task_run_returns.parent_org" in sql
+        ):
+            return _result([parent])
+        return _result([])
+
+    session.execute = read
+
+    async def index(session: Any, *args: Any, **kwargs: Any) -> None:
+        """Take the ingest locks, then replay the drain after the trigger fires."""
+        await canonical_task_counts.lock_task_writes(
+            session, families=kwargs["member_families"]
+        )
+        await lock_order.lock_families(session, [fork])
+        await canonical_task_counts.lock_canonical_members(
+            session, families=[fork], run_job_ids=[job]
+        )
+        raise LookupError("drained")
+
+    monkeypatch.setattr(publish, "index_prepared_bundles", index)
+    with pytest.raises(LookupError, match="drained"):
+        await publish.PostgresDatasetPublisher._publish_locked(
+            SimpleNamespace(_principal=None),
+            session,
+            SimpleNamespace(
+                manifest=SimpleNamespace(dataset=SimpleNamespace(name="o/d"))
+            ),
+            SimpleNamespace(tasks=[item]),
+            None,
+        )

@@ -53,6 +53,7 @@ from ge_api.services.lock_order import (
     lock_families,
     lock_runs,
     reach,
+    unplanned_jobs,
 )
 from ge_api.services.metric_registry import (
     TTFT_METRIC_KEYS,
@@ -1208,9 +1209,16 @@ async def project_pending(session: AsyncSession) -> None:
     ):
         return
     later = _is_bulk(queued) or all(row.drain_only for row in own)
-    if can_drain() and later and not await _removes(session, own):
+    starter = can_drain()
+    if starter and later and not await _removes(session, own):
         request_score_drain(session)
         return
+    # Leave concurrent jobs outside the member plan queued for a fresh transaction.
+    # This writer's own rows still go through the lock-order checks.
+    external = {r.job_id for r in queued if not r.in_commit and r.job_id}
+    if starter and external and (late := unplanned_jobs(session, external)):
+        queued = [r for r in queued if r.in_commit or r.job_id not in late]
+        request_score_drain(session)
     await drain(session, queued)
 
 

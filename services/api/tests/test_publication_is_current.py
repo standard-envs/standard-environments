@@ -152,6 +152,10 @@ def _patch_publish_dependencies(
 
     monkeypatch.setattr(lock_order, "lock_families", fake_lock_families)
     monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.publication_trial_families",
+        AsyncMock(return_value=(set(), set())),
+    )
+    monkeypatch.setattr(
         publication_ranking,
         "publication_families_for_name",
         AsyncMock(return_value={("mercor", "prior-task")}),
@@ -315,7 +319,10 @@ async def test_publish_locked_inserts_not_current_then_flips_after_count_seed(
         # As uploaded: each task's metadata names the family its ingest writes.
         SimpleNamespace(
             tasks=[
-                SimpleNamespace(metadata=SimpleNamespace(org="mercor", name="task-1"))
+                SimpleNamespace(
+                    metadata=SimpleNamespace(org="mercor", name="task-1"),
+                    digest="sha256:" + "2" * 64,
+                )
             ],
             components=[],
         ),

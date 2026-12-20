@@ -1,0 +1,25 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/fix-publish-lock"
+  at: "2026-12-19T23:07:58.815301Z"
+  kind: reread
+  status: pass
+  method: "Checked the STA-413 lock order passage against lock_task_writes, project_pending and the new regression cases. The rest of the note was not reread."
+  details: "Describe how member locking and the commit drain handle late shared jobs."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/fix-publish-lock"
+  at: "2026-12-19T23:08:29.511547Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for queue scan, late job, queued run, member lock and lock_task_writes. No changes to campaign sequencing, replicated tables or deferred constraints. Did not reread the rest."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/fix-publish-lock"
+  at: "2026-12-19T23:08:29.511547Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for queue scan, late job, queued run, member lock and lock_task_writes. No changes to campaign sequencing, replicated tables or deferred constraints. Did not reread the rest."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/fix-publish-lock"
+  at: "2026-12-19T23:08:29.511547Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for queue scan, late job, queued run, member lock and lock_task_writes. No changes to campaign sequencing, replicated tables or deferred constraints. Did not reread the rest."

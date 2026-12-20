@@ -1300,6 +1300,7 @@ class PostgresDatasetPublisher:
         to this publication and the value an attempt row records against it.
         """
         manifest = validated.manifest
+        from ge_api.services.canonical_task_counts import publication_trial_families
         from ge_api.services.publication_ranking import (
             publication_families_for_name,
             returned_fork_families,
@@ -1312,7 +1313,10 @@ class PostgresDatasetPublisher:
         prior_families = await publication_families_for_name(
             session, manifest.dataset.name, current_only=True
         )
-        all_member_families = member_families | prior_families
+        queued, run_families = await publication_trial_families(
+            session, [item.digest for item in uploaded.tasks]
+        )
+        all_member_families = member_families | prior_families | queued
         fork_families = await returned_fork_families(session, all_member_families)
         try:
             results: list[IngestResult] = await index_prepared_bundles(
@@ -1321,7 +1325,7 @@ class PostgresDatasetPublisher:
                 uploaded.tasks,
                 provenance=TaskProvenance.BENCHMARK_REFERENCE,
                 persist_taxonomy=True,
-                member_families=all_member_families | fork_families,
+                member_families=all_member_families | fork_families | run_families,
             )
         except TaskIdentityInAuthoring as exc:
             # Review note (task orgs): `TaskOrgRefused` never lands here. Only an
