@@ -26,8 +26,8 @@ _KALI_MIRRORS = (
 COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "astral.sh": ("releases.astral.sh",),
-        # Tasks list archive.kali.org but apt reads http.kali.org, which sends each file to
-        # a mirror: all those seen from the nine gcpbatch regions (2026-12-20, job 89c847d2).
+        # Tasks list archive.kali.org; apt reads http.kali.org, which redirects to
+        # these mirrors from the nine gcpbatch regions (2026-12-20, job 89c847d2).
         "archive.kali.org": ("http.kali.org", *_KALI_MIRRORS),
         "http.kali.org": _KALI_MIRRORS,
         # Alpine 3.25 switched its default package repository to this host.
