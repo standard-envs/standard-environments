@@ -41,6 +41,22 @@ export function BenchmarksPane({
   benchmarks: BenchmarksQuery;
   initialTab: BenchmarksTab;
 }) {
+  const fromUrl = benchmarksTabFrom(useSearchParams().get("tab") ?? undefined);
+  const [activeTab, setActiveTab] = useState<BenchmarksTab>(fromUrl);
+  const [seen, setSeen] = useState({ initialTab, fromUrl });
+  if (seen.initialTab !== initialTab || seen.fromUrl !== fromUrl) {
+    setSeen({ initialTab, fromUrl });
+    setActiveTab(seen.initialTab !== initialTab ? initialTab : fromUrl);
+  }
+
+  /** Switch sub-tabs in place and mirror the choice in the URL without dropping unrelated query params. */
+  function selectTab(nextTab: BenchmarksTab) {
+    if (typeof window !== "undefined") {
+      replaceUrl(tasksTabHref(window.location.pathname, window.location.search, "benchmarks", nextTab));
+    }
+    setActiveTab(nextTab);
+  }
+
   const sharedBenchmarks = useSharedBenchmarks(identity.userId);
   const sharedOrg = useSharedOrganization(identity);
   if (sharedOrg.sharedId) {
@@ -51,7 +67,8 @@ export function BenchmarksPane({
         organizationId={sharedOrg.sharedId}
         benchmarks={benchmarks}
         sharedBenchmarks={sharedBenchmarks}
-        initialTab={initialTab}
+        activeTab={activeTab}
+        onSelectTab={selectTab}
       />
     );
   }
@@ -61,7 +78,8 @@ export function BenchmarksPane({
       sharedBenchmarks={sharedBenchmarks}
       orgBenchmarks={undefined}
       orgErrorRetry={sharedOrg.isError ? sharedOrg.refetch : undefined}
-      initialTab={initialTab}
+      activeTab={activeTab}
+      onSelectTab={selectTab}
     />
   );
 }
@@ -72,13 +90,15 @@ function SharedOrgBenchmarksPane({
   organizationId,
   benchmarks,
   sharedBenchmarks,
-  initialTab,
+  activeTab,
+  onSelectTab,
 }: {
   identity: Identity;
   organizationId: string;
   benchmarks: BenchmarksQuery;
   sharedBenchmarks: ReturnType<typeof useSharedBenchmarks>;
-  initialTab: BenchmarksTab;
+  activeTab: BenchmarksTab;
+  onSelectTab: (nextTab: BenchmarksTab) => void;
 }) {
   const orgBenchmarks = useOrganizationBenchmarks(identity.userId, organizationId);
   return (
@@ -87,7 +107,8 @@ function SharedOrgBenchmarksPane({
       sharedBenchmarks={sharedBenchmarks}
       orgBenchmarks={orgBenchmarks.data}
       orgErrorRetry={orgBenchmarks.isError ? () => void orgBenchmarks.refetch() : undefined}
-      initialTab={initialTab}
+      activeTab={activeTab}
+      onSelectTab={onSelectTab}
     />
   );
 }
@@ -98,22 +119,16 @@ function BenchmarksPaneBody({
   sharedBenchmarks,
   orgBenchmarks,
   orgErrorRetry,
-  initialTab,
+  activeTab,
+  onSelectTab,
 }: {
   benchmarks: BenchmarksQuery;
   sharedBenchmarks: ReturnType<typeof useSharedBenchmarks>;
   orgBenchmarks: readonly CustomBenchmark[] | undefined;
   orgErrorRetry: (() => void) | undefined;
-  initialTab: BenchmarksTab;
+  activeTab: BenchmarksTab;
+  onSelectTab: (nextTab: BenchmarksTab) => void;
 }) {
-  const fromUrl = benchmarksTabFrom(useSearchParams().get("tab") ?? undefined);
-  const [activeTab, setActiveTab] = useState<BenchmarksTab>(fromUrl !== DEFAULT_BENCHMARKS_TAB ? fromUrl : initialTab);
-  const [seen, setSeen] = useState({ initialTab, fromUrl });
-  if (seen.initialTab !== initialTab || seen.fromUrl !== fromUrl) {
-    setSeen({ initialTab, fromUrl });
-    setActiveTab(seen.initialTab !== initialTab ? initialTab : fromUrl);
-  }
-
   const sharedList = sharedBenchmarks.data ?? [];
   const orgList = orgBenchmarks ?? [];
   const availableTabs = BENCHMARK_SUBTABS.filter(/** Show Shared and Organization tabs only when they hold items. */ (tab) => {
@@ -127,28 +142,20 @@ function BenchmarksPaneBody({
     ? activeTab
     : DEFAULT_BENCHMARKS_TAB;
 
-  /** Switch sub-tabs in place and mirror the choice in the URL without dropping unrelated query params. */
-  function selectTab(nextTab: BenchmarksTab) {
-    if (typeof window !== "undefined") {
-      replaceUrl(tasksTabHref(window.location.pathname, window.location.search, "benchmarks", nextTab));
-    }
-    setActiveTab(nextTab);
-  }
-
   /** Switch in place on unmodified primary clicks while letting modified or middle clicks open the link. */
   function handleTabClick(event: MouseEvent<HTMLAnchorElement>, tabId: BenchmarksTab) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return;
     }
     event.preventDefault();
-    selectTab(tabId);
+    onSelectTab(tabId);
   }
 
   /** Allow Space to select a link-rendered tab, matching ViewTab keyboard behavior. */
   function handleTabKeyDown(event: KeyboardEvent<HTMLAnchorElement>, tabId: BenchmarksTab) {
     if (event.key !== " ") return;
     event.preventDefault();
-    selectTab(tabId);
+    onSelectTab(tabId);
   }
 
   return (

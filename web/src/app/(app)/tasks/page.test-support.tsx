@@ -21,6 +21,15 @@ import { TasksSurface } from "./tasks-surface";
 
 /** Renders the Evaluations surface under a fresh query client, defaulting to My benchmarks. */
 export function renderPage(options?: { readonly section?: TasksSection; readonly tab?: string }) {
+  if (options?.section !== undefined || options?.tab !== undefined) {
+    const params = new URLSearchParams(window.location.search);
+    if (options.section && options.section !== "benchmarks") params.set("section", options.section);
+    else if (options.section === "benchmarks") params.delete("section");
+    if (options.tab) params.set("tab", options.tab);
+    else if (options.tab === "") params.delete("tab");
+    const query = params.toString();
+    window.history.replaceState(null, "", query ? `/tasks?${query}` : "/tasks");
+  }
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0 },
