@@ -321,6 +321,7 @@
     {"method":"POST","path":"/runs/by-tasks","tag":"runs","summary":"Batch graded runs by task","kind":"page-read","files":["src/data/runs-client.ts"]},
     {"method":"POST","path":"/runs/delete","tag":"runs","summary":"Confirm","kind":"write","files":["src/data/runs-client.ts"]},
     {"method":"POST","path":"/runs/delete/preview","tag":"runs","summary":"Preview","kind":"page-read","files":["src/data/runs-client.ts"]},
+    {"method":"GET","path":"/runs/imported/{task_id}","tag":"runs","summary":"Imported Attempts","kind":"page-read","files":["src/data/runs-client.ts"]},
     {"method":"POST","path":"/runs/trial-summaries","tag":"runs","summary":"Run Trial Summaries","kind":"page-read","files":["src/data/runs-client.ts"]},
     {"method":"GET","path":"/runs/{job_id}/human-review","tag":"human-review","summary":"Run Human Review","kind":"page-read","files":["src/data/human-reviews-client.ts"]},
     {"method":"GET","path":"/settings/api-keys","tag":"settings","summary":"Your own API keys, newest first","kind":"page-read","files":["src/data/api-keys-client.ts"]},

@@ -96,12 +96,15 @@ export function GradedRunsToggle({
       <button type="button" className="text-left underline decoration-dotted" aria-expanded aria-label="Hide graded trials" onClick={onToggle}>
         Hide
       </button>
-    ) : count === 0 && includeHistory ? (
-      <button type="button" className="text-accent hover:underline" aria-expanded={false} onClick={onToggle}>
-        History
-      </button>
     ) : count === 0 ? (
-      <span className="text-faint" aria-label="0 graded trials">0</span>
+      <>
+        <span className="text-faint" aria-label="0 graded trials">0</span>
+        {includeHistory && (
+          <button type="button" className="ml-2 text-accent hover:underline" aria-expanded={false} onClick={onToggle}>
+            History
+          </button>
+        )}
+      </>
     ) : (
       <span className="text-faint">—</span>
     );
