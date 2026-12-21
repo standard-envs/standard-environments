@@ -96,3 +96,24 @@
   status: pass
   method: "Reread the forward-release sentence's opening (line 629, printed in this command) after correcting it; the rest of the sentence was printed by the previous record's command. Checked against set-zero-release.sh:18-24,64-71. Corrects the previous record of this session, whose opening clause still said the script always waits."
   details: "The forward-release sentence says the script waits for the Zero VM's report only in Deploy; a hand release writes and waits on no report (2026-12-21)."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-21T23:36:07.986951Z"
+  kind: reread
+  status: pass
+  method: "Reread only the sentences this round changed, against release_events.tf:60-85 at this head (topic release_reports for_each release_readers named ge-dev-<vm>-release-reports :62-66; publisher grant per topic to that VM's own member :68-73; subscription on that VM's topic, no vm filter :77-85), main_vm.tf:258 and zero.tf:148 (each VM's ge-release-report-topic names its own topic): ADR-0011 lines 126-131, live-events.md lines 1636-1640, main-vm.md the two sentences naming the report topic (lines 102 and 162). The rest of each note was not re-read this round."
+  details: "The single shared report topic ge-dev-release-reports is replaced by one topic per VM, ge-dev-main-release-reports and ge-dev-zero-release-reports, each published only by that VM's account, so neither VM can send the other's report (PR 4210 review, 2026-12-21)."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-21T23:36:07.986951Z"
+  kind: reread
+  status: pass
+  method: "Reread only the sentences this round changed, against release_events.tf:60-85 at this head (topic release_reports for_each release_readers named ge-dev-<vm>-release-reports :62-66; publisher grant per topic to that VM's own member :68-73; subscription on that VM's topic, no vm filter :77-85), main_vm.tf:258 and zero.tf:148 (each VM's ge-release-report-topic names its own topic): ADR-0011 lines 126-131, live-events.md lines 1636-1640, main-vm.md the two sentences naming the report topic (lines 102 and 162). The rest of each note was not re-read this round."
+  details: "The single shared report topic ge-dev-release-reports is replaced by one topic per VM, ge-dev-main-release-reports and ge-dev-zero-release-reports, each published only by that VM's account, so neither VM can send the other's report (PR 4210 review, 2026-12-21)."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-21T23:36:07.986951Z"
+  kind: reread
+  status: pass
+  method: "Reread only the sentences this round changed, against release_events.tf:60-85 at this head (topic release_reports for_each release_readers named ge-dev-<vm>-release-reports :62-66; publisher grant per topic to that VM's own member :68-73; subscription on that VM's topic, no vm filter :77-85), main_vm.tf:258 and zero.tf:148 (each VM's ge-release-report-topic names its own topic): ADR-0011 lines 126-131, live-events.md lines 1636-1640, main-vm.md the two sentences naming the report topic (lines 102 and 162). The rest of each note was not re-read this round."
+  details: "The single shared report topic ge-dev-release-reports is replaced by one topic per VM, ge-dev-main-release-reports and ge-dev-zero-release-reports, each published only by that VM's account, so neither VM can send the other's report (PR 4210 review, 2026-12-21)."

@@ -78,10 +78,13 @@ run "release_events_contract" {
   }
   assert {
     condition = (
-      google_pubsub_subscription.release_reports["main"].filter == "attributes.vm = \"main\""
-      && google_pubsub_subscription.release_reports["zero"].filter == "attributes.vm = \"zero\""
+      google_pubsub_topic.release_reports["main"].name == "ge-dev-main-release-reports"
+      && google_pubsub_topic.release_reports["zero"].name == "ge-dev-zero-release-reports"
+      && google_pubsub_topic_iam_member.vm_reports_release["main"].topic == "ge-dev-main-release-reports"
+      && google_pubsub_topic_iam_member.vm_reports_release["zero"].topic == "ge-dev-zero-release-reports"
+      && google_pubsub_topic_iam_member.vm_reports_release["main"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
     )
-    error_message = "A wait on one VM never takes the other VM's report."
+    error_message = "Each VM publishes only to its own report topic, so neither can send the other's report."
   }
   assert {
     condition = (
