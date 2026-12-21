@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from runpy import run_path
 from typing import Any
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
@@ -164,3 +164,16 @@ def test_fork_publication_installs_read_keys_after_the_enum_commit(
     )
     migration["downgrade"]()
     assert operations.execute.call_args.args[0] == _executed("upgrade", monkeypatch)[15]
+
+
+@pytest.mark.parametrize("copies", [0, 2])
+def test_fork_publication_requires_one_returned_fork_anchor(copies: int) -> None:
+    """A missing or duplicated clause must stop the migration before any DDL."""
+    previous = _older("20261208_member_access_keys.py", "TASK_KEYS")
+    anchor = "        OR EXISTS (SELECT 1 FROM task_run_returns x"
+    changed = previous.replace(anchor, anchor * copies)
+    with (
+        patch("runpy.run_path", return_value={"TASK_KEYS": changed}),
+        pytest.raises(RuntimeError, match="task_run_returns"),
+    ):
+        run_path(str(_VERSIONS / "20261221_public_fork.py"))
