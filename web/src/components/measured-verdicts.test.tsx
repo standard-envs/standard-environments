@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { ComparisonVerdict } from "@/data/comparison-verdicts";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 import { ComparisonVerdicts, MeasuredRows } from "./measured-verdicts";
 
@@ -29,7 +30,7 @@ function withClient(ui: React.ReactNode) {
   return <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("prints the smallest gap the run could have seen beside no detectable change", () => {
   render(<MeasuredRows rows={[row({ verdict: "no_change", delta: 0.01, ciLow: -0.2, ciHigh: 0.22 })]} />);
@@ -82,4 +83,44 @@ it("keeps only the asked run's rows", async () => {
   </>));
   expect(await within(screen.getByTestId("asked")).findByText("Mean reward: Improved")).toBeInTheDocument();
   expect(screen.getByTestId("other")).toBeEmptyDOMElement();
+});
+
+it("refreshes an empty comparison once for sibling verdicts and ignores ordinary run changes", async () => {
+  vi.useFakeTimers();
+  installFakeEventSource();
+  const { client, Wrapper } = liveWrapper();
+  const other = ["comparison-verdicts", "another-reader", "c1"];
+  client.setQueryData(other, []);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json([wire()])));
+  render(<Wrapper>
+    <ComparisonVerdicts groupIds={["g1"]} comparisonId="c1" only="g1" />
+    <ComparisonVerdicts groupIds={["g2"]} comparisonId="c1" only="g2" />
+  </Wrapper>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(streamSubjects()).toEqual(["run_group_verdicts:g1", "run_group_verdicts:g2"]);
+  await act(async () => { emitChange(["run_group:g2"]); await vi.advanceTimersByTimeAsync(1); });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("Mean reward: Improved")).toBeNull();
+  await act(async () => { emitChange(streamSubjects()); await vi.advanceTimersByTimeAsync(1); });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Mean reward: Improved")).toBeInTheDocument();
+  expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+});
+
+it.each(["comparison", "group"])("re-reads only the affected verdict query when keyed by %s", async (key) => {
+  vi.useFakeTimers();
+  installFakeEventSource();
+  const { Wrapper } = liveWrapper();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([])));
+  render(<Wrapper>
+    {key === "comparison" ? <>
+      <ComparisonVerdicts groupIds={["g1"]} comparisonId="c1" />
+      <ComparisonVerdicts groupIds={["g3"]} comparisonId="c2" />
+    </> : <ComparisonVerdicts groupIds={["g1", "g3"]} />}
+  </Wrapper>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  vi.mocked(fetch).mockClear();
+  await act(async () => { emitChange(["run_group_verdicts:g1"]); await vi.advanceTimersByTimeAsync(1); });
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([expect.stringContaining("/run-groups/g1/verdicts")]);
 });

@@ -71,6 +71,7 @@ LIVE_KINDS: dict[
     "trial": "sync",
     "run_group": "sync",
     "run_group_retry": "sync",
+    "run_group_verdicts": "sync",
     "analysis": "rest",
     "benchmark_analyses": "rest",
     "harbor_checks": "rest",
@@ -408,8 +409,12 @@ REST_READS: dict[
 
 
 #: Kinds decided by another kind's read rule: `job_stage:` is readable when its job is,
-#: `run_group_retry:` when its group is.
-SAME_RULE: dict[str, str] = {"job_stage": "job", "run_group_retry": "run_group"}
+#: retry and verdict notices when their group is.
+SAME_RULE: dict[str, str] = {
+    "job_stage": "job",
+    "run_group_retry": "run_group",
+    "run_group_verdicts": "run_group",
+}
 
 
 def _names_id(key: str) -> bool:
