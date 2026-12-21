@@ -26,3 +26,10 @@
   status: pass
   method: "Read Following app context against web/src/lib/docs-context.tsx, docs-targets.ts, and docs-context.test.tsx; the rest of the note was not re-read."
   details: "Extended DocsProvider.showInApp same-path query comparison to include tab beside section and pointed tasks-table and tasks-forks to /tasks?section=tasks."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "antigravity/sta-1108"
+  at: "2026-12-21T15:27:16.012728Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0072 against tasks-sections.ts, tasks-surface.tsx, benchmarks-pane.tsx, organization-work.tsx, page.tsx, docs-context.tsx, and docs-targets.ts."
+  details: "Added ADR-0072 documenting the /tasks left-sidebar navigation, category sub-tabs, and split My organization architecture agreed in STA-1106."
