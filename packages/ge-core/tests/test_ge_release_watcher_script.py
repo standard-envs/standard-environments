@@ -177,7 +177,7 @@ raise SystemExit(rc)
 
 BUCKET = f"{PROJECT}-main-vm-release"
 TOKEN = "ya29.fake-runtime-token"
-REPORT_TOPIC = f"projects/{PROJECT}/topics/ge-dev-release-reports"
+REPORT_TOPIC = f"projects/{PROJECT}/topics/ge-dev-main-release-reports"
 CHANGES = f"projects/{PROJECT}/subscriptions/ge-dev-main-release-changes"
 STARTED = "2026-12-17T10:00:00.000000000Z"
 

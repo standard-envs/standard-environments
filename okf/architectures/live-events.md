@@ -1812,8 +1812,9 @@ authorization and durable evidence rules.
   from the generation of its last healthy apply while `release.conf` and `compose.yaml` are
   unchanged, so a restart reads 304 rather than applying the running release again;
   `startup.sh` drops that record at boot, since it does not cover the env files a boot
-  rewrites. The agents publish each outcome to `ge-dev-release-reports` with a `vm` attribute
-  (and `generation` on the main VM). A report Pub/Sub refuses is sent again. The main VM keeps
+  rewrites. The agents publish each outcome (with `generation` on the main VM) to their own VM's
+  topic, `ge-dev-main-release-reports` or `ge-dev-zero-release-reports`, which only that VM's
+  account may publish to, so neither can send the other's report (2026-12-21). A report Pub/Sub refuses is sent again. The main VM keeps
   it in `release.owed` until a pass sends it (one it cannot write there is published once without being kept),
   and Zero's next pass publishes what it runs. Every `curl` in both agents and `set-release.sh`
   goes through one `request` function per script that adds a one-shot deadline (`--max-time`):
