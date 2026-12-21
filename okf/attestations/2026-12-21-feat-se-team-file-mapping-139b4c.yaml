@@ -40,3 +40,24 @@
   status: pass
   method: "Compared guide blocks and the team paragraph in llms.txt with the CLI push, restore and version paths. Read the affected sections of the notes only. No hosted trial or docs deployment."
   details: "Explain how a package contributes one version and keeps local overrides."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:08:45.382154Z"
+  kind: reread
+  status: pass
+  method: "Compared _push.staged and _task_archive against repo_manifest, version_plugins and the shared CLI boundary. Verified committed Git blob selection, generated stamps, two distinct task identities and 11-seat previews on dev. Other CLI commands were not reread."
+  details: "The launcher collection reads committed files through Git and keeps the shared code in ge-cli-core."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:08:45.382154Z"
+  kind: reread
+  status: pass
+  method: "Compared _push.staged and _task_archive against repo_manifest, version_plugins and the shared CLI boundary. Verified committed Git blob selection, generated stamps, two distinct task identities and 11-seat previews on dev. Other CLI commands were not reread."
+  details: "The launcher collection reads committed files through Git and keeps the shared code in ge-cli-core."
+- note: "okf/adrs/adr-0028-task-archive-downloads.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:08:46.750426Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for archive download dependencies on the CLI packaging ADR. No change to the download endpoint. Did not reread the entire ADR or the storage layer."
+  details: "CLI restores wrappers in private staging after archive validation."

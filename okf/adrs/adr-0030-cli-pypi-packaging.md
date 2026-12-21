@@ -209,7 +209,9 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
       rules in the test and solution folders (to a link's in-task target too);
     - keeping a link as an entry and never descending through it;
     - then filtering by `.gitignore` or Harbor's default ignores, sorted by path.
-    `se push` uses it and adds `.gitignore`. `packages/ge-cli-core/tests/test_publishable_files.py`
+    Ordinary `se push` uses it and adds `.gitignore`. For a committed launcher
+    collection (ADR-0073), Git supplies the files and `ge_cli_core.repo_manifest`
+    maps them into the archive without a Harbor dependency. `packages/ge-cli-core/tests/test_publishable_files.py`
     compares it with Harbor's own selector on every kind of entry.
   - The API's digest collector, `bundles.collect_hashed_files`, is left as it is. It already
     differs from Harbor's selector in four ways:
