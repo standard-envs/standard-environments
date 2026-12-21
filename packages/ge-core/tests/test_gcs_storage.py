@@ -2713,3 +2713,43 @@ async def test_cancel_during_file_hash_waits_before_source_cleanup(
         with pytest.raises(asyncio.CancelledError):
             await task
     assert drained
+
+
+@pytest.mark.parametrize("registered_first", [True, False])
+async def test_same_key_writers_keep_distinct_retry_budgets(
+    monkeypatch: pytest.MonkeyPatch,
+    registered_first: bool,
+) -> None:
+    """The first caller cannot impose its retry policy on another context."""
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    client.bucket(BUCKET).failures["upload"] = [_read_timeout(), _read_timeout()]
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    upload = storage._upload_bytes
+
+    async def blocked(*args):
+        """Let both callers request the same key before releasing either upload."""
+        entered.set()
+        await release.wait()
+        return await upload(*args)
+
+    monkeypatch.setattr(storage, "_upload_bytes", blocked)
+
+    async def write(registered):
+        """Only the registered caller delegates retries to the executor."""
+        if registered:
+            with storage.single_attempt():
+                return await storage.put_bytes(b"shared")
+        return await storage.put_bytes(b"shared")
+
+    async with asyncio.timeout(0.8):
+        first = asyncio.create_task(write(registered_first))
+        await entered.wait()
+        second = asyncio.create_task(write(not registered_first))
+        await asyncio.sleep(0)
+        release.set()
+        one, two = await asyncio.gather(first, second, return_exceptions=True)
+    registered, ordinary = (one, two) if registered_first else (two, one)
+    assert isinstance(registered, requests.exceptions.ReadTimeout)
+    assert ordinary.digest == digest_of(b"shared")

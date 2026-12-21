@@ -70,3 +70,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched upload_concurrency, single_attempt, dataset_upload_deferred, generation proof and predecessor. No changes to the general ObjectStorage contract, sizing settings or bundle downloads. Did not reread the submission, capacity or download notes in full."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:36:03.347135Z"
+  kind: reread
+  status: pass
+  method: "Checked immutable conditional creates and the GCS concurrency section against both SharedUploads entry points. Reproduced both caller orders with distinct retry budgets and ran 181 GCS tests. Did not recheck unrelated retention behavior or live buckets."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:36:03.347135Z"
+  kind: reread
+  status: pass
+  method: "Checked immutable conditional creates and the GCS concurrency section against both SharedUploads entry points. Reproduced both caller orders with distinct retry budgets and ran 181 GCS tests. Did not recheck unrelated retention behavior or live buckets."

@@ -362,6 +362,7 @@ class GcsStorage:
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads = SharedUploads()
+        self._attempt_uploads = SharedUploads()
         self._single_attempt = ContextVar[bool]("single_attempt", default=False)
         self._receipts: ContextVar[Callable[[str, int], Awaitable[None]] | None] = (
             ContextVar("gcs_upload_receipts", default=None)
@@ -491,6 +492,11 @@ class GcsStorage:
                 if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
                 time.sleep(0.05 * (2**attempt))
+
+    @property
+    def _active_uploads(self) -> SharedUploads:
+        """Coalesce writers with matching retry budgets under one semaphore."""
+        return self._attempt_uploads if self._single_attempt.get() else self._uploads
 
     @property
     def upload_attempts(self) -> int:
@@ -775,7 +781,7 @@ class GcsStorage:
             async with self._object_uploads:
                 return await self._upload_bytes(digest, data, content_type)
 
-        created = await self._uploads.create(digest, upload, claim=newly_stored)
+        created = await self._active_uploads.create(digest, upload, claim=newly_stored)
         if record := self._receipts.get():
             await record(digest, len(data))
         size = len(data) if not newly_stored or created else 0
@@ -797,7 +803,7 @@ class GcsStorage:
             async with self._object_uploads:
                 return await self._upload_file(digest, source, size, content_type)
 
-        created = await self._uploads.create(
+        created = await self._active_uploads.create(
             digest, upload, claim=newly_stored, retain_source=True
         )
         return (

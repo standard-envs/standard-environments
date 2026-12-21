@@ -131,8 +131,10 @@ directory materialisation bound and the default upload limit are unchanged.
 
 `GE_STORAGE__UPLOAD_CONCURRENCY` (default 32) limits concurrent GCS file and
 byte writes on each adapter. Standalone files, layered files and manifests
-share the slots. Callers writing the same digest share one transfer and one
-slot through the presence probe, retries and receipt check. A separate
+share the slots. Callers writing the same digest with the same retry policy share one
+transfer and one slot through the presence probe, retries and receipt check.
+A single-attempt writer and an ordinary writer use separate conditional
+writes under the same slot limit. Neither can change the other's retries. A separate
 semaphore of the same size limits temporary layer copies across tree walks.
 The HTTP pool still limits provider calls independently.
 Legacy full dataset publication calls `all_exist` once for all declared digests. GCS checks exact object names in metadata batches of up to 100 requests. Local CAS stats the paths off the event loop. Sparse publication also supplies every declared size. GCS requests `size` in the same batches and local CAS compares the same stat results. Absence or a size mismatch returns false. Incomplete results, malformed required metadata and provider failures surface as errors.
