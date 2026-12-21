@@ -139,8 +139,8 @@ source build and adds nothing to an agent's setup hosts, which reach PyPI alread
 `INSTALLER_HOSTS`; `mode = "none"` builds stay offline. The Hub is
 third-party public content that build steps reach without credentials, unlike
 `storage.googleapis.com`, which serves every customer's bucket and so stays the task's to list. Only
-`TaskImageBuilder` turns on `BuildNetwork(platform_hosts=True)`, and not for `mode = "none"`, so an
-offline daemon reaches registries only. `TaskImageBuilder` is the only builder of this
+`TaskImageBuilder` turns on `BuildNetwork(platform_hosts=True)`, and an offline task
+builds without this network at all (below). `TaskImageBuilder` is the only builder of this
 network since Skill2Env's creator was removed on 2026-11-21.
 
 An approved package host is trusted to serve content; this is not TLS interception
@@ -148,7 +148,8 @@ or a guarantee that a third-party package server itself has immutable content.
 
 Use `mode = "none"` with omitted or empty `allowed_hosts` to keep Dockerfile
 `RUN` instructions offline. The daemon may fetch only approved immutable image
-references through a registry-only public-address allowlist. Docker Hub uses its
+references, held to them by the source policy rather than by this network. For allowlist
+tasks those fetches go through a registry-only public-address allowlist. Docker Hub uses its
 exact registry, token and blob transport hosts; another approved registry gets its
 companion row's token and layer hosts, and nothing more. Non-Docker-Hub registry authorities may name port 80 or 443; the proxy policy receives only the DNS hostname and preserves the exact image approval. Docker Hub references must omit explicit ports; other registry ports are refused as well. Shared validation also rejects offline RUN network flags other than none. External frontends are refused for
 offline builds. Missing and unsupported policies fail admission and builder

@@ -922,6 +922,29 @@ async def test_an_offline_task_builds_once_into_the_daemon_store(tmp_path, monke
 
 
 @pytest.mark.asyncio
+async def test_an_offline_close_removes_its_tags_and_no_builder(tmp_path, monkeypatch):
+    """An offline build has no builder or network to release; close removes its tags."""
+    sources = inspect_image_sources(offline_source_task(tmp_path / "task"))
+    builder = TaskImageBuilder(sources, "tests", tmp_path / "events.jsonl")
+    calls = []
+
+    async def command(*args, **kwargs):
+        """Record each command; every built tag is present until removed."""
+        calls.append(args)
+        if args[:3] == ("image", "ls", "--quiet"):
+            return "sha256:" + "a" * 64
+        return network_command_result(args)
+
+    monkeypatch.setattr(builder, "command", command)
+    await builder.build(10)
+    tags = sorted(builder.images.values())
+    await builder.close()
+    assert not any(call[:2] in {("buildx", "rm"), ("network", "rm")} for call in calls)
+    assert sorted(call[2] for call in calls if call[:2] == ("image", "rm")) == tags
+    assert len(tags) == 2 and builder.images == {}
+
+
+@pytest.mark.asyncio
 async def test_offline_runs_keep_approved_registry_fetches_separate(
     tmp_path, monkeypatch
 ):

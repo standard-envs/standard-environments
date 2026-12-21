@@ -12,3 +12,10 @@
   status: pass
   method: "Read the mode none paragraph against TaskImageBuilder.builder, build and build_recipe and source_approval.build_source_policy; on beast an unapproved FROM is denied by EXPERIMENTAL_BUILDKIT_SOURCE_POLICY on the default builder and a sibling tag builds once allowed. The enforcement and cleanup sections were not re-read."
   details: "Offline tasks build on the daemon's default builder with --network none; bases pulled by the daemon, held to approved digests by the source policy."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/sta-1103-single-store-build"
+  at: "2026-12-21T11:30:31.542385Z"
+  kind: reread
+  status: pass
+  method: "Re-read the allowlist-hosts and mode none paragraphs against TaskImageBuilder.build and daemon_policy after review: an offline task builds without BuildNetwork, its bases held by the source policy; allowlist fetches keep the registry-only proxy. Enforcement and cleanup sections not re-read."
+  details: "Removed the claim that an offline daemon reaches registries only through the build network."

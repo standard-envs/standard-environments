@@ -30,7 +30,8 @@ A `docker-container` builder keeps every layer in its own store and loads a seco
 
 - **Base pulls.** The daemon pulls approved bases on the VM's own network, not through the registry-only build proxy. `EXPERIMENTAL_BUILDKIT_SOURCE_POLICY` still holds every base to its approved digest on the default builder: an unapproved `FROM` is denied (checked on Docker 29.10.1, buildx 0.39.1). Batch VMs already allow all egress (`ge-batch-allow-egress`), so no allowlist row is needed.
 - **RUN steps.** These stay offline, as before (`--network none`).
-- **Limits.** The `cpus` and `memory_mb` limits a `docker-container` builder took no longer apply to these builds. The VM is the job's own.
+- **Limits.** The `cpus` and `memory_mb` limits a `docker-container` builder took no longer apply to these builds. That matches every Dockerfile task Harbor builds itself with `docker compose build`, on the same builder.
+- **Build cache.** The default builder's cache stays with the daemon after the image is removed. A single-stage build leaves nothing beside its image: the CyBench spike held the same 51.98 GiB it peaked at. A multi-stage build keeps its earlier stages until the daemon's builder GC frees them. A Batch VM runs one job, so another task never reads that cache there. It is not pruned, because a global prune would also clear other builds' cache on a shared daemon.
 
 ## Not covered
 

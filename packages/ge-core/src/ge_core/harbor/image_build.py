@@ -534,8 +534,12 @@ class TaskImageBuilder:
             # on its own 120 s timeout, and a stalled registry would stall the build's
             # own pulls from it anyway; spending the budget here would fail a build the
             # mirror can still serve (test_a_stalled_size_read_keeps_the_mirror_...).
+            # Review note: offline tasks too. The daemon's own pulls go through the same
+            # Artifact Registry mirror, whose 9.9 GiB request limit is the reason.
             await self.unmirror_oversized()
             async with asyncio.timeout(timeout):
+                # Review note: no cpus/memory limit on the default builder, as for every
+                # Dockerfile task Harbor builds itself with `docker compose build`.
                 if not self.offline_runs:
                     await self.create_builder()
                 setup_complete = True
@@ -812,6 +816,9 @@ class TaskImageBuilder:
             dependency = self.sources.aliases.get(dep)
             if dependency and self.offline_runs:
                 # Docker's builder reads the sibling from the daemon's store by its tag.
+                # Review note: a tag, not a digest. Retagging needs the daemon socket,
+                # which is root on the host; the classic image store was not checked for
+                # resolving a local image by digest, so a pin could fail there.
                 local = "docker-image://" + normalized_image(
                     self.images[dependency.key]
                 )
