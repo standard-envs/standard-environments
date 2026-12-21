@@ -134,8 +134,10 @@ workers use that capacity with their explicit worker credentials.
 Regression checks verify a capacity of 1000 on the actual HTTPS adapters of
 application storage, KMS vault objects and the Batch-bucket sweep client.
 
-Every GCS call has a 30 s timeout and up to four attempts with 50/100/200 ms
-backoff. Provider 5xx and 429 answers, and transport failures (a requests
+Every GCS call has a 30 s timeout and up to four attempts, each backing off with
+full jitter over a 50/100/200 ms ceiling (`_backoff_delay`) so concurrent
+per-object retries do not realign and re-trip an upstream burst filter in
+lockstep. Provider 5xx and 429 answers, and transport failures (a requests
 timeout, a dropped or reset connection, a truncated chunked body, and a token
 refresh that loses the network, google-auth's `TransportError`, or the `RefreshError` that
 compute-engine credentials wrap it in on a VM), are retried; anything else surfaces at once,
