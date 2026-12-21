@@ -135,7 +135,7 @@ def _principal() -> Principal:
 
 
 def _validated_import(
-    *, with_task: bool = True, standalone: ValidatedObjectSnapshot | None = None
+    *, with_task: bool = True, standalone: tuple[ValidatedObjectSnapshot, ...] = ()
 ) -> ValidatedDatasetImport:
     """Build a compact real manifest and task snapshot for publisher tests."""
     task = TaskRecord(
@@ -180,7 +180,7 @@ def _validated_import(
         ),
         format_version="ge.harbor-dataset-manifest/v1",
         harbor=HarborRecord(version="0.1.0", source_commit=None),
-        objects=[standalone.record] if standalone is not None else [],
+        objects=[item.record for item in standalone],
         provenance=ProvenanceRecord(
             upstream="urn:ge:test:publisher",
             license_expression="UNKNOWN",
@@ -199,7 +199,7 @@ def _validated_import(
         if with_task
         else (),
         components=(),
-        objects=(standalone,) if standalone is not None else (),
+        objects=standalone,
     )
 
 
@@ -622,7 +622,7 @@ async def test_upload_unwraps_a_wrong_standalone_object_receipt() -> None:
     )
     validated = _validated_import(
         with_task=False,
-        standalone=ValidatedObjectSnapshot(record, Path("unused-object")),
+        standalone=(ValidatedObjectSnapshot(record, Path("unused-object")),),
     )
     storage = AsyncMock()
     storage.put_bytes.return_value = StoredObject(
@@ -630,6 +630,7 @@ async def test_upload_unwraps_a_wrong_standalone_object_receipt() -> None:
         size_bytes=len(validated.manifest_bytes),
         content_type=publish_service.MANIFEST_CONTENT_TYPE,
     )
+    storage.upload_concurrency = 4
     storage.put_file.return_value = StoredObject(
         digest=OTHER_DIGEST,
         size_bytes=record.size_bytes,
@@ -876,3 +877,59 @@ async def test_publish_locked_keeps_manifest_source_published_at_without_sibling
     assert len(publications) == 1
     assert publications[0].source_published_at == manifest_date
     session.scalar.assert_not_awaited()
+
+
+async def test_publish_bounds_standalone_workers_and_orders_receipts() -> None:
+    """The 2,000-object TestPrism case needs only four workers at concurrency four."""
+    objects = tuple(
+        ValidatedObjectSnapshot(
+            ObjectRecord(
+                digest=digest_bytes(i.to_bytes(2)),
+                kind="blob",
+                content_type="application/octet-stream",
+                size_bytes=2,
+            ),
+            Path(str(i)),
+        )
+        for i in range(2000)
+    )
+    validated = _validated_import(with_task=False, standalone=objects)
+    workers = set()
+    active = peak = 0
+
+    async def put_file(
+        source: Path, *, expected_digest: str, content_type: str
+    ) -> StoredObject:
+        """Yield so every worker can start before the first receipt arrives."""
+        nonlocal active, peak
+        workers.add(asyncio.current_task())
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0)
+        active -= 1
+        return StoredObject(
+            digest=expected_digest, size_bytes=2, content_type=content_type
+        )
+
+    storage = Mock(upload_concurrency=4, put_file=put_file)
+    storage.put_bytes = AsyncMock(
+        return_value=StoredObject(
+            digest=validated.manifest_digest,
+            size_bytes=len(validated.manifest_bytes),
+            content_type=publish_service.MANIFEST_CONTENT_TYPE,
+        )
+    )
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=storage,
+        session_scope=_no_session,
+        allow_legacy_unclassified=True,
+    )
+    uploaded = await publisher.upload(
+        validated, PublicationPrecheck(duplicate=False, components=())
+    )
+    assert peak == 4
+    assert len(workers) == 4
+    assert [item.digest for item in uploaded.objects] == sorted(
+        item.record.digest for item in objects
+    )

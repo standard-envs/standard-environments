@@ -127,7 +127,7 @@ class StorageSettings(BaseModel):
     signing_service_account: str | None = None
     #: HTTPS connections per GCS host and the adapter's concurrent-call bound.
     http_pool_size: int = Field(default=DEFAULT_HTTP_POOL_SIZE, gt=0)
-    #: How many objects a layered upload or a publish's presence check has in flight.
+    #: Concurrency for standalone files, layered files and presence checks.
     #:
     #: Measured on the 480-member APEX publication: the uploader put one object
     #: at a time and moved 11.3 GB in 28 minutes, which is ~7 MB/s on a

@@ -8,7 +8,7 @@ import base64
 import contextvars
 import hashlib
 import io
-from collections.abc import AsyncGenerator, Callable, Coroutine
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
@@ -31,6 +31,27 @@ UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
 #: Objects a caller may have in flight at once, unless `StorageSettings` says otherwise.
 DEFAULT_UPLOAD_CONCURRENCY = 32
 _UPLOAD_CHUNK_QUANTUM = 256 * 1024
+
+
+async def upload_ordered[T, R](
+    items: Sequence[T], upload: Callable[[T], Awaitable[R]], concurrency: int
+) -> list[R]:
+    """Share one iterator across upload workers and return receipts in input order."""
+    pending = enumerate(items)
+    receipts: dict[int, R] = {}
+
+    async def worker() -> None:
+        """Claim the next item only after the previous upload finishes."""
+        for index, item in pending:
+            receipts[index] = await upload(item)
+
+    async with asyncio.TaskGroup() as group:
+        workers = [
+            group.create_task(worker()) for _ in range(min(concurrency, len(items)))
+        ]
+    for task in workers:
+        task.result()  # TaskGroup alone does not propagate a cancelled child.
+    return [receipts[index] for index in range(len(items))]
 
 
 @dataclass

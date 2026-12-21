@@ -2551,3 +2551,30 @@ async def test_counted_follower_of_a_full_size_upload_gets_the_creation() -> Non
     assert regular.size_bytes == len(data)
     assert sorted([first.size_bytes, second.size_bytes]) == [0, len(data)]
     assert len(client.bucket(BUCKET).upload_calls) == 1
+
+
+@pytest.mark.parametrize("limit", [1, 4])
+async def test_standalone_and_layered_files_share_upload_slots(
+    tmp_path: Path, limit: int
+) -> None:
+    """A layered tree and standalone files on one adapter share the configured limit."""
+    client = FakeStorageClient(delay_seconds=0.005)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, upload_concurrency=limit
+    )
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    files = []
+    for index in range(8):
+        (tree / str(index)).write_bytes(bytes([index]))
+        source = tmp_path / str(index)
+        payload = bytes([index + 8])
+        source.write_bytes(payload)
+        files.append((source, digest_of(payload)))
+    async with asyncio.timeout(3):
+        await asyncio.gather(
+            storage.put_dir_layered(tree),
+            storage.put_bytes(b"dataset manifest"),
+            *(storage.put_file(path, expected_digest=digest) for path, digest in files),
+        )
+    assert client.bucket(BUCKET).max_active_operations <= limit
