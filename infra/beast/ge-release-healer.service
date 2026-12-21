@@ -10,5 +10,5 @@ WorkingDirectory=%h/ge-release
 # gh is logged in as the owner, the one actor the chain admits.
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/ge-release/.venv/bin/python scripts/release_healer.py
-# A tick takes about 8 s; a hung gh call must not hold the oneshot past the next tick.
+# Bound a hung gh call during an explicit repair.
 TimeoutStartSec=4min

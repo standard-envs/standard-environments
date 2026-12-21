@@ -71,6 +71,8 @@ systemctl() {
       fi
       cat "$GE_RELEASE_STATE/release-pending" >>"$TEST_LOG" ;;
     *'show -p NRestarts'*) printf '0\n' ;;
+    *'is-active --quiet ge-release-healer.timer'*)
+      [[ "${TEST_TIMER_ACTIVE:-1}" == 1 ]] ;;
     *'restart ge-dataset-orchestrator'*)
       [[ "${TEST_RESTART_FAIL:-}" != 1 ]] || return 1 ;;
     *'is-active --quiet ge-dataset-orchestrator'*)
@@ -336,6 +338,67 @@ def test_late_failure_cannot_revive_an_older_release(
     assert waiter.returncode == 0, waiter.stderr
     assert f"checkout --quiet --detach {old}" not in log.read_text()
     assert not pending.exists()
+
+
+def test_release_retires_an_installed_healer_timer(release_box, tmp_path: Path) -> None:
+    """A release stops the existing timer and leaves the service for manual use."""
+    _, log, run = release_box
+    healer = tmp_path / "home/infra/beast/ge-release-healer"
+    healer.parent.mkdir(parents=True)
+    healer.with_suffix(".service").touch()
+    healer.with_suffix(".timer").touch()
+    units = tmp_path / "config/systemd/user"
+    units.mkdir(parents=True)
+    (units / "ge-release-healer.timer").symlink_to(healer.with_suffix(".timer"))
+
+    result = run("", XDG_CONFIG_HOME=str(tmp_path / "config"))
+
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    assert "systemctl <--user stop ge-release-healer.timer>" in calls
+    assert "systemctl <--user disable ge-release-healer.timer>" in calls
+    assert "enable --now ge-release-healer.timer" not in calls
+    assert f"systemctl <--user link {healer}.service>" in calls
+    assert not (units / "ge-release-healer.timer").is_symlink()
+
+
+def test_release_disables_an_inactive_healer_timer(release_box, tmp_path: Path) -> None:
+    """An inactive but enabled timer is disabled without a stop."""
+    _, log, run = release_box
+    timer = tmp_path / "timer"
+    timer.touch()
+    units = tmp_path / "config/systemd/user"
+    units.mkdir(parents=True)
+    (units / "ge-release-healer.timer").symlink_to(timer)
+
+    result = run("", XDG_CONFIG_HOME=str(tmp_path / "config"), TEST_TIMER_ACTIVE="0")
+
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    assert "systemctl <--user stop ge-release-healer.timer>" not in calls
+    assert "systemctl <--user disable ge-release-healer.timer>" in calls
+    assert not (units / "ge-release-healer.timer").is_symlink()
+
+
+@pytest.mark.parametrize("direct_link", [True, False])
+def test_release_removes_dangling_healer_timer_links(
+    release_box, tmp_path: Path, direct_link: bool
+) -> None:
+    """A prior missing unit cannot leave its timer links behind."""
+    _, log, run = release_box
+    units = tmp_path / "config/systemd/user"
+    wants = units / "timers.target.wants"
+    wants.mkdir(parents=True)
+    if direct_link:
+        (units / "ge-release-healer.timer").symlink_to(tmp_path / "missing")
+    (wants / "ge-release-healer.timer").symlink_to(units / "ge-release-healer.timer")
+
+    result = run("", XDG_CONFIG_HOME=str(tmp_path / "config"), TEST_TIMER_ACTIVE="0")
+
+    assert result.returncode == 0, result.stderr
+    assert "systemctl <--user disable ge-release-healer.timer>" not in log.read_text()
+    assert not (units / "ge-release-healer.timer").is_symlink()
+    assert not (wants / "ge-release-healer.timer").is_symlink()
 
 
 def test_apply_listing_failure_preserves_pending_for_systemd_retry(release_box) -> None:

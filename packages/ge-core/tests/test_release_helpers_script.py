@@ -1183,14 +1183,16 @@ def test_a_rollback_to_a_release_without_the_healer_still_restarts(
 
     assert _release(beast, healer).returncode == 0
     log = root / "tools.log"
-    # A release that carries the units links them from its worktree after the restart.
+    # A release that carries the service links it without enabling a timer.
     linked = f"{root}/ge-release/infra/beast/ge-release-healer"
     installed = [call.split(" @ ")[0] for call in log.read_text().splitlines()]
-    assert installed[-3:] == [
-        f"systemctl --user link {linked}.service {linked}.timer",
+    assert installed[-2:] == [
+        f"systemctl --user link {linked}.service",
         "systemctl --user daemon-reload",
-        "systemctl --user enable --now ge-release-healer.timer",
     ]
+    assert not any("enable --now ge-release-healer.timer" in call for call in installed)
+    units_dir = root / "config" / "systemd" / "user"
+    (units_dir / "ge-release-healer.timer").symlink_to(f"{linked}.timer")
     log.write_text("")
     rolled_back = _release(beast, first)
 
@@ -1199,14 +1201,17 @@ def test_a_rollback_to_a_release_without_the_healer_still_restarts(
     assert [call for call in calls if " link " in call] == []
     assert "systemctl --user restart ge-dataset-orchestrator" in calls
     # Codex review: the timer it can no longer run is stopped and unlinked.
-    assert calls[-3:] == [
-        "systemctl --user stop ge-release-healer.timer",
-        "systemctl --user disable ge-release-healer.timer ge-release-healer.service",
-        "systemctl --user daemon-reload",
-    ]
+    assert "systemctl --user stop ge-release-healer.timer" in calls
+    assert "systemctl --user disable ge-release-healer.timer" in calls
+    stop = calls.index("systemctl --user stop ge-release-healer.timer")
+    disable = calls.index("systemctl --user disable ge-release-healer.timer")
+    restart = calls.index("systemctl --user restart ge-dataset-orchestrator")
+    assert stop < disable < restart
+    assert calls[-1] == "systemctl --user daemon-reload"
     assert not (
         root / "config" / "systemd" / "user" / "ge-release-healer.timer"
     ).exists()
+    assert not (units_dir / "ge-release-healer.service").is_symlink()
 
 
 def _bash_version(bash: str) -> str | None:

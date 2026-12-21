@@ -36,7 +36,6 @@ sources:
   - resource: "infra/beast/ge-dataset-orchestrator.service"
   - resource: "infra/beast/env.example"
   - resource: "infra/beast/ge-release-healer.service"
-  - resource: "infra/beast/ge-release-healer.timer"
   - resource: "scripts/release_healer.py"
   - resource: "infra/temporal/tls.sh"
   - resource: "infra/control-plane/dev/main_vm.tf"
@@ -865,19 +864,13 @@ To deploy `main` by hand, run
 starts the migrate job only when a migration is pending, and Deploy follows
 unless `DEPLOY_PAUSED` is `true`.
 
-When `main`'s tip has no successful Build images run once its chain stops, beast's release
-healer repairs it, so a tick or a release can name the tip. It never dispatches Migrate: the
-hourly schedule, a release or a dispatch does that (ADR-0028), and until 2026-12-10 the
-healer dispatched Migrate whenever the tip was not live, which would deploy every merge 20
-minutes after it landed. It dispatches only CI, Build images and the landing deploy, never
-Migrate, so a Migrate run waiting for the `database-migration-dev` reviewer is not repaired by it.
-`ge-release-healer.timer` runs `scripts/release_healer.py` every 5 minutes from
-`~/ge-release`; a tick takes about 8 seconds, and the service stops one at 4 minutes. After
-the orchestrator restarts, `infra/beast/release.sh` links both units from that worktree and
-enables the timer when the released commit has them. A rollback to an older commit stops
-and unlinks the timer, since that commit has no healer to run. Because beast runs the
-released commit's healer, the one live when ADR-0028 merged still dispatches Migrate for
-`main`'s tip once; that deploys the merge carrying it and links the new healer.
+When `main`'s tip has no successful Build images run once its chain stops, start
+`systemctl --user start ge-release-healer.service` on beast to attempt a repair.
+The service runs from `~/ge-release` and stops at 4 minutes. `infra/beast/release.sh`
+stops and disables the old timer before checkout, removes its links, and links the
+one-shot service when present. No timer starts it. The healer dispatches CI, Build images
+or landing deploys, not Migrate; the hourly schedule, a release or a dispatch starts
+Migrate (ADR-0028). A Migrate run waiting for review is not repaired by the healer.
 
 The healer acts only when `main`'s tip has a green push CI by actor `130847618` and no
 CI or Build run is still moving. A run counts as moving while a job is unfinished, it waits
@@ -890,13 +883,13 @@ through beast's `gh` login, chosen by where the chain stopped:
 | --- | --- |
 | No Build images run (a lost CI event) | Re-run the tip's CI run, whose completion starts Build |
 | Build images failed or was cancelled | Re-run that Build run |
-| Build still open after its jobs ended | Nothing; the next tick judges it once GitHub closes it |
+| Build still open after its jobs ended | Nothing; start the service again once GitHub closes it |
 | Build images succeeded | Nothing; a release ships it |
 
 The healer repairs each workflow at most once per commit. It records each repair under the
 worktree's `.ge-data/release-healer/`, because a re-run can appear late. A second failure is
 in the journal for the owner. Just before sending, the healer re-reads `main`'s tip and
-sends nothing if it moved, so the next tick judges again. `DEPLOY_PAUSED` does not stop a
+sends nothing if it moved; start the service again to judge the new tip. `DEPLOY_PAUSED` does not stop a
 CI or Build repair, since neither workflow reads it; it holds only the landing dispatch
 below, and an unset variable reads as not paused, as in the
 workflows. A tip with no push CI is only logged. The landing site gets its own rule, since
@@ -1049,7 +1042,7 @@ commit, which can predate the helper), `gcloud`, `uv`, or the other calls in
 `build_hosted_image.py`. A plan takes the state lock too, and a lock a dropped try leaves
 held stays held with or without the retry. Two `gh` callers stay bare:
 `hosted_build_record.py` (a failed read already rebuilds on misses, and its zip read is
-binary) and `release_healer.py` (its next five-minute tick is the retry). A test lists
+binary) and `release_healer.py` (an operator can start the service again). A test lists
 every file that calls `gh`, so a new caller is wrapped or named with its reason. The
 incidents behind it were Deploy 46799254696 (two attempts) and Build images 46801298160 on
 2026-12-02 (STA-198); the issue puts beast on Wi-Fi only, which was not re-checked here.
@@ -1064,7 +1057,7 @@ a release of the replacement through Migrate and Deploy using its own titled SHA
 
 When a stage fails, read its failing step (`gh run view <id> --log-failed`) and check
 whether a newer release already superseded it, then act under the rules above. A failed
-Build is re-run (the healer does it for `main`'s tip), and the release then names a built
+Build is re-run (the explicitly started healer can do it for `main`'s tip), and the release then names a built
 commit; a release of an unbuilt or off-main commit stops at Migrate's preflight, and a new release
 of a built commit replaces it. A failed migration
 follows [approved migrations](approved-database-migrations.md) (a rerun of its failed run

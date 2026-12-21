@@ -108,10 +108,11 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    `gh workflow run deploy.yml -f release=<sha>`. `DEPLOY_PAUSED` stops a tick's or a
    release's Migrate as it stopped a merge's; a dispatch still runs so Deploy records the
    pause and stops.
-7. **Beast's release healer repairs only CI and Build images.** It re-runs a lost or
-   failed Build for `main`'s tip so a release can name it, and no longer dispatches
-   Migrate when the tip is not live, which would deploy every merge 20 minutes late.
-   `DEPLOY_PAUSED` no longer stops that repair, since CI and Build never read it.
+7. **Beast's release healer runs explicitly.** Start it with
+   `systemctl --user start ge-release-healer.service` for now; TIMER-EVENTS tracks an
+   event-driven replacement. It can re-run an eligible CI or Build for `main`'s tip
+   and dispatch a missing landing deploy. It does not dispatch Migrate.
+   `DEPLOY_PAUSED` holds the landing dispatch, not CI or Build repair.
 8. **An hourly tick ships `main`'s built tip** (recommended defaults taken 2026-12-11, hourly since 2026-12-14;
    STA-582 / run 12-10-26-mac-i).
    `migrate-database.yml` adds `schedule: [{cron: "23 * * * *"}]`: UTC, around the
