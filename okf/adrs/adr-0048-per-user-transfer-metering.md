@@ -90,14 +90,15 @@ the conversation ID as their `attempt` subject, and analysis reports use the tri
 
    On close, the worker stores the four VM-reported scalar totals (`cas_read_bytes`,
    `registry_pull_bytes`, `net_rx_bytes`, `net_tx_bytes`) on `compute_usage_measurements`
-   as untrusted observations through the existing measurement path, normalizing values
-   above signed 64-bit `BIGINT` (`2**63 - 1`) to `None` so a bad observation cannot roll
-   back a compute close (STA-987). It emits no `transfer_usage_events` or transfer
-   charges from them: the shared Batch VM identity can overwrite `jobs/` objects and a
-   privileged VM controls its own usage file (TM-27, [ADR-0036](adr-0036-gcp-batch-job-write-isolation.md)),
-   so collection stays separate from authorization to bill. Phase counter collection is
-   tracked in STA-988, and VM transfer billing awaits an authenticated source outside
-   the privileged VM (STA-987-AUTH).
+   as untrusted observations through the existing measurement path, normalizing transfer
+   byte values above signed 64-bit `BIGINT` (`2**63 - 1`) to `None` so an out-of-range
+   transfer byte observation cannot roll back a compute close (STA-987). It emits no
+   `transfer_usage_events` or transfer charges from them: the shared Batch VM identity
+   can overwrite `jobs/` objects and a privileged VM controls its own usage file (TM-27,
+   [ADR-0036](adr-0036-gcp-batch-job-write-isolation.md)), so collection stays separate
+   from authorization to bill. Phase counter collection is tracked in STA-988, and VM
+   transfer billing awaits an authenticated source outside the privileged VM
+   (STA-987-AUTH).
 
    BuildKit plain progress yields [layer candidates](../architectures/per-task-image-builds.md)
    with unknown delivery (STA-985, STA-1006). An ingest offset may include a
