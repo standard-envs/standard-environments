@@ -147,7 +147,9 @@ export function TaskRunExpansion({
   useEffect(() => {
     if (!active || ready || !containerRef.current || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) setActivatedBy("visible");
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setActivatedBy((current) => (current === "none" ? "visible" : current));
+      }
     }, { rootMargin: EXPANSION_ROOT_MARGIN });
     observer.observe(containerRef.current);
     return () => observer.disconnect();
@@ -176,6 +178,7 @@ export function TaskRunExpansion({
       loadPage={loadPage}
       includeHistory={includeHistory}
       active={active}
+      deferred={defer}
       restoreFocus={activatedBy === "focus"}
     />
   );
@@ -189,6 +192,7 @@ function TaskRunExpansionBody({
   loadPage,
   includeHistory,
   active,
+  deferred,
   restoreFocus,
 }: {
   taskId: string;
@@ -197,6 +201,7 @@ function TaskRunExpansionBody({
   loadPage?: TaskRunPageLoader;
   includeHistory: boolean;
   active: boolean;
+  deferred: boolean;
   restoreFocus: boolean;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
@@ -318,22 +323,22 @@ function TaskRunExpansionBody({
     return () => document.removeEventListener("focusin", onFocusIn);
   }, [phase]);
 
-  if (replica === ZERO_PENDING && !folded) {
-    return <div ref={loadingTarget} tabIndex={-1} className="min-h-48"><p className="text-faint">loading…</p></div>;
-  }
+  /** Wrap deferred/focus-restored loading copy so height and keyboard position survive until rows mount. */
+  const renderLoading = () => (deferred || restoreFocus
+    ? <div ref={restoreFocus ? loadingTarget : undefined} tabIndex={restoreFocus ? -1 : undefined} className={deferred ? "min-h-48" : undefined}><p className="text-faint">loading…</p></div>
+    : <p className="text-faint">loading…</p>);
+
+  /** Wrap terminal status messages in a focus target only when carrying keyboard focus from a deferred shell. */
+  const renderOutcome = (content: ReactNode) => (restoreFocus
+    ? <div ref={outcomeTarget} tabIndex={-1}>{content}</div>
+    : content);
+
+  if (replica === ZERO_PENDING && !folded) return renderLoading();
   // A revoked grant is final for the page: sibling reads show unavailable rather than read REST for it.
-  if (revoked) {
-    return <div ref={outcomeTarget} tabIndex={-1}><p className="text-faint">Graded runs unavailable.</p></div>;
-  }
-  if (error && !pages) {
-    return <div ref={outcomeTarget} tabIndex={-1}><p role="alert" className="text-err">{error.message}</p></div>;
-  }
-  if (reading && pages?.[0] === null) {
-    return <div ref={outcomeTarget} tabIndex={-1}><p className="text-faint">Graded runs unavailable.</p></div>;
-  }
-  if (reading && !pages) {
-    return <div ref={loadingTarget} tabIndex={-1} className="min-h-48"><p className="text-faint">loading…</p></div>;
-  }
+  if (revoked) return renderOutcome(<p className="text-faint">Graded runs unavailable.</p>);
+  if (error && !pages) return renderOutcome(<p role="alert" className="text-err">{error.message}</p>);
+  if (reading && pages?.[0] === null) return renderOutcome(<p className="text-faint">Graded runs unavailable.</p>);
+  if (reading && !pages) return renderLoading();
   // Only a REST-fed expansion reads its pages; a replica's answer replaces them, flags included.
   const loaded = reading ? (pages ?? []).filter((page): page is TaskRunBatchPage => page !== null) : [];
   // An offset continuation can repeat a job a new run shifted across pages; the table takes each job once.

@@ -621,3 +621,36 @@ it("pauses deferred observers while the Tasks tab is hidden and resumes on retur
   observer.intersect(3);
   expect(await within(screen.getByTestId("row-task-1")).findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
 });
+
+it("keeps focus restoration when intersection fires in the same batch after onFocus", async () => {
+  const observer = installControlledObserver();
+  let resolveBatch!: (value: Map<string, ReturnType<typeof page>>) => void;
+  vi.spyOn(api, "fetchTaskRunBatch").mockImplementationOnce(
+    () => new Promise((resolve) => { resolveBatch = resolve; }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BulkHarness /></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  const deferred1 = screen.getByRole("region", { name: "Graded runs for task task-1" });
+  act(() => {
+    deferred1.focus();
+    observer.entries[0]!.callback(
+      [{ isIntersecting: true, target: observer.entries[0]!.target } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+  });
+  expect(await within(screen.getByTestId("row-task-1")).findByText("loading…")).toBeInTheDocument();
+  await act(async () => { resolveBatch(new Map([["task-1", page(0, 1, 1)]])); });
+  const loaded1 = await screen.findByRole("region", { name: "Graded runs for task task-1" });
+  await waitFor(() => expect(within(loaded1).getByRole("table", { name: "Graded runs" })).toBeInTheDocument());
+  expect(loaded1).toHaveFocus();
+});
+
+it("keeps manual eager loading free of deferred placeholder height and focus wrappers", async () => {
+  vi.mocked(useZeroRunsByFamily).mockReturnValue(ZERO_PENDING);
+  setup();
+  const loading = await screen.findByText("loading…");
+  expect(loading.closest(".min-h-48")).toBeNull();
+  expect(loading.closest("[tabindex='-1']")).toBeNull();
+});
