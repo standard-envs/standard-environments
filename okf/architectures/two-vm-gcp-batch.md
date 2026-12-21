@@ -346,10 +346,13 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    priced (STA-998).
    `gcp_batch/runner.py` (STA-986) adds the pure discovery and host-owned evidence
    helpers upstream of `observed_layer_bytes` (with no NIC-cap helper). `_task_direct_ar_targets`
-   scans active roles (`_active_direct_ar_roles`) in `task.toml` and executed
-   `docker-compose.yaml` files (skipping sibling `.yml` files, profiled services,
-   building services, and `pull_policy` `never`/`build`, and restricting to
-   `type: image` volumes when `volumes_only=True`), resolving `${...}`/`$VAR` in a
+   scans active roles (`_active_direct_ar_roles`, gating `AGENT` verifier roles on
+   `verifier_disabled` because graded-in-place `AGENT` jobs execute verifiers) in
+   `task.toml`, root `environment/`/`tests/` `docker-compose.yaml`, and only declared
+   step Compose paths from `step_compose_files` (never globbing undeclared `steps/*`,
+   and skipping sibling `.yml` files, profiled services, building services, and
+   `pull_policy` `never`/`build`, and restricting to `type: image` volumes when
+   `volumes_only=True`), resolving `${...}`/`$VAR` in a
    single pass via `local_runner.compose_interpolation_env` (Docker client names,
    safe selectors, limits, and masked service-channel presence flags; no ambient host
    env or agent credentials) and keeping full-digest (`@sha256:<64-hex>`) strict AR
@@ -368,7 +371,9 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    or builder conflict compromised history, and one supplier alone claimed that digest
    across prior and concurrent observations (preserving same-region, cross-region,
    non-AR, `local_oci`, and `unknown` conflicts upstream of `observed_layer_bytes`).
-   Earlier proven layers stay counted once across later reuse in the same builder;
+   Earlier proven layers stay counted once across later no-`ingest`, non-confirmed reuse
+   rows in the same builder, while later ingested, confirmed, or malformed-observation
+   claims from a conflicting or compromised source withhold the digest;
    unverified `delivery="unknown"` candidates and empty `pull_candidates` stay
    incomplete with `pulls=None` (never failing a run), distinct from an explicit
    `delivery="cached"` zero-layer `PullEvidence`. The runner wiring ships separately (STA-988).

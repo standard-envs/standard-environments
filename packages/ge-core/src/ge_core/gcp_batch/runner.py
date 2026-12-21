@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeGuard
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -280,6 +280,9 @@ def _active_direct_ar_roles(
 ) -> tuple[bool, bool]:
     """Return `(include_environment, include_verifier)` for *phase* and *raw*."""
     include_verifier = not verifier_disabled
+    # Review (PR 4230): graded-in-place AGENT jobs run verifiers (including separate
+    # step verifiers) on the agent VM with verifier.disable unset; two-phase AGENT
+    # jobs set verifier.disable=True, so verifier_disabled is the authoritative gate.
     if phase is not BatchPhase.GRADER:
         return True, include_verifier
     if not include_verifier:
@@ -474,10 +477,6 @@ def _task_direct_ar_targets(
                 resolved_root / name
                 for name in steps
                 if Path(name).name == EXECUTED_COMPOSE_FILE
-            )
-        else:
-            compose_paths.extend(
-                sorted(resolved_root.glob(f"steps/*/tests/{EXECUTED_COMPOSE_FILE}"))
             )
     seen_paths: set[Path] = set()
     base_env = env or {}
@@ -774,11 +773,26 @@ class _BuilderStoreState:
     history_compromised: bool = False
 
 
+def _is_valid_observations(observations: object) -> TypeGuard[list[str]]:
+    """Whether *observations* is a list of observation kind strings."""
+    return isinstance(observations, list) and all(
+        isinstance(item, str) for item in observations
+    )
+
+
+def _is_reuse_only_row(row: Mapping[str, Any]) -> bool:
+    """Whether *row* is a non-confirmed reuse observation with no `ingest`."""
+    observations = row.get("observations")
+    return (
+        _is_valid_observations(observations)
+        and "ingest" not in observations
+        and row.get("delivery") != "confirmed"
+    )
+
+
 def _has_ingest_before_commit(observations: object) -> bool:
     """Whether *observations* records active `ingest` strictly before `commit`."""
-    if not isinstance(observations, list) or not all(
-        isinstance(item, str) for item in observations
-    ):
+    if not _is_valid_observations(observations):
         return False
     first_ingest = next(
         (idx for idx, item in enumerate(observations) if item == "ingest"), None
@@ -897,6 +911,38 @@ def _source_build_pull_plan(
                 by_digest.setdefault(raw_digest, []).append(row)
             for digest, rows in by_digest.items():
                 if digest in state.proven:
+                    if all(_is_reuse_only_row(row) for row in rows):
+                        continue
+                    proven_source: tuple[str, str | None, str | None] = (
+                        "remote",
+                        *state.proven[digest],
+                    )
+                    conflict = builder_conflict or state.history_compromised
+                    prior = state.prior_sources.setdefault(digest, {proven_source})
+                    for row in rows:
+                        raw_source = row.get("source")
+                        source = (
+                            raw_source if isinstance(raw_source, str) else "unknown"
+                        )
+                        raw_ref = row.get("reference")
+                        ref = raw_ref if isinstance(raw_ref, str) else None
+                        plat = _canonical_platform(row.get("platform"))
+                        row_builder = row.get("builder")
+                        row_bad_builder = (
+                            row_builder is not None and row_builder != builder
+                        )
+                        candidate_source = (source, ref, plat)
+                        prior.add(candidate_source)
+                        if (
+                            row_bad_builder
+                            or not _is_valid_observations(row.get("observations"))
+                            or candidate_source != proven_source
+                        ):
+                            conflict = True
+                    if conflict:
+                        prior.add(("unknown", None, None))
+                        state.proven.pop(digest, None)
+                        state.withheld.add(digest)
                     continue
                 cmd_sources: set[tuple[str, str | None, str | None]] = set()
                 confirmed_targets: set[tuple[str, str]] = set()

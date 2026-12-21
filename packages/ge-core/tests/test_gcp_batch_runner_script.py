@@ -2329,3 +2329,399 @@ async def test_run_phase_confines_default_image_digests_to_current_job_id(
         collect_image_digests=custom_collector,
     )
     assert seen_job_ids == [manifest.job_id]
+
+
+def test_task_direct_ar_targets_ignores_undeclared_step_compose_files(
+    tmp_path: Path,
+) -> None:
+    """Direct AR discovery skips undeclared steps/* and gates AGENT verifier roles."""
+    from ge_core.gcp_batch.runner import _task_direct_ar_targets
+
+    env_ref = "us-east1-docker.pkg.dev/p/r/env@sha256:" + "1" * 64
+    declared_ref = "us-west1-docker.pkg.dev/p/r/step-s1@sha256:" + "2" * 64
+    undeclared_ref = "asia-east1-docker.pkg.dev/p/r/undeclared@sha256:" + "3" * 64
+
+    # 1. No declared steps: undeclared steps/*/tests/docker-compose.yaml is ignored.
+    no_steps = tmp_path / "no-steps"
+    (no_steps / "steps" / "stray" / "tests").mkdir(parents=True)
+    (no_steps / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{env_ref}"\n', encoding="utf-8"
+    )
+    (no_steps / "steps" / "stray" / "tests" / "docker-compose.yaml").write_text(
+        f"services:\n  v:\n    image: {undeclared_ref}\n", encoding="utf-8"
+    )
+    assert _task_direct_ar_targets(no_steps) == {(env_ref, None)}
+
+    # 2. Malformed steps list (step_compose_files -> None): undeclared dir ignored.
+    bad_steps = tmp_path / "bad-steps"
+    (bad_steps / "steps" / "stray" / "tests").mkdir(parents=True)
+    (bad_steps / "task.toml").write_text(
+        f'steps = "not-a-list"\n[environment]\ndocker_image = "{env_ref}"\n',
+        encoding="utf-8",
+    )
+    (bad_steps / "steps" / "stray" / "tests" / "docker-compose.yaml").write_text(
+        f"services:\n  v:\n    image: {undeclared_ref}\n", encoding="utf-8"
+    )
+    assert _task_direct_ar_targets(bad_steps) == {(env_ref, None)}
+
+    # 3. Declared step s1 included, undeclared stray excluded; AGENT gates on
+    # verifier_disabled (graded-in-place keeps verifier, two-phase excludes it).
+    with_steps = tmp_path / "with-steps"
+    (with_steps / "steps" / "s1" / "tests").mkdir(parents=True)
+    (with_steps / "steps" / "stray" / "tests").mkdir(parents=True)
+    (with_steps / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{env_ref}"\n'
+        '[[steps]]\nname = "s1"\n[steps.verifier]\nenvironment_mode = "separate"\n',
+        encoding="utf-8",
+    )
+    (with_steps / "steps" / "s1" / "tests" / "docker-compose.yaml").write_text(
+        f"services:\n  v:\n    image: {declared_ref}\n", encoding="utf-8"
+    )
+    (with_steps / "steps" / "stray" / "tests" / "docker-compose.yaml").write_text(
+        f"services:\n  v:\n    image: {undeclared_ref}\n", encoding="utf-8"
+    )
+    assert _task_direct_ar_targets(
+        with_steps, phase=BatchPhase.AGENT, verifier_disabled=False
+    ) == {(env_ref, None), (declared_ref, None)}
+    assert _task_direct_ar_targets(
+        with_steps, phase=BatchPhase.AGENT, verifier_disabled=True
+    ) == {(env_ref, None)}
+
+
+async def test_source_build_pull_plan_reconciles_later_ingested_claims(
+    tmp_path: Path,
+) -> None:
+    """Later ingested claims from competing suppliers withhold proven digests."""
+    import hashlib
+
+    import httpx
+
+    from ge_core.gcp_batch.registry import ObservedLayerBytes, RegistryImageResolver
+    from ge_core.gcp_batch.runner import _source_build_pull_plan
+
+    layer_d = "sha256:" + "d" * 64
+    layer_e = "sha256:" + "e" * 64
+    layer_f = "sha256:" + "f" * 64
+
+    def _hash_json(obj: dict[str, object]) -> tuple[str, bytes]:
+        """Serialize *obj* and return `(sha256_digest, payload_bytes)`."""
+        body = json.dumps(obj, sort_keys=True).encode("utf-8")
+        return f"sha256:{hashlib.sha256(body).hexdigest()}", body
+
+    blobs: dict[str, bytes] = {}
+    manifests: dict[str, bytes] = {}
+
+    def _register(
+        host: str, repo: str, label: str, layers: list[tuple[str, int]]
+    ) -> str:
+        """Register hashed manifest + config in mock transport and return ref."""
+        cfg_dig, cfg_body = _hash_json(
+            {"os": "linux", "architecture": "amd64", "label": label}
+        )
+        blobs[f"{host}/{repo}@{cfg_dig}"] = cfg_body
+        mf_dig, mf_body = _hash_json(
+            {
+                "config": {"digest": cfg_dig, "size": len(cfg_body)},
+                "layers": [{"digest": d, "size": s} for d, s in layers],
+            }
+        )
+        manifests[f"{host}/{repo}@{mf_dig}"] = mf_body
+        return f"{host}/{repo}@{mf_dig}"
+
+    ref_a = _register(
+        "us-east1-docker.pkg.dev",
+        "project/repo/a",
+        "a",
+        [(layer_d, 11_800_000), (layer_e, 107)],
+    )
+    ref_a2 = _register(
+        "us-east1-docker.pkg.dev",
+        "project/repo/a2",
+        "a2",
+        [(layer_d, 11_800_000)],
+    )
+    ref_b = _register(
+        "us-west1-docker.pkg.dev",
+        "project/repo/b",
+        "b",
+        [(layer_d, 11_800_000), (layer_f, 203)],
+    )
+    approved = {ref_a, ref_a2, ref_b}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve pinned manifests and config blobs by host/path@digest."""
+        parts = request.url.path.strip("/").split("/")
+        kind, dig = parts[-2], parts[-1]
+        key = f"{request.url.host}/{'/'.join(parts[1:-2])}@{dig}"
+        store = manifests if kind == "manifests" else blobs
+        return (
+            httpx.Response(200, content=store[key])
+            if key in store
+            else httpx.Response(404)
+        )
+
+    async def _token() -> str:
+        """Return a dummy AR token for mock transport."""
+        return "tok"
+
+    resolver = RegistryImageResolver(
+        token=_token, http=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+
+    def _write_rows(name: str, rows: list[dict[str, object]]) -> tuple[Path, UUID]:
+        """Write JSONL *rows* into a fresh host-owned trial root."""
+        jid = uuid4()
+        jdir = tmp_path / name
+        tdir = jdir / "jobs" / str(jid) / "trial-1"
+        tdir.mkdir(parents=True)
+        (tdir / "image-build-environment.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+        )
+        return jdir, jid
+
+    def _cmd(
+        builder: str, recipe: str, candidates: list[dict[str, object]]
+    ) -> dict[str, object]:
+        """Build one host-owned `buildx build` JSONL event."""
+        return {
+            "role": "environment",
+            "builder": builder,
+            "recipe": recipe,
+            "command": ["buildx", "build", "--builder"],
+            "pull_candidates": candidates,
+        }
+
+    # 1. R1 confirms A/D + A/E; R2 ingests B/D + B/F -> D withheld, E/F kept.
+    jdir, jid = _write_rows(
+        "later-ingest-conflict",
+        [
+            _cmd(
+                "b-conflict",
+                "environment/r1",
+                [
+                    {
+                        "step": "5",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                    {
+                        "step": "5",
+                        "digest": layer_e,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                ],
+            ),
+            _cmd(
+                "b-conflict",
+                "environment/r2",
+                [
+                    {
+                        "step": "6",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_b,
+                        "platform": "linux/amd64",
+                        "observations": ["ingest"],
+                        "delivery": "unknown",
+                    },
+                    {
+                        "step": "6",
+                        "digest": layer_f,
+                        "source": "remote",
+                        "reference": ref_b,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                ],
+            ),
+            # A third command re-confirming A/D cannot un-withhold D.
+            _cmd(
+                "b-conflict",
+                "environment/r3",
+                [
+                    {
+                        "step": "7",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    }
+                ],
+            ),
+        ],
+    )
+    (store,) = _source_build_pull_plan(jdir, approved, job_id=jid)
+    assert layer_d in store.withheld
+    assert store.incomplete is True
+    assert await resolver.observed_layer_bytes(store.pulls) == ObservedLayerBytes(
+        by_region={"us-east1": 107, "us-west1": 203}, withheld=frozenset()
+    )
+
+    # 2. Same-region A2/D, local_oci ingest, and malformed observations withhold D.
+    for tag, r2_row in [
+        (
+            "same-region-a2",
+            {
+                "step": "6",
+                "digest": layer_d,
+                "source": "remote",
+                "reference": ref_a2,
+                "platform": "linux/amd64",
+                "observations": ["zero", "ingest", "commit"],
+                "delivery": "confirmed",
+            },
+        ),
+        (
+            "local-oci",
+            {
+                "step": "6",
+                "digest": layer_d,
+                "source": "local_oci",
+                "reference": None,
+                "platform": None,
+                "observations": ["ingest"],
+                "delivery": "unknown",
+            },
+        ),
+        (
+            "malformed-obs",
+            {
+                "step": "6",
+                "digest": layer_d,
+                "source": "remote",
+                "reference": ref_b,
+                "platform": "linux/amd64",
+                "observations": "bad",
+                "delivery": "unknown",
+            },
+        ),
+    ]:
+        jdir, jid = _write_rows(
+            f"later-{tag}",
+            [
+                _cmd(
+                    f"b-{tag}",
+                    "environment/r1",
+                    [
+                        {
+                            "step": "5",
+                            "digest": layer_d,
+                            "source": "remote",
+                            "reference": ref_a,
+                            "platform": "linux/amd64",
+                            "observations": ["zero", "ingest", "commit"],
+                            "delivery": "confirmed",
+                        }
+                    ],
+                ),
+                _cmd(f"b-{tag}", "environment/r2", [r2_row]),
+            ],
+        )
+        (store,) = _source_build_pull_plan(jdir, approved, job_id=jid)
+        assert store.pulls is None
+        assert layer_d in store.withheld
+        assert store.incomplete is True
+
+    # 3. Later same-supplier ingest keeps D counted once (no false withholding).
+    jdir, jid = _write_rows(
+        "later-same-supplier",
+        [
+            _cmd(
+                "b-same",
+                "environment/r1",
+                [
+                    {
+                        "step": "5",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    }
+                ],
+            ),
+            _cmd(
+                "b-same",
+                "environment/r2",
+                [
+                    {
+                        "step": "6",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    }
+                ],
+            ),
+        ],
+    )
+    (store,) = _source_build_pull_plan(jdir, approved, job_id=jid)
+    assert store.withheld == frozenset()
+    assert store.incomplete is False
+    assert await resolver.observed_layer_bytes(store.pulls) == ObservedLayerBytes(
+        by_region={"us-east1": 11_800_000}, withheld=frozenset()
+    )
+
+    # 4. Concurrent A/D ingest + B/D row in later command withholds D.
+    jdir, jid = _write_rows(
+        "later-concurrent",
+        [
+            _cmd(
+                "b-conc",
+                "environment/r1",
+                [
+                    {
+                        "step": "5",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["zero", "ingest", "commit"],
+                        "delivery": "confirmed",
+                    }
+                ],
+            ),
+            _cmd(
+                "b-conc",
+                "environment/r2",
+                [
+                    {
+                        "step": "6",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_a,
+                        "platform": "linux/amd64",
+                        "observations": ["ingest", "commit"],
+                        "delivery": "confirmed",
+                    },
+                    {
+                        "step": "7",
+                        "digest": layer_d,
+                        "source": "remote",
+                        "reference": ref_b,
+                        "platform": "linux/amd64",
+                        "observations": ["commit"],
+                        "delivery": "unknown",
+                    },
+                ],
+            ),
+        ],
+    )
+    (store,) = _source_build_pull_plan(jdir, approved, job_id=jid)
+    assert store.pulls is None
+    assert layer_d in store.withheld
+    assert store.incomplete is True
