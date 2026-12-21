@@ -44,3 +44,17 @@
   status: pass
   method: "Read the bytes_read paragraph against runner.py _cas_read_bytes and its call in run_phase; the rest of the note was not re-read."
   details: "The bytes_read paragraph now says the runner sums it into cas_read_bytes."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T21:36:23.357395Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against runner.py _registry_pull_bytes (return None if unknown else by_region) and the unobserved check at the run_phase call; the rest of the ADR was not re-read."
+  details: "Item 8's STA-988 paragraph now says any unknown part leaves the phase's registry total None, even beside confirmed bytes (ruling (a))."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T21:36:25.835693Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against runner.py _registry_pull_bytes and the run_phase unobserved check ({*staged_images, *staged_images.values()}); the rest of the note was not re-read."
+  details: "The STA-988 paragraph now says staged manifest.images names and refs both count as observed and any unknown part leaves both registry fields None (ruling (a))."
