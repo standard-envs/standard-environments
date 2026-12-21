@@ -62,3 +62,44 @@ def test_push_evals_preserves_package_root(tmp_path: Path):
     assert all(both.values())
     for selected in (cases / "a", cases / "a/task"):
         assert list(push_targets([selected])) == [cases / "a"]
+
+
+def test_shared_history_files():
+    """Keep only recognized trial trees, job files and Harbor audit artifacts."""
+    from ge_cli_core.job_history import history_member
+
+    trials = {"example": ("trial",)}
+    assert history_member("jobs/example/config.json", trials)
+    assert history_member("jobs/example/audit/artifacts/identity.json", trials)
+    assert not history_member("jobs/example/audit/other", trials)
+
+
+def test_history_batches_do_not_truncate_a_trial(monkeypatch):
+    """Split the listing at job boundaries and identify a single oversized job."""
+    import json
+
+    import pytest
+
+    from ge_cli import _push
+
+    meta = {"history_task_id": "target", "allow": []}
+    files = [
+        dict(
+            path=f"jobs/{job}/t/{leaf}",
+            size=1,
+            digest="sha256:" + "a" * 64,
+            executable=False,
+        )
+        for job in ("a", "b")
+        for leaf in ("result.json", "agent/trajectory.json")
+    ]
+    monkeypatch.setattr(
+        _push, "_LIST_BYTES", len(json.dumps({**meta, "files": files[:2]}).encode())
+    )
+    assert list(_push.history_batches(files, meta)) == [files[:2], files[2:]]
+    monkeypatch.setattr(_push, "_LIST_BYTES", 1)
+    with pytest.raises(_push.PushRefused, match="jobs/a"):
+        list(_push.history_batches(files, meta))
+    monkeypatch.setattr(_push, "_LIST_BYTES", 2000)
+    monkeypatch.setattr(_push, "MAX_BUNDLE_DECOMPRESSED_BYTES", 2)
+    assert list(_push.history_batches(files, meta)) == [files[:2], files[2:]]

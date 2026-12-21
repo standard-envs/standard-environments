@@ -760,16 +760,17 @@ def push(
             try:
                 if history := _push.history_files(task_dir):
                     typer.echo(f"  Uploading private history from {task_dir / 'jobs'}")
-                    counts = _push.upload_files(
-                        login,
-                        http,
-                        task_dir,
-                        history,
-                        {
-                            "history_task_id": body["task"]["task_id"],
-                            "allow": allow or [],
-                        },
-                    )["history_summary"]
+                    metadata = {
+                        "history_task_id": body["task"]["task_id"],
+                        "allow": allow or [],
+                    }
+                    counts: dict[str, int] = {}
+                    for batch in _push.history_batches(history, metadata):
+                        summary = _push.upload_files(
+                            login, http, task_dir, batch, metadata
+                        )["history_summary"]
+                        for key, count in summary.items():
+                            counts[key] = counts.get(key, 0) + count
                     typer.echo(
                         "  History "
                         + ", ".join(f"{count} {key}" for key, count in counts.items())

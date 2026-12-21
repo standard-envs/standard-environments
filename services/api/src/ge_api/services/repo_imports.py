@@ -978,7 +978,7 @@ async def import_task(
             summary = await import_history(
                 session, storage, principal, task, read.history, source.commit_sha
             )
-            await session.execute(
+            updated = await session.execute(
                 sa.update(RepoImportTask)
                 .where(
                     RepoImportTask.import_id == import_id,
@@ -986,7 +986,11 @@ async def import_task(
                     RepoImportTask.state == "pending",
                 )
                 .values(history_summary=summary)
+                .returning(RepoImportTask.path)
             )
+            if updated.scalar_one_or_none() is None:
+                await session.rollback()
+                return
             await session.commit()
         await trust_folder(
             session, storage, import_id, path, source, task_id, read.gate

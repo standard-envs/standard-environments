@@ -849,3 +849,27 @@ async def test_package_import_pins_mapping_for_the_worker(start):
     )
     config = await imports._package(start.session, imported.import_id, files)
     assert config.package_path("task/tests/local") == "team/launcher/task/tests/local"
+
+
+async def test_superseded_folder_rolls_back_unreported_attempts(monkeypatch):
+    """A folder that left pending during the history read no longer owns the write."""
+    from ge_api.services import task_history
+    from ge_core.layer_manifest import LayerEntry
+
+    session = AsyncMock()
+    session.execute.return_value = Mock(scalar_one_or_none=Mock(return_value=None))
+    source = SimpleNamespace(owner_id="contributor", commit_sha=COMMIT)
+    read = imports.FolderRead(
+        object(), None, (LayerEntry("jobs/j/t/result.json", "sha256:" + "a" * 64, 2),)
+    )
+    monkeypatch.setattr(imports, "read_folder", AsyncMock(return_value=(source, read)))
+    monkeypatch.setattr(imports, "index_folder", AsyncMock(return_value=uuid4()))
+    monkeypatch.setattr(
+        task_history, "import_history", AsyncMock(return_value={"imported": 1})
+    )
+    trust = AsyncMock()
+    monkeypatch.setattr(imports, "trust_folder", trust)
+    await imports.import_task(session, object(), object(), uuid4(), PATH)
+    session.rollback.assert_awaited_once()
+    session.commit.assert_not_awaited()
+    trust.assert_not_awaited()

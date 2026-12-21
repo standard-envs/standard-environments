@@ -17,7 +17,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from itertools import batched
+from itertools import batched, groupby
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -775,6 +775,39 @@ def history_files(root: Path) -> list[dict[str, Any]]:
             }
         )
     return listed
+
+
+def history_batches(
+    files: list[dict[str, Any]], metadata: dict[str, Any]
+) -> Iterator[list[dict[str, Any]]]:
+    """Split the sorted inventory at job boundaries within the upload contract."""
+    empty = len(json.dumps({**metadata, "files": []}).encode())
+    batch: list[dict[str, Any]] = []
+    listed = empty
+    size = 0
+    for job, members in groupby(files, key=lambda file: file["path"].split("/")[1]):
+        group = list(members)
+        # Drop the array brackets. json.dumps separates adjacent items with ", ".
+        length = len(json.dumps(group).encode()) - 2
+        content = sum(f["size"] for f in group)
+        if empty + length > _LIST_BYTES or content > MAX_BUNDLE_DECOMPRESSED_BYTES:
+            raise PushRefused(
+                f"jobs/{job} exceeds one session ({length + empty} listing bytes, "
+                f"{content} file bytes). Reduce this job before retrying."
+            )
+        if batch and (
+            listed + 2 + length > _LIST_BYTES
+            or size + content > MAX_BUNDLE_DECOMPRESSED_BYTES
+        ):
+            yield batch
+            batch = []
+            size = 0
+            listed = empty
+        listed += length + (2 if batch else 0)
+        size += content
+        batch.extend(group)
+    if batch:
+        yield batch
 
 
 def upload_files(

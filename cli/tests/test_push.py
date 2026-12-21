@@ -1753,5 +1753,5 @@ def test_push_reports_saved_task_when_history_fails(tmp_path, monkeypatch, login
     result = runner.invoke(app, ["push", str(task)])
     assert result.exit_code == 1
     assert "Task saved in My Tasks" in result.output
-    assert "history" in result.output
+    assert "Retry to finish history" in result.output
     assert "1 of 1 refused" not in result.output

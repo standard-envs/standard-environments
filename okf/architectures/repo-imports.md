@@ -126,8 +126,11 @@ same manifest digest so changing the mapping takes effect.
 An import reads jobs under the selected task root separately. The CLI reads
 local jobs even when it stages committed task files. GitHub reads committed
 jobs from the chosen revision. Both keep regular files in recognized trials,
-shared job files and audit artifacts. They skip links, submodules and unrelated
-sibling directories. History archives stay opaque. The importer rereads a
+shared job files and audit artifacts. Inside jobs, both skip links, submodules
+and unrelated sibling directories. A link or submodule in a selected GitHub
+task bundle still disqualifies the folder. History archives stay opaque.
+The CLI splits large inventories between whole jobs. A superseded folder
+rolls back its history if it cannot record the summary. The importer rereads a
 folder with trial markers if the previous history summary is missing or
 reports incomplete or conflicting attempts. The folder reports imported,
 reused, conflicting and incomplete counts. A job never enters the task archive.

@@ -214,3 +214,9 @@
   kind: reread
   status: pass
   method: "Compared the imported attempts section to history_score, the legacy detail_leaves parser, and unit and weighted score tests. Verified rounding and list evidence separately. Did not revisit campaign scoring."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:49:58.372654Z"
+  kind: reread
+  status: pass
+  method: "Rechecked folder reuse and supersession against _tree_refusal, folder_files, import_task and _close_unread. Confirmed CLI job boundaries against history_batches and the listing and content limits. Did not recheck access-token setup."
