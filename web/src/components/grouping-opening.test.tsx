@@ -146,3 +146,57 @@ it("does not retain an unscoped choice after leaving before its opening read fai
   render(card());
   expect(await screen.findByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
 });
+
+it("honors a choice from another tab once the pending opening matches it", async () => {
+  let answer!: (value: { audience: "custom"; settings_ids: { custom: string } }) => void;
+  vi.mocked(fetchModelGroupDefault).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = `ge.leaderboard-grouping:viewer:custom:${OWNER}`;
+  render(<QueryClientProvider client={client}><Control kind="custom" /></QueryClientProvider>);
+  await waitFor(() => expect(answer).toBeTypeOf("function"));
+  act(() => {
+    localStorage.setItem(key, JSON.stringify({ mode: "standard", opening: JSON.stringify(["custom", SETUP]) }));
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  expect(screen.getByRole("button", { name: "Standard" })).toHaveAttribute("aria-pressed", "false");
+  await act(async () => { answer({ audience: "custom", settings_ids: { custom: SETUP } }); });
+  expect(await screen.findByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
+});
+
+it("waits for another tab's pending choice to acquire an opening setup", async () => {
+  let answer!: (value: { audience: "custom"; settings_ids: { custom: string } }) => void;
+  vi.mocked(fetchModelGroupDefault).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = `ge.leaderboard-grouping:viewer:custom:${OWNER}`;
+  render(<QueryClientProvider client={client}><Control kind="custom" /></QueryClientProvider>);
+  await waitFor(() => expect(answer).toBeTypeOf("function"));
+  act(() => {
+    localStorage.setItem(key, JSON.stringify({ mode: "standard", opening: null, pending: "other-tab" }));
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  expect(screen.getByRole("button", { name: "Standard" })).toHaveAttribute("aria-pressed", "false");
+  act(() => {
+    localStorage.setItem(key, JSON.stringify({ mode: "standard", opening: JSON.stringify(["custom", SETUP]) }));
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  await act(async () => { answer({ audience: "custom", settings_ids: { custom: SETUP } }); });
+  expect(await screen.findByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
+});
+
+it("keeps a click when browser storage blocks writes and accepts a later tab update", async () => {
+  vi.mocked(fetchModelGroupDefault).mockResolvedValue({ audience: "custom", settings_ids: { custom: SETUP } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = `ge.leaderboard-grouping:viewer:custom:${OWNER}`;
+  render(<QueryClientProvider client={client}><Control kind="custom" /></QueryClientProvider>);
+  await screen.findByRole("button", { name: "Model groups", pressed: true });
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Standard" }));
+    expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
+  } finally { blocked.mockRestore(); }
+  act(() => {
+    localStorage.setItem(key, JSON.stringify({ mode: "models", opening: JSON.stringify(["custom", SETUP]) }));
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
+});
