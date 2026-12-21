@@ -266,25 +266,31 @@ it.each(["pick", "closed"] as const)("skips benchmark evidence while %s blocks s
   chatAccess.needsPick = blocked === "pick";
   chatAccess.closed = blocked === "closed";
   serveBenchmark(async () => { throw new Error("no handoff"); });
-  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  localStorage.removeItem("ge.task-qa:admin:benchmark");
   const user = userEvent.setup();
   const view = mount("benchmark", [], { availableTasksPending: true });
   await user.click(screen.getByRole("button", { name: "Task QA" }));
   const picker = await screen.findByRole("combobox", { name: "Conversation history" });
   await waitFor(() => expect(within(picker).getByRole("option", { name: "Question" })).toBeInTheDocument());
-  expect(picker).toHaveValue("session");
-  const startEvidenceCalls = () => vi.mocked(qa.qaRequest).mock.calls.filter((args) => args[0].endsWith("/evidence-choices") && args.length === 1);
-  expect(startEvidenceCalls()).toHaveLength(0);
+  expect(picker).toHaveValue("");
+  /** Count QA evidence-choices reads by request path; the blocked start panel must issue none. */
+  const evidenceCalls = () => vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path.endsWith("/evidence-choices"));
+  /** Find the workspace start-evidence query in the client cache. */
+  const startQuery = () => queryClient.getQueryCache().findAll({ predicate: (query) => query.queryKey[0] === "task-qa-start-evidence" })[0];
+  await waitFor(() => expect(startQuery()).toBeDefined());
+  expect(startQuery()!.state.fetchStatus).toBe("idle");
+  expect(startQuery()!.state.data).toBeUndefined();
+  expect(evidenceCalls()).toHaveLength(0);
   const fresh = screen.getByRole("button", { name: "New" });
   expect(fresh).toBeEnabled();
-  await user.click(fresh);
   if (blocked === "pick") {
     expect(screen.getByRole("link", { name: "Set up" })).toHaveAttribute("href", "/settings?section=plugins&plugin=task-qa");
   } else {
     expect(screen.getByText(/Task QA is off or limited to admins/)).toBeInTheDocument();
   }
   expect(screen.queryByText("Loading benchmark tasks…")).not.toBeInTheDocument();
-  expect(startEvidenceCalls()).toHaveLength(0);
+  await user.click(fresh);
+  expect(evidenceCalls()).toHaveLength(0);
   expect(created()).toHaveLength(0);
   chatAccess.needsPick = false;
   chatAccess.closed = false;
@@ -293,7 +299,52 @@ it.each(["pick", "closed"] as const)("skips benchmark evidence while %s blocks s
       <TaskQa benchmarkId="benchmark" availableTasks={[]} availableTasksPending />
     </QueryClientProvider>,
   );
-  await waitFor(() => expect(startEvidenceCalls().length).toBeGreaterThan(0));
+  await waitFor(() => expect(evidenceCalls().length).toBeGreaterThan(0));
+  await user.selectOptions(picker, "session");
+  await waitFor(() => expect(picker).toHaveValue("session"));
+  expect(await screen.findByLabelText("Message action")).toBeInTheDocument();
+});
+
+it("keeps an open precreate evidence read alive when blocked and the evidence key changes", async () => {
+  localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "standard");
+  localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["comparison", null]));
+  const execution = (id: string) => ({ run_id: id, job_id: `${id}-job`, task_id: `${id}-task`, task_name: id,
+    trial_id: `${id}-trial`, model: "gpt-6-luna", harness: "codex", version: "1", status: "completed", created_at: "2026-10-30" });
+  const overBudget = { max_selected_runs: 1,
+    groups: [{ id: "comparison", name: "Active group", unavailable: false, choices: [0, 1] }],
+    executions: [execution("run-a"), execution("run-b")] };
+  const inRangeModels = { max_selected_runs: 1,
+    groups: [
+      { id: "comparison", name: "Active group", unavailable: false, choices: [0, 1] },
+      { id: "models", name: "Model groups", unavailable: false, choices: [0] },
+    ],
+    executions: [execution("run-a"), execution("run-b")] };
+  let inventory = overBudget;
+  serveBenchmark(async () => { throw new Error("no handoff"); });
+  const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) =>
+    path.endsWith("/evidence-choices") ? inventory : served(path, method, body, ...args));
+  localStorage.removeItem("ge.task-qa:admin:benchmark");
+  const user = userEvent.setup();
+  const view = mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByRole("button", { name: "Start conversation" }));
+  const region = await screen.findByRole("region", { name: "Choose conversation evidence" });
+  await user.selectOptions(await within(region).findByLabelText("Evidence run"), "run-a");
+  const createButton = within(region).getByRole("button", { name: "Create conversation" });
+  await waitFor(() => expect(createButton).toBeEnabled());
+  inventory = inRangeModels;
+  chatAccess.closed = true;
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TaskQa benchmarkId="benchmark" availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]} availableTasksPending />
+    </QueryClientProvider>,
+  );
+  localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "models");
+  window.dispatchEvent(new Event("ge-leaderboard-grouping"));
+  await waitFor(() => expect(within(screen.getByRole("region", { name: "Choose conversation evidence" })).getByRole("button", { name: "Create conversation" })).toBeEnabled());
+  expect(screen.queryByText("Loading benchmark tasks…")).not.toBeInTheDocument();
+  expect(created()).toHaveLength(0);
 });
 
 it("shows handoff errors only in conversations that came from Analyze", async () => {

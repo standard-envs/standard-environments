@@ -1,21 +1,21 @@
 - note: "okf/architectures/task-qa.md"
   by: "agent10/er-1132"
-  at: "2026-12-21T22:45:50.004287Z"
+  at: "2026-12-21T23:09:10.999632Z"
   kind: reread
   status: pass
-  method: "Scoped check: read the edited Task QA note paragraph (task-qa.md lines 298-312) against workspace.tsx lines 120-145 and task-qa.tsx lines 20-32 in this worktree; the rest of the note was not re-read."
-  details: "STA-1132: documented that blocked pick/closed skips the start-evidence read while saved conversations and setup link remain available."
+  method: "Scoped check: read the edited Task QA note paragraph (task-qa.md lines 306-313) against workspace.tsx lines 124-138 and task-qa.tsx lines 20-32 in this worktree; the rest of the note was not re-read."
+  details: "STA-1132: blocked normal start skips start-evidence read; an open precreate keeps its read and guard; saved chats stay available and only the pick notice keeps its setup link."
 - note: "okf/architectures/benchmark-builder.md"
   by: "agent10/er-1132"
-  at: "2026-12-21T22:47:45.739233Z"
+  at: "2026-12-21T23:09:13.723330Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched both notes for task-qa references and read the matching lines (benchmark-builder.md lines 1-35 and 258-262, task-qa-comparisons.md lines 1-45); did not re-read either note in full."
-  details: "task-qa.md gained one sentence about skipping the blocked start-evidence read; the Task QA references in these two notes concern launch access and comparison preparation, not that read."
+  method: "Dependency-only: searched both notes for task-qa references and read matching lines earlier (benchmark-builder.md lines 1-35 and 258-262, task-qa-comparisons.md lines 1-45); did not re-read either note in full."
+  details: "task-qa.md wording update for the blocked start-evidence skip; these two notes concern launch access and comparison preparation, not that read."
 - note: "okf/architectures/task-qa-comparisons.md"
   by: "agent10/er-1132"
-  at: "2026-12-21T22:47:45.739233Z"
+  at: "2026-12-21T23:09:13.723330Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched both notes for task-qa references and read the matching lines (benchmark-builder.md lines 1-35 and 258-262, task-qa-comparisons.md lines 1-45); did not re-read either note in full."
-  details: "task-qa.md gained one sentence about skipping the blocked start-evidence read; the Task QA references in these two notes concern launch access and comparison preparation, not that read."
+  method: "Dependency-only: searched both notes for task-qa references and read matching lines earlier (benchmark-builder.md lines 1-35 and 258-262, task-qa-comparisons.md lines 1-45); did not re-read either note in full."
+  details: "task-qa.md wording update for the blocked start-evidence skip; these two notes concern launch access and comparison preparation, not that read."
