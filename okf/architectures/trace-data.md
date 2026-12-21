@@ -217,9 +217,10 @@ lanes before collecting their addresses. The existing stopped-writers
 content-store sweep reclaims eligible objects from the shared CAS while
 preserving objects that another live record or its manifest still references.
 
-## Agent traces on My tasks
+## Agent traces under Workflows on Evaluations
 
-`/tasks` shows the Agent traces section (`web/src/components/agent-traces.tsx`)
+`/tasks?section=workflows` (the **Workflows** sidebar section on Evaluations) shows the
+Agent traces section (`web/src/components/agent-traces.tsx`)
 only when `traceAccess` answers `open`: `useChatAccess("trace-to-skill")` is `shown`
 and not `keptOut`, so only the plugin's launch switch admits a caller. Saved
 trace-to-skill conversations keep a chat readable for a caller the switch keeps

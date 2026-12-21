@@ -4,10 +4,12 @@ export interface TasksSectionMeta {
   readonly label: string;
 }
 
-/** Ordered sidebar sections on `/tasks` (extended with Evals and Workflows in STA-1110). */
+/** Ordered sidebar sections on `/tasks`. */
 export const TASKS_SECTIONS = [
   { id: "benchmarks", label: "My benchmarks" },
   { id: "tasks", label: "Tasks" },
+  { id: "evals", label: "Evals" },
+  { id: "workflows", label: "Workflows" },
 ] as const;
 
 export type TasksSection = (typeof TASKS_SECTIONS)[number]["id"];

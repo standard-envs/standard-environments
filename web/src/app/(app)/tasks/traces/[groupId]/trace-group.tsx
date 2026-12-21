@@ -14,7 +14,7 @@ import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ModuleHost, type ModuleHostProps } from "@/modules/host";
 
-/** One trace group's page, behind the same launch switch as My tasks' Agent traces section. */
+/** One trace group's page, behind the same launch switch as Workflows' Agent traces section. */
 export function TraceGroupView({ groupId }: { groupId: string }) {
   const access = traceAccess(useChatAccess(TRACE_TO_SKILL));
   if (access === "failed") return <p role="alert" className="p-6 text-sm text-err">Could not check whether agent traces are open to your account.</p>;
@@ -56,7 +56,7 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <Link className="button-secondary" href="/tasks">My tasks</Link>
+        <Link className="button-secondary" href="/tasks?section=workflows">Workflows</Link>
         <h1 className="text-[15px] font-medium">{group.data.label}</h1>
         <span className="font-mono text-[10.5px] text-muted">{group.data.source}</span>
         <TraceStatusChip status={group.data.status} />

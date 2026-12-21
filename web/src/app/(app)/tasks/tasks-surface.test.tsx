@@ -3,11 +3,14 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { TRACE_TO_SKILL } from "@/components/agent-traces";
+import * as analysesApi from "@/data/analyses-client";
 import * as authoringApi from "@/data/authoring-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import * as organizationsApi from "@/data/organizations-client";
+import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 
 import { EMPTY_PAGE, mockPageDefaults, mockTaskLists, ownTask, renderPage } from "./page.test-support";
@@ -42,14 +45,20 @@ describe("TasksSurface sidebar and category views", () => {
     renderPage();
 
     const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
-    const benchmarksLink = within(nav).getByRole("link", { name: /My benchmarks/ });
-    const tasksLink = within(nav).getByRole("link", { name: /Tasks/ });
-    expect(benchmarksLink).toHaveAttribute("href", "/tasks");
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/tasks",
+      "/tasks?section=tasks",
+      "/tasks?section=evals",
+      "/tasks?section=workflows",
+    ]);
+    const [benchmarksLink, tasksLink, evalsLink, workflowsLink] = links;
     expect(benchmarksLink).toHaveAttribute("aria-current", "page");
-    expect(tasksLink).toHaveAttribute("href", "/tasks?section=tasks");
     expect(tasksLink).not.toHaveAttribute("aria-current");
-    expect(await within(benchmarksLink).findByText("2")).toBeVisible();
-    expect(await within(tasksLink).findByText("12")).toBeVisible();
+    expect(evalsLink).toHaveTextContent(/^Evals$/);
+    expect(workflowsLink).toHaveTextContent(/^Workflows$/);
+    expect(await within(benchmarksLink!).findByText("2")).toBeVisible();
+    expect(await within(tasksLink!).findByText("12")).toBeVisible();
     expect(screen.queryByRole("tablist", { name: "Benchmark views" })).not.toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Evaluations" })).not.toBeInTheDocument();
   });
@@ -400,5 +409,67 @@ describe("TasksSurface sidebar and category views", () => {
 
     expect(await screen.findByText(/Read-only identity/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "New task" })).not.toBeInTheDocument();
+  });
+
+  it("renders Evals blank without drafts, org, or trace fetches and keeps header creation forms usable", async () => {
+    const draftsSpy = vi.spyOn(authoringApi, "fetchDraftList");
+    const orgsSpy = vi.spyOn(organizationsApi, "fetchBillingOrganizations");
+    const tracesSpy = vi.spyOn(tracesApi, "fetchTraceFolders");
+    mockTaskLists(() => EMPTY_PAGE);
+    const user = userEvent.setup();
+
+    renderPage({ section: "evals" });
+
+    const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+    expect(within(nav).getByRole("link", { name: "Evals" })).toHaveAttribute("aria-current", "page");
+    const evalsSection = screen.getByRole("region", { name: "Evals" });
+    expect(evalsSection).toBeEmptyDOMElement();
+    expect(draftsSpy).not.toHaveBeenCalled();
+    expect(orgsSpy).not.toHaveBeenCalled();
+    expect(tracesSpy).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "New task" }));
+    expect(screen.getByRole("button", { name: "Create draft" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
+    expect(screen.getByRole("region", { name: "New custom benchmark" })).toBeVisible();
+  });
+
+  it("renders Workflows blank when trace-to-skill is unavailable or admin-hidden, and shows Agent traces when open", async () => {
+    mockTaskLists(() => EMPTY_PAGE);
+
+    const hiddenView = renderPage({ section: "workflows" });
+    const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+    expect(within(nav).getByRole("link", { name: "Workflows" })).toHaveAttribute("aria-current", "page");
+    const workflowsSection = screen.getByRole("region", { name: "Workflows" });
+    await waitFor(() => expect(workflowsSection).toBeEmptyDOMElement());
+    expect(screen.queryByRole("region", { name: "Agent traces" })).not.toBeInTheDocument();
+    hiddenView.unmount();
+
+    vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockImplementation(async (signal, plugin) => {
+      if (plugin === TRACE_TO_SKILL) return { plugin: TRACE_TO_SKILL, version: "0.1.0", targets: [], refusal: null };
+      throw new datasetApi.DatasetRequestError("unknown_plugin", 404);
+    });
+    const folder = {
+      folder_id: "f-1",
+      owner_id: identityStore.PRESETS.contributor.userId,
+      name: "Workflow traces",
+      created_at: "2026-12-04T10:00:00Z",
+    };
+    vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([folder]);
+    vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...folder, groups: [] });
+
+    // Agent traces no longer renders under My benchmarks.
+    const benchmarksView = renderPage({ section: "benchmarks" });
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Agent traces" })).not.toBeInTheDocument());
+    benchmarksView.unmount();
+
+    // Agent traces renders under Workflows when trace-to-skill allows the caller.
+    const user = userEvent.setup();
+    renderPage({ section: "workflows" });
+    const tracesSection = await screen.findByRole("region", { name: "Agent traces" });
+    expect(await within(tracesSection).findByRole("listitem", { name: "Workflow traces" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "New task" }));
+    expect(screen.getByRole("button", { name: "Create draft" })).toBeVisible();
   });
 });

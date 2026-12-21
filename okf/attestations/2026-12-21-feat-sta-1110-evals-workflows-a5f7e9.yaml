@@ -1,0 +1,35 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "antigravity/sta-1110"
+  at: "2026-12-21T18:19:31.965146Z"
+  kind: reread
+  status: pass
+  method: "Read lines 393-410 against tasks-sections.ts and tasks-surface.tsx."
+  details: "Updated Evaluations sidebar description to list all four sections: My benchmarks, Tasks, Evals (blank), and Workflows (blank + conditional AgentTraces)."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1110"
+  at: "2026-12-21T18:19:33.240535Z"
+  kind: reread
+  status: pass
+  method: "Read lines 220-230 against tasks-surface.tsx and trace-group.tsx."
+  details: "Updated Agent traces section heading and location from /tasks to /tasks?section=workflows (Workflows sidebar section) alongside trace-group.tsx back link."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "antigravity/sta-1110"
+  at: "2026-12-21T18:19:34.422090Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0072 decision bullets 1 and 4 against tasks-sections.ts, tasks-surface.tsx, and docs-targets.ts."
+  details: "Verified STA-1110 completes the four-item Evaluations sidebar (My benchmarks, Tasks, Evals, Workflows) and moves AgentTraces and tasks-agent-traces to /tasks?section=workflows."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1110"
+  at: "2026-12-21T18:19:35.656687Z"
+  kind: reread
+  status: pass
+  method: "Verified 61/61 test_docs_seed_content.py pass; authoring pipeline rules unchanged."
+  details: "Updated services/api/src/ge_api/docs_seed/tasks.json for the four-item sidebar and Workflows/Agent traces; docs authoring pipeline unchanged."
+- note: "okf/architectures/docs-rendering.md"
+  by: "antigravity/sta-1110"
+  at: "2026-12-21T18:19:36.860705Z"
+  kind: reread
+  status: pass
+  method: "Verified docs-context.test.tsx (76/76) and docs-context.tab-reveal.test.tsx (46/46) pass; DocsProvider rendering rules unchanged."
+  details: "Updated tasks-agent-traces href to /tasks?section=workflows and verified DocsProvider reveal coverage."
