@@ -220,3 +220,60 @@ def test_a_pointer_with_no_name_is_refused() -> None:
     for path in (".cas.toml", "environment/.cas.toml"):
         with pytest.raises(ValueError, match="names no folder"):
             repo_tasks.pointed_files(path, pointer, entries)
+
+
+def test_launcher_packages_select_only_direct_committed_children():
+    """Use the whole package tree for reuse and separate local files from Harbor."""
+    from ge_cli_core.repo_manifest import parse_manifest
+
+    manifest = parse_manifest(
+        b'schema=1\n[tasks]\nroot="cases"\nkind="team-package"\nlauncher_files=["tests/docker-compose.yaml"]'
+    )
+    files = [
+        "start.sh",
+        "task/task.toml",
+        "task/tests/docker-compose.yaml",
+        "jobs/a",
+        "gate.json",
+        "task/.env",
+        "runtime/tool",
+    ]
+    entries = [
+        entry("cases/one", "tree"),
+        entry("cases/one/task", "tree"),
+        entry("cases/two", "tree"),
+        entry("cases/two/task/task.toml"),
+        entry("other/start.sh"),
+        entry("other/task/task.toml"),
+    ]
+    entries.extend(entry(f"cases/one/{name}") for name in files)
+    assert task_folders(entries, "cases", packages=True) == [
+        TaskFolder("cases/one", "sha-cases/one")
+    ]
+    listing = folder_files(
+        [entry(name) for name in files], "gate.json", package=manifest.tasks
+    )
+    assert listing.evidence.path == "gate.json"
+    assert {item.path for item in listing.files} == {
+        "task.toml",
+        "team/launcher/start.sh",
+        "team/launcher/runtime/tool",
+        "team/launcher/task/tests/docker-compose.yaml",
+    }
+
+
+@pytest.mark.parametrize("receipt", [None, "validation.json"])
+def test_gate_belongs_to_the_package_root(receipt):
+    """A nested file with the receipt name still belongs to the Harbor task."""
+    from ge_cli_core.repo_manifest import CommittedTasks
+
+    name = receipt or "gate.json"
+    nested = entry(f"task/{name}")
+    gate = entry(name) if receipt else None
+    listing = folder_files(
+        [nested, gate] if gate else [nested],
+        name,
+        package=CommittedTasks(root="evals", kind="team-package"),
+    )
+    assert listing.evidence == gate
+    assert [(f.path, f.sha) for f in listing.files] == [(name, nested.sha)]

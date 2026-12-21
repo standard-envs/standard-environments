@@ -181,7 +181,7 @@ def link_query(imported):
     )
 
 
-def reuse_query(source, evidence=DEFAULT_GATE_EVIDENCE, allow=None):
+def reuse_query(source, evidence=DEFAULT_GATE_EVIDENCE, allow=None, digest=None):
     """The reusable rows must describe the same source and captured settings."""
     return (
         sa.select(RepoImportTask, Task)
@@ -189,6 +189,7 @@ def reuse_query(source, evidence=DEFAULT_GATE_EVIDENCE, allow=None):
         .join(Task, Task.task_id == RepoImportTask.task_id)
         .where(
             RepoImport.source_id == source.source_id,
+            *([RepoImport.manifest_digest == digest] if digest else []),
             RepoImport.gate_evidence == evidence,
             RepoImport.allow_globs == ([] if allow is None else allow),
             RepoImportTask.state == "done",
@@ -812,3 +813,39 @@ async def test_gate_document_distinguishes_refusal_from_retry(status):
         )
     assert github.calls == [github.address]
     assert github.closed
+
+
+async def test_package_import_pins_mapping_for_the_worker(start):
+    """Changing only the local overlay invalidates reuse of the same git tree."""
+    digest = "sha256:" + "a" * 64
+    tasks = {"kind": "team-package", "root": "evals", "launcher_files": ["tests/local"]}
+    start.seams.chosen_set.return_value = ManifestReport(
+        "found",
+        commit=COMMIT,
+        path=MANIFEST,
+        manifest_digest=digest,
+        manifest=RepoManifest.model_validate({"schema": 1, "tasks": tasks}),
+    )
+    files = [
+        TreeEntry("start.sh", "100755", "blob", "d" * 40, 12),
+        TreeEntry("task/task.toml", "100644", "blob", "e" * 40, 14),
+    ]
+    start.seams.commit_tree.return_value = [
+        tree()[0],
+        TreeEntry("unrelated/source.py", "100644", "blob", "f" * 40, 20),
+        *(TreeEntry(f"{PATH}/{f.path}", f.mode, f.kind, f.sha, f.size) for f in files),
+    ]
+    start.session.answer(reuse_query(start.source, digest=digest), [])
+    imported = await begin(start)
+    _, snapshot, row = start.session.added
+    assert_new_folder(row, imported)
+    assert snapshot.import_id == imported.import_id
+    assert snapshot.manifest["tasks"] == tasks
+    assert snapshot.tree == []
+    table = imports.RepoImportTree
+    start.session.answer(
+        sa.select(table.manifest["tasks"]).where(table.import_id == imported.import_id),
+        [snapshot.manifest["tasks"]],
+    )
+    config = await imports._package(start.session, imported.import_id, files)
+    assert config.package_path("task/tests/local") == "team/launcher/task/tests/local"

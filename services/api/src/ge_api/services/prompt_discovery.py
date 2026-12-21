@@ -200,7 +200,7 @@ async def _repo_read_input(
         # Review note: loading and building an 8,812-entry kept tree measured 13 ms
         # median against a 1.6-2 s read (mostly the GitHub access check), so each read
         # builds it rather than keep a parsed tree in process or split it into rows.
-        tuple(TreeEntry(**row) for row in kept.tree) if kept else None,
+        tuple(TreeEntry(**row) for row in kept.tree) if kept and kept.tree else None,
         RepoManifest.model_validate(kept.manifest) if kept else None,
         tuple(picked or ()),
     )
@@ -229,14 +229,18 @@ async def keep_import_tree(
     )
     if report is None or report.tree is None or report.manifest is None:
         return
+    statement = pg_insert(RepoImportTree).values(
+        import_id=prepared.import_id,
+        tree=[asdict(entry) for entry in report.tree],
+        manifest=report.manifest.model_dump(mode="json", by_alias=True),
+    )
+    # A package import already pinned its mapping. Only a prompt read needs the tree.
     await session.execute(
-        pg_insert(RepoImportTree)
-        .values(
-            import_id=prepared.import_id,
-            tree=[asdict(entry) for entry in report.tree],
-            manifest=report.manifest.model_dump(mode="json", by_alias=True),
+        statement.on_conflict_do_update(
+            index_elements=[RepoImportTree.import_id],
+            set_={"tree": statement.excluded.tree},
+            where=RepoImportTree.tree == [],
         )
-        .on_conflict_do_nothing()
     )
 
 

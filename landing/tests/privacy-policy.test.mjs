@@ -79,5 +79,5 @@ test("privacy policy numbers and defaults match the code that makes them true", 
   assert.match(read("services/api/src/ge_api/services/blog_comments.py"), /elif bucket\.expires_at <= now:\s*bucket\.accepted = 1\s*bucket\.expires_at = now \+ timedelta\(seconds=seconds\)/, "a returning visitor's expired entry is renewed in place");
   assert.match(read("services/api/src/ge_api/plugin_inputs.py"), /async def public_inputs[\s\S]*?JobSubmission\.submitted_by\.is_distinct_from\(launcher\)/, "an analysis can read another member's run");
   assert.match(read("services/api/src/ge_api/services/repo_imports.py"), /imported = RepoImport\([\s\S]*?gate_evidence=evidence,[\s\S]*?allow_globs=allow,/, "an import keeps its manifest's settings");
-  assert.match(read("services/api/src/ge_api/services/repo_imports.py"), /listing = folder_files\(\s*await github\.tree\(token, source\.full_name, tree_sha\)/, "a folder read lists only that folder's tree");
+  assert.match(read("services/api/src/ge_api/services/repo_imports.py"), /tree = await github\.tree\(token, source\.full_name, tree_sha\)\s+listing = folder_files\(\s*tree, source\.gate_evidence, package=await _package\(session, import_id, tree\)/, "a folder read lists only that folder's tree");
 });

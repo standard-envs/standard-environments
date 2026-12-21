@@ -3,8 +3,11 @@ read the same way by the API and by a lane's regeneration job."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import tomllib
+from collections.abc import Iterable
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Annotated, Literal
 
@@ -173,11 +176,60 @@ class Scan(BaseModel):
         return value
 
 
+LAUNCHER = "team/launcher"
+
+
+def authored_package_task(task: bytes) -> bytes:
+    """Remove the generated package and optional plugin stamps on pull."""
+    return re.sub(
+        rb"\n# se-team-package-sha256=[a-f0-9]{64}\n"
+        rb"(?:\n# se-team-plugins-sha256=[a-f0-9]{64}\n)?\Z",
+        b"",
+        task,
+    )
+
+
+def package_version(task: bytes, files: Iterable[tuple[str, str]]) -> bytes:
+    """Bind committed files outside Harbor's digest to the CLI and importer version."""
+    content = json.dumps(sorted(files), separators=(",", ":")).encode()
+    fingerprint = hashlib.sha256(content).hexdigest()
+    return (
+        authored_package_task(task)
+        + f"\n# se-team-package-sha256={fingerprint}\n".encode()
+    )
+
+
+def package_names(paths: set[str]) -> list[str]:
+    """Find direct children with both a launcher and a nested Harbor task."""
+    return sorted(
+        path.split("/", 1)[0]
+        for path in paths
+        if path.count("/") == 1
+        and path.endswith("/start.sh")
+        and f"{path.removesuffix('start.sh')}task/task.toml" in paths
+    )
+
+
 class CommittedTasks(BaseModel):
     """A collection of already authored Harbor tasks."""
 
     root: str
-    kind: Literal["team"]
+    kind: Literal["team", "team-package"]
+    launcher_files: list[PromptPath] = Field(default_factory=list)
+
+    def package_path(self, path: str) -> str | None:
+        """Keep launcher files separate from the Harbor task they prepare."""
+        parts = PurePosixPath(path).parts
+        if parts[0] == "jobs" or ".env" in parts or ".eval-venv" in parts:
+            return None
+        if path.startswith("task/"):
+            relative = path.removeprefix("task/")
+            if relative.startswith(f"{LAUNCHER}/"):
+                raise ValueError(f"{LAUNCHER} is reserved for the launcher")
+            if relative not in self.launcher_files:
+                return relative
+        # Listed overrides keep their task/ prefix so pull can restore them.
+        return f"{LAUNCHER}/{path}"
 
     @field_validator("root")
     @classmethod

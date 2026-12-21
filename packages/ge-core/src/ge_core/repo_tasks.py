@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import tomllib
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ge_cli_core.repo_manifest import CommittedTasks, package_names
 from ge_core.github_app import TreeEntry
 from ge_core.layer_manifest import LayerEntry
 
@@ -56,10 +57,23 @@ def at_or_under(root: str, path: str) -> bool:
     return path == PurePosixPath(root.strip("/") or ".").as_posix() or under(root, path)
 
 
-def task_folders(entries: Sequence[TreeEntry], root: str) -> list[TaskFolder]:
+def task_folders(
+    entries: Sequence[TreeEntry], root: str, *, packages: bool = False
+) -> list[TaskFolder]:
     """Every folder at or under *root* holding a `task.toml`, by path; a `task.toml`
     inside another task's folder belongs to that task."""
     trees = {entry.path: entry.sha for entry in entries if entry.kind == "tree"}
+    if packages:
+        prefix = "" if root == "." else f"{root}/"
+        paths = {
+            entry.path.removeprefix(prefix)
+            for entry in entries
+            if entry.kind == "blob" and entry.path.startswith(prefix)
+        }
+        return [
+            TaskFolder(prefix + name, trees[prefix + name])
+            for name in package_names(paths)
+        ]
     holders = sorted(
         entry.path.rpartition("/")[0]
         for entry in entries
@@ -83,26 +97,37 @@ def task_folders(entries: Sequence[TreeEntry], root: str) -> list[TaskFolder]:
     return found
 
 
-def folder_files(entries: Sequence[TreeEntry], evidence: str) -> FolderFiles:
+def folder_files(
+    entries: Sequence[TreeEntry],
+    evidence: str,
+    *,
+    package: CommittedTasks | None = None,
+) -> FolderFiles:
     """Split one folder's listing into the bundle's files, the gate result (kept out so
     re-running the gate makes no new version) and the links and submodules."""
-    blobs = [
-        entry
-        for entry in entries
-        if entry.kind == "blob" and entry.mode in REGULAR_MODES
-    ]
-    gate = next((entry for entry in blobs if entry.path == evidence), None)
-    skipped = tuple(
-        entry.path
-        for entry in entries
-        if entry.kind == "commit"
-        or (entry.kind == "blob" and entry.mode not in REGULAR_MODES)
-    )
-    return FolderFiles(
-        files=tuple(entry for entry in blobs if entry is not gate),
-        evidence=gate,
-        skipped=skipped,
-    )
+    gate = None
+    files = []
+    skipped = []
+    for entry in entries:
+        if entry.kind not in {"blob", "commit"}:
+            continue
+        if (
+            entry.path == evidence
+            and entry.kind == "blob"
+            and entry.mode in REGULAR_MODES
+        ):
+            gate = entry
+            continue
+        if package is not None:
+            dest = package.package_path(entry.path)
+            if dest is None:
+                continue
+            entry = replace(entry, path=dest)
+        if entry.kind == "commit" or entry.mode not in REGULAR_MODES:
+            skipped.append(entry.path)
+        else:
+            files.append(entry)
+    return FolderFiles(tuple(files), gate, tuple(skipped))
 
 
 class StorePointer(BaseModel):

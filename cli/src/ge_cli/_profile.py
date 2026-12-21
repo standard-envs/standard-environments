@@ -232,7 +232,7 @@ def _check_steps(task_dir: Path, names: list[str]) -> list[Finding]:
     return findings
 
 
-def check_structure(task_dir: Path) -> list[Finding]:
+def check_structure(task_dir: Path, *, require_solution: bool = True) -> list[Finding]:
     """Check that the task has the files Harbor requires."""
     findings = []
     config = read_task_toml(task_dir)
@@ -247,6 +247,8 @@ def check_structure(task_dir: Path) -> list[Finding]:
         )
     steps = [n for n in declared_step_names(config) if is_step_name(n)]
     for name in ("environment",) if steps else REQUIRED_DIRS:
+        if name == "solution" and not require_solution:
+            continue
         present = (task_dir / name).is_dir()
         findings.append(
             Finding(f"dir {name}/", present, "present" if present else "missing")

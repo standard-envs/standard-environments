@@ -712,3 +712,40 @@ def test_appended_toml_cannot_keep_an_old_stamp(tmp_path):
         raw + edit, entries
     )
     assert version_plugins(exported + edit, []) == raw + edit
+
+
+async def test_launcher_only_edits_change_version(tmp_path, bundle_storage):
+    """Keep the package around a task even if Harbor ignores its launcher."""
+    root = _task(tmp_path, DEALBENCH_NETWORKS)
+    launcher = root / "team/launcher/start.sh"
+    launcher.parent.mkdir(parents=True)
+    versions = []
+    for body in ("start", "updated"):
+        launcher.write_text(body)
+        stored = await bundle_storage.put_dir_layered(root)
+        version = await prepare_stored_bundle(
+            bundle_storage, stored.digest, unpacked_bytes=stored.size_bytes
+        )
+        versions.append(version.digest)
+    assert versions[0] != versions[1]
+
+
+def test_already_stamped_package_matches_github_import(tmp_path):
+    """A CLI package and its original Git tree share one Harbor version."""
+    from ge_api.services.bundles import version_plugins
+    from ge_core.layer_manifest import tree_entries
+
+    root = _team_tree(tmp_path)
+    launcher = root / "team/launcher/start.sh"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("start")
+    original = (root / "task.toml").read_bytes()
+    entries = tree_entries(root)
+    stamped = version_plugins(original, entries)
+    assert b"# se-team-package-sha256=" in stamped
+    assert b"# se-team-plugins-sha256=" in stamped
+    assert version_plugins(stamped, entries) == stamped
+    launcher.write_text("changed")
+    updated = version_plugins(stamped, tree_entries(root))
+    assert updated != stamped
+    assert updated.count(b"# se-team-package-sha256=") == 1

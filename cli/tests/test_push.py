@@ -560,7 +560,8 @@ def test_push_trust_needs_a_clean_local_gate(tmp_path, monkeypatch, login):
     assert "local gate did not pass" in result.output
 
 
-def test_push_trust_sends_the_gate_document(tmp_path, monkeypatch, login):
+@pytest.mark.parametrize("package", [False, True])
+def test_push_trust_sends_the_gate_document(tmp_path, monkeypatch, login, package):
     """A clean gate uploads, then trusts the new version with the gate as evidence."""
     from datetime import UTC, datetime
 
@@ -568,7 +569,31 @@ def test_push_trust_sends_the_gate_document(tmp_path, monkeypatch, login):
     from ge_cli._gate import RungResult
     from ge_core.models.task import GateRung
 
-    make_task(tmp_path / "t")
+    target = tmp_path / "t"
+    if package:
+        import subprocess
+
+        make_task(target / "cases/example/task")
+        (target / "cases/example/start.sh").write_text("start")
+        (target / "se.toml").write_text(
+            'schema=1\n[tasks]\nroot="cases"\nkind="team-package"'
+        )
+        for args in (
+            ["init", "-q"],
+            ["add", "."],
+            [
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "fixture",
+            ],
+        ):
+            subprocess.run(["git", *args], cwd=target, check=True)
+    else:
+        make_task(target)
     monkeypatch.setattr(
         _gate,
         "run_ladder",

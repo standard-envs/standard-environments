@@ -172,6 +172,8 @@ No request limit refuses prompt reads, saves or listings: a user's parallel read
 run, and capacity is scaled in the infrastructure (principal, 2026-10-21). Read, save
 and discard prepare inside the request's transaction; the route commits before
 consuming the returned CAS or GitHub iterator.
+A package import saves only its mapping and an empty tree. The first prompt
+read fills in that tree without changing the pinned manifest.
 The first read of an import keeps its commit tree and parsed `se.toml` as that
 import's `repo_import_trees` row; later reads skip GitHub's head
 commit, manifest and tree calls, since a commit never changes. Only a repository read

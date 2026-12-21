@@ -1,0 +1,91 @@
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T16:58:47.095368Z"
+  kind: reread
+  status: pass
+  method: "Read committed team collection sections against eval_sets, start_import, read_folder, folder_files, CLI push and pull. Compared both readers on the two committed Rex packages and checked both lineup previews. Unrelated sections and hosted execution were not checked."
+  details: "Team packages preserve launcher companions and local overlays, and pin the mapping at import."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T16:58:47.095368Z"
+  kind: reread
+  status: pass
+  method: "Read committed team collection sections against eval_sets, start_import, read_folder, folder_files, CLI push and pull. Compared both readers on the two committed Rex packages and checked both lineup previews. Unrelated sections and hosted execution were not checked."
+  details: "Team packages preserve launcher companions and local overlays, and pin the mapping at import."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T16:59:11.178079Z"
+  kind: reread
+  status: pass
+  method: "Compared guide blocks and the team paragraph in llms.txt with the CLI push, restore and version paths. Read the affected sections of the notes only. No hosted trial or docs deployment."
+  details: "Explain how a package contributes one version and keeps local overrides."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T16:59:11.178079Z"
+  kind: reread
+  status: pass
+  method: "Compared guide blocks and the team paragraph in llms.txt with the CLI push, restore and version paths. Read the affected sections of the notes only. No hosted trial or docs deployment."
+  details: "Explain how a package contributes one version and keeps local overrides."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T16:59:11.178079Z"
+  kind: reread
+  status: pass
+  method: "Compared guide blocks and the team paragraph in llms.txt with the CLI push, restore and version paths. Read the affected sections of the notes only. No hosted trial or docs deployment."
+  details: "Explain how a package contributes one version and keeps local overrides."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T16:59:11.178079Z"
+  kind: reread
+  status: pass
+  method: "Compared guide blocks and the team paragraph in llms.txt with the CLI push, restore and version paths. Read the affected sections of the notes only. No hosted trial or docs deployment."
+  details: "Explain how a package contributes one version and keeps local overrides."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:08:45.382154Z"
+  kind: reread
+  status: pass
+  method: "Compared _push.staged and _task_archive against repo_manifest, version_plugins and the shared CLI boundary. Verified committed Git blob selection, generated stamps, two distinct task identities and 11-seat previews on dev. Other CLI commands were not reread."
+  details: "The launcher collection reads committed files through Git and keeps the shared code in ge-cli-core."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:08:45.382154Z"
+  kind: reread
+  status: pass
+  method: "Compared _push.staged and _task_archive against repo_manifest, version_plugins and the shared CLI boundary. Verified committed Git blob selection, generated stamps, two distinct task identities and 11-seat previews on dev. Other CLI commands were not reread."
+  details: "The launcher collection reads committed files through Git and keeps the shared code in ge-cli-core."
+- note: "okf/adrs/adr-0028-task-archive-downloads.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:08:46.750426Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for archive download dependencies on the CLI packaging ADR. No change to the download endpoint. Did not reread the entire ADR or the storage layer."
+  details: "CLI restores wrappers in private staging after archive validation."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:18:33.718315Z"
+  kind: reread
+  status: pass
+  method: "Read first repository reads, kept trees and prompt_discovery.py preparation and upsert against the new package manifest row. Remaining prompt editing and execution sections were not reread."
+  details: "Pin just the manifest on import and fill the tree on the first prompt read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:19:01.815377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for prompt-workspaces, prompt_discovery and keep_import_tree dependencies. Did not reread Task QA or comparisons behavior."
+  details: "Only package imports defer the optional tree read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:19:01.815377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for prompt-workspaces, prompt_discovery and keep_import_tree dependencies. Did not reread Task QA or comparisons behavior."
+  details: "Only package imports defer the optional tree read."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:19:03.160532Z"
+  kind: reread
+  status: pass
+  method: "Read the landing deployment and static llms.txt section against the repo guide and the test of GitHub folder scope. VM configuration and the remaining runbook were not reread."
+  details: "The public CLI reference ships as a static file. Privacy test uses the same folder SHA and the captured mapping."
