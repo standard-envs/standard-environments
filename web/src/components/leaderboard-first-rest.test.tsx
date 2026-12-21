@@ -31,14 +31,14 @@ function scoredPage(model: boolean, score: number) {
 }
 
 /** Mount the real leaderboard with a missing replica row and manually settled HTTP pages. */
-function openBoard(flavor: Flavor, { withLive = true, owner = "custom", audience = "custom", role = "contributor", stalled = false, cachedSummary = false }:
-  { withLive?: boolean; owner?: "custom" | "dataset"; audience?: "custom" | "public"; role?: "contributor" | "dev"; stalled?: boolean; cachedSummary?: boolean } = {}) {
+function openBoard(flavor: Flavor, { withLive = true, owner = "custom", audience = "custom", role = "contributor", stalled = false, cachedSummary = false, holdOpening = false, slowZero = false }:
+  { withLive?: boolean; owner?: "custom" | "dataset"; audience?: "custom" | "public"; role?: "contributor" | "dev"; stalled?: boolean; cachedSummary?: boolean; holdOpening?: boolean; slowZero?: boolean } = {}) {
   const model = flavor === "Model";
   const replica = pageReplica(() => undefined);
-  if (stalled) replica.publish(() => undefined, "unknown");
+  if (stalled || slowZero) replica.publish(() => undefined, "unknown");
   synced.zero = replica;
   synced.role = role;
-  localStorage.setItem(`ge.leaderboard-grouping:owner:custom:${ID}`, model ? "models" : "standard");
+  localStorage.setItem(`ge.leaderboard-grouping:owner:custom:${ID}`, JSON.stringify({ mode: model ? "models" : "standard", opening: JSON.stringify(["custom", SETUP]) }));
   if (flavor === "Standard group link") window.history.replaceState(null, "", `/?leaderboard_group=${standardGroups.groups[0].group_id}`);
   if (owner === "dataset" && model) window.history.replaceState(null, "", `/?leaderboard_models_audience=${audience}`);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -47,6 +47,7 @@ function openBoard(flavor: Flavor, { withLive = true, owner = "custom", audience
   const pages: ((response: Response) => void)[] = [];
   let summaries = 0, setup = SETUP;
   const heldSummary = Promise.withResolvers<void>();
+  const heldOpening = Promise.withResolvers<void>();
   vi.stubGlobal("fetch", vi.fn(/** Record the page requests and let definition reads answer immediately. */ (input: string) => {
     const path = new URL(input, "http://localhost").pathname;
     if (path.endsWith("/summary") || path.endsWith("/groups")) {
@@ -55,7 +56,10 @@ function openBoard(flavor: Flavor, { withLive = true, owner = "custom", audience
       const answer = Response.json(model ? { ...settings(), settings_id: setup } : owner === "dataset" ? datasetGroups : standardGroups);
       return stalled ? heldSummary.promise.then(() => answer) : Promise.resolve(answer);
     }
-    if (path.endsWith("/default")) return Promise.resolve(Response.json({ audience: "custom", settings_ids: { custom: SETUP, public: SETUP } }));
+    if (path.endsWith("/default")) {
+      const answer = Response.json({ audience: "custom", settings_ids: { custom: SETUP, public: SETUP } });
+      return holdOpening ? heldOpening.promise.then(() => answer) : Promise.resolve(answer);
+    }
     return new Promise<Response>(/** Let the test choose when this read's version lands. */ (resolve) => { pages.push(resolve); });
   }));
   const view = owner === "custom" ? <CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" canEdit />
@@ -63,7 +67,7 @@ function openBoard(flavor: Flavor, { withLive = true, owner = "custom", audience
       : <DatasetStandard />;
   render(withLive ? <LiveQueryProvider client={client}>{view}</LiveQueryProvider> : <QueryClientProvider client={client}>{view}</QueryClientProvider>);
   return {
-    client, replica, pages, releaseSummary: heldSummary.resolve,
+    client, replica, pages, releaseSummary: heldSummary.resolve, releaseOpening: heldOpening.resolve,
     /** How many definition summary requests have started. */
     summaries: () => summaries,
     /** Make the next summary return another setup while the REST page key stays the same. */
@@ -109,6 +113,24 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   installFakeEventSource();
+});
+
+it("does not start Standard reads before the opening setup resolves", async () => {
+  const board = openBoard("Standard group link", { withLive: false, holdOpening: true });
+  await flushQueries();
+  expect(board.pages).toHaveLength(0);
+  expect(board.summaries()).toBe(0);
+  await act(async () => { board.releaseOpening(); });
+  await flushQueries();
+  expect(board.pages).toHaveLength(1);
+  expect(board.summaries()).toBe(1);
+});
+
+it("starts the Standard summary without waiting for a slow Zero page", async () => {
+  const board = openBoard("Standard group link", { withLive: false, slowZero: true });
+  await flushQueries();
+  expect(board.summaries()).toBe(1);
+  expect(board.pages).toHaveLength(0);
 });
 afterEach(() => {
   cleanup();
@@ -264,6 +286,25 @@ it("re-reads when a change reaches the stream while the first covered page is in
 
 it("retains Model recovery when a definition stream is still retiring at token handover", async () => {
   const board = openBoard("Model");
+  await flushQueries();
+  const original = leaderboardStream();
+  expect(FakeSource.instances.filter((source) => !source.closed)).toHaveLength(2);
+  const replacement = await replaceStream(original);
+  await act(async () => { replacement.changed([SUBJECT]); original.emit("end"); });
+  expect(board.pages).toHaveLength(0);
+  await ready(replacement);
+  expect(board.pages).toHaveLength(1);
+  await board.answer(0, 0.321);
+  expect(board.pages).toHaveLength(2);
+  await board.answer(1, 0.654);
+  expect(screen.queryAllByText("0.3210")).toHaveLength(0);
+  expect(screen.getAllByText("0.6540").length).toBeGreaterThan(0);
+});
+
+it("retains Standard recovery when a definition stream is still retiring at token handover", async () => {
+  const board = openBoard("Standard group link", { slowZero: true });
+  await flushQueries();
+  await act(async () => { board.replica.publish(() => undefined, "complete"); });
   await flushQueries();
   const original = leaderboardStream();
   expect(FakeSource.instances.filter((source) => !source.closed)).toHaveLength(2);

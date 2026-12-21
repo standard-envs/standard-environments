@@ -9,13 +9,15 @@ import {
 } from "./evidence-selection";
 import * as personNamesApi from "@/data/person-names-client";
 import { GroupPicker } from "./group-picker";
+import { GroupingControl, useGroupingChoice } from "@/components/leaderboard-model-groups";
 import { type QaContext } from "@/data/task-qa-client";
 vi.mock("@/data/custom-benchmark-leaderboard", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/custom-benchmark-leaderboard")>(), fetchLeaderboardGroupsSummary: async () => catalog() }));
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "owner" } }),
 }));
 let opening: "custom" | null = "custom";
-vi.mock("@/data/leaderboard-model-groups", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/leaderboard-model-groups")>(), fetchModelGroupDefault: async () => ({ audience: opening, settings_ids: {} }) }));
+let openingSetup = "22222222-0000-4000-8000-0000000000aa";
+vi.mock("@/data/leaderboard-model-groups", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/leaderboard-model-groups")>(), fetchModelGroupDefault: async () => ({ audience: opening, settings_ids: opening ? { custom: openingSetup } : {} }) }));
 vi.mock("@/data/task-qa-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/task-qa-client")>(), qaRequest: async () => inventory() }));
 const context: QaContext = {
   group_ids: [],
@@ -27,7 +29,7 @@ const context: QaContext = {
 const catalogData = { archived: false, groups: [{ group_id: "group", name: "Code review", legacy: false, unavailable: false, task_ids: ["task"], run_group_ids: null as string[] | null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] };
 let catalog = async () => catalogData;
 let inventory: () => Promise<EvidenceChoices> = async () => data;
-beforeEach(() => { opening = "custom"; catalog = async () => catalogData; inventory = async () => data; localStorage.clear(); window.history.replaceState(null, "", "/"); });
+beforeEach(() => { opening = "custom"; openingSetup = "22222222-0000-4000-8000-0000000000aa"; catalog = async () => catalogData; inventory = async () => data; localStorage.clear(); window.history.replaceState(null, "", "/"); });
 afterEach(cleanup);
 
 const data: EvidenceChoices = {
@@ -596,6 +598,26 @@ it("opens on Model groups when the viewer's grouping is Model groups", async () 
   fireEvent.click(await screen.findByRole("button", { name: "Use active group · Model groups" }));
   expect(screen.getByLabelText("Evidence group")).toHaveValue("models");
   expect(screen.getByRole("checkbox", { name: "Evidence model group Early window" })).toBeChecked();
+});
+
+/** Exercise the same grouping control that Leaderboard and Analyze render. */
+function SharedGrouping() {
+  return <GroupingControl {...useGroupingChoice({ benchmarkId: "benchmark", devUserId: "owner", ownerKind: "custom" })} />;
+}
+
+it("carries a Task QA choice to the same setup and follows a replacement setup", async () => {
+  inventory = async () => withModelGroups();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const picker = render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>);
+  await screen.findByRole("button", { name: "Use active group · Model groups" });
+  fireEvent.change(screen.getByLabelText("Evidence group"), { target: { value: "group" } });
+  picker.unmount();
+  const first = render(<QueryClientProvider client={client}><SharedGrouping /></QueryClientProvider>);
+  expect(await screen.findByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
+  first.unmount();
+  openingSetup = "33333333-0000-4000-8000-0000000000aa";
+  render(<QueryClientProvider client={client}><SharedGrouping /></QueryClientProvider>);
+  expect(await screen.findByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
 });
 
 it("keeps a stored model key filter valid on a group that lists model groups", () => {

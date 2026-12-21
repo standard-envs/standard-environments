@@ -89,14 +89,14 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const summaryScope = groupScopes.summary(ownerKey);
   const summaryKey = [...summaryScope, ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])];
   // First and last groups cannot rely on a stored page to refresh the list.
-  const summaryWake = enabled && revision === null;
+  const summaryWake = enabled && navigationRestored && revision === null;
   // The first read waits for a stream that hears the definition, so its ready asks for no second read (ADR-0049).
   // Review finding (a warm board's selector waits for the ready) shown invalid: the definition re-read
   // runs with or without a Zero row, while the table continues to paint from Zero.
   // Review finding (a Standard page with no group waits two readies) shown invalid: subscribing the page
   // earlier would reopen the stream on the warm Zero path; the extra wait has its own 1 s deadline.
   const readSummary = useLeaderboardRestEnabled({ key: hashKey(summaryKey), subject: liveSubject.comparisonDefinition(benchmarkId, devUserId),
-    scope: hashKey(summaryScope), enabled, eligible: summaryWake && live.freshAfter === 0, hasRow: false });
+    scope: hashKey(summaryScope), enabled: enabled && navigationRestored, eligible: summaryWake && live.freshAfter === 0, hasRow: false });
   const summaryRead = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
     queryKey: summaryKey,
     placeholderData: /** Retain the prior summary only for this owner when not access-refused. */ (previous, previousQuery) =>

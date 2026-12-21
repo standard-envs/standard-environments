@@ -4,7 +4,7 @@ import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalS
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
-import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
+import { useLeaderboardGrouping, type LeaderboardGroupingMode } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { groupChangedAt, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
@@ -86,22 +86,32 @@ function openingQuery(ownerKind: GroupOwnerKind, benchmarkId: string, devUserId:
 /** Decide once per owner and viewer which audience's saved groups the leaderboard opens on; a later save never moves an open view. */
 function useOpeningAudience({ benchmarkId, devUserId, ownerKind = "custom" }: Props, needed: boolean) {
   const scope = JSON.stringify([ownerKind, benchmarkId, devUserId]);
-  const [opening, setOpening] = useState<{ scope: string; audience: ModelGroupAudience | null }>();
+  const [opening, setOpening] = useState<{ scope: string; audience: ModelGroupAudience | null; identity: string | null }>();
   const decided = opening?.scope === scope;
   const query = useQuery({ ...openingQuery(ownerKind, benchmarkId, devUserId), enabled: needed && !decided, refetchOnMount: "always" });
-  if (!decided && query.isFetchedAfterMount && !query.isFetching) setOpening({ scope, audience: query.isSuccess ? query.data.audience : null });
-  return decided ? opening.audience : undefined;
+  if (!decided && query.isFetchedAfterMount && !query.isFetching) {
+    const audience = query.isSuccess ? query.data.audience : null;
+    setOpening({ scope, audience, identity: query.isSuccess ? JSON.stringify([audience, audience ? query.data.settings_ids[audience] ?? null : null]) : null });
+  }
+  return decided ? opening : undefined;
 }
 
-/** The grouping a page opens on and its dataset audience: the viewer's remembered choice, else the saved setup's opening view. */
+/** Use a remembered choice for the same opening setup, otherwise follow the setup's opening view. */
 export function useGroupingChoice(props: Props) {
-  const { grouping, chooseGrouping } = useLeaderboardGrouping(props.devUserId, props.ownerKind ?? "custom", props.benchmarkId);
+  const { grouping, chooseGrouping: storeChoice } = useLeaderboardGrouping(props.devUserId, props.ownerKind ?? "custom", props.benchmarkId);
   const urlAudience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience);
   // With no owner there is no setup to ask about (Task QA outside a benchmark).
-  const opening = useOpeningAudience(props, Boolean(props.benchmarkId) && (!grouping || (grouping === "models" && props.ownerKind === "dataset" && !urlAudience)));
-  const models = grouping ? grouping === "models" : opening === undefined ? undefined : opening !== null;
+  const opening = useOpeningAudience(props, Boolean(props.benchmarkId));
+  useEffect(() => {
+    if (opening && grouping?.opening === null) storeChoice(grouping.mode, opening.identity ?? undefined);
+  }, [opening, grouping?.mode, grouping?.opening, storeChoice]);
+  const chooseGrouping = useCallback(/** Keep a switch made during the opening read and bind it when the answer arrives. */ (value: LeaderboardGroupingMode) => {
+    storeChoice(value, opening ? opening.identity ?? undefined : null);
+  }, [storeChoice, opening]);
+  const choice = grouping && (grouping.opening === null || !props.benchmarkId || (opening && (opening.identity === null || grouping.opening === opening.identity))) ? grouping.mode : null;
+  const models = choice ? choice === "models" : opening === undefined ? (props.benchmarkId ? undefined : false) : opening.audience !== null;
   const waiting = models === undefined || (models && props.ownerKind === "dataset" && !urlAudience && opening === undefined);
-  return { models, waiting, opening: opening ?? "custom", audience: urlAudience ?? opening ?? "custom", chooseGrouping };
+  return { models, waiting, opening: opening?.audience ?? "custom", audience: urlAudience ?? opening?.audience ?? "custom", chooseGrouping };
 }
 
 /** The Standard and Model groups switch, shared by Leaderboard and Analyze through the viewer's remembered choice. */

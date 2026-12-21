@@ -18,7 +18,7 @@ let client: ReturnType<typeof createQueryClient>;
 beforeEach(() => {
   vi.useFakeTimers();
   client = createQueryClient();
-  localStorage.setItem(groupingKey, "standard");
+  localStorage.setItem(groupingKey, JSON.stringify({ mode: "standard", opening: JSON.stringify([null, null]) }));
   window.history.replaceState(null, "", `/?view=analyze&leaderboard_group=${group}`);
 });
 afterEach(() => { client.clear(); vi.useRealTimers(); });
@@ -46,7 +46,7 @@ async function openMetrics(read: () => Promise<unknown>, groups = DATASET_GROUPS
     if (path.includes("/model-groups?")) throw new CustomBenchmarkRequestError("Saved tasks unavailable", 409);
     return groupsResponse(path, groups);
   });
-  if (models) localStorage.setItem(groupingKey, "models");
+  if (models) localStorage.setItem(groupingKey, JSON.stringify({ mode: "models", opening: JSON.stringify([null, null]) }));
   mount("dataset", client);
   await deliver();
   return requests;

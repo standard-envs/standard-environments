@@ -958,8 +958,8 @@ readable stored setup covers a trial the viewer cannot read.
 
 The public benchmark leaderboard also has the optional `Grouping: Model groups` view.
 Each dataset card remembers its viewer's Standard or Model groups choice in browser storage,
-per card, as custom benchmarks do (`okf/datasets/custom-benchmarks.md`; the URL no longer
-carries it). With no remembered choice a dataset card opens on Model groups when the
+per card and opening setup, as custom benchmarks do (`okf/datasets/custom-benchmarks.md`;
+the URL no longer carries it). With no applicable remembered choice a dataset card opens on Model groups when the
 viewer's own setup holds a group (audience Yours), else when the public setup does (Public),
 else on Standard; `GET /datasets/{id}/leaderboard/model-groups/default` answers which, and
 names each audience's saved setup (`settings_ids`).

@@ -52,8 +52,12 @@ const statusSources = () => vi.mocked(fetchAnalyzeBoardStatus).mock.calls.map(([
 /** The contributor's remembered grouping key for the FIRST owner of *kind*. */
 const groupingKey = (kind: "custom" | "dataset") => `ge.leaderboard-grouping:${PRESETS.contributor.userId}:${kind}:${FIRST}`;
 
-/** Remember *mode* as a click on the switch would, so the page opens on it. */
+/** Record a legacy, unscoped grouping choice. */
 const remember = (kind: "custom" | "dataset", mode: "standard" | "models") => localStorage.setItem(groupingKey(kind), mode);
+
+/** Record a choice made after the opening setup was resolved. */
+const rememberScoped = (kind: "custom" | "dataset", mode: "standard" | "models", audience: "custom" | null) =>
+  localStorage.setItem(groupingKey(kind), JSON.stringify({ mode, opening: JSON.stringify([audience, audience ? SETUP : null]) }));
 
 /** Model Metrics needs no ownership, and SE Analyze can authorize without detail reads. */
 it("resolves Model row ownership without detail reads", async () => {
@@ -121,14 +125,15 @@ it.each(markCases("benchmark-analyze-model-groups"))("sends $marks page_load wit
   else expect(loads()).toEqual([]);
 });
 
-it("opens Standard when the viewer chose Standard, without reading the model setup", /** A remembered Standard choice opens Standard and reads no model setup. */ async () => {
-  remember("custom", "standard");
+it("opens Standard for a choice made under the current model setup", /** Read the opening setup without loading the model summary. */ async () => {
+  rememberScoped("custom", "standard", "custom");
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup();
   mount("custom");
   expect(await screen.findByLabelText("Leaderboard group")).toHaveValue(groupsSummary.groups[0].group_id);
   expect(screen.getByRole("button", { name: "Standard" })).toHaveAttribute("aria-pressed", "true");
-  expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("/model-groups/"))).toBe(false);
+  expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).endsWith("/model-groups/default"))).toBe(true);
+  expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("/model-groups/summary"))).toBe(false);
   expect(statusSources().every((source) => !("settingsId" in source))).toBe(true);
 });
 
@@ -171,7 +176,7 @@ it("keeps the Standard fallback, reading no model rows, while a refused setup is
 });
 
 it("shows Standard, saying why, when Model groups is chosen but no group is saved", /** A remembered Model groups choice with no saved group falls back to Standard, saying why. */ async () => {
-  remember("custom", "models");
+  rememberScoped("custom", "models", null);
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup({ audience: null, settings: settings({ groups: [] }) });
   mount("custom");
@@ -182,7 +187,7 @@ it("shows Standard, saying why, when Model groups is chosen but no group is save
 
 /** The fallback's Standard handoff records that Model groups was chosen, so Task QA keeps it under that grouping. */
 it("saves the Standard fallback handoff with the Model groups choice it was made under", async () => {
-  remember("custom", "models");
+  rememberScoped("custom", "models", null);
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup({ audience: null, settings: settings({ groups: [] }) });
   mount("custom");
@@ -216,10 +221,10 @@ it("remembers the grouping it switches to, which the Leaderboard reads", /** A s
   mount("custom");
   await waitFor(() => expect(statusSources()).toContainEqual({ kind: "custom", id: FIRST, settingsId: SETUP }));
   await user.click(screen.getByRole("button", { name: "Standard" }));
-  expect(localStorage.getItem(groupingKey("custom"))).toBe("standard");
+  expect(JSON.parse(localStorage.getItem(groupingKey("custom"))!)).toMatchObject({ mode: "standard" });
   expect(await screen.findByLabelText("Leaderboard group")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Model groups" }));
-  expect(localStorage.getItem(groupingKey("custom"))).toBe("models");
+  expect(JSON.parse(localStorage.getItem(groupingKey("custom"))!)).toMatchObject({ mode: "models" });
   await waitFor(() => expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument());
 });
 
@@ -233,7 +238,7 @@ it("shows Standard, saying why, when the setup's saved tasks are unavailable", a
 });
 
 it("reads the model setup again on Refresh after showing Standard for want of a group", /** Refresh reads the settings again, so a group saved since replaces the fallback note. */ async () => {
-  remember("custom", "models");
+  rememberScoped("custom", "models", null);
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup({ audience: null, settings: settings({ groups: [] }) });
   const user = userEvent.setup();
@@ -247,7 +252,7 @@ it("reads the model setup again on Refresh after showing Standard for want of a 
 
 /** SE Analyze follows the grouping too, so its Refresh reads the setup and the model rows again. */
 it("reads the model setup again on SE Analyze's Refresh after showing Standard for want of a group", async () => {
-  remember("custom", "models");
+  rememberScoped("custom", "models", null);
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup({ audience: null, settings: settings({ groups: [] }) });
   const user = userEvent.setup();
@@ -841,7 +846,7 @@ it.each([
 });
 
 it("keeps the Standard group's rows on the SE Analyze tab under Standard", async () => {
-  remember("custom", "standard");
+  rememberScoped("custom", "standard", "custom");
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   withSetup();
   const user = userEvent.setup();

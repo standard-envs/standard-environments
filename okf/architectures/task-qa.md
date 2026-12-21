@@ -527,9 +527,10 @@ its `parts` are the saved groups, each listing the executions the group's rule a
 effort it names, and an execution can sit in two parts. The picker lists the parts as its
 Models choices, a ticked part's id goes into the frozen `model_keys` filter (stored filters
 holding model-key digests keep working on Standard groups), and the picker opens on it
-when the page's grouping is Model groups: the viewer's remembered choice, else the saved
-setup's opening view, as Analyze resolves it. Choosing a group in the picker sets that
-grouping. A benchmark with no saved model group skips the model-group read. A new chat
+when the page's grouping is Model groups: the viewer's choice for the same opening setup,
+else the saved setup's opening view, as Analyze resolves it. Choosing a group in the picker
+sets that grouping. The opening read runs once per visit; without a saved model group the
+picker does not read a model-group page. A new chat
 with no Analyze handoff starts from the same grouping: under Model groups, the saved
 model groups' executions. The Start conversation and New buttons wait until that grouping is known. Saving a model group reads the choices again, as a Standard save does.
 Apply is required to change a retained chat.

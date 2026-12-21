@@ -1869,7 +1869,8 @@ and only the creator of a personal one, over `authorize_trial_set`. A setup of a
 owner, one with no stored row yet ("no statistics stored for this setup yet") and a
 refused viewer are each a 404. Its flags cover every task the stored row compares.
 Analyze's Metrics tab follows the Leaderboard's grouping (`useGroupingChoice`: the viewer's
-remembered choice for that benchmark or dataset, else the saved setup's opening view, and a dataset's
+remembered choice for that benchmark or dataset when its opening audience and setup ID match,
+else the saved setup's opening view, and a dataset's
 `leaderboard_models_audience`), reads the setup's `/summary` under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
 (`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
