@@ -24,7 +24,7 @@ def test_stage_images_does_not_tag_a_digest_alias(
     digest = "sha256:" + "a" * 64
     remote = f"us-east1-docker.pkg.dev/p/ge/env@{digest}"
     stage_images({f"{name}{tag}@{digest}": remote}, docker=str(fake))
-    assert log.read_text().splitlines() == [f"pull --quiet {remote}"]
+    assert log.read_text().splitlines()[1:] == [f"pull {remote}"]
 
 
 @pytest.mark.parametrize("tag", ["", ":1"])
@@ -58,7 +58,7 @@ def test_stage_images_pulls_a_digest_alias_of_another_digest(tmp_path: Path) -> 
     fake.chmod(0o755)
     remote = f"registry.example/image@sha256:{'b' * 64}"
     stage_images({f"org/image@sha256:{'a' * 64}": remote}, docker=str(fake))
-    assert log.read_text().splitlines() == [f"pull --quiet {remote}"]
+    assert log.read_text().splitlines()[1:] == [f"pull {remote}"]
 
 
 def test_stage_images_logs_in_before_every_pull(tmp_path: Path) -> None:
@@ -84,12 +84,12 @@ def test_stage_images_logs_in_before_every_pull(tmp_path: Path) -> None:
         login=login,
     )
 
-    assert log.read_text().splitlines() == [
+    assert log.read_text().splitlines()[1:] == [
         "login",
-        f"pull --quiet {sidecar}",
+        f"pull {sidecar}",
         f"tag {sidecar} harbor-prebuilt:sidecar",
         "login",
-        f"pull --quiet {base}",
+        f"pull {base}",
         f"tag {base} ubuntu:22.04",
     ]
 
@@ -107,6 +107,8 @@ def test_the_runner_logs_in_when_it_stages_not_when_it_starts(
     monkeypatch.setattr(
         "ge_core.gcp_batch.objects.GcsNamedObjectStore", lambda *_a, **_k: object()
     )
+    monkeypatch.setattr(runner, "_docker_store_platform", lambda _docker: None)
+    monkeypatch.setattr(runner, "_pull", lambda *_a: None)
     monkeypatch.setattr(runner.subprocess, "run", lambda *_a, **_k: None)
 
     async def fake_run_phase(*, stage, **_kwargs) -> SimpleNamespace:

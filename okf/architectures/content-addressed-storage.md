@@ -192,8 +192,9 @@ download returns, so a read whose caller was cancelled still counts. A file
 download cancelled mid-write waits for the write to finish, then deletes the file.
 Staged-upload reads (`open_staged`) do not count. Request and protocol overhead is
 not included, so the total is not a wire byte count. Reads finish on several
-threads, so the counter updates under a lock. Nothing reads it yet. The Batch
-runner wiring into `PhaseUsage.cas_read_bytes` ships separately (STA-988).
+threads, so the counter updates under a lock. The Batch runner sums it over a
+phase's distinct task and tree CAS adapters into `PhaseUsage.cas_read_bytes`, and
+an adapter with no count makes the total `None` (STA-988).
 
 This correction checks `_key_for` in `gcs_storage.py`. The broader storage
 invariants below still require the validation listed in the

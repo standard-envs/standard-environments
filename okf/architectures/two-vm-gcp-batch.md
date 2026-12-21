@@ -311,8 +311,9 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    still be included, so these raw NIC sums cannot independently establish a billable
    pull or Cloud NAT bytes. STA-987 stores the four VM-reported scalar totals on
    `compute_usage_measurements` at close as untrusted observations only and emits no
-   transfer events or charges ([STA-987](https://linear.app/standard-environments/issue/STA-987)). STA-988 owns collecting these phase
-   transfer counters, and VM transfer billing awaits an authenticated source.
+   transfer events or charges ([STA-987](https://linear.app/standard-environments/issue/STA-987)), and VM transfer billing awaits an
+   authenticated source. `run_phase` fills them (STA-988) as described after the
+   discovery helpers below.
    `RegistryImageResolver.observed_layer_bytes` (`gcp_batch/registry.py`, STA-984)
    prices Artifact Registry pulls only from what one image store reported fetching in
    one phase: Docker's 12-hex layer IDs or BuildKit's full blob digests, one
@@ -381,7 +382,31 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    claims from a conflicting or compromised source withhold the digest;
    unverified `delivery="unknown"` candidates and empty `pull_candidates` stay
    incomplete with `pulls=None` (never failing a run), distinct from an explicit
-   `delivery="cached"` zero-layer `PullEvidence`. The runner wiring ships separately (STA-988).
+   `delivery="cached"` zero-layer `PullEvidence`.
+   `run_phase` collects the transfer counters into `usage.json` (STA-988).
+   `cas_read_bytes` sums `bytes_read` over the phase's distinct task and tree CAS
+   adapters, `None` when one has no count. `net_rx_bytes`/`net_tx_bytes` are
+   `net_dev_delta` of `read_net_dev` at the phase's start and before `usage.json` is
+   written (the runner shares the host network), `None` when either read fails.
+   `stage_images` runs `docker pull` without `--quiet`. It reads stdout line by line,
+   keeps stderr on the VM log, and raises on a nonzero exit or its 1800 s deadline as
+   before. Before the first pull, one `docker info` must report the
+   `io.containerd.snapshotter.v1` store (QA-STA-988-STORE, 2026-12-18); otherwise, or
+   when `docker info` fails, hangs or prints malformed output, it returns no evidence
+   and still stages. On that store a layer printed `Download complete` is fetched,
+   `Already exists` is cached, and `Image is up to date` with no layer is a cached
+   pull. These lines withhold that pull: a status or line that the runner image's
+   pinned CLI (`images/batch-runner/Dockerfile:16`) does not print, `Pull complete`
+   with no `Download complete`, a layer both fetched and cached, two digests, or no
+   layer without `Image is up to date`. After the phase, `_registry_pull_bytes` calls
+   `observe_registry` once for the staging pulls and once per `_source_build_pull_plan`
+   builder. A withheld pull, withheld IDs, an incomplete builder, an unreadable store,
+   or an AR ref Harbor used that staging did not pull (`_lock_ar_refs` plus
+   `_task_direct_ar_refs`, discovery only) makes the result unknown. When unknown and
+   nothing is confirmed, both registry fields stay `None`; otherwise the confirmed
+   per-region bytes and their sum are written. `main` reads AR as the VM's service
+   account through `google.auth.default()`, and a collection error leaves the registry
+   fields `None` without failing the phase.
    `usage.json` sits in the shared `jobs/` scratch (item 5 below), so the adapter holds its
    `disk_peak_gib` to the disk the phase launched on, read from the worker's own handle. No disk
    reports more than its size, so a real reading never changes, and a forged peak raises the

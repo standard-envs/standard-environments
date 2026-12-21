@@ -96,9 +96,18 @@ the conversation ID as their `attempt` subject, and analysis reports use the tri
    `transfer_usage_events` or transfer charges from them: the shared Batch VM identity
    can overwrite `jobs/` objects and a privileged VM controls its own usage file (TM-27,
    [ADR-0036](adr-0036-gcp-batch-job-write-isolation.md)), so collection stays separate
-   from authorization to bill. Phase counter collection is tracked in STA-988, and VM
-   transfer billing awaits an authenticated source outside the privileged VM
-   ([STA-987](https://linear.app/standard-environments/issue/STA-987)).
+   from authorization to bill. VM transfer billing awaits an authenticated source
+   outside the privileged VM ([STA-987](https://linear.app/standard-environments/issue/STA-987)).
+
+   The runner collects the counters per phase (STA-988): CAS `bytes_read`, the host
+   NIC delta from the phase's start to its `usage.json`, and one
+   `observed_layer_bytes` call per image store. The Docker store gives evidence only
+   when `docker info` reports the containerd snapshotter that QA-STA-988-STORE
+   verified on Batch: a layer printed `Download complete` is fetched, `Already exists`
+   is cached, and any other line withholds its pull. An AR image Harbor pulled itself
+   is unobserved. When nothing is confirmed and anything is withheld or unobserved,
+   the phase's registry total is `None`; confirmed bytes are kept beside what stayed
+   unknown.
 
    BuildKit plain progress yields [layer candidates](../architectures/per-task-image-builds.md)
    with unknown delivery (STA-985, STA-1006). An ingest offset may include a

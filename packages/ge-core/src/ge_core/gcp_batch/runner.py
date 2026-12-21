@@ -22,6 +22,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import tomllib
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from contextlib import nullcontext, suppress
@@ -29,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Protocol, TypeGuard, cast
+from typing import IO, Any, Protocol, TypeGuard, cast
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -73,6 +74,7 @@ from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.gcp_batch.registry import (
     _DEFAULT_VARIANT,
     _FULL_DIGEST,
+    ObservedLayerBytes,
     PullEvidence,
     _requested_platform,
     registry_region_for,
@@ -82,6 +84,8 @@ from ge_core.gcp_batch.usage import (
     UsageSampler,
     agent_output_counts,
     failed_collection_count,
+    net_dev_delta,
+    read_net_dev,
     verifier_timeouts,
 )
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
@@ -242,22 +246,142 @@ def _build_spec(
     )
 
 
+_PULL_TIMEOUT_SECONDS: float = 1800
+#: The image store QA-STA-988-STORE verified (2026-12-18); no other gives evidence.
+_CONTAINERD_STORE = ["driver-type", "io.containerd.snapshotter.v1"]
+_DOCKER_INFO_FORMAT = "{{json .DriverStatus}}\t{{.OSType}}/{{.Architecture}}"
+# Statuses the runner image's pinned Docker CLI (images/batch-runner/Dockerfile:16)
+# prints without a terminal; any other line withholds its pull.
+_PULL_LAYER_STATUSES = frozenset(
+    {
+        "Pulling fs layer",
+        "Waiting",
+        "Downloading",
+        "Verifying Checksum",
+        "Download complete",
+        "Extracting",
+        "Pull complete",
+        "Already exists",
+    }
+)
+_PULL_LAYER_LINE = re.compile(r"^([0-9a-f]{12}): (.+)$")
+_PULL_FROM_LINE = re.compile(r"^\S+: Pulling from \S+$")
+_PULL_DIGEST_LINE = re.compile(r"^Digest: (sha256:[0-9a-f]{64})$")
+
+
+def _docker_store_platform(docker: str) -> str | None:
+    """The daemon's platform when its image store is the verified containerd one, else
+    None; a failed, hung or malformed `docker info` is no evidence."""
+    try:
+        out = subprocess.run(
+            [docker, "info", "--format", _DOCKER_INFO_FORMAT],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    status, _, platform = out.stdout.strip().partition("\t")
+    try:
+        rows = json.loads(status) if out.returncode == 0 else None
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(rows, list) or _CONTAINERD_STORE not in rows:
+        return None
+    return _canonical_platform(platform)
+
+
+def _pull_evidence(
+    lines: Iterable[str], remote: str, platform: str
+) -> PullEvidence | None:
+    """The layers one containerd-store pull of *remote* printed as fetched, or None
+    when any line, layer outcome or digest is ambiguous."""
+    seen: dict[str, set[str]] = {}
+    digests: set[str] = set()
+    up_to_date = ambiguous = False
+    for raw in lines:
+        line = raw.rstrip("\r\n")
+        if not line or line == remote or _PULL_FROM_LINE.fullmatch(line):
+            continue
+        if layer := _PULL_LAYER_LINE.fullmatch(line):
+            ambiguous |= layer[2] not in _PULL_LAYER_STATUSES
+            seen.setdefault(layer[1], set()).add(layer[2])
+        elif digest := _PULL_DIGEST_LINE.fullmatch(line):
+            digests.add(digest[1])
+        elif line == f"Status: Image is up to date for {remote}":
+            up_to_date = True
+        elif line != f"Status: Downloaded newer image for {remote}":
+            ambiguous = True
+    fetched = {i for i, statuses in seen.items() if "Download complete" in statuses}
+    cached = {i for i, statuses in seen.items() if "Already exists" in statuses}
+    if (
+        ambiguous
+        or len(digests) > 1
+        or fetched & cached
+        or fetched | cached != seen.keys()
+        or (not seen and not up_to_date)
+    ):
+        return None
+    return PullEvidence(
+        reference=remote,
+        platform=platform,
+        manifest_digest=next(iter(digests), None),
+        layers=frozenset(fetched),
+    )
+
+
+def _pull(docker: str, remote: str, platform: str | None) -> PullEvidence | None:
+    """`docker pull` *remote*, raising as `subprocess.run(check=True, timeout=...)`
+    did; stdout is parsed line by line and stderr stays on the VM log."""
+    cmd = [docker, "pull", remote]
+    expired = threading.Event()
+    with subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, text=True, errors="replace"
+    ) as proc:
+        stdout = cast(IO[str], proc.stdout)
+
+        def expire() -> None:
+            """Kill the pull at its one-shot deadline."""
+            expired.set()
+            proc.kill()
+
+        deadline = threading.Timer(_PULL_TIMEOUT_SECONDS, expire)
+        deadline.start()
+        try:
+            found = _pull_evidence(stdout, remote, platform or "")
+        except BaseException:
+            proc.kill()
+            raise
+        finally:
+            deadline.cancel()
+            code = proc.wait()
+    if expired.is_set():
+        raise subprocess.TimeoutExpired(cmd, _PULL_TIMEOUT_SECONDS)
+    if code:
+        raise subprocess.CalledProcessError(code, cmd)
+    return found if platform is not None else None
+
+
 def stage_images(
     images: dict[str, str],
     *,
     docker: str = "docker",
     login: Callable[[], None] | None = None,
-) -> None:
-    """Pull each registry digest and tag names that are not digest references;
-    *login* runs before each pull, because a registry token lasts about an hour."""
+) -> list[PullEvidence | None] | None:
+    """Pull and tag each image (*login* first, as a registry token lasts about an hour);
+    return each pull's evidence, None where withheld, or None off the verified store."""
     validate_digest_aliases(images)
+    platform = _docker_store_platform(docker) if images else None
+    pulls: list[PullEvidence | None] = []
     for local, remote in sorted(images.items()):
         if login is not None:
             login()
-        subprocess.run([docker, "pull", "--quiet", remote], check=True, timeout=1800)
+        pulls.append(_pull(docker, remote, platform))
         if "@" not in local:
             subprocess.run([docker, "tag", remote, local], check=True, timeout=60)
         logger.info("staged image %s <- %s", local, remote)
+    return pulls if platform is not None or not images else None
 
 
 _COMPOSE_BRACE_OP_RE = re.compile(
@@ -1192,6 +1316,49 @@ class ImageDigestCollector(Protocol):
     ) -> dict[str, str]: ...
 
 
+#: One store's `PullEvidence` in, `RegistryImageResolver.observed_layer_bytes` out.
+ObserveRegistry = Callable[
+    [Collection[PullEvidence] | None], Awaitable[ObservedLayerBytes | None]
+]
+
+
+def _cas_read_bytes(stores: Iterable[ObjectStorage]) -> int | None:
+    """CAS payload bytes the phase's distinct adapters read, or None when one keeps
+    no `bytes_read` count."""
+    distinct = {id(store): store for store in stores}.values()
+    counts = [getattr(store, "bytes_read", None) for store in distinct]
+    if any(not isinstance(count, int) for count in counts):
+        return None
+    return sum(cast(list[int], counts))
+
+
+async def _registry_pull_bytes(
+    observe: ObserveRegistry,
+    docker_pulls: list[PullEvidence | None] | None,
+    builders: Iterable[SourceBuildStoreEvidence],
+    *,
+    unobserved: bool,
+) -> dict[str, int] | None:
+    """Confirmed AR layer bytes per region over the phase's Docker and BuildKit stores,
+    one call per store; None when nothing is confirmed and anything is unknown."""
+    unknown = unobserved or docker_pulls is None
+    stores: list[Collection[PullEvidence]] = []
+    if docker_pulls is not None:
+        stores.append([pull for pull in docker_pulls if pull is not None])
+        unknown |= None in docker_pulls
+    for builder in builders:
+        unknown |= builder.incomplete or builder.pulls is None
+        if builder.pulls is not None:
+            stores.append(builder.pulls)
+    by_region: dict[str, int] = {}
+    for evidence in stores:
+        observed = await observe(evidence)
+        unknown |= observed is None or bool(observed.withheld)
+        for region, size in observed.by_region.items() if observed else ():
+            by_region[region] = by_region.get(region, 0) + size
+    return None if unknown and not sum(by_region.values()) else by_region
+
+
 async def run_phase(
     *,
     job_id: UUID,
@@ -1208,7 +1375,9 @@ async def run_phase(
     source_build_gcp_registry_host: str | None = None,
     source_build_token_source: Callable[[], Awaitable[PullToken]] | None = None,
     collect_image_digests: ImageDigestCollector = image_digests,
-    stage: Callable[[dict[str, str]], None] = stage_images,
+    stage: Callable[[dict[str, str]], list[PullEvidence | None] | None] = stage_images,
+    observe_registry: ObserveRegistry | None = None,
+    net_dev: Callable[[], Mapping[str, tuple[int, int]] | None] = read_net_dev,
     before_submit: Callable[[], Awaitable[None]] | None = None,
     on_started: Callable[[RunHandle], Awaitable[None]] | None = None,
     usage: UsageSampler | None = None,
@@ -1216,6 +1385,7 @@ async def run_phase(
 ) -> PhaseDone:
     """Run one Harbor phase with pinned image aliases and publish its evidence."""
     started_at = datetime.now(UTC)
+    net_start = net_dev()
     raw = await named.read(manifest_object(job_id, phase))
     manifest = PhaseManifest.model_validate_json(raw)
     if manifest.job_id != job_id or manifest.phase is not phase:
@@ -1241,8 +1411,11 @@ async def run_phase(
     shared_tasks = False
     source_registry_hosts: list[str] = []
     dependency_hosts: set[str] = set()
+    task_roots: list[Path] = []
+    approved_refs: set[str] = set()
     for digest in manifest.task_archive_digests:
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
+        task_roots.append(task_root)
         sources = await asyncio.to_thread(inspect_image_sources, task_root)
         if sources is not None:
             if manifest.source_build_protocol != 3:
@@ -1252,6 +1425,7 @@ async def run_phase(
                 manifest.images,
             )
             approvals.append({"task_archive_digest": digest, "images": images})
+            approved_refs.update(images.values())
             dependency_hosts.update(ref.split("/", 1)[0] for ref in images.values())
         else:
             shared_tasks = True
@@ -1306,7 +1480,7 @@ async def run_phase(
     if digest_aliases:
         spec.environment_kwargs["images"] = digest_aliases
     # Task source dependencies are fetched only inside the isolated builder.
-    await asyncio.to_thread(stage, staged_images)
+    staged_pulls = await asyncio.to_thread(stage, staged_images)
     disk_used = {"staged": _disk_gib(work)[0]}
 
     token_channel = (
@@ -1568,6 +1742,45 @@ async def run_phase(
         if phase is BatchPhase.AGENT:
             # Only the agent phase's transition reads it; a grader skips the manifests.
             measured.trials_with_failed_collection = failed_collection_count(harbor_job)
+        # Untrusted VM observations, stored and never billed (STA-987, ADR-0048).
+        measured.cas_read_bytes = _cas_read_bytes((task_cas, tree_cas))
+        net_end = net_dev()
+        if net_start is not None and net_end is not None:
+            measured.net_rx_bytes, measured.net_tx_bytes = net_dev_delta(
+                net_start, net_end
+            )
+        if observe_registry is not None:
+            try:
+                used = _lock_ar_refs(job_dir, job_id=job_id)
+                child_env, service_env = _compose_interpolation_layers(
+                    manifest,
+                    secret,
+                    spec=spec,
+                    container_cpus=limits.cpus if limits else None,
+                    container_memory_mib=limits.memory_mib if limits else None,
+                )
+                verifier = config.get("verifier")
+                for root in task_roots:
+                    used |= _task_direct_ar_refs(
+                        root,
+                        phase=phase,
+                        verifier_disabled=isinstance(verifier, Mapping)
+                        and bool(verifier.get("disable")),
+                        env=child_env,
+                        service_env=service_env,
+                    )
+                by_region = await _registry_pull_bytes(
+                    observe_registry,
+                    staged_pulls,
+                    _source_build_pull_plan(job_dir, approved_refs, job_id=job_id),
+                    unobserved=bool(used - set(staged_images.values())),
+                )
+            except Exception:  # noqa: BLE001 -- unknown, never a failed phase
+                logger.warning("registry pull bytes not collected", exc_info=True)
+                by_region = None
+            if by_region is not None:
+                measured.registry_pull_bytes_by_region = by_region
+                measured.registry_pull_bytes = sum(by_region.values())
         try:
             await named.write(
                 usage_object(job_id, phase), measured.model_dump_json().encode()
@@ -1710,6 +1923,19 @@ def main(argv: list[str] | None = None) -> int:
     def task_cas_for(location: CasLocation) -> ObjectStorage:
         return GcsStorage(location.bucket, project=location.project)
 
+    async def observe_registry(
+        evidence: Collection[PullEvidence] | None,
+    ) -> ObservedLayerBytes | None:
+        """Read pinned AR manifests as the VM's service account, as `factory.py`'s
+        resolver does; `run_phase` turns a failure into unknown."""
+        import google.auth
+
+        from ge_core.gcp_batch.registry import RegistryImageResolver
+
+        credentials, _ = google.auth.default()
+        resolver = RegistryImageResolver(credentials=credentials)
+        return await resolver.observed_layer_bytes(evidence)
+
     stop = asyncio.Event()
 
     async def _run() -> PhaseDone:
@@ -1728,6 +1954,7 @@ def main(argv: list[str] | None = None) -> int:
             runner_image=args.runner_image,
             source_build_gcp_registry_host=args.registry_host,
             stage=stage,
+            observe_registry=observe_registry,
             usage=UsageSampler(disk=args.work),
             limits=container_limits(os.environ),
         )
