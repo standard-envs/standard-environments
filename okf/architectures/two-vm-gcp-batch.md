@@ -402,9 +402,10 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    `observe_registry` once for the staging pulls and once per `_source_build_pull_plan`
    builder. A withheld pull, withheld IDs, an incomplete builder, an unreadable store,
    or an AR ref Harbor used that staging did not pull (`_lock_ar_refs` plus
-   `_task_direct_ar_refs`, discovery only) makes the result unknown. When unknown and
-   nothing is confirmed, both registry fields stay `None`; otherwise the confirmed
-   per-region bytes and their sum are written. `main` reads AR as the VM's service
+   `_task_direct_ar_refs`, discovery only, less every `manifest.images` name and ref
+   staging pulled) makes the result unknown. Unknown leaves both registry fields `None`
+   even beside confirmed bytes (STA-988 ruling (a)), so a written total covers every AR
+   pull of the phase; otherwise the per-region bytes and their sum are written. `main` reads AR as the VM's service
    account through `google.auth.default()`, and a collection error leaves the registry
    fields `None` without failing the phase.
    `usage.json` sits in the shared `jobs/` scratch (item 5 below), so the adapter holds its

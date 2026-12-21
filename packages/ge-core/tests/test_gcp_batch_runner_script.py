@@ -3172,17 +3172,20 @@ async def test_registry_bytes_sum_each_store_called_once() -> None:
         ([_staged_pull()], [], False, _observed({}, {_LAYER_B}), None),
         ([_staged_pull()], [], False, None, None),
         ([], [_builder(None, incomplete=True)], False, _observed({}), None),
-        # Confirmed bytes stand beside what stayed unknown.
-        ([_staged_pull(), None], [], True, _observed({"us-east1": 7}), {"us-east1": 7}),
+        # A partial total is not written: any unknown part makes the phase's None.
+        ([_staged_pull(), None], [], False, _observed({"us-east1": 7}), None),
+        ([_staged_pull()], [], True, _observed({"us-east1": 7}), None),
+        ([_staged_pull()], [], False, _observed({"us-east1": 7}, {_LAYER_C}), None),
     ],
     ids=["cached", "nothing-staged", "no-store", "withheld-pull", "unobserved-harbor",
-         "withheld-layer", "no-evidence", "incomplete-builder", "partial"],
+         "withheld-layer", "no-evidence", "incomplete-builder", "partial-pull",
+         "partial-unobserved", "partial-withheld"],
 )  # fmt: skip
 async def test_registry_bytes_keep_unknown_apart_from_zero(
     docker_pulls, builders, unobserved, answer, expected
 ) -> None:
-    """STA-984: all withheld is unknown, a verified zero is zero, and independent
-    confirmed observations are kept."""
+    """A verified zero is zero, and any withheld, unobserved or unreadable part makes
+    the phase's registry total None, confirmed bytes or not (STA-988 ruling (a))."""
     from ge_core.gcp_batch.runner import _registry_pull_bytes
 
     async def observe(_evidence):

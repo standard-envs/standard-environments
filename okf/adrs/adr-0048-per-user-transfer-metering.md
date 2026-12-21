@@ -105,9 +105,9 @@ the conversation ID as their `attempt` subject, and analysis reports use the tri
    when `docker info` reports the containerd snapshotter that QA-STA-988-STORE
    verified on Batch: a layer printed `Download complete` is fetched, `Already exists`
    is cached, and any other line withholds its pull. An AR image Harbor pulled itself
-   is unobserved. When nothing is confirmed and anything is withheld or unobserved,
-   the phase's registry total is `None`; confirmed bytes are kept beside what stayed
-   unknown.
+   is unobserved. Any withheld pull or ID, incomplete builder, unreadable store or
+   unobserved pull makes the phase's registry total `None`, even beside confirmed bytes,
+   so a stored total is never a partial lower bound (STA-988 ruling (a), 2026-12-21).
 
    BuildKit plain progress yields [layer candidates](../architectures/per-task-image-builds.md)
    with unknown delivery (STA-985, STA-1006). An ingest offset may include a

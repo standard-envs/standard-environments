@@ -1339,8 +1339,8 @@ async def _registry_pull_bytes(
     *,
     unobserved: bool,
 ) -> dict[str, int] | None:
-    """Confirmed AR layer bytes per region over the phase's Docker and BuildKit stores,
-    one call per store; None when nothing is confirmed and anything is unknown."""
+    """AR layer bytes per region over the phase's Docker and BuildKit stores, one call
+    per store; None when any pull, layer or store is unknown (STA-988 ruling (a))."""
     unknown = unobserved or docker_pulls is None
     stores: list[Collection[PullEvidence]] = []
     if docker_pulls is not None:
@@ -1356,7 +1356,7 @@ async def _registry_pull_bytes(
         unknown |= observed is None or bool(observed.withheld)
         for region, size in observed.by_region.items() if observed else ():
             by_region[region] = by_region.get(region, 0) + size
-    return None if unknown and not sum(by_region.values()) else by_region
+    return None if unknown else by_region
 
 
 async def run_phase(
