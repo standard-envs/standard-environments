@@ -298,7 +298,12 @@ def staged(path: Path, package: Package | None) -> Iterator[Path]:
         return
     from ge_cli import _task_archive
 
-    with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryFile() as requests:
+    cache = Path.home() / ".cache" / "general-environments" / "tmp"
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (
+        tempfile.TemporaryDirectory(prefix="se-package-", dir=cache) as temp,
+        tempfile.TemporaryFile(dir=temp) as requests,
+    ):
         root = Path(temp) / path.name
         names = _task_archive._ArchivePathIndex()
         for _, _, sha in package.blobs:
