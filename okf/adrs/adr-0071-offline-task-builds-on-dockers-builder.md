@@ -1,0 +1,37 @@
+---
+type: adr
+title: "ADR-0071: An offline task image builds on Docker's own builder"
+description: "A source task whose build network is `mode = \"none\"` builds on the daemon's default builder with `--network none`, so the image is written once, into the daemon's store."
+resource: "packages/ge-core/src/ge_core/harbor/image_build.py"
+tags: [adr, source-builds, buildkit, disk]
+status: stable
+timestamp: "2026-12-21"
+sources:
+  - "packages/ge-core/src/ge_core/harbor/image_build.py"
+  - "packages/ge-core/src/ge_core/harbor/source_approval.py"
+related:
+  - "okf/architectures/source-build-network.md"
+  - "okf/architectures/source-image-approval.md"
+---
+
+# ADR-0071: An offline task image builds on Docker's own builder
+
+Agreed in [STA-1103](https://linear.app/standard-environments/issue/STA-1103) on 2026-12-20: "yep we can pull no network builds just might have to add to allow list".
+
+## Decision
+
+A source task whose `metadata.ge.build_network` is `mode = "none"` builds on the daemon's `default` builder with `--network none`. No `docker-container` builder, build network or OCI layout is created for it. A verifier recipe `FROM` the task image reads it from the daemon's store by its build tag. The source policy allows exactly that tag beside the approved digests.
+
+## Why
+
+A `docker-container` builder keeps every layer in its own store and loads a second copy into the daemon. On a 51.7 GiB CyBench image that peaked at 103.5 GiB. The default builder writes straight into the daemon's store: the same build peaked at 51.98 GiB on beast (2026-12-20).
+
+## What changes for offline builds
+
+- **Base pulls.** The daemon pulls approved bases on the VM's own network, not through the registry-only build proxy. `EXPERIMENTAL_BUILDKIT_SOURCE_POLICY` still holds every base to its approved digest on the default builder: an unapproved `FROM` is denied (checked on Docker 29.10.1, buildx 0.39.1). Batch VMs already allow all egress (`ge-batch-allow-egress`), so no allowlist row is needed.
+- **RUN steps.** These stay offline, as before (`--network none`).
+- **Limits.** The `cpus` and `memory_mb` limits a `docker-container` builder took no longer apply to these builds. The VM is the job's own.
+
+## Not covered
+
+Allowlist tasks keep the `docker-container` builder behind the build network. The default builder accepts only the `default`, `host` and `none` networks, so moving them needs the build proxy's egress rules on the default bridge. That is a separate egress-boundary change.

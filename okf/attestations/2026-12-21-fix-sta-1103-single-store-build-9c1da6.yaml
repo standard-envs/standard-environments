@@ -1,0 +1,14 @@
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/sta-1103-single-store-build"
+  at: "2026-12-21T11:27:26.239867Z"
+  kind: reread
+  status: pass
+  method: "Read the copies paragraph against TaskImageBuilder.builder, build, create_builder and build_recipe; test_an_offline_task_builds_once_into_the_daemon_store fails on main and passes on the branch, and test_real_offline_roles_fetch_pinned_base_and_deny_run_network (both cases) passes on beast's Docker 29.10.1. The 51.98 GiB figure is a 1 s df sample of the Docker root during a default-builder cybench build on beast. The rest of the note was not re-read."
+  details: "Offline tasks build on the daemon's default builder: no BuildKit container or layouts; limits apply only to the BuildKit container."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/sta-1103-single-store-build"
+  at: "2026-12-21T11:27:27.535967Z"
+  kind: reread
+  status: pass
+  method: "Read the mode none paragraph against TaskImageBuilder.builder, build and build_recipe and source_approval.build_source_policy; on beast an unapproved FROM is denied by EXPERIMENTAL_BUILDKIT_SOURCE_POLICY on the default builder and a sibling tag builds once allowed. The enforcement and cleanup sections were not re-read."
+  details: "Offline tasks build on the daemon's default builder with --network none; bases pulled by the daemon, held to approved digests by the source policy."

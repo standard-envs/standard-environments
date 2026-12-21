@@ -152,7 +152,12 @@ references through a registry-only public-address allowlist. Docker Hub uses its
 exact registry, token and blob transport hosts; another approved registry gets its
 companion row's token and layer hosts, and nothing more. Non-Docker-Hub registry authorities may name port 80 or 443; the proxy policy receives only the DNS hostname and preserves the exact image approval. Docker Hub references must omit explicit ports; other registry ports are refused as well. Shared validation also rejects offline RUN network flags other than none. External frontends are refused for
 offline builds. Missing and unsupported policies fail admission and builder
-startup. Image approval remains independently required; see
+startup. Since 2026-12-21 an offline task builds on the daemon's `default` builder with
+`--network none`, without the internal network, proxy or `docker-container` builder below
+([ADR-0071](../adrs/adr-0071-offline-task-builds-on-dockers-builder.md)). Its bases
+are then pulled by the daemon on the VM's own network, still held to their approved digests
+by the same source policy, and a verifier recipe `FROM` the task image reads it by its
+build tag, which that policy allows. Image approval remains independently required; see
 [source image approval](source-image-approval.md).
 
 ## Enforcement boundary

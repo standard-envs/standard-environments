@@ -788,7 +788,7 @@ async def test_only_an_image_built_from_is_written_as_a_layout(
 ):
     """The task image gets an OCI layout only when the verifier builds FROM it; the
     builder and its layouts are gone before the image is handed to the trial."""
-    sources = inspect_image_sources(offline_source_task(tmp_path / "task"))
+    sources = inspect_image_sources(source_task(tmp_path / "task"))
     builder = TaskImageBuilder(sources, role, tmp_path / "events.jsonl")
     calls = []
 
@@ -832,7 +832,7 @@ async def test_only_an_image_built_from_is_written_as_a_layout(
 @pytest.mark.asyncio
 async def test_a_failed_release_is_finished_by_close(tmp_path, monkeypatch):
     """A builder that cannot be removed after the build stays journaled for close."""
-    sources = inspect_image_sources(offline_source_task(tmp_path / "task"))
+    sources = inspect_image_sources(source_task(tmp_path / "task"))
     builder = TaskImageBuilder(sources, "environment", tmp_path / "events.jsonl")
     removals = []
 
@@ -875,6 +875,50 @@ def offline_source_task(root):
             + "-offline\n"
         )
     return root
+
+
+@pytest.mark.asyncio
+async def test_an_offline_task_builds_once_into_the_daemon_store(tmp_path, monkeypatch):
+    """An offline task builds on Docker's own builder: no builder, network or layout
+    copy, and the verifier reads its sibling by tag under the source policy."""
+    sources = inspect_image_sources(offline_source_task(tmp_path / "task"))
+    builder = TaskImageBuilder(sources, "tests", tmp_path / "events.jsonl")
+    calls, policies = [], []
+
+    async def command(*args, **kwargs):
+        """Record each command and the source policy each build ran under."""
+        calls.append(args)
+        if args[:2] == ("buildx", "build"):
+            policies.append(
+                json.loads((builder.root / "source-policy.json").read_text())
+            )
+        _write_layouts(args)
+        return network_command_result(args)
+
+    monkeypatch.setattr(builder, "command", command)
+    try:
+        images = await builder.build(10)
+        await builder.release_task
+        builds = [call for call in calls if call[:2] == ("buildx", "build")]
+        assert [call[call.index("--builder") + 1] for call in builds] == [
+            "default",
+            "default",
+        ]
+        assert not any(call[:2] == ("buildx", "create") for call in calls)
+        assert not any(call[:2] == ("network", "create") for call in calls)
+        assert [_oci_layouts(call) for call in builds] == [[], []]
+        sibling = f"docker-image://docker.io/library/{builder.name}:environment-main"
+        assert f"task-base:1={sibling}" in builds[1]
+        allowed = {
+            rule["selector"]["identifier"]
+            for rule in policies[1]["rules"]
+            if rule["action"] == "ALLOW"
+        }
+        assert sibling in allowed
+        assert not any(value.startswith("oci-layout://") for value in allowed)
+        assert images["main"] == builder.name + ":tests-main"
+    finally:
+        await builder.close()
 
 
 @pytest.mark.asyncio
