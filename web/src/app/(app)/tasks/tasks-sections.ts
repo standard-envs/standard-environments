@@ -29,6 +29,23 @@ export const BENCHMARK_SUBTABS = [
 export type BenchmarksTab = (typeof BENCHMARK_SUBTABS)[number]["id"];
 export const DEFAULT_BENCHMARKS_TAB: BenchmarksTab = "mine";
 
+/** Server-safe metadata describing one sub-tab inside the Tasks category view. */
+export interface TasksTabMeta {
+  readonly id: TasksTab;
+  readonly label: string;
+}
+
+/** Ordered sub-tabs inside the Tasks category view. */
+export const TASKS_SUBTABS = [
+  { id: "tasks", label: "Tasks" },
+  { id: "drafts", label: "Drafts" },
+  { id: "forks", label: "Forks" },
+  { id: "organization", label: "My organization" },
+] as const;
+
+export type TasksTab = (typeof TASKS_SUBTABS)[number]["id"];
+export const DEFAULT_TASKS_TAB: TasksTab = "tasks";
+
 /** Resolve a requested `?section=` query parameter to a registered Evaluations section id. */
 export function tasksSectionFrom(requested: string | undefined): TasksSection {
   return (
@@ -45,18 +62,38 @@ export function benchmarksTabFrom(requested: string | undefined): BenchmarksTab 
   );
 }
 
+/** Resolve a requested `?tab=` query parameter to a registered Tasks sub-tab id. */
+export function tasksTabFrom(requested: string | undefined): TasksTab {
+  return (
+    TASKS_SUBTABS.find(/** Match a registered tasks sub-tab id. */ (tab) => tab.id === requested)?.id ??
+    DEFAULT_TASKS_TAB
+  );
+}
+
+/** Return *tab* when it is a valid non-default sub-tab for *section*, or undefined otherwise. */
+function nonDefaultTab(section: TasksSection, tab: string | undefined): string | undefined {
+  if (!tab) return undefined;
+  if (section === "benchmarks") {
+    return tab !== DEFAULT_BENCHMARKS_TAB &&
+      BENCHMARK_SUBTABS.some(/** Accept only registered benchmark sub-tab ids. */ (item) => item.id === tab)
+      ? tab
+      : undefined;
+  }
+  if (section === "tasks") {
+    return tab !== DEFAULT_TASKS_TAB &&
+      TASKS_SUBTABS.some(/** Accept only registered tasks sub-tab ids. */ (item) => item.id === tab)
+      ? tab
+      : undefined;
+  }
+  return undefined;
+}
+
 /** Build a canonical `/tasks` route URL for *section* and optional *tab*, omitting defaults. */
 export function tasksSectionHref(section: TasksSection, tab?: string): string {
   const params = new URLSearchParams();
   if (section !== DEFAULT_TASKS_SECTION) params.set("section", section);
-  if (
-    section === "benchmarks" &&
-    tab &&
-    tab !== DEFAULT_BENCHMARKS_TAB &&
-    BENCHMARK_SUBTABS.some(/** Accept only registered benchmark sub-tab ids. */ (item) => item.id === tab)
-  ) {
-    params.set("tab", tab);
-  }
+  const resolvedTab = nonDefaultTab(section, tab);
+  if (resolvedTab) params.set("tab", resolvedTab);
   const query = params.toString();
   return query ? `/tasks?${query}` : "/tasks";
 }
@@ -66,11 +103,8 @@ export function tasksTabHref(pathname: string, search: string, section: TasksSec
   const params = new URLSearchParams(search);
   if (section === DEFAULT_TASKS_SECTION) params.delete("section");
   else params.set("section", section);
-  const validBenchmarksTab =
-    section === "benchmarks" &&
-    tab !== DEFAULT_BENCHMARKS_TAB &&
-    BENCHMARK_SUBTABS.some(/** Accept only registered benchmark sub-tab ids. */ (item) => item.id === tab);
-  if (validBenchmarksTab) params.set("tab", tab);
+  const resolvedTab = nonDefaultTab(section, tab);
+  if (resolvedTab) params.set("tab", resolvedTab);
   else params.delete("tab");
   const query = params.toString();
   return query ? `${pathname}?${query}` : pathname;

@@ -150,11 +150,8 @@ describe("TasksPage", () => {
     expect(screen.queryByRole("complementary", { name: "Task QA" })).not.toBeInTheDocument();
   });
 
-  /** The viewport measures four rows while retaining the remaining rows for scrolling. */
-  it("scrolls My tasks after four rows without paging controls", async () => {
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return { height: this.tagName === "THEAD" ? 30 : 60 } as DOMRect;
-    });
+  /** The Tasks tab viewport renders at full pane height with a sticky header and no paging controls. */
+  it("scrolls My tasks at full pane height without paging controls", async () => {
     mockTaskLists(() => ({
       ...EMPTY_PAGE,
       total: 60,
@@ -164,7 +161,7 @@ describe("TasksPage", () => {
     renderPage({ section: "tasks" });
 
     const viewport = await screen.findByRole("region", { name: "Evaluations" });
-    expect(viewport).toHaveStyle({ maxHeight: "270px" });
+    expect(viewport.style.maxHeight).toBe("");
     expect(viewport).toHaveAttribute("tabindex", "0");
     expect(within(viewport).getAllByRole("row")).toHaveLength(7);
     expect(viewport.querySelector("thead")).toHaveClass("sticky", "top-0");
@@ -207,13 +204,17 @@ describe("TasksPage", () => {
       items: [fork],
     });
 
+    const user = userEvent.setup();
     renderPage({ section: "tasks" });
 
-    for (const name of ["Evaluations", "Forks"]) {
-      const table = await screen.findByRole("table", { name });
-      const label = await within(table).findByTitle("dev-contributor/q3-ledger-reconcile-1-fork");
-      expect(label).toHaveTextContent("Dev Contributor/q3-ledger-reconcile-1-fork");
-    }
+    const tasksTable = await screen.findByRole("table", { name: "Evaluations" });
+    const taskLabel = await within(tasksTable).findByTitle("dev-contributor/q3-ledger-reconcile-1-fork");
+    expect(taskLabel).toHaveTextContent("Dev Contributor/q3-ledger-reconcile-1-fork");
+
+    await user.click(screen.getByRole("tab", { name: /Forks/ }));
+    const forksTable = await screen.findByRole("table", { name: "Forks" });
+    const forkLabel = await within(forksTable).findByTitle("dev-contributor/q3-ledger-reconcile-1-fork");
+    expect(forkLabel).toHaveTextContent("Dev Contributor/q3-ledger-reconcile-1-fork");
   });
 
   /** A first draft defaults to the caller's own org, so its card must read as the caller too. */
@@ -232,7 +233,7 @@ describe("TasksPage", () => {
     ]);
     mockTaskLists(() => EMPTY_PAGE);
 
-    renderPage({ section: "tasks" });
+    renderPage({ section: "tasks", tab: "drafts" });
 
     const card = await screen.findByTitle("dev-contributor/my-first-task");
     expect(card).toHaveTextContent("Dev Contributor/my-first-task");
@@ -959,7 +960,7 @@ describe("TasksPage", () => {
     expect(await screen.findByRole("link", { name: /Tuning set/ })).toBeInTheDocument();
   });
 
-  it("lists the caller's drafts above the task table", async () => {
+  it("lists the caller's drafts in the Drafts sub-tab", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([
       {
@@ -971,7 +972,7 @@ describe("TasksPage", () => {
       },
     ]);
 
-    renderPage({ section: "tasks" });
+    renderPage({ section: "tasks", tab: "drafts" });
 
     await screen.findByText("half-built");
     const link = screen.getByRole("link", { name: /half-built/ });
@@ -1060,7 +1061,7 @@ describe("TasksPage", () => {
     );
     const user = userEvent.setup();
 
-    renderPage({ section: "tasks" });
+    renderPage({ section: "tasks", tab: "forks" });
     const alert = (await screen.findByText(/Could not load your forks/)).closest(
       "[role=alert]",
     ) as HTMLElement;
@@ -1088,7 +1089,7 @@ describe("TasksPage", () => {
       },
     );
 
-    renderPage({ section: "tasks" });
+    renderPage({ section: "tasks", tab: "forks" });
 
     const forks = await screen.findByRole("region", { name: "Forks" });
     expect(forks).toHaveTextContent("1");
@@ -1112,11 +1113,12 @@ describe("TasksPage", () => {
     empty.unmount();
 
     load.mockRejectedValue(new Error("Task request failed with HTTP 503"));
+    const user = userEvent.setup();
     renderPage({ section: "tasks" });
-    // Both listings failed, so both say so: the task table and the Forks list.
-    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
-    expect(screen.getByText("Task request failed with HTTP 503")).toHaveAttribute("role", "alert");
-    expect(screen.getByText(/Could not load your forks/)).toBeInTheDocument();
+    // Both listings failed, so each tab says so when viewed: Tasks and Forks.
+    expect(await screen.findByText("Task request failed with HTTP 503")).toHaveAttribute("role", "alert");
+    await user.click(screen.getByRole("tab", { name: /Forks/ }));
+    expect(await screen.findByText(/Could not load your forks/)).toBeInTheDocument();
     expect(screen.queryByText("EMR Intake Summarisation")).not.toBeInTheDocument();
   });
 
@@ -1399,7 +1401,7 @@ describe("TasksPage", () => {
     });
     const user = userEvent.setup();
 
-    renderPage({ section: "tasks" });
+    renderPage({ section: "tasks", tab: "forks" });
     await screen.findByText("First fork");
     await user.click(screen.getByRole("button", { name: "Next forks" }));
     await user.click(await screen.findByRole("button", { name: /^Actions for .*page-one/ }));
@@ -1463,36 +1465,8 @@ describe("TasksPage", () => {
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Share…"]);
   });
 
-  /** Drafts uses a 4-row grid viewport so many drafts scroll cleanly instead of stretching the page. */
-  it("scrolls Drafts after four visual rows", async () => {
-    const originalComputedStyle = window.getComputedStyle.bind(window);
-    vi.spyOn(window, "getComputedStyle").mockImplementation((element: Element, pseudo?: string | null) => {
-      const style = originalComputedStyle(element, pseudo);
-      if (element.tagName === "UL" && element.closest('section[aria-label="Drafts"]')) {
-        return new Proxy(style, {
-          /** Supply measured Drafts grid gap and vertical padding values in jsdom. */
-          get(target, prop) {
-            if (prop === "rowGap") return "8px";
-            if (prop === "paddingTop" || prop === "paddingBottom") return "12px";
-            const value = Reflect.get(target, prop, target);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        });
-      }
-      return style;
-    });
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.hasAttribute("data-draft-row")) {
-        const index = Math.max(0, Array.from(this.parentElement?.children ?? []).indexOf(this));
-        const row = Math.floor(index / 3);
-        return {
-          height: row === 0 ? 80 : 40,
-          top: row === 0 ? 12 : 100 + (row - 1) * 48,
-          left: 12 + (index % 3) * 200,
-        } as DOMRect;
-      }
-      return { height: this.tagName === "THEAD" ? 30 : 60, top: 0, left: 0 } as DOMRect;
-    });
+  /** Drafts renders all draft cards at full pane height without a four-row cap. */
+  it("lists all Drafts cards in the Drafts sub-tab without a four-row cap", async () => {
     vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue(
       Array.from({ length: 15 }, (_, index) => ({
         draftId: `draft-${index}`,
@@ -1504,17 +1478,16 @@ describe("TasksPage", () => {
     );
     mockTaskLists(() => EMPTY_PAGE);
 
-    renderPage({ section: "tasks" });
+    renderPage({ section: "tasks", tab: "drafts" });
 
     const viewport = await screen.findByRole("region", { name: "Draft cards" });
     expect(viewport).toHaveAttribute("tabindex", "0");
     expect(within(viewport).getAllByRole("listitem")).toHaveLength(15);
-    // 12 padTop + (80 + 40 + 40 + 40) rows + 3 * 8 gaps = 236 (without grid, 4 cards sum to 304).
-    expect(viewport).toHaveStyle({ maxHeight: "236px" });
+    expect(viewport.style.maxHeight).toBe("");
   });
 
-  /** Collapsing Tasks disconnects its IntersectionObserver and pauses paging until expanded again. */
-  it("pauses and disconnects the task intersection observer while collapsed and re-observes on expand", async () => {
+  /** Switching away from the Tasks tab disconnects its IntersectionObserver and pauses paging until returning. */
+  it("disconnects the task intersection observer off the Tasks tab and re-observes on return", async () => {
     let notify!: IntersectionObserverCallback;
     const observe = vi.fn();
     const disconnect = vi.fn();
@@ -1544,24 +1517,26 @@ describe("TasksPage", () => {
     expect(observe).toHaveBeenCalledWith(sentinel);
     expect(disconnect).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "Collapse tasks" }));
+    await user.click(screen.getByRole("tab", { name: /Drafts/ }));
     expect(disconnect).toHaveBeenCalledTimes(1);
     act(() => notify([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
     expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0]);
 
-    await user.click(screen.getByRole("button", { name: "Expand tasks" }));
+    await user.click(screen.getByRole("tab", { name: /Tasks/ }));
+    const returnedViewport = await screen.findByRole("region", { name: "Evaluations" });
+    const returnedSentinel = returnedViewport.querySelector('[aria-hidden="true"]') as HTMLElement;
     expect(observe).toHaveBeenCalledTimes(2);
-    expect(observe).toHaveBeenLastCalledWith(sentinel);
+    expect(observe).toHaveBeenLastCalledWith(returnedSentinel);
     act(() => notify([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
 
-    expect(await within(viewport).findByText("Task 99")).toBeInTheDocument();
-    expect(within(viewport).getByText("Task 0")).toBeInTheDocument();
-    expect(within(viewport).getAllByRole("row")).toHaveLength(101);
+    expect(await within(returnedViewport).findByText("Task 99")).toBeInTheDocument();
+    expect(within(returnedViewport).getByText("Task 0")).toBeInTheDocument();
+    expect(within(returnedViewport).getAllByRole("row")).toHaveLength(101);
     expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0, 50]);
   });
 
-  /** Operators can collapse and expand Drafts, Forks, and Tasks sections without persisting across reloads. */
-  it("collapses and expands drafts, tasks, and forks", async () => {
+  /** Operators switch between Tasks, Drafts, and Forks via sub-tabs without collapse toggles. */
+  it("switches between Tasks, Drafts, and Forks sub-tabs with no collapse toggles", async () => {
     vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([
       {
         draftId: "draft-0",
@@ -1592,47 +1567,22 @@ describe("TasksPage", () => {
 
     renderPage({ section: "tasks" });
 
+    await screen.findByRole("region", { name: "Evaluations" });
+    expect(screen.queryByRole("button", { name: /^Collapse / })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Draft cards" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Fork tasks" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /Drafts 1/ }));
     await screen.findByRole("region", { name: "Draft cards" });
+    expect(screen.queryByRole("region", { name: "Evaluations" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /Forks 60/ }));
     await screen.findByRole("region", { name: "Fork tasks" });
     await screen.findByRole("navigation", { name: "Fork pages" });
-    await screen.findByRole("region", { name: "Evaluations" });
-
-    // Collapse Drafts
-    const collapseDrafts = screen.getByRole("button", { name: "Collapse drafts" });
-    expect(collapseDrafts).toHaveAttribute("aria-expanded", "true");
-    await user.click(collapseDrafts);
-    const expandDrafts = screen.getByRole("button", { name: "Expand drafts" });
-    expect(expandDrafts).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("region", { name: "Draft cards" })).not.toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Fork tasks" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Evaluations" })).toBeInTheDocument();
-    await user.click(expandDrafts);
-    expect(screen.getByRole("button", { name: "Collapse drafts" })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("region", { name: "Draft cards" })).toBeInTheDocument();
 
-    // Collapse Forks (including pagination nav)
-    const collapseForks = screen.getByRole("button", { name: "Collapse forks" });
-    expect(collapseForks).toHaveAttribute("aria-expanded", "true");
-    await user.click(collapseForks);
-    const expandForks = screen.getByRole("button", { name: "Expand forks" });
-    expect(expandForks).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("region", { name: "Fork tasks" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Fork pages" })).not.toBeInTheDocument();
-    await user.click(expandForks);
-    expect(screen.getByRole("button", { name: "Collapse forks" })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("region", { name: "Fork tasks" })).toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "Fork pages" })).toBeInTheDocument();
-
-    // Collapse Tasks
-    const collapseTasks = screen.getByRole("button", { name: "Collapse tasks" });
-    expect(collapseTasks).toHaveAttribute("aria-expanded", "true");
-    await user.click(collapseTasks);
-    const expandTasks = screen.getByRole("button", { name: "Expand tasks" });
-    expect(expandTasks).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("region", { name: "Evaluations" })).not.toBeInTheDocument();
-    await user.click(expandTasks);
-    expect(screen.getByRole("button", { name: "Collapse tasks" })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("region", { name: "Evaluations" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /Tasks 2/ }));
+    await screen.findByRole("region", { name: "Evaluations" });
   });
 });
 

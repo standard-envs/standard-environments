@@ -1,0 +1,63 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "antigravity/sta-1109"
+  at: "2026-12-21T17:54:07.719557Z"
+  kind: reread
+  status: pass
+  method: "Read Section 6 lines 423-441 against tasks-pane.tsx, tasks-surface.tsx, and organization-work.tsx."
+  details: "Updated Section 6 for TasksPane sub-tabs (Tasks, Drafts, Forks, conditional My organization tasks) and removal of /tasks FourRowScroll caps and collapse toggles."
+- note: "okf/architectures/organizations.md"
+  by: "antigravity/sta-1109"
+  at: "2026-12-21T17:54:08.810533Z"
+  kind: reread
+  status: pass
+  method: "Read lines 266-274 against tasks-pane.tsx and organization-work.tsx."
+  details: "Updated Where members find it for OrganizationTasksCard inside TasksPane's conditional My organization sub-tab."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "antigravity/sta-1109"
+  at: "2026-12-21T17:54:09.934439Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0072 sources list against tasks-pane.tsx."
+  details: "Added tasks-pane.tsx to ADR-0072 sources."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1109"
+  at: "2026-12-21T17:54:11.052464Z"
+  kind: reread
+  status: pass
+  method: "Searched okf/architectures/docs-authoring.md for tasks.json/tasks-forks/tab= (0 matches) and verified 61/61 test_docs_seed_content.py pass."
+  details: "Updated services/api/src/ge_api/docs_seed/tasks.json for Tasks sub-tabs; docs authoring pipeline unchanged."
+- note: "okf/architectures/docs-rendering.md"
+  by: "antigravity/sta-1109"
+  at: "2026-12-21T17:54:12.221201Z"
+  kind: reread
+  status: pass
+  method: "Searched okf/architectures/docs-rendering.md for tasks-forks/tab= and verified docs-context.test.tsx (76/76) and docs-context.tab-reveal.test.tsx (46/46) pass."
+  details: "Updated tasks-forks href to /tasks?section=tasks&tab=forks; DocsProvider ?tab= reveal unchanged."
+- note: "okf/adrs/adr-0065-private-forks.md"
+  by: "antigravity/sta-1109"
+  at: "2026-12-21T17:54:13.347339Z"
+  kind: reread
+  status: pass
+  method: "Checked okf/adrs/adr-0065-private-forks.md against fork-dialog.tsx lines 318-324 and 392-398."
+  details: "Updated ForkDialog Open Evaluations links to /tasks?section=tasks&tab=forks; private-start rules unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "antigravity/sta-1109"
+  at: "2026-12-21T17:54:14.490834Z"
+  kind: reread
+  status: pass
+  method: "Read lines 863-877 of okf/datasets/custom-benchmarks.md against fork-dialog.tsx lines 318-324 and 392-398; rest of note was not reread."
+  details: "Checked ForkDialog Evaluations link sentences after updating links to /tasks?section=tasks&tab=forks."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1109"
+  at: "2026-12-21T17:54:15.666511Z"
+  kind: reread
+  status: pass
+  method: "Searched okf/architectures/run-outcome-classification.md for useOrganizationTasks and organizationTask (0 matches); rest of note was not reread."
+  details: "Dependency-only: hooks.ts updated useOrganizationTasks to accept optional organizationId with enabled guard."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "antigravity/sta-1109"
+  at: "2026-12-21T17:54:16.778925Z"
+  kind: reread
+  status: pass
+  method: "Searched okf/datasets/dataset-taxonomy-publication.md for useOrganizationTasks and organizationTask (0 matches); rest of note was not reread."
+  details: "Dependency-only: hooks.ts updated useOrganizationTasks to accept optional organizationId with enabled guard."

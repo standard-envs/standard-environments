@@ -555,14 +555,24 @@ export function useOwnTaskRows(
 }
 
 /** Private tasks other members made in the caller's shared organization, *organizationId*, under the shared task-list prefix. */
-export function useOrganizationTasks(devUserId: string, organizationId: string, offset: number, limit: number) {
+/** One page of teammates' private tasks in *organizationId*; disabled outside a shared organization. */
+export function useOrganizationTasks(
+  devUserId: string,
+  organizationId: string | undefined,
+  offset: number,
+  limit: number,
+) {
+  const orgKey = organizationId ?? "";
   return useQuery({
     // A re-read needs no mask: leaving the organization empties this list with a 200, never a refusal.
-    queryKey: ["tasks", devUserId, "organization", organizationId, offset, limit] as const,
+    queryKey: ["tasks", devUserId, "organization", orgKey, offset, limit] as const,
     queryFn: /** Read one page. */ ({ signal }) => datasetApi.fetchOrganizationTaskPage({ limit, offset }, signal),
+    enabled: Boolean(organizationId),
     staleTime: 30_000,
-    placeholderData: /** Keep the last page while the next loads, unless it was refused. */ (previous, previousQuery) =>
-      isQueryAccessRefused(previousQuery) ? undefined : previous,
+    placeholderData: /** Keep the last page within one org while the next loads, unless it was refused. */ (
+      previous,
+      previousQuery,
+    ) => (previousQuery?.queryKey[3] === orgKey && !isQueryAccessRefused(previousQuery) ? previous : undefined),
   });
 }
 

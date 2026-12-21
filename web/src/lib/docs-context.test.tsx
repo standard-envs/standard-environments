@@ -551,12 +551,18 @@ it("pushes when revealing a /tasks target in a different section or tab on the s
     const docs = useDocs();
     return <div>
       <button onClick={/** Reveal the Tasks table target. */ () => docs.showInApp("tasks-table")}>Reveal tasks</button>
+      <button onClick={/** Reveal the Forks tab target. */ () => docs.showInApp("tasks-forks")}>Reveal forks</button>
       <button onClick={/** Reveal the My benchmarks target. */ () => docs.showInApp("tasks-custom-benchmarks")}>Reveal benchmarks</button>
     </div>;
   }
   render(<DocsProvider><TasksRevealControls /></DocsProvider>);
   fireEvent.click(screen.getByText("Reveal tasks"));
   expect(push).toHaveBeenCalledWith("/tasks?section=tasks");
+
+  push.mockClear();
+  window.history.replaceState(null, "", "/tasks?section=tasks");
+  fireEvent.click(screen.getByText("Reveal forks"));
+  expect(push).toHaveBeenCalledWith("/tasks?section=tasks&tab=forks");
 
   push.mockClear();
   window.history.replaceState(null, "", "/tasks?tab=shared");

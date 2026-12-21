@@ -86,13 +86,15 @@ describe("TasksPage selection runs", () => {
     vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockResolvedValue(null);
   });
 
-  /** Renders the page and ticks My tasks' and Forks' runnable rows. */
+  /** Renders the page and ticks My tasks' and Forks' runnable rows across sub-tabs. */
   async function selectBoth() {
     mockTaskLists(() => page([MINE, BLOCKED]), page([FORK]));
     const user = userEvent.setup();
     renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+    await user.click(screen.getByRole("tab", { name: /Forks/ }));
     await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
+    await user.click(screen.getByRole("tab", { name: /Tasks/ }));
     return user;
   }
 
@@ -113,6 +115,7 @@ describe("TasksPage selection runs", () => {
     renderPage({ section: "tasks" });
 
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+    await user.click(screen.getByRole("tab", { name: /Forks/ }));
 
     expect(await screen.findByRole("checkbox", { name: "Select Forked one" })).toBeDisabled();
   });
@@ -189,13 +192,15 @@ describe("TasksPage selection runs", () => {
     await user.click(await screen.findByRole("button", { name: "Create and configure run" }));
 
     expect(screen.getByRole("checkbox", { name: "Select Mine" })).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Select Forked one" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Clear selection" })).toBeDisabled();
     expect(screen.getByRole("button", { name: /New task/ })).toBeDisabled();
     // Review (PR 890): a delete confirmed mid-create would empty the new benchmark.
     for (const menu of screen.getAllByRole("button", { name: /^Actions for / })) {
       expect(menu).toBeDisabled();
     }
+    await user.click(screen.getByRole("tab", { name: /Forks/ }));
+    expect(screen.getByRole("checkbox", { name: "Select Forked one" })).toBeDisabled();
+    await user.click(screen.getByRole("tab", { name: /Tasks/ }));
     await act(async () => finishCreate(created));
 
     expect(await screen.findByTestId("run-launcher")).toHaveTextContent("new-benchmark:2");
@@ -249,7 +254,9 @@ describe("TasksPage selection runs", () => {
     const user = userEvent.setup();
     const { client } = renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+    await user.click(screen.getByRole("tab", { name: /Forks/ }));
     await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
+    await user.click(screen.getByRole("tab", { name: /Tasks/ }));
     await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
     await user.click(await screen.findByRole("button", { name: "Start the launch" }));
 
@@ -261,6 +268,7 @@ describe("TasksPage selection runs", () => {
 
     // Settled, its result stays on screen until the picks next change.
     await user.click(screen.getByRole("button", { name: "Finish the launch" }));
+    await user.click(screen.getByRole("tab", { name: /Forks/ }));
     expect(screen.getByRole("checkbox", { name: "Select Forked one" })).toBeEnabled();
     expect(screen.getByTestId("run-launcher")).toHaveTextContent("held-benchmark:2");
     await user.click(screen.getByRole("checkbox", { name: "Select Forked one" }));
@@ -285,7 +293,9 @@ describe("TasksPage selection runs", () => {
     const user = userEvent.setup();
     const { client } = renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+    await user.click(screen.getByRole("tab", { name: /Forks/ }));
     await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
+    await user.click(screen.getByRole("tab", { name: /Tasks/ }));
     await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
     await user.click(await screen.findByRole("button", { name: "Create and configure run" }));
 
@@ -305,7 +315,9 @@ describe("TasksPage selection runs", () => {
     const user = userEvent.setup();
     const { client } = renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+    await user.click(screen.getByRole("tab", { name: /Forks/ }));
     await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
+    await user.click(screen.getByRole("tab", { name: /Tasks/ }));
 
     mine = page([{ ...MINE, runReadiness: BLOCKED.runReadiness }, BLOCKED]);
     await act(() => client.invalidateQueries());
@@ -326,6 +338,7 @@ describe("TasksPage selection runs", () => {
     const user = userEvent.setup();
     const { client } = renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
+    await user.click(screen.getByRole("tab", { name: /Forks/ }));
     expect(await screen.findByRole("checkbox", { name: "Select Forked one" })).toBeDisabled();
 
     mine = page([{ ...MINE, runReadiness: BLOCKED.runReadiness }]);

@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as authoringApi from "@/data/authoring-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
@@ -82,6 +83,9 @@ describe("TasksSurface sidebar and category views", () => {
     renderPage({ section: "tasks" });
     const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
     expect(within(nav).getByRole("link", { name: /Tasks/ })).toHaveAttribute("aria-current", "page");
+    const tasksTabs = await screen.findByRole("tablist", { name: "Tasks views" });
+    const orgTab = await within(tasksTabs).findByRole("tab", { name: /My organization 1/ });
+    await userEvent.setup().click(orgTab);
     expect(await screen.findByRole("table", { name: "Organization tasks" })).toBeVisible();
     expect(orgTasks).toHaveBeenCalledTimes(1);
     expect(orgBenchmarks).not.toHaveBeenCalled();
@@ -220,6 +224,114 @@ describe("TasksSurface sidebar and category views", () => {
 
     await screen.findByRole("tab", { name: /My organization 1/ });
     expect(screen.getByRole("menu")).toBeVisible();
+  });
+
+  it("consolidates Tasks, Drafts, Forks, and conditional My organization into sub-tabs with URL sync", async () => {
+    window.history.replaceState(null, "", "/tasks?docs=tasks&docsBlock=");
+    vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([
+      { draftId: "d-1", org: "dev-contributor", name: "draft-one", state: "draft", updatedAt: "2026-10-12T12:00:00Z" },
+    ]);
+    vi.mocked(organizationsApi.fetchBillingOrganizations).mockResolvedValue({
+      organizations: [{ organizationId: "acme", name: "Acme", kind: "shared", role: "member" }],
+      invitations: [],
+    });
+    vi.spyOn(datasetApi, "fetchOrganizationTaskPage").mockResolvedValue({
+      items: [ownTask({ id: "org-t", title: "Org task", contributorId: "teammate" })],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    });
+    mockTaskLists(
+      () => ({ items: [ownTask({ id: "t-1", title: "Owned task" })], total: 1, limit: 50, offset: 0 }),
+      { items: [ownTask({ id: "f-1", title: "Forked task", provenance: "benchmark_reference" })], total: 1, limit: 50, offset: 0 },
+    );
+    const user = userEvent.setup();
+
+    renderPage({ section: "tasks" });
+
+    const tablist = await screen.findByRole("tablist", { name: "Tasks views" });
+    expect(within(tablist).getByRole("tab", { name: /Tasks 1/ })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("Owned task")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Collapse / })).not.toBeInTheDocument();
+
+    await user.click(within(tablist).getByRole("tab", { name: /Drafts 1/ }));
+    expect(within(tablist).getByRole("tab", { name: /Drafts 1/ })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("link", { name: /draft-one/ })).toBeVisible();
+    expect(window.location.search).toBe("?docs=tasks&docsBlock=&section=tasks&tab=drafts");
+
+    await user.click(within(tablist).getByRole("tab", { name: /Forks 1/ }));
+    expect(within(tablist).getByRole("tab", { name: /Forks 1/ })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("Forked task")).toBeVisible();
+    expect(window.location.search).toBe("?docs=tasks&docsBlock=&section=tasks&tab=forks");
+
+    const orgTab = await within(tablist).findByRole("tab", { name: /My organization 1/ });
+    await user.click(orgTab);
+    expect(orgTab).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("Org task")).toBeVisible();
+    expect(window.location.search).toBe("?docs=tasks&docsBlock=&section=tasks&tab=organization");
+
+    await user.click(within(tablist).getByRole("tab", { name: /Tasks 1/ }));
+    expect(window.location.search).toBe("?docs=tasks&docsBlock=&section=tasks");
+    expect(await screen.findByText("Owned task")).toBeVisible();
+  });
+
+  it("renders clean empty states and Retry alerts on Drafts and Forks tabs", async () => {
+    mockTaskLists(() => EMPTY_PAGE, EMPTY_PAGE);
+    const user = userEvent.setup();
+
+    const emptyView = renderPage({ section: "tasks" });
+    const tablist = await screen.findByRole("tablist", { name: "Tasks views" });
+    expect(within(tablist).queryByRole("tab", { name: /My organization/ })).not.toBeInTheDocument();
+
+    await user.click(within(tablist).getByRole("tab", { name: /Drafts 0/ }));
+    expect(await screen.findByText("No drafts yet.")).toBeVisible();
+
+    await user.click(within(tablist).getByRole("tab", { name: /Forks 0/ }));
+    expect(await screen.findByText(/No forks yet\./)).toBeVisible();
+    expect(screen.getByRole("link", { name: "benchmark" })).toHaveAttribute("href", "/benchmarks");
+    emptyView.unmount();
+
+    vi.spyOn(authoringApi, "fetchDraftList").mockRejectedValueOnce(new Error("drafts down")).mockResolvedValue([]);
+    renderPage({ section: "tasks", tab: "drafts" });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load your drafts.");
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No drafts yet.")).toBeVisible();
+  });
+
+  it("keeps open task actions and Tasks tab active when organization lookup resolves", async () => {
+    vi.mocked(organizationsApi.fetchBillingOrganizations).mockImplementation(
+      () => new Promise((resolve) => {
+        resolveOrgs = resolve;
+      }),
+    );
+    let resolveOrgs!: (value: organizationsApi.BillingOrganizations) => void;
+    vi.spyOn(datasetApi, "fetchOrganizationTaskPage").mockResolvedValue({
+      items: [ownTask({ id: "org-t", title: "Org task", contributorId: "teammate" })],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    });
+    mockTaskLists(() => ({ items: [ownTask({ id: "t-1", title: "Owned task" })], total: 1, limit: 50, offset: 0 }));
+    const user = userEvent.setup();
+
+    renderPage({ section: "tasks", tab: "forks" });
+    await user.click(await screen.findByRole("tab", { name: /Tasks 1/ }));
+    expect(window.location.search).toBe("?section=tasks");
+
+    const actions = await screen.findByRole("button", { name: /^Actions for .*page-zero/ });
+    await user.click(actions);
+    expect(screen.getByRole("menu")).toBeVisible();
+
+    resolveOrgs({
+      organizations: [{ organizationId: "acme", name: "Acme", kind: "shared", role: "member" }],
+      invitations: [],
+    });
+
+    await screen.findByRole("tab", { name: /My organization 1/ });
+    expect(screen.getByRole("tab", { name: /Tasks 1/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("menu")).toBeVisible();
+    expect(window.location.search).toBe("?section=tasks");
   });
 
   it("keeps inline header creation forms usable from the Tasks section", async () => {

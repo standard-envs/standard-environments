@@ -3,23 +3,36 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as authoringApi from "@/data/authoring-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import type { CorpusTaskPage } from "@/data/dataset-client";
+import { useInfiniteOwnTaskRows, useOwnTaskRows } from "@/data/hooks";
 import * as organizationsApi from "@/data/organizations-client";
 import type { BillingKind } from "@/data/organizations-client";
 import * as personNamesApi from "@/data/person-names-client";
 import { PRESETS } from "@/lib/identity-store";
 
 import { BenchmarksPane } from "./benchmarks-pane";
-import { OrganizationTasks } from "./organization-work";
 import { EMPTY_PAGE, ownTask } from "./page.test-support";
+import { TasksPane } from "./tasks-pane";
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
 }));
+
+const WRITE_CAPS = {
+  canWrite: true,
+  canReview: false,
+  canRunBenchmarks: true,
+  isAdmin: false,
+  isDev: false,
+  isOperator: false,
+  isOwner: false,
+  maySwitchRoles: false,
+};
 
 /** A teammate's task page from *offset*, of *total*. */
 function taskPage(offset: number, total: number): CorpusTaskPage {
@@ -46,6 +59,30 @@ function OrganizationBenchmarksHarness() {
   return <BenchmarksPane identity={PRESETS.contributor} benchmarks={benchmarks} initialTab="organization" />;
 }
 
+/** Harness mounting the shipped TasksPane at `?section=tasks&tab=organization`. */
+function OrganizationTasksHarness() {
+  const tasksQuery = useInfiniteOwnTaskRows(PRESETS.contributor.userId, 50, { provenance: "contributed" });
+  const forks = useOwnTaskRows(PRESETS.contributor.userId, 0, 50, { provenance: "benchmark_reference", forked: true });
+  return (
+    <TasksPane
+      identity={PRESETS.contributor}
+      capabilities={WRITE_CAPS}
+      initialTab="organization"
+      tasksQuery={tasksQuery}
+      forks={forks}
+      setForkOffset={() => undefined}
+      selectionFor={() => ({
+        isSelected: () => false,
+        isDisabled: () => false,
+        onToggle: () => undefined,
+        header: { label: "Select", checked: false, indeterminate: false, disabled: true, onToggle: () => undefined },
+      })}
+      unpick={() => undefined}
+      selectionHeld={false}
+    />
+  );
+}
+
 /** Render the shipped BenchmarksPane at `?tab=organization` for an account in organizations of *kinds*. */
 function renderOrgBenchmarks(...kinds: BillingKind[]) {
   window.history.replaceState(null, "", "/tasks?tab=organization");
@@ -58,12 +95,13 @@ function renderOrgBenchmarks(...kinds: BillingKind[]) {
   return client;
 }
 
-/** Render OrganizationTasks for an account in organizations of *kinds*. */
+/** Render the shipped TasksPane at `?section=tasks&tab=organization` for an account in organizations of *kinds*. */
 function renderOrgTasks(...kinds: BillingKind[]) {
+  window.history.replaceState(null, "", "/tasks?section=tasks&tab=organization");
   const client = seedOrgs(...kinds);
   render(
     <QueryClientProvider client={client}>
-      <OrganizationTasks identity={PRESETS.contributor} />
+      <OrganizationTasksHarness />
     </QueryClientProvider>,
   );
   return client;
@@ -75,11 +113,13 @@ beforeEach(() => {
   vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(
     new Map([["ana", { name: "Ana Reyes", role: "contributor" }]]),
   );
+  vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchSharedCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchOrganizationBenchmarks").mockResolvedValue([
     customBenchmark({ name: "Team benchmark", ownerId: "ana", canEdit: false, canShare: false }),
   ]);
+  vi.spyOn(datasetApi, "fetchOwnTaskPage").mockResolvedValue(EMPTY_PAGE);
   vi.spyOn(datasetApi, "fetchOrganizationTaskPage").mockImplementation(async ({ offset }) => taskPage(offset, 1));
 });
 
@@ -133,7 +173,7 @@ describe("BenchmarksPane organization benchmarks", () => {
   });
 });
 
-describe("OrganizationTasks", () => {
+describe("TasksPane organization tasks", () => {
   it("lists a shared organization's tasks with authors without reading organization benchmarks", async () => {
     renderOrgTasks("personal", "shared");
 
@@ -154,16 +194,18 @@ describe("OrganizationTasks", () => {
     await waitFor(() => expect(organizationsApi.fetchBillingOrganizations).toHaveBeenCalled());
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(screen.queryByRole("region", { name: "My organization" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /My organization/ })).not.toBeInTheDocument();
     expect(datasetApi.fetchOrganizationTaskPage).not.toHaveBeenCalled();
   });
 
-  it("shows no empty section before a teammate has made a task", async () => {
+  it("shows no empty tab or section before a teammate has made a task", async () => {
     vi.mocked(datasetApi.fetchOrganizationTaskPage).mockResolvedValue(EMPTY_PAGE);
     const client = renderOrgTasks("shared");
 
     await waitFor(() => expect(datasetApi.fetchOrganizationTaskPage).toHaveBeenCalled());
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(screen.queryByRole("region", { name: "My organization" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /My organization/ })).not.toBeInTheDocument();
   });
 
   it("pages through the tasks, and steps back from a last page that empties", async () => {
@@ -183,7 +225,7 @@ describe("OrganizationTasks", () => {
     expect(screen.queryByRole("button", { name: "Next tasks" })).not.toBeInTheDocument();
   });
 
-  it("says when the tasks or organizations could not be read, and retries them", async () => {
+  it("says when the tasks could not be read, and retries them", async () => {
     vi.mocked(datasetApi.fetchOrganizationTaskPage).mockRejectedValueOnce(new Error("down"));
     renderOrgTasks("shared");
 
