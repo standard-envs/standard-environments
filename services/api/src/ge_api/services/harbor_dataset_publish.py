@@ -149,7 +149,7 @@ from ge_core.ports.storage import (
     StoredObject,
 )
 from ge_core.publish_progress import end_pass, file_done, start_pass
-from ge_core.storage_stream import CorruptObject
+from ge_core.storage_stream import CorruptObject, upload_ordered
 from ge_core.taxonomy_evidence import TaxonomyEvidenceError
 
 SessionScope = Callable[[], AbstractAsyncContextManager[AsyncSession]]
@@ -1148,54 +1148,26 @@ class PostgresDatasetPublisher:
                     layer_manifest_digest=component_receipt.digest,
                 )
             )
-        # Standalone objects go up concurrently.
-        #
-        # What bounds them, stated correctly: `put_file` reaches
-        # `_upload_file` without ever acquiring the adapter's `_object_uploads`
-        # semaphore, so these are bounded by the adapter's API-call bound
-        # (`http_pool_size`, 10,000) -- *not* by `upload_concurrency`, which
-        # governs `put_dir_layered` and the presence check, not `put_file`. The
-        # fan-out here is one coroutine per object with no cap of its own.
-        #
-        # `TaskGroup` rather than `gather`: `gather` hands the first exception
-        # to its awaiter and leaves every sibling *running*, so a publication
-        # that has already failed keeps putting objects in the bucket.
-        # `TaskGroup` cancels them. It does not make every failure visible --
-        # the first error cancels the rest, so a transient failure can cancel
-        # another object's conflict check before it runs -- but a stopped run
-        # that reports one real error beats a running one that discarded the
-        # others. See `put_dir_layered` for the measured before/after.
         ordered_objects = sorted(
             validated.objects, key=lambda value: value.record.digest
         )
         uploaded_objects: list[StoredObject] = []
         if ordered_objects:
             try:
-                async with asyncio.TaskGroup() as group:
-                    tasks = [
-                        group.create_task(self._upload_one_object(item))
-                        for item in ordered_objects
-                    ]
+                uploaded_objects = await upload_ordered(
+                    ordered_objects,
+                    self._upload_one_object,
+                    self._storage.upload_concurrency,
+                )
             except BaseExceptionGroup as group_error:
-                # Unwrapped deliberately. `publish` catches `PublicationRefused`
-                # to turn a storage disagreement into a refused `ImportReport`;
-                # an `ExceptionGroup` walks straight past that handler and a
-                # fail-closed refusal becomes an unhandled error. Verified by
-                # `test_wrong_upload_receipt_refuses_before_relational_write`,
-                # which caught exactly that regression.
+                # publish() turns PublicationRefused into an ImportReport.
                 raise _first_publication_error(group_error) from group_error
-            uploaded_objects = [task.result() for task in tasks]
         return UploadedDataset(
             tuple(prepared_tasks), tuple(uploaded_components), tuple(uploaded_objects)
         )
 
     async def _upload_one_object(self, item: ValidatedObjectSnapshot) -> StoredObject:
-        """Put one standalone object and check the receipt it comes back with.
-
-        Lifted out of `upload`'s loop so the loop can be a `gather`. The checks
-        are the ones that were inline: the digest the store reports is the one
-        the manifest declared, and so is the size.
-        """
+        """Check the receipt against the manifest before counting the file."""
         receipt = await self._storage.put_file(
             item.snapshot,
             expected_digest=item.record.digest,

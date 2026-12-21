@@ -77,6 +77,7 @@ from ge_core.storage_stream import (
     VerifyingReader,
     read_exactly,
     run_blocking,
+    upload_ordered,
     validate_upload_chunk,
 )
 from ge_core.thread_work import joined
@@ -343,12 +344,9 @@ class GcsStorage:
         #: Provider calls in flight, sized to the connection pool by default (the
         #: principal set both to 10,000 on 2026-10-21 so reads never queue at 16).
         self._operations = asyncio.Semaphore(max_concurrency)
-        #: *Objects* in flight in a layered upload -- not requests. The two are
-        #: different bounds doing different jobs: an object spends most of its
-        #: life hashing and staging off-loop, so a pool wider than the call
-        #: bound still helps (more objects prepared while the wire stays busy)
-        #: without asking the provider for more concurrent requests than
-        #: `max_concurrency` allows. See `StorageSettings.upload_concurrency`.
+        #: Limit open temporary copies across concurrent tree walks.
+        self._layer_staging = asyncio.Semaphore(upload_concurrency)
+        #: Each distinct file or manifest transfer takes one slot after deduplication.
         self._object_uploads = asyncio.Semaphore(upload_concurrency)
         self._upload_concurrency = upload_concurrency
         self._credential_refresh = threading.Lock()
@@ -731,11 +729,13 @@ class GcsStorage:
     ) -> StoredObject:
         """Report payload size or only the bytes this writer created."""
         digest = digest_bytes(data)
-        created = await self._uploads.create(
-            digest,
-            lambda: self._upload_bytes(digest, data, content_type),
-            claim=newly_stored,
-        )
+
+        async def upload() -> bool:
+            """The shared write keeps its slot even if a waiter is cancelled."""
+            async with self._object_uploads:
+                return await self._upload_bytes(digest, data, content_type)
+
+        created = await self._uploads.create(digest, upload, claim=newly_stored)
         size = len(data) if not newly_stored or created else 0
         return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
 
@@ -749,10 +749,14 @@ class GcsStorage:
         newly_stored: bool = False,
     ) -> tuple[StoredObject, bool]:
         """Only a layered upload needs to claim the new file bytes."""
+
+        async def upload() -> bool:
+            """Count a file once, including probes, retries and receipt verification."""
+            async with self._object_uploads:
+                return await self._upload_file(digest, source, size, content_type)
+
         created = await self._uploads.create(
-            digest,
-            lambda: self._upload_file(digest, source, size, content_type),
-            claim=newly_stored,
+            digest, upload, claim=newly_stored, retain_source=True
         )
         return (
             StoredObject(digest=digest, size_bytes=size, content_type=content_type),
@@ -841,7 +845,7 @@ class GcsStorage:
         object was already stored, which is what keeps `size_bytes` a count of
         new content rather than of content seen.
         """
-        async with self._object_uploads:
+        async with self._layer_staging:
             digest, size = await asyncio.to_thread(_digest_file, path)
             fd, name = tempfile.mkstemp()
             os.close(fd)
@@ -903,33 +907,17 @@ class GcsStorage:
 
         stored_bytes = 0
         if pending:
-            # `TaskGroup` rather than `gather`, and the difference is not
-            # stylistic: `gather` hands the first exception to its awaiter and
-            # leaves every sibling *running*. Measured on a 20-file tree at
-            # pool 4, the caller saw the failure and 19 objects went on to
-            # upload afterwards -- full local staging copies and bytes on the
-            # wire for a publication that had already aborted. `TaskGroup`
-            # cancels the siblings, so only the batch in flight when the error
-            # landed can finish.
-            #
-            # What this does *not* buy, stated because the tempting stronger
-            # claim is false: it does not make every failure visible. The first
-            # error cancels the rest, so a transient `OSError` here will cancel
-            # `_settle_from_metadata`'s conflict check on another file before
-            # it runs, and that run reports the transient. The conflict is
-            # found on the retry the aborted publication requires. That is
-            # still strictly better than `gather`, which detected the conflict,
-            # discarded it, and kept writing.
             try:
-                async with asyncio.TaskGroup() as group:
-                    tasks = [
-                        group.create_task(self._layer_one_file(relative, path))
-                        for _, relative, path in pending
-                    ]
+                results = await upload_ordered(
+                    pending,
+                    lambda item: self._layer_one_file(item[1], item[2]),
+                    self.upload_concurrency,
+                )
             except BaseExceptionGroup as group_error:
                 raise _first_error(group_error) from group_error
-            for (index, relative, _path), task in zip(pending, tasks, strict=True):
-                entry, created_bytes = task.result()
+            for (index, relative, _path), (entry, created_bytes) in zip(
+                pending, results, strict=True
+            ):
                 slots[index] = dataclasses.replace(
                     entry, link=layered.links.get(relative)
                 )

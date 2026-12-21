@@ -1,0 +1,80 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:54:12.251516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for dataset-loading-pipeline, DatasetPublishWorkflow, upload_concurrency and standalone objects. Only the internal worker pool changed. Did not reread Temporal orchestration in full or reverify deployment schedules."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:55:18.752220Z"
+  kind: reread
+  status: pass
+  method: "Read the receipt, layer manifest and GCS concurrency sections against GcsStorage.put_bytes, _put_staged_file, _layer_one_file, put_dir_layered, SharedUploads.create and the dataset publisher. Ran the mixed GCS fake at one and four slots and the 2,000-object publisher regression. Did not verify live GCS or unrelated storage commands."
+  details: "The shared adapter limits file and manifest writes after digest coalescing. Layer staging uses a separate bound. Receipts retain input order."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T20:02:44.499237Z"
+  kind: reread
+  status: pass
+  method: "Compared the StoredObject byte-count rule with SharedUploads.create and GcsStorage._put_staged_file. Exercised two real layered callers against a blocked fake bucket. The surviving writer received 0 bytes before the fix and 19 after. Did not test live storage."
+  details: "Cancellation drains the underlying file transfer before cleanup without granting creation credit to the cancelled writer."
