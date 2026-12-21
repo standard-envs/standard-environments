@@ -2615,3 +2615,53 @@ async def test_cancelled_layer_leaves_creation_credit_for_the_survivor(
         receipt = await second
     assert receipt.size_bytes == len(payload)
     assert len(bucket.upload_calls) == 2  # One file and one layer manifest.
+
+
+async def test_partial_inventory_distinguishes_absent_from_corrupt() -> None:
+    """A missing key must not hide the healthy members of its batch."""
+    digests = _presence_digests()
+    keys = [key_for(digest) for digest in digests]
+    sizes = dict.fromkeys(keys, "8")
+    transport = PresenceBatchTransport(
+        sizes=sizes,
+        generations=dict.fromkeys(keys, "42"),
+        statuses={keys[0]: [HTTPStatus.NOT_FOUND]},
+    )
+    storage = _presence_store(transport)
+    expected = dict.fromkeys(digests, 8)
+    assert await storage.available_generations(expected) == dict.fromkeys(
+        digests[1:], 42
+    )
+    assert transport.batches == [keys[:100], keys[100:]]
+    sizes[keys[-1]] = "9"
+    with pytest.raises(CorruptObject):
+        await storage.available_generations(expected)
+
+
+async def test_receipts_follow_the_uploading_context_and_layer_workers(
+    tmp_path: Path,
+) -> None:
+    """Deduplicated writers report actual size to their own inventory."""
+    client = FakeStorageClient()
+    client.bucket(BUCKET).precondition_error = _precondition()
+    storage = native_gcs_module().GcsStorage(BUCKET, project=PROJECT, client=client)
+    path = tmp_path / "data"
+    path.write_bytes(b"shared")
+    seen: list[tuple[str, int]] = []
+
+    async def record(digest: str, size: int) -> None:
+        """Capture object acknowledgements from a single publisher."""
+        seen.append((digest, size))
+
+    async def tracked() -> str:
+        """Share a store with a separate, untracked task."""
+        with storage.upload_receipts(record):
+            await storage.put_file(path, expected_digest=digest_of(b"shared"))
+            await storage.put_bytes(b"shared", newly_stored=True)
+            return (await storage.put_dir_layered(tmp_path)).digest
+
+    layer, _ = await asyncio.gather(tracked(), storage.put_bytes(b"other"))
+    await storage.put_bytes(b"after")
+    assert seen[:3] == [(digest_of(b"shared"), 6)] * 3
+    assert len(seen) == 4
+    assert seen[-1][0] == layer

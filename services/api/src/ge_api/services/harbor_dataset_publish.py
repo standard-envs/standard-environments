@@ -38,15 +38,9 @@ that uploaded a dataset's bytes and only then discovered its app was never
 reviewed has already published the thing review exists to gate, so every
 refusal in `precheck` happens while the only cost paid is a few SELECTs.
 
-**Uploads come next, and still write no row.** `upload` puts the manifest,
-every task bundle, every component tree, and every standalone inventory object
-into CAS, then checks the store's receipt against what V1 declared -- so the
-publication transaction that follows can write digests storage has confirmed
-rather than digests a manifest asserted. A disagreement is a refusal
-(`publication_conflict`); an adapter failure propagates untouched. Either way
-nothing relational has happened yet, which is what makes both outcomes a retry
-rather than a cleanup. The writes are content-addressed, so the retry stores
-the same bytes at the same addresses.
+**Uploads may checkpoint progress.** After preflight, registered GCS runs
+declare their inventory and retain successful receipts across attempts.
+Only a verified live generation permits reuse. No receipt exposes a dataset.
 
 **Then exactly one transaction writes everything.** It re-takes the same
 locks in the same order, re-runs the same classification -- the preflight's
@@ -77,7 +71,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -125,6 +119,7 @@ from ge_api.services.dataset_cas_generation_proofs import (
     verify_reader,
 )
 from ge_api.services.dataset_upload_alerts import watch_upload
+from ge_api.services.dataset_upload_inventory import UploadInventory
 from ge_api.services.harbor_dataset_import import (
     AppRecord,
     DatasetIdentity,
@@ -146,6 +141,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import (
     FileIdentityStorage,
     GenerationVerifiedStorage,
+    InventoryStorage,
     ObjectStorage,
     StoredObject,
 )
@@ -1072,7 +1068,7 @@ class PostgresDatasetPublisher:
         """Put every declared byte in CAS and check what the store says back.
 
         Runs between `precheck` and the publication transaction, and writes
-        nothing relational. That ordering is what makes a storage failure
+        no publication rows. That ordering makes a storage failure
         cheap: an adapter `OSError` or `TimeoutError` propagates from here with
         no row to undo, and the content-addressed writes it already made are
         the same bytes a retry would write again.
@@ -1591,7 +1587,7 @@ class PostgresDatasetPublisher:
         The preflight's answer is advisory, not final. Its locks end with its
         own transaction, so the publication transaction re-takes the same keys
         in the same order and re-runs the same classification; a changed answer
-        the second time is the real one. Everything durable happens inside that
+        the second time is the real one. Canonical publication happens inside that
         second transaction, which is why a failure anywhere in it leaves no
         publication at all -- only content-addressed bytes in CAS, which the
         retry would write again identically.
@@ -1635,11 +1631,33 @@ class PostgresDatasetPublisher:
             files = len(validated.objects)
             if not validated.sparse:
                 files += tree_file_total(validated.manifest)
-            async with watch_upload(
-                self._run_id, validated.manifest_digest, files, self._session_scope
-            ) as on_files:
-                start_pass("object_upload", name, files=files, on_files=on_files)
-                uploaded = await self.upload(validated, initial)
+            try:
+                async with AsyncExitStack() as stack:
+                    if self._run_id is not None and isinstance(
+                        self._storage, InventoryStorage
+                    ):
+                        inventory = UploadInventory(
+                            self._storage,
+                            self._session_scope,
+                            validated.manifest_digest,
+                        )
+                        await stack.enter_async_context(
+                            inventory.recording(self._run_id, validated.manifest)
+                        )
+                    on_files = await stack.enter_async_context(
+                        watch_upload(
+                            self._run_id,
+                            validated.manifest_digest,
+                            files,
+                            self._session_scope,
+                        )
+                    )
+                    start_pass("object_upload", name, files=files, on_files=on_files)
+                    uploaded = await self.upload(validated, initial)
+            except CorruptObject as exc:
+                raise PublicationRefused(
+                    "publication_conflict", kind="storage"
+                ) from exc
             await self._require_declared_objects_present(validated)
             async with self._session_scope() as session:
                 await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))

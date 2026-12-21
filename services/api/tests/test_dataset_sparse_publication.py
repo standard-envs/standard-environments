@@ -165,3 +165,47 @@ async def test_sparse_import_refuses_apps_even_with_a_predecessor(
     assert report.status == "refused"
     assert [item.code for item in report.diagnostics] == ["sparse_apps_unsupported"]
     publisher.publish.assert_not_awaited()
+
+
+async def test_recover_without_snapshotting_already_stored_files(
+    tmp_path: Path,
+) -> None:
+    """The retained envelope has only the one object whose upload was outstanding."""
+    fixture, _ = _version(tmp_path / "target", "1.0.1")
+    manifest = verify_stored_manifest(
+        (fixture.root / MANIFEST_NAME).read_bytes(),
+        fixture.manifest_digest,
+        ImportLimits(),
+    )
+    storage = LocalFileStorage(tmp_path / "cas")
+    missing = next(
+        record.digest
+        for record in manifest.objects
+        if record.kind == "layered_manifest"
+    )
+    available = set()
+    for record in manifest.objects:
+        if record.digest != missing:
+            source = _object_path(fixture.root, record.digest)
+            await storage.put_bytes(source.read_bytes())
+            source.unlink()
+            available.add(record.digest)
+    publisher = Mock(spec=DatasetPublisher)
+    importer = HarborDatasetImporter(
+        principal=admin_principal(),
+        reader=LocalManifestReader(),
+        publisher=publisher,
+        limits=ImportLimits(),
+        prepare_reuse=AsyncMock(
+            return_value=DatasetReusePlan(
+                None, storage, publisher, confirmed=frozenset(available)
+            )
+        ),
+    )
+    await importer.import_harbor_dataset(
+        ManifestLocation(fixture.root), fixture.manifest_digest
+    )
+    validated = publisher.publish.await_args.args[0]
+    assert validated.sparse
+    assert [item.record.digest for item in validated.objects] == [missing]
+    assert validated.carried_digests == available

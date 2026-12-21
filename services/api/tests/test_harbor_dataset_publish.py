@@ -1068,3 +1068,56 @@ async def test_upload_alert_delivery_failure_preserves_publication_outcome(
         await asyncio.sleep(0)
     assert "Dataset upload notice failed" in caplog.text
     assert scope.call_count == 2
+
+
+async def test_registered_publisher_declares_before_transfer_and_keeps_partial_receipts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An interrupted upload leaves a receipt without opening publication."""
+    from contextlib import contextmanager
+
+    from ge_core.ports.storage import InventoryStorage
+
+    record = ObjectRecord(
+        digest=digest_bytes(b"ok"), size_bytes=2, kind="blob", content_type=None
+    )
+    validated = _validated_import(
+        with_task=False, standalone=(ValidatedObjectSnapshot(record, Path("source")),)
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = validated.manifest_digest
+    scope = Mock(return_value=AsyncMock())
+    scope.return_value.__aenter__.return_value = session
+    storage = Mock(spec=InventoryStorage, generation_namespace="bucket")
+
+    @contextmanager
+    def observe(callback):
+        """Keep the real publisher and its transaction boundaries."""
+        storage.receipt = callback
+        yield
+
+    storage.upload_receipts = observe
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=storage,
+        session_scope=scope,
+        run_id=uuid4(),
+        allow_legacy_unclassified=True,
+    )
+    monkeypatch.setattr(
+        publisher,
+        "precheck",
+        AsyncMock(return_value=PublicationPrecheck(duplicate=False, components=())),
+    )
+
+    async def transfer(*args):
+        """Lose the connection immediately after the first receipt."""
+        assert session.execute.await_args.args[1][0]["digest"] == record.digest
+        await storage.receipt(record.digest, 2)
+        raise TimeoutError
+
+    monkeypatch.setattr(publisher, "upload", transfer)
+    with pytest.raises(TimeoutError):
+        await publisher.publish(validated)
+    assert session.execute.await_count == 3
+    assert "UPDATE dataset_upload_objects" in str(session.execute.await_args.args[0])

@@ -87,6 +87,7 @@ from ge_core.dataset_pipeline import (
     DatasetPipelineDefinition as DatasetPipelineContract,
 )
 from ge_core.ports.identity import Principal
+from ge_core.ports.storage import InventoryStorage
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
 from ge_core.publish_progress import end_pass, label_run, record_run, start_pass
 from ge_core.task_taxonomy import parse_subscription_routes
@@ -1223,6 +1224,7 @@ class DatasetActivities:
             run=context.run,
             replay=replay,
         )
+        use_predecessor = getattr(self._settings, "dataset_reuse_predecessor", False)
         importer = HarborDatasetImporter(
             principal=principal,
             reader=LocalManifestReader(),
@@ -1233,8 +1235,10 @@ class DatasetActivities:
                 functools.partial(
                     predecessor.prepare_reuse,
                     taxonomy_required=taxonomy_report is not None,
+                    use_predecessor=use_predecessor,
                 )
-                if getattr(self._settings, "dataset_reuse_predecessor", False)
+                if use_predecessor
+                or (not replay and isinstance(storage, InventoryStorage))
                 else None
             ),
         )

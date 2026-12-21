@@ -8,7 +8,15 @@ digests are comparable across the two systems without translation.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Mapping,
+    Sequence,
+)
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -69,6 +77,23 @@ class GenerationVerifiedStorage(Protocol):
         self, digest: str, *, expected_size: int, generation: int
     ) -> BinaryIO:
         """Verify one live generation, refusing replacement during the read."""
+        ...
+
+
+@runtime_checkable
+class InventoryStorage(GenerationVerifiedStorage, Protocol):
+    """An adapter supporting partial generation reads and scoped upload receipts."""
+
+    async def available_generations(
+        self, expected_sizes: Mapping[str, int]
+    ) -> dict[str, int]:
+        """Omit absent keys, raise for wrong sizes or failed provider reads."""
+        ...
+
+    def upload_receipts(
+        self, record: Callable[[str, int], Awaitable[None]]
+    ) -> AbstractContextManager[None]:
+        """Observe verified file and byte uploads within this context only."""
         ...
 
 

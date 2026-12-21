@@ -1,0 +1,108 @@
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:23.694512Z"
+  kind: reread
+  status: pass
+  method: "Read the CAS, generation proof, predecessor, upload, and settlement sections against the GCS adapter, worker and publication diff. Ran the GCS and sparse fixtures, activity matrix, migration checks and mocked receipt SQL. No live Postgres or GCS run. Did not reverify unrelated lanes or deployment state."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:23.694512Z"
+  kind: reread
+  status: pass
+  method: "Read the CAS, generation proof, predecessor, upload, and settlement sections against the GCS adapter, worker and publication diff. Ran the GCS and sparse fixtures, activity matrix, migration checks and mocked receipt SQL. No live Postgres or GCS run. Did not reverify unrelated lanes or deployment state."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:23.694512Z"
+  kind: reread
+  status: pass
+  method: "Read the CAS, generation proof, predecessor, upload, and settlement sections against the GCS adapter, worker and publication diff. Ran the GCS and sparse fixtures, activity matrix, migration checks and mocked receipt SQL. No live Postgres or GCS run. Did not reverify unrelated lanes or deployment state."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:23.694512Z"
+  kind: reread
+  status: pass
+  method: "Read the CAS, generation proof, predecessor, upload, and settlement sections against the GCS adapter, worker and publication diff. Ran the GCS and sparse fixtures, activity matrix, migration checks and mocked receipt SQL. No live Postgres or GCS run. Did not reverify unrelated lanes or deployment state."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:23.694512Z"
+  kind: reread
+  status: pass
+  method: "Read the CAS, generation proof, predecessor, upload, and settlement sections against the GCS adapter, worker and publication diff. Ran the GCS and sparse fixtures, activity matrix, migration checks and mocked receipt SQL. No live Postgres or GCS run. Did not reverify unrelated lanes or deployment state."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:23.694512Z"
+  kind: reread
+  status: pass
+  method: "Read the CAS, generation proof, predecessor, upload, and settlement sections against the GCS adapter, worker and publication diff. Ran the GCS and sparse fixtures, activity matrix, migration checks and mocked receipt SQL. No live Postgres or GCS run. Did not reverify unrelated lanes or deployment state."
+- note: "okf/schemas/harbor-dataset-manifest-v1.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:23.694512Z"
+  kind: reread
+  status: pass
+  method: "Read the CAS, generation proof, predecessor, upload, and settlement sections against the GCS adapter, worker and publication diff. Ran the GCS and sparse fixtures, activity matrix, migration checks and mocked receipt SQL. No live Postgres or GCS run. Did not reverify unrelated lanes or deployment state."
+- note: "okf/adrs/adr-0075-dataset-upload-inventory.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:23.694512Z"
+  kind: reread
+  status: pass
+  method: "Read the CAS, generation proof, predecessor, upload, and settlement sections against the GCS adapter, worker and publication diff. Ran the GCS and sparse fixtures, activity matrix, migration checks and mocked receipt SQL. No live Postgres or GCS run. Did not reverify unrelated lanes or deployment state."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:25.042225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched sparse, upload_receipts, dataset_upload, predecessor, generation_namespace, verify_carried and dataset pipeline. Only internal progress tables and recovery for registered GCS transfers change. Did not reread unrelated UI, metering, authorization, taxonomy, QA or workflow contracts."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:25.042225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched sparse, upload_receipts, dataset_upload, predecessor, generation_namespace, verify_carried and dataset pipeline. Only internal progress tables and recovery for registered GCS transfers change. Did not reread unrelated UI, metering, authorization, taxonomy, QA or workflow contracts."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:25.042225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched sparse, upload_receipts, dataset_upload, predecessor, generation_namespace, verify_carried and dataset pipeline. Only internal progress tables and recovery for registered GCS transfers change. Did not reread unrelated UI, metering, authorization, taxonomy, QA or workflow contracts."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:25.042225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched sparse, upload_receipts, dataset_upload, predecessor, generation_namespace, verify_carried and dataset pipeline. Only internal progress tables and recovery for registered GCS transfers change. Did not reread unrelated UI, metering, authorization, taxonomy, QA or workflow contracts."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:25.042225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched sparse, upload_receipts, dataset_upload, predecessor, generation_namespace, verify_carried and dataset pipeline. Only internal progress tables and recovery for registered GCS transfers change. Did not reread unrelated UI, metering, authorization, taxonomy, QA or workflow contracts."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:25.042225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched sparse, upload_receipts, dataset_upload, predecessor, generation_namespace, verify_carried and dataset pipeline. Only internal progress tables and recovery for registered GCS transfers change. Did not reread unrelated UI, metering, authorization, taxonomy, QA or workflow contracts."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:25.042225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched sparse, upload_receipts, dataset_upload, predecessor, generation_namespace, verify_carried and dataset pipeline. Only internal progress tables and recovery for registered GCS transfers change. Did not reread unrelated UI, metering, authorization, taxonomy, QA or workflow contracts."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:25.042225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched sparse, upload_receipts, dataset_upload, predecessor, generation_namespace, verify_carried and dataset pipeline. Only internal progress tables and recovery for registered GCS transfers change. Did not reread unrelated UI, metering, authorization, taxonomy, QA or workflow contracts."
+- note: "okf/datasets/benchmark-suites.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:25.042225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched sparse, upload_receipts, dataset_upload, predecessor, generation_namespace, verify_carried and dataset pipeline. Only internal progress tables and recovery for registered GCS transfers change. Did not reread unrelated UI, metering, authorization, taxonomy, QA or workflow contracts."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:25.042225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched sparse, upload_receipts, dataset_upload, predecessor, generation_namespace, verify_carried and dataset pipeline. Only internal progress tables and recovery for registered GCS transfers change. Did not reread unrelated UI, metering, authorization, taxonomy, QA or workflow contracts."
