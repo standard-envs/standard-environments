@@ -41,6 +41,9 @@ selection columns, `is_default`, `waiting`) for each live public board that gets
 no grant, with no relation to parts: `waiting=true` when an unbuilt partition
 falls back to another marked partition (`pending=true`), and `waiting=false` on
 `AnalyzeStatsUnavailable`, a non-pending partition mismatch, or a task alias.
+Since STA-1039 (2026-12-21) a caseless, approved earlier version of a task the live
+benchmark holds at a later approved version needs no alias (`public_history` in
+`analyze_stats.py`), so a board whose only aliases were such versions is granted.
 Keep the private input list and the queue out of Zero.
 
 The worker uses the existing contributor stand-in with a new identity and no
@@ -92,6 +95,11 @@ boards. Earlier workers leave the new rows alone. This release changes no Zero
 publication or visitor read. The subsequent delivery change must use the same
 grant for selection and parts, including the paired judge, and invalidate
 retained data on withdrawal. Replication takes time and cannot recall bytes.
+
+The STA-1039 history rule shipped with no migration or start pass: a board it
+would grant is asked again at its next input change. Every public board's input
+list names its benchmark's member tasks, Model setups' boards included, so a change
+to a held version reaches each one.
 
 The lock serializes even unrelated changes. An earlier 2026-12-17 local fixture
 with 835 and 52 registered ids plus 12,000 synthetic ids preferred storing one

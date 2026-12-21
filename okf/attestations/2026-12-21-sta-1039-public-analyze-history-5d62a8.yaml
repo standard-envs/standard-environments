@@ -1,0 +1,35 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:00:44.198723Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'A live published benchmark names its own history' bullet and the STA-1039 sentence after 'Direct-slot trials on a superseded older version remain counted' against analyze_stats.public_history and _hidden_tasks (benchmark_id filter), visibility.superseded_version(public=True) (pinned digest, org/name, higher version, public_benchmark(), unapproved_origin on the held version), the three _hidden_tasks callers that pass a benchmark id (_served via read_group_stats, zero_readable_boards, board_keys.public_answers) and read_dataset_stats passing none, and the public_analyze_inputs member branch without its group_id filter; the rest of the note was not re-read."
+  details: "New hide-rule bullet: a live published benchmark names a caseless, approved earlier version of a task it holds at a later approved version on REST, the owner's Zero check and the public grant; dataset boards and other hidden tasks unchanged; every public board's inputs list its benchmark's members."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:00:57.009454Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision paragraph on public_analyze_states (lines 34-49) and the new Rollout sentences against board_keys.public_answers (state row on a non-empty _hidden_tasks name map, now given benchmark.benchmark_id), analyze_stats.public_history and public_analyze_inputs' member branch; confirmed no migration or start-pass change in this diff (git diff --stat). Sections after Rollout and costs' first paragraph were not re-read."
+  details: "Decision: a caseless, approved earlier version of a held task needs no alias, so such boards are granted. Rollout: STA-1039 shipped with no migration or start pass; boards are asked again at their next input change; every public board's input list names its benchmark's members."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:00:59.498680Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze guide lines (84-88) against services/api/src/ge_api/docs_seed/analyze.json block analyze-metrics-hidden-tasks; the rest of the note was not re-read."
+  details: "Names the Analyze guide's new analyze-metrics-hidden-tasks paragraph (STA-1039)."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:01:29.241446Z"
+  kind: reread
+  status: pass
+  method: "After moving the STA-1039 rollout sentences into their own paragraph: read lines 92-104 and checked 'asked again at its next input change' against the settle function in migration 20261217_public_analyze_status.py:186-207 (a changed source id in public_analyze_inputs, or a board or benchmark id, upserts a public_analyze_asks row; withdraw ids delete grants). Earlier sections as in the first record; the rest not re-read."
+  details: "Rollout note moved out of the writer-migration paragraph so 'Earlier workers leave the new rows alone' keeps its meaning."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:02:55.586109Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact through analyze-board.md. Searched campaigns.md for carried_trial_clause and superseded: line 63 ('Every carried trial must also pass carried_trial_clause ... a trial on an earlier version of a task that benchmark still holds') and line 132 (tile reopens on a version carried_trial_clause refuses). Read those two sentences against visibility.carried_trial_clause, which now calls superseded_version(benchmark_id) with the same EXISTS (public=False adds nothing); test_campaign_carries.py passed on the edited tree. The rest of the note was not read."
+  details: "No campaign behavior changes; carried_trial_clause now calls superseded_version."

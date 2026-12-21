@@ -95,7 +95,6 @@ named AS (
     UNION SELECT board_id, task_id FROM runs JOIN run_group_tasks USING(group_id)
     UNION SELECT board_id, task_id FROM boards
         JOIN custom_benchmark_tasks USING(benchmark_id)
-    WHERE group_id IS NOT NULL
     UNION SELECT b.board_id, jsonb_array_elements_text(g.definition->'task_ids')::uuid
     FROM boards b JOIN leaderboard_groups g ON g.custom_benchmark_id=b.benchmark_id
         AND g.group_id=b.group_id
