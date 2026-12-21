@@ -1,0 +1,57 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:25:32.124139Z"
+  kind: reread
+  status: pass
+  method: "Read the edited proxy paragraphs against evaluate_configuration (provider api-proxy-<roles>-<provider>, bare model_name) and the backfill's legacy_proxy_name selector; rg found no reader of the exact api-proxy value elsewhere. Did not re-read the rest of each note."
+  details: "Proxied runs keep the model's own name; the roles and reported provider move into model_provider so every provider+model pool keeps them apart; the backfill re-proves records under the old proxy- name."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:25:32.124139Z"
+  kind: reread
+  status: pass
+  method: "Read the edited proxy paragraphs against evaluate_configuration (provider api-proxy-<roles>-<provider>, bare model_name) and the backfill's legacy_proxy_name selector; rg found no reader of the exact api-proxy value elsewhere. Did not re-read the rest of each note."
+  details: "Proxied runs keep the model's own name; the roles and reported provider move into model_provider so every provider+model pool keeps them apart; the backfill re-proves records under the old proxy- name."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:25:32.124139Z"
+  kind: reread
+  status: pass
+  method: "Read the edited proxy paragraphs against evaluate_configuration (provider api-proxy-<roles>-<provider>, bare model_name) and the backfill's legacy_proxy_name selector; rg found no reader of the exact api-proxy value elsewhere. Did not re-read the rest of each note."
+  details: "Proxied runs keep the model's own name; the roles and reported provider move into model_provider so every provider+model pool keeps them apart; the backfill re-proves records under the old proxy- name."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:25:33.364067Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api-proxy, model_provider and model_name wording (rg -i); none states the proxied model's stored name or provider value. Not re-read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:25:33.364067Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api-proxy, model_provider and model_name wording (rg -i); none states the proxied model's stored name or provider value. Not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:25:33.364067Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api-proxy, model_provider and model_name wording (rg -i); none states the proxied model's stored name or provider value. Not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:25:33.364067Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api-proxy, model_provider and model_name wording (rg -i); none states the proxied model's stored name or provider value. Not re-read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:25:33.364067Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api-proxy, model_provider and model_name wording (rg -i); none states the proxied model's stored name or provider value. Not re-read in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:25:33.364067Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api-proxy, model_provider and model_name wording (rg -i); none states the proxied model's stored name or provider value. Not re-read in full."
