@@ -1,0 +1,12 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1131-run-scores-read"
+  at: "2026-12-21T23:30:55.624845Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched analyze-board.md for leaderboard-group-owners, customBenchmarkKeys, GROUP_OWNERS, useLeaderboardRestEnabled and Run scores. The owner registry now imports the same key builder directly. Its keys and the score endpoint are unchanged. I did not read the rest of this note."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1131-run-scores-read"
+  at: "2026-12-21T23:32:03.657725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs.md for Run scores, live-events, custom-benchmarks, whenSubjectsSettle, leaderboard, ready frame and reconnect. Found the live-events.md dependency. The rounds subscription change leaves the guide delivery mechanism unchanged. I did not read the rest of this note."

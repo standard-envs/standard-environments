@@ -44,7 +44,7 @@ export class LiveEvents {
   // Subjects the server confirmed it hears, when each last changed, and when each query's read began.
   private readySet = new Set<string>();
   private readyStream: EventSource | undefined;
-  private readonly firstReads = new Set<{ subject: string; release: () => void }>();
+  private readonly firstReads = new Set<{ subjects: readonly string[]; release: () => void }>();
   // Subjects the last ready left out, which a subscriber asking for no catch-up still re-reads once heard.
   private unheard = new Set<string>();
   private readonly frames = new Map<string, { at: number; revision: number }>();
@@ -108,23 +108,24 @@ export class LiveEvents {
     return this.fetchedAt.has(hash);
   }
 
-  /** Release a first read once its already subscribed subject answers or the stream cannot cover it. */
-  whenSubjectSettles(subject: string, release: () => void): () => void {
-    const read = { subject, release };
+  /** Release a first read once the stream answers for its subscribed subjects or cannot cover them. */
+  whenSubjectsSettle(subjects: readonly string[], release: () => void): () => void {
+    const read = { subjects, release };
     this.firstReads.add(read);
     this.releaseFirstReads();
     return /** Detach a read whose page or deadline moved on. */ () => { this.firstReads.delete(read); };
   }
 
-  /** Only a current ready for a requested subject, or a stream failure, ends the startup wait. */
+  /** Wait while any subject still needs a ready frame or the old stream's final events. */
   private releaseFirstReads(): void {
     if (!this.firstReads.size) return;
     const requested = this.streamSet.split("\n");
+    /** A wider subscription may still be scheduled while the current stream hears one subject. */
+    const pending = (subject: string) => this.stream && requested.includes(subject)
+      ? this.readyStream !== this.stream || !!this.handoverOwner && this.readySet.has(subject)
+      : this.scheduled && [...this.subscriptions].some(/** Check the next stream. */ (s) => s.subjects.has(subject));
     for (const read of this.firstReads) {
-      const pending = !this.hidden && !this.dropped && (this.stream && requested.includes(read.subject)
-        ? this.readyStream !== this.stream || !!this.handoverOwner && this.readySet.has(read.subject)
-        : this.scheduled && [...this.subscriptions].some(({ subjects }) => subjects.has(read.subject)));
-      if (pending) continue;
+      if (!this.hidden && !this.dropped && read.subjects.some(pending)) continue;
       this.firstReads.delete(read);
       read.release();
     }

@@ -1154,6 +1154,13 @@ the summary, so one ready releases both. A Standard tab with no group named
 subscribes its page after the summary answers and waits for a second ready. See
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 
+Run scores uses the same wait for `scores` and `user_runs:<viewer>` together.
+`LiveEvents.whenSubjectsSettle` keeps the first read pending while the tab
+is visible, the stream has not dropped and either subject still awaits the
+current stream, a scheduled replacement or a handover. A ready frame that
+omits a subject releases the wait. If a later frame admits it, the ordinary
+catch-up reads the rounds again. Both subjects share one deadline.
+
 A direct task-share change can leave a group or trial control visible until its next
 read (STA-885). While an observed refresh is pending, the protected actions retire
 and retained evidence stays visible. The controls send no workspace prefetch.

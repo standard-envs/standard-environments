@@ -1,23 +1,25 @@
 ---
 type: adr
 title: "ADR-0049: Subscribe before the first cold leaderboard fallback"
-description: "A visible cold leaderboard with an explicit missing Zero page, and a cold comparison summary or Analyze model-rows read, can wait up to one second for its live subject before its first REST read."
+description: "Visible cold reads can wait up to one second for live subscriptions. This covers leaderboard pages missing from Zero, comparison summaries, Analyze model rows and Run scores."
 resource: "web/src/lib/zero-leaderboard-page.ts"
 tags: [adr, leaderboard, zero, live-events]
 status: stable
-timestamp: "2026-12-17"
+timestamp: "2026-12-21"
 sources:
   - "web/src/lib/zero-leaderboard-page.ts"
   - "web/src/lib/live-events.tsx"
   - "web/src/components/leaderboard-group-bar.tsx"
   - "web/src/components/leaderboard-model-groups.tsx"
   - "web/src/components/benchmark-analyze.tsx"
+  - "web/src/data/custom-benchmarks-hooks.ts"
 related:
   - "okf/architectures/live-events.md"
   - "okf/architectures/zero-display-sync.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-901"
   - "https://linear.app/standard-environments/issue/STA-860"
+  - "https://linear.app/standard-environments/issue/STA-1131"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -71,3 +73,12 @@ delivery is not re-read until the next change: the summary carries no stamp,
 and comparing the server stamp with the browser receipt time proves nothing
 (`zero-leaderboard-page.ts`). A later stamp, or the first group changing at the
 same stamp, still asks for one fresh read.
+
+## Run scores (2026-12-21)
+
+On a visible cold open, Run scores subscribes to `scores` and the viewer's
+`user_runs` before fetching rounds. Both share the one-second deadline. A stream
+already listening for one subject may still need to open a replacement for the
+other. Waiting for that stream lets the first read cover changes committed
+before it started listening. Starting the read earlier meant that `ready`
+queued a second read even when nothing changed.

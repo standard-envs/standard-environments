@@ -244,10 +244,10 @@ const LEADERBOARD_READY_DEADLINE_MS = 1_000;
 
 type FirstPageRead = { scope: string; key: string; selection: string | null; waiting: boolean };
 
-/** Keep a cold query (a leaderboard page, or a summary or model-rows read with no stored row) disabled
- *  until its normal live subscription can cover the first read. */
+/** Keep a cold leaderboard, summary, model rows or Run scores query disabled
+ *  until its live subscription settles or the opening deadline expires. */
 export function useLeaderboardRestEnabled({ key, subject, scope, selection = null, enabled, eligible, hasRow }: {
-  key: string; subject: string | null; scope: string; selection?: string | null;
+  key: string; subject: string | readonly string[] | null; scope: string; selection?: string | null;
   enabled: boolean; eligible: boolean; hasRow: boolean;
 }): boolean {
   const client = useQueryClient();
@@ -281,7 +281,7 @@ export function useLeaderboardRestEnabled({ key, subject, scope, selection = nul
       const latest = cache.get(key);
       if (!latest || latest.isActive() || latest.isFetched() || latest.state.data !== undefined
         || latest.state.fetchStatus !== "idle" || live.hasStartedRead(key)) release();
-      else stopLive = live.whenSubjectSettles(subject, release);
+      else stopLive = live.whenSubjectsSettle(typeof subject === "string" ? [subject] : subject, release);
     });
     return /** Remove the one-shot deadline and listeners when the page moves on. */ () => {
       active = false;

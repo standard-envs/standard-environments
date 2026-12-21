@@ -1,4 +1,4 @@
-import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
+import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
 import {
   fetchBenchmarkLeaderboard, fetchLeaderboardGroups, fetchLeaderboardGroupsSummary, groupsSchema, pageSchema,
