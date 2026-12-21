@@ -236,7 +236,7 @@ terraform apply ge-dev.tfplan
 '''
 
 [tasks."main-vm:release"]
-description = "Set the main VM's release (GE_RELEASE: the Deploy payload JSON, or none) and wait for its report"
+description = "Set the main VM's release (GE_RELEASE: the Deploy payload JSON, or none); its outcome is in the VM's ge-release journal"
 shell = "bash -c"
 run = '''
 set -euo pipefail
@@ -246,7 +246,7 @@ infra/main-vm/set-release.sh "$("${tf[@]}" main_vm_instance)" "$("${tf[@]}" main
 '''
 
 [tasks."zero:release"]
-description = "Point the Zero VM at a release (GE_RELEASE: the Deploy payload JSON) and wait for its report; run it before main-vm:release"
+description = "Point the Zero VM at a release (GE_RELEASE: the Deploy payload JSON); run it, and see it running in the VM's ge-zero-release journal, before main-vm:release"
 shell = "bash -c"
 run = '''
 set -euo pipefail

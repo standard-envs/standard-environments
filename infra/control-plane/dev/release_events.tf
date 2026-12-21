@@ -33,14 +33,6 @@ locals {
     { for name in local.main_vm : "main" => { object = "release.json", member = local.runtime_sa_member } },
     { for name in local.zero_pilot : "zero" => { object = "zero.json", member = "serviceAccount:${google_service_account.zero[name].email}" } if length(local.main_vm) > 0 },
   )
-  # Who waits on a VM's reports: Deploy, and the operator releasing by hand (`mise run main-vm:release`, `zero:release`).
-  release_report_waiters = {
-    for pair in setproduct(keys(local.release_readers), ["deployer", "operator"]) : "${pair[0]}-${pair[1]}" => {
-      vm     = pair[0]
-      suffix = pair[1] == "deployer" ? "" : "-operator"
-      member = pair[1] == "deployer" ? "serviceAccount:${google_service_account.deployer["ge-dev-main"].email}" : var.operator_impersonator_member
-    }
-  }
 }
 
 # The agent acks on receipt and rereads its object under its own lock, so a copy or a
@@ -79,23 +71,22 @@ resource "google_pubsub_topic_iam_member" "vm_reports_release" {
   member   = each.value.member
 }
 
-# One per VM and waiter: a wait never takes the other VM's report, and waiters sharing one would ack the
-# reports each skips. The set scripts add -operator to the metadata's name unless Deploy runs them.
+# One per VM, so a wait never takes the other VM's report. Deploy is its one reader: waiters sharing one
+# would ack the reports each skips, so a hand release waits on none (set-release.sh, set-zero-release.sh).
 resource "google_pubsub_subscription" "release_reports" {
-  for_each                   = local.release_report_waiters
-  name                       = "ge-dev-${each.value.vm}-release-reports${each.value.suffix}"
+  for_each                   = local.release_readers
+  name                       = "ge-dev-${each.key}-release-reports"
   topic                      = google_pubsub_topic.release_reports["ge-dev-main"].id
-  filter                     = "attributes.vm = \"${each.value.vm}\""
+  filter                     = "attributes.vm = \"${each.key}\""
   message_retention_duration = "604800s"
   expiration_policy {
     ttl = ""
   }
 }
 
-# Each waiter reads only its own subscription.
 resource "google_pubsub_subscription_iam_member" "release_reports_readers" {
-  for_each     = local.release_report_waiters
+  for_each     = local.release_readers
   subscription = google_pubsub_subscription.release_reports[each.key].name
   role         = "roles/pubsub.subscriber"
-  member       = each.value.member
+  member       = "serviceAccount:${google_service_account.deployer["ge-dev-main"].email}"
 }

@@ -1815,11 +1815,14 @@ authorization and durable evidence rules.
   rewrites. The agents publish each outcome to `ge-dev-release-reports` with a `vm` attribute
   (and `generation` on the main VM). A report Pub/Sub refuses is sent again. The main VM keeps
   it in `release.owed` until a pass sends it (one it cannot write there is published once without being kept),
-  and Zero's next pass publishes what it runs. Each `curl` request a pass makes under its lock
-  has a one-shot 30 s deadline (`--max-time`), so none can hold a stop that waits on the lock
-  without end. `infra/main-vm/set-release.sh` and `infra/zero/set-zero-release.sh` wait on
-  their caller's own subscription to that VM's reports (Deploy's, or the same name with
-  `-operator` for a hand release, as waiters sharing one ack the reports each skips) through
+  and Zero's next pass publishes what it runs. Every `curl` in both agents and `set-release.sh`
+  goes through one `request` function per script that adds a one-shot deadline (`--max-time`):
+  30 s for each request, so none can hold a stop that waits on the lock without end, and 120 s for
+  a held pull, longer than Pub/Sub's hold (unmeasured), whose timeout (curl's 28) counts as an
+  empty answer and is asked again at once (2026-12-21). In Deploy (`GE_RELEASE_READER=deployer`),
+  `infra/main-vm/set-release.sh` and `infra/zero/set-zero-release.sh` wait on Deploy's own
+  subscription to that VM's reports; a hand release waits on none, since only Deploy may read it
+  and waiters sharing one ack the reports each skips (2026-12-21). Deploy waits through
   `scripts/release_report_wait.py` until one deadline, still matching the
   generation or the attempt, or until the stream itself fails (a refused grant), which ends the
   wait at once with its error. Since 2026-12-18 both scripts first stop the agent over IAP SSH

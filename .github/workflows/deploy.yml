@@ -329,7 +329,7 @@ jobs:
       # runs before its web (#1195); a rollback moves Zero after the web, below.
       - name: Release Zero first and wait for its report
         if: env.SUPERSEDED != 'true' && env.BUILT != ''
-        # Deploy waits on its own report subscription; a hand release waits on the operator's (release_events.tf).
+        # Deploy waits on the VM's report subscription, which only it reads; a hand release waits on none (release_events.tf).
         env:
           GE_RELEASE_READER: deployer
         run: |

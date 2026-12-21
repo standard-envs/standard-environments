@@ -279,7 +279,7 @@ resource "google_compute_instance" "main_vm" {
     ge-release-bucket       = google_storage_bucket.main_vm_release[each.key].name
     # Read on every pass, not at boot: the agent's wake and its report, and set-release.sh's wait.
     ge-release-changes      = google_pubsub_subscription.release_changes["main"].id
-    ge-release-reports      = google_pubsub_subscription.release_reports["main-deployer"].id
+    ge-release-reports      = google_pubsub_subscription.release_reports["main"].id
     ge-release-report-topic = google_pubsub_topic.release_reports[each.key].id
     # The worker launches in-app plugins as this account (deploy.env carries it).
     ge-plugin-run-service-account = google_service_account.plugin_run.email

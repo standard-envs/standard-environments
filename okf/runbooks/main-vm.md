@@ -796,8 +796,9 @@ changes code the job runs also points the job at the matching image, as Deploy d
 `gcloud beta run jobs update <job> --region <region> --image <plugin_run@sha256>
 --sandbox-launcher`, with the job and region from the VM's metadata. A hand release that
 moves forward runs `mise run zero:release` first, with the same `GE_RELEASE` (which then
-needs its `zero` digest): it waits until the Zero VM reports that image running, because
-zero-cache refuses a client newer than itself. A hand rollback runs it after the VM, and
+needs its `zero` digest), and waits for the Zero VM's journal to say `ge-zero-release: running
+<image> attempt <id>` for the attempt it printed (`sudo journalctl -u ge-zero-release` over the same
+IAP SSH), because zero-cache refuses a client newer than itself and the task waits on no report. A hand rollback runs it after the VM, and
 skips it when the release names no Zero image: the task then stops with an error and the
 Zero VM keeps its image, as Deploy's own rollback leaves it.
 
@@ -827,12 +828,15 @@ stopped, whose
 start pass reads `release.json` itself: a container on the VM shares its account and can take the
 bucket's wake. An SSH call that fails prints a warning, and the release then rests on that wake
 (2026-12-18, STA-1058); a restart that fails is tried once more as the script exits, since a
-stopped agent takes no wake. It reads the VM's `ge-release-reports` subscription from its
-metadata, which Deploy reads (`GE_RELEASE_READER=deployer`), while a hand release reads the same
-name with `-operator`, since waiters sharing one subscription ack the reports each skips. It waits
-through `scripts/release_report_wait.py` for the report whose `generation`
-attribute is the generation it wrote, and prints it.
-It waits up to 900 s (`GE_RELEASE_TIMEOUT_SECONDS`), and fails at once with the stream's error
+stopped agent takes no wake. Each storage request ends at a 30 s deadline, so a stalled write still
+reaches the exit that restarts the agent (2026-12-21). Deploy (`GE_RELEASE_READER=deployer`) then
+reads the VM's `ge-release-reports` subscription from its metadata and waits through
+`scripts/release_report_wait.py` for the report whose `generation` attribute is the generation it
+wrote, and prints it. A hand release stops after the restart, printing the generation it wrote: only
+Deploy may read that subscription, and waiters sharing one ack the reports each skips (2026-12-21).
+Its outcome is in the agent's journal (`gcloud compute ssh ge-dev-main --zone us-east1-b
+--tunnel-through-iap --command 'sudo journalctl -u ge-release -n 50'`).
+Deploy waits up to 900 s (`GE_RELEASE_TIMEOUT_SECONDS`), and fails at once with the stream's error
 when the report stream itself ends, as on a refused grant (2026-12-18). On Deploys 49952728899 and 50040086441
 (2026-12-17) 600 s ran out, because the restarted agent applied the running release again
 before the new one, and each apply can wait up to the api and worker stop graces (150 s each).

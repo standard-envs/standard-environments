@@ -24,22 +24,27 @@ readonly HEALTHY="${ROOT}/release.healthy"
 readonly OWED="${ROOT}/release.owed"
 # set-release.sh takes this before it stops the agent, and each pass holds it, so a stop waits for an apply.
 readonly LOCK="${GE_RELEASE_LOCK:-/run/ge-release.lock}"
-# One-shot deadline for each curl request a pass makes under LOCK, so none holds set-release.sh's
-# stop without end; 30 s is the Zero agent's value (ge-zero-release.sh).
+# One-shot deadline for each request but a held pull, so none a pass makes under LOCK holds
+# set-release.sh's stop without end; 30 s is the Zero agent's value (ge-zero-release.sh).
 readonly REQUEST_SECONDS=30
+# A held pull's deadline, past the server's own hold (unmeasured); a pull it ends counts as an empty answer.
+readonly PULL_SECONDS=120
 # Written by startup.sh at boot: the deployer can write the release object and nothing
 # else, so the registry, instance, endpoint and bucket come from here.
 readonly CONF="${GE_RELEASE_CONF:-/etc/ge/release.conf}"
 
 conf() { sed -n "s/^$1=//p" "${CONF}" 2>/dev/null || true; }
 
+# Every curl the agent makes, ending at the one-shot deadline $1 (Code 11), so no request waits without end.
+request() { local seconds="$1"; shift; curl --max-time "${seconds}" "$@"; }
+
 # One instance metadata value; release_events.tf names the subscription and topic here.
-metadata() { curl -fsS --max-time "${REQUEST_SECONDS}" -H "Metadata-Flavor: Google" "${MD}/instance/attributes/$1"; }
+metadata() { request "${REQUEST_SECONDS}" -fsS -H "Metadata-Flavor: Google" "${MD}/instance/attributes/$1"; }
 
 # Write the VM account's token to a private header file, so it stays out of `ps`; prints the file.
 auth_file() {
   local token file
-  token="$(curl -fsS --max-time "${REQUEST_SECONDS}" -H "Metadata-Flavor: Google" "${MD}/instance/service-accounts/default/token" \
+  token="$(request "${REQUEST_SECONDS}" -fsS -H "Metadata-Flavor: Google" "${MD}/instance/service-accounts/default/token" \
     | jq -er .access_token)" || return 1
   file="$(mktemp)"
   printf 'Authorization: Bearer %s\n' "${token}" >"${file}"
@@ -69,7 +74,7 @@ publish_owed() {
 publish() {
   local topic="" auth="" rc=1
   topic="$(metadata ge-release-report-topic)" && [[ -n "${topic}" ]] && auth="$(auth_file)" \
-    && curl -fsS --max-time "${REQUEST_SECONDS}" -X POST -H @"${auth}" -H "Content-Type: application/json" \
+    && request "${REQUEST_SECONDS}" -fsS -X POST -H @"${auth}" -H "Content-Type: application/json" \
       --data-binary "$1" "${PUBSUB}/v1/${topic}:publish" >/dev/null && rc=0
   ((rc == 0)) || echo "ge-release: could not publish the report to ${topic:-ge-release-report-topic}" >&2
   [[ -z "${auth}" ]] || rm -f "${auth}"
@@ -78,7 +83,7 @@ publish() {
 
 # Block on this VM's release subscription until release.json is written, and ack what came; 1 when a call failed.
 wait_for_change() {
-  local subscription="" auth body ids
+  local subscription="" auth body ids rc
   subscription="$(metadata ge-release-changes)" && [[ -n "${subscription}" ]] \
     || { echo "ge-release: metadata names no ge-release-changes subscription" >&2; return 1; }
   # The server holds each pull until a message arrives or its own bound passes, then this asks again (ADR-0011).
@@ -87,13 +92,18 @@ wait_for_change() {
   # is the server-held wait batch_events.py makes in production (live-events.md), not a timer.
   while :; do
     auth="$(auth_file)" || return 1
-    body="$(curl -fsS -X POST -H @"${auth}" -H "Content-Type: application/json" \
-      --data '{"maxMessages":1000}' "${PUBSUB}/v1/${subscription}:pull")" || { rm -f "${auth}"; return 1; }
+    body="$(request "${PULL_SECONDS}" -fsS -X POST -H @"${auth}" -H "Content-Type: application/json" \
+      --data '{"maxMessages":1000}' "${PUBSUB}/v1/${subscription}:pull")" || {
+      rc=$?
+      rm -f "${auth}"
+      ((rc == 28)) && continue
+      return 1
+    }
     ids="$(jq -c '[.receivedMessages[]?.ackId]' <<<"${body}")" || { rm -f "${auth}"; return 1; }
     [[ "${ids}" == '[]' ]] || break
     rm -f "${auth}"
   done
-  curl -fsS -X POST -H @"${auth}" -H "Content-Type: application/json" \
+  request "${REQUEST_SECONDS}" -fsS -X POST -H @"${auth}" -H "Content-Type: application/json" \
     --data "$(jq -cn --argjson ids "${ids}" '{ackIds: $ids}')" "${PUBSUB}/v1/${subscription}:acknowledge" >/dev/null \
     || echo "ge-release: could not ack ${subscription}; the wake comes again" >&2
   rm -f "${auth}"
@@ -164,7 +174,7 @@ logged() {
 }
 
 # Whether the health check at $1 answers ok to one read.
-serves() { curl -fsS --max-time 5 "$1" 2>/dev/null | grep -q '"status":"ok"'; }
+serves() { request 5 -fsS "$1" 2>/dev/null | grep -q '"status":"ok"'; }
 
 # Whether every HTTP check serves and every service stays up through the settle window;
 # otherwise 1 with failed_service set.
@@ -362,7 +372,7 @@ read_release() {
   local bucket="$1" status body headers auth answered
   auth="$(auth_file)" || { echo "ge-release: no access token from the metadata server" >&2; return 0; }
   body="$(mktemp)" headers="$(mktemp)"
-  status="$(curl -sS --max-time "${REQUEST_SECONDS}" -o "${body}" -D "${headers}" -w '%{http_code}' -H @"${auth}" \
+  status="$(request "${REQUEST_SECONDS}" -sS -o "${body}" -D "${headers}" -w '%{http_code}' -H @"${auth}" \
     "${STORAGE}/storage/v1/b/${bucket}/o/release.json?alt=media&ifGenerationNotMatch=${generation}")" \
     || status=000
   case "${status}" in

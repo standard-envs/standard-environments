@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {NEW, OLD, THIRD, hookTimeoutMs, isRunning, runBash, script, spawnScript, startScript, trySwapLock, unblockFifo, vm, waitStdoutHook} from './release-helpers.ts';
+import {NEW, OLD, THIRD, hookTimeoutMs, isRunning, linkHostTools, runBash, script, spawnScript, startScript, trySwapLock, unblockFifo, vm, waitStdoutHook} from './release-helpers.ts';
 
 /** A FIFO directory under the cache root. System temp is not the test scratch location. */
 function fifoDir(): string {
@@ -301,6 +301,35 @@ test('the agent waits on its subscription until zero.json is written, then acks 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(zero.curls().split('\n').filter(call => call.endsWith('/subscriptions/ge-dev-zero-release-changes:pull')).length, 2);
     assert.equal(readFileSync(join(zero.directory, 'acks'), 'utf8').trim(), '{"ackIds":["a1"]}');
+  });
+
+test('a pull that runs out its deadline is asked again at once, then acks what came',
+  /** Verify a held pull ends at its 120 s deadline and counts as an empty answer, so a stalled connection never holds the agent. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    writeFileSync(join(zero.directory, 'pulls'), 'TIMEOUT\n{"receivedMessages":[{"ackId":"a1","message":{"attributes":{"objectId":"zero.json"}}}]}\n');
+    const result = zero.call('wait_for_change');
+    assert.equal(result.status, 0, result.stderr);
+    const pulls = zero.curls().split('\n').filter(call => call.endsWith('/subscriptions/ge-dev-zero-release-changes:pull'));
+    assert.equal(pulls.length, 2);
+    assert.match(pulls[0], /^--max-time 120 /);
+    assert.equal(readFileSync(join(zero.directory, 'acks'), 'utf8').trim(), '{"ackIds":["a1"]}');
+  });
+
+test('a host whose GNU timeout is named gtimeout still gives the scripts timeout',
+  /** Verify Homebrew's gtimeout on macOS is linked as timeout, which the readiness waits run. */
+  t => {
+    const dir = fifoDir();
+    t.after(() => rmSync(dir, {recursive: true, force: true}));
+    const host = join(dir, 'host'), bin = join(dir, 'bin');
+    mkdirSync(host);
+    mkdirSync(bin);
+    writeFileSync(join(host, 'gtimeout'), '#!/bin/sh\n', {mode: 0o755});
+    const path = process.env.PATH;
+    process.env.PATH = host;
+    try { linkHostTools(bin); } finally { process.env.PATH = path; }
+    assert.equal(readlinkSync(join(bin, 'timeout')), join(host, 'gtimeout'));
   });
 
 test('the access token reaches curl through a header pipe, never its command line',

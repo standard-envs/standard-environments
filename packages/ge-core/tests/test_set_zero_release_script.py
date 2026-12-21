@@ -3,6 +3,7 @@ of its SSH calls, its write and its wait, and the login each one runs as."""
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from dataclasses import dataclass
@@ -106,11 +107,12 @@ def vm(tmp_path: Path) -> VM:
         "FAKE_VM": str(root),
         "FAKE_REPORTS": REPORTS,
         "GE_RELEASE_WAIT": str(bin_dir / "wait-report"),
+        # Deploy's run, which waits on the VM's report; a hand release unsets it.
+        "GE_RELEASE_READER": "deployer",
     }
     for name in (
         "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
         "GOOGLE_APPLICATION_CREDENTIALS",
-        "GE_RELEASE_READER",
     ):
         env.pop(name, None)
     return VM(root, env)
@@ -171,22 +173,31 @@ def test_a_failed_restart_is_tried_again_on_exit(vm: VM) -> None:
     assert vm.sequence() == [STOP, "upload", RESTART, "wait", RESTART]
 
 
-@pytest.mark.parametrize(
-    ("reader", "subscription"),
-    [(None, f"{REPORTS}-operator"), ("deployer", REPORTS)],
-)
-def test_deploy_and_a_hand_release_each_wait_on_their_own_subscription(
-    vm: VM, reader: str | None, subscription: str
+def test_deploy_waits_on_the_subscription_the_vm_metadata_names(vm: VM) -> None:
+    """Deploy (GE_RELEASE_READER=deployer) is the one reader of the VM's reports."""
+    done = _run(vm)
+
+    assert done.returncode == 0, done.stderr
+    assert (vm.root / "subscription").read_text() == REPORTS
+
+
+def test_a_hand_release_writes_and_restarts_the_agent_and_waits_on_no_report(
+    vm: VM,
 ) -> None:
-    """Waiters on one subscription split its reports and ack the ones they skip, so
-    Deploy (GE_RELEASE_READER=deployer) and a hand release each read their own copy."""
-    if reader is not None:
-        vm.env["GE_RELEASE_READER"] = reader
+    """Waiters sharing a subscription ack the reports each skips, and only Deploy may
+    read the VM's, so a hand release reads no metadata and waits on nothing."""
+    del vm.env["GE_RELEASE_READER"]
 
     done = _run(vm)
 
     assert done.returncode == 0, done.stderr
-    assert (vm.root / "subscription").read_text() == subscription
+    assert vm.sequence() == [STOP, "upload", RESTART]
+    assert "compute instances describe" not in (vm.root / "calls").read_text()
+    attempt = json.loads((vm.root / "zero.json").read_text())["attempt"]
+    assert done.stdout.strip() == (
+        f"set-zero-release: wrote {IMAGE} as attempt {attempt};"
+        " a hand release waits on no report"
+    )
 
 
 def test_a_stop_that_waits_out_the_pass_lock_writes_and_waits_without_a_restart(

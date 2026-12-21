@@ -112,10 +112,12 @@ function isExecutableFile(path: string): boolean {
 }
 
 /** Symlink absolute executable host tools into bin. docker, nft, and curl stay unresolved. */
-function linkHostTools(bin: string): void {
+export function linkHostTools(bin: string): void {
   const dirs = (process.env.PATH ?? '').split(':').filter(Boolean).map(dir => resolve(dir));
   for (const name of HOST_TOOLS) {
-    const found = dirs.map(dir => join(dir, name)).find(path => isExecutableFile(path));
+    // Homebrew's coreutils names GNU timeout gtimeout on macOS.
+    const names = name === 'timeout' ? ['timeout', 'gtimeout'] : [name];
+    const found = names.flatMap(candidate => dirs.map(dir => join(dir, candidate))).find(path => isExecutableFile(path));
     if (found !== undefined) symlinkSync(found, join(bin, name));
   }
   wrapHostTool(bin, 'python3', PYTHON_SEAM);
@@ -182,13 +184,15 @@ function stubFunction(name: string, source: string): Record<string, string> {
 
 type Slot = 'blue' | 'green' | 'legacy';
 
-/** Curl stub body. curl-fails rejects every call, curl-fails-access only the secret fetch; pulls answers each pull in turn;
- * a header passed as -H @<file> is appended to curl-headers.
+/** Curl stub body. A call without --max-time fails, except start.sh's, which ge-zero.service's TimeoutStartSec=900 ends;
+ * curl-fails rejects every call, curl-fails-access only the secret fetch;
+ * pulls answers each pull in turn, a TIMEOUT line with curl's 28; a header passed as -H @<file> is appended to curl-headers.
  * A reports-stall FIFO stalls each publish (--max-time ends it with 28); a slot port answers /keepalive while listening-<port> exists. */
 function curlStub(): string {
   return `#!/usr/bin/env bash
 test ! -f "$TEST_STATE/curl-fails" || exit 22
 printf '%s\\n' "$*" >>"$TEST_STATE/curl-calls"
+[[ " $* " == *" --max-time "* || "\${BASH_SOURCE[1]:-}" == */start.sh ]] || { echo "curl without --max-time: $*" >&2; exit 2; }
 prev=; for a in "$@"; do [ "$prev" = -H ] && [ "\${a#@}" != "$a" ] && cat "\${a#@}" >>"$TEST_STATE/curl-headers"; prev="$a"; done
 for url in "$@"; do :; done
 case "$url" in
@@ -209,7 +213,9 @@ case "$url" in
     printf -- '--data %s vm=%s\\n' "$(jq -r '.messages[0].data' <<<"$body" | base64 --decode)" "$(jq -r '.messages[0].attributes.vm' <<<"$body")" >>"$TEST_STATE/reports" ;;
   *:pull)
     test -s "$TEST_STATE/pulls" || exit 22
-    head -n 1 "$TEST_STATE/pulls"; sed -i 1d "$TEST_STATE/pulls" ;;
+    line="$(head -n 1 "$TEST_STATE/pulls")"; sed -i 1d "$TEST_STATE/pulls"
+    [ "$line" != TIMEOUT ] || exit 28
+    printf '%s\\n' "$line" ;;
   *:acknowledge) prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s\\n' "$a" >>"$TEST_STATE/acks"; prev="$a"; done ;;
   http://127.0.0.1:*/keepalive) port="\${url#http://127.0.0.1:}"; test -f "$TEST_STATE/listening-\${port%/keepalive}" || exit 7 ;;
   *) exit 99 ;;

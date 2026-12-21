@@ -109,8 +109,10 @@ nightly window this ADR first set.
    Since 2026-12-17 (STA-1058) the bucket's notification announces each write on the
    `ge-dev-release-changes` topic (`release_events.tf`). Each VM holds a Pub/Sub pull on its
    own subscription, filtered to its object, and reads the object at start and once per write
-   with its own read-only identity. A pass runs again after 30 s unless it reached a finished
-   outcome, and a failed pull waits the same 30 s. The main VM keeps the generation of its last
+   with its own read-only identity. Every request the agents and the set scripts make has a one-shot
+   deadline; a held pull's is 120 s, longer than Pub/Sub's hold, which is unmeasured, and a pull it
+   ends counts as an empty answer and is asked again at once (2026-12-21). A pass runs again after
+   30 s unless it reached a finished outcome, and a failed pull waits the same 30 s. The main VM keeps the generation of its last
    healthy apply with the `release.conf` and `compose.yaml` it ran with, so a restart with both
    unchanged resumes from it instead of applying the running release again. `startup.sh` drops
    that record, so a boot still applies it. The VM's containers share its account, so one can take
@@ -128,10 +130,10 @@ nightly window this ADR first set.
    The VM publishes the outcome, naming the generation it applied, to
    `ge-dev-release-reports` with a `vm` attribute. A report Pub/Sub refused goes again on the
    next pass, and the main VM keeps it in `release.owed` until then, or publishes it once without
-   keeping it when it cannot write that file. Deploy and an operator each read that VM's reports
-   on their own subscription (`ge-dev-<vm>-release-reports`, and the same name with `-operator`
-   for a hand release), since waiters sharing one subscription ack the reports each skips (2026-12-18). They
-   wait with `scripts/release_report_wait.py` until one
+   keeping it when it cannot write that file. Deploy reads that VM's reports on its own
+   subscription (`ge-dev-<vm>-release-reports`). Waiters sharing one subscription ack the reports
+   each skips, and the operator has no grant on it, so a hand release writes, restarts the agent and
+   waits on no report (2026-12-21). Deploy waits with `scripts/release_report_wait.py` until one
    deadline: 900 s for the main VM, where 600 s ran out on Deploys 49952728899 and
    50040086441 (2026-12-17), and 600 s for Zero; a stream that ends by itself, as on a refused
    grant, fails the wait at once with its error (2026-12-18). Before that the

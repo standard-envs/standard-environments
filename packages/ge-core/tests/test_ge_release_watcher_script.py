@@ -369,6 +369,13 @@ class Watcher:
         return dict(line.split("=", 1) for line in lines)
 
 
+# Every request the agent makes carries a deadline; a call without one fails.
+DEADLINE_CURL = """#!/usr/bin/env bash
+[[ " $* " == *" --max-time "* ]] || { echo "curl without --max-time: $*" >&2; exit 2; }
+exec "$REAL_CURL" "$@"
+"""
+
+
 @pytest.fixture
 def watcher(tmp_path: Path) -> Iterator[Watcher]:
     """Fake metadata, storage and Pub/Sub server; BASH_ENV replaces `sleep`."""
@@ -384,6 +391,8 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
     (bin_dir / "timeout").chmod(0o755)
     (bin_dir / "lock-probe").write_text(f"#!{sys.executable}\n{LOCK_PROBE}")
     (bin_dir / "lock-probe").chmod(0o755)
+    (bin_dir / "curl").write_text(DEADLINE_CURL)
+    (bin_dir / "curl").chmod(0o755)
     sleep_env = tmp_path / "sleep-env.sh"
     sleep_env.write_text(
         'sleep() { if [[ "$1" == "$GE_RELEASE_SETTLE_SECONDS" ]]; then '
@@ -423,6 +432,7 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         "GE_HEALTH_CHECKS": f"api={base}/health/api web={base}/health/web",
         "FAKE_SERVICES": SERVICES,
         "GE_SWAPS": "api=18001 web=13000",
+        "REAL_CURL": str(shutil.which("curl")),
     }
     yield Watcher(state, root, docker_log, env)
     stop_http_server(server, stop, thread)
@@ -1065,6 +1075,37 @@ def test_the_loop_reads_the_release_only_when_woken(
     assert watcher.state.release_reads == 1
     assert watcher.state.acks == []
     assert watcher.state.pull_bodies == [{"maxMessages": 1000}] * 4
+    assert sleeps == ["7"]
+
+
+# The first pull runs out its deadline (curl's 28) and logs it; later calls go on.
+TIMED_OUT_PULL_CURL = """#!/usr/bin/env bash
+if [[ "$*" == *":pull"* && ! -f "$FAKE_PULL_TIMED_OUT" ]]; then
+  echo "$*" >"$FAKE_PULL_TIMED_OUT"
+  exit 28
+fi
+exec "$REAL_CURL" "$@"
+"""
+
+
+def test_a_pull_that_runs_out_its_deadline_is_asked_again_at_once(
+    watcher: Watcher, tmp_path: Path
+) -> None:
+    """A held pull its deadline ended is an empty answer, so the wake still lands with
+    no retry wait, while a stalled connection can no longer hold the agent forever."""
+    bin_dir = Path(watcher.env["PATH"].split(":", 1)[0])
+    (bin_dir / "curl").write_text(TIMED_OUT_PULL_CURL)
+    (bin_dir / "curl").chmod(0o755)
+    timed_out = tmp_path / "pull-timed-out"
+    watcher.env["FAKE_PULL_TIMED_OUT"] = str(timed_out)
+    watcher.state.pulls = [["wake-1"]]
+
+    sleeps = _loop(watcher, tmp_path, stop_after=1)
+
+    assert " --max-time 120 " in f" {timed_out.read_text()} "
+    assert watcher.state.release_reads == 2
+    assert watcher.state.acks == [["wake-1"]]
+    # Only the pull the server failed (503, none left) waited.
     assert sleeps == ["7"]
 
 
