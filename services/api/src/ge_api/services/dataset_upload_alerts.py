@@ -116,6 +116,8 @@ async def watch_upload(
             stalled = True
             report("stalled")
 
+    timer = loop.call_later(STALL_SECONDS, expire)
+
     def advance(count: int) -> None:
         """Ignore late or out-of-order reports from filesystem workers."""
         nonlocal files, last_progress, stalled, timer
@@ -136,7 +138,6 @@ async def watch_upload(
         else:
             loop.call_soon_threadsafe(advance, count)
 
-    timer = loop.call_later(STALL_SECONDS, expire)
     try:
         yield completed
     except BaseException:

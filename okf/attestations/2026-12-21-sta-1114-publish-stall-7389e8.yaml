@@ -52,3 +52,9 @@
   kind: reread
   status: pass
   method: "Compared upload timing, file callbacks and the listener registration to watch_upload, PostgresDatasetPublisher.publish, _Pass.count, API lifespan and the critical-lines filter in infra/control-plane/dev/alerting.tf. Ran simulated deadlines, cancellation, lost delivery and listener wiring. Did not exercise live remote delivery."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "codex/sta-1114"
+  at: "2026-12-21T20:26:51.935985Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the one-shot registration and renewal in watch_upload against the timing decision after the mypy fix. Ran the upload, progress and listener tests with mocked delivery. Live delivery not exercised."
