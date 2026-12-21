@@ -53,6 +53,10 @@ class _InlineJsonbCompiler(PGCompiler):
 
     def render_literal_value(self, value: Any, type_: sa.types.TypeEngine[Any]) -> str:
         """Render a JSONB value as a quoted `::jsonb` literal; defer for other types."""
+        # SQLAlchemy renders a bound None as NULL before this hook is asked (checked on
+        # 2.0.52 for literal(), .values() and `== None`). A callable_ bindparam does
+        # reach it and gets 'null'::jsonb, wrong for a none_as_null column. The repo has
+        # no `callable_=` in services, packages or cli, so no null case is built.
         if isinstance(type_, postgresql.JSONB):
             return "'" + json.dumps(value).replace("'", "''") + "'::jsonb"
         return super().render_literal_value(value, type_)
