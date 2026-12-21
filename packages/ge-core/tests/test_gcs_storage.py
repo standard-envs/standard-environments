@@ -2578,3 +2578,40 @@ async def test_standalone_and_layered_files_share_upload_slots(
             *(storage.put_file(path, expected_digest=digest) for path, digest in files),
         )
     assert client.bucket(BUCKET).max_active_operations <= limit
+
+
+async def test_cancelled_layer_leaves_creation_credit_for_the_survivor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the surviving directory writer counts the shared file."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.block_uploads = True
+    storage = gcs_storage(client, BUCKET)
+    payload = b"shared layered file"
+    (tmp_path / "file").write_bytes(payload)
+    joined = asyncio.Event()
+    create = storage._uploads.create
+
+    async def mark_join(digest, operation, **kwargs):
+        """Signal when the second writer reaches the shared file transfer."""
+        if bucket.block_started.is_set() and digest == digest_of(payload):
+            joined.set()
+        return await create(digest, operation, **kwargs)
+
+    monkeypatch.setattr(storage._uploads, "create", mark_join)
+    async with asyncio.timeout(3):
+        first = asyncio.create_task(storage.put_dir_layered(tmp_path))
+        try:
+            assert await asyncio.to_thread(bucket.block_started.wait, 0.8)
+            second = asyncio.create_task(storage.put_dir_layered(tmp_path))
+            await joined.wait()
+            first.cancel()
+            await asyncio.sleep(0)
+        finally:
+            bucket.block_release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        receipt = await second
+    assert receipt.size_bytes == len(payload)
+    assert len(bucket.upload_calls) == 2  # One file and one layer manifest.

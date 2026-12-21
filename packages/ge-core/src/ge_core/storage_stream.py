@@ -75,10 +75,12 @@ class SharedUploads:
         operation: Callable[[], Coroutine[Any, Any, bool]],
         *,
         claim: bool = True,
+        retain_source: bool = False,
     ) -> bool:
         """Give creation credit to the first surviving waiter that requests it."""
         key = asyncio.get_running_loop(), digest
         upload = self._active.get(key)
+        owns_source = upload is None and retain_source
         if upload is None:
             upload = _Upload(asyncio.create_task(operation()))
             self._active[key] = upload
@@ -92,7 +94,11 @@ class SharedUploads:
                     completed.exception()
 
             upload.task.add_done_callback(discard)
-        created = await asyncio.shield(upload.task)
+        # A cancelled file owner must keep its path alive until the transfer ends.
+        # Deliver cancellation before the caller can claim any bytes.
+        created = await (
+            joined(upload.task) if owns_source else asyncio.shield(upload.task)
+        )
         if not claim or not created or upload.claimed:
             return False
         upload.claimed = True

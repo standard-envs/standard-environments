@@ -755,8 +755,8 @@ class GcsStorage:
             async with self._object_uploads:
                 return await self._upload_file(digest, source, size, content_type)
 
-        created = await self._finish_on_cancel(
-            self._uploads.create(digest, upload, claim=newly_stored)
+        created = await self._uploads.create(
+            digest, upload, claim=newly_stored, retain_source=True
         )
         return (
             StoredObject(digest=digest, size_bytes=size, content_type=content_type),
