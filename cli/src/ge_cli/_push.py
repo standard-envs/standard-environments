@@ -202,7 +202,9 @@ def _collection_path(path: Path, relative: str, field: str) -> Path:
     return candidate
 
 
-def _collection(path: Path) -> tuple[RepoManifest | None, str]:
+def _collection(
+    path: Path, selected: Path | None = None
+) -> tuple[RepoManifest | None, str]:
     """Select a committed collection when the author declares one."""
     for name in MANIFEST_NAMES:
         manifest = _collection_path(path, name, name)
@@ -215,8 +217,14 @@ def _collection(path: Path) -> tuple[RepoManifest | None, str]:
         except WorkflowManifest:
             continue
         except ManifestInvalid as exc:
+            if selected is not None:
+                continue
             raise PushRefused(f"{name}: {exc}") from exc
         if collection.tasks and collection.tasks.kind == "team-package":
+            if selected is not None and not selected.is_relative_to(
+                path / collection.tasks.root
+            ):
+                continue
             revision = (
                 subprocess.run(
                     ["git", "rev-parse", "--verify", "HEAD"],
@@ -353,6 +361,23 @@ def push_targets(paths: list[Path]) -> dict[Path, Package | None]:
     found: dict[Path, Package | None] = {}
     for path in paths:
         path = path.resolve()
+        repo = next((p for p in (path, *path.parents) if (p / ".git").exists()), None)
+        if repo and repo != path:
+            mapping, revision = _collection(repo, path)
+            if mapping and mapping.tasks and revision:
+                root = _collection_path(repo, mapping.tasks.root, "tasks.root")
+                packages = _packages(repo, root, mapping, revision)
+                if path == root:
+                    found.update(packages)
+                    continue
+                package = (
+                    path.parent
+                    if path.name == "task" and path.parent in packages
+                    else path
+                )
+                if package in packages:
+                    found[package] = packages[package]
+                    continue
         if (path / "task.toml").is_file():
             found[path] = None
             continue

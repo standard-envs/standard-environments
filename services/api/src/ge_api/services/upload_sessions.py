@@ -755,6 +755,8 @@ async def _finalize(
         staged, flagged = await _read_and_publish_files(
             storage,
             row,
+            # The last assignment wins. Reverse ordinal order keeps the first
+            # occurrence, the only one open_session asks the client to stage.
             list({(f.digest, f.size): f for f in reversed(files)}.values()),
             scans,
         )
