@@ -215,6 +215,17 @@ class ComputeUsageMeasurement(Base):
         sa.CheckConstraint(
             "verifier_timeouts >= 0", name="verifier_timeouts_non_negative"
         ),
+        *(
+            sa.CheckConstraint(
+                f"{name} IS NULL OR {name} >= 0", name=f"{name}_non_negative"
+            )
+            for name in (
+                "cas_read_bytes",
+                "registry_pull_bytes",
+                "net_rx_bytes",
+                "net_tx_bytes",
+            )
+        ),
         sa.Index("ix_compute_usage_measurements_task", "task_digest", "agent", "model"),
     )
 
@@ -250,6 +261,10 @@ class ComputeUsageMeasurement(Base):
     #: The container limits trials ran under; NULL is the task's declaration.
     limit_cpus: Mapped[int | None] = mapped_column(sa.Integer)
     limit_memory_mib: Mapped[int | None] = mapped_column(sa.Integer)
+    cas_read_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    registry_pull_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    net_rx_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    net_tx_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
     samples: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     interval_seconds: Mapped[Decimal] = mapped_column(sa.Numeric, nullable=False)
     recorded_at: Mapped[datetime] = created_at()

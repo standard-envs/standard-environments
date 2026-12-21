@@ -305,6 +305,20 @@ a launch the platform pays, matches only NULL). A pooled peak let one account's 
 runs raise another account's metered disk by 20 GB per full-disk run up to the cap, so
 since 2026-12-03 (STA-170) each account's first run of a task is sized from its declaration.
 
+When a Batch phase supplies them, `record_close` stores `cas_read_bytes`,
+`registry_pull_bytes`, `net_rx_bytes`, and `net_tx_bytes` on `compute_usage_measurements`
+once per attempt (`ON CONFLICT DO NOTHING`) as untrusted observations through the
+existing `_record_measurement` path (STA-987). `PhaseUsage` normalizes malformed,
+negative, conflicting, or out-of-range transfer byte integers above signed 64-bit
+`BIGINT` (`2**63 - 1`) to `None` before storage so an out-of-range transfer byte
+observation cannot roll back a compute close; missing stays `NULL` distinct from
+measured `0`, and a map-only `registry_pull_bytes_by_region` does not populate
+`registry_pull_bytes`. No `transfer_usage_events`, transfer ledger watermarks, ledger
+debits, or Stripe usage deliveries are emitted from VM-reported totals because the
+shared Batch VM identity can overwrite `jobs/` objects and a privileged VM controls its
+own usage file (ADR-0036, TM-27, [STA-987](https://linear.app/standard-environments/issue/STA-987)). Phase collection of these counters is
+tracked separately in STA-988, and VM transfer billing waits on an authenticated source.
+
 A lane that keeps a phase report but names no phase for an attempt means that attempt
 never started. A lane with no report falls back to launch-to-terminal time, marked
 `launch_to_terminal`. If the report cannot be read at the ack, the attempt is left

@@ -514,6 +514,44 @@ def test_phase_usage_normalizes_malformed_negative_and_conflicting_bytes() -> No
     assert empty_map_only.registry_pull_bytes is None
     assert empty_map_only.registry_pull_bytes_by_region == {}
 
+    max_bigint = (1 << 63) - 1
+    at_bound = PhaseUsage(
+        cas_read_bytes=max_bigint,
+        registry_pull_bytes=max_bigint,
+        registry_pull_bytes_by_region={"us-central1": max_bigint},
+        net_rx_bytes=max_bigint,
+        net_tx_bytes=0,
+    )
+    assert at_bound.cas_read_bytes == max_bigint
+    assert at_bound.registry_pull_bytes == max_bigint
+    assert at_bound.registry_pull_bytes_by_region == {"us-central1": max_bigint}
+    assert at_bound.net_rx_bytes == max_bigint
+    assert at_bound.net_tx_bytes == 0
+
+    overflow_scalars = PhaseUsage(
+        samples=3,
+        cas_read_bytes=max_bigint + 1,
+        registry_pull_bytes=max_bigint + 1,
+        registry_pull_bytes_by_region={"us-central1": 500},
+        net_rx_bytes=max_bigint + 1,
+        net_tx_bytes=max_bigint + 1,
+    )
+    assert overflow_scalars.samples == 3
+    assert overflow_scalars.cas_read_bytes is None
+    assert overflow_scalars.registry_pull_bytes is None
+    assert overflow_scalars.registry_pull_bytes_by_region is None
+    assert overflow_scalars.net_rx_bytes is None
+    assert overflow_scalars.net_tx_bytes is None
+
+    overflow_region = PhaseUsage(
+        cas_read_bytes=100,
+        registry_pull_bytes=500,
+        registry_pull_bytes_by_region={"us-central1": max_bigint + 1},
+    )
+    assert overflow_region.cas_read_bytes == 100
+    assert overflow_region.registry_pull_bytes is None
+    assert overflow_region.registry_pull_bytes_by_region is None
+
 
 def test_vm_net_bytes_filters_loopback_docker_and_malformed_lines(
     tmp_path: Path,
