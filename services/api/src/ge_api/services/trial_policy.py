@@ -301,7 +301,8 @@ def completed_graded_run(
     retained = (Trial.job_id == JobSubmission.job_id, authoritative_trial(Trial))
     status_matches = JobSubmission.status == status if status is not None else sa.true()
     counted = sa.exists().where(*retained, complete).correlate(JobSubmission)
-    return sa.and_(status_matches, full_inventory, counted)
+    comparable = JobSubmission.imported_history["comparable"].as_boolean().is_not(False)
+    return sa.and_(status_matches, full_inventory, counted, comparable)
 
 
 def _errored_reward(trial: type[Trial]) -> sa.ColumnElement[bool]:

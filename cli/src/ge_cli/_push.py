@@ -26,6 +26,7 @@ import httpx
 
 from ge_cli import COMMAND, COMMAND_NAMES
 from ge_cli_core.harbor.publishable_files import collect_publishable_files
+from ge_cli_core.job_history import job_trials
 from ge_cli_core.repo_manifest import (
     MANIFEST_NAMES,
     MAX_MANIFEST_BYTES,
@@ -476,7 +477,11 @@ def publishable_files(root: Path) -> list[Path]:
             )
         if linked_path(root, name):
             raise PushRefused(f"team plugin cannot follow a link: {name}")
-    files = collect_publishable_files(root, extra_dirs=plugins)
+    files = [
+        p
+        for p in collect_publishable_files(root, extra_dirs=plugins)
+        if not p.is_relative_to(root / "jobs")
+    ]
     for path in files:
         if (
             plugins
@@ -716,6 +721,35 @@ def upload(
         # A list the bridge would refuse goes as one packed upload instead.
         return _upload_packed(login, client, task_dir, allow, bundle)
     return upload_files(login, client, task_dir, files, metadata)
+
+
+def history_files(root: Path) -> list[dict[str, Any]]:
+    """List raw Harbor jobs on disk separately from the committed task."""
+    jobs = root / "jobs"
+    if jobs.is_symlink() or not jobs.is_dir():
+        return []
+    files = {
+        path.relative_to(root).as_posix(): path
+        for path in jobs.rglob("*")
+        if not path.is_symlink() and path.is_file()
+    }
+    selected = job_trials(files)
+    listed = []
+    for name, path in sorted(files.items()):
+        if name.split("/")[1] not in selected:
+            continue
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256")
+            stat = os.fstat(stream.fileno())
+        listed.append(
+            {
+                "path": name,
+                "digest": "sha256:" + digest.hexdigest(),
+                "size": stat.st_size,
+                "executable": bool(stat.st_mode & 0o111),
+            }
+        )
+    return listed
 
 
 def upload_files(

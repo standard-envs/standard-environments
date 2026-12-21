@@ -1313,6 +1313,7 @@ class RepoImportTaskRead(BaseModel):
     state: Literal["pending", "done", "failed"]
     task_id: UUID | None
     trusted: bool
+    history_summary: dict[str, int] | None = None
     #: Why the folder failed, or why its version is not trusted.
     reason: str | None
 
@@ -2655,6 +2656,7 @@ class UploadSessionCreate(BaseModel):
     # ship with the Agent Traces UI in STA-172 PR 7 once the UI and CLI exist.
     #: Upload target kind: `task` (default) or `trace_group` (STA-281).
     kind: Literal["task", "trace_group"] = "task"
+    history_task_id: UUID | None = None
     #: The `org/name` being pushed; only the caller's versions of it skip files.
     task: str | None = Field(default=None, max_length=512)
     #: Target trace folder name for `kind='trace_group'` (created if missing).
@@ -2695,7 +2697,7 @@ class UploadSessionCreate(BaseModel):
                 if not stripped_label:
                     raise ValueError("label must not be blank")
                 self.label = stripped_label
-            if self.task is not None or self.allow:
+            if self.task is not None or self.allow or self.history_task_id is not None:
                 raise ValueError("trace_group uploads do not accept task or allow")
         else:
             if (
@@ -2707,6 +2709,13 @@ class UploadSessionCreate(BaseModel):
                     "task uploads do not accept folder, folder_id, or label"
                 )
         return self
+
+
+class HistoryImportRead(BaseModel):
+    """Trial counts from one private history upload."""
+
+    history_summary: dict[str, int]
+    created: bool
 
 
 class UploadSessionRead(BaseModel):
@@ -5529,6 +5538,28 @@ class TaskRunPage(BaseModel):
     scores_updating: bool = False
     #: The family's last projection failed, so its totals may be out of date.
     scores_stale: bool = False
+
+
+class ImportedAttemptRead(BaseModel):
+    """Owner-only history summary. Trial detail carries the evidence."""
+
+    trial_id: UUID
+    job_id: UUID
+    source_trial_id: UUID | None
+    version: int | None
+    executed: str | None
+    grader: str | None
+    revision: str | None
+    status: str
+    agent: str
+    models: list[str]
+    started_at: datetime | None
+    earned: float | None
+    available: float | None
+    cost_usd: float | None
+    unpriced: int | None
+    comparison: str | None
+    pass_at_k: dict[str, float]
 
 
 class TaskRunBatchRead(BaseModel):

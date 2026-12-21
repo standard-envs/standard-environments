@@ -2610,3 +2610,13 @@ Task QA reuses the saved comparison task-family, version, harness and run predic
 for its evidence picker. It includes retained failed and cancelled executions without
 changing leaderboard scoring or writing comparison settings. Chat selections freeze
 matching jobs and trials; model and harness drill-down affect only that chat.
+
+## Private job history
+
+The task expansion reads the owner's imported attempts from
+`GET /runs/imported/{task_id}` alongside the usual Zero or REST rows.
+A History button opens the expansion when the qualifying count is zero.
+It shows the execution version when known, the digest or unknown version
+otherwise, the earned points and the available points. Matching eligible
+configurations show pass@k. A regrade links back to its source. Controls
+and partial evidence stay available even when no score qualifies.

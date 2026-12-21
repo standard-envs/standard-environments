@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
+import { ImportedAttempts } from "./imported-attempts";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { Button } from "@/components/ui/button";
 import { CompletedRunsTable } from "@/app/(app)/benchmarks/completed-runs-table";
 import {
-  configurationTotalKey, fetchTaskRunBatch, type ConfigurationTotal, type TaskRunBatchPage,
+  configurationTotalKey, fetchImportedAttempts, fetchTaskRunBatch, type ConfigurationTotal, type TaskRunBatchPage,
 } from "@/data/runs-client";
 import { familyTotals } from "@/data/run-family-totals";
 import { createTaskRunPageLoader, type TaskRunPageLoader } from "@/data/task-run-page-loader";
@@ -21,7 +22,7 @@ const GRADED_RUN_PAGE_SIZE = 20;
 /** The page's task-expansion state: which tasks are open, the toggles, and each task's expansion row. */
 export function useGradedRunExpansion(
   userId: string, gradedTaskIds: readonly string[], visibleTaskIds: readonly string[],
-  active = true,
+  active = true, includeHistory = false,
 ) {
   const [expansion, setExpansion] = useState<Set<string>>(() => new Set());
   const [pageLoader, setPageLoader] = useState(() => ({ userId, load: createTaskRunPageLoader() }));
@@ -64,6 +65,7 @@ export function useGradedRunExpansion(
         devUserId={userId}
         active={active}
         loadPage={pageLoader.load}
+        includeHistory={includeHistory}
       />
     );
   }
@@ -82,7 +84,9 @@ export function GradedRunsToggle({
   count,
   expanded,
   onToggle,
+  includeHistory = false,
 }: {
+  includeHistory?: boolean;
   count: number | undefined;
   expanded: boolean;
   onToggle: () => void;
@@ -91,6 +95,10 @@ export function GradedRunsToggle({
     return expanded ? (
       <button type="button" className="text-left underline decoration-dotted" aria-expanded aria-label="Hide graded trials" onClick={onToggle}>
         Hide
+      </button>
+    ) : count === 0 && includeHistory ? (
+      <button type="button" className="text-accent hover:underline" aria-expanded={false} onClick={onToggle}>
+        History
       </button>
     ) : count === 0 ? (
       <span className="text-faint" aria-label="0 graded trials">0</span>
@@ -111,11 +119,13 @@ export function TaskRunExpansion({
   family,
   devUserId,
   loadPage,
+  includeHistory = false,
   active = true,
 }: {
   taskId: string;
   family: string;
   devUserId: string;
+  includeHistory?: boolean;
   loadPage?: TaskRunPageLoader;
   active?: boolean;
 }) {
@@ -124,6 +134,13 @@ export function TaskRunExpansion({
   const warned = useRef<string | undefined>(undefined);
   const sentinel = useRef<HTMLDivElement>(null);
   const scrollKey = ["runs", "task-scroll", devUserId, taskId];
+  const historyKey = ["runs", "imported", devUserId, taskId];
+  const history = useQuery({
+    queryKey: historyKey,
+    enabled: active && includeHistory,
+    queryFn: ({ signal }) => fetchImportedAttempts(taskId, signal),
+  });
+  useLiveSubjects(active && includeHistory ? [liveSubject.userRuns(devUserId), liveSubject.scores] : [], historyKey);
   const replica = useZeroRunsByFamily(family, active);
   // A row this bundle cannot parse leaves the family to REST, as the Runs list's window does.
   const folded = useMemo(() => {
@@ -207,7 +224,9 @@ export function TaskRunExpansion({
   const loaded = reading ? (pages ?? []).filter((page): page is TaskRunBatchPage => page !== null) : [];
   // An offset continuation can repeat a job a new run shifted across pages; the table takes each job once.
   const restRuns = [...new Map(loaded.flatMap((page) => page.items).map((run) => [run.jobId, run])).values()];
-  const items = folded ? folded.runs : restRuns;
+  const imported = includeHistory ? history.data ?? [] : [];
+  const ids = new Set(imported.map((row) => row.job_id));
+  const items = (folded ? folded.runs : restRuns).filter((item) => !ids.has(item.jobId));
   // Every REST page totals the same runs; a later page only adds configurations.
   const totals = folded?.totals ?? new Map<string, ConfigurationTotal>(loaded.flatMap((page) => page.configurations
     .map((total) => [configurationTotalKey(total.taskId, total.configurationDigest), total] as const)));
@@ -219,6 +238,8 @@ export function TaskRunExpansion({
     <section className="grid gap-3 font-mono text-[11.5px]" aria-busy={reading && isFetching}>
       <h3 className="section-label">graded runs</h3>
       <ScoresStatus updating={updating} stale={stale} />
+      {includeHistory && history.isError && <p role="alert" className="text-err">Could not load imported attempts.</p>}
+      <ImportedAttempts items={imported} />
       <FourRowScroll
         viewportRef={viewport}
         label={`Graded runs for task ${taskId}`}
@@ -229,7 +250,7 @@ export function TaskRunExpansion({
         }}
       >
         {items.length === 0 ? (
-          <p className="text-faint">No graded runs.</p>
+          imported.length ? null : <p className="text-faint">No graded runs.</p>
         ) : (
           <CompletedRunsTable runs={items} ariaLabel="Graded runs" showVersion scrollContained groupRounds active={active}
             totals={totals} gradeCounts={gradeCounts} onShowAllRounds={() => setLoadAllRounds(true)} />

@@ -752,6 +752,22 @@ def push(
                 uploaded.append(body["task"])
                 if evidence is not None:
                     _trust_one(login, http, body, evidence)
+                if history := _push.history_files(task_dir):
+                    typer.echo(f"  Uploading private history from {task_dir / 'jobs'}")
+                    counts = _push.upload_files(
+                        login,
+                        http,
+                        task_dir,
+                        history,
+                        {
+                            "history_task_id": body["task"]["task_id"],
+                            "allow": allow or [],
+                        },
+                    )["history_summary"]
+                    typer.echo(
+                        "  History "
+                        + ", ".join(f"{count} {key}" for key, count in counts.items())
+                    )
             except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
                 refused += 1
                 typer.secho(f"  refused: {exc}", fg=typer.colors.RED, err=True)

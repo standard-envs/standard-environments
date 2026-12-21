@@ -489,6 +489,9 @@ class JobSubmission(Base):
         index=True,
     )
     #: The server-classified source outcome and original trial id, if known.
+    imported_history: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
     source_agent_provenance: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     source_evidence_digest: Mapped[str | None] = mapped_column(sa.Text)
     #: 182: a durable digest this job retained (e.g. a completed agent phase),

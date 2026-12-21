@@ -472,3 +472,6 @@ entered fields, an operator confirms before importing; while a request is pendin
 leaving the form prevents its completion from redirecting back into the editor.
 Created and imported drafts retain the originating workspace and selected passage
 through the editor return link.
+
+The CLI, Repositories and Custom benchmarks guides cover historical job
+discovery, duplicate handling, version labels and the private trial links.

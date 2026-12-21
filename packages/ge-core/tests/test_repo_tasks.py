@@ -253,6 +253,7 @@ def test_launcher_packages_select_only_direct_committed_children():
     listing = folder_files(
         [entry(name) for name in files], "gate.json", package=manifest.tasks
     )
+    assert listing.evidence is not None
     assert listing.evidence.path == "gate.json"
     assert {item.path for item in listing.files} == {
         "task.toml",
@@ -277,3 +278,18 @@ def test_gate_belongs_to_the_package_root(receipt):
     )
     assert listing.evidence == gate
     assert [(f.path, f.sha) for f in listing.files] == [(name, nested.sha)]
+
+
+def test_history_is_separate_for_plain_and_launcher_tasks():
+    """A jobs-only change cannot change the indexed bundle."""
+    from ge_cli_core.repo_manifest import CommittedTasks
+
+    job = [entry("jobs/a/trial/result.json"), entry("jobs/a/trial/agent/session.tar")]
+    for package in (None, CommittedTasks(root="evals", kind="team-package")):
+        task = entry("task/task.toml" if package else "task.toml")
+        before = folder_files([task], "gate.json", package=package)
+        after = folder_files(
+            [task, *job, entry("jobs/orphan/log")], "gate.json", package=package
+        )
+        assert after.files == before.files
+        assert after.history == tuple(job)

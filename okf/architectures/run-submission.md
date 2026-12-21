@@ -3451,6 +3451,14 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+A private historical job uses the shared CAS. Each projected submission names
+a layered snapshot in `output_dir` with its own trial and shared job files.
+The trial stores the digest of its subtree. The owner can open imported
+history in the custom benchmark task expansion, including controls and
+partial evidence. Only identified versions with complete non-control
+grades can enter comparisons. Regrades link to their original trial.
+History does not start a worker lane or issue a payment.
+
 For `team-harness` the same trial tree can hold `agent/<member>/trajectory.json`
 for every member. The artifact catalog lists each member separately for playback
 and download, with the usual permission and masking rules. The records reader

@@ -143,6 +143,8 @@ Every new account can author evaluations and custom benchmarks and create API ke
 
 ### The `se` command-line tool
 
+`se push` also uploads local Harbor jobs under each selected task as private history. GitHub imports read committed jobs. History stays separate from task versions.
+
 `se` authors evaluations on your machine and wraps `harbor`, so a task built locally also runs under stock `harbor run`, unless it relies on a change the platform has made to Harbor. `se task init` creates a task folder, `se task validate` runs the validity gate, and `se push` uploads the task to your private Evaluations. Add `--benchmark "Field Notes"` to create a private benchmark or append versions to one you own by exact name. For a new benchmark, `--benchmark-domain` and `--benchmark-capability` set keys that otherwise come from the tasks' most common primary labels. `se push` scans every file it uploads, including files inside archives, for credentials. A file that looks like one stops the upload until you fix it or mark it as checked. `se auth` signs the CLI in with an API key.
 
 ### Custom environments built with the team

@@ -343,8 +343,19 @@ async def start_import(
                 manifest=manifest.model_dump(mode="json", by_alias=True),
             )
         )
+    with_jobs = {e.path.partition("/jobs/")[0] for e in tree if "/jobs/" in e.path}
     for folder in folders:
         prior, prior_task = earlier.get((folder.path, folder.tree_sha), (None, None))
+        if (
+            prior
+            and folder.path in with_jobs
+            and (
+                not prior.history_summary
+                or prior.history_summary.get("conflicting")
+                or prior.history_summary.get("incomplete")
+            )
+        ):
+            prior, prior_task = None, None
         binding = None
         if prior_task is not None:
             try:
@@ -370,6 +381,16 @@ async def start_import(
                 import_id=imported.import_id,
                 path=folder.path,
                 tree_sha=folder.tree_sha,
+                history_summary=(
+                    {
+                        "reused": sum(prior.history_summary.values()),
+                        "imported": 0,
+                        "incomplete": 0,
+                        "conflicting": 0,
+                    }
+                    if prior and getattr(prior, "history_summary", None)
+                    else None
+                ),
                 state="done" if prior else "pending",
                 task_id=prior.task_id if prior else None,
                 trusted=trusted,
@@ -477,6 +498,7 @@ class FolderRead:
 
     prepared: PreparedBundle
     gate: dict[str, Any] | str | None
+    history: tuple[LayerEntry, ...] = ()
 
 
 def _is_archive(path: str) -> bool:
@@ -730,8 +752,9 @@ async def read_folder(
         )
         if refusal := _tree_refusal(listing):
             raise TaskImportRefused(refusal)
+        all_files = listing.files + listing.history
         kept = await kept_blobs(
-            session, source.source_id, (entry.sha for entry in listing.files)
+            session, source.source_id, (entry.sha for entry in all_files)
         )
         await session.commit()
         parsed_pointers = await parse_folder_pointers(
@@ -757,8 +780,8 @@ async def read_folder(
                 parsed_pointers,
                 allowed,
             )
-        missing = {e.sha: e for e in listing.files if e.sha not in kept}
-        scanned = {e.sha for e in listing.files if not _is_archive(e.path)}
+        missing = {e.sha: e for e in all_files if e.sha not in kept}
+        scanned = {e.sha for e in all_files if not _is_archive(e.path)}
         kept |= await _copy_blobs(
             session,
             storage,
@@ -794,6 +817,20 @@ async def read_folder(
             unpacked_bytes=streamed.unpacked_bytes,
             review=source.review_settings,
         )
+        history = tuple(
+            LayerEntry(e.path, kept[e.sha].digest, e.size, mode=REGULAR_MODES[e.mode])
+            for e in listing.history
+        )
+        if history:
+            from ge_api.services.upload_secrets import check_entry_secrets
+
+            await check_entry_secrets(
+                storage,
+                history,
+                await _flags(session, storage, history, key_prefix),
+                source.allow,
+                False,
+            )
         gate = await _gate_document(github, token, source, listing.evidence)
     except httpx.HTTPStatusError as exc:
         if _retryable(exc.response):
@@ -813,7 +850,7 @@ async def read_folder(
         ValueError,
     ) as exc:
         raise TaskImportRefused(str(exc)) from exc
-    return source, FolderRead(prepared, gate)
+    return source, FolderRead(prepared, gate, history)
 
 
 async def index_folder(
@@ -929,6 +966,18 @@ async def import_task(
     source, read = found
     task_id = await index_folder(session, import_id, path, source, read)
     if task_id is not None:
+        if read.history:
+            from ge_api.services.task_history import import_history
+
+            row = await session.get_one(
+                RepoImportTask, (import_id, path), with_for_update=True
+            )
+            task = await session.get_one(Task, task_id)
+            principal = Principal(user_id=source.owner_id, role=Role.CONTRIBUTOR)
+            row.history_summary = await import_history(
+                session, storage, principal, task, read.history, source.commit_sha
+            )
+            await session.commit()
         await trust_folder(
             session, storage, import_id, path, source, task_id, read.gate
         )

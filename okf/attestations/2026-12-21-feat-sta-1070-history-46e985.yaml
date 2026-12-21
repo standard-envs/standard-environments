@@ -1,0 +1,144 @@
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:35:49.649399Z"
+  kind: reread
+  status: pass
+  method: "Read the package mapping, folder reuse and run file sections against folder_files, read_folder, import_history, upload_sessions and the historical artifact writer. Checked the scoring and discovery tests. Other lanes and deployment were not reverified."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:35:49.649399Z"
+  kind: reread
+  status: pass
+  method: "Read the package mapping, folder reuse and run file sections against folder_files, read_folder, import_history, upload_sessions and the historical artifact writer. Checked the scoring and discovery tests. Other lanes and deployment were not reverified."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:35:49.649399Z"
+  kind: reread
+  status: pass
+  method: "Read the package mapping, folder reuse and run file sections against folder_files, read_folder, import_history, upload_sessions and the historical artifact writer. Checked the scoring and discovery tests. Other lanes and deployment were not reverified."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:50.375791Z"
+  kind: reread
+  status: pass
+  method: "Compared the cited push packaging, repository mapping, team aggregate, regrade identity and task history claims with push_targets, import_task, history_score, trial_policy and TaskRunExpansion. Checked the three updated guides. Other CLI commands, score backfills and unrelated guide entries were not reread."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:50.375791Z"
+  kind: reread
+  status: pass
+  method: "Compared the cited push packaging, repository mapping, team aggregate, regrade identity and task history claims with push_targets, import_task, history_score, trial_policy and TaskRunExpansion. Checked the three updated guides. Other CLI commands, score backfills and unrelated guide entries were not reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:50.375791Z"
+  kind: reread
+  status: pass
+  method: "Compared the cited push packaging, repository mapping, team aggregate, regrade identity and task history claims with push_targets, import_task, history_score, trial_policy and TaskRunExpansion. Checked the three updated guides. Other CLI commands, score backfills and unrelated guide entries were not reread."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:50.375791Z"
+  kind: reread
+  status: pass
+  method: "Compared the cited push packaging, repository mapping, team aggregate, regrade identity and task history claims with push_targets, import_task, history_score, trial_policy and TaskRunExpansion. Checked the three updated guides. Other CLI commands, score backfills and unrelated guide entries were not reread."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:50.375791Z"
+  kind: reread
+  status: pass
+  method: "Compared the cited push packaging, repository mapping, team aggregate, regrade identity and task history claims with push_targets, import_task, history_score, trial_policy and TaskRunExpansion. Checked the three updated guides. Other CLI commands, score backfills and unrelated guide entries were not reread."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:50.375791Z"
+  kind: reread
+  status: pass
+  method: "Compared the cited push packaging, repository mapping, team aggregate, regrade identity and task history claims with push_targets, import_task, history_score, trial_policy and TaskRunExpansion. Checked the three updated guides. Other CLI commands, score backfills and unrelated guide entries were not reread."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:50.375791Z"
+  kind: reread
+  status: pass
+  method: "Compared the cited push packaging, repository mapping, team aggregate, regrade identity and task history claims with push_targets, import_task, history_score, trial_policy and TaskRunExpansion. Checked the three updated guides. Other CLI commands, score backfills and unrelated guide entries were not reread."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:50.375791Z"
+  kind: reread
+  status: pass
+  method: "Compared the cited push packaging, repository mapping, team aggregate, regrade identity and task history claims with push_targets, import_task, history_score, trial_policy and TaskRunExpansion. Checked the three updated guides. Other CLI commands, score backfills and unrelated guide entries were not reread."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:51.487404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependencies for job history, upload sessions, jobs paths, se push and eligibility. No changes to fork, trace group or campaign behavior, deployment, authentication or orchestration. Did not reread those paths end to end."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:51.487404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependencies for job history, upload sessions, jobs paths, se push and eligibility. No changes to fork, trace group or campaign behavior, deployment, authentication or orchestration. Did not reread those paths end to end."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:51.487404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependencies for job history, upload sessions, jobs paths, se push and eligibility. No changes to fork, trace group or campaign behavior, deployment, authentication or orchestration. Did not reread those paths end to end."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:51.487404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependencies for job history, upload sessions, jobs paths, se push and eligibility. No changes to fork, trace group or campaign behavior, deployment, authentication or orchestration. Did not reread those paths end to end."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:51.487404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependencies for job history, upload sessions, jobs paths, se push and eligibility. No changes to fork, trace group or campaign behavior, deployment, authentication or orchestration. Did not reread those paths end to end."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:51.487404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependencies for job history, upload sessions, jobs paths, se push and eligibility. No changes to fork, trace group or campaign behavior, deployment, authentication or orchestration. Did not reread those paths end to end."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:51.487404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependencies for job history, upload sessions, jobs paths, se push and eligibility. No changes to fork, trace group or campaign behavior, deployment, authentication or orchestration. Did not reread those paths end to end."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:51.487404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependencies for job history, upload sessions, jobs paths, se push and eligibility. No changes to fork, trace group or campaign behavior, deployment, authentication or orchestration. Did not reread those paths end to end."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:51.487404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependencies for job history, upload sessions, jobs paths, se push and eligibility. No changes to fork, trace group or campaign behavior, deployment, authentication or orchestration. Did not reread those paths end to end."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:36:51.487404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named dependencies for job history, upload sessions, jobs paths, se push and eligibility. No changes to fork, trace group or campaign behavior, deployment, authentication or orchestration. Did not reread those paths end to end."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:37:12.188174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for imported history, graded runs and the task expansion. Did not reread Analyze, Benchmark Builder or RandomBench operations."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:37:12.188174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for imported history, graded runs and the task expansion. Did not reread Analyze, Benchmark Builder or RandomBench operations."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T22:37:12.188174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for imported history, graded runs and the task expansion. Did not reread Analyze, Benchmark Builder or RandomBench operations."

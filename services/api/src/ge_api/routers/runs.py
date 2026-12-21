@@ -41,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.deps import ApiConfig, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
     ActiveRunPage,
+    ImportedAttemptRead,
     Page,
     RunRead,
     RunTrialSummaryBatchRequest,
@@ -302,6 +303,16 @@ async def list_graded_runs_by_tasks_route(
             for task_id in body.task_ids
         ]
     )
+
+
+@router.get("/imported/{task_id}")
+async def imported_attempts(
+    task_id: UUID, session: DbSession, principal: CurrentUser
+) -> list[ImportedAttemptRead]:
+    """Read the owner's attempts, including ungraded evidence."""
+    from ge_api.services.task_history import history_rows
+
+    return await history_rows(session, principal, task_id)
 
 
 @router.post("/trial-summaries", response_model=dict[UUID, RunTrialSummaryRead])

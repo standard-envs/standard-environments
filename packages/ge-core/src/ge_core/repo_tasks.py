@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ge_cli_core.job_history import job_trials
 from ge_cli_core.repo_manifest import CommittedTasks, package_names
 from ge_core.github_app import TreeEntry
 from ge_core.layer_manifest import LayerEntry
@@ -42,6 +43,7 @@ class FolderFiles:
     files: tuple[TreeEntry, ...]
     evidence: TreeEntry | None
     skipped: tuple[str, ...] = ()
+    history: tuple[TreeEntry, ...] = ()
 
 
 def under(root: str, path: str) -> bool:
@@ -106,6 +108,10 @@ def folder_files(
     """Split one folder's listing into the bundle's files, the gate result (kept out so
     re-running the gate makes no new version) and the links and submodules."""
     gate = None
+    history = []
+    jobs = job_trials(
+        e.path for e in entries if e.kind == "blob" and e.mode in REGULAR_MODES
+    )
     files = []
     skipped = []
     for entry in entries:
@@ -118,6 +124,14 @@ def folder_files(
         ):
             gate = entry
             continue
+        if entry.path.startswith("jobs/"):
+            if (
+                entry.path.split("/")[1] in jobs
+                and entry.mode in REGULAR_MODES
+                and entry.kind == "blob"
+            ):
+                history.append(entry)
+            continue
         if package is not None:
             dest = package.package_path(entry.path)
             if dest is None:
@@ -127,7 +141,7 @@ def folder_files(
             skipped.append(entry.path)
         else:
             files.append(entry)
-    return FolderFiles(tuple(files), gate, tuple(skipped))
+    return FolderFiles(tuple(files), gate, tuple(skipped), tuple(history))
 
 
 class StorePointer(BaseModel):
