@@ -539,7 +539,9 @@ class TaskImageBuilder:
             await self.unmirror_oversized()
             async with asyncio.timeout(timeout):
                 # Review note: no cpus/memory limit on the default builder, as for every
-                # Dockerfile task Harbor builds itself with `docker compose build`.
+                # Dockerfile task Harbor builds itself with `docker compose build`; trials
+                # run only on a VM the lane starts for one job (lane-contract.md), so no
+                # other job shares this daemon.
                 if not self.offline_runs:
                     await self.create_builder()
                 setup_complete = True
