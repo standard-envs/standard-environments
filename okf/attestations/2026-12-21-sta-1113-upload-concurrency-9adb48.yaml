@@ -64,3 +64,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for dataset-loading-pipeline, DatasetPublishWorkflow, upload_concurrency and standalone objects. Only the internal worker pool changed. Did not reread Temporal orchestration in full or reverify deployment schedules."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:55:18.752220Z"
+  kind: reread
+  status: pass
+  method: "Read the receipt, layer manifest and GCS concurrency sections against GcsStorage.put_bytes, _put_staged_file, _layer_one_file, put_dir_layered, SharedUploads.create and the dataset publisher. Ran the mixed GCS fake at one and four slots and the 2,000-object publisher regression. Did not verify live GCS or unrelated storage commands."
+  details: "The shared adapter limits file and manifest writes after digest coalescing. Layer staging uses a separate bound. Receipts retain input order."
