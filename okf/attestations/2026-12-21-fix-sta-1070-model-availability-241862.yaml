@@ -34,3 +34,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for retired IDs, catalog availability, ModelCatalog and snapshot rules against the filter. Did not reread the full routing or pricing notes."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "codex/sta-1070-model-availability"
+  at: "2026-12-21T22:53:53.122240Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for provider registry, Anthropic, retirement and catalog references. Only Anthropic IDs changed. Did not reread Muse execution instructions."
