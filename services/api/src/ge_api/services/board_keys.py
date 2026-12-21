@@ -247,7 +247,10 @@ async def public_answers(
                 )
                 continue
             trials = {*main.trial_ids, *(judge.trial_ids if judge else ())}
-            if (await analyze_stats._hidden_tasks(session, viewer, trials))[0]:
+            hidden, _ = await analyze_stats._hidden_tasks(
+                session, viewer, trials, benchmark.benchmark_id
+            )
+            if hidden:
                 outcomes.append(
                     _state_row(
                         row,

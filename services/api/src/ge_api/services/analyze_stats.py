@@ -197,9 +197,11 @@ from ge_api.services.task_access import (
     benchmark_member_tasks_query,
     is_live_public,
     normalize_public_task_ids,
+    unapproved_origin,
 )
 from ge_api.services.trace_tool_metrics import tool_class
 from ge_api.services.visibility import (
+    superseded_version,
     visible_to,
 )
 from ge_api.services.worker_wakes import LIVE_CHANNEL
@@ -4087,17 +4089,31 @@ def _relabel(value: Any, names: dict[str, str]) -> Any:
     return value
 
 
+def public_history(benchmark_id: Any) -> sa.ColumnElement[bool]:
+    """Whether `Task` is an approved, caseless earlier version of a task the live
+    published benchmark holds, which every reader sees on its board by name."""
+    return sa.and_(
+        Task.case_key.is_(None),
+        ~unapproved_origin(Task.task_id),
+        superseded_version(benchmark_id, public=True),
+    )
+
+
 async def _hidden_tasks(
-    session: AsyncSession, principal: Principal, trial_ids: Iterable[UUID]
+    session: AsyncSession,
+    principal: Principal,
+    trial_ids: Iterable[UUID],
+    benchmark_id: UUID | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Aliases for the `org/name` keys, then the case keys, of the covered tasks the
-    viewer cannot see, which the trial-set read leaves out too."""
+    viewer cannot see, but for *benchmark_id*'s `public_history`."""
     covered = sa.select(Trial.task_id).where(
         Trial.trial_id == sa.any_(uuid_array(list(trial_ids)))
     )
+    history = [] if benchmark_id is None else [~public_history(benchmark_id)]
     hidden = await session.execute(
         sa.select(Task.org, Task.name, Task.case_key)
-        .where(Task.task_id.in_(covered), ~visible_to(principal))
+        .where(Task.task_id.in_(covered), ~visible_to(principal), *history)
         .order_by(Task.task_id)
     )
     names: dict[str, str] = {}
@@ -4191,7 +4207,8 @@ async def zero_readable_boards(
     for row, benchmark in rows:
         # The board read's rules too: a run deleted since the last refresh hides its
         # trials until the worker recounts the board without it.
-        if (await _hidden_tasks(session, principal, row.trial_ids))[0]:
+        held = benchmark.benchmark_id if benchmark else None
+        if (await _hidden_tasks(session, principal, row.trial_ids, held))[0]:
             continue
         readable = (
             await viewer_reads_all(
@@ -4230,6 +4247,7 @@ async def read_group_stats(
         *await _checked_benchmark_board(
             session, principal, benchmark, group_id, partition_id, settings_id
         ),
+        benchmark_id=benchmark.benchmark_id,
     )
 
 
@@ -4710,6 +4728,7 @@ async def _served(
     judge: StoredBoard | None,
     compared: sa.Select[Any],
     pending: bool,
+    benchmark_id: UUID | None = None,
 ) -> bytes:
     """A checked board as its viewer reads it, as JSON spliced from its parts' stored
     text: the status, hidden tasks aliased, and this viewer's regrade counts."""
@@ -4720,7 +4739,7 @@ async def _served(
     texts = await read_texts(
         session, [stored.board_id, *([judge.board_id] if judge else [])]
     )
-    names, cases = await _hidden_tasks(session, principal, covered)
+    names, cases = await _hidden_tasks(session, principal, covered, benchmark_id)
     # Review finding (hidden tasks' `judge:<criterion>` keys stay unaliased) does not
     # hold: the trial-set read serves the same viewer every trial's `criterion_results`
     # under the same check and hides only the task's org, name and digest, as this does.

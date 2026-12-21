@@ -84,6 +84,19 @@ class GenerationVerifiedStorage(Protocol):
 class InventoryStorage(GenerationVerifiedStorage, Protocol):
     """An adapter supporting partial generation reads and scoped upload receipts."""
 
+    @property
+    def upload_attempts(self) -> int:
+        """Total attempts when a publication manages its own backoff."""
+        ...
+
+    def single_attempt(self) -> AbstractContextManager[None]:
+        """Delegate retries for this upload and tasks spawned in its context."""
+        ...
+
+    def is_transient(self, error: BaseException) -> bool:
+        """Identify transport failures eligible for a later attempt."""
+        ...
+
     async def available_generations(
         self, expected_sizes: Mapping[str, int]
     ) -> dict[str, int]:

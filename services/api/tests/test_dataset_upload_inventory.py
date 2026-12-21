@@ -181,3 +181,28 @@ def test_inventory_object_kinds_match_manifest() -> None:
     assert set(re.findall(r"'([^']+)'", clause)) == set(
         get_args(ObjectRecord.model_fields["kind"].annotation)
     )
+
+
+async def test_claim_skips_live_leases_and_settlement_is_fenced() -> None:
+    """A late or interrupted writer can update only rows it still owns."""
+    token = uuid4()
+    session = AsyncMock()
+    session.scalars.return_value = ["a", "b", "c"]
+    inv = _inventory(Mock(generation_namespace="bucket"), session)
+    owned = await inv.claim(("a", "b", "c", "d"), token)
+    assert owned == {"a", "b", "c"}
+    query = _compiled(session.scalars.await_args.args[0])
+    assert "FOR UPDATE SKIP LOCKED" in str(query)
+    assert "retry_at <= now()" in str(query) and "claim_until <= now()" in str(query)
+    await inv.settle(token, {"a"}, {"b": "ConnectionError"}, keys=owned, deferred={"b"})
+    good, bad, released = (
+        _compiled(call.args[0]) for call in session.execute.await_args_list
+    )
+    for update, key in zip((good, bad, released), ("a", "b", "c"), strict=True):
+        assert update.params["digest_1"] == [key]
+        assert token in update.params.values()
+        assert "dataset_upload_objects.claim_id =" in str(update).split("WHERE")[1]
+    assert "confirmed_at=now()" in str(good)
+    assert "ConnectionError" in bad.params.values()
+    assert "retry_at=CASE" in str(bad)
+    assert "attempts" not in str(released)

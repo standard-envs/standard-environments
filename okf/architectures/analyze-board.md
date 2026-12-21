@@ -896,7 +896,7 @@ A dataset group's board is calculated again when:
 The reader takes generated approval from `tasks.generated_origin`. D1 mirrors the
 existing decision without changing which trials can count. The retained origin
 triggers still provide the score queue's notification during this rollout.
-On a live published custom benchmark (`is_live_public`), stored boards, pages, rounds, `counted_trials` and folded totals use the signed-in stranger's scope (`shared_group(None)` / `shared_group_scope` plus anchored `shared_job_exists` on non-direct trials, STA-1036..1039) so owner, admin, submitter and ordinary readers share one count. Direct-slot trials on a superseded older version remain counted (`ran_in_slot`). `_compared_task_ids` (legacy and saved) and `build_model_setup` normalize stored `task_ids` via `task_access.normalize_public_task_ids` (resolving superseded private task UUIDs via `public_benchmark_family_aliases` and dropping unaliased non-public ids), `_listed_task_ids` and `leaderboard_snapshots` filter members via `task_access.benchmark_member_tasks_query(..., public=True)`, model-setup `_families` resolves superseded private task UUIDs to the current public member UUID, `_page_runs` omits excluded legacy `leaderboard_source_group_id`, `stored_benchmark_rounds` `slot_ids` filter to `public_task()`, `mark_publication_scope_boards` marks setups and boards `DEFINITION` (dropping Zero page keys and forcing live reads until rebuild) and deletes `StoredBenchmarkRounds` on publish (under `project_then_mark`), unpublish, published archive and startup recovery, and `queue_published_nonpublic_benchmarks` re-queues and marks affected already-published benchmarks once at worker start.
+On a live published custom benchmark (`is_live_public`), stored boards, pages, rounds, `counted_trials` and folded totals use the signed-in stranger's scope (`shared_group(None)` / `shared_group_scope` plus anchored `shared_job_exists` on non-direct trials, STA-1036..1039) so owner, admin, submitter and ordinary readers share one count. Direct-slot trials on a superseded older version remain counted (`ran_in_slot`), and since STA-1039 the Analyze board names them when "A live published benchmark names its own history" (Rules that hide) holds. `_compared_task_ids` (legacy and saved) and `build_model_setup` normalize stored `task_ids` via `task_access.normalize_public_task_ids` (resolving superseded private task UUIDs via `public_benchmark_family_aliases` and dropping unaliased non-public ids), `_listed_task_ids` and `leaderboard_snapshots` filter members via `task_access.benchmark_member_tasks_query(..., public=True)`, model-setup `_families` resolves superseded private task UUIDs to the current public member UUID, `_page_runs` omits excluded legacy `leaderboard_source_group_id`, `stored_benchmark_rounds` `slot_ids` filter to `public_task()`, `mark_publication_scope_boards` marks setups and boards `DEFINITION` (dropping Zero page keys and forcing live reads until rebuild) and deletes `StoredBenchmarkRounds` on publish (under `project_then_mark`), unpublish, published archive and startup recovery, and `queue_published_nonpublic_benchmarks` re-queues and marks affected already-published benchmarks once at worker start.
 
 The startup recovery commits its drain-only family rows without projecting them inline,
 then attempts the queued family drain before marking that benchmark for a publication-scope rebuild.
@@ -3284,6 +3284,31 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   and each hidden case gets one number, whatever versions the board combines, so the
   count of hidden versions stays hidden. This matches the
   trial-set read, which omits such tasks' identities. Its values still count.
+- **A live published benchmark names its own history.** Since STA-1039 (2026-12-21)
+  `_hidden_tasks` (`analyze_stats.py`) gives no alias to a covered task for which
+  `public_history(benchmark_id)` holds: `Task.case_key IS NULL`, `~unapproved_origin(Task.task_id)`
+  and `superseded_version(benchmark_id, public=True)` (`visibility.py`). The last is an EXISTS over
+  that benchmark's `custom_benchmark_tasks` row joined to `custom_benchmarks` under
+  `public_benchmark()` (published, not archived, not deleting), whose held task has
+  `digest = task_digest`, the same `org` and `name`, a higher `version`, and no
+  `unapproved_origin`.
+  - The id is passed by `read_group_stats` (through `_served`), by `zero_readable_boards` for
+    rows with a benchmark, and by `board_keys.public_answers`. `read_dataset_stats` and dataset
+    rows pass none, so dataset boards keep the rule above.
+  - Aliases are keyed by `org/name` (`names.setdefault`), and `TASKS` (`analyze_queries.py`) gives
+    one key per family, so a history version is named only while no other covered version of its
+    family is aliased.
+  - `drain_public_asks` (`board_keys.py`) registers a board's new `public_inputs` ids and asks
+    again before it answers, so a grant is written only after its watches are registered. The
+    member branch of `public_inputs` now covers Model setups' boards too. A board registered before
+    STA-1039 gains those watches at its next ask.
+  - Migration `20261217_public_analyze_status` captures `custom_benchmarks`,
+    `custom_benchmark_tasks` and the compared `tasks` fields with withdrawal: a change to an id a
+    board watches deletes its grant at commit and asks again. Since revision `7fccea373e13`
+    (`20261221_public_analyze_case_capture`) the `tasks` comparison includes `case_key`. Before it,
+    a case-only change asked again only through the family's new `score_refresh_queue` row, a
+    status input, and the grant stayed until the worker's next answer (scratch PostgreSQL 18,
+    2026-12-21).
 - **The field statistics compare one set of run groups on the tasks they all share.**
   Omnibus tests, the Holm family, rank intervals and tiers, task discrimination, and the
   field's bands and medians run over the compared set (`compared_set` in `analyze_statistics.py`),

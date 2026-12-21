@@ -967,10 +967,11 @@ async def test_anthropic_oauth_credential_enumerates_with_bearer_and_beta_header
     assert seen_headers["anthropic-version"]
     assert result.freshness is CatalogFreshness.FRESH
     fixture = json.loads(_ANTHROPIC_OAUTH_FIXTURE.read_bytes())
-    assert [m.provider_model_id for m in result.models] == [
-        item["id"] for item in fixture["data"]
-    ]
-    assert len(result.models) == 11
+    recorded = [item["id"] for item in fixture["data"]]
+    assert len(recorded) == 11
+    assert recorded[-1] == "claude-sonnet-4-5-20250929"
+    assert [m.provider_model_id for m in result.models] == recorded[:-1]
+    assert result.provider_total == len(result.models) == 10
 
 
 async def test_anthropic_api_key_credential_still_uses_x_api_key_not_bearer() -> None:
