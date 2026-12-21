@@ -1278,6 +1278,7 @@ async def test_final_classification_commits_receipt_and_link_together(
         digest=validated.manifest_digest, size_bytes=len(validated.manifest_bytes)
     )
     committed = []
+    rolled_back = []
 
     @asynccontextmanager
     async def scope():
@@ -1288,18 +1289,31 @@ async def test_final_classification_commits_receipt_and_link_together(
         session.execute.return_value = Mock(
             one_or_none=Mock(return_value=DatasetPipelineRun(run_id=run_id))
         )
+        pending = []
+        session.add.side_effect = pending.append
+
+        async def commit():
+            """Track any early commit as well as the normal scope exit."""
+            committed.extend(pending)
+            pending.clear()
+
+        session.commit.side_effect = commit
         yield session
-        receipt = session.add.call_args.args[0]
+        receipt = pending[-1]
         if session.sync_session.info:
             assert receipt.dataset_id == dataset_id
             (fence,) = session.sync_session.info.values()
             session.scalar.return_value = run_id if outcome != "cancel" else None
             if outcome == "cancel":
                 session.execute.return_value.one_or_none.return_value = None
-            await fence(session)
+            try:
+                await fence(session)
+            except PublicationRefused:
+                rolled_back.extend(pending)
+                raise
         else:
             assert receipt.status == "refused"
-        committed.append(receipt.status)
+        await session.commit()
 
     publisher = PostgresDatasetPublisher(
         principal=_principal(),
@@ -1325,12 +1339,27 @@ async def test_final_classification_commits_receipt_and_link_together(
     monkeypatch.setattr(
         publish_service, "_classify_locked", AsyncMock(return_value=final)
     )
-    create = AsyncMock(return_value=dataset_id)
+    publication = _publication(validated)
+    publication.dataset_id = dataset_id
+
+    async def stage_publication(session, *args):
+        """Put a canonical row in the same pending transaction as the receipt."""
+        session.add(publication)
+        return dataset_id
+
+    create = AsyncMock(side_effect=stage_publication)
     update = AsyncMock(return_value=dataset_id)
     monkeypatch.setattr(publisher, "_publish_locked", create)
     monkeypatch.setattr(publisher, "_update_license_locked", update)
     report = await publisher.publish(validated)
-    assert committed == [report.status]
+    assert committed[-1].status == report.status
+    assert committed[:-1] == ([publication] if outcome == "new" else [])
+    if outcome == "cancel":
+        assert len(committed) == 1 and committed[0].status == "refused"
+        assert rolled_back[0] is publication
+        assert rolled_back[1].status == "accepted"
+    else:
+        assert not rolled_back
     assert report.status == {"cancel": "refused", "racing_duplicate": "duplicate"}.get(
         outcome, "accepted"
     )

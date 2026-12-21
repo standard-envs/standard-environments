@@ -277,7 +277,13 @@ class UploadInventory:
         except CorruptObject as exc:
             # Conditional reads can lose a race with replacement or deletion.
             # A failed hash against the same live generation is a hard conflict.
-            if await self.storage.available_generations(requested) == live:
+            try:
+                current = await self.storage.available_generations(requested)
+            except CorruptObject as resized:
+                # Size matched on the first read. A persistent mismatch will
+                # still fail the initial metadata check on the next attempt.
+                raise OSError("CAS size changed during verification") from resized
+            if current == live:
                 raise
             raise OSError("CAS generation changed during verification") from exc
         if not verified:

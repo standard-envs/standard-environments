@@ -1,78 +1,66 @@
 - note: "okf/adrs/adr-0077-dataset-publication-commit.md"
   by: "codex/sta-1120"
-  at: "2026-12-21T23:19:27.274146Z"
+  at: "2026-12-21T23:49:50.174610Z"
   kind: reread
   status: pass
-  method: "Checked declaration equality, conditional proof, pre-commit run update and activity read paths. Tested missing keys, cancellation, duplicate, license and lost response with simulated sessions and retained inputs. No production database or bucket."
+  method: "Reread all of ADR-0077. Compared the three publication paths, verification, final run update, lost acknowledgement and replay with code and simulated tests. Did not use a live database or bucket."
 - note: "okf/adrs/adr-0076-independent-dataset-transfers.md"
   by: "codex/sta-1120"
-  at: "2026-12-21T23:19:28.585538Z"
+  at: "2026-12-21T23:49:51.469481Z"
   kind: reread
   status: pass
-  method: "Read transfer and retry rules. Verified registered transfers drain and final verification reuses DeferredUploads before locking. Exercised three retained envelopes using fake GCS. No live traffic."
+  method: "Reread all of ADR-0076. Traced transfer ownership, bounded retries and receipt settlement through normal publication and targeted repair. Tested the 2,000-task TestPrism 1.0.3 envelope with two forced layer failures using fake GCS."
 - note: "okf/adrs/adr-0075-dataset-upload-inventory.md"
   by: "codex/sta-1120"
-  at: "2026-12-21T23:19:29.904656Z"
+  at: "2026-12-21T23:49:52.783223Z"
   kind: reread
   status: pass
-  method: "Compared the generation and checkpoint rules with recover and outstanding. Tested deletions, a wrong declaration, stale generations and bad content. Did not revisit the migration."
-- note: "okf/architectures/dataset-loading-pipeline.md"
-  by: "codex/sta-1120"
-  at: "2026-12-21T23:19:31.252645Z"
-  kind: reread
-  status: pass
-  method: "Checked upload, commit fence, cancellation and retry sections against the publisher and activity. Tested cancellation at the last write and a lost acknowledgement. Did not reread unrelated curation and evidence paths."
-- note: "okf/architectures/temporal-orchestration.md"
-  by: "codex/sta-1120"
-  at: "2026-12-21T23:19:32.599896Z"
-  kind: reread
-  status: pass
-  method: "Checked the dataset predecessor, publication retry and replay paragraphs against the activity, workflow tests and retained run link lookup. Did not revisit unrelated workflows."
-- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
-  by: "codex/sta-1120"
-  at: "2026-12-21T23:19:33.901953Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for publication, run row, admission, replay, receipts and activity retries. Checked commit hook order, named constraints, upload watch scope and retained report checks. No change to the settlement order, stall deadline, access rules or taxonomy policy. Did not reread unrelated workflows, classification or threat entries."
-- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
-  by: "codex/sta-1120"
-  at: "2026-12-21T23:19:33.901953Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for publication, run row, admission, replay, receipts and activity retries. Checked commit hook order, named constraints, upload watch scope and retained report checks. No change to the settlement order, stall deadline, access rules or taxonomy policy. Did not reread unrelated workflows, classification or threat entries."
-- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
-  by: "codex/sta-1120"
-  at: "2026-12-21T23:19:33.901953Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for publication, run row, admission, replay, receipts and activity retries. Checked commit hook order, named constraints, upload watch scope and retained report checks. No change to the settlement order, stall deadline, access rules or taxonomy policy. Did not reread unrelated workflows, classification or threat entries."
+  method: "Reread all of ADR-0075. Compared recovery and finalization with the inventory and proof code. Exercised deletion, resizing and unchanged corruption in tests. Did not apply the migration."
 - note: "okf/architectures/security-threat-model.md"
   by: "codex/sta-1120"
-  at: "2026-12-21T23:19:33.901953Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for publication, run row, admission, replay, receipts and activity retries. Checked commit hook order, named constraints, upload watch scope and retained report checks. No change to the settlement order, stall deadline, access rules or taxonomy policy. Did not reread unrelated workflows, classification or threat entries."
-- note: "okf/datasets/dataset-taxonomy-publication.md"
-  by: "codex/sta-1120"
-  at: "2026-12-21T23:19:33.901953Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for publication, run row, admission, replay, receipts and activity retries. Checked commit hook order, named constraints, upload watch scope and retained report checks. No change to the settlement order, stall deadline, access rules or taxonomy policy. Did not reread unrelated workflows, classification or threat entries."
-- note: "okf/adrs/adr-0077-dataset-publication-commit.md"
-  by: "codex/sta-1120"
-  at: "2026-12-21T23:26:32.589796Z"
+  at: "2026-12-21T23:49:54.106843Z"
   kind: reread
   status: pass
-  method: "Checked both existing publication paths against the live inventory gate. Eight tests now cover no-op, repair, repeated deletion and corruption, including the license header. No live writes."
+  method: "Read only the sparse publication and registered transfer controls. Checked proof identity, requester binding and digest-only diagnostics against the worker and publisher and the resized-generation test. All other threat model sections excluded."
 - note: "okf/architectures/dataset-loading-pipeline.md"
   by: "codex/sta-1120"
-  at: "2026-12-21T23:26:33.894320Z"
+  at: "2026-12-21T23:49:55.483594Z"
   kind: reread
   status: pass
-  method: "Reread the commit fence and traced duplicate and license preflight through verification and targeted repair. Tested simulated corruption and repeated deletion. Did not recheck unrelated workflow stages."
+  method: "Read only the upload, publication commit fence, cancellation and predecessor sections. Checked exact duplicate shortcut, requester binding, license reclassification, rollback and activity recovery with tests. All other sections excluded."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:49:56.782261Z"
+  kind: reread
+  status: pass
+  method: "Read only dataset publication and replay paragraphs. Checked the workflow, retry timing, committed run link and separate replay against activity tests. All other sections excluded."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:49:58.112279Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched publication, run row, receipts, activity retries, admission and replay. Checked the new requester predicate against the worker principal, commit hook order and watch scope. Settlement order, stall deadline and taxonomy validation are unchanged. No broader workflow, transaction or classification review."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:49:58.112279Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched publication, run row, receipts, activity retries, admission and replay. Checked the new requester predicate against the worker principal, commit hook order and watch scope. Settlement order, stall deadline and taxonomy validation are unchanged. No broader workflow, transaction or classification review."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:49:58.112279Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched publication, run row, receipts, activity retries, admission and replay. Checked the new requester predicate against the worker principal, commit hook order and watch scope. Settlement order, stall deadline and taxonomy validation are unchanged. No broader workflow, transaction or classification review."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:49:58.112279Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched publication, run row, receipts, activity retries, admission and replay. Checked the new requester predicate against the worker principal, commit hook order and watch scope. Settlement order, stall deadline and taxonomy validation are unchanged. No broader workflow, transaction or classification review."
 - note: "okf/architectures/capacity-model.md"
   by: "codex/sta-1120"
-  at: "2026-12-21T23:26:35.225375Z"
+  at: "2026-12-21T23:49:59.420782Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for dataset queue, publication, dataset_upload_deferred, heartbeat, generation proof and run link. The commit boundary leaves queue sizing and activity limits unchanged. Did not read unrelated capacity estimates."

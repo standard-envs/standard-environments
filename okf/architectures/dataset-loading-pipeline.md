@@ -396,9 +396,10 @@ header. A duplicate or license-only import repairs missing keys before linking.
 Missing keys after transfer defer publication. A changed generation during a read
 retries. A stable digest or size mismatch refuses the publication.
 
-The publisher checks the run early without a lock. After locking identities,
-classifying again and flushing writes, the last commit hook links the dataset
-ID to the run. It requires the same manifest and requester, an unfinished run
+The publisher checks the run early without a lock. New publications and
+license updates lock identities again and repeat classification. An exact
+duplicate goes directly from verification to its receipt transaction.
+After the writes flush, the last commit hook links the dataset ID to the run. It requires the same manifest and requester, an unfinished run
 without a cancellation request and an empty or identical link. If cancellation
 wins, the transaction rolls back. If publication wins, cancellation preserves
 the link. A duplicate or license-only update links its receipt in the same

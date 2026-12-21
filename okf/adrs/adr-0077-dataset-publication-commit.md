@@ -32,7 +32,8 @@ for generations without a SHA-256 proof. Defer missing data and retry a
 generation change during verification. Refuse a stable integrity conflict.
 Leave the previous version current throughout these checks.
 
-Take the existing publication locks and classify again. Commit the canonical
+For new publications and license changes, lock and classify again. Exact
+duplicates skip the second classification. Commit the canonical
 writes, the receipt and the run's publication ID together. The final run
 update checks requester, manifest, cancellation, completion and any existing
 link. A failed update rolls back the transaction. Duplicate and license-only

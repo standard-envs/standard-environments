@@ -250,9 +250,9 @@ async def test_finalize_refuses_stale_declaration_before_reading_storage() -> No
     storage.available_generations.assert_not_called()
 
 
-@pytest.mark.parametrize("changed", [True, False])
+@pytest.mark.parametrize("change", ["deleted", "resized", "unchanged"])
 async def test_generation_changed_during_cold_read_vs_corrupt_bytes(
-    changed: bool,
+    change: str,
 ) -> None:
     """An invalidated generation is recoverable, an unchanged bad hash is not."""
     manifest = _manifest(1)
@@ -261,11 +261,20 @@ async def test_generation_changed_during_cold_read_vs_corrupt_bytes(
     storage = Mock(
         generation_namespace="bucket",
         upload_concurrency=1,
-        available_generations=AsyncMock(side_effect=[live, {} if changed else live]),
+        available_generations=AsyncMock(
+            side_effect=[
+                live,
+                {
+                    "deleted": {},
+                    "resized": CorruptObject("wrong size"),
+                    "unchanged": live,
+                }[change],
+            ]
+        ),
     )
     storage.open_generation_reader.side_effect = CorruptObject("generation unavailable")
     session = AsyncMock()
     session.scalar.return_value = 1
     session.execute.return_value = []
-    with pytest.raises(OSError if changed else CorruptObject):
+    with pytest.raises(CorruptObject if change == "unchanged" else OSError):
         await _inventory(storage, session).recover(manifest)
