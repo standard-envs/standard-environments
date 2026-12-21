@@ -14,7 +14,6 @@ import {
 } from "@/components/task-set-table";
 import type { Identity } from "@/contracts";
 import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
-import { useOrganizationBenchmarks } from "@/data/custom-benchmarks-hooks";
 import type { CorpusTask } from "@/data/dataset-client";
 import { useOrganizationTasks } from "@/data/hooks";
 import { useBillingOrganizations } from "@/data/organizations-hooks";
@@ -61,29 +60,6 @@ export function OrganizationBenchmarksCard({ benchmarks }: { benchmarks: readonl
       </div>
       <CustomBenchmarkCards benchmarks={benchmarks} />
     </section>
-  );
-}
-
-/** Teammates' private benchmarks in the caller's shared organization; reads nothing outside one. */
-export function OrganizationBenchmarks({ identity }: { identity: Identity }) {
-  const org = useSharedOrganization(identity);
-  if (org.isError) return <OrganizationReadFailure retry={org.refetch} />;
-  // Keyed, so nothing read in one organization stays on screen in the next.
-  return org.sharedId ? (
-    <TeammateBenchmarks key={org.sharedId} userId={identity.userId} organizationId={org.sharedId} />
-  ) : null;
-}
-
-/** Read and render teammates' private benchmarks for one shared organization. */
-function TeammateBenchmarks({ userId, organizationId }: { userId: string; organizationId: string }) {
-  const benchmarks = useOrganizationBenchmarks(userId, organizationId);
-  return (
-    <>
-      {benchmarks.isError ? (
-        <OrganizationReadFailure retry={/** Retry reading organization benchmarks. */ () => void benchmarks.refetch()} />
-      ) : null}
-      {benchmarks.data?.length ? <OrganizationBenchmarksCard benchmarks={benchmarks.data} /> : null}
-    </>
   );
 }
 

@@ -131,6 +131,11 @@ function BenchmarksPaneBody({
 }) {
   const sharedList = sharedBenchmarks.data ?? [];
   const orgList = orgBenchmarks ?? [];
+  const tabCounts: Record<BenchmarksTab, number | undefined> = {
+    mine: benchmarks.data?.length,
+    shared: sharedList.length,
+    organization: orgList.length,
+  };
   const availableTabs = BENCHMARK_SUBTABS.filter(/** Show Shared and Organization tabs only when they hold items. */ (tab) => {
     if (tab.id === "mine") return true;
     if (tab.id === "shared") return sharedList.length > 0;
@@ -186,12 +191,7 @@ function BenchmarksPaneBody({
         >
           {availableTabs.map((tab) => {
             const selected = selectedTab === tab.id;
-            const count =
-              tab.id === "mine"
-                ? benchmarks.data?.length
-                : tab.id === "shared"
-                  ? sharedList.length
-                  : orgList.length;
+            const count = tabCounts[tab.id];
             return (
               <a
                 key={tab.id}

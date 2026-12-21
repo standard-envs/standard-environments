@@ -353,6 +353,11 @@ function IdentityTasksSurface({
     }
   }
 
+  const sectionCounts: Record<TasksSection, number | undefined> = {
+    benchmarks: benchmarks.data?.length,
+    tasks: tasksQuery.data?.total,
+  };
+
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr] min-h-0 min-w-0 overflow-clip">
       <WorkspaceHeader
@@ -412,12 +417,7 @@ function IdentityTasksSurface({
         >
           {TASKS_SECTIONS.map((each) => {
             const active = section === each.id;
-            const count =
-              each.id === "benchmarks"
-                ? benchmarks.data?.length
-                : each.id === "tasks"
-                  ? tasksQuery.data?.total
-                  : undefined;
+            const count = sectionCounts[each.id];
             return (
               <Link
                 key={each.id}

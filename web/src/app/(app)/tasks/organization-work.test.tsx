@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import type { CorpusTaskPage } from "@/data/dataset-client";
@@ -12,8 +13,13 @@ import type { BillingKind } from "@/data/organizations-client";
 import * as personNamesApi from "@/data/person-names-client";
 import { PRESETS } from "@/lib/identity-store";
 
-import { OrganizationBenchmarks, OrganizationTasks } from "./organization-work";
+import { BenchmarksPane } from "./benchmarks-pane";
+import { OrganizationTasks } from "./organization-work";
 import { EMPTY_PAGE, ownTask } from "./page.test-support";
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
 
 /** A teammate's task page from *offset*, of *total*. */
 function taskPage(offset: number, total: number): CorpusTaskPage {
@@ -34,12 +40,19 @@ function seedOrgs(...kinds: BillingKind[]): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
 }
 
-/** Render OrganizationBenchmarks for an account in organizations of *kinds*. */
+/** Harness mounting the shipped BenchmarksPane with the contributor's benchmark query. */
+function OrganizationBenchmarksHarness() {
+  const benchmarks = useCustomBenchmarks(PRESETS.contributor.userId);
+  return <BenchmarksPane identity={PRESETS.contributor} benchmarks={benchmarks} initialTab="organization" />;
+}
+
+/** Render the shipped BenchmarksPane at `?tab=organization` for an account in organizations of *kinds*. */
 function renderOrgBenchmarks(...kinds: BillingKind[]) {
+  window.history.replaceState(null, "", "/tasks?tab=organization");
   const client = seedOrgs(...kinds);
   render(
     <QueryClientProvider client={client}>
-      <OrganizationBenchmarks identity={PRESETS.contributor} />
+      <OrganizationBenchmarksHarness />
     </QueryClientProvider>,
   );
   return client;
@@ -58,16 +71,19 @@ function renderOrgTasks(...kinds: BillingKind[]) {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/tasks");
   vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(
     new Map([["ana", { name: "Ana Reyes", role: "contributor" }]]),
   );
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchSharedCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchOrganizationBenchmarks").mockResolvedValue([
     customBenchmark({ name: "Team benchmark", ownerId: "ana", canEdit: false, canShare: false }),
   ]);
   vi.spyOn(datasetApi, "fetchOrganizationTaskPage").mockImplementation(async ({ offset }) => taskPage(offset, 1));
 });
 
-describe("OrganizationBenchmarks", () => {
+describe("BenchmarksPane organization benchmarks", () => {
   it("lists a shared organization's benchmarks without reading organization tasks", async () => {
     renderOrgBenchmarks("personal", "shared");
 
@@ -85,16 +101,18 @@ describe("OrganizationBenchmarks", () => {
     await waitFor(() => expect(organizationsApi.fetchBillingOrganizations).toHaveBeenCalled());
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(screen.queryByRole("region", { name: "My organization" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /My organization/ })).not.toBeInTheDocument();
     expect(customBenchmarksApi.fetchOrganizationBenchmarks).not.toHaveBeenCalled();
   });
 
-  it("shows no empty section before a teammate has made a benchmark", async () => {
+  it("shows no empty tab or section before a teammate has made a benchmark", async () => {
     vi.mocked(customBenchmarksApi.fetchOrganizationBenchmarks).mockResolvedValue([]);
     const client = renderOrgBenchmarks("shared");
 
     await waitFor(() => expect(customBenchmarksApi.fetchOrganizationBenchmarks).toHaveBeenCalled());
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(screen.queryByRole("region", { name: "My organization" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /My organization/ })).not.toBeInTheDocument();
   });
 
   it("retries failed organization benchmark reads and isolates organization switches", async () => {

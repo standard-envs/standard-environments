@@ -319,7 +319,7 @@ export function ForkDialog({
                   The server may have forked these tasks before the connection dropped;
                   check Evaluations before forking them again. ({status.error.message})
                 </p>
-                <Link href="/tasks" className="font-mono text-[11.5px] underline">
+                <Link href="/tasks?section=tasks" className="font-mono text-[11.5px] underline">
                   Open Evaluations
                 </Link>
               </>
@@ -391,7 +391,7 @@ function ResultLink({
     );
   }
   return progress.forks.length > 0 ? (
-    <Link href="/tasks" className={className}>
+    <Link href="/tasks?section=tasks" className={className}>
       Open Evaluations
     </Link>
   ) : null;

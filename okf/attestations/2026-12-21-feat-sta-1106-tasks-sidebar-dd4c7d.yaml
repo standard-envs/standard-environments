@@ -33,3 +33,17 @@
   status: pass
   method: "Read ADR-0072 against tasks-sections.ts, tasks-surface.tsx, benchmarks-pane.tsx, organization-work.tsx, page.tsx, docs-context.tsx, and docs-targets.ts."
   details: "Added ADR-0072 documenting the /tasks left-sidebar navigation, category sub-tabs, and split My organization architecture agreed in STA-1106."
+- note: "okf/adrs/adr-0065-private-forks.md"
+  by: "antigravity/sta-1108"
+  at: "2026-12-21T16:07:04.945611Z"
+  kind: reread
+  status: pass
+  method: "Read all 65 lines of okf/adrs/adr-0065-private-forks.md against web/src/components/fork-dialog.tsx lines 318-324 and 392-398."
+  details: "Checked ADR-0065 after updating ForkDialog Evaluations links to /tasks?section=tasks; private-start rules unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "antigravity/sta-1108"
+  at: "2026-12-21T16:07:06.120291Z"
+  kind: reread
+  status: pass
+  method: "Read lines 845-900 of okf/datasets/custom-benchmarks.md against web/src/components/fork-dialog.tsx lines 318-324 and 392-398; rest of note was not reread."
+  details: "Checked custom-benchmarks.md ForkDialog Evaluations link sentences after updating /tasks links to /tasks?section=tasks."
