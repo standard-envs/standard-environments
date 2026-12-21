@@ -46,6 +46,13 @@ import {
   type TasksSection,
 } from "./tasks-sections";
 
+const SECTION_FOLLOW_TARGETS: Record<TasksSection, string | undefined> = {
+  benchmarks: "tasks-custom-benchmarks",
+  tasks: "tasks-table",
+  evals: undefined,
+  workflows: "tasks-agent-traces",
+};
+
 /** The forks beside the header's count, which covers only the caller's own tasks. */
 function forkCount(total: number | undefined): string {
   return total ? ` · ${total} fork${total === 1 ? "" : "s"}` : "";
@@ -297,7 +304,45 @@ function IdentityTasksSurface({
   const sectionCounts: Record<TasksSection, number | undefined> = {
     benchmarks: benchmarks.data?.length,
     tasks: tasksQuery.data?.total,
+    evals: undefined,
+    workflows: undefined,
   };
+
+  /** Render the active Evaluations sidebar section body. */
+  function renderSection() {
+    switch (section) {
+      case "benchmarks":
+        return (
+          <BenchmarksPane
+            identity={identity}
+            benchmarks={benchmarks}
+            initialTab={benchmarksTabFrom(tab)}
+          />
+        );
+      case "tasks":
+        return (
+          <TasksPane
+            identity={identity}
+            capabilities={capabilities}
+            initialTab={tasksTabFrom(tab)}
+            tasksQuery={tasksQuery}
+            forks={forks}
+            setForkOffset={setForkOffset}
+            selectionFor={selectionFor}
+            unpick={unpick}
+            selectionHeld={selectionHeld}
+          />
+        );
+      case "evals":
+        return <section aria-label="Evals" className="min-h-0" />;
+      case "workflows":
+        return (
+          <section aria-label="Workflows" className="min-h-0">
+            <AgentTraces />
+          </section>
+        );
+    }
+  }
 
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr] min-h-0 min-w-0 overflow-clip">
@@ -365,7 +410,7 @@ function IdentityTasksSurface({
               <Link
                 key={each.id}
                 href={tasksSectionHref(each.id)}
-                data-docs-follow-target={each.id === "benchmarks" ? "tasks-custom-benchmarks" : "tasks-table"}
+                data-docs-follow-target={SECTION_FOLLOW_TARGETS[each.id]}
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   "flex shrink-0 items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-2 text-[12px] font-medium transition-colors",
@@ -542,29 +587,7 @@ function IdentityTasksSurface({
               />
             ) : null}
 
-            {section === "benchmarks" ? (
-              <>
-                <BenchmarksPane
-                  identity={identity}
-                  benchmarks={benchmarks}
-                  initialTab={benchmarksTabFrom(tab)}
-                />
-                {/* Temporarily mounted here until STA-1110 moves Agent traces under Workflows. */}
-                <AgentTraces />
-              </>
-            ) : (
-              <TasksPane
-                identity={identity}
-                capabilities={capabilities}
-                initialTab={tasksTabFrom(tab)}
-                tasksQuery={tasksQuery}
-                forks={forks}
-                setForkOffset={setForkOffset}
-                selectionFor={selectionFor}
-                unpick={unpick}
-                selectionHeld={selectionHeld}
-              />
-            )}
+            {renderSection()}
 
             {!capabilities.canWrite ? (
               <p className="px-3.5 py-3 font-mono text-[11px] text-faint">

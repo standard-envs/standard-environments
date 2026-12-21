@@ -552,6 +552,7 @@ it("pushes when revealing a /tasks target in a different section or tab on the s
     return <div>
       <button onClick={/** Reveal the Tasks table target. */ () => docs.showInApp("tasks-table")}>Reveal tasks</button>
       <button onClick={/** Reveal the Forks tab target. */ () => docs.showInApp("tasks-forks")}>Reveal forks</button>
+      <button onClick={/** Reveal the Agent traces target under Workflows. */ () => docs.showInApp("tasks-agent-traces")}>Reveal traces</button>
       <button onClick={/** Reveal the My benchmarks target. */ () => docs.showInApp("tasks-custom-benchmarks")}>Reveal benchmarks</button>
     </div>;
   }
@@ -563,6 +564,11 @@ it("pushes when revealing a /tasks target in a different section or tab on the s
   window.history.replaceState(null, "", "/tasks?section=tasks");
   fireEvent.click(screen.getByText("Reveal forks"));
   expect(push).toHaveBeenCalledWith("/tasks?section=tasks&tab=forks");
+
+  push.mockClear();
+  window.history.replaceState(null, "", "/tasks");
+  fireEvent.click(screen.getByText("Reveal traces"));
+  expect(push).toHaveBeenCalledWith("/tasks?section=workflows");
 
   push.mockClear();
   window.history.replaceState(null, "", "/tasks?tab=shared");

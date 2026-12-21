@@ -93,6 +93,7 @@ it("plays the lead lane first, nests each subagent under its lead, and plays the
   renderGroup();
 
   expect(await screen.findByRole("status", { name: "trajectory viewer" })).toHaveTextContent("lead-session: 1 steps");
+  expect(screen.getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/tasks?section=workflows");
   const lead = screen.getByRole("button", { name: /^Lead/ });
   expect(lead).toHaveAttribute("aria-pressed", "true");
   const sub = screen.getByRole("button", { name: /^explorer/ });

@@ -51,6 +51,10 @@ describe("tasks sections", () => {
     expect(tasksSectionHref("tasks", "forks")).toBe("/tasks?section=tasks&tab=forks");
     expect(tasksSectionHref("tasks", "organization")).toBe("/tasks?section=tasks&tab=organization");
     expect(tasksSectionHref("tasks", "shared")).toBe("/tasks?section=tasks");
+    expect(tasksSectionHref("evals")).toBe("/tasks?section=evals");
+    expect(tasksSectionHref("evals", "drafts")).toBe("/tasks?section=evals");
+    expect(tasksSectionHref("workflows")).toBe("/tasks?section=workflows");
+    expect(tasksSectionHref("workflows", "shared")).toBe("/tasks?section=workflows");
   });
 
   it("preserves unrelated query parameters when mirroring sub-tab switches in the URL", () => {
@@ -71,6 +75,9 @@ describe("tasks sections", () => {
     );
     expect(tasksTabHref("/tasks", "docs=tasks&tab=shared", "tasks", "mine")).toBe(
       "/tasks?docs=tasks&section=tasks",
+    );
+    expect(tasksTabHref("/tasks", "docs=tasks&tab=shared", "workflows", "shared")).toBe(
+      "/tasks?docs=tasks&section=workflows",
     );
   });
 });

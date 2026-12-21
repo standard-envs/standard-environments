@@ -114,14 +114,14 @@ describe("TasksPage", () => {
     );
   });
 
-  it("shows the Agent traces section with the caller's folders on My tasks", async () => {
+  it("shows the Agent traces section with the caller's folders under Workflows", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     builderAccess.shown = true;
     const folder = { folder_id: "f-1", owner_id: identityStore.PRESETS.contributor.userId, name: "Refactors", created_at: "2026-12-04T10:00:00Z" };
     vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([folder]);
     vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...folder, groups: [] });
 
-    renderPage();
+    renderPage({ section: "workflows" });
 
     const section = await screen.findByRole("region", { name: "Agent traces" });
     expect(await within(section).findByRole("listitem", { name: "Refactors" })).toBeInTheDocument();
