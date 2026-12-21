@@ -87,7 +87,9 @@ async def backfill_evaluation_configs(
             != sa.cast(source.credential_source, sa.Text)
         )
     )
-    # A proxied record from before proxied models kept their own name.
+    # A proxied record from before proxied models kept their own name. Saved group
+    # and campaign selectors are not rewritten with it: on 2026-12-21 no leaderboard
+    # group, model group, model setting or campaign named a `proxy-` model.
     legacy_proxy_name = sa.and_(
         Trial.evaluation_config["model_provider"].astext == API_PROXY_PROVIDER,
         Trial.evaluation_config["model_name"].astext.startswith(
