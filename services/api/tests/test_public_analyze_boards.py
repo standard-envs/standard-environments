@@ -52,7 +52,16 @@ def _status_inputs(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "case",
-    ["public", "private", "archived", "deleting", "hidden", "denied", "removed setup"],
+    [
+        "public",
+        "private",
+        "archived",
+        "deleting",
+        "hidden",
+        "history",
+        "denied",
+        "removed setup",
+    ],
 )
 async def test_model_board_grants_only_the_readable_public_setup(
     case: str, monkeypatch: pytest.MonkeyPatch
@@ -90,8 +99,15 @@ async def test_model_board_grants_only_the_readable_public_setup(
             return [(model.board_id, "owner", Role.CONTRIBUTOR)]
         return selected_rows(statement, [benchmark, model])
 
-    async def hidden(_session, principal, ids):
-        """Only the owner can see a hidden task name."""
+    async def hidden(_session, principal, ids, benchmark_id=None):
+        """Only the owner can see a hidden task name; an earlier version of a held
+        task is named, to the owner too, once the read gives this benchmark."""
+        if (
+            case == "history"
+            and benchmark_id != benchmark.benchmark_id
+            and trial in ids
+        ):
+            return {"org/task": "hidden task 1"}, {}
         if case == "hidden" and principal.user_id != "owner" and trial in ids:
             return {"org/task": "hidden task 1"}, {}
         return {}, {}
@@ -139,7 +155,7 @@ async def test_model_board_grants_only_the_readable_public_setup(
         assert not answers and not outcomes
         grades.assert_not_awaited()
         return
-    if case != "public":
+    if case not in {"public", "history"}:
         assert not answers and len(outcomes) == 1
         outcome = outcomes[0]
         assert (
@@ -201,6 +217,8 @@ async def test_model_board_grants_only_the_readable_public_setup(
         "orphan",
         "removed group",
         "hidden judge",
+        "history group",
+        "history judge",
         "held reason changed",
         "unbuilt partition",
         "empty partition fallback",
@@ -261,10 +279,15 @@ async def test_shared_standard_requires_the_whole_pair(
             return []
         return selected_rows(statement, stored)
 
-    async def hidden(_session, _principal, ids):
-        """A hidden group task requires aliases, excluding the pair from Zero."""
-        if (case == "hidden group" and main.trial_ids[0] in ids) or (
-            case == "hidden judge" and judge.trial_ids[0] in ids
+    async def hidden(_session, _principal, ids, benchmark_id=None):
+        """A hidden group task requires aliases, excluding the pair from Zero; an
+        earlier version of a held task is named once the read gives this benchmark."""
+        kind = case.split()[0]
+        if benchmark_id == benchmark.benchmark_id and kind == "history":
+            kind = "named"
+        if kind in {"hidden", "history"} and (
+            (case.endswith("group") and main.trial_ids[0] in ids)
+            or (case.endswith("judge") and judge.trial_ids[0] in ids)
         ):
             return {"org/task": "hidden task 1"}, {}
         return {}, {}
@@ -319,7 +342,7 @@ async def test_shared_standard_requires_the_whole_pair(
         assert not answers and not outcomes
         grades.assert_not_awaited()
         return
-    if case not in {"paired", "held reason changed"}:
+    if case not in {"paired", "held reason changed", "history group", "history judge"}:
         assert not answers and len(outcomes) == 1
         outcome = outcomes[0]
         assert (
@@ -357,7 +380,7 @@ async def test_shared_standard_requires_the_whole_pair(
         and answer.judge_computed_at == judge.computed_at
     )
     assert answer.status["judge_board_id"] == str(judge.board_id)
-    assert answer.status["run_in_progress"] is (case == "paired")
+    assert answer.status["run_in_progress"] is (case != "held reason changed")
     grades.assert_awaited_once()
 
 
@@ -651,3 +674,39 @@ def test_public_capture_follows_board_access_and_status_inputs() -> None:
     assert {idx.name for idx in state_table.indexes} == {
         "ix_public_analyze_state_selection"
     }
+
+
+@pytest.mark.parametrize(
+    ("step", "fields"),
+    [
+        ("upgrade", "{before}, case_key"),
+        ("downgrade", "{before}"),
+    ],
+)
+def test_a_case_only_task_update_withdraws_at_commit(
+    step: str, fields: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Revision 7fccea373e13 runs 1034ad5e001a's `pa_tasks()` with `case_key` among
+    the compared fields, and its downgrade runs the original body again."""
+    from pathlib import Path
+    from runpy import run_path
+    from types import FunctionType
+
+    from alembic import op
+
+    versions = Path(__file__).parents[1] / "migrations/versions"
+    original = run_path(str(versions / "20261217_public_analyze_status.py"))
+    revision = run_path(str(versions / "20261221_public_analyze_case_capture.py"))
+    ran: list[str] = []
+    monkeypatch.setattr(op, "execute", ran.append)
+    revision[step]()
+    capture = original["_capture"]
+    before, ids = original["_SOURCES"]["tasks"]
+    # The original generator over a copy of its globals, so the module keeps its own.
+    sources = {**original["_SOURCES"], "tasks": (fields.format(before=before), ids)}
+    built = FunctionType(capture.__code__, {**capture.__globals__, "_SOURCES": sources})
+    expected = built("tasks").replace(
+        "CREATE FUNCTION pa_tasks()", "CREATE OR REPLACE FUNCTION pa_tasks()", 1
+    )
+    assert ran == [expected]
+    assert original["_SOURCES"]["tasks"] == (before, ids)

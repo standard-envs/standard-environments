@@ -276,3 +276,49 @@ async def test_a_longer_string_holding_a_hidden_key_is_left_as_is(
         (SEEN, label),
         ("hidden task 1", label),
     ]
+
+
+async def test_a_benchmark_read_names_its_public_history_and_a_dataset_read_does_not(
+    monkeypatch: Any,
+) -> None:
+    """A benchmark board read gives `_hidden_tasks` its benchmark, so an earlier version
+    of a held task keeps its name and thin sector; a dataset board read gives none."""
+    board, judge = (
+        SimpleNamespace(board_id=uuid4(), trial_ids=[uuid4()]),
+        SimpleNamespace(board_id=uuid4(), trial_ids=[uuid4()]),
+    )
+    benchmark = SimpleNamespace(benchmark_id=uuid4())
+    texts = _texts(_document())
+
+    async def checked(*_: Any) -> tuple[Any, ...]:
+        """The board the read names, past its read rule."""
+        return board, judge, None, False
+
+    async def status(*_: Any) -> dict[str, Any]:
+        """The checked board's status."""
+        return _status(board, judge)
+
+    async def read_texts(*_: Any) -> dict[Any, list[tuple[str, str]]]:
+        """Both boards' stored parts."""
+        return {board.board_id: texts, judge.board_id: texts}
+
+    async def hidden(_s: Any, _p: Any, _ids: Any, held: Any = None) -> Any:
+        """The earlier version is history only on its own benchmark's board."""
+        named = held == benchmark.benchmark_id
+        return ({}, {}) if named else ({HIDDEN: "hidden task 1"}, {})
+
+    for name in ("_checked_benchmark_board", "_checked_dataset_board"):
+        monkeypatch.setattr(analyze_stats, name, checked)
+    monkeypatch.setattr(analyze_stats, "_status", status)
+    monkeypatch.setattr(analyze_stats, "read_texts", read_texts)
+    monkeypatch.setattr(analyze_stats, "_hidden_tasks", hidden)
+    read = await analyze_stats.read_group_stats(None, None, benchmark, uuid4(), "")
+    dataset = await analyze_stats.read_dataset_stats(None, None, uuid4(), uuid4(), "")
+    named, aliased = _loads(read.decode()), _loads(dataset.decode())
+    assert {c["task"] for c in named["board"]["cells"]} == {SEEN, HIDDEN}
+    assert {c["task"] for c in named["judge"]["cells"]} == {SEEN, HIDDEN}
+    assert [c["term"] for c in named["board"]["sectors"]["axes"][0]["cells"]] == [
+        "thin",
+        "wide",
+    ]
+    assert HIDDEN not in _strings(aliased)

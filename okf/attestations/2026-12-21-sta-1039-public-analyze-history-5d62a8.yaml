@@ -1,0 +1,70 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:00:44.198723Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'A live published benchmark names its own history' bullet and the STA-1039 sentence after 'Direct-slot trials on a superseded older version remain counted' against analyze_stats.public_history and _hidden_tasks (benchmark_id filter), visibility.superseded_version(public=True) (pinned digest, org/name, higher version, public_benchmark(), unapproved_origin on the held version), the three _hidden_tasks callers that pass a benchmark id (_served via read_group_stats, zero_readable_boards, board_keys.public_answers) and read_dataset_stats passing none, and the public_analyze_inputs member branch without its group_id filter; the rest of the note was not re-read."
+  details: "New hide-rule bullet: a live published benchmark names a caseless, approved earlier version of a task it holds at a later approved version on REST, the owner's Zero check and the public grant; dataset boards and other hidden tasks unchanged; every public board's inputs list its benchmark's members."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:00:57.009454Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision paragraph on public_analyze_states (lines 34-49) and the new Rollout sentences against board_keys.public_answers (state row on a non-empty _hidden_tasks name map, now given benchmark.benchmark_id), analyze_stats.public_history and public_analyze_inputs' member branch; confirmed no migration or start-pass change in this diff (git diff --stat). Sections after Rollout and costs' first paragraph were not re-read."
+  details: "Decision: a caseless, approved earlier version of a held task needs no alias, so such boards are granted. Rollout: STA-1039 shipped with no migration or start pass; boards are asked again at their next input change; every public board's input list names its benchmark's members."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:00:59.498680Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze guide lines (84-88) against services/api/src/ge_api/docs_seed/analyze.json block analyze-metrics-hidden-tasks; the rest of the note was not re-read."
+  details: "Names the Analyze guide's new analyze-metrics-hidden-tasks paragraph (STA-1039)."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:01:29.241446Z"
+  kind: reread
+  status: pass
+  method: "After moving the STA-1039 rollout sentences into their own paragraph: read lines 92-104 and checked 'asked again at its next input change' against the settle function in migration 20261217_public_analyze_status.py:186-207 (a changed source id in public_analyze_inputs, or a board or benchmark id, upserts a public_analyze_asks row; withdraw ids delete grants). Earlier sections as in the first record; the rest not re-read."
+  details: "Rollout note moved out of the writer-migration paragraph so 'Earlier workers leave the new rows alone' keeps its meaning."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:02:55.586109Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact through analyze-board.md. Searched campaigns.md for carried_trial_clause and superseded: line 63 ('Every carried trial must also pass carried_trial_clause ... a trial on an earlier version of a task that benchmark still holds') and line 132 (tile reopens on a version carried_trial_clause refuses). Read those two sentences against visibility.carried_trial_clause, which now calls superseded_version(benchmark_id) with the same EXISTS (public=False adds nothing); test_campaign_carries.py passed on the edited tree. The rest of the note was not read."
+  details: "No campaign behavior changes; carried_trial_clause now calls superseded_version."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:07:42.887361Z"
+  kind: reread
+  status: pass
+  method: "Read the two new sentences ending the 'A live published benchmark names its own history' bullet against analyze_queries.TASKS (board task key o.task_org || '/' || o.task_name, one row per family across versions) and _hidden_tasks (names.setdefault keyed by org/name for every hidden covered task). Rest of the note not re-read."
+  details: "Local review finding: a history version keeps its name only while no other covered version of its family stays hidden, since aliases are per family."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:52:49.577794Z"
+  kind: reread
+  status: pass
+  method: "Redesign pass: read the rewritten 'A live published benchmark names its own history' bullet line by line against analyze_stats.public_history and _hidden_tasks, visibility.superseded_version(public=True) (custom_benchmark_tasks for the id, custom_benchmarks under public_benchmark(), held digest = task_digest, same org/name, higher version, no unapproved_origin), the three callers passing an id and read_dataset_stats passing none, analyze_queries.TASKS family key, board_keys.drain_public_asks (expand registers new ids and re-asks; grants only for done = valid - expand), migration 20261217 _SOURCES/_STATUS/settle and new revision 7fccea373e13 (case_key compared), and the scratch PG 18 rehearsal at f10cb31e7a65 vs 7fccea373e13 (case set: grant 1 vs 0 before drain). Rest of the note not re-read."
+  details: "Bullet rewritten from predicates: public_history's three conditions, readers passing an id, per-family alias, registration before answer, withdrawal sources and the new case_key capture with the measured pre-migration behavior."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:53:01.328412Z"
+  kind: reread
+  status: pass
+  method: "Redesign pass: read the Decision sentences on public_history (lines 41-49) against analyze_stats.public_history and visibility.superseded_version(public=True), and the rewritten STA-1039 Rollout paragraph against board_keys.drain_public_asks (expand at :339 registers new ids and re-asks; grants only for done = valid - expand at :372), public_analyze_inputs member branch, migration 20261217 _SOURCES (score_refresh_queue in _STATUS, tasks withdraw) and revision 7fccea373e13, and the scratch rehearsal at f10cb31e7a65 vs 7fccea373e13. Sections after Rollout not re-read."
+  details: "Decision states public_history's conditions; Rollout says denied boards are granted only at their next ask, watches register at that ask, and 7fccea373e13 withdraws case-only changes at commit where before the family's score_refresh_queue row re-asked without withdrawing."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:57:01.406137Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Redesign pass: impact named it because analyze-board.md's STA-1039 bullet was rewritten. Searched campaigns.md for carried_trial_clause, superseded and history (lines 63 and 132); this round changed no carry code (visibility.py unchanged since the reread), only analyze-board prose, a pa_tasks capture migration and the guide. Rest of the note not read."
+  details: "No text change needed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T23:09:38.002257Z"
+  kind: reread
+  status: pass
+  method: "Redesign pass: read line 88 (the STA-1039 sentence) against analyze.json block analyze-metrics-hidden-tasks as split in this PR; it still says the paragraph says how a hidden task is named and lists when a published benchmark names an earlier version. Rest of the note not re-read."
+  details: "Line 88 unchanged; it matches the split paragraph."
