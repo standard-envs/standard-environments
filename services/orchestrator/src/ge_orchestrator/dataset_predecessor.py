@@ -327,7 +327,9 @@ class PredecessorCheckingPublisher:
         # a publication whose mandatory replay already fails, even on a full hit.
         base = await self._resolve(target, target_digest) if use_predecessor else None
         publisher = self.publisher if use_predecessor else self
+        stream = False
         if not self.replay and isinstance(self.storage, InventoryStorage):
+            stream = True
             try:
                 recovered = await UploadInventory(
                     self.storage, self.sessions, target_digest
@@ -338,9 +340,16 @@ class PredecessorCheckingPublisher:
                 # The live listing supersedes any matches from the older release.
                 # A deleted object must be staged again even if the base listed it.
                 return DatasetReusePlan(
-                    None, self.storage, publisher, taxonomy_required, recovered
+                    None,
+                    self.storage,
+                    publisher,
+                    taxonomy_required,
+                    recovered,
+                    stream=True,
                 )
-        return DatasetReusePlan(base, self.storage, publisher, taxonomy_required)
+        return DatasetReusePlan(
+            base, self.storage, publisher, taxonomy_required, stream=stream
+        )
 
     async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
         """Observe the durable decision on the full import path."""

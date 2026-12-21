@@ -3398,6 +3398,7 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
         monkeypatch.setattr(PredecessorCheckingPublisher, "_resolve", resolve)
         reuse = await prepare_reuse(manifest, run.manifest_digest)
         assert reuse.taxonomy_required is with_taxonomy_report
+        assert reuse.stream is resume
         recovered = resume and declared
         assert reuse.confirmed == (confirmed if recovered else frozenset())
         assert reuse.predecessor is (base if reuse_enabled and not recovered else None)
@@ -3417,3 +3418,24 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     async with wrapped.sessions():
         pass
     assert requested_settings == [settings]
+
+
+async def test_deferred_upload_retries_when_retained_digests_become_due(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Do not exhaust Temporal's attempts while the failed key is still cooling down."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.dataset_transfers import DeferredUploads
+
+    activities = DatasetActivities(settings=ApiSettings())
+    monkeypatch.setattr(activities, "_context", AsyncMock())
+    monkeypatch.setattr(activities, "_update", AsyncMock())
+    monkeypatch.setattr(
+        activities, "_publish_once", AsyncMock(side_effect=DeferredUploads({"object"}))
+    )
+    request = _workflow_input(run_id=str(uuid4()), definition_id="definition-id")
+    with pytest.raises(ApplicationError) as error:
+        await activities.publish(request)
+    assert error.value.type == "dataset_upload_deferred"
+    assert error.value.next_retry_delay == timedelta(minutes=2)
