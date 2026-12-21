@@ -84,6 +84,8 @@ async def test_job_projection_keeps_grade_lineage_and_drops_copied_cost():
         LayerEntry("jobs/j/second/result.json", digest_bytes(b"{}"), 2, mode=0o644)
     )
     attempt = await read_attempt(storage, entries, "j", "first", ("first", "second"))
+    assert attempt.evidence.authority == "legacy_unverified"
+    assert attempt.evidence.reward_details == {"x": {"score": 1}}
     assert attempt.provenance["parent"] == source
     assert attempt.payload["agent_result"] is None
     assert attempt.payload["verifier_result"]["rewards"] == {"x": 1, "reward": 1}

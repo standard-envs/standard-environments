@@ -214,7 +214,9 @@ async def read_attempt(
             )
             else "unknown"
         }
-    evidence = _TrialEvidence(
+    # A history upload carries rubric data but cannot confer grader authority.
+    evidence = replace(
+        _TrialEvidence(),
         reward_details=details,
         reward_details_present=bool(details),
         reward_errors=errors,
