@@ -286,7 +286,11 @@ independently of predecessor selection. App-bearing manifests repeat full
 tree validation and can skip verified transfers. After exhausting local
 transport retries or encountering a busy lease, the activity raises
 `dataset_upload_deferred` with a two-minute retry delay. The workflow's
-attempt limit stays in force. Replay retains the original path.
+attempt limit stays in force. Missing objects at final verification use the
+same deferral. After a lost acknowledgement, a publish retry checks admission,
+taxonomy and administrator access and returns the committed run link with
+a matching receipt. Mandatory replay still runs independently.
+See [ADR-0077](../adrs/adr-0077-dataset-publication-commit.md).
 See [ADR-0076](../adrs/adr-0076-independent-dataset-transfers.md).
 
 The catalog worker refuses private signing configuration.

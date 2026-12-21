@@ -1,0 +1,60 @@
+- note: "okf/adrs/adr-0077-dataset-publication-commit.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:19:27.274146Z"
+  kind: reread
+  status: pass
+  method: "Checked declaration equality, conditional proof, pre-commit run update and activity read paths. Tested missing keys, cancellation, duplicate, license and lost response with simulated sessions and retained inputs. No production database or bucket."
+- note: "okf/adrs/adr-0076-independent-dataset-transfers.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:19:28.585538Z"
+  kind: reread
+  status: pass
+  method: "Read transfer and retry rules. Verified registered transfers drain and final verification reuses DeferredUploads before locking. Exercised three retained envelopes using fake GCS. No live traffic."
+- note: "okf/adrs/adr-0075-dataset-upload-inventory.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:19:29.904656Z"
+  kind: reread
+  status: pass
+  method: "Compared the generation and checkpoint rules with recover and outstanding. Tested deletions, a wrong declaration, stale generations and bad content. Did not revisit the migration."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:19:31.252645Z"
+  kind: reread
+  status: pass
+  method: "Checked upload, commit fence, cancellation and retry sections against the publisher and activity. Tested cancellation at the last write and a lost acknowledgement. Did not reread unrelated curation and evidence paths."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:19:32.599896Z"
+  kind: reread
+  status: pass
+  method: "Checked the dataset predecessor, publication retry and replay paragraphs against the activity, workflow tests and retained run link lookup. Did not revisit unrelated workflows."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:19:33.901953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for publication, run row, admission, replay, receipts and activity retries. Checked commit hook order, named constraints, upload watch scope and retained report checks. No change to the settlement order, stall deadline, access rules or taxonomy policy. Did not reread unrelated workflows, classification or threat entries."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:19:33.901953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for publication, run row, admission, replay, receipts and activity retries. Checked commit hook order, named constraints, upload watch scope and retained report checks. No change to the settlement order, stall deadline, access rules or taxonomy policy. Did not reread unrelated workflows, classification or threat entries."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:19:33.901953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for publication, run row, admission, replay, receipts and activity retries. Checked commit hook order, named constraints, upload watch scope and retained report checks. No change to the settlement order, stall deadline, access rules or taxonomy policy. Did not reread unrelated workflows, classification or threat entries."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:19:33.901953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for publication, run row, admission, replay, receipts and activity retries. Checked commit hook order, named constraints, upload watch scope and retained report checks. No change to the settlement order, stall deadline, access rules or taxonomy policy. Did not reread unrelated workflows, classification or threat entries."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:19:33.901953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for publication, run row, admission, replay, receipts and activity retries. Checked commit hook order, named constraints, upload watch scope and retained report checks. No change to the settlement order, stall deadline, access rules or taxonomy policy. Did not reread unrelated workflows, classification or threat entries."

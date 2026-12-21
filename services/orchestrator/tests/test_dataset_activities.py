@@ -1579,9 +1579,10 @@ async def test_force_add_curate_then_publish_retains_blocked_report(
                 manifest_digest=expected_digest,
             )
 
-    async def import_attempts(session, manifest_digest: str):
-        del session, manifest_digest
-        return [SimpleNamespace(dataset_id=publication_id)]
+    async def committed_id(session, run_id, manifest_digest: str):
+        """Model the publication link committed by the publisher."""
+        del session, run_id, manifest_digest
+        return publication_id
 
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
@@ -1604,7 +1605,7 @@ async def test_force_add_curate_then_publish_retains_blocked_report(
         "ge_orchestrator.dataset_activities.HarborDatasetImporter", Importer
     )
     monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities.read_import_attempts", import_attempts
+        "ge_orchestrator.dataset_activities.read_run_publication_id", committed_id
     )
 
     request = _workflow_input(run_id=str(uuid4()), definition_id="definition-id")
@@ -1675,9 +1676,10 @@ async def test_publish_admits_the_curated_manifest_of_a_large_dataset(
             del location
             return SimpleNamespace(status="accepted", manifest_digest=expected_digest)
 
-    async def import_attempts(session, manifest_digest: str):
-        del session, manifest_digest
-        return [SimpleNamespace(dataset_id=uuid4())]
+    async def committed_id(session, run_id, manifest_digest: str):
+        """Model the publication link committed by the publisher."""
+        del session, run_id, manifest_digest
+        return uuid4()
 
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
@@ -1700,7 +1702,7 @@ async def test_publish_admits_the_curated_manifest_of_a_large_dataset(
         "ge_orchestrator.dataset_activities.HarborDatasetImporter", Importer
     )
     monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities.read_import_attempts", import_attempts
+        "ge_orchestrator.dataset_activities.read_run_publication_id", committed_id
     )
     request = _workflow_input(run_id=str(uuid4()), definition_id="definition-id")
     await activities.curate(request)
@@ -3204,7 +3206,7 @@ async def test_publish_records_upload_time_and_keeps_it_on_duplicate_and_replay(
         run=SimpleNamespace(
             manifest_digest=_digest(b"manifest"),
             requested_by="admin",
-            publication_dataset_id=dataset_id,
+            publication_dataset_id=None,
         ),
     )
     activities = DatasetActivities()
@@ -3222,7 +3224,7 @@ async def test_publish_records_upload_time_and_keeps_it_on_duplicate_and_replay(
         user = SimpleNamespace(user_id="admin", role=Role.ADMIN, display_name="Admin")
         yield SimpleNamespace(get=AsyncMock(return_value=user))
 
-    reports = iter(("accepted", "duplicate", "duplicate"))
+    reports = iter(("accepted", "duplicate"))
 
     async def import_dataset(_location: object, digest: str):
         """Model one upload followed by two exact duplicates."""
@@ -3244,20 +3246,20 @@ async def test_publish_records_upload_time_and_keeps_it_on_duplicate_and_replay(
         lambda **_: SimpleNamespace(import_harbor_dataset=import_dataset),
     )
     monkeypatch.setattr(
-        "ge_orchestrator.dataset_activities.read_import_attempts",
-        AsyncMock(return_value=[SimpleNamespace(dataset_id=dataset_id)]),
+        "ge_orchestrator.dataset_activities.read_run_publication_id",
+        AsyncMock(return_value=dataset_id),
     )
     request = _workflow_input(run_id=str(uuid4()), definition_id="def-id")
 
     await activities.publish(request)
+    context.run.publication_dataset_id = dataset_id
     await activities.publish(request)
     await activities.replay(request)
 
     assert [call.kwargs for call in update.await_args_list] == [
         {"stage": "publish"},
-        {"publication_dataset_id": dataset_id, "upload_seconds": 2.375},
+        {"upload_seconds": 2.375},
         {"stage": "publish"},
-        {"publication_dataset_id": dataset_id},
         {"stage": "replay", "replay_verified": True},
     ]
 
@@ -3376,8 +3378,8 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     monkeypatch.setattr(activity_module, "HarborDatasetImporter", importer)
     monkeypatch.setattr(
         activity_module,
-        "read_import_attempts",
-        AsyncMock(return_value=[SimpleNamespace(dataset_id=dataset_id)]),
+        "read_run_publication_id",
+        AsyncMock(return_value=dataset_id),
     )
 
     request = _workflow_input(run_id=str(uuid4()), definition_id="definition-id")
@@ -3439,3 +3441,50 @@ async def test_deferred_upload_retries_when_retained_digests_become_due(
         await activities.publish(request)
     assert error.value.type == "dataset_upload_deferred"
     assert error.value.next_retry_delay == timedelta(minutes=2)
+
+
+@pytest.mark.parametrize("matches", [False, True])
+async def test_publish_acknowledgement_loss_uses_committed_run_without_cas(
+    matches: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lost activity response after commit must not trigger another transfer."""
+    from unittest.mock import AsyncMock, Mock
+
+    from ge_orchestrator import dataset_activities as module
+
+    dataset_id, run_id = uuid4(), uuid4()
+    activities = DatasetActivities(settings=ApiSettings())
+    context = SimpleNamespace(
+        run=SimpleNamespace(
+            manifest_digest=_digest(b"manifest"),
+            requested_by="admin",
+            publication_dataset_id=dataset_id,
+        ),
+        definition=SimpleNamespace(task_count=1),
+        envelope_root=tmp_path,
+    )
+    monkeypatch.setattr(activities, "_load_admission_report", AsyncMock())
+    monkeypatch.setattr(activities, "_require_retained_report", AsyncMock())
+    admin = SimpleNamespace(user_id="admin", role=Role.ADMIN, display_name="Admin")
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=admin), scalar=AsyncMock(return_value=dataset_id)
+    )
+    scope = Mock(return_value=AsyncMock())
+    scope.return_value.__aenter__.return_value = session
+    monkeypatch.setattr(module, "session_scope", scope)
+    storage = Mock(side_effect=AssertionError("ack recovery touched storage"))
+    monkeypatch.setattr(module, "build_object_storage", storage)
+    if matches:
+        result = await activities._publish_once(context, str(run_id))
+        assert result.dataset_id == str(dataset_id) and result.status == "duplicate"
+    else:
+        session.scalar.return_value = None
+        with pytest.raises(ApplicationError, match="publication_link_mismatch"):
+            await activities._publish_once(context, str(run_id))
+    query = session.scalar.await_args.args[0]
+    assert "dataset_pipeline_runs" in str(query)
+    assert run_id in query.compile().params.values()
+    assert context.run.manifest_digest in query.compile().params.values()
+    storage.assert_not_called()
