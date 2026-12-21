@@ -109,8 +109,8 @@ nightly window this ADR first set.
    Since 2026-12-17 (STA-1058) the bucket's notification announces each write on the
    `ge-dev-release-changes` topic (`release_events.tf`). Each VM holds a Pub/Sub pull on its
    own subscription, filtered to its object, and reads the object at start and once per write
-   with its own read-only identity. Every request the agents and the set scripts make has a one-shot
-   deadline; a held pull's is 120 s, longer than Pub/Sub's hold, which is unmeasured, and a pull it
+   with its own read-only identity. Every `curl` both agents and `set-release.sh` make has a one-shot
+   deadline (the set scripts' `gcloud` calls have none); a held pull's is 120 s, longer than Pub/Sub's hold, which is unmeasured, and a pull it
    ends counts as an empty answer and is asked again at once (2026-12-21). A pass runs again after
    30 s unless it reached a finished outcome, and a failed pull waits the same 30 s. The main VM keeps the generation of its last
    healthy apply with the `release.conf` and `compose.yaml` it ran with, so a restart with both

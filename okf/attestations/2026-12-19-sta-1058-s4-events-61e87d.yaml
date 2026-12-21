@@ -47,3 +47,52 @@
   status: pass
   method: "Reread ADR-0011 lines 1-198 in full at this head. Decision 7 checked against: main_vm.tf:256-258 (metadata ge-release-changes, ge-release-reports naming the main-deployer subscription, ge-release-report-topic); release_events.tf (topic ge-dev-release-changes :6-8, bucket notification :21-25, per-VM subscriptions filtered on objectId :48-52, topic ge-dev-release-reports :68-70, waiter subscriptions filtered on attributes.vm :84-88); deployer.tf's diff (compute.instances.get only, getGuestAttributes removed); set-release.sh :38,:70-75,:94 and set-zero-release.sh :31,:48-53,:59 (flock -w TIMEOUT -E 75 for stop and restart, stopped cleared on 75, restart after the write only when stopped); TIMEOUT 900 (set-release.sh:12-14) and 600 (set-zero-release.sh:12). Decisions 1-6, the web drain text (lines 142-159), the alternatives and the other consequences were read but not checked against code."
   details: "Decision 7 and the release-start consequence now say each wait on the pass lock ends at the script's report deadline, that a pass still holding it leaves the agent running and unrestarted, and that a taken wake can then hold a release back as after a failed SSH call."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-21T20:00:11.023222Z"
+  kind: reread
+  status: pass
+  method: "Reread decision 7 (lines 104-140) at 230a91b85, not the rest of the ADR. Checked against ge-release.sh:29-39,99 (REQUEST_SECONDS 30, PULL_SECONDS 120, request(), exit 28 asks again), ge-zero-release.sh:19,39,74, set-release.sh:16,27-33,44,104, set-zero-release.sh:18-24,64 and release_events.tf:74-92 (one report subscription per VM, deployer the only reader)."
+  details: "Decision 7 now says every request has a one-shot deadline, a held pull's 120 s timeout counts as an empty answer, and a hand release writes, restarts the agent and waits on no report, since only Deploy may read the VM's report subscription (2026-12-21)."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-21T20:00:23.487296Z"
+  kind: reread
+  status: pass
+  method: "Reread decision 7 (lines 104-140, printed in this command) at 230a91b85, not the rest of the ADR. Checked against ge-release.sh:29-39,99, ge-zero-release.sh:19,39,74, set-release.sh:16,27-33,44,104, set-zero-release.sh:18-24,64 and release_events.tf:74-92. Supersedes the record made a minute earlier, whose read went to /dev/null."
+  details: "Decision 7 says every request has a one-shot deadline, a held pull's 120 s timeout counts as an empty answer, and a hand release waits on no report, since only Deploy may read the VM's report subscription (2026-12-21)."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-21T20:00:37.436923Z"
+  kind: reread
+  status: pass
+  method: "Reread decision 7 lines 104-140 (printed in the previous command) and the corrected lines 109-113 (printed here) at 230a91b85 plus this edit; checked the deadline sentence against every curl and gcloud call in set-release.sh and set-zero-release.sh (printed here) and ge-release.sh:29-39, ge-zero-release.sh:19,39. Corrects the two earlier records of this session, which attested 'every request the set scripts make', untrue of their gcloud calls."
+  details: "Decision 7: every curl both agents and set-release.sh make has a one-shot deadline, the set scripts' gcloud calls have none; a held pull's 120 s timeout is an empty answer; a hand release waits on no report (2026-12-21)."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-21T20:00:49.454966Z"
+  kind: reread
+  status: pass
+  method: "Reread the set-release passage (lines 755-775) and the hand-release paragraph (725-734), printed in this command at 230a91b85 plus uncommitted ADR edit; not the rest of the runbook. Checked against set-release.sh:16,27-33,44,88-104 (30 s storage deadline, deployer-only wait, hand-release exit 0 printing the generation), set-zero-release.sh:18-24,64 and ge-zero-release.sh report() (echo 'ge-zero-release: <report>' to the journal before publishing)."
+  details: "A hand release no longer waits on a report: set-release prints the generation it wrote and the outcome is read from the ge-release journal; zero:release is followed by its journal's running line before main-vm:release; storage requests end at 30 s (2026-12-21)."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-21T20:01:04.992427Z"
+  kind: reread
+  status: pass
+  method: "Reread the release-agent bullet (lines 1624-1660), printed in this command at 230a91b85 plus the uncommitted ADR edit; not the rest of the note. Checked against ge-release.sh:29-39,84-110 (request(), REQUEST_SECONDS 30, PULL_SECONDS 120, exit 28 asks again), ge-zero-release.sh:19,39,64-80, set-release.sh:16,27-33,44,104 and set-zero-release.sh:18-24,64 (set-zero-release.sh has no curl)."
+  details: "Every curl in both agents and set-release.sh goes through one request function with a one-shot deadline, 30 s per request and 120 s for a held pull whose timeout is an empty answer; Deploy alone waits on a VM's reports and a hand release waits on none (2026-12-21)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-21T20:01:14.679353Z"
+  kind: reread
+  status: pass
+  method: "Reread only the forward-release sentence of the schema-change paragraph (line 629, printed in this command) at 230a91b85; not the rest of the note. Checked against set-zero-release.sh:18-24,64-71 (deployer-only wait on the metadata's subscription; a hand release exits 0 after the restart) and release_events.tf:74-92."
+  details: "The forward-release sentence now says the script waits on the Zero VM's reports in Deploy, and a hand release writes and waits on no report, since only Deploy may read the subscription (2026-12-21)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-21T20:01:26.171161Z"
+  kind: reread
+  status: pass
+  method: "Reread the forward-release sentence's opening (line 629, printed in this command) after correcting it; the rest of the sentence was printed by the previous record's command. Checked against set-zero-release.sh:18-24,64-71. Corrects the previous record of this session, whose opening clause still said the script always waits."
+  details: "The forward-release sentence says the script waits for the Zero VM's report only in Deploy; a hand release writes and waits on no report (2026-12-21)."
