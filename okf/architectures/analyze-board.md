@@ -3284,22 +3284,31 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   and each hidden case gets one number, whatever versions the board combines, so the
   count of hidden versions stays hidden. This matches the
   trial-set read, which omits such tasks' identities. Its values still count.
-- **A live published benchmark names its own history.** Since STA-1039 (2026-12-21) a
-  covered task is not hidden on a custom benchmark's board when `public_history`
-  (`analyze_stats.py`) holds: the task has no `case_key` and is not awaiting security review
-  (`unapproved_origin`), and the benchmark is live published (`public_benchmark()`) and holds,
-  at its pinned digest, a later version of the same `org/name` that is not awaiting review
-  (`visibility.superseded_version(..., public=True)`). `_hidden_tasks` applies it only when
-  given a benchmark id, which three readers pass: the REST board read (`read_group_stats`
-  through `_served`), the owner's Zero check (`zero_readable_boards`) and the public grant
-  writer (`board_keys.public_answers`), so a board whose only aliases were such versions is
-  granted. Dataset boards pass none and keep the rule above, as do a version with a case, a
-  version newer than the held one, another family reached by a crossed root, and every
-  version once the benchmark is unpublished, archived or deleting or stops holding the later
-  version. Every public board's input list (`public_analyze_inputs`) names its benchmark's
-  member tasks, Model setups' boards too, so a change to a held version withdraws the grant.
-  Aliases stay per `org/name` family, so such a version keeps its name only while no other
-  covered version of its family stays hidden.
+- **A live published benchmark names its own history.** Since STA-1039 (2026-12-21)
+  `_hidden_tasks` (`analyze_stats.py`) gives no alias to a covered task for which
+  `public_history(benchmark_id)` holds: `Task.case_key IS NULL`, `~unapproved_origin(Task.task_id)`
+  and `superseded_version(benchmark_id, public=True)` (`visibility.py`). The last is an EXISTS over
+  that benchmark's `custom_benchmark_tasks` row joined to `custom_benchmarks` under
+  `public_benchmark()` (published, not archived, not deleting), whose held task has
+  `digest = task_digest`, the same `org` and `name`, a higher `version`, and no
+  `unapproved_origin`.
+  - The id is passed by `read_group_stats` (through `_served`), by `zero_readable_boards` for
+    rows with a benchmark, and by `board_keys.public_answers`. `read_dataset_stats` and dataset
+    rows pass none, so dataset boards keep the rule above.
+  - Aliases are keyed by `org/name` (`names.setdefault`), and `TASKS` (`analyze_queries.py`) gives
+    one key per family, so a history version is named only while no other covered version of its
+    family is aliased.
+  - `drain_public_asks` (`board_keys.py`) registers a board's new `public_inputs` ids and asks
+    again before it answers, so a grant is written only after its watches are registered. The
+    member branch of `public_inputs` now covers Model setups' boards too. A board registered before
+    STA-1039 gains those watches at its next ask.
+  - Migration `20261217_public_analyze_status` captures `custom_benchmarks`,
+    `custom_benchmark_tasks` and the compared `tasks` fields with withdrawal: a change to an id a
+    board watches deletes its grant at commit and asks again. Since revision `7fccea373e13`
+    (`20261221_public_analyze_case_capture`) the `tasks` comparison includes `case_key`. Before it,
+    a case-only change asked again only through the family's new `score_refresh_queue` row, a
+    status input, and the grant stayed until the worker's next answer (scratch PostgreSQL 18,
+    2026-12-21).
 - **The field statistics compare one set of run groups on the tasks they all share.**
   Omnibus tests, the Holm family, rank intervals and tiers, task discrimination, and the
   field's bands and medians run over the compared set (`compared_set` in `analyze_statistics.py`),

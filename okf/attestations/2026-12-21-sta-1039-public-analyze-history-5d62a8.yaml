@@ -40,3 +40,31 @@
   status: pass
   method: "Read the two new sentences ending the 'A live published benchmark names its own history' bullet against analyze_queries.TASKS (board task key o.task_org || '/' || o.task_name, one row per family across versions) and _hidden_tasks (names.setdefault keyed by org/name for every hidden covered task). Rest of the note not re-read."
   details: "Local review finding: a history version keeps its name only while no other covered version of its family stays hidden, since aliases are per family."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:52:49.577794Z"
+  kind: reread
+  status: pass
+  method: "Redesign pass: read the rewritten 'A live published benchmark names its own history' bullet line by line against analyze_stats.public_history and _hidden_tasks, visibility.superseded_version(public=True) (custom_benchmark_tasks for the id, custom_benchmarks under public_benchmark(), held digest = task_digest, same org/name, higher version, no unapproved_origin), the three callers passing an id and read_dataset_stats passing none, analyze_queries.TASKS family key, board_keys.drain_public_asks (expand registers new ids and re-asks; grants only for done = valid - expand), migration 20261217 _SOURCES/_STATUS/settle and new revision 7fccea373e13 (case_key compared), and the scratch PG 18 rehearsal at f10cb31e7a65 vs 7fccea373e13 (case set: grant 1 vs 0 before drain). Rest of the note not re-read."
+  details: "Bullet rewritten from predicates: public_history's three conditions, readers passing an id, per-family alias, registration before answer, withdrawal sources and the new case_key capture with the measured pre-migration behavior."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:53:01.328412Z"
+  kind: reread
+  status: pass
+  method: "Redesign pass: read the Decision sentences on public_history (lines 41-49) against analyze_stats.public_history and visibility.superseded_version(public=True), and the rewritten STA-1039 Rollout paragraph against board_keys.drain_public_asks (expand at :339 registers new ids and re-asks; grants only for done = valid - expand at :372), public_analyze_inputs member branch, migration 20261217 _SOURCES (score_refresh_queue in _STATUS, tasks withdraw) and revision 7fccea373e13, and the scratch rehearsal at f10cb31e7a65 vs 7fccea373e13. Sections after Rollout not re-read."
+  details: "Decision states public_history's conditions; Rollout says denied boards are granted only at their next ask, watches register at that ask, and 7fccea373e13 withdraws case-only changes at commit where before the family's score_refresh_queue row re-asked without withdrawing."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:56:58.883398Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Redesign pass: impact named it because docs_seed/analyze.json changed again (analyze-metrics-hidden-tasks split into short sentences). Read its line 88 STA-1039 sentence against the new paragraph text; it still says the paragraph names how a hidden task shows and lists when a benchmark names an earlier version. Rest of the note not read."
+  details: "No text change needed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:57:01.406137Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Redesign pass: impact named it because analyze-board.md's STA-1039 bullet was rewritten. Searched campaigns.md for carried_trial_clause, superseded and history (lines 63 and 132); this round changed no carry code (visibility.py unchanged since the reread), only analyze-board prose, a pa_tasks capture migration and the guide. Rest of the note not read."
+  details: "No text change needed."

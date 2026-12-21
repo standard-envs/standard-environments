@@ -674,3 +674,39 @@ def test_public_capture_follows_board_access_and_status_inputs() -> None:
     assert {idx.name for idx in state_table.indexes} == {
         "ix_public_analyze_state_selection"
     }
+
+
+@pytest.mark.parametrize(
+    ("step", "fields"),
+    [
+        ("upgrade", "{before}, case_key"),
+        ("downgrade", "{before}"),
+    ],
+)
+def test_a_case_only_task_update_withdraws_at_commit(
+    step: str, fields: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Revision 7fccea373e13 runs 1034ad5e001a's `pa_tasks()` with `case_key` among
+    the compared fields, and its downgrade runs the original body again."""
+    from pathlib import Path
+    from runpy import run_path
+    from types import FunctionType
+
+    from alembic import op
+
+    versions = Path(__file__).parents[1] / "migrations/versions"
+    original = run_path(str(versions / "20261217_public_analyze_status.py"))
+    revision = run_path(str(versions / "20261221_public_analyze_case_capture.py"))
+    ran: list[str] = []
+    monkeypatch.setattr(op, "execute", ran.append)
+    revision[step]()
+    capture = original["_capture"]
+    before, ids = original["_SOURCES"]["tasks"]
+    # The original generator over a copy of its globals, so the module keeps its own.
+    sources = {**original["_SOURCES"], "tasks": (fields.format(before=before), ids)}
+    built = FunctionType(capture.__code__, {**capture.__globals__, "_SOURCES": sources})
+    expected = built("tasks").replace(
+        "CREATE FUNCTION pa_tasks()", "CREATE OR REPLACE FUNCTION pa_tasks()", 1
+    )
+    assert ran == [expected]
+    assert original["_SOURCES"]["tasks"] == (before, ids)
