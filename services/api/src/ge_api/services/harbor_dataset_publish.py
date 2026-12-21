@@ -1115,7 +1115,7 @@ class PostgresDatasetPublisher:
             return await _classify_locked(session, validated, self._storage)
 
     async def _transfer_inventory(
-        self, validated: ValidatedDatasetImport
+        self, validated: ValidatedDatasetImport, *, only: set[str] | None = None
     ) -> dict[str, StoredObject]:
         """Send each declared digest once, including task and component layer files."""
         source = validated.source
@@ -1132,10 +1132,15 @@ class PostgresDatasetPublisher:
         objects = {
             record.digest: record
             for record in validated.manifest.objects
-            if record.digest not in validated.carried_digests
+            if (
+                record.digest in only
+                if only is not None
+                else record.digest not in validated.carried_digests
+            )
         }
         sizes = {key: record.size_bytes for key, record in objects.items()}
-        sizes[validated.manifest_digest] = len(validated.manifest_bytes)
+        if only is None or validated.manifest_digest in only:
+            sizes[validated.manifest_digest] = len(validated.manifest_bytes)
 
         async def send(key: str) -> StoredObject:
             """Treat the envelope header as an independent upload too."""
@@ -1257,8 +1262,6 @@ class PostgresDatasetPublisher:
         if validated.source is None:
             await self._require_declared_objects_present(validated)
             return
-        if not isinstance(self._storage, InventoryStorage):
-            raise InventoryConflict("registered upload storage unavailable")
         manifest = validated.manifest
         remaining = {
             row.digest: row.size_bytes
@@ -1272,9 +1275,20 @@ class PostgresDatasetPublisher:
                 )
         if remaining:
             raise DeferredUploads(set(remaining))
+        await self._check_inventory(validated, repair=False)
+
+    async def _check_inventory(
+        self, validated: ValidatedDatasetImport, *, repair: bool
+    ) -> None:
+        """For a duplicate or license update, repair only missing dependencies."""
+        if self._run_id is None or not isinstance(self._storage, InventoryStorage):
+            raise InventoryConflict("registered upload storage unavailable")
+        manifest = validated.manifest
         inventory = UploadInventory(
             self._storage, self._session_scope, validated.manifest_digest
         )
+        if repair:
+            await inventory.declare(self._run_id, manifest)
         dataset = manifest.dataset
         start_pass(
             "declared_objects_check",
@@ -1282,9 +1296,28 @@ class PostgresDatasetPublisher:
             files=len(manifest.objects) + 1,
         )
         try:
-            pending = await inventory.outstanding(
-                manifest, header_size=len(validated.manifest_bytes)
-            )
+            size = len(validated.manifest_bytes)
+            pending = await inventory.outstanding(manifest, header_size=size)
+            if repair and pending:
+                async with watch_upload(
+                    self._run_id,
+                    validated.manifest_digest,
+                    len(pending),
+                    self._session_scope,
+                ) as progress:
+                    start_pass(
+                        "object_upload",
+                        f"{dataset.name}@{dataset.version}",
+                        files=len(pending),
+                        on_files=progress,
+                    )
+                    await self._transfer_inventory(validated, only=pending)
+                start_pass(
+                    "declared_objects_check",
+                    f"{dataset.name}@{dataset.version}",
+                    files=len(manifest.objects) + 1,
+                )
+                pending = await inventory.outstanding(manifest, header_size=size)
         except FileNotFoundError as exc:
             raise OSError("object disappeared during publication verification") from exc
         except CorruptObject as exc:
@@ -1598,10 +1631,11 @@ class PostgresDatasetPublisher:
     ) -> ImportReport:
         """License-only diff path (ticket 134): upload just the new manifest, then
         re-classify under the final lock before touching the row."""
-        manifest_receipt = await self._storage.put_bytes(
-            validated.manifest_bytes, content_type=MANIFEST_CONTENT_TYPE
-        )
-        _require_receipt(manifest_receipt.digest, validated.manifest_digest)
+        if validated.source is None:
+            manifest_receipt = await self._storage.put_bytes(
+                validated.manifest_bytes, content_type=MANIFEST_CONTENT_TYPE
+            )
+            _require_receipt(manifest_receipt.digest, validated.manifest_digest)
         async with self._session_scope() as session:
             await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
             await _lock_publication_identities(session, validated)
@@ -1733,27 +1767,32 @@ class PostgresDatasetPublisher:
             initial = await self.precheck(validated)
             dataset = validated.manifest.dataset
             name = f"{dataset.name}@{dataset.version}"
-            if validated.sparse and (initial.duplicate or initial.metadata_updated):
-                await self._require_declared_objects_present(validated)
-            if initial.duplicate:
-                return await self.record_terminal(
-                    self._report(
-                        validated,
-                        "duplicate",
-                        private_app_total=initial.private_app_total,
-                    ),
-                    initial.dataset_id,
-                )
-            if initial.metadata_updated:
-                return await self._publish_license_update(validated)
-            files = len(validated.objects)
-            if validated.source is not None:
-                files = (
-                    len(validated.manifest.objects) - len(validated.carried_digests) + 1
-                )
-            elif not validated.sparse:
-                files += tree_file_total(validated.manifest)
             try:
+                if initial.duplicate or initial.metadata_updated:
+                    if validated.source is not None:
+                        await self._check_inventory(validated, repair=True)
+                    elif validated.sparse:
+                        await self._require_declared_objects_present(validated)
+                if initial.duplicate:
+                    return await self.record_terminal(
+                        self._report(
+                            validated,
+                            "duplicate",
+                            private_app_total=initial.private_app_total,
+                        ),
+                        initial.dataset_id,
+                    )
+                if initial.metadata_updated:
+                    return await self._publish_license_update(validated)
+                files = len(validated.objects)
+                if validated.source is not None:
+                    files = (
+                        len(validated.manifest.objects)
+                        - len(validated.carried_digests)
+                        + 1
+                    )
+                elif not validated.sparse:
+                    files += tree_file_total(validated.manifest)
                 async with AsyncExitStack() as stack:
                     if self._run_id is not None and isinstance(
                         self._storage, InventoryStorage
@@ -1781,8 +1820,15 @@ class PostgresDatasetPublisher:
                     uploaded = await self.upload(validated, initial)
                 await self._require_uploaded_inventory(validated, uploaded)
             except InventoryConflict as exc:
+                # Keep adapter paths and URLs out of the receipt.
+                key = str(exc).rpartition(" ")[2]
+                detail = "upload inventory conflict"
+                if key == validated.manifest_digest or any(
+                    row.digest == key for row in validated.manifest.objects
+                ):
+                    detail = f"upload inventory conflict for {key}"
                 raise PublicationRefused(
-                    "publication_conflict", kind="storage", detail=str(exc)
+                    "publication_conflict", kind="storage", detail=detail
                 ) from exc
             async with self._session_scope() as session:
                 await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))

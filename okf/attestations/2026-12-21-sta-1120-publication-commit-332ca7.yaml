@@ -58,3 +58,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for publication, run row, admission, replay, receipts and activity retries. Checked commit hook order, named constraints, upload watch scope and retained report checks. No change to the settlement order, stall deadline, access rules or taxonomy policy. Did not reread unrelated workflows, classification or threat entries."
+- note: "okf/adrs/adr-0077-dataset-publication-commit.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:26:32.589796Z"
+  kind: reread
+  status: pass
+  method: "Checked both existing publication paths against the live inventory gate. Eight tests now cover no-op, repair, repeated deletion and corruption, including the license header. No live writes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:26:33.894320Z"
+  kind: reread
+  status: pass
+  method: "Reread the commit fence and traced duplicate and license preflight through verification and targeted repair. Tested simulated corruption and repeated deletion. Did not recheck unrelated workflow stages."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1120"
+  at: "2026-12-21T23:26:35.225375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for dataset queue, publication, dataset_upload_deferred, heartbeat, generation proof and run link. The commit boundary leaves queue sizing and activity limits unchanged. Did not read unrelated capacity estimates."

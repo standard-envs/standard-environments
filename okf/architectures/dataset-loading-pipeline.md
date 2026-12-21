@@ -392,7 +392,8 @@ imports and replay keep the existing tree upload and cancellation behavior.
 **Publication commit fence ([ADR-0077](../adrs/adr-0077-dataset-publication-commit.md)).**
 After a registered streaming upload the worker compares declarations,
 fresh receipts and live generations for the entire manifest including its
-header. Missing keys defer publication. A changed generation during a read
+header. A duplicate or license-only import repairs missing keys before linking.
+Missing keys after transfer defer publication. A changed generation during a read
 retries. A stable digest or size mismatch refuses the publication.
 
 The publisher checks the run early without a lock. After locking identities,

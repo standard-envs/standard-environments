@@ -1193,10 +1193,8 @@ async def test_publication_fence_links_only_matching_live_run(linked: bool) -> N
     assert list(query.params.values()).count(dataset_id) == 2
 
 
-@pytest.mark.parametrize("bad_receipt", [False, True])
-async def test_registered_gate_precedes_canonical_writes(
-    monkeypatch, bad_receipt
-) -> None:
+@pytest.mark.parametrize("failure", ["missing", "bad_receipt", "corrupt"])
+async def test_registered_gate_precedes_canonical_writes(monkeypatch, failure) -> None:
     """A deleted object defers the run and a false receipt refuses publication."""
     from dataclasses import replace
 
@@ -1221,6 +1219,12 @@ async def test_registered_gate_precedes_canonical_writes(
     scope.return_value.__aenter__.return_value = session
     storage = Mock(spec=InventoryStorage, generation_namespace="bucket")
     storage.available_generations.return_value = {}
+    if failure == "corrupt":
+        from ge_core.storage_stream import CorruptObject
+
+        storage.available_generations.side_effect = CorruptObject(
+            f"private-path {record.digest}"
+        )
     publisher = PostgresDatasetPublisher(
         principal=_principal(),
         storage=storage,
@@ -1233,17 +1237,20 @@ async def test_registered_gate_precedes_canonical_writes(
         "precheck",
         AsyncMock(return_value=PublicationPrecheck(duplicate=False, components=())),
     )
-    receipt = StoredObject(digest=record.digest, size_bytes=3 if bad_receipt else 2)
+    receipt = StoredObject(
+        digest=record.digest, size_bytes=3 if failure == "bad_receipt" else 2
+    )
     monkeypatch.setattr(
         publisher, "upload", AsyncMock(return_value=UploadedDataset((), (), (receipt,)))
     )
     terminal = AsyncMock()
     monkeypatch.setattr(publisher, "record_terminal", terminal)
-    if bad_receipt:
+    if failure != "missing":
         await publisher.publish(validated)
         diagnostic = terminal.await_args.args[0].diagnostics[0]
         assert diagnostic.code == "publication_conflict"
         assert record.digest in diagnostic.detail
+        assert "private-path" not in diagnostic.detail
     else:
         with pytest.raises(DeferredUploads) as pending:
             await publisher.publish(validated)
@@ -1263,8 +1270,6 @@ async def test_final_classification_commits_receipt_and_link_together(
 ) -> None:
     """Cancellation at the commit hook aborts an otherwise successful transaction."""
     from contextlib import asynccontextmanager
-
-    from ge_api.services import harbor_dataset_publish as module
 
     run_id, dataset_id = uuid4(), uuid4()
     validated = _validated_import(with_task=False)
@@ -1317,7 +1322,9 @@ async def test_final_classification_commits_receipt_and_link_together(
         dataset_id=dataset_id,
     )
     monkeypatch.setattr(publisher, "precheck", AsyncMock(return_value=initial))
-    monkeypatch.setattr(module, "_classify_locked", AsyncMock(return_value=final))
+    monkeypatch.setattr(
+        publish_service, "_classify_locked", AsyncMock(return_value=final)
+    )
     create = AsyncMock(return_value=dataset_id)
     update = AsyncMock(return_value=dataset_id)
     monkeypatch.setattr(publisher, "_publish_locked", create)
@@ -1330,3 +1337,78 @@ async def test_final_classification_commits_receipt_and_link_together(
     assert create.await_count == int(outcome in {"new", "cancel"})
     assert update.await_count == int(license_only)
     storage.put_bytes.assert_awaited_once()
+
+
+@pytest.mark.parametrize("license_only", [False, True])
+@pytest.mark.parametrize("case", ["complete", "repair", "still_missing", "corrupt"])
+async def test_registered_shortcut_checks_live_dependencies(
+    monkeypatch: pytest.MonkeyPatch, license_only: bool, case: str
+) -> None:
+    """An existing publication can lose a dependency between two imports."""
+    from dataclasses import replace
+
+    from ge_api.services.dataset_transfers import DeferredUploads
+    from ge_core.ports.storage import InventoryStorage
+    from ge_core.storage_stream import CorruptObject
+
+    record = ObjectRecord(
+        digest=digest_bytes(b"ok"), size_bytes=2, kind="blob", content_type=None
+    )
+    validated = replace(
+        _validated_import(
+            with_task=False,
+            standalone=(ValidatedObjectSnapshot(record, Path("source")),),
+        ),
+        source=Mock(),
+        objects=(),
+    )
+    storage = Mock(spec=InventoryStorage, generation_namespace="bucket")
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=storage,
+        session_scope=_no_session,
+        run_id=uuid4(),
+        allow_legacy_unclassified=True,
+    )
+    pre = PublicationPrecheck(
+        duplicate=not license_only,
+        components=(),
+        dataset_id=uuid4(),
+        metadata_updated=license_only,
+    )
+    monkeypatch.setattr(publisher, "precheck", AsyncMock(return_value=pre))
+    terminal, update, send = AsyncMock(), AsyncMock(), AsyncMock()
+    monkeypatch.setattr(publisher, "record_terminal", terminal)
+    monkeypatch.setattr(publisher, "_publish_license_update", update)
+    monkeypatch.setattr(publisher, "_transfer_inventory", send)
+    missing = {record.digest}
+    if license_only:
+        missing.add(validated.manifest_digest)
+    outcomes = {
+        "complete": [set()],
+        "repair": [missing, set()],
+        "still_missing": [missing, missing],
+        "corrupt": [CorruptObject(f"wrong size for {record.digest}")],
+    }
+    check = AsyncMock(side_effect=outcomes[case])
+    monkeypatch.setattr(publish_service.UploadInventory, "declare", AsyncMock())
+    monkeypatch.setattr(publish_service.UploadInventory, "outstanding", check)
+    if case == "still_missing":
+        with pytest.raises(DeferredUploads):
+            await publisher.publish(validated)
+        terminal.assert_not_awaited()
+        update.assert_not_awaited()
+    else:
+        await publisher.publish(validated)
+        if case == "corrupt":
+            assert terminal.await_args.args[0].status == "refused"
+            update.assert_not_awaited()
+        elif license_only:
+            update.assert_awaited_once()
+        else:
+            assert terminal.await_args.args[0].status == "duplicate"
+    if case in ("repair", "still_missing"):
+        send.assert_awaited_once_with(validated, only=missing)
+    else:
+        send.assert_not_awaited()
+    assert check.await_count == len(outcomes[case])

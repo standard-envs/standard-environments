@@ -36,7 +36,9 @@ Take the existing publication locks and classify again. Commit the canonical
 writes, the receipt and the run's publication ID together. The final run
 update checks requester, manifest, cancellation, completion and any existing
 link. A failed update rolls back the transaction. Duplicate and license-only
-receipts use the same rule. The standalone CLI has no run to link.
+receipts use the same rule. Registered streaming imports check these
+shortcuts first and repair only missing dependencies or a missing header.
+They repeat verification after repair. The standalone CLI has no run to link.
 
 On activity retry, repeat admission, taxonomy and administrator checks.
 Recover the ID only from a matching run and successful receipt. Keep the
