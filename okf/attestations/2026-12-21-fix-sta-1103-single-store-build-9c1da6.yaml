@@ -26,3 +26,9 @@
   status: pass
   method: "Read the ADR against TaskImageBuilder.builder, build, create_builder and build_recipe and build_source_policy; test_an_offline_task_builds_once_into_the_daemon_store and test_an_offline_close_removes_its_tags_and_no_builder pass, test_real_offline_roles_fetch_pinned_base_and_deny_run_network passes both cases on beast; the policy-denial and 51.98 GiB figures are beast spikes; the batch egress rule is from network-topology.md, not re-checked in Terraform."
   details: "New ADR for offline builds on the default builder."
+- note: "okf/adrs/adr-0071-offline-task-builds-on-dockers-builder.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T12:03:30.282697Z"
+  kind: reread
+  status: pass
+  method: "Limits bullet (2026-12-21): read against TaskImageBuilder.build (create_builder skipped for offline_runs) and lane-contract.md's rule that Harbor runs on a machine the lane starts; the rest of the ADR was not re-read."
