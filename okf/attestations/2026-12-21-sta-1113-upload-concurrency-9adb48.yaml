@@ -58,3 +58,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:54:12.251516Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for dataset-loading-pipeline, DatasetPublishWorkflow, upload_concurrency and standalone objects. Only the internal worker pool changed. Did not reread Temporal orchestration in full or reverify deployment schedules."
