@@ -1,0 +1,60 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1113"
+  at: "2026-12-21T19:53:26.109967Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for upload_concurrency, standalone object, harbor_dataset_publish, put_file and layered upload. Checked that changed code is limited to upload scheduling and the setting description. Did not reread the notes in full or revalidate locking, authentication, run submission or gateway deployment."

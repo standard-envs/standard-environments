@@ -127,7 +127,14 @@ for how these sessions prepare Google credentials. The named store's other calls
 still use asyncio's default executor. Local disk work (hashing, staging, materialisation) stays on asyncio's default executor.
 `GE_STORAGE__HTTP_POOL_SIZE` changes the connection pool and the adapter's call
 bound for control-plane clients; it must be positive. SDK retries, the 2-at-once
-directory materialisation bound and `upload_concurrency` are unchanged.
+directory materialisation bound and the default upload limit are unchanged.
+
+`GE_STORAGE__UPLOAD_CONCURRENCY` (default 32) limits concurrent GCS file and
+byte writes on each adapter. Standalone files, layered files and manifests
+share the slots. Callers writing the same digest share one transfer and one
+slot through the presence probe, retries and receipt check. A separate
+semaphore of the same size limits temporary layer copies across tree walks.
+The HTTP pool still limits provider calls independently.
 Dataset publication calls `all_exist` once for all declared digests. GCS checks exact object names in metadata batches of up to 100 requests. Local CAS stats the paths off the event loop. Sparse publication also supplies every declared size. GCS requests `size` in the same batches and local CAS compares the same stat results. Absence or a size mismatch returns false. Incomplete results, malformed required metadata and provider failures surface as errors.
 The shared API plugin-file provider forwards the configured capacity. Plugin
 workers use that capacity with their explicit worker credentials.
