@@ -26,6 +26,7 @@ def test_proxy_omits_retired_models_from_old_and_new_listings():
         proxy_capabilities=None,
         proxy_models=names,
     )
+    saved = names.copy()
     expected = names[3:]
     for catalog in (
         api_proxy.proxy_catalog(key),
@@ -33,4 +34,4 @@ def test_proxy_omits_retired_models_from_old_and_new_listings():
     ):
         assert [m.provider_model_id for m in catalog.models] == expected
         assert catalog.provider_total == 3
-    assert key.proxy_models and len(key.proxy_models) == 6
+    assert key.proxy_models == saved

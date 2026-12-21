@@ -1,27 +1,3 @@
-- note: "okf/architectures/harbor-harness-matrix.md"
-  by: "codex/sta-1070-model-availability"
-  at: "2026-12-21T22:42:06.207947Z"
-  kind: reread
-  status: pass
-  method: "Read catalog construction and per-credential proxy snapshot sections against api_proxy, user_listed_catalog and ModelCatalog. Confirmed no model list in vault.credentials. Inspected Settings guide change only."
-- note: "okf/architectures/oidc-byok-vaulting.md"
-  by: "codex/sta-1070-model-availability"
-  at: "2026-12-21T22:42:06.207947Z"
-  kind: reread
-  status: pass
-  method: "Read catalog construction and per-credential proxy snapshot sections against api_proxy, user_listed_catalog and ModelCatalog. Confirmed no model list in vault.credentials. Inspected Settings guide change only."
-- note: "okf/architectures/zero-display-sync.md"
-  by: "codex/sta-1070-model-availability"
-  at: "2026-12-21T22:42:06.207947Z"
-  kind: reread
-  status: pass
-  method: "Read catalog construction and per-credential proxy snapshot sections against api_proxy, user_listed_catalog and ModelCatalog. Confirmed no model list in vault.credentials. Inspected Settings guide change only."
-- note: "okf/architectures/docs-authoring.md"
-  by: "codex/sta-1070-model-availability"
-  at: "2026-12-21T22:42:06.207947Z"
-  kind: reread
-  status: pass
-  method: "Read catalog construction and per-credential proxy snapshot sections against api_proxy, user_listed_catalog and ModelCatalog. Confirmed no model list in vault.credentials. Inspected Settings guide change only."
 - note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
   by: "codex/sta-1070-model-availability"
   at: "2026-12-21T22:44:04.282329Z"
@@ -40,3 +16,27 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for provider registry, Anthropic, retirement and catalog references. Only Anthropic IDs changed. Did not reread Muse execution instructions."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-1070-model-availability"
+  at: "2026-12-21T23:08:30.371361Z"
+  kind: reread
+  status: pass
+  method: "Read the agent and judge catalog paths against user_listed_catalog, proxy_catalog and ModelCatalog.__post_init__. Updated retirement scope. Did not revisit compaction or gateway pricing."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/sta-1070-model-availability"
+  at: "2026-12-21T23:08:31.761022Z"
+  kind: reread
+  status: pass
+  method: "Checked the CLI API proxy section against stored IDs and proxy_capabilities in store_proxy_catalog and proxy_catalog. Did not reread OIDC login or compute credentials."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1070-model-availability"
+  at: "2026-12-21T23:08:33.226300Z"
+  kind: reread
+  status: pass
+  method: "Checked the vault.credentials publication section against the credential columns and confirmed the model list stays off Zero. Did not reread other publications."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-model-availability"
+  at: "2026-12-21T23:08:34.649823Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides and checked the existing Settings credential paragraph against catalog behavior. Did not reread editor or media instructions."

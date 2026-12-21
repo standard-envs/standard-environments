@@ -221,9 +221,12 @@ from scratch. The selector preserves
 that identity from model discovery through every compatible harness; Harbor
 receives only the job-scoped LiteLLM key.
 
-The shared model catalog removes exact IDs in the provider retirement list
-from fresh and saved choices. Other providers retain their own IDs. Historical
-trial rows keep the names they recorded.
+For new agent and judge choices, `ModelCatalog.__post_init__` in
+`ge_core/ports/model_gateway.py` removes exact provider IDs listed in
+`RETIRED_MODELS` in `ge_cli_core/models/model_providers.py` and subtracts
+the removed entries from `provider_total`. This covers direct Anthropic
+listings, saved host CLI lists and CLI API proxy snapshots. Other providers
+and past trials retain their model names.
 
 The API `model_catalogs.py` service supplies both agent and judge catalogs. It
 selects runnable credentials by provider. The six CLI rows (`codex`,
