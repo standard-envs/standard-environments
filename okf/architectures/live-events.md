@@ -1576,13 +1576,17 @@ authorization and durable evidence rules.
   ```bash
   if systemctl --user disable --now ge-cli-run-followup.timer; then
     units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-    [ ! -L "$units/ge-cli-run-followup.timer" ] || rm "$units/ge-cli-run-followup.timer"
-    systemctl --user daemon-reload && \
+    { [ ! -L "$units/ge-cli-run-followup.timer" ] || rm "$units/ge-cli-run-followup.timer"; } && \
+      systemctl --user daemon-reload && \
       systemctl --user link "$HOME/Projects/general-environments/infra/systemd/user/ge-cli-run-followup.service"
+  else
+    printf '%s\n' 'Timer disable failed; leave the checkout unchanged.' >&2
+    false
   fi
   ```
 
-  Run the follow-up explicitly with `systemctl --user start ge-cli-run-followup.service`.
+  Update the checkout only after this block succeeds. Run the follow-up explicitly with
+  `systemctl --user start ge-cli-run-followup.service`.
 - Stripe's signed Checkout, refund and dispute deliveries move prepaid balances.
   An authorized caller can also use the confirm endpoint after Stripe returns. The
   Settings top-up UI will call it once per return in PR 3b. [ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)
