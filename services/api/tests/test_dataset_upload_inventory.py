@@ -163,3 +163,21 @@ async def test_legacy_or_different_inventory_does_not_reuse() -> None:
     session.scalar.return_value = HEADER
     with pytest.raises(CorruptObject):
         await inventory.declare(uuid4(), _manifest(2))
+
+
+def test_inventory_object_kinds_match_manifest() -> None:
+    """Constrain durable object types to exactly those V1 can emit."""
+    import re
+    from typing import get_args
+
+    from ge_api.db.tables import DatasetUploadObject
+
+    checks = {
+        check.name: str(check.sqltext)
+        for check in DatasetUploadObject.__table__.constraints
+        if isinstance(check, sa.CheckConstraint)
+    }
+    clause = checks["ck_dataset_upload_objects_kind_known"]
+    assert set(re.findall(r"'([^']+)'", clause)) == set(
+        get_args(ObjectRecord.model_fields["kind"].annotation)
+    )

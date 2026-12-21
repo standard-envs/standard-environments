@@ -323,6 +323,8 @@ class PredecessorCheckingPublisher:
         """Resolve after header authentication and before object validation."""
         if target_digest != self.run.manifest_digest:
             raise _invalid("pipeline_manifest_changed")
+        # Replay must authenticate the same pin. Skipping it here could commit
+        # a publication whose mandatory replay already fails, even on a full hit.
         base = await self._resolve(target, target_digest) if use_predecessor else None
         publisher = self.publisher if use_predecessor else self
         if not self.replay and isinstance(self.storage, InventoryStorage):

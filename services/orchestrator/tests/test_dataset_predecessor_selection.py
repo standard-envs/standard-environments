@@ -136,3 +136,42 @@ def test_each_incompatible_predecessor_field_yields_full(
     assert _select_predecessor([candidate], target) is candidate
     setattr(candidate, key, mismatch)
     assert _select_predecessor([candidate], target) is None
+
+
+@pytest.mark.parametrize("replay", [False, True])
+async def test_missing_recorded_pin_fails_before_inventory_or_commit(
+    replay: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Recovery must reject the same invalid pin that would break mandatory replay."""
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock, Mock
+
+    from temporalio.exceptions import ApplicationError
+
+    from ge_api.db.tables import DatasetPipelineRun
+    from ge_api.services.dataset_upload_inventory import UploadInventory
+    from ge_api.services.harbor_dataset_import import ImportLimits
+    from ge_core.ports.storage import InventoryStorage
+    from ge_orchestrator.dataset_predecessor import PredecessorCheckingPublisher
+
+    run = DatasetPipelineRun(
+        run_id=uuid4(),
+        created_at=datetime.now(UTC),
+        manifest_digest=MAPPING,
+        reuse_base_decided=True,
+        reuse_base_dataset_id=uuid4(),
+        reuse_base_manifest_digest="sha256:" + "b" * 64,
+    )
+    scope = Mock(return_value=AsyncMock())
+    missing = Mock()
+    missing.one_or_none.return_value = None
+    scope.return_value.__aenter__.return_value.execute.return_value = missing
+    recovered = AsyncMock(return_value=frozenset({MAPPING}))
+    monkeypatch.setattr(UploadInventory, "recover", recovered)
+    publisher = PredecessorCheckingPublisher(
+        Mock(), scope, Mock(spec=InventoryStorage), ImportLimits(), run, replay
+    )
+    with pytest.raises(ApplicationError, match="pipeline_reuse_base_invalid"):
+        await publisher.prepare_reuse(manifest("2.0.0"), MAPPING)
+    recovered.assert_not_awaited()

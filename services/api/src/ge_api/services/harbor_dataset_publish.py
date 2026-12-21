@@ -119,7 +119,7 @@ from ge_api.services.dataset_cas_generation_proofs import (
     verify_reader,
 )
 from ge_api.services.dataset_upload_alerts import watch_upload
-from ge_api.services.dataset_upload_inventory import UploadInventory
+from ge_api.services.dataset_upload_inventory import InventoryConflict, UploadInventory
 from ge_api.services.harbor_dataset_import import (
     AppRecord,
     DatasetIdentity,
@@ -1654,7 +1654,7 @@ class PostgresDatasetPublisher:
                     )
                     start_pass("object_upload", name, files=files, on_files=on_files)
                     uploaded = await self.upload(validated, initial)
-            except CorruptObject as exc:
+            except InventoryConflict as exc:
                 raise PublicationRefused(
                     "publication_conflict", kind="storage"
                 ) from exc

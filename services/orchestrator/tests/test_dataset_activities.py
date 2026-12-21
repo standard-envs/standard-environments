@@ -3267,7 +3267,9 @@ async def test_publish_records_upload_time_and_keeps_it_on_duplicate_and_replay(
 )
 @pytest.mark.parametrize("reuse_enabled", [False, True])
 @pytest.mark.parametrize("with_taxonomy_report", [False, True])
-@pytest.mark.parametrize("resumable", [False, True])
+@pytest.mark.parametrize(
+    ("resumable", "declared"), [(False, False), (True, False), (True, True)]
+)
 async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -3276,6 +3278,7 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     reuse_enabled: bool,
     with_taxonomy_report: bool,
     resumable: bool,
+    declared: bool,
 ) -> None:
     """Keep run-scoped predecessor checks wired through both activities."""
     from unittest.mock import AsyncMock, Mock
@@ -3301,7 +3304,7 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
         settings = settings.model_copy(update={"dataset_reuse_predecessor": True})
     storage = Mock(spec=InventoryStorage) if resumable else object()
     confirmed = frozenset({_digest(b"saved")})
-    recover = AsyncMock(return_value=confirmed)
+    recover = AsyncMock(return_value=confirmed if declared else None)
     monkeypatch.setattr(UploadInventory, "recover", recover)
     dataset_id = uuid4()
     harbor_name = "enterpriseops/incident-1"
@@ -3395,8 +3398,9 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
         monkeypatch.setattr(PredecessorCheckingPublisher, "_resolve", resolve)
         reuse = await prepare_reuse(manifest, run.manifest_digest)
         assert reuse.taxonomy_required is with_taxonomy_report
-        assert reuse.confirmed == (confirmed if resume else frozenset())
-        assert reuse.predecessor is (None if resume else base)
+        recovered = resume and declared
+        assert reuse.confirmed == (confirmed if recovered else frozenset())
+        assert reuse.predecessor is (base if reuse_enabled and not recovered else None)
         if reuse_enabled:
             resolve.assert_awaited_once_with(manifest, run.manifest_digest)
             assert reuse.publisher is publisher.return_value

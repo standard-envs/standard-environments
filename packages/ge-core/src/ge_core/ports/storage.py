@@ -87,13 +87,14 @@ class InventoryStorage(GenerationVerifiedStorage, Protocol):
     async def available_generations(
         self, expected_sizes: Mapping[str, int]
     ) -> dict[str, int]:
-        """Omit absent keys, raise for wrong sizes or failed provider reads."""
+        """Omit missing keys. Raise CorruptObject for wrong sizes. Propagate errors."""
         ...
 
     def upload_receipts(
         self, record: Callable[[str, int], Awaitable[None]]
     ) -> AbstractContextManager[None]:
-        """Observe verified file and byte uploads within this context only."""
+        """Await record(digest, full_size) even on reuse and propagate its errors.
+        Include tasks spawned within this context."""
         ...
 
 

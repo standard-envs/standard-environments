@@ -395,7 +395,9 @@ and declares the manifest in `dataset_upload_objects`. The worker checkpoints
 distinct object receipts in batches of 500 and flushes the remainder at exit.
 Another attempt at the same manifest in the same bucket checks every live
 generation, including PUTs whose responses never arrived. Only verified
-objects skip local snapshots. A deleted object comes from the retained
+objects skip local snapshots. The run retains its predecessor decision for replay.
+A recovery plan uses only the live inventory to choose reusable objects.
+A deleted object comes from the retained
 envelope even if the predecessor listed it. Recovery still validates the
 current task layers and taxonomy. App-bearing manifests keep full tree
 validation. Replay, dry runs and standalone imports skip inventory recovery.

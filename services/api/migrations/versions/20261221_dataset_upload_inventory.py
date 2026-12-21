@@ -43,6 +43,10 @@ def upgrade() -> None:
             "manifest_digest ~ '^sha256:[0-9a-f]{64}$'", name="manifest_digest_format"
         ),
         sa.CheckConstraint("digest ~ '^sha256:[0-9a-f]{64}$'", name="digest_format"),
+        sa.CheckConstraint(
+            "kind IN ('blob', 'layered_manifest', 'archive', 'evidence', 'diagnostic')",
+            name="kind_known",
+        ),
         sa.CheckConstraint("size_bytes >= 0 AND attempts >= 0", name="nonnegative"),
         sa.CheckConstraint("generation > 0", name="generation_positive"),
         sa.CheckConstraint(

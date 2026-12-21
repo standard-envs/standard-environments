@@ -257,7 +257,7 @@ SHA-256. A failed precondition refuses publication. A recorded proof lets later
 checks compare the live generation and size without a body read. See the
 [dataset loading pipeline](dataset-loading-pipeline.md).
 
-The optional `InventoryStorage` port reports successful byte, file and
+Only GCS implements `InventoryStorage`. Its `upload_receipts` hook reports byte, file and
 layer writes within the caller's upload context. It reports full sizes even
 for deduplicated writes. For recovery, `available_generations` keeps matches
 beside a 404. Wrong sizes, incomplete batches and provider errors still fail.

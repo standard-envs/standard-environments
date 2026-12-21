@@ -27,6 +27,10 @@ _BATCH = 500
 logger = logging.getLogger(__name__)
 
 
+class InventoryConflict(CorruptObject):
+    """A receipt or run binding conflicts with the declared inventory."""
+
+
 class UploadInventory:
     """Track sources by envelope digest. Only proven live generations skip staging."""
 
@@ -63,7 +67,7 @@ class UploadInventory:
                 sa.select(Binding.manifest_digest).where(Binding.run_id == run_id)
             )
             if bound != self.manifest_digest:
-                raise CorruptObject("upload manifest changed")
+                raise InventoryConflict("upload manifest changed")
             for batch in batched(
                 sorted(manifest.objects, key=lambda row: row.digest), _BATCH
             ):
@@ -119,7 +123,7 @@ class UploadInventory:
             if digest not in expected:
                 return  # The envelope header itself is outside its object inventory.
             if size != expected[digest]:
-                raise CorruptObject(f"unexpected receipt size for {digest}")
+                raise InventoryConflict(f"unexpected receipt size for {digest}")
             async with lock:
                 pending.add(digest)
                 if len(pending) >= _BATCH:
@@ -150,7 +154,7 @@ class UploadInventory:
             return None
         sizes = {row.digest: row.size_bytes for row in manifest.objects}
         if declared != len(sizes):
-            raise CorruptObject("upload inventory differs from manifest")
+            raise InventoryConflict("upload inventory differs from manifest")
         live = await self.storage.available_generations(sizes)
         available = frozenset(live)
         if live and not await verify_carried_generations(

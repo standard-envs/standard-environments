@@ -1121,3 +1121,30 @@ async def test_registered_publisher_declares_before_transfer_and_keeps_partial_r
         await publisher.publish(validated)
     assert session.execute.await_count == 3
     assert "UPDATE dataset_upload_objects" in str(session.execute.await_args.args[0])
+
+
+async def test_non_inventory_upload_error_does_not_write_a_terminal_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Inventory receipt checks cannot change legacy storage error handling."""
+    from ge_core.storage_stream import CorruptObject
+
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=AsyncMock(),
+        session_scope=Mock(),
+        allow_legacy_unclassified=True,
+    )
+    record = AsyncMock()
+    monkeypatch.setattr(publisher, "record_terminal", record)
+    monkeypatch.setattr(
+        publisher,
+        "precheck",
+        AsyncMock(return_value=PublicationPrecheck(duplicate=False, components=())),
+    )
+    monkeypatch.setattr(
+        publisher, "upload", AsyncMock(side_effect=CorruptObject("legacy upload"))
+    )
+    with pytest.raises(CorruptObject, match="legacy upload"):
+        await publisher.publish(_validated_import())
+    record.assert_not_awaited()

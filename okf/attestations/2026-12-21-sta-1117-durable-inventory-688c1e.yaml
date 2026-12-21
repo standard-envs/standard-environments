@@ -112,3 +112,39 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched capacity-model for dataset, upload, predecessor and generation. The workflow note explains which inputs skip copies. No capacity settings change. Did not reread the sizing model."
+- note: "okf/adrs/adr-0075-dataset-upload-inventory.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:51:51.140992Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the corrected port and recovery contract against the publisher, activity and pin checks. Reproduced the broad exception mapping and missing kind constraint, ran the new tests, checked offline SQL and tested a missing pin in both publish and replay. No live service run."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:51:51.140992Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the corrected port and recovery contract against the publisher, activity and pin checks. Reproduced the broad exception mapping and missing kind constraint, ran the new tests, checked offline SQL and tested a missing pin in both publish and replay. No live service run."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:51:51.140992Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the corrected port and recovery contract against the publisher, activity and pin checks. Reproduced the broad exception mapping and missing kind constraint, ran the new tests, checked offline SQL and tested a missing pin in both publish and replay. No live service run."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:51:51.140992Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the corrected port and recovery contract against the publisher, activity and pin checks. Reproduced the broad exception mapping and missing kind constraint, ran the new tests, checked offline SQL and tested a missing pin in both publish and replay. No live service run."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:51:51.140992Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the corrected port and recovery contract against the publisher, activity and pin checks. Reproduced the broad exception mapping and missing kind constraint, ran the new tests, checked offline SQL and tested a missing pin in both publish and replay. No live service run."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:51:51.140992Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the corrected port and recovery contract against the publisher, activity and pin checks. Reproduced the broad exception mapping and missing kind constraint, ran the new tests, checked offline SQL and tested a missing pin in both publish and replay. No live service run."

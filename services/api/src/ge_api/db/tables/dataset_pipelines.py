@@ -240,7 +240,7 @@ __all__ = [
 
 
 class DatasetUploadRun(Base):
-    """The immutable envelope and CAS namespace used by one run."""
+    """A run's immutable envelope and current CAS namespace."""
 
     __tablename__ = "dataset_upload_runs"
     __table_args__ = (digest_check("manifest_digest"),)
@@ -260,6 +260,10 @@ class DatasetUploadObject(Base):
     __table_args__ = (
         digest_check("manifest_digest"),
         digest_check("digest"),
+        sa.CheckConstraint(
+            "kind IN ('blob', 'layered_manifest', 'archive', 'evidence', 'diagnostic')",
+            name="kind_known",
+        ),
         sa.CheckConstraint("size_bytes >= 0 AND attempts >= 0", name="nonnegative"),
         sa.CheckConstraint("generation > 0", name="generation_positive"),
         sa.CheckConstraint(
