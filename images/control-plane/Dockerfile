@@ -1,23 +1,15 @@
 # The hosted VM's control plane: API, worker and orchestrator, which open Cloud SQL
-# in-process. Built by scripts/build_hosted_image.py; the base is mirrored into Artifact Registry.
+# in-process. Built by scripts/build_hosted_image.py; its base is the shared runtime.
+ARG BASE
 FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS tailnet
 WORKDIR /build
 COPY app/services/api/scripts/tailnet/ ./
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /ge-tailnet .
 
-FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:cc9dffa47c8294ba9bb795a8dfaeb7b76f2b30acade2c52a461a2999d127eb00
+FROM ${BASE}
 
 ARG GE_CONTENT_VERSION
-ARG GE_APT_PACKAGES
-ARG GE_APT_PLAN_SHA256
-
-RUN --mount=type=bind,source=scripts/hosted_image_apt.sh,target=/opt/ge-apt.sh \
-    /bin/sh /opt/ge-apt.sh install "$GE_APT_PLAN_SHA256" $GE_APT_PACKAGES
-
-# The runtime uid needs a passwd entry and a home: Harbor expands `~` on import.
-RUN groupadd --gid 65532 ge \
-    && useradd --uid 65532 --gid 65532 --home-dir /home/ge --create-home \
-        --shell /usr/sbin/nologin ge
+USER 0:0
 
 # Each listing CLI's newest release at build time (ge_core/baked_clis.py), digest- and
 # version-checked, root-owned; the layer is reused until baked_clis.toml changes.
@@ -32,16 +24,12 @@ COPY stage /stage
 RUN set -eux; \
     pip install --no-cache-dir --require-hashes --requirement /stage/requirements.txt; \
     pip install --no-cache-dir --no-deps /stage/*.whl; \
-    install -D -m 0644 /stage/harbor-wheels.json /opt/ge/harbor-wheels.json; \
     rm -rf /stage; \
     python -c "import ge_api.main, ge_worker.main, ge_orchestrator.main; print('control plane import ok')"
 
 COPY --from=tailnet /ge-tailnet /usr/local/bin/ge-tailnet
-COPY runner-code /opt/ge/runner-code
-ENV GE_RUNNER__CODE_WHEELS_DIR=/opt/ge/runner-code
 # Keep private CLI uploads on Docker's separate in-memory volume.
 ENV GE_CLI_PROXY_SPOOL=/dev/shm
-ENV GE_RUNNER_METADATA=/opt/ge/runner-code/runner-contract.json
 
 COPY app /app
 WORKDIR /app

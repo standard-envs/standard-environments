@@ -1,0 +1,110 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:24:00.288763Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for plugin-run, control-plane, runtime, base and images/plugin-run/Dockerfile; the plugin-run Dockerfile paragraph lists packages/tools and makes no base-image claim, and nothing else in the body depends on plugin-run's base. Did not re-read the note otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:24:02.715511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for plugin-run, control-plane, runtime, base and images/plugin-run/Dockerfile; lines 453-454 say the hosted build can tag an existing plugin-run digest and make no base-image claim. Did not re-read the note otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:24:05.153309Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run-submission, plugin-run, control-plane, runtime, base and images/plugin-run/Dockerfile; no passage names the hosted image build or its base. Did not re-read the note otherwise."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:24:07.551175Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run-submission, plugin-run, control-plane, runtime, base and images/plugin-run/Dockerfile; no passage names the hosted image build or its base. Did not re-read the note otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:24:09.974558Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run-submission, plugin-run, control-plane, runtime, base and images/plugin-run/Dockerfile; the plugin-run passages name workflows and job ids, not the image base. Did not re-read the note otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:24:12.391472Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run-submission, plugin-run, /opt/ge/runner-code, GE_RUNNER__CODE_WHEELS_DIR, runner-contract, control-plane image and base; lines 1229 and 1392 still describe hosted control-plane images carrying /opt/ge/runner-code and its contract, which the runtime base supplies unchanged. Did not re-read the note otherwise."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/research/fastapi-ghsa-f56c-2026-12-05.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:45:33.457900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one CA-refresh parameter row from images/control-plane/Dockerfile to images/runtime/Dockerfile. Searched each note for ca_refresh, CA bundle, ca-certificates, apt, runtime, control-plane and the test file name: the research notes record past package advisory work and only list the test file as their resource/tests; aikido-findings.md lists it as the floor test file and its lockfile/advisory steps are untouched. No floor row, advisory or image statement changed, only the Dockerfile path named in the CA-refresh test. Did not re-read the notes otherwise."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T01:51:09.492109Z"
+  kind: reread
+  status: pass
+  method: "Read decision 6's amended sentences (lines 94-103) against .github/workflows/build-images.yml:84-91 (runtime first; control-plane and plugin-run get --base-ref runtime), .github/workflows/deploy.yml:115 (runtime first) and .github/workflows/deploy.yml:138-142 (payload fields commit, control_plane, web, plugin_run, zero, sidecar, billing_job, alembic_head; no runtime). The rest of the ADR was not re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T02:41:20.414086Z"
+  kind: reread
+  status: unknown
+  method: "Reread sections 4 and 5's changed sentences against scripts/build_hosted_image.py (_stage_runtime requests ge-core extras anthropic-usage and langgraph-runner; _stage_plugin_run archives plugin_paths() and IMAGES['plugin-run'] hashes them through extra_inputs), packages/ge-core/src/ge_core/runner_code.py export_requirements(extras=...), images/plugin-run/Dockerfile (COPY packages/plugins /app/packages/plugins, WORKDIR /app, ENV GE_PLUGINS_ROOT=/app/packages/plugins before claude_plugins install) and the plugin-run content-key tests. The rest of the runbook was not re-read."
+  details: "Retraction: Retracted the 02:41:20 reread because the edited runbook text had not been printed after the edit before recording it."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T02:43:39.083624Z"
+  kind: reread
+  status: unknown
+  method: "Printed and read the edited okf/runbooks/main-vm.md sections 4 and 5 passages after the edit (runtime requirements lines 614-625; plugin-run content key lines 627-631; same /app plugin tree lines 656-662) against scripts/build_hosted_image.py _stage_runtime (extras anthropic-usage and langgraph-runner), _stage_plugin_run (archives plugin_paths()), IMAGES['plugin-run'] (extra_inputs hashes plugin_paths()), _listed_inputs (includes extra_inputs), packages/ge-core/src/ge_core/runner_code.py export_requirements(extras...), and images/plugin-run/Dockerfile lines 94-99 (COPY packages/plugins /app/packages/plugins, WORKDIR /app, ENV GE_PLUGINS_ROOT=/app/packages/plugins before claude_plugins install). The rest of the runbook was not re-read."
+  details: "Retraction: Retracted the 02:43:39 reread after rewriting the runtime/plugin-run sentences to name services/api's ge-core dependency instead of hard-coding the extras."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent10/sta-1059-job-runtime-isolation"
+  at: "2026-12-19T02:44:58.286347Z"
+  kind: reread
+  status: pass
+  method: "Printed and read edited okf/runbooks/main-vm.md lines 612-632 after the edit against scripts/build_hosted_image.py _runtime_ge_core_extras and _stage_runtime (reads services/api/pyproject.toml with tomllib, parses the ge-core requirement with packaging.requirements.Requirement, sorts its extras, and passes them to export_requirements), services/api/pyproject.toml lines 9-13 ge-core[anthropic-usage,langgraph-runner], packages/ge-core/src/ge_core/runner_code.py export_requirements(extras=...), and the already-read images/plugin-run/Dockerfile lines 94-99 (COPY/WORKDIR/ENV before claude_plugins install) and plugin-run content-key tests. The rest of the runbook was not re-read."

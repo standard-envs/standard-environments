@@ -5459,7 +5459,7 @@ upload or a result arriving between the read and prefix removal can still leave
 unknown CAS objects, which the sweep deliberately leaves alone.
 Markers renew on repeated filing; live references protect shared content.
 
-The job runs the `plugin-run` image, this release's control-plane image as root, since
+The job runs the `plugin-run` image, built on this release's shared `runtime` image as root, since
 `--allow-egress` needs a root launcher; the CLI still runs only in the sandbox. The image
 installs every pinned row with run instructions (`pinned_clis --plugins`) under
 `/opt/ge/conversation-clis` and checks each one's version; a row with no archive `member`
