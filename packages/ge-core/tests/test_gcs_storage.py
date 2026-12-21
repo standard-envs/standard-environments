@@ -1012,7 +1012,22 @@ def test_transient_bucket_reload_does_not_repeat_a_successful_list(
         call.kwargs["retry"] is None and call.kwargs["timeout"] == 30
         for call in bucket_requests.call_args_list
     )
-    assert [call.args[0] for call in sleep.call_args_list] == [0.05, 0.05]
+    assert len(sleep.call_args_list) == 2
+    assert all(0 <= call.args[0] <= 0.05 for call in sleep.call_args_list)
+
+
+def test_backoff_delay_jitters_over_the_exponential_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each attempt's ceiling doubles and the delay is drawn across [0, ceiling]."""
+    module = native_gcs_module()
+    drawn: list[tuple[float, float]] = []
+    monkeypatch.setattr(
+        module.random, "uniform", lambda lo, hi: (drawn.append((lo, hi)), hi)[1]
+    )
+    delays = [module._backoff_delay(attempt) for attempt in range(4)]
+    assert drawn == [(0, 0.05), (0, 0.1), (0, 0.2), (0, 0.4)]
+    assert delays == [0.05, 0.1, 0.2, 0.4]
 
 
 @pytest.mark.parametrize(
@@ -1033,9 +1048,12 @@ def test_optional_bucket_reload_failure_leaves_placement_unknown(
         f"/b/{BUCKET}/o",
         *([f"/b/{BUCKET}"] * attempts),
     ]
-    assert [call.args[0] for call in sleep.call_args_list] == [0.05, 0.1, 0.2][
-        : attempts - 1
-    ]
+    ceilings = [0.05, 0.1, 0.2][: attempts - 1]
+    delays = [call.args[0] for call in sleep.call_args_list]
+    assert len(delays) == len(ceilings)
+    assert all(
+        0 <= delay <= ceiling for delay, ceiling in zip(delays, ceilings, strict=True)
+    )
 
 
 @pytest.mark.parametrize(
