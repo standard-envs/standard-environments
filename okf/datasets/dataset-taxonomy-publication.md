@@ -693,9 +693,7 @@ scored rounds; jobs with no submitter pool like any other run and are credited
 "Imported". A successful agent retry, or a run group's slot replacement, retains its
 retry chain's root ordering and can fill the position its failed predecessor never scored. The public
 response projects only display-safe model, quantization, harness, reasoning,
-option, and judge selectors, plus a proxied round's `api_proxy` roles, which its
-public digest covers so it stays apart from a direct round of the same model (absent
-on a direct round, whose digest is unchanged); it does not expose credential or funding-route
+option, and judge selectors; it does not expose credential or funding-route
 fields from that persisted identity. The shared mapper in
 `leaderboard_serialization.py` supplies those public fields and merged judge counts
 for public and private leaderboards; moving it does not change serialized values

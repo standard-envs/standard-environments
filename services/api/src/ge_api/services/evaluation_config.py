@@ -199,7 +199,7 @@ _MISSING = object()
 _PUBLIC_CONFIGURATION_DIGEST_DOMAIN = b"ge.public-evaluation-configuration.v1\0"
 #: Shown beside a configuration, not part of its identity: a level moves as runs land.
 _DISPLAY_ONLY_FIELDS = frozenset({"effective_reasoning_effort"})
-#: The provider a proxied run is recorded under, apart from every direct run.
+#: How a proxied run's provider starts (`api-proxy-agent-openai`).
 API_PROXY_PROVIDER = "api-proxy"
 #: How records stored before 2026-12-21 named a proxied model (`proxy-agent/<model>`).
 LEGACY_PROXY_NAME_PREFIX = "proxy-"
@@ -1400,16 +1400,14 @@ def evaluate_configuration(
     if identity is None:
         return UnrecordedReason.MODEL_IDENTITY_UNPROVEN
     model_provider, model_name = identity
-    api_proxy: dict[str, str] | None = None
     if agent_proxy or judge_proxy:
         roles = "+".join(
             role
             for role, used in (("agent", agent_proxy), ("judge", judge_proxy))
             if used
         )
-        # The model keeps its own name; the proxied roles are a key of their own.
-        api_proxy = {"roles": roles, "provider": model_provider}
-        model_provider = API_PROXY_PROVIDER
+        # The model keeps its own name; the provider keeps each role's pool apart.
+        model_provider = f"{API_PROXY_PROVIDER}-{roles}-{model_provider}"
     safe_options = _safe_options(
         harness,
         config,
@@ -1537,9 +1535,6 @@ def evaluate_configuration(
     }
     if model_quantization is not None:
         document["model_quantization"] = model_quantization
-    if api_proxy is not None:
-        # Absent on a direct run, so its digest does not move.
-        document["api_proxy"] = api_proxy
     if frozen:
         # Absent when none was frozen, so a hosted run's digest does not move.
         document["model_parameters"] = dict(sorted(frozen.items()))

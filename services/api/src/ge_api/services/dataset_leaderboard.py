@@ -94,7 +94,6 @@ _CONFIGURATION_KEYS = (
     "model_quantization",
     "model_parameters",
     "model_load_settings",
-    "api_proxy",
     "harness",
     "harness_version",
     "reasoning_effort",
@@ -190,7 +189,6 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
         _json_optional_string(value["model_quantization"]),
         _json_optional_object(value["model_parameters"]),
         _json_optional_object(value["model_load_settings"]),
-        _json_optional_object(value["api_proxy"]),
         _json_nonempty_string(value["harness"]),
         _json_nonempty_string(value["harness_version"]),
         _json_nonempty_string(value["reasoning_effort"]),
@@ -1681,7 +1679,6 @@ def progress_configuration(
             "model_load_settings": (
                 published_load_settings(document.get("model_load_settings")) or None
             ),
-            "api_proxy": document.get("api_proxy"),
             "harness": document["harness"],
             "harness_version": document["harness_version"],
             "reasoning_effort": document["reasoning_effort"],
@@ -1708,9 +1705,7 @@ def progress_configuration(
             {
                 **configuration.model_dump(
                     mode="json",
-                    # A direct run leaves out `api_proxy`, so its digest does not move.
-                    exclude={"digest", "judges", "credential_source"}
-                    | ({"api_proxy"} if configuration.api_proxy is None else set()),
+                    exclude={"digest", "judges", "credential_source"},
                 ),
                 "environment": document["environment"],
             }

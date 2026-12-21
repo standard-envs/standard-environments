@@ -953,7 +953,7 @@ For a CLI proxy trial the recorder recognizes the agent and judge independently.
 It checks the retained base URL, credential variable and host list against the
 selected CLI channel. The public configuration identifies the proxy roles and
 omits the endpoints and keys. Since 2026-12-21 the roles and the model's reported
-provider sit in an `api_proxy` key under the `api-proxy` provider, and `model_name`
+provider are in `model_provider` (`api-proxy-<roles>-<provider>`), and `model_name`
 is the model's own name; before then the name read `proxy-<roles>/<provider>/<model>`.
 An unrecognized environment still leaves the configuration unresolved.
 

@@ -2485,6 +2485,7 @@ def test_proxy_identity_cannot_join_the_claimed_vendor_round() -> None:
     vendor = resolved_config(trial)
     assert vendor is not None
     setups = {vendor[1]}
+    pools = {(vendor[0]["model_provider"], vendor[0]["model_name"])}
     roles = {
         (True, False): "agent",
         (False, True): "judge",
@@ -2494,16 +2495,16 @@ def test_proxy_identity_cannot_join_the_claimed_vendor_round() -> None:
         result = resolved_config(trial, agent_proxy=agent, judge_proxy=judge)
         assert result is not None
         model, digest = result
-        assert model["model_provider"] == "api-proxy"
-        # The model keeps its own name, as every page shows it; the roles stand apart.
+        # The model keeps its own name, as every page shows it; the provider names
+        # the proxied roles, so no (provider, model) pool joins two of them.
         assert model["model_name"] == vendor[0]["model_name"]
-        assert model["api_proxy"] == {
-            "roles": role,
-            "provider": vendor[0]["model_provider"],
-        }
+        assert model["model_provider"] == (
+            f"api-proxy-{role}-{vendor[0]['model_provider']}"
+        )
         setups.add(digest)
+        pools.add((model["model_provider"], model["model_name"]))
     assert len(setups) == 4
-    assert "api_proxy" not in vendor[0]
+    assert len(pools) == 4
 
 
 @pytest.mark.parametrize(
@@ -2552,7 +2553,7 @@ def test_direct_proxy_records_cli_channels_without_endpoint_identity(agent, judg
         judge_credential_provider=CredentialProvider.ANTHROPIC if judge else None,
     )
     assert result is not None and result[1]
-    assert result[0]["model_provider"] == "api-proxy"
+    assert result[0]["model_provider"].startswith("api-proxy-")
     assert ".example" not in json.dumps(result[0])
 
 
@@ -2569,9 +2570,8 @@ def test_antigravity_proxy_uses_the_recorded_cli_protocol(override):
     )
     assert result is not None
     record, digest = result
-    assert record["model_provider"] == "api-proxy"
+    assert record["model_provider"] == "api-proxy-agent-openai"
     assert record["model_name"] == "gpt-5"
-    assert record["api_proxy"] == {"roles": "agent", "provider": "openai"}
     assert digest
     trial["agent_info"]["model_info"]["name"] = "other"
     assert resolved_config(trial, agent_proxy=True) is None
