@@ -118,6 +118,7 @@ from ge_api.routers import (
 from ge_api.routers import (
     studio_control as studio_control_router,
 )
+from ge_api.services import dataset_upload_alerts
 from ge_api.services.analyze_rebuild import ask_owed_beside, set_rebuild_starter
 from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.authoring import (
@@ -345,6 +346,7 @@ async def _ports_lifespan(
                 TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive,
                 COMMAND_CHANNEL: command_wakes.receive,
                 SITE_COUNTS_CHANNEL: site_counts.receive,
+                dataset_upload_alerts.CHANNEL: dataset_upload_alerts.receive,
                 CATALOG_SEARCH_CHANGED_CHANNEL: catalog_search.receive_changed,
                 CATALOG_SEARCH_READY_CHANNEL: catalog_search.receive_ready,
                 LIVE_CHANNEL: _receive_live_change,

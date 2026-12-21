@@ -391,6 +391,17 @@ concurrency, not which objects the next activity attempt revisits.
 
 **Cold GCS verification on frontiercs-2 (#2910).** The 1.0.1 inventory has 22,053 unique digests and 14.77 GB. A cold one-file delta at that size needs about 35,488 media ranges. A read-only Beast sample of 48 small and 12 one-MiB ranges estimates about 58 minutes of serial media time. An isolated 4,096-object, 256 MiB fixture with 20 ms simulated range latency took 93.93 seconds serial and 7.73 seconds with 16 readers. Applying that observed ratio to the Beast sample estimates 4 minutes 47 seconds of media time at 16-way, plus metadata and database work. Both figures used 16 readers. The pass at its default width of 32 has not been timed. The estimate depends on available bandwidth and provider latency. Warm generation proofs skip the body reads at the integrity gate.
 
+**Upload stall alerts ([ADR-0074](../adrs/adr-0074-dataset-upload-stalls.md)).**
+During a pipeline run's `object_upload`, 60 seconds without another completed
+file triggers one `dataset_upload` warning on Beast. The API receives
+`ge_dataset_upload_alerts` on its shared PostgreSQL listener and emits a
+CRITICAL line for the existing monitoring policy. Search by run UUID and
+manifest digest. Compare `files` with the attempt total and `last_progress`
+with the worker log. A new receipt rearms the deadline and logs `recovered`.
+An interrupted stall ends with `stopped`. The alert ends with the upload
+attempt, including on cancellation, so the time between attempts is quiet.
+If the API listener was disconnected, use the worker log for that interval.
+
 **Reading a slow publish (#2909, #2910).** The run row's `stage` does not move inside a long activity, so the dataset worker's log carries the counts. On beast, read them with `journalctl --user -u ge-dataset-orchestrator --grep publish_progress`. Each line is `publish_progress run=<run id> dataset=<name> stage=<pass> state=<started|running|done|stopped> files=<done>/<total> elapsed_s=<seconds to three decimal places>` (`ge_core/publish_progress.py`). Filter by `run=`, because nothing stops two runs of one dataset being active at once. A `running` line follows the first file or task that finishes 30 seconds or more after the previous line, so a pass that finishes neither logs no `running` line. On success, the publish activity stores the completed upload duration in `dataset_pipeline_runs.upload_seconds` alongside the publication ID. A duplicate or replay preserves that value.
 
 The passes are `dataset_curate`, then inside `publish` `import_object_check` (declared objects read and hashed from the envelope), `import_snapshot` (task and component trees copied), `import_object_copy` (objects outside any tree), `object_upload` and `declared_objects_check` (one full-set CAS query). `dataset_curate` logs `files=<done>` with no total, which is unknown until the walk ends, plus `tasks=<done>/<total>`. Its `dataset` is the catalog id; the other passes use `name@version`. `publish` logs `object_upload` when it reaches the upload stage and `declared_objects_check` when it checks the declared inventory. A duplicate and a license-only update upload nothing, in the worker and the CLI alike. A sparse duplicate or license-only update still logs `declared_objects_check`. Full replay logs the import passes. A retried `curate` that re-verifies an existing envelope logs `dataset_curate` again. `stopped` means the pass ended without finishing.

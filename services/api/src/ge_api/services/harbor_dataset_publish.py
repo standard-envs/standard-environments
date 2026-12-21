@@ -124,6 +124,7 @@ from ge_api.services.dataset_cas_generation_proofs import (
     verify_carried_generations,
     verify_reader,
 )
+from ge_api.services.dataset_upload_alerts import watch_upload
 from ge_api.services.harbor_dataset_import import (
     AppRecord,
     DatasetIdentity,
@@ -1634,8 +1635,11 @@ class PostgresDatasetPublisher:
             files = len(validated.objects)
             if not validated.sparse:
                 files += tree_file_total(validated.manifest)
-            start_pass("object_upload", name, files=files)
-            uploaded = await self.upload(validated, initial)
+            async with watch_upload(
+                self._run_id, validated.manifest_digest, files, self._session_scope
+            ) as on_files:
+                start_pass("object_upload", name, files=files, on_files=on_files)
+                uploaded = await self.upload(validated, initial)
             await self._require_declared_objects_present(validated)
             async with self._session_scope() as session:
                 await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))

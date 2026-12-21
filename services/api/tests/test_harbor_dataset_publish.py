@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Never
@@ -933,3 +934,137 @@ async def test_publish_bounds_standalone_workers_and_orders_receipts() -> None:
     assert [item.digest for item in uploaded.objects] == sorted(
         item.record.digest for item in objects
     )
+
+
+async def test_pipeline_upload_alerts_once_per_stall_and_rearms_after_progress(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A live upload can stop advancing twice without an activity restart."""
+    from ge_core.publish_progress import end_pass, file_done
+
+    run_id = uuid4()
+    validated = _validated_import()
+    session = AsyncMock(spec=AsyncSession)
+    scope = Mock()
+    scope.return_value = AsyncMock()
+    scope.return_value.__aenter__.return_value = session
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=AsyncMock(),
+        session_scope=scope,
+        run_id=run_id,
+        allow_legacy_unclassified=True,
+    )
+    monkeypatch.setattr(
+        publisher,
+        "precheck",
+        AsyncMock(return_value=PublicationPrecheck(duplicate=False, components=())),
+    )
+    loop = asyncio.get_running_loop()
+    deadlines: list[tuple[Callable[[], None], Mock]] = []
+    schedule = loop.call_later
+
+    def capture(delay, callback, *args, **kwargs):
+        """Hold the one-minute deadline and leave other timers alone."""
+        if delay == 60:
+            handle = Mock()
+            deadlines.append((callback, handle))
+            return handle
+        return schedule(delay, callback, *args, **kwargs)
+
+    monkeypatch.setattr(loop, "call_later", capture)
+
+    async def stalled(*args):
+        """Drive the upload through two stalls and an interrupted attempt."""
+        assert len(deadlines) == 1
+        deadlines[0][0]()
+        deadlines[0][0]()
+        await asyncio.sleep(0)
+        assert session.execute.await_count == 1
+        file_done()
+        await asyncio.sleep(0)
+        assert len(deadlines) == 2
+        deadlines[1][0]()
+        await asyncio.sleep(0)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(publisher, "upload", stalled)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await publisher.publish(validated)
+    finally:
+        end_pass()
+    assert deadlines[-1][1].cancel.called
+    from ge_api.services import dataset_upload_alerts as alerts
+
+    caplog.set_level("INFO", logger=alerts.__name__)
+    for call in session.execute.await_args_list:
+        params = list(call.args[0].compile().params.values())
+        channel, payload = params
+        assert channel == alerts.CHANNEL
+        alerts.receive(None, 0, channel, payload)
+    delivered = [
+        alerts.UploadNotice.model_validate_json(
+            list(call.args[0].compile().params.values())[1]
+        ).state
+        for call in session.execute.await_args_list
+    ]
+    assert delivered == ["stalled", "recovered", "stalled", "stopped"]
+    lines = [
+        r
+        for r in caplog.records
+        if r.name == alerts.__name__ and r.levelname == "CRITICAL"
+    ]
+    assert len(lines) == 2
+    assert all(
+        str(run_id) in r.message and validated.manifest_digest in r.message
+        for r in lines
+    )
+    assert "files=0/" in lines[0].message
+    assert "files=1/" in lines[1].message
+
+
+async def test_upload_progress_and_cancellation_disarm_deadlines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Progress on a filesystem thread and scope exit cancel the old deadlines."""
+    from ge_api.services import dataset_upload_alerts as alerts
+
+    loop = asyncio.get_running_loop()
+    schedule = loop.call_later
+    timers = []
+
+    def capture(delay, callback, *args, **kwargs):
+        """Retain the scheduled handles for each successive receipt."""
+        timer = schedule(delay, callback, *args, **kwargs)
+        if delay == 60:
+            timers.append(timer)
+        return timer
+
+    monkeypatch.setattr(loop, "call_later", capture)
+    scope = Mock()
+    with pytest.raises(asyncio.CancelledError):
+        async with alerts.watch_upload(uuid4(), OTHER_DIGEST, 20, scope) as progress:
+            assert progress is not None
+            for count in range(1, 10):
+                await asyncio.to_thread(progress, count)
+                progress(count)
+            raise asyncio.CancelledError
+    assert len(timers) == 10
+    assert all(timer.cancelled() for timer in timers)
+    scope.assert_not_called()
+
+
+async def test_upload_alert_delivery_failure_preserves_publication_outcome(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An unavailable notification connection cannot fail the transfer."""
+    from ge_api.services import dataset_upload_alerts as alerts
+
+    monkeypatch.setattr(alerts, "STALL_SECONDS", 0)
+    scope = Mock(side_effect=OSError("connection lost"))
+    async with alerts.watch_upload(uuid4(), OTHER_DIGEST, 1, scope):
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+    assert "Dataset upload notice failed" in caplog.text
+    assert scope.call_count == 2
