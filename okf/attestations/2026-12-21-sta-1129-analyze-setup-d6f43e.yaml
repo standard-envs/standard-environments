@@ -33,3 +33,17 @@
   status: unknown
   method: "Dependency-only: Searched zero-display-sync.md for the changed leaderboard components; did not reread the full note."
   details: "The grouping opening and comparison navigation timing changed; Zero storage and refusal rules did not."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T22:27:43.528048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched benchmark-builder.md for task-qa.md, Evidence group and grouping; did not reread the full note."
+  details: "Task QA grouping documentation changed; benchmark-builder behavior did not."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T22:27:56.702065Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched task-qa-comparisons.md for task-qa.md, Evidence group and grouping; did not reread the full note."
+  details: "Task QA grouping documentation changed; comparison behavior did not."
