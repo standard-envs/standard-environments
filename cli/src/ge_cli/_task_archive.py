@@ -17,7 +17,7 @@ from urllib.parse import quote
 import httpx
 
 from ge_cli import _push
-from ge_cli_core.repo_manifest import LAUNCHER
+from ge_cli_core.repo_manifest import LAUNCHER, authored_package_task
 
 _CHUNK_BYTES = 64 * 1024
 _DIR_MODE = 0o755
@@ -260,6 +260,11 @@ def _restore_package(content: Path) -> Path:
         return content
     package = content.parent / "package"
     launcher.rename(package)
+    declaration = content / "task.toml"
+    raw = declaration.read_bytes()
+    authored = authored_package_task(raw)
+    if authored != raw:
+        declaration.write_bytes(authored)
     task = package / "task"
     if task.exists():
         for override in task.rglob("*"):

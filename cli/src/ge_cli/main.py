@@ -852,7 +852,7 @@ def _push_one(
 ) -> tuple[dict[str, Any], dict[str, object] | None]:
     """Check and upload one task, printing its link and state; returns the upload's
     answer and the gate document to trust it with (None without `--trust`)."""
-    bundle = _push.pack(task_dir, package=True) if package else _push.pack(task_dir)
+    bundle = _push.pack(task_dir, package=package)
     reasons = _push.unsafe_reasons(task_dir, bundle, _push.key_prefix(login.key), allow)
     if reasons:
         raise _refusal(reasons)
@@ -901,7 +901,7 @@ def _push_one(
             skipped=frozenset({"quality"}),
         )
         evidence = gate.document()
-        if _push.pack(task_dir) != bundle:
+        if _push.pack(task_dir, package=package) != bundle:
             raise _push.PushRefused(
                 "task files changed while the gate ran; nothing uploaded"
             )

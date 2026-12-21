@@ -32,7 +32,7 @@ and append endpoints, passing the task ID and Harbor digest from each upload.
 Creation takes the first batch and uses the website's primary label defaults
 unless the caller supplies keys. An existing private benchmark keeps its labels
 and other members. The CLI skips public destinations. Each committed launcher
-package (ADR-0072) contributes one task. The connected repository still owns
+package (ADR-0073) contributes one task. The connected repository still owns
 membership after its next successful import.
 
 Uploads and benchmark requests commit separately. A failed upload or trust

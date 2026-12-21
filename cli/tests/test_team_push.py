@@ -189,9 +189,13 @@ def test_committed_packages_round_trip_without_local_state(tmp_path):
     (root / "task/local").write_text("private")
     (root / "start.sh").write_text("edited")
     (tmp_path / "cases/retired/task").mkdir(parents=True)
+    (tmp_path / "se.toml").write_text(
+        'schema=1\n[tasks]\nroot="stale"\nkind="team-package"'
+    )
     packages = _push.push_targets([tmp_path])
     assert list(packages) == [root]
     with _push.staged(root, packages[root]) as task:
+        assert b"# se-team-package-sha256=" in (task / "task.toml").read_bytes()
         bundle = _push.pack(task, package=True)
     archive = tmp_path / "task.tar.gz"
     archive.write_bytes(bundle)

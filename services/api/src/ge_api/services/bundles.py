@@ -87,7 +87,7 @@ from ge_cli_core.harbor.task_instruction import (
     has_required_instruction,
 )
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
-from ge_cli_core.repo_manifest import LAUNCHER
+from ge_cli_core.repo_manifest import LAUNCHER, package_version
 from ge_cli_core.team import TEAM_HARNESS, linked_path, plugin_sources
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import REQUIRED_TASK_FILES, OpenedBundle, derive_bundle, parse_view
@@ -748,15 +748,24 @@ def version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:
         return original
     prefixes = tuple(f"{source}/" for source in plugin_sources(original))
     package = any(entry.path == f"{LAUNCHER}/start.sh" for entry in entries)
-    if not prefixes and not package:
+    if package:
+        original = package_version(
+            original,
+            (
+                (entry.path, entry.digest)
+                for entry in entries
+                if entry.path != "task.toml"
+                and entry.digest is not None
+                and not entry.directory
+            ),
+        )
+    if not prefixes:
         return original
     # Harbor versions content. Legacy tar strips executable bits that layers retain.
     files = [
         replace(entry, mode=REGULAR_MODE) if entry.mode != REGULAR_MODE else entry
         for entry in entries
-        if not entry.directory
-        and entry.path != "task.toml"
-        and (package or entry.path.startswith(prefixes))
+        if not entry.directory and entry.path.startswith(prefixes)
     ]
     if not files:
         return original

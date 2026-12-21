@@ -33,6 +33,7 @@ from ge_cli_core.repo_manifest import (
     RepoManifest,
     WorkflowManifest,
     package_names,
+    package_version,
     parse_manifest,
 )
 
@@ -200,7 +201,7 @@ def _collection_path(path: Path, relative: str, field: str) -> Path:
     return candidate
 
 
-def _collection(path: Path) -> RepoManifest | None:
+def _collection(path: Path) -> tuple[RepoManifest | None, str]:
     """Select a committed collection when the author declares one."""
     for name in MANIFEST_NAMES:
         manifest = _collection_path(path, name, name)
@@ -214,8 +215,31 @@ def _collection(path: Path) -> RepoManifest | None:
             continue
         except ManifestInvalid as exc:
             raise PushRefused(f"{name}: {exc}") from exc
-        return collection
-    return None
+        if collection.tasks and collection.tasks.kind == "team-package":
+            revision = (
+                subprocess.run(
+                    ["git", "rev-parse", "--verify", "HEAD"],
+                    cwd=path,
+                    capture_output=True,
+                )
+                .stdout.decode()
+                .strip()
+            )
+            committed = subprocess.run(
+                ["git", "cat-file", "blob", f"{revision}:./{name}"],
+                cwd=path,
+                capture_output=True,
+            )
+            if not revision or committed.returncode:
+                raise PushRefused(f"commit {name} with the packages before pushing")
+            pinned = parse_manifest(committed.stdout)
+            if not pinned.tasks or pinned.tasks.kind != "team-package":
+                raise PushRefused(
+                    f"commit the package mapping in {name} before pushing"
+                )
+            return pinned, revision
+        return collection, ""
+    return None, ""
 
 
 @dataclass(frozen=True)
@@ -226,12 +250,22 @@ class Package:
     blobs: list[tuple[str, str, str]]
 
 
-def _packages(repo: Path, root: Path, manifest: RepoManifest) -> dict[Path, Package]:
+def _packages(
+    repo: Path, root: Path, manifest: RepoManifest, revision: str
+) -> dict[Path, Package]:
     """Read the committed tree once so a local install never becomes an upload."""
     collection = manifest.tasks
     assert collection is not None
     listing = subprocess.run(
-        ["git", "--literal-pathspecs", "ls-tree", "-rz", "HEAD", "--", collection.root],
+        [
+            "git",
+            "--literal-pathspecs",
+            "ls-tree",
+            "-rz",
+            revision,
+            "--",
+            collection.root,
+        ],
         cwd=repo,
         capture_output=True,
     )
@@ -270,6 +304,7 @@ def staged(path: Path, package: Package | None) -> Iterator[Path]:
         for _, _, sha in package.blobs:
             requests.write(f"{sha}\n".encode())
         requests.seek(0)
+        digests = []
         with subprocess.Popen(
             ["git", "cat-file", "--batch"],
             cwd=package.repo,
@@ -290,10 +325,15 @@ def staged(path: Path, package: Package | None) -> Iterator[Path]:
                     raise PushRefused("the task unpacks past what the server accepts")
                 dest = root / relative
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(git.stdout.read(size))
+                body = git.stdout.read(size)
+                dest.write_bytes(body)
+                if name != "task.toml":
+                    digests.append((name, "sha256:" + hashlib.sha256(body).hexdigest()))
                 if git.stdout.read(1) != b"\n":
                     raise PushRefused(f"incomplete Git blob for {name}")
                 dest.chmod(int(mode, 8) & 0o777)
+        task = root / "task.toml"
+        task.write_bytes(package_version(task.read_bytes(), digests))
         yield root
 
 
@@ -310,11 +350,11 @@ def push_targets(paths: list[Path]) -> dict[Path, Package | None]:
         if (path / "task.toml").is_file():
             found[path] = None
             continue
-        manifest = _collection(path)
+        manifest, revision = _collection(path)
         if manifest and manifest.tasks:
             root = _collection_path(path, manifest.tasks.root, "tasks.root")
             if manifest.tasks.kind == "team-package":
-                found.update(_packages(path, root, manifest))
+                found.update(_packages(path, root, manifest, revision))
                 continue
             path = root
         for folder, children, files in os.walk(path):

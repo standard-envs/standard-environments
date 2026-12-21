@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0072: Keep the launcher with a committed team task"
+title: "ADR-0073: Keep the launcher with a committed team task"
 description: "CLI push and GitHub import select the same files from a launcher package."
 resource: "packages/ge-cli-core/src/ge_cli_core/repo_manifest.py"
 tags: [adr, harbor, evaluations, teams]
@@ -20,7 +20,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1071"
 ---
 
-# ADR-0072: Keep the launcher with a committed team task
+# ADR-0073: Keep the launcher with a committed team task
 
 [STA-1071](https://linear.app/standard-environments/issue/STA-1071) needs
 one collection manifest. A launcher can prepare a plugin from files already

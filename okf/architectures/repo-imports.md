@@ -115,7 +115,10 @@ task under `team/launcher/task/`. Pull restores these paths. Both readers
 omit top-level jobs, .env and .eval-venv, and separate the package gate file.
 An untrusted CLI push accepts a missing solution folder. Hosted image validation
 still applies to the Harbor view. The version stamp includes all package files
-except task.toml itself, which Harbor already hashes. The importer keeps the
+except task.toml itself, which Harbor already hashes. CLI push and the API
+derive the same `se-team-package-sha256` comment from sorted paths and their
+content digests. Pull removes that stamp and any following plugin stamp.
+The CLI reads the manifest and the blobs from one revision. The importer keeps the
 commit listing and manifest in `repo_import_trees`. Reuse also requires the
 same manifest digest so changing the mapping takes effect.
 
