@@ -187,6 +187,39 @@ def effort_log_field(spec: str) -> tuple[str, tuple[str, ...]]:
     return match.group(1), tuple(match.group(2).split("."))
 
 
+# https://platform.claude.com/docs/en/about-claude/model-deprecations
+# Exact IDs only. A proxy can also serve aliases that belong to the operator.
+RETIRED_MODELS: Mapping[CredentialProvider, frozenset[str]] = MappingProxyType(
+    {
+        CredentialProvider.ANTHROPIC: frozenset(
+            {
+                "claude-1.0",
+                "claude-1.1",
+                "claude-1.2",
+                "claude-1.3",
+                "claude-instant-1.0",
+                "claude-instant-1.1",
+                "claude-instant-1.2",
+                "claude-2.0",
+                "claude-2.1",
+                "claude-3-sonnet-20240229",
+                "claude-3-opus-20240229",
+                "claude-3-haiku-20240307",
+                "claude-3-5-sonnet-20240620",
+                "claude-3-5-sonnet-20241022",
+                "claude-3-5-haiku-20241022",
+                "claude-3-7-sonnet-20250219",
+                "claude-opus-4-20250514",
+                "claude-sonnet-4-20250514",
+                "claude-opus-4-1-20250805",
+                "claude-sonnet-4-5-20250929",
+                "claude-sonnet-4-5",
+            }
+        )
+    }
+)
+
+
 @dataclass(frozen=True)
 class ModelProvider:
     """One provider, on every axis the platform asks about it."""
