@@ -356,7 +356,7 @@ def _pull(docker: str, remote: str, platform: str | None) -> PullEvidence | None
         finally:
             deadline.cancel()
             code = proc.wait()
-    if expired.is_set():
+    if expired.is_set() and code:
         raise subprocess.TimeoutExpired(cmd, _PULL_TIMEOUT_SECONDS)
     if code:
         raise subprocess.CalledProcessError(code, cmd)
@@ -1773,7 +1773,7 @@ async def run_phase(
                     observe_registry,
                     staged_pulls,
                     _source_build_pull_plan(job_dir, approved_refs, job_id=job_id),
-                    unobserved=bool(used - set(staged_images.values())),
+                    unobserved=bool(used - {*staged_images, *staged_images.values()}),
                 )
             except Exception:  # noqa: BLE001 -- unknown, never a failed phase
                 logger.warning("registry pull bytes not collected", exc_info=True)

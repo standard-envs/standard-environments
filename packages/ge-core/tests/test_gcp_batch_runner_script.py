@@ -8,7 +8,9 @@ import subprocess
 import sys
 import textwrap
 from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -32,12 +34,13 @@ from ge_core.gcp_batch.manifest import (
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.gcp_batch.runner import (
+    _DOCKER_INFO_FORMAT,
     PhaseSetupError,
     _load_secret_from_env,
     resolve_job_config,
     run_phase,
 )
-from ge_core.gcp_batch.usage import PhaseUsage
+from ge_core.gcp_batch.usage import PhaseUsage, UsageSampler
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.layer_manifest import put_run_tree
 from ge_core.models.credential import CredentialMaterial
@@ -803,7 +806,8 @@ def test_stage_images_pulls_then_tags_under_the_local_name(tmp_path: Path) -> No
     fake.chmod(0o755)
     remote = "us-east1-docker.pkg.dev/p/ge/ge-minimal@sha256:" + "a" * 64
     stage_images({"ge-minimal:0.1.0": remote}, docker=str(fake))
-    assert log.read_text().splitlines()[1:] == [
+    assert log.read_text().splitlines() == [
+        f"info --format {_DOCKER_INFO_FORMAT}",
         f"pull {remote}",
         f"tag {remote} ge-minimal:0.1.0",
     ]
@@ -821,7 +825,10 @@ def test_stage_images_never_tags_onto_a_digest_reference(tmp_path: Path) -> None
     digest = "sha256:" + "b" * 64
     remote = f"us-east1-docker.pkg.dev/p/ge/mcp-atlas-env@{digest}"
     stage_images({f"mcp-atlas-env:0.2.0@{digest}": remote}, docker=str(fake))
-    assert log.read_text().splitlines()[1:] == [f"pull {remote}"]
+    assert log.read_text().splitlines() == [
+        f"info --format {_DOCKER_INFO_FORMAT}",
+        f"pull {remote}",
+    ]
 
 
 _CONTAINERD_INFO = '[["driver-type","io.containerd.snapshotter.v1"]]\tlinux/x86_64'
@@ -907,7 +914,9 @@ def test_stage_images_reads_an_up_to_date_pull_as_a_verified_zero(
         _REMOTE,
     ]
     fake, _ = _fake_docker(tmp_path, info=_CONTAINERD_INFO, pull=lines)
-    [pull] = stage_images({"sidecar:1": _REMOTE}, docker=str(fake))
+    pulls = stage_images({"sidecar:1": _REMOTE}, docker=str(fake))
+    assert pulls is not None
+    [pull] = pulls
     assert pull is not None and pull.layers == frozenset()
 
 
@@ -972,7 +981,7 @@ def test_stage_images_has_no_evidence_when_docker_info_times_out(
     def hung_info(args, **kwargs):
         """Time out only the `docker info` call."""
         if args[1] == "info":
-            raise subprocess.TimeoutExpired(args, kwargs.get("timeout"))
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
         return real_run(args, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "run", hung_info)
@@ -3230,7 +3239,7 @@ async def _run_transfer_phase(
         observe_registry=observe,
         net_dev=lambda: next(readings),
         collect_image_digests=lambda _dir, _refs, **_kw: {},
-        usage=_Sampled(),
+        usage=cast(UsageSampler, _Sampled()),
     )
     usage = PhaseUsage.model_validate_json(
         await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
@@ -3336,8 +3345,8 @@ def test_main_observes_registry_pulls_as_the_vm_service_account(
             phase=kwargs["phase"],
             status=RunStatus.SUCCEEDED,
             output_digest="sha256:" + "0" * 64,
-            started_at="2026-12-21T00:00:00Z",
-            finished_at="2026-12-21T00:00:01Z",
+            started_at=datetime(2026, 12, 21, tzinfo=UTC),
+            finished_at=datetime(2026, 12, 21, 0, 0, 1, tzinfo=UTC),
         )
 
     credentials = object()
@@ -3353,10 +3362,17 @@ def test_main_observes_registry_pulls_as_the_vm_service_account(
     monkeypatch.setattr(runner, "run_phase", fake_run_phase)
     monkeypatch.setattr(objects, "GcsNamedObjectStore", lambda *_a, **_k: object())
     monkeypatch.setattr(google.auth, "default", lambda: (credentials, "p"))
+
+    def credentials_token(given):
+        """Record the credentials the resolver was built with."""
+        used.append(given)
+        return lambda: None
+
     monkeypatch.setattr(
-        registry.RegistryImageResolver, "_credentials_token",
-        staticmethod(lambda given: used.append(given) or (lambda: None)),
-    )  # fmt: skip
+        registry.RegistryImageResolver,
+        "_credentials_token",
+        staticmethod(credentials_token),
+    )
     monkeypatch.setattr(
         registry.RegistryImageResolver, "observed_layer_bytes", observed
     )
@@ -3366,3 +3382,73 @@ def test_main_observes_registry_pulls_as_the_vm_service_account(
     got = asyncio.run(captured["observe_registry"]([]))
     assert got.by_region == {"us-east1": 1}
     assert used == [credentials, (True, [])]
+
+
+def test_stage_images_keeps_a_pull_that_finished_as_its_deadline_fired(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A deadline that fires after the pull exited 0, before it is cancelled, kills
+    nothing and is no timeout, as `subprocess.run(timeout=...)` returned success."""
+    import threading
+
+    from ge_core.gcp_batch import runner
+
+    class LateTimer:
+        """Fires its function when cancelled: the deadline lost the race."""
+
+        def __init__(self, _seconds, function) -> None:
+            """Hold *function* until `cancel`."""
+            self.function = function
+
+        def start(self) -> None:
+            """Arm nothing."""
+
+        def cancel(self) -> None:
+            """Fire now, after the pull's output ended."""
+            self.function()
+
+    monkeypatch.setattr(threading, "Timer", LateTimer)
+    fake, _ = _fake_docker(tmp_path, info=_CONTAINERD_INFO, pull=_qa_pull(_REMOTE))
+    pulls = runner.stage_images({"sidecar:1": _REMOTE}, docker=str(fake))
+    assert pulls == [_staged_pull((_LAYER_B, _LAYER_C))]
+
+
+async def test_a_lock_naming_the_staged_local_image_is_observed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Harbor's lock may name an image by its `manifest.images` key, which staging
+    pulled and tagged, so a cached staging pull stays a verified zero."""
+
+    async def observe(_evidence):
+        """Staging saw only cached layers."""
+        return _observed({})
+
+    local = "us-east1-docker.pkg.dev/p/ge/sidecar:1"
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.runner._lock_ar_refs", lambda *_a, **_k: {local}
+    )
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    manifest = manifest.model_copy(update={"images": {local: _REMOTE}})
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: [_staged_pull(())],
+        observe_registry=observe,
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
+        usage=cast(UsageSampler, _Sampled()),
+    )
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert usage.registry_pull_bytes == 0
