@@ -298,17 +298,21 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    (`compute-usage-metering.md`); a missing file records nothing and fails nothing.
    `PhaseUsage` (`gcp_batch/usage.py`) also carries optional `cas_read_bytes`,
    `registry_pull_bytes`, `registry_pull_bytes_by_region`, `net_rx_bytes`, and
-   `net_tx_bytes` fields normalized before field coercion so missing, negative, or
+   `net_tx_bytes` fields normalized before field coercion so missing, negative,
+   out-of-range (`> 2**63 - 1`, PostgreSQL `BIGINT` bound), or
    malformed values (including floats, booleans, or null regional entries) become
    `None` without dropping unrelated phase data or measured zeros, while retaining
    consistent single-field payloads and clearing both `registry_pull_bytes` and
-   `registry_pull_bytes_by_region` to `None` on malformed, negative, or conflicting
-   registry totals/sums; alongside pure raw `/proc/net/dev` helpers (`vm_net_bytes`,
+   `registry_pull_bytes_by_region` to `None` on malformed, negative, out-of-range, or
+   conflicting registry totals/sums; alongside pure raw `/proc/net/dev` helpers (`vm_net_bytes`,
    `read_net_dev`, `net_dev_delta`) that skip `lo`, `docker*`, `br-*`, `veth*`, malformed
    rows, and newly appearing or missing NICs without a baseline, and clamp per-counter
    resets to zero, other virtual or overlay interfaces (`tun*`, `virbr*`, etc.) may
    still be included, so these raw NIC sums cannot independently establish a billable
-   pull or Cloud NAT bytes, and runner/worker wiring ships separately.
+   pull or Cloud NAT bytes. STA-987 stores the four VM-reported scalar totals on
+   `compute_usage_measurements` at close as untrusted observations only and emits no
+   transfer events or charges (STA-987-AUTH). STA-988 owns collecting these phase
+   transfer counters, and VM transfer billing awaits an authenticated source.
    `RegistryImageResolver.observed_layer_bytes` (`gcp_batch/registry.py`, STA-984)
    prices Artifact Registry pulls only from what one image store reported fetching in
    one phase: Docker's 12-hex layer IDs or BuildKit's full blob digests, one
