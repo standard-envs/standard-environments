@@ -308,6 +308,8 @@ it.each(["pick", "closed"] as const)("skips benchmark evidence while %s blocks s
 it("keeps an open precreate evidence read alive when blocked and the evidence key changes", async () => {
   localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "standard");
   localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["comparison", null]));
+  vi.mocked(modelGroups.fetchModelGroupDefault).mockResolvedValue({ audience: "custom", settings_ids: {} });
+  /** Build one completed execution row for the precreate fixture. */
   const execution = (id: string) => ({ run_id: id, job_id: `${id}-job`, task_id: `${id}-task`, task_name: id,
     trial_id: `${id}-trial`, model: "gpt-6-luna", harness: "codex", version: "1", status: "completed", created_at: "2026-10-30" });
   const overBudget = { max_selected_runs: 1,
@@ -342,9 +344,14 @@ it("keeps an open precreate evidence read alive when blocked and the evidence ke
   );
   localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "models");
   window.dispatchEvent(new Event("ge-leaderboard-grouping"));
+  /** Find the Model groups start-evidence query in the client cache. */
+  const modelsQuery = () => queryClient.getQueryCache().findAll({ predicate: (query) => query.queryKey[0] === "task-qa-start-evidence" && query.queryKey[4] === true })[0];
+  await waitFor(() => expect(modelsQuery()?.state.status).toBe("success"));
+  expect(modelsQuery()!.state.data).toBeDefined();
   await waitFor(() => expect(within(screen.getByRole("region", { name: "Choose conversation evidence" })).getByRole("button", { name: "Create conversation" })).toBeEnabled());
   expect(screen.queryByText("Loading benchmark tasks…")).not.toBeInTheDocument();
   expect(created()).toHaveLength(0);
+  vi.mocked(modelGroups.fetchModelGroupDefault).mockResolvedValue({ audience: null, settings_ids: {} });
 });
 
 it("shows handoff errors only in conversations that came from Analyze", async () => {
