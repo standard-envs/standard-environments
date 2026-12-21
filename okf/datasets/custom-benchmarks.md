@@ -1973,7 +1973,7 @@ The Leaderboard tab has `Grouping: Standard | Model groups`. Choosing a button r
 it for that viewer and benchmark in the browser's storage, along with the opening audience
 and setup ID (`ge.leaderboard-grouping:<user>:<owner kind>:<owner id>`,
 `web/src/lib/leaderboard-grouping.ts`). A later visit or reload keeps the choice when that
-opening identity is unchanged; a different opening audience or setup ID uses the new default.
+opening identity is unchanged. A different opening audience or setup ID uses the new default.
 An older unscoped choice yields to a successful opening read. The URL neither carries nor overrides the
 choice: an old link's `leaderboard_grouping` is ignored, and Back and Forward no longer switch
 it. The trade-off of browser storage over a database row: the choice does not follow the
@@ -1984,10 +1984,12 @@ Standard otherwise. `GET /custom-benchmarks/{id}/leaderboard/model-groups/defaul
 which (`audience` `custom`, or null for Standard) and names the saved setup (`settings_ids`,
 empty with no setup, so the panel subscribes to its stored page at once) with indexed reads under the benchmark's
 read access, skipping the settings read's task, harness and model scans (on production
-2026-11-01: 14–31 ms against 0.51–0.79 s on a 258-task benchmark). The page asks once per
-visit, so a later save never swaps the open view; a failed read uses a remembered choice, or
-opens Standard when there is none. A choice made while the read is pending takes effect and
-is associated with the answer when it arrives. Standard's
+2026-11-01: 14–31 ms against 0.51–0.79 s on a 258-task benchmark).
+`useOpeningAudience` keeps the initial answer for that mounted view, viewer and owner.
+Another mount can request it again. A failed read uses the remembered choice, or
+Standard when there is none. A switch during the read takes effect immediately and
+is saved with the opening identity if the read succeeds while the view stays open.
+After a failure or an early exit the choice remains unscoped. Standard's
 comparison groups, URLs, ranks, sorts and evidence keep their existing behavior.
 
 Both Standard's saved groups and Model groups compare only current members' task families
