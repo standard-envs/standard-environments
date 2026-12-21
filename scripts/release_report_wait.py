@@ -64,7 +64,11 @@ def _subscribe(token: str) -> Subscribe:
     from google.oauth2.credentials import Credentials
 
     client = SubscriberClient(credentials=Credentials(token))
-    return client.subscribe
+    # Without this the stream reports its end while a report's callback still runs,
+    # which the wait would read as a broken stream (pubsub's _shutdown, 2.42.0).
+    return lambda subscription, callback: client.subscribe(
+        subscription, callback, await_callbacks_on_shutdown=True
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

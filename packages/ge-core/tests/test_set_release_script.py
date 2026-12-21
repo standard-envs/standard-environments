@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -22,8 +23,6 @@ REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
 BUCKET = "general-envs-poc-20260824-main-vm-release"
 TOKEN = "ya29.fake-deployer-token"
 REPORTS = "projects/general-envs-poc-20260824/subscriptions/ge-dev-main-release-reports"
-# A hand release's own copy of the reports; Deploy reads REPORTS (release_events.tf).
-OPERATOR_REPORTS = f"{REPORTS}-operator"
 
 
 def _release(commit: str, digest: str) -> str:
@@ -87,6 +86,22 @@ cat "$FAKE_VM/report-$generation" 2>/dev/null || {
 FAKE_UV = """#!/usr/bin/env bash
 printf '%s\\n' "$3" "$5" >"$FAKE_VM/uv-args"
 exec "$(dirname "$0")/wait-report" "${@:6}"
+"""
+
+
+# Every storage request carries a deadline; one without fails the run.
+DEADLINE_CURL = """#!/usr/bin/env bash
+[[ " $* " == *" --max-time "* ]] || { echo "curl without --max-time: $*" >&2; exit 2; }
+exec "$REAL_CURL" "$@"
+"""
+
+# A call naming $FAKE_STALL never answers, so only its deadline ends it (curl's 28).
+STALLING_CURL = """#!/usr/bin/env bash
+if [[ "$*" == *"$FAKE_STALL"* ]]; then
+  [[ " $* " != *" --max-time "* ]] || exit 28
+  exec sleep 30
+fi
+exec "$REAL_CURL" "$@"
 """
 
 
@@ -188,6 +203,8 @@ def vm(tmp_path: Path) -> Iterator[VM]:
     (bin_dir / "gcloud").chmod(0o755)
     (bin_dir / "wait-report").write_text(FAKE_WAIT)
     (bin_dir / "wait-report").chmod(0o755)
+    (bin_dir / "curl").write_text(DEADLINE_CURL)
+    (bin_dir / "curl").chmod(0o755)
     (root / "reports").write_text(REPORTS)
     env = {
         **os.environ,
@@ -198,19 +215,21 @@ def vm(tmp_path: Path) -> Iterator[VM]:
         "GE_STORAGE_URL": f"http://127.0.0.1:{server.server_address[1]}",
         "GE_RELEASE_TIMEOUT_SECONDS": "30",
         "GE_RELEASE_WAIT": str(bin_dir / "wait-report"),
+        "REAL_CURL": str(shutil.which("curl")),
+        # Deploy's run, which waits on the VM's report; a hand release unsets it.
+        "GE_RELEASE_READER": "deployer",
     }
-    env.pop("GE_RELEASE_READER", None)
     yield VM(bucket, env)
     stop_http_server(server, stop, thread)
 
 
-def _run(vm: VM, release: str) -> subprocess.CompletedProcess[str]:
+def _run(vm: VM, release: str, timeout: int = 30) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["bash", str(SCRIPT), "ge-dev-main", "us-east1-b", BUCKET, release],
         env=vm.env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=timeout,
     )
 
 
@@ -272,16 +291,8 @@ def test_a_failed_restart_is_tried_again_on_exit(vm: VM) -> None:
     assert _sequence(vm) == [STOP, "upload", RESTART, "wait", RESTART]
 
 
-@pytest.mark.parametrize(
-    ("reader", "subscription"), [(None, OPERATOR_REPORTS), ("deployer", REPORTS)]
-)
-def test_deploy_and_a_hand_release_each_wait_on_their_own_subscription(
-    vm: VM, reader: str | None, subscription: str
-) -> None:
-    """Waiters on one subscription split its reports and ack the ones they skip, so
-    Deploy (GE_RELEASE_READER=deployer) and a hand release each read their own copy."""
-    if reader is not None:
-        vm.env["GE_RELEASE_READER"] = reader
+def test_deploy_waits_on_the_subscription_the_vm_metadata_names(vm: VM) -> None:
+    """Deploy (GE_RELEASE_READER=deployer) is the one reader of the VM's reports."""
     vm.set_state(_release("1111111", "b"), "1111111 healthy")
     vm.bucket.next_report = "2222222 healthy"
 
@@ -289,7 +300,42 @@ def test_deploy_and_a_hand_release_each_wait_on_their_own_subscription(
 
     assert done.returncode == 0, done.stderr
     waits = (Path(vm.env["FAKE_VM"]) / "waits").read_text().splitlines()
-    assert waits == [f"{subscription} --timeout 30 --generation {vm.bucket.generation}"]
+    assert waits == [f"{REPORTS} --timeout 30 --generation {vm.bucket.generation}"]
+
+
+def test_a_hand_release_writes_and_restarts_the_agent_and_waits_on_no_report(
+    vm: VM,
+) -> None:
+    """Waiters sharing a subscription ack the reports each skips, and only Deploy may
+    read the VM's, so a hand release reads no metadata and waits on nothing."""
+    del vm.env["GE_RELEASE_READER"]
+    (Path(vm.env["FAKE_VM"]) / "reports").unlink()
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 0, done.stderr
+    assert _sequence(vm) == [STOP, "upload", RESTART]
+    assert done.stdout.strip() == (
+        f"set-release: wrote 2222222 as generation {vm.bucket.generation};"
+        " a hand release waits on no report"
+    )
+
+
+def test_a_storage_request_that_stalls_ends_at_its_deadline_and_restarts_the_agent(
+    vm: VM,
+) -> None:
+    """The agent is stopped across the write, so a stalled write must end and reach
+    the exit that starts the agent again."""
+    bin_dir = Path(vm.env["PATH"].split(":", 1)[0])
+    (bin_dir / "curl").write_text(STALLING_CURL)
+    vm.env["FAKE_STALL"] = "/upload/"
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+
+    done = _run(vm, _release("2222222", "a"), timeout=10)
+
+    assert done.returncode != 0
+    assert _sequence(vm) == [STOP, RESTART]
 
 
 def test_a_stop_that_waits_out_the_pass_lock_writes_and_waits_without_a_restart(
@@ -420,9 +466,7 @@ def test_a_new_release_is_written_and_its_healthy_report_succeeds(vm: VM) -> Non
     assert done.stdout.strip() == "2222222 healthy"
     assert vm.bucket.writes == [_release("2222222", "a")]
     waits = (Path(vm.env["FAKE_VM"]) / "waits").read_text().splitlines()
-    assert waits == [
-        f"{OPERATOR_REPORTS} --timeout 30 --generation {vm.bucket.generation}"
-    ]
+    assert waits == [f"{REPORTS} --timeout 30 --generation {vm.bucket.generation}"]
     # The token reaches the waiter in its environment, never its argv.
     assert (Path(vm.env["FAKE_VM"]) / "wait-token").read_text() == TOKEN
 
@@ -437,9 +481,7 @@ def test_the_default_wait_outlasts_an_apply_and_its_stop_graces(vm: VM) -> None:
 
     assert done.returncode == 0, done.stderr
     waits = (Path(vm.env["FAKE_VM"]) / "waits").read_text().splitlines()
-    assert waits == [
-        f"{OPERATOR_REPORTS} --timeout 900 --generation {vm.bucket.generation}"
-    ]
+    assert waits == [f"{REPORTS} --timeout 900 --generation {vm.bucket.generation}"]
 
 
 def test_a_vm_whose_metadata_names_no_report_subscription_writes_nothing(

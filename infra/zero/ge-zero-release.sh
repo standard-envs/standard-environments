@@ -15,13 +15,15 @@ pubsub="${GE_PUBSUB_URL:-https://pubsub.googleapis.com}"
 retry="${GE_ZERO_RELEASE_RETRY_SECONDS:-30}"
 # One-shot deadline for a slot to log that it listens: the start_period its healthcheck gave it.
 ready_seconds="${GE_ZERO_READY_SECONDS:-600}"
+# One-shot deadlines for each request, and for a held pull past the server's own hold (unmeasured).
+request_seconds=30 pull_seconds=120
 nft_bin="${GE_NFT_BIN:-$(command -v nft 2>/dev/null || echo /usr/sbin/nft)}"
 lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
 stale_marker="$(dirname "$lock_file")/ge-zero-stale-standby"
 stale_marker_checked=0
 retry_pass=0
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  readonly config_dir data_dir md storage pubsub retry ready_seconds nft_bin lock_file stale_marker
+  readonly config_dir data_dir md storage pubsub retry ready_seconds request_seconds pull_seconds nft_bin lock_file stale_marker
 fi
 
 # Acquire an exclusive advisory lock on open file descriptor 9.
@@ -33,11 +35,14 @@ acquire_lock() {
   fi
 }
 
+# Every curl the agent makes, ending at the one-shot deadline $1 (Code 11), so no request waits without end.
+request() { local seconds="$1"; shift; curl --max-time "$seconds" "$@"; }
+
 # Read one instance attribute from the GCE metadata service.
-attribute() { curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }
+attribute() { request "$request_seconds" -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }
 
 # Print this VM account's access token from the metadata server.
-access_token() { curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/service-accounts/default/token" | jq -er .access_token; }
+access_token() { request "$request_seconds" -fsS -H 'Metadata-Flavor: Google' "$md/instance/service-accounts/default/token" | jq -er .access_token; }
 
 # The token as a header line for curl's -H @<(...), so it stays out of the process list.
 bearer() { printf 'Authorization: Bearer %s\n' "$1"; }
@@ -49,14 +54,14 @@ report() {
   echo "ge-zero-release: $1"
   message="$(jq -cn --arg data "$(printf '%s' "$1" | base64 -w0)" '{messages: [{data: $data, attributes: {vm: "zero"}}]}')"
   topic="$(attribute ge-release-report-topic)" && [ -n "$topic" ] && token="$(access_token)" \
-    && curl -fsS --max-time 30 -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' --data "$message" \
+    && request "$request_seconds" -fsS -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' --data "$message" \
       "$pubsub/v1/$topic:publish" >/dev/null 2>&1 \
     || { echo "ge-zero-release: could not publish the report to ${topic:-ge-release-report-topic}" >&2; retry_pass=1; }
 }
 
 # Block on this VM's release subscription until zero.json is written, and ack what came; 1 when a call failed.
 wait_for_change() {
-  local subscription="" token body ids
+  local subscription="" token body ids rc
   subscription="$(attribute ge-release-changes)" && [ -n "$subscription" ] \
     || { echo "ge-zero-release: metadata names no ge-release-changes subscription" >&2; return 1; }
   # The server holds each pull until a message arrives or its own bound passes, then this asks again (ADR-0011).
@@ -65,12 +70,12 @@ wait_for_change() {
   # is the server-held wait batch_events.py makes in production (live-events.md), not a timer.
   while :; do
     token="$(access_token)" || return 1
-    body="$(curl -fsS -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' \
-      --data '{"maxMessages":1000}' "$pubsub/v1/$subscription:pull")" || return 1
+    body="$(request "$pull_seconds" -fsS -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' \
+      --data '{"maxMessages":1000}' "$pubsub/v1/$subscription:pull")" || { rc=$?; [ "$rc" = 28 ] && continue; return 1; }
     ids="$(jq -c '[.receivedMessages[]?.ackId]' <<<"$body")" || return 1
     [ "$ids" = '[]' ] || break
   done
-  curl -fsS -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' \
+  request "$request_seconds" -fsS -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' \
     --data "$(jq -cn --argjson ids "$ids" '{ackIds: $ids}')" "$pubsub/v1/$subscription:acknowledge" >/dev/null \
     || echo "ge-zero-release: could not ack $subscription; the wake comes again" >&2
 }
@@ -355,10 +360,12 @@ slot_ready() {
   fi
   started="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$name" 2>/dev/null)" || return 1
   # The slot's own port answers only once it listens, which its log, rotated since, may no longer say.
-  # Review note (local review, 2026-12-19), shown invalid: --max-time 5 is a one-shot deadline (CLAUDE.md
+  # Review note (local review, 2026-12-19), shown invalid: the 5 s read is a one-shot deadline (CLAUDE.md
   # Code 11), not a cap; it bounds one read under the swap lock, as serves and REQUEST_SECONDS do in ge-release.sh.
-  curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:$(slot_port "$1")/keepalive" 2>/dev/null && return 0
+  request 5 -fsS -o /dev/null "http://127.0.0.1:$(slot_port "$1")/keepalive" 2>/dev/null && return 0
   # Opened by exec so $! names the stream, which grep leaves running once it has the line.
+  # Review note (PR 4210, 2026-12-21), shown invalid: the pinned @rocicorp/zero 1.12.0 logs this line,
+  # `${this.id} listening at` (http-service.js:52) with id `zero-dispatcher` (zero-dispatcher.js:11).
   exec {fd}< <(exec timeout "$ready_seconds" docker logs --follow --since "${started#* }" "$name" 2>&1)
   grep -qF 'zero-dispatcher listening' <&"$fd" && rc=0
   exec {fd}<&-
@@ -768,9 +775,9 @@ apply_read() {
   local bucket registry project token body status image attempt release running parsed commit
   bucket="$(attribute ge-zero-release-bucket)" || return 0
   registry="$(attribute ge-zero-registry)" || return 0
-  project="$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0
+  project="$(request "$request_seconds" -fsS -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0
   token="$(access_token)" || return 0
-  body="$(curl -sS --max-time 30 -w '%{http_code}' -H @<(bearer "$token") "$storage/storage/v1/b/$bucket/o/zero.json?alt=media")" || return 0
+  body="$(request "$request_seconds" -sS -w '%{http_code}' -H @<(bearer "$token") "$storage/storage/v1/b/$bucket/o/zero.json?alt=media")" || return 0
   status="${body: -3}" body="${body%???}"
   # 404: nothing is released yet, and the first write wakes this agent.
   [ "$status" = 404 ] && { retry_pass=0; return 0; }

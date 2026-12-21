@@ -144,7 +144,7 @@ resource "google_compute_instance" "zero" {
       ge-startup-hash         = sha256(jsonencode(local.zero_boot_metadata[each.key]))
       # Read on every pass, not at boot: the agent's wake and its report, and set-zero-release.sh's wait.
       ge-release-changes      = try(google_pubsub_subscription.release_changes["zero"].id, "")
-      ge-release-reports      = try(google_pubsub_subscription.release_reports["zero-deployer"].id, "")
+      ge-release-reports      = try(google_pubsub_subscription.release_reports["zero"].id, "")
       ge-release-report-topic = try(google_pubsub_topic.release_reports["ge-dev-main"].id, "")
     },
     local.zero_boot_metadata[each.key],

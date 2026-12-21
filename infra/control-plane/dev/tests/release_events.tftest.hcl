@@ -20,6 +20,15 @@ override_resource {
   }
 }
 
+override_resource {
+  target          = google_service_account.deployer
+  override_during = plan
+  values = {
+    email = "ge-dev-deployer@test.iam.gserviceaccount.com"
+    name  = "projects/test/serviceAccounts/ge-dev-deployer@test.iam.gserviceaccount.com"
+  }
+}
+
 run "release_events_follow_the_vms" {
   command = plan
   variables {
@@ -69,30 +78,26 @@ run "release_events_contract" {
   }
   assert {
     condition = (
-      google_pubsub_subscription.release_reports["main-deployer"].filter == "attributes.vm = \"main\""
-      && google_pubsub_subscription.release_reports["main-operator"].filter == "attributes.vm = \"main\""
-      && google_pubsub_subscription.release_reports["zero-deployer"].filter == "attributes.vm = \"zero\""
-      && google_pubsub_subscription.release_reports["zero-operator"].filter == "attributes.vm = \"zero\""
+      google_pubsub_subscription.release_reports["main"].filter == "attributes.vm = \"main\""
+      && google_pubsub_subscription.release_reports["zero"].filter == "attributes.vm = \"zero\""
     )
     error_message = "A wait on one VM never takes the other VM's report."
   }
   assert {
     condition = (
-      google_pubsub_subscription.release_reports["main-deployer"].name == "ge-dev-main-release-reports"
-      && google_pubsub_subscription.release_reports["main-operator"].name == "ge-dev-main-release-reports-operator"
-      && google_pubsub_subscription.release_reports["zero-deployer"].name == "ge-dev-zero-release-reports"
-      && google_pubsub_subscription.release_reports["zero-operator"].name == "ge-dev-zero-release-reports-operator"
+      google_pubsub_subscription.release_reports["main"].name == "ge-dev-main-release-reports"
+      && google_pubsub_subscription.release_reports["zero"].name == "ge-dev-zero-release-reports"
     )
-    error_message = "The set scripts read the metadata's subscription for Deploy and that name with -operator for a hand release."
+    error_message = "Deploy reads each VM's reports on the subscription its metadata names."
   }
   assert {
     condition = (
-      toset(keys(google_pubsub_subscription_iam_member.release_reports_readers)) == toset(["main-deployer", "main-operator", "zero-deployer", "zero-operator"])
-      && google_pubsub_subscription_iam_member.release_reports_readers["zero-operator"].member == var.operator_impersonator_member
-      && google_pubsub_subscription_iam_member.release_reports_readers["zero-operator"].subscription == "ge-dev-zero-release-reports-operator"
-      && google_pubsub_subscription_iam_member.release_reports_readers["main-deployer"].subscription == "ge-dev-main-release-reports"
-      && google_pubsub_subscription_iam_member.release_reports_readers["main-deployer"].role == "roles/pubsub.subscriber"
+      toset(keys(google_pubsub_subscription_iam_member.release_reports_readers)) == toset(["main", "zero"])
+      && google_pubsub_subscription_iam_member.release_reports_readers["zero"].member == "serviceAccount:ge-dev-deployer@test.iam.gserviceaccount.com"
+      && google_pubsub_subscription_iam_member.release_reports_readers["zero"].subscription == "ge-dev-zero-release-reports"
+      && google_pubsub_subscription_iam_member.release_reports_readers["main"].subscription == "ge-dev-main-release-reports"
+      && google_pubsub_subscription_iam_member.release_reports_readers["main"].role == "roles/pubsub.subscriber"
     )
-    error_message = "Deploy and the operator releasing by hand each read only their own copy of a VM's reports."
+    error_message = "Deploy alone reads a VM's reports; no other waiter shares its subscription."
   }
 }
