@@ -15,10 +15,12 @@ CHECK = "ck_tasks_public_fork_lineage"
 PREVIOUS = run_path(str(Path(__file__).with_name("20261208_member_access_keys.py")))[
     "TASK_KEYS"
 ]
+ANCHOR = "        OR EXISTS (SELECT 1 FROM task_run_returns x"
+if PREVIOUS.count(ANCHOR) != 1:
+    raise RuntimeError("Expected exactly one task_run_returns clause in task_key_rows")
 TASK_KEYS = PREVIOUS.replace(
-    "        OR EXISTS (SELECT 1 FROM task_run_returns x",
-    "        OR t.visibility = 'public_fork'\n"
-    "        OR EXISTS (SELECT 1 FROM task_run_returns x",
+    ANCHOR,
+    f"        OR t.visibility = 'public_fork'\n{ANCHOR}",
 )
 
 
