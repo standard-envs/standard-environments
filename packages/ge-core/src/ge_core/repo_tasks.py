@@ -105,35 +105,29 @@ def folder_files(
 ) -> FolderFiles:
     """Split one folder's listing into the bundle's files, the gate result (kept out so
     re-running the gate makes no new version) and the links and submodules."""
-    if package is not None:
-        entries = [
-            replace(entry, path=dest)
-            for entry in entries
-            if entry.kind != "tree"
-            and (
-                dest := entry.path
-                if entry.path == evidence
-                else package.package_path(entry.path)
-            )
-            is not None
-        ]
-    blobs = [
-        entry
-        for entry in entries
-        if entry.kind == "blob" and entry.mode in REGULAR_MODES
-    ]
-    gate = next((entry for entry in blobs if entry.path == evidence), None)
-    skipped = tuple(
-        entry.path
-        for entry in entries
-        if entry.kind == "commit"
-        or (entry.kind == "blob" and entry.mode not in REGULAR_MODES)
-    )
-    return FolderFiles(
-        files=tuple(entry for entry in blobs if entry is not gate),
-        evidence=gate,
-        skipped=skipped,
-    )
+    gate = None
+    files = []
+    skipped = []
+    for entry in entries:
+        if entry.kind not in {"blob", "commit"}:
+            continue
+        if (
+            entry.path == evidence
+            and entry.kind == "blob"
+            and entry.mode in REGULAR_MODES
+        ):
+            gate = entry
+            continue
+        if package is not None:
+            dest = package.package_path(entry.path)
+            if dest is None:
+                continue
+            entry = replace(entry, path=dest)
+        if entry.kind == "commit" or entry.mode not in REGULAR_MODES:
+            skipped.append(entry.path)
+        else:
+            files.append(entry)
+    return FolderFiles(tuple(files), gate, tuple(skipped))
 
 
 class StorePointer(BaseModel):

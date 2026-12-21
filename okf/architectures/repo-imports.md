@@ -112,7 +112,8 @@ With `kind = "team-package"`, each direct child of the root with both
 Git blobs at HEAD. Both readers map `task/` to the Harbor root, keep wrapper
 files under `team/launcher/` and put exact `launcher_files` paths from the
 task under `team/launcher/task/`. Pull restores these paths. Both readers
-omit top-level jobs, .env and .eval-venv, and separate the package gate file.
+omit top-level jobs, .env and .eval-venv, and separate the package gate file
+before remapping. A file of the same name under `task/` stays in the task.
 An untrusted CLI push accepts a missing solution folder. Hosted image validation
 still applies to the Harbor view. The version stamp includes all package files
 except task.toml itself, which Harbor already hashes. CLI push and the API

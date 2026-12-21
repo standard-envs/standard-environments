@@ -260,3 +260,20 @@ def test_launcher_packages_select_only_direct_committed_children():
         "team/launcher/runtime/tool",
         "team/launcher/task/tests/docker-compose.yaml",
     }
+
+
+@pytest.mark.parametrize("receipt", [None, "validation.json"])
+def test_gate_belongs_to_the_package_root(receipt):
+    """A nested file with the receipt name still belongs to the Harbor task."""
+    from ge_cli_core.repo_manifest import CommittedTasks
+
+    name = receipt or "gate.json"
+    nested = entry(f"task/{name}")
+    gate = entry(name) if receipt else None
+    listing = folder_files(
+        [nested, gate] if gate else [nested],
+        name,
+        package=CommittedTasks(root="evals", kind="team-package"),
+    )
+    assert listing.evidence == gate
+    assert [(f.path, f.sha) for f in listing.files] == [(name, nested.sha)]
