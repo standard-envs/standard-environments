@@ -54,13 +54,6 @@
   status: pass
   method: "Redesign pass: read the Decision sentences on public_history (lines 41-49) against analyze_stats.public_history and visibility.superseded_version(public=True), and the rewritten STA-1039 Rollout paragraph against board_keys.drain_public_asks (expand at :339 registers new ids and re-asks; grants only for done = valid - expand at :372), public_analyze_inputs member branch, migration 20261217 _SOURCES (score_refresh_queue in _STATUS, tasks withdraw) and revision 7fccea373e13, and the scratch rehearsal at f10cb31e7a65 vs 7fccea373e13. Sections after Rollout not re-read."
   details: "Decision states public_history's conditions; Rollout says denied boards are granted only at their next ask, watches register at that ask, and 7fccea373e13 withdraws case-only changes at commit where before the family's score_refresh_queue row re-asked without withdrawing."
-- note: "okf/architectures/docs-authoring.md"
-  by: "claude/sta-1039-public-analyze-history"
-  at: "2026-12-21T22:56:58.883398Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Redesign pass: impact named it because docs_seed/analyze.json changed again (analyze-metrics-hidden-tasks split into short sentences). Read its line 88 STA-1039 sentence against the new paragraph text; it still says the paragraph names how a hidden task shows and lists when a benchmark names an earlier version. Rest of the note not read."
-  details: "No text change needed."
 - note: "okf/architectures/campaigns.md"
   by: "claude/sta-1039-public-analyze-history"
   at: "2026-12-21T22:57:01.406137Z"
@@ -68,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Redesign pass: impact named it because analyze-board.md's STA-1039 bullet was rewritten. Searched campaigns.md for carried_trial_clause, superseded and history (lines 63 and 132); this round changed no carry code (visibility.py unchanged since the reread), only analyze-board prose, a pa_tasks capture migration and the guide. Rest of the note not read."
   details: "No text change needed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T23:09:38.002257Z"
+  kind: reread
+  status: pass
+  method: "Redesign pass: read line 88 (the STA-1039 sentence) against analyze.json block analyze-metrics-hidden-tasks as split in this PR; it still says the paragraph says how a hidden task is named and lists when a published benchmark names an earlier version. Rest of the note not re-read."
+  details: "Line 88 unchanged; it matches the split paragraph."
