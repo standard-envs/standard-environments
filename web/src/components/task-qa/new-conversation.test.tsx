@@ -348,9 +348,11 @@ it("keeps an open precreate evidence read alive when blocked and the evidence ke
   const modelsQuery = () => queryClient.getQueryCache().findAll({ predicate: (query) => query.queryKey[0] === "task-qa-start-evidence" && query.queryKey[4] === true })[0];
   await waitFor(() => expect(modelsQuery()?.state.status).toBe("success"));
   expect(modelsQuery()!.state.data).toBeDefined();
-  await waitFor(() => expect(within(screen.getByRole("region", { name: "Choose conversation evidence" })).getByRole("button", { name: "Create conversation" })).toBeEnabled());
+  await waitFor(() => expect(createButton).toBeEnabled());
   expect(screen.queryByText("Loading benchmark tasks…")).not.toBeInTheDocument();
-  expect(created()).toHaveLength(0);
+  await user.click(createButton);
+  await waitFor(() => expect(created()).toHaveLength(1));
+  expect(created()[0]).toMatchObject({ group_ids: ["run-a"], selected_jobs: { "run-a": ["run-a-job"] }, trial_ids: ["run-a-trial"] });
   vi.mocked(modelGroups.fetchModelGroupDefault).mockResolvedValue({ audience: null, settings_ids: {} });
 });
 
