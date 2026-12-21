@@ -164,6 +164,8 @@ it("starts a plain conversation after a handoff whose rows stay in the URL", asy
 /** Analyze keeps each grouping's rows in its own URL field, so a used Model groups handoff leaves Standard rows behind too. */
 it("starts a plain conversation after a Model groups handoff while Standard rows stay in the URL", async () => {
   const preview = await modelsPreview();
+  let open!: (opening: { audience: "custom"; settings_ids: { custom: string } }) => void;
+  vi.mocked(modelGroups.fetchModelGroupDefault).mockReturnValueOnce(new Promise((done) => { open = done; }));
   window.history.pushState({}, "", "?view=qa&compare=row%3Astale&model_lineup=group%3Aearly");
   serveBenchmark(async () => preview);
   localStorage.removeItem("ge.task-qa:admin:benchmark");
@@ -171,7 +173,13 @@ it("starts a plain conversation after a Model groups handoff while Standard rows
   mount("benchmark");
   try {
     await user.click(screen.getByRole("button", { name: "Task QA" }));
-    await user.click(await screen.findByRole("button", { name: "Start conversation" }));
+    const start = await screen.findByRole("button", { name: "Start conversation" });
+    expect(start).toBeDisabled();
+    expect(created()).toHaveLength(0);
+    expect(screen.queryByText(/Open Analyze to resolve/)).not.toBeInTheDocument();
+    open({ audience: "custom", settings_ids: { custom: "b0b48ef2-67f2-4d72-9d93-193a74ea8660" } });
+    await waitFor(() => expect(start).toBeEnabled());
+    await user.click(start);
     await waitFor(() => expect(created()).toHaveLength(1));
     await waitFor(() => expect(localStorage.getItem(HANDOFF)).toBeNull());
     await user.click(screen.getByRole("button", { name: "New" }));
