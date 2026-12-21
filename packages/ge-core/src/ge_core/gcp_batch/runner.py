@@ -299,7 +299,7 @@ def _pull_evidence(
     when any line, layer outcome or digest is ambiguous."""
     seen: dict[str, set[str]] = {}
     digests: set[str] = set()
-    up_to_date = ambiguous = False
+    up_to_date = newer = ambiguous = False
     for raw in lines:
         line = raw.rstrip("\r\n")
         if not line or line == remote or _PULL_FROM_LINE.fullmatch(line):
@@ -311,7 +311,9 @@ def _pull_evidence(
             digests.add(digest[1])
         elif line == f"Status: Image is up to date for {remote}":
             up_to_date = True
-        elif line != f"Status: Downloaded newer image for {remote}":
+        elif line == f"Status: Downloaded newer image for {remote}":
+            newer = True
+        else:
             ambiguous = True
     fetched = {i for i, statuses in seen.items() if "Download complete" in statuses}
     cached = {i for i, statuses in seen.items() if "Already exists" in statuses}
@@ -321,6 +323,7 @@ def _pull_evidence(
         or fetched & cached
         or fetched | cached != seen.keys()
         or (not seen and not up_to_date)
+        or (up_to_date and (newer or bool(fetched)))
     ):
         return None
     return PullEvidence(

@@ -104,7 +104,9 @@ the conversation ID as their `attempt` subject, and analysis reports use the tri
    `observed_layer_bytes` call per image store. The Docker store gives evidence only
    when `docker info` reports the containerd snapshotter that QA-STA-988-STORE
    verified on Batch: a layer printed `Download complete` is fetched, `Already exists`
-   is cached, and any other line withholds its pull. An AR image Harbor pulled itself
+   is cached, and a line or status the runner image's pinned CLI does not print, a
+   layer neither cleanly fetched nor cached, or a pull reported both up to date and
+   downloaded withholds its pull. An AR image Harbor pulled itself
    is unobserved. Any withheld pull or ID, incomplete builder, unreadable store or
    unobserved pull makes the phase's registry total `None`, even beside confirmed bytes,
    so a stored total is never a partial lower bound (STA-988 ruling (a), 2026-12-21).

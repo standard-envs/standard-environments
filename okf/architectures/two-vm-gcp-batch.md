@@ -397,8 +397,9 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    `Already exists` is cached, and `Image is up to date` with no layer is a cached
    pull. These lines withhold that pull: a status or line that the runner image's
    pinned CLI (`images/batch-runner/Dockerfile:16`) does not print, `Pull complete`
-   with no `Download complete`, a layer both fetched and cached, two digests, or no
-   layer without `Image is up to date`. After the phase, `_registry_pull_bytes` calls
+   with no `Download complete`, a layer both fetched and cached, two digests, no
+   layer without `Image is up to date`, or `Image is up to date` beside `Downloaded
+   newer image` or a `Download complete` layer. After the phase, `_registry_pull_bytes` calls
    `observe_registry` once for the staging pulls and once per `_source_build_pull_plan`
    builder. A withheld pull, withheld IDs, an incomplete builder, an unreadable store,
    or an AR ref Harbor used that staging did not pull (`_lock_ar_refs` plus

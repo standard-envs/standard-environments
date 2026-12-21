@@ -58,3 +58,17 @@
   status: pass
   method: "Read the changed sentences against runner.py _registry_pull_bytes and the run_phase unobserved check ({*staged_images, *staged_images.values()}); the rest of the note was not re-read."
   details: "The STA-988 paragraph now says staged manifest.images names and refs both count as observed and any unknown part leaves both registry fields None (ruling (a))."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T23:04:07.155367Z"
+  kind: reread
+  status: pass
+  method: "Read item 8's STA-988 sentence (lines 104-112) against runner.py _pull_evidence (lines 295-331) at the working tree before commit; the rest of the ADR was not re-read."
+  details: "Item 8 now names what withholds a containerd-store pull: an unprinted line or status, a layer neither cleanly fetched nor cached, or a pull both up to date and downloaded (PR 4263 cubic r107, r312)."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T23:04:09.609602Z"
+  kind: reread
+  status: pass
+  method: "Read the withholding list (lines 396-403) against runner.py _pull_evidence (lines 295-331); the rest of the note was not re-read."
+  details: "The withholding list adds Image is up to date beside Downloaded newer image or a Download complete layer (PR 4263 cubic r312)."
