@@ -8,6 +8,8 @@ from uuid import UUID
 
 import pytest
 
+from ge_core.gcp_batch.runner import _DOCKER_INFO_FORMAT
+
 
 @pytest.mark.parametrize("tag", ["", ":0.2.0"])
 @pytest.mark.parametrize("name", ["env", "org/image"])
@@ -24,7 +26,10 @@ def test_stage_images_does_not_tag_a_digest_alias(
     digest = "sha256:" + "a" * 64
     remote = f"us-east1-docker.pkg.dev/p/ge/env@{digest}"
     stage_images({f"{name}{tag}@{digest}": remote}, docker=str(fake))
-    assert log.read_text().splitlines()[1:] == [f"pull {remote}"]
+    assert log.read_text().splitlines() == [
+        f"info --format {_DOCKER_INFO_FORMAT}",
+        f"pull {remote}",
+    ]
 
 
 @pytest.mark.parametrize("tag", ["", ":1"])
@@ -58,7 +63,10 @@ def test_stage_images_pulls_a_digest_alias_of_another_digest(tmp_path: Path) -> 
     fake.chmod(0o755)
     remote = f"registry.example/image@sha256:{'b' * 64}"
     stage_images({f"org/image@sha256:{'a' * 64}": remote}, docker=str(fake))
-    assert log.read_text().splitlines()[1:] == [f"pull {remote}"]
+    assert log.read_text().splitlines() == [
+        f"info --format {_DOCKER_INFO_FORMAT}",
+        f"pull {remote}",
+    ]
 
 
 def test_stage_images_logs_in_before_every_pull(tmp_path: Path) -> None:
@@ -84,7 +92,8 @@ def test_stage_images_logs_in_before_every_pull(tmp_path: Path) -> None:
         login=login,
     )
 
-    assert log.read_text().splitlines()[1:] == [
+    assert log.read_text().splitlines() == [
+        f"info --format {_DOCKER_INFO_FORMAT}",
         "login",
         f"pull {sidecar}",
         f"tag {sidecar} harbor-prebuilt:sidecar",
