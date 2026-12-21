@@ -621,7 +621,7 @@ test('a report that cannot be published is logged, and the pass still succeeds',
     zero.breakReports();
     const result = zero.run();
     assert.equal(result.status, 0);
-    assert.match(result.stderr, /could not publish the report to projects\/\S+\/topics\/ge-dev-release-reports/);
+    assert.match(result.stderr, /could not publish the report to projects\/\S+\/topics\/ge-dev-zero-release-reports/);
   });
 
 test('a newer release retries a digest that failed before, even an identical one',

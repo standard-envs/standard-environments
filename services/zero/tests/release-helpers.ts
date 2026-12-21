@@ -202,7 +202,7 @@ case "$url" in
   */versions/latest:access) test ! -f "$TEST_STATE/curl-fails-access" || exit 22; echo '{"payload":{"data":"WkVST19BRFBXPTFcbgo="}}' ;;
   */project/project-id) echo general-envs-poc-20260824 ;;
   */default/token) echo '{"access_token":"tok"}' ;;
-  */attributes/ge-release-report-topic) echo projects/general-envs-poc-20260824/topics/ge-dev-release-reports ;;
+  */attributes/ge-release-report-topic) echo projects/general-envs-poc-20260824/topics/ge-dev-zero-release-reports ;;
   */attributes/ge-release-changes) echo projects/general-envs-poc-20260824/subscriptions/ge-dev-zero-release-changes ;;
   */o/zero.json?alt=media) if [ -f "$TEST_STATE/zero.json" ]; then cat "$TEST_STATE/zero.json"; printf 200; else printf 404; fi ;;
   *:publish)

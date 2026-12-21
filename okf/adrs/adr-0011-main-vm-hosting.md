@@ -127,8 +127,9 @@ nightly window this ADR first set.
    release only where the agent was not stopped, after an SSH call that failed or a lock wait that
    reached the deadline, where the script warns and goes on rather than failing the release
    (CLAUDE.md Code 14); a write made outside the two scripts also rests on the wake.
-   The VM publishes the outcome, naming the generation it applied, to
-   `ge-dev-release-reports` with a `vm` attribute. A report Pub/Sub refused goes again on the
+   The VM publishes the outcome, naming the generation it applied, to its own topic
+   (`ge-dev-<vm>-release-reports`), which only that VM's account may publish to, so neither VM can
+   send the other's report (2026-12-21). A report Pub/Sub refused goes again on the
    next pass, and the main VM keeps it in `release.owed` until then, or publishes it once without
    keeping it when it cannot write that file. Deploy reads that VM's reports on its own
    subscription (`ge-dev-<vm>-release-reports`). Waiters sharing one subscription ack the reports

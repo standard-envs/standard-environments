@@ -57,27 +57,27 @@ resource "google_pubsub_subscription_iam_member" "vm_reads_release_changes" {
   member       = each.value.member
 }
 
+# One topic per VM, published only by that VM, so neither can send the other's report. A container
+# on a VM could still send a false report of its own, as it could write the guest attribute this replaces.
 resource "google_pubsub_topic" "release_reports" {
-  for_each   = local.main_vm
-  name       = "ge-dev-release-reports"
+  for_each   = local.release_readers
+  name       = "ge-dev-${each.key}-release-reports"
   depends_on = [google_project_service.required]
 }
 
-# A container could publish a false report, as it could write the guest attribute it replaces.
 resource "google_pubsub_topic_iam_member" "vm_reports_release" {
   for_each = local.release_readers
-  topic    = google_pubsub_topic.release_reports["ge-dev-main"].name
+  topic    = google_pubsub_topic.release_reports[each.key].name
   role     = "roles/pubsub.publisher"
   member   = each.value.member
 }
 
-# One per VM, so a wait never takes the other VM's report. Deploy is its one reader: waiters sharing one
-# would ack the reports each skips, so a hand release waits on none (set-release.sh, set-zero-release.sh).
+# Deploy is its one reader: waiters sharing one would ack the reports each skips, so a hand release
+# waits on none (set-release.sh, set-zero-release.sh).
 resource "google_pubsub_subscription" "release_reports" {
   for_each                   = local.release_readers
   name                       = "ge-dev-${each.key}-release-reports"
-  topic                      = google_pubsub_topic.release_reports["ge-dev-main"].id
-  filter                     = "attributes.vm = \"${each.key}\""
+  topic                      = google_pubsub_topic.release_reports[each.key].id
   message_retention_duration = "604800s"
   expiration_policy {
     ttl = ""
