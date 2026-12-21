@@ -126,13 +126,15 @@ export function TaskQaWorkspace({
   const membersUnavailable = Boolean(benchmarkId && !analyze.selected && !taskIds.length && (availableTasksPending || availableTasksError));
   const benchmarkEvidence = useQuery({
     queryKey: ["task-qa-start-evidence", identity.userId, benchmarkId, navigation.groupId, grouping.models === true],
-    enabled: open && membersUnavailable && !groupingPending,
+    // A blocked start renders its notice, saved chats and setup link, never create() or GroupPicker.
+    enabled: open && membersUnavailable && !groupingPending && !blocked,
     retry: false,
     queryFn: () => benchmarkEvidenceContext(emptyContext, benchmarkId!, navigation.groupId, grouping.models === true),
   });
   const analyzeUnavailable = analyze.selected && (analyze.isPending || Boolean(analyze.error));
   // Bounded run evidence supplies its own task IDs; oversized narrowing retains the benchmark task scope.
-  const tasksUnavailable = membersUnavailable && (!benchmarkEvidence.data?.context.group_ids.length || Boolean(benchmarkEvidence.data.choices));
+  // A blocked non-precreate panel does not wait on the skipped query; an open precreate keeps this guard.
+  const tasksUnavailable = membersUnavailable && (!blocked || Boolean(precreate)) && (!benchmarkEvidence.data?.context.group_ids.length || Boolean(benchmarkEvidence.data.choices));
   const selectedRuns = precreate?.context.group_ids.length ?? 0;
   const selectedIdentities = precreate ? executionIdentityCount(precreate.context) : 0;
   const runLimit = precreate?.choices.max_selected_runs ?? MAX_SELECTED_RUNS;

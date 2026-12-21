@@ -1,7 +1,9 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { analyzePreview, chatAccess, context, modelsPreview, mount, queryClient, setupTaskQaTest } from "./test-setup";
+import { TaskQa } from "../task-qa";
 import * as qa from "@/data/task-qa-client";
 import * as modelGroups from "@/data/leaderboard-model-groups";
 
@@ -257,6 +259,41 @@ it("keeps the composer mode and a hidden rail when switching conversations", asy
   expect(await screen.findByLabelText("Message action")).toHaveValue("refine");
   expect(screen.getByRole("button", { name: "Show selection" })).toBeInTheDocument();
   expect(screen.queryByRole("complementary", { name: "Task QA controls" })).not.toBeInTheDocument();
+});
+
+it.each(["pick", "closed"] as const)("skips benchmark evidence while %s blocks starting and resumes after unblocking", async (blocked) => {
+  localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "standard");
+  chatAccess.needsPick = blocked === "pick";
+  chatAccess.closed = blocked === "closed";
+  serveBenchmark(async () => { throw new Error("no handoff"); });
+  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  const user = userEvent.setup();
+  const view = mount("benchmark", [], { availableTasksPending: true });
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const picker = await screen.findByRole("combobox", { name: "Conversation history" });
+  await waitFor(() => expect(within(picker).getByRole("option", { name: "Question" })).toBeInTheDocument());
+  expect(picker).toHaveValue("session");
+  const startEvidenceCalls = () => vi.mocked(qa.qaRequest).mock.calls.filter((args) => args[0].endsWith("/evidence-choices") && args.length === 1);
+  expect(startEvidenceCalls()).toHaveLength(0);
+  const fresh = screen.getByRole("button", { name: "New" });
+  expect(fresh).toBeEnabled();
+  await user.click(fresh);
+  if (blocked === "pick") {
+    expect(screen.getByRole("link", { name: "Set up" })).toHaveAttribute("href", "/settings?section=plugins&plugin=task-qa");
+  } else {
+    expect(screen.getByText(/Task QA is off or limited to admins/)).toBeInTheDocument();
+  }
+  expect(screen.queryByText("Loading benchmark tasks…")).not.toBeInTheDocument();
+  expect(startEvidenceCalls()).toHaveLength(0);
+  expect(created()).toHaveLength(0);
+  chatAccess.needsPick = false;
+  chatAccess.closed = false;
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TaskQa benchmarkId="benchmark" availableTasks={[]} availableTasksPending />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(startEvidenceCalls().length).toBeGreaterThan(0));
 });
 
 it("shows handoff errors only in conversations that came from Analyze", async () => {
