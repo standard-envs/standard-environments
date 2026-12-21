@@ -1,0 +1,77 @@
+/** Server-safe metadata describing one Evaluations sidebar section. */
+export interface TasksSectionMeta {
+  readonly id: TasksSection;
+  readonly label: string;
+}
+
+/** Ordered sidebar sections on `/tasks` (extended with Evals and Workflows in STA-1110). */
+export const TASKS_SECTIONS = [
+  { id: "benchmarks", label: "My benchmarks" },
+  { id: "tasks", label: "Tasks" },
+] as const;
+
+export type TasksSection = (typeof TASKS_SECTIONS)[number]["id"];
+export const DEFAULT_TASKS_SECTION: TasksSection = "benchmarks";
+
+/** Server-safe metadata describing one sub-tab inside the My benchmarks category view. */
+export interface BenchmarksTabMeta {
+  readonly id: BenchmarksTab;
+  readonly label: string;
+}
+
+/** Ordered sub-tabs inside the My benchmarks category view. */
+export const BENCHMARK_SUBTABS = [
+  { id: "mine", label: "My benchmarks" },
+  { id: "shared", label: "Shared with me" },
+  { id: "organization", label: "My organization" },
+] as const;
+
+export type BenchmarksTab = (typeof BENCHMARK_SUBTABS)[number]["id"];
+export const DEFAULT_BENCHMARKS_TAB: BenchmarksTab = "mine";
+
+/** Resolve a requested `?section=` query parameter to a registered Evaluations section id. */
+export function tasksSectionFrom(requested: string | undefined): TasksSection {
+  return (
+    TASKS_SECTIONS.find(/** Match a registered section id. */ (section) => section.id === requested)?.id ??
+    DEFAULT_TASKS_SECTION
+  );
+}
+
+/** Resolve a requested `?tab=` query parameter to a registered My benchmarks sub-tab id. */
+export function benchmarksTabFrom(requested: string | undefined): BenchmarksTab {
+  return (
+    BENCHMARK_SUBTABS.find(/** Match a registered benchmarks sub-tab id. */ (tab) => tab.id === requested)?.id ??
+    DEFAULT_BENCHMARKS_TAB
+  );
+}
+
+/** Build a canonical `/tasks` route URL for *section* and optional *tab*, omitting defaults. */
+export function tasksSectionHref(section: TasksSection, tab?: string): string {
+  const params = new URLSearchParams();
+  if (section !== DEFAULT_TASKS_SECTION) params.set("section", section);
+  if (
+    section === "benchmarks" &&
+    tab &&
+    tab !== DEFAULT_BENCHMARKS_TAB &&
+    BENCHMARK_SUBTABS.some(/** Accept only registered benchmark sub-tab ids. */ (item) => item.id === tab)
+  ) {
+    params.set("tab", tab);
+  }
+  const query = params.toString();
+  return query ? `/tasks?${query}` : "/tasks";
+}
+
+/** Build the URL for switching *tab* in place while preserving unrelated query parameters such as `docs`. */
+export function tasksTabHref(pathname: string, search: string, section: TasksSection, tab: string): string {
+  const params = new URLSearchParams(search);
+  if (section === DEFAULT_TASKS_SECTION) params.delete("section");
+  else params.set("section", section);
+  const validBenchmarksTab =
+    section === "benchmarks" &&
+    tab !== DEFAULT_BENCHMARKS_TAB &&
+    BENCHMARK_SUBTABS.some(/** Accept only registered benchmark sub-tab ids. */ (item) => item.id === tab);
+  if (validBenchmarksTab) params.set("tab", tab);
+  else params.delete("tab");
+  const query = params.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}

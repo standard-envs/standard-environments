@@ -38,6 +38,7 @@ vi.mock("../runs/benchmark-run-launcher", async (importOriginal) => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
 beforeEach(mockPageDefaults);
@@ -89,7 +90,7 @@ describe("TasksPage selection runs", () => {
   async function selectBoth() {
     mockTaskLists(() => page([MINE, BLOCKED]), page([FORK]));
     const user = userEvent.setup();
-    renderPage();
+    renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
     await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
     return user;
@@ -109,7 +110,7 @@ describe("TasksPage selection runs", () => {
     launcherCap.max = 1;
     mockTaskLists(() => page([MINE]), page([FORK]));
     const user = userEvent.setup();
-    renderPage();
+    renderPage({ section: "tasks" });
 
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
 
@@ -246,7 +247,7 @@ describe("TasksPage selection runs", () => {
     let mine = page([MINE, BLOCKED]);
     mockTaskLists(() => mine, page([FORK]));
     const user = userEvent.setup();
-    const { client } = renderPage();
+    const { client } = renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
     await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
     await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
@@ -282,7 +283,7 @@ describe("TasksPage selection runs", () => {
     let mine = page([MINE, BLOCKED]);
     mockTaskLists(() => mine, page([FORK]));
     const user = userEvent.setup();
-    const { client } = renderPage();
+    const { client } = renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
     await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
     await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
@@ -302,7 +303,7 @@ describe("TasksPage selection runs", () => {
     let mine = page([MINE, BLOCKED]);
     mockTaskLists(() => mine, page([FORK]));
     const user = userEvent.setup();
-    const { client } = renderPage();
+    const { client } = renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
     await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
 
@@ -323,7 +324,7 @@ describe("TasksPage selection runs", () => {
     let mine = page([MINE]);
     mockTaskLists(() => mine, page([FORK]));
     const user = userEvent.setup();
-    const { client } = renderPage();
+    const { client } = renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
     expect(await screen.findByRole("checkbox", { name: "Select Forked one" })).toBeDisabled();
 
@@ -351,7 +352,7 @@ describe("TasksPage selection runs", () => {
     let mine = page([MINE]);
     mockTaskLists(() => mine, page([FORK]));
     const user = userEvent.setup();
-    const { client } = renderPage();
+    const { client } = renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
 
     mine = page([{ ...MINE, runReadiness: BLOCKED.runReadiness }]);

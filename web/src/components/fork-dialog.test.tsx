@@ -196,6 +196,21 @@ it("forks one task with no benchmark and links to the fork", async () => {
   );
 });
 
+it("forks multiple tasks with no benchmark and links to the Tasks section", async () => {
+  const fetchMock = server();
+  const user = userEvent.setup();
+  renderDialog([candidate(7), candidate(8)]);
+
+  await user.click(await screen.findByRole("button", { name: "Fork 2 tasks" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent("2 of 2 forked.");
+  expect(forkBodies(fetchMock)).toEqual([{ task_ids: [taskId(7), taskId(8)] }]);
+  expect(screen.getByRole("link", { name: "Open Evaluations" })).toHaveAttribute(
+    "href",
+    "/tasks?section=tasks",
+  );
+});
+
 it("reads the fork's personal org as the person in the result link, with the raw org/name on hover", async () => {
   server({ people: [{ user_id: "dev-contributor", name: "Dev Contributor", role: "contributor" }] });
   const user = userEvent.setup();
@@ -514,7 +529,10 @@ it("offers no retry when a chunk's outcome is unknown", async () => {
     "The server may have forked these tasks",
   );
   expect(screen.queryByRole("button", { name: "Retry remaining" })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Open Evaluations" })).toHaveAttribute("href", "/tasks");
+  expect(screen.getByRole("link", { name: "Open Evaluations" })).toHaveAttribute(
+    "href",
+    "/tasks?section=tasks",
+  );
 });
 
 it("returns to the form, fields kept, when the server refuses the new benchmark", async () => {

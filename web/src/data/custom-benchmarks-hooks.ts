@@ -965,10 +965,11 @@ export function useSharedBenchmarks(userId: string) {
 }
 
 /** Private benchmarks other members made in the signed-in account's shared organization, *organizationId*. */
-export function useOrganizationBenchmarks(userId: string, organizationId: string) {
+export function useOrganizationBenchmarks(userId: string, organizationId: string | undefined) {
   return useQuery({
-    queryKey: customBenchmarkKeys.organization(userId, organizationId),
+    queryKey: customBenchmarkKeys.organization(userId, organizationId ?? ""),
     queryFn: /** Read the whole list. */ ({ signal }) => fetchOrganizationBenchmarks(signal),
+    enabled: Boolean(organizationId),
   });
 }
 

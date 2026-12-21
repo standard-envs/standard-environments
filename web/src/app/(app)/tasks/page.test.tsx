@@ -65,6 +65,7 @@ const builderAccess = vi.hoisted(() => ({ known: true, shown: true, needsPick: f
 vi.mock("@/data/chat-access", () => ({ useChatAccess: () => builderAccess }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: routerPush }),
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
 function taskPage(offset: number, title: string): CorpusTaskPage {
@@ -142,7 +143,7 @@ describe("TasksPage", () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     identityStore.setIdentity(identityStore.PRESETS.admin);
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     await screen.findByText("Mine");
     expect(screen.queryByRole("button", { name: "Task QA" })).not.toBeInTheDocument();
@@ -160,7 +161,7 @@ describe("TasksPage", () => {
       items: Array.from({ length: 6 }, (_, index) => ownTask({ id: `task-${index}`, name: `task-${index}` })),
     }));
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     const viewport = await screen.findByRole("region", { name: "Evaluations" });
     expect(viewport).toHaveStyle({ maxHeight: "270px" });
@@ -181,7 +182,7 @@ describe("TasksPage", () => {
       items: [ownTask({ org: "code-review-team", contributorId: "task-creator" })],
     }));
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     const table = await screen.findByRole("table", { name: "Evaluations" });
     expect(await within(table).findByText("Ada Lovelace")).toBeInTheDocument();
@@ -206,7 +207,7 @@ describe("TasksPage", () => {
       items: [fork],
     });
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     for (const name of ["Evaluations", "Forks"]) {
       const table = await screen.findByRole("table", { name });
@@ -231,7 +232,7 @@ describe("TasksPage", () => {
     ]);
     mockTaskLists(() => EMPTY_PAGE);
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     const card = await screen.findByTitle("dev-contributor/my-first-task");
     expect(card).toHaveTextContent("Dev Contributor/my-first-task");
@@ -248,7 +249,7 @@ describe("TasksPage", () => {
       items: [ownTask({ org: "code-review-team", contributorId: "task-creator" })],
     }));
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     const table = await screen.findByRole("table", { name: "Evaluations" });
     expect(await within(table).findByText("Unnamed")).toBeInTheDocument();
@@ -264,7 +265,7 @@ describe("TasksPage", () => {
       items: [ownTask({ org: "code-review-team", contributorId: reason === "missing creator" ? undefined : "task-creator" })],
     }));
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     const table = await screen.findByRole("table", { name: "Evaluations" });
     const author = within(within(table).getAllByRole("row")[1]).getAllByRole("cell")[4];
@@ -284,7 +285,7 @@ describe("TasksPage", () => {
       items: [{ ...page.items[0]!, state: "draft" }],
     }));
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     const row = (await screen.findByText("Skill2Env python-dotenv review")).closest("tr")!;
     expect(within(row).getByText("draft")).toBeInTheDocument();
@@ -307,7 +308,7 @@ describe("TasksPage", () => {
       ["dev-contributor", { name: "Ada Lovelace", role: "contributor" }],
     ]));
     const user = userEvent.setup();
-    renderPage();
+    renderPage({ section: "tasks" });
 
     const viewport = await screen.findByRole("region", { name: "Evaluations" });
     expect(within(viewport).getAllByRole("row")).toHaveLength(51);
@@ -349,7 +350,7 @@ describe("TasksPage", () => {
     const names = vi.mocked(personNamesApi.fetchPersonNames).mockResolvedValue(new Map([
       ["dev-contributor", { name: "Ada Lovelace", role: "contributor" }],
     ]));
-    renderPage();
+    renderPage({ section: "tasks" });
     const viewport = await screen.findByRole("region", { name: "Evaluations" });
     expect(observerOptions?.root).toBe(viewport);
     expect(observerOptions?.rootMargin).toBe("0px 0px 100px 0px");
@@ -378,7 +379,7 @@ describe("TasksPage", () => {
       return { items: rows.slice(offset, offset + 50), total: rows.length, limit: 50, offset };
     });
     const user = userEvent.setup();
-    renderPage();
+    renderPage({ section: "tasks" });
 
     const viewport = await screen.findByRole("region", { name: "Evaluations" });
     scrollTasks(viewport);
@@ -401,7 +402,7 @@ describe("TasksPage", () => {
       return taskPage(0, "Mine");
     });
     const user = userEvent.setup();
-    renderPage();
+    renderPage({ section: "tasks" });
     expect(await screen.findByRole("alert")).toHaveTextContent("Tasks unavailable");
     failed = false;
     await user.click(screen.getByRole("button", { name: "Retry tasks" }));
@@ -412,7 +413,7 @@ describe("TasksPage", () => {
   it("refreshes loaded pages after invalidation without duplicate rows", async () => {
     let rows = [...manyTasks()];
     const fetch = mockTaskLists((offset) => ({ items: rows.slice(offset, offset + 50), total: rows.length, limit: 50, offset }));
-    const { client } = renderPage();
+    const { client } = renderPage({ section: "tasks" });
     const viewport = await screen.findByRole("region", { name: "Evaluations" });
     scrollTasks(viewport);
     await within(viewport).findByText("Task 59");
@@ -436,7 +437,7 @@ describe("TasksPage", () => {
       return { items: rows.slice(0, 50), total: 60, limit: 50, offset: 0 };
     });
     const user = userEvent.setup();
-    renderPage();
+    renderPage({ section: "tasks" });
     const viewport = await screen.findByRole("region", { name: "Evaluations" });
     await user.click(within(viewport).getByRole("checkbox", { name: "Select Task 0" }));
     scrollTasks(viewport);
@@ -464,7 +465,7 @@ describe("TasksPage", () => {
       });
     const user = userEvent.setup();
 
-    renderPage();
+    renderPage({ section: "tasks" });
     await screen.findByText("Mine");
     await user.click(screen.getByRole("button", { name: "New task" }));
     await user.type(
@@ -496,7 +497,7 @@ describe("TasksPage", () => {
     const orgs = vi.spyOn(orgsApi, "fetchOrgs");
     const user = userEvent.setup();
 
-    renderPage();
+    renderPage({ section: "tasks" });
     await screen.findByText("Mine");
     await user.click(screen.getByRole("button", { name: "New task" }));
     const before = orgs.mock.calls.length;
@@ -520,7 +521,7 @@ describe("TasksPage", () => {
     });
     const user = userEvent.setup();
 
-    renderPage();
+    renderPage({ section: "tasks" });
     await screen.findByText("Mine");
     await user.click(screen.getByRole("button", { name: "New task" }));
 
@@ -970,7 +971,7 @@ describe("TasksPage", () => {
       },
     ]);
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     await screen.findByText("half-built");
     const link = screen.getByRole("link", { name: /half-built/ });
@@ -985,7 +986,7 @@ describe("TasksPage", () => {
     // narrow to the signed-in contributor's own authored work.
     const load = mockTaskLists(() => taskPage(0, "Mine"));
 
-    renderPage();
+    renderPage({ section: "tasks" });
     await screen.findByText("Mine");
 
     expect(load).toHaveBeenCalledWith(
@@ -1029,7 +1030,7 @@ describe("TasksPage", () => {
       offset: 0,
     }));
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     await screen.findByText("Research scenario 1");
     expect(screen.getByText("Page zero")).toBeInTheDocument();
@@ -1059,7 +1060,7 @@ describe("TasksPage", () => {
     );
     const user = userEvent.setup();
 
-    renderPage();
+    renderPage({ section: "tasks" });
     const alert = (await screen.findByText(/Could not load your forks/)).closest(
       "[role=alert]",
     ) as HTMLElement;
@@ -1087,7 +1088,7 @@ describe("TasksPage", () => {
       },
     );
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     const forks = await screen.findByRole("region", { name: "Forks" });
     expect(forks).toHaveTextContent("1");
@@ -1103,7 +1104,7 @@ describe("TasksPage", () => {
   it("renders empty and failed source pages without fixture fallback", async () => {
     const load = vi.spyOn(datasetApi, "fetchOwnTaskPage").mockResolvedValue(EMPTY_PAGE);
 
-    const empty = renderPage();
+    const empty = renderPage({ section: "tasks" });
     expect(
       await screen.findByText(/You haven't authored any tasks yet/),
     ).toBeInTheDocument();
@@ -1111,7 +1112,7 @@ describe("TasksPage", () => {
     empty.unmount();
 
     load.mockRejectedValue(new Error("Task request failed with HTTP 503"));
-    renderPage();
+    renderPage({ section: "tasks" });
     // Both listings failed, so both say so: the task table and the Forks list.
     await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
     expect(screen.getByText("Task request failed with HTTP 503")).toHaveAttribute("role", "alert");
@@ -1174,7 +1175,7 @@ describe("TasksPage", () => {
     });
     const user = userEvent.setup();
 
-    renderPage();
+    renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("button", { name: /^Actions for .*page-zero/ }));
     await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
     expect(await screen.findByText(/Delete page-zero v1 with 2 runs/)).toBeInTheDocument();
@@ -1237,7 +1238,7 @@ describe("TasksPage", () => {
     vi.spyOn(customBenchmarksApi, "deleteTask").mockResolvedValue(undefined);
     const user = userEvent.setup();
 
-    renderPage();
+    renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
     expect(await screen.findByRole("region", { name: "Run selection" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^Actions for .*page-zero/ }));
@@ -1271,7 +1272,7 @@ describe("TasksPage", () => {
     });
     const user = userEvent.setup();
 
-    renderPage();
+    renderPage({ section: "tasks" });
     await screen.findByText("Mine");
     scrollTasks(await screen.findByRole("region", { name: "Evaluations" }));
     await user.click(await screen.findByRole("button", { name: /^Actions for .*page-one/ }));
@@ -1368,7 +1369,7 @@ describe("TasksPage", () => {
       items: [ownTask({ title: "Mine", visibility: undefined })],
     }));
 
-    renderPage();
+    renderPage({ section: "tasks" });
     await screen.findByText("Mine");
 
     expect(screen.queryByRole("button", { name: /^Actions for .*page-zero/ })).toBeNull();
@@ -1398,7 +1399,7 @@ describe("TasksPage", () => {
     });
     const user = userEvent.setup();
 
-    renderPage();
+    renderPage({ section: "tasks" });
     await screen.findByText("First fork");
     await user.click(screen.getByRole("button", { name: "Next forks" }));
     await user.click(await screen.findByRole("button", { name: /^Actions for .*page-one/ }));
@@ -1416,7 +1417,7 @@ describe("TasksPage", () => {
       items: [ownTask({ title: "Mine", visibility: "listed" })],
     }));
 
-    renderPage();
+    renderPage({ section: "tasks" });
     await screen.findByText("Mine");
 
     expect(screen.queryByRole("button", { name: /^Actions for .*page-zero/ })).toBeNull();
@@ -1427,7 +1428,7 @@ describe("TasksPage", () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([customBenchmark()]);
 
-    renderPage();
+    renderPage({ section: "tasks" });
     await screen.findByText("Mine");
 
     expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
@@ -1503,7 +1504,7 @@ describe("TasksPage", () => {
     );
     mockTaskLists(() => EMPTY_PAGE);
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     const viewport = await screen.findByRole("region", { name: "Draft cards" });
     expect(viewport).toHaveAttribute("tabindex", "0");
@@ -1534,7 +1535,7 @@ describe("TasksPage", () => {
     }));
     const user = userEvent.setup();
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     const viewport = await screen.findByRole("region", { name: "Evaluations" });
     const sentinel = viewport.querySelector('[aria-hidden="true"]') as HTMLElement;
@@ -1589,7 +1590,7 @@ describe("TasksPage", () => {
     );
     const user = userEvent.setup();
 
-    renderPage();
+    renderPage({ section: "tasks" });
 
     await screen.findByRole("region", { name: "Draft cards" });
     await screen.findByRole("region", { name: "Fork tasks" });
@@ -1642,7 +1643,9 @@ it("offers a recipient no Share on a benchmark shared with them", async () => {
   vi.mocked(customBenchmarksApi.fetchSharedCustomBenchmarks).mockResolvedValue([
     customBenchmark({ name: "Team benchmark", ownerId: "another-account", canShare: false }),
   ]);
+  const user = userEvent.setup();
   renderPage();
+  await user.click(await screen.findByRole("tab", { name: /Shared with me/ }));
   const section = await screen.findByRole("region", { name: "Shared with me" });
   await within(section).findByRole("link", { name: /Team benchmark/ });
   expect(within(section).queryByRole("button", { name: /Actions/ })).not.toBeInTheDocument();
@@ -1658,7 +1661,9 @@ it("shows a member of a shared organization what its other members made", async 
   });
   vi.spyOn(customBenchmarksApi, "fetchOrganizationBenchmarks").mockResolvedValue([customBenchmark({ name: "Team benchmark", ownerId: "another-account", canShare: false })]);
   vi.spyOn(datasetApi, "fetchOrganizationTaskPage").mockResolvedValue(EMPTY_PAGE);
+  const user = userEvent.setup();
   renderPage();
+  await user.click(await screen.findByRole("tab", { name: /My organization/ }));
   const section = await screen.findByRole("region", { name: "My organization" });
   expect(within(section).getByRole("link", { name: /Team benchmark/ })).toBeVisible();
   expect(within(section).queryByRole("button", { name: /Actions/ })).not.toBeInTheDocument();
@@ -1669,7 +1674,7 @@ it("lists a recipient's benchmark in Shared with me without a delete action", as
   mockTaskLists(() => EMPTY_PAGE);
   vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
   vi.mocked(customBenchmarksApi.fetchSharedCustomBenchmarks).mockResolvedValue([customBenchmark({ name: "Team benchmark", ownerId: "another-account" })]);
-  renderPage();
+  renderPage({ tab: "shared" });
   const section = await screen.findByRole("region", { name: "Shared with me" });
   expect(within(section).getByRole("link", { name: /Team benchmark/ })).toHaveAttribute("href", `/benchmarks/custom/${BENCHMARK_ID}`);
   expect(within(section).queryByRole("button", { name: /Actions/ })).not.toBeInTheDocument();

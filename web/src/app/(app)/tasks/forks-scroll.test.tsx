@@ -10,6 +10,7 @@ const routerPush = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: routerPush }),
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
 beforeEach(mockPageDefaults);
@@ -31,7 +32,7 @@ it("names each fork's original benchmark", async () => {
   });
   mockTaskLists(() => EMPTY_PAGE, () => Promise.resolve({ items: [fork], total: 1, limit: 50, offset: 0 }));
 
-  renderPage();
+  renderPage({ section: "tasks" });
 
   const section = await screen.findByRole("region", { name: "Forks" });
   expect(await within(section).findByRole("columnheader", { name: "Benchmark" })).toBeVisible();
@@ -71,7 +72,7 @@ it("scrolls forks after four rows and starts each page at the top", async () => 
   ));
   const user = userEvent.setup();
 
-  renderPage();
+  renderPage({ section: "tasks" });
 
   const section = await screen.findByRole("region", { name: "Forks" });
   const viewport = await within(section).findByRole("region", { name: "Fork tasks" });

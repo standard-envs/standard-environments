@@ -1,0 +1,292 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { customBenchmark } from "@/data/custom-benchmarks.test-support";
+import * as datasetApi from "@/data/dataset-client";
+import * as organizationsApi from "@/data/organizations-client";
+import * as identityStore from "@/lib/identity-store";
+
+import { EMPTY_PAGE, mockPageDefaults, mockTaskLists, ownTask, renderPage } from "./page.test-support";
+import { TasksSurface } from "./tasks-surface";
+
+const routerPush = vi.hoisted(() => vi.fn());
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: routerPush }),
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+
+beforeEach(mockPageDefaults);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  routerPush.mockReset();
+});
+
+describe("TasksSurface sidebar and category views", () => {
+  it("defaults to My benchmarks with sidebar links, counts, and aria-current", async () => {
+    vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-1", name: "Suite A" }),
+      customBenchmark({ benchmarkId: "b-2", name: "Suite B" }),
+    ]);
+    mockTaskLists(() => ({
+      ...EMPTY_PAGE,
+      total: 12,
+      items: [ownTask({ title: "Authored task" })],
+    }));
+
+    renderPage();
+
+    const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+    const benchmarksLink = within(nav).getByRole("link", { name: /My benchmarks/ });
+    const tasksLink = within(nav).getByRole("link", { name: /Tasks/ });
+    expect(benchmarksLink).toHaveAttribute("href", "/tasks");
+    expect(benchmarksLink).toHaveAttribute("aria-current", "page");
+    expect(tasksLink).toHaveAttribute("href", "/tasks?section=tasks");
+    expect(tasksLink).not.toHaveAttribute("aria-current");
+    expect(await within(benchmarksLink).findByText("2")).toBeVisible();
+    expect(await within(tasksLink).findByText("12")).toBeVisible();
+    expect(screen.queryByRole("tablist", { name: "Benchmark views" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Evaluations" })).not.toBeInTheDocument();
+  });
+
+  it("isolates organization benchmark and task queries to their owning categories", async () => {
+    vi.mocked(organizationsApi.fetchBillingOrganizations).mockResolvedValue({
+      organizations: [{ organizationId: "acme", name: "Acme", kind: "shared", role: "member" }],
+      invitations: [],
+    });
+    const orgBenchmarks = vi.spyOn(customBenchmarksApi, "fetchOrganizationBenchmarks").mockResolvedValue([
+      customBenchmark({ benchmarkId: "org-b", name: "Org suite", ownerId: "teammate", canShare: false }),
+    ]);
+    const orgTasks = vi.spyOn(datasetApi, "fetchOrganizationTaskPage").mockResolvedValue({
+      items: [ownTask({ id: "org-t", title: "Org task", contributorId: "teammate" })],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    });
+    mockTaskLists(() => EMPTY_PAGE);
+
+    const benchView = renderPage({ section: "benchmarks" });
+    const tablist = await screen.findByRole("tablist", { name: "Benchmark views" });
+    expect(within(tablist).getByRole("tab", { name: /My organization 1/ })).toBeVisible();
+    expect(orgBenchmarks).toHaveBeenCalledTimes(1);
+    expect(orgTasks).not.toHaveBeenCalled();
+    benchView.unmount();
+
+    orgBenchmarks.mockClear();
+    orgTasks.mockClear();
+
+    renderPage({ section: "tasks" });
+    const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+    expect(within(nav).getByRole("link", { name: /Tasks/ })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("table", { name: "Organization tasks" })).toBeVisible();
+    expect(orgTasks).toHaveBeenCalledTimes(1);
+    expect(orgBenchmarks).not.toHaveBeenCalled();
+  });
+
+  it("switches My benchmarks sub-tabs in place while preserving docs query params", async () => {
+    window.history.replaceState(null, "", "/tasks?docs=tasks&docsBlock=");
+    vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-1", name: "Owned suite" }),
+    ]);
+    vi.mocked(customBenchmarksApi.fetchSharedCustomBenchmarks).mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-shared", name: "Shared suite", ownerId: "other", canShare: false }),
+    ]);
+    vi.mocked(organizationsApi.fetchBillingOrganizations).mockResolvedValue({
+      organizations: [{ organizationId: "acme", name: "Acme", kind: "shared", role: "member" }],
+      invitations: [],
+    });
+    vi.spyOn(customBenchmarksApi, "fetchOrganizationBenchmarks").mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-org", name: "Org suite", ownerId: "teammate", canShare: false }),
+    ]);
+    mockTaskLists(() => EMPTY_PAGE);
+    const user = userEvent.setup();
+
+    renderPage();
+
+    const tablist = await screen.findByRole("tablist", { name: "Benchmark views" });
+    expect(within(tablist).getByRole("tab", { name: /My benchmarks 1/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: /Owned suite/ })).toBeVisible();
+
+    await user.click(within(tablist).getByRole("tab", { name: /Shared with me 1/ }));
+    expect(within(tablist).getByRole("tab", { name: /Shared with me 1/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: /Shared suite/ })).toBeVisible();
+    expect(window.location.search).toBe("?docs=tasks&docsBlock=&tab=shared");
+
+    await user.click(within(tablist).getByRole("tab", { name: /My organization 1/ }));
+    expect(within(tablist).getByRole("tab", { name: /My organization 1/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: /Org suite/ })).toBeVisible();
+    expect(window.location.search).toBe("?docs=tasks&docsBlock=&tab=organization");
+
+    await user.click(within(tablist).getByRole("tab", { name: /My benchmarks 1/ }));
+    expect(window.location.search).toBe("?docs=tasks&docsBlock=");
+    expect(screen.getByRole("link", { name: /Owned suite/ })).toBeVisible();
+  });
+
+  it("keeps My benchmarks active when organization lookup resolves after leaving ?tab=shared", async () => {
+    window.history.replaceState(null, "", "/tasks?tab=shared");
+    vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-1", name: "Owned suite" }),
+    ]);
+    vi.mocked(customBenchmarksApi.fetchSharedCustomBenchmarks).mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-shared", name: "Shared suite", ownerId: "other", canShare: false }),
+    ]);
+    let resolveOrgs!: (value: organizationsApi.BillingOrganizations) => void;
+    vi.mocked(organizationsApi.fetchBillingOrganizations).mockImplementation(
+      () => new Promise((resolve) => { resolveOrgs = resolve; }),
+    );
+    vi.spyOn(customBenchmarksApi, "fetchOrganizationBenchmarks").mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-org", name: "Org suite", ownerId: "teammate", canShare: false }),
+    ]);
+    mockTaskLists(() => EMPTY_PAGE);
+    const user = userEvent.setup();
+
+    renderPage({ tab: "shared" });
+
+    const tablist = await screen.findByRole("tablist", { name: "Benchmark views" });
+    expect(within(tablist).getByRole("tab", { name: /Shared with me 1/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: /Shared suite/ })).toBeVisible();
+
+    await user.click(within(tablist).getByRole("tab", { name: /My benchmarks 1/ }));
+    expect(window.location.search).toBe("");
+    expect(within(tablist).getByRole("tab", { name: /My benchmarks 1/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: /Owned suite/ })).toBeVisible();
+
+    resolveOrgs({
+      organizations: [{ organizationId: "acme", name: "Acme", kind: "shared", role: "member" }],
+      invitations: [],
+    });
+
+    await screen.findByRole("tab", { name: /My organization 1/ });
+    const updatedTablist = screen.getByRole("tablist", { name: "Benchmark views" });
+    expect(within(updatedTablist).getByRole("tab", { name: /My benchmarks 1/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: /Owned suite/ })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /Shared suite/ })).not.toBeInTheDocument();
+    expect(window.location.search).toBe("");
+  });
+
+  it("initializes the active benchmark tab from the current URL even when initialTab is retained", async () => {
+    window.history.replaceState(null, "", "/tasks");
+    vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-1", name: "Owned suite" }),
+    ]);
+    vi.mocked(customBenchmarksApi.fetchSharedCustomBenchmarks).mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-shared", name: "Shared suite", ownerId: "other", canShare: false }),
+    ]);
+    mockTaskLists(() => EMPTY_PAGE);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <TasksSurface tab="shared" />
+      </QueryClientProvider>,
+    );
+
+    const tablist = await screen.findByRole("tablist", { name: "Benchmark views" });
+    expect(within(tablist).getByRole("tab", { name: /My benchmarks 1/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: /Owned suite/ })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /Shared suite/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps owned benchmark card interactions mounted when organization lookup resolves", async () => {
+    vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-1", name: "Owned suite", canShare: true }),
+    ]);
+    let resolveOrgs!: (value: organizationsApi.BillingOrganizations) => void;
+    vi.mocked(organizationsApi.fetchBillingOrganizations).mockImplementation(
+      () => new Promise((resolve) => { resolveOrgs = resolve; }),
+    );
+    vi.spyOn(customBenchmarksApi, "fetchOrganizationBenchmarks").mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-org", name: "Org suite", ownerId: "teammate", canShare: false }),
+    ]);
+    mockTaskLists(() => EMPTY_PAGE);
+    const user = userEvent.setup();
+
+    renderPage();
+
+    const actionsButton = await screen.findByRole("button", { name: "Actions for Owned suite" });
+    await user.click(actionsButton);
+    expect(screen.getByRole("menu")).toBeVisible();
+
+    resolveOrgs({
+      organizations: [{ organizationId: "acme", name: "Acme", kind: "shared", role: "member" }],
+      invitations: [],
+    });
+
+    await screen.findByRole("tab", { name: /My organization 1/ });
+    expect(screen.getByRole("menu")).toBeVisible();
+  });
+
+  it("keeps inline header creation forms usable from the Tasks section", async () => {
+    mockTaskLists(() => EMPTY_PAGE);
+    const user = userEvent.setup();
+
+    renderPage({ section: "tasks" });
+
+    await user.click(screen.getByRole("button", { name: "New task" }));
+    expect(screen.getByRole("button", { name: "Create draft" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
+    expect(screen.getByRole("region", { name: "New custom benchmark" })).toBeVisible();
+  });
+
+  it("preserves SelectionRun across section switches", async () => {
+    const task = ownTask({ id: "t-1", title: "Selected task" });
+    mockTaskLists(() => ({ items: [task], total: 1, limit: 50, offset: 0 }));
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+    });
+    const user = userEvent.setup();
+
+    const view = render(
+      <QueryClientProvider client={client}>
+        <TasksSurface section="tasks" />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("checkbox", { name: "Select Selected task" }));
+    expect(screen.getByRole("region", { name: "Run selection" })).toHaveTextContent("1 task version");
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <TasksSurface section="benchmarks" />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Run selection" })).toHaveTextContent("1 task version"),
+    );
+    expect(screen.getByRole("region", { name: "My benchmarks" })).toBeVisible();
+  });
+
+  it("surfaces shared and organization benchmark read errors inline with Retry", async () => {
+    vi.mocked(customBenchmarksApi.fetchSharedCustomBenchmarks).mockRejectedValueOnce(new Error("down"));
+    vi.mocked(organizationsApi.fetchBillingOrganizations).mockRejectedValueOnce(new Error("down"));
+    mockTaskLists(() => EMPTY_PAGE);
+
+    renderPage();
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((node) => node.textContent)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Could not load shared benchmarks."),
+        expect.stringContaining("Could not load your organization's work."),
+      ]),
+    );
+  });
+
+  it("resets selection and forms cleanly when identity changes on benchmarks", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+    mockTaskLists(() => EMPTY_PAGE);
+
+    renderPage();
+
+    expect(await screen.findByText(/Read-only identity/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New task" })).not.toBeInTheDocument();
+  });
+});
