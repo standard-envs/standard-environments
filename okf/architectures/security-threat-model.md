@@ -981,6 +981,14 @@ Benchmark grants resolve one active account by complete email, matched case-inse
 
 Benchmark-derived authoring writes lock the task family identity, task/draft rows and granting benchmark rows before rechecking edit access. Grant downgrade, revocation, archive and member removal therefore complete before that check or wait for the write transaction. Task locks use NO KEY UPDATE so launch foreign-key reads remain compatible; the identity lock preserves deletion ordering.
 
+## Owner-published forks
+
+Only the contributor can publish or withdraw a fork version under the task row lock.
+Publication opens the version and its files to signed-in readers on every lane.
+It grants no run, gate, fork or edit rights. The generated-task security check applies
+before publication. [Private forks](../adrs/adr-0065-private-forks.md) lists the
+independent grants that survive withdrawal.
+
 ## Published custom benchmarks (2026-11-05)
 
 Publishing gives every signed-in account a View grant on the benchmark, plus run and fork rights over its

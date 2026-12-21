@@ -84,7 +84,7 @@ Benchmarks an admin lists on the public site show their results to anyone, witho
 
 ### Custom benchmarks
 
-A custom benchmark is your own ordered list of evaluations, so you can test each new model against the same work. It is private to you, or to your shared organization, until you share it by email with View or Edit access. Fill it by forking, or link it to a connected repository's evaluation set. A fork's runs can count on its source benchmark.
+A custom benchmark is your own ordered list of evaluations, so you can test each new model against the same work. It is private to you, or to your shared organization, until you share it by email with View or Edit access. Fill it by forking, or link it to a connected repository's evaluation set. A fork's runs can count on its source benchmark. Only the fork owner can publish a version to signed-in readers or withdraw that catalog access. Running or forking the version requires separate execution rights.
 
 ### Benchmark builder
 

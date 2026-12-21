@@ -32,7 +32,7 @@ implements:
 `GET /tasks/{task_id}/archive` downloads the bundle of a published task version. Each UUID
 addresses the same version throughout its lifetime, including superseded versions. The API
 requires an authenticated caller. It applies the existing task visibility predicate for owned,
-listed, benchmark, organization, and shared rows, including returned forks and administrator
+listed, benchmark, organization, and shared rows, including owner-published forks, returned forks and administrator
 access. Absent and invisible IDs both return 404 before any storage access. Before streaming,
 the route returns 409 for an indexed task with a missing or invalid archive and 503 if storage
 is temporarily unreachable.

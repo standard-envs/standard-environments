@@ -100,6 +100,10 @@ class Task(Base):
         sa.CheckConstraint("version >= 1", name="version_positive"),
         digest_check("forked_from_digest"),
         sa.CheckConstraint(
+            "visibility <> 'public_fork' OR forked_from_digest IS NOT NULL",
+            name="public_fork_lineage",
+        ),
+        sa.CheckConstraint(
             "follow_origin IS NULL OR follow_origin IN ('manual', 'auto')",
             name="follow_origin_closed",
         ),

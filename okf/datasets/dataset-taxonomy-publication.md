@@ -1059,9 +1059,9 @@ source, so they stay unlabelled, and the scalars keep what the bundle declares.
 
 These tasks are not canonical dataset members, so the labels stay out of
 `controlled-taxonomy-status`, backfill selection and dataset facets. `GET /tasks/facets`
-counts `benchmark` visibility and forks are private, so they stay out of it too.
-`GET /tasks?domain=` does return the caller's own labelled forks, and those private to their
-shared organization.
+counts `benchmark` visibility, so publishing a fork as `public_fork` leaves those
+counts unchanged. `GET /tasks?domain=` returns matching labelled forks the caller
+can read, including owner-published versions for any signed-in caller.
 
 `ge-ingest fork-taxonomy-backfill` labels forks made before inheritance, and versions
 pushed over them (`okf/runbooks/controlled-taxonomy-rollout.md`).

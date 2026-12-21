@@ -55,6 +55,12 @@ condition still applies, and that already admits a published member for every si
 Any other private task stays in Postgres: production has 1,055, from one contributor, and none is
 a benchmark member, so only the task list can show one, and it matches them there.
 
+An [owner-published fork](../adrs/adr-0065-private-forks.md) appears in
+`GET /tasks` for signed-in readers. Its name and title match through
+`tasks.search_text` just as they did for the owner. The read predicate
+applies to indexed IDs and direct matches, including the total. Publishing
+a version creates no benchmark membership or builder search entry.
+
 A token is a whitespace-separated piece of the lowercased text, and a word from the query matches
 when it lies inside a token. A word holds no whitespace, so inside a token is the same as inside the
 text, with no special case for `c++`, `.net` or `&`. A word too long for one regex is split into

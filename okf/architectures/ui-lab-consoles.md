@@ -240,7 +240,14 @@ the Runs section is the page's only run-list read. `?view=<section>` opens the p
 scrolled to that section and `?file=<path>` opens Files with that file previewed;
 the old `/tasks/{id}/inspect` route redirects there. The bundle download links to the authenticated `GET /tasks/{id}/archive` response
 through the web bridge, which streams a `.tar.gz` for that task version. A viewer whose read says
-`can_run: false` sees every section; only Run is disabled, on every lane.
+`can_run: false` sees every section, with Run disabled and Fork to edit hidden on every lane.
+
+On a private or owner-published fork, the version's owner sees a status and
+**Publish fork** or **Unpublish fork** in the header. The action waits for the
+server and refreshes the workspace and task lists on success. A refusal appears
+beside the control. [Publication](../adrs/adr-0065-private-forks.md) lets signed-in
+users read this version. Running or forking still requires execution rights.
+
 Each section heads itself with a plain label and its counts (for example
 `Files · 420 files · 85 MB`), and the sections reflow by their own width, so the
 draggable split between the definition and run panes (`components/pane-resizer.tsx`,
@@ -530,8 +537,9 @@ loaded the slot shows a disabled "Checking…", so Submit never flashes on priva
 work. The saved version is `draft`, and no version of the owner's private task
 offers Submit, superseded ones included, since private work is saved, not
 reviewed; only the current one offers Edit. The task page offers Submit only on a
-public task's version (`REVIEWED_VISIBILITIES`); a shared, collaborative or someone
-else's private task shows "Fork to edit" instead (#908). That button, also on a draft
+reviewable version (`REVIEWED_VISIBILITIES`). On a shared, collaborative or
+owner-published version or another user's private version, "Fork to edit"
+requires write capability and permission to run the task (#908). That button, also on a draft
 whose base is such a task, forks it with the one-step `POST /forks` the benchmark
 table's Fork uses, opens a draft on the private copy and goes there; edits not yet
 saved in the old draft stay behind. Each task's successful fork is kept while the button

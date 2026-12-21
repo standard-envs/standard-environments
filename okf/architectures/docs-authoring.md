@@ -215,6 +215,8 @@ guide explain why even admins cannot fork into a published benchmark. The Tasks 
 Benchmarks guides say a refused fork shows the platform's reason, and the Benchmarks
 guide says what a refusal before or after some copies keeps. The Tasks and
 Custom benchmarks guides describe who can read a fork in a shared private benchmark.
+The Tasks guide explains how the fork owner publishes a version to signed-in
+readers and withdraws it. Running and forking require independent execution rights.
 The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide
 describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
 Both guides explain how to retry a failed Prompts listing after an Edit-to-View downgrade.

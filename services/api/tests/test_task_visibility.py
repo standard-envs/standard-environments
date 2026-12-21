@@ -27,10 +27,15 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
+import pytest
 from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task
+from ge_api.services.visibility import VisibilityForbidden, set_visibility
 from ge_core.config import get_settings
 from ge_core.models.review import ReviewState
 from ge_core.models.task import (
@@ -144,20 +149,98 @@ def test_the_switch_is_derived_from_the_auth_backend(monkeypatch) -> None:
 
 
 def test_every_ladder_rung_exists_before_it_is_used() -> None:
-    """The enum is complete now even though only the public path is exercised.
-
-    Adding a value later is a migration; carrying an unused one is free. All of
-    D17's ladder is present so P4 turns on behaviour rather than shipping
-    schema.
-    """
+    """Keep the task API visibility vocabulary complete."""
     assert {v.value for v in TaskVisibility} == {
         "private",
         "shared",
         "collaborative",
         "rfq_submitted",
+        "public_fork",
         "benchmark",
         "listed",
     }
+
+
+def _version(visibility: TaskVisibility, parent: str | None = DIGEST_B) -> Task:
+    """A version owned by the contributor, with lineage unless explicitly omitted."""
+    return Task(
+        task_id=uuid4(),
+        org="acme",
+        name="widget",
+        version=1,
+        title="Widget",
+        digest=DIGEST_A,
+        contributor_id=AUTHOR,
+        state=ReviewState.DRAFT,
+        provenance=TaskProvenance.CONTRIBUTED,
+        visibility=visibility,
+        forked_from_digest=parent,
+    )
+
+
+async def test_owner_can_publish_and_retract_the_locked_version() -> None:
+    """Repeat publication leaves the family refresh queue alone."""
+    session = AsyncMock(spec=AsyncSession)
+    task = _version(TaskVisibility.PRIVATE)
+    session.scalar.side_effect = [task, False, task, False, task]
+    with patch(
+        "ge_api.services.canonical_task_counts.lock_task_writes", new=AsyncMock()
+    ):
+        for target in (
+            TaskVisibility.PUBLIC_FORK,
+            TaskVisibility.PUBLIC_FORK,
+            TaskVisibility.PRIVATE,
+        ):
+            await set_visibility(session, task, _principal(AUTHOR), target)
+            assert task.visibility is target
+    assert session.add.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "actor", "role", "parent"),
+    [
+        ("private", "public_fork", STRANGER, Role.CONTRIBUTOR, DIGEST_B),
+        ("private", "public_fork", STRANGER, Role.ADMIN, DIGEST_B),
+        ("public_fork", "private", STRANGER, Role.ADMIN, DIGEST_B),
+        ("public_fork", "shared", STRANGER, Role.ADMIN, DIGEST_B),
+        ("private", "public_fork", AUTHOR, Role.CONTRIBUTOR, None),
+        ("collaborative", "public_fork", AUTHOR, Role.CONTRIBUTOR, DIGEST_B),
+        ("public_fork", "collaborative", AUTHOR, Role.CONTRIBUTOR, DIGEST_B),
+    ],
+)
+async def test_only_the_owner_can_toggle_a_private_fork(
+    before: str, after: str, actor: str, role: Role, parent: str | None
+) -> None:
+    """A stale pre-lock owner or fork digest cannot authorize a transition."""
+    session = AsyncMock(spec=AsyncSession)
+    task = _version(TaskVisibility(before), parent)
+    stale = _version(TaskVisibility.PRIVATE)
+    stale.task_id = task.task_id
+    stale.contributor_id = actor
+    session.scalar.side_effect = [task, False]
+    with (
+        patch(
+            "ge_api.services.canonical_task_counts.lock_task_writes", new=AsyncMock()
+        ),
+        pytest.raises(VisibilityForbidden),
+    ):
+        await set_visibility(
+            session, stale, _principal(actor, role), TaskVisibility(after)
+        )
+    assert task.visibility.value == before
+
+
+async def test_unapproved_fork_cannot_be_published() -> None:
+    """Security approval still applies to owner publication."""
+    session = AsyncMock(spec=AsyncSession)
+    task = _version(TaskVisibility.PRIVATE)
+    task.generated_origin = "unapproved"
+    session.scalar.side_effect = [task, True]
+    with pytest.raises(VisibilityForbidden, match="security approval"):
+        await set_visibility(
+            session, task, _principal(AUTHOR), TaskVisibility.PUBLIC_FORK
+        )
+    assert task.visibility is TaskVisibility.PRIVATE
 
 
 # --------------------------------------------------------------------------

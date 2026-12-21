@@ -764,14 +764,11 @@ export type TaskState =
  */
 export type TaskProvenance = "contributed" | "benchmark_reference";
 
-/** Who may read a task version; only the owner reads a `private` one. */
-export type TaskVisibility =
-  | "private"
-  | "shared"
-  | "collaborative"
-  | "rfq_submitted"
-  | "benchmark"
-  | "listed";
+/** Stored visibility of one version, independent of benchmark and organization access. */
+export const TASK_VISIBILITIES = [
+  "private", "shared", "collaborative", "public_fork", "rfq_submitted", "benchmark", "listed",
+] as const;
+export type TaskVisibility = (typeof TASK_VISIBILITIES)[number];
 export type AuthorRunStatus =
   | "not_applicable"
   | "not_run"

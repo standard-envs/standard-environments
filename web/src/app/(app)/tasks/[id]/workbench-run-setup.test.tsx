@@ -496,6 +496,70 @@ describe("editing a private fork", () => {
     return client;
   }
 
+  it("publishes a fork with a hidden origin and then unpublishes that version", /** Follow server state after both writes. */ async () => {
+    const task = forkTask({ isFork: true, forkOrigin: null });
+    renderTask(task);
+    await screen.findByRole("button", { name: "Edit" });
+    /** Each PATCH returns the updated task version. */
+    function updatedTask(visibility: "private" | "public_fork") {
+      return Response.json({
+        task_id: task.id, org: task.org, name: task.name, version: Number(task.version),
+        digest: task.digest, archive_digest: `sha256:${"b".repeat(64)}`, state: task.state,
+        provenance: task.provenance, visibility, contributor_id: task.contributorId,
+        forked_from_digest: `sha256:${"c".repeat(64)}`, fork_origin: null,
+        title: task.title, summary: null, domain: task.domain, category: null,
+        difficulty: null, tags: [], profile_version: null, task_format_version: "1.4",
+        has_structured_prompt: false, has_golden_trajectory: false, app_slugs: [],
+        created_at: task.updatedAt, superseded_by_task_id: null,
+        run_readiness: { runnable: true, admission: "ok", reason: null },
+      });
+    }
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(
+      /** The panel can issue unrelated reads between the two writes. */
+      async (url, init) => {
+        if (init?.method !== "PATCH") throw new Error(`Unexpected read: ${url}`);
+        return updatedTask(JSON.parse(String(init.body)).visibility);
+      },
+    );
+    const preview = vi.mocked(authoringApi.loadTaskPreviewWorkspace);
+    preview.mockResolvedValueOnce({
+      task: { ...task, visibility: "public_fork" },
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Publish fork" }));
+    expect(await screen.findByText("Published to signed-in users")).toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith(expect.stringContaining(`/tasks/${task.id}/visibility`),
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ visibility: "public_fork" }) }));
+    const unpublish = screen.getByRole("button", { name: "Unpublish fork" });
+    await waitFor(/** Wait for the first refresh. */ () => expect(unpublish).toBeEnabled());
+    await userEvent.click(unpublish);
+    await waitFor(/** The second refresh restores the action. */ () =>
+      expect(screen.getByRole("button", { name: "Publish fork" })).toBeEnabled(),
+    );
+    expect(request).toHaveBeenCalledWith(expect.stringContaining(`/tasks/${task.id}/visibility`),
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ visibility: "private" }) }));
+  });
+
+  it("keeps a refused fork private and shows the reason", /** Leave the status unchanged after a 403. */ async () => {
+    renderTask(forkTask({ isFork: true }));
+    await screen.findByRole("button", { name: "Edit" });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ detail: "Security approval required" }), { status: 403 }));
+    await userEvent.click(screen.getByRole("button", { name: "Publish fork" }));
+    expect(await screen.findByText("Security approval required")).toBeInTheDocument();
+    expect(screen.getByText("Private fork")).toBeInTheDocument();
+  });
+
+  it.each([
+    { isFork: false },
+    { isFork: true, contributorId: "another-owner", canSavePrivate: true },
+    { isFork: true, visibility: "public_fork" as const, contributorId: "another-owner", canRun: false },
+  ])("withholds publication controls for %j", /** Editing rights alone cannot publish. */ async (overrides) => {
+    renderTask(forkTask(overrides));
+    await screen.findAllByText(/apex-0001-fork/);
+    expect(screen.queryByRole("button", { name: /^(un)?publish fork$/i })).not.toBeInTheDocument();
+    if (overrides.canRun === false) expect(screen.queryByRole("button", { name: "Fork to edit" })).not.toBeInTheDocument();
+  });
+
   it("opens the owner's draft of their private task", async () => {
     const open = vi
       .spyOn(authoringApi, "openTaskDraft")

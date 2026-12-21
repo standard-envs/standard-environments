@@ -234,6 +234,9 @@ edit or delete them. A `personal` or `internal` organization opens nothing.
 | Task | Its `organization_id` is their organization, and it is not a generated task awaiting security review |
 | Benchmark | Its `organization_id` is their organization, and it is neither archived nor being deleted |
 
+- **Only the fork owner can [publish a version](../adrs/adr-0065-private-forks.md).**
+  While published, it leaves the private My organization list. Unpublishing removes
+  the signed-in catalog grant and leaves organization access in place.
 - **Each task goes by its own row.** A task someone made before joining stays theirs, even
   inside the organization's benchmark. Other members' task list, counts and Prompts for that
   benchmark leave it out, and so does a run they launch over the whole benchmark
@@ -246,7 +249,8 @@ edit or delete them. A `personal` or `internal` organization opens nothing.
   benchmark is also open to that benchmark's owner and the people it is shared with, as any
   run on it is.
 - **Unsaved drafts stay hidden**, and only a task's author or an admin starts its gate or
-  Harbor checks (anyone, on a benchmark reference task).
+  Harbor checks. A benchmark reference otherwise allows any reader to start them,
+  except on an owner-published fork that inherited its provenance.
 
 The rule is written twice, and the two must agree:
 

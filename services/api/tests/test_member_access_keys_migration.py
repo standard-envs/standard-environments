@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from runpy import run_path
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -39,7 +39,7 @@ def test_the_upgrade_installs_the_service_sql_then_rewrites_keys(
     rows are rewritten, once the new functions are in."""
     executed = _executed("upgrade", monkeypatch)
     functions = (
-        task_key_sql()[0],
+        task_key_sql()[0].replace("        OR t.visibility = 'public_fork'\n", ""),
         task_run_key_sql()[0],
         custom_benchmark_key_sql()[0],
         permission_sql()[0],
@@ -137,3 +137,30 @@ def test_a_membership_change_queues_its_holders_boards(
         " WHERE x.benchmark_id = b.benchmark_id AND x.user_id = c.user_id))",
     ):
         assert rule in families
+
+
+def test_fork_publication_installs_read_keys_after_the_enum_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upgrade the read keys and restore their previous definition on downgrade."""
+    migration = run_path(str(_VERSIONS / "20261221_public_fork.py"))
+    operations = MagicMock()
+    monkeypatch.setitem(migration["upgrade"].__globals__, "op", operations)
+    migration["upgrade"]()
+    executed = [call.args[0] for call in operations.execute.call_args_list]
+    assert (
+        executed[0]
+        == "ALTER TYPE task_visibility ADD VALUE IF NOT EXISTS 'public_fork'"
+    )
+    assert executed[1] == task_key_sql()[0].replace(
+        "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1
+    )
+    assert "OR t.visibility = 'public_fork'" in executed[1]
+    assert "public_fork" not in task_run_key_sql()[0]
+    assert operations.create_check_constraint.call_args.kwargs["postgresql_not_valid"]
+    assert (
+        executed[-1]
+        == "ALTER TABLE tasks VALIDATE CONSTRAINT ck_tasks_public_fork_lineage"
+    )
+    migration["downgrade"]()
+    assert operations.execute.call_args.args[0] == _executed("upgrade", monkeypatch)[15]

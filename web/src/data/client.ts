@@ -61,7 +61,7 @@ import type {
   UnreadableAgent,
 } from "@/contracts";
 
-import { MIN_CREDENTIAL_LENGTH } from "@/contracts";
+import { MIN_CREDENTIAL_LENGTH, TASK_VISIBILITIES } from "@/contracts";
 import { z } from "zod";
 
 import * as fixtures from "./fixtures";
@@ -669,14 +669,7 @@ export const taskReadWireSchema = z.object({
     "rejected",
   ]),
   provenance: z.enum(["contributed", "benchmark_reference"]),
-  visibility: z.enum([
-    "private",
-    "shared",
-    "collaborative",
-    "rfq_submitted",
-    "benchmark",
-    "listed",
-  ]),
+  visibility: z.enum(TASK_VISIBILITIES),
   contributor_id: z.string().min(1),
   forked_from_digest: digestWireSchema.nullable(),
   title: z.string(),

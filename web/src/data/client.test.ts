@@ -362,6 +362,13 @@ describe("fetchTaskList", () => {
     }
   });
 
+  it("lists published forks by task id", /** A new visibility must not break the entire page. */ async () => {
+    const payload = taskPageWire({ visibility: "public_fork", forked_from_digest: `sha256:${"c".repeat(64)}` });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(payload)));
+    const page = await client.fetchTaskList();
+    expect(page.items.map(row => row.id)).toEqual(["138920ac-ccea-4887-b7f7-d8e53cd0d2f3"]);
+  });
+
   it("asks for the caller's forks by lineage, whatever their visibility", async () => {
     const fetch = vi
       .fn()

@@ -434,7 +434,7 @@
     {"method":"DELETE","path":"/tasks/{task_id}/shares/{user_id}","tag":"tasks","summary":"Revoke a share","kind":"write","files":[]},
     {"method":"GET","path":"/tasks/{task_id}/tree","tag":"tasks","summary":"Browse a published task's file tree","kind":"page-read","files":["src/data/dataset-client.ts"]},
     {"method":"POST","path":"/tasks/{task_id}/trust","tag":"tasks","summary":"Record the author's local gate scores for a private version","kind":"write","files":[]},
-    {"method":"PATCH","path":"/tasks/{task_id}/visibility","tag":"tasks","summary":"Move a task along the visibility ladder","kind":"write","files":[]},
+    {"method":"PATCH","path":"/tasks/{task_id}/visibility","tag":"tasks","summary":"Move a task along the visibility ladder","kind":"write","files":["src/data/authoring-client.ts"]},
     {"method":"GET","path":"/tasks/{task_id}/workspace","tag":"authoring","summary":"Read one visible immutable task as an authoring workspace","kind":"page-read","files":["src/data/authoring-client.ts","src/data/fork-comparison-client.ts"]},
     {"method":"GET","path":"/trace-folders","tag":"traces","summary":"List Trace Folders","kind":"page-read","files":["src/data/traces-client.ts"]},
     {"method":"POST","path":"/trace-folders","tag":"traces","summary":"Create Trace Folder","kind":"write","files":["src/data/traces-client.ts"]},

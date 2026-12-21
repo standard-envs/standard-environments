@@ -27,7 +27,7 @@ import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 
 import { useRouter } from "next/navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
@@ -42,6 +42,7 @@ import {
   openTaskDraft,
   REVIEWED_VISIBILITIES,
   saveTaskConfigEdits,
+  setForkPublication,
   submitTaskForReview,
   type AuthoringConfigOperation,
 } from "@/data/authoring-client";
@@ -65,6 +66,42 @@ import type { TaskSection } from "@/lib/task-links";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { STAGE_TONE, STATUS_TONE, stageTone } from "@/app/(app)/runs/stage-tone";
+
+/** The owner changes this version's catalog access without changing benchmark grants. */
+function ForkPublication({ taskId, published }: { taskId: string; published: boolean }) {
+  const { identity } = useIdentity();
+  const client = useQueryClient();
+  const change = useMutation({
+    /** Toggle the grant shown on the version the owner opened. */
+    mutationFn: () => setForkPublication(taskId, !published),
+    /** Reload permissions and any lists affected by the change. */
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.previewWorkspace(taskId, identity.userId) }),
+        client.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
+        client.invalidateQueries({ queryKey: ["tasks", identity.userId] }),
+      ]);
+    },
+  });
+  return (
+    <>
+      <Chip role="status" tone={published ? "ok" : "warn"}>
+        {published ? "Published to signed-in users" : "Private fork"}
+      </Chip>
+      <Button
+        type="button"
+        size="sm"
+        variant="primary"
+        disabled={change.isPending}
+        title={published ? "Remove this version from the signed-in catalog" : "Let signed-in users read this version"}
+        onClick={/** Apply the owner's choice. */ () => change.mutate()}
+      >
+        {published ? "Unpublish fork" : "Publish fork"}
+      </Button>
+      {change.error ? <span role="alert" className="text-xs text-err">{change.error.message}</span> : null}
+    </>
+  );
+}
 
 export function showAuthorRunStatus(
   status: AuthorRunStatus | null | undefined,
@@ -343,6 +380,10 @@ export function Workbench({
         <StateChip state={task.state} provenance={task.provenance} />
         <ForkOriginChip origin={task.forkOrigin} />
         <ForkUpdateButton task={task} />
+        {task.isFork && task.contributorId === identity.userId &&
+          (task.visibility === "private" || task.visibility === "public_fork") ? (
+            <ForkPublication key={task.id} taskId={task.id} published={task.visibility === "public_fork"} />
+          ) : null}
         {task.domain ? <Chip tone="taxonomy">Domain · {task.domain}</Chip> : null}
         {task.category ? <Chip tone="taxonomy">Category · {task.category}</Chip> : null}
 
@@ -462,7 +503,7 @@ export function Workbench({
             {openingDraft ? "Opening…" : "Edit"}
           </Button>
         ) : null}
-        {capabilities.canWrite && task && !ownsPrivately && !offersSubmit ? (
+        {capabilities.canWrite && task.canRun !== false && !ownsPrivately && !offersSubmit ? (
           <ForkToEditButton taskId={task.id} />
         ) : null}
         {!offersSubmit ? null : (

@@ -32138,11 +32138,12 @@
         "type": "object"
       },
       "TaskVisibility": {
-        "description": "Who may see a task version -- D17's ladder, as one ordered enum.\n\n**Private by default** (R1). Nothing a contributor authors is visible to\nanother contributor until they choose it, which is the opposite of the rule\nthis replaces: visibility used to be derived from `ReviewState`, so\n\"reviewed\" and \"visible\" were the same fact and an accepted task was\nworld-readable whether or not its author wanted that.\n\nThe two axes now AND rather than substitute (R1). `state` says how far\nthrough review a task is; `visibility` says who the author opened it to.\nNeither implies the other, and the one place they still meet is `LISTED` --\na marketplace listing is a review outcome, so it additionally requires\n`state = accepted`.\n\nThree of the six values are **not a user's write** (see\n`NOT_USER_SETTABLE`). They are outcomes of something else happening --\ncuration, review, an RFQ submission -- and a route that let a contributor\ntype them would let anyone publish to the catalog by PATCH.\n\n`BENCHMARK` is the one value that is deliberately public regardless of\nstate (R25): the imported corpus is meant to be opened, read, and forked as\na teaching surface (SPEC 8.4a, 8.5), and it never passes through the\ncontributor review pipeline that would otherwise mark it accepted.",
+        "description": "Who may see a task version -- D17's ladder, as one ordered enum.\n\n**Private by default** (R1). Nothing a contributor authors is visible to\nanother contributor until they choose it, which is the opposite of the rule\nthis replaces: visibility used to be derived from `ReviewState`, so\n\"reviewed\" and \"visible\" were the same fact and an accepted task was\nworld-readable whether or not its author wanted that.\n\nThe two axes now AND rather than substitute (R1). `state` says how far\nthrough review a task is; `visibility` says who the author opened it to.\nNeither implies the other, and the one place they still meet is `LISTED` --\na marketplace listing is a review outcome, so it additionally requires\n`state = accepted`.\n\nThree of the values are **not a user's write** (see\n`NOT_USER_SETTABLE`). They are outcomes of something else happening --\ncuration, review, an RFQ submission -- and a route that let a contributor\ntype them would let anyone publish to the catalog by PATCH.\n\n`BENCHMARK` is the one value that is deliberately public regardless of\nstate (R25): the imported corpus is meant to be opened, read, and forked as\na teaching surface (SPEC 8.4a, 8.5), and it never passes through the\ncontributor review pipeline that would otherwise mark it accepted.",
         "enum": [
           "private",
           "shared",
           "collaborative",
+          "public_fork",
           "rfq_submitted",
           "benchmark",
           "listed"
@@ -63118,7 +63119,7 @@
     },
     "/tasks/{task_id}/visibility": {
       "patch": {
-        "description": "Set `private`, `shared`, or `collaborative`. The author's call.\n\nThe other three values are refused with a 403 that says why: `benchmark`,\n`listed`, and `rfq_submitted` record that curation, a review, or an RFQ\nsubmission happened, so accepting one here would let any contributor\npublish to the catalog with a PATCH. The database refuses the same write\n(`TASK_VISIBILITY_TRIGGER`); this is the layer that turns it into a\nsentence a human can act on.",
+        "description": "Set private, shared or collaborative access. Only a fork's contributor can switch\nthat version between private and public_fork, which grants signed-in read access.",
         "operationId": "updateVisibility",
         "parameters": [
           {

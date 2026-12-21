@@ -453,6 +453,16 @@ async def set_visibility(
             "only the contributor who authored a task version may change its visibility"
         )
     assert_user_settable(visibility)
+    transition = {task.visibility, visibility}
+    if TaskVisibility.PUBLIC_FORK in transition:
+        if task.contributor_id != principal.user_id or task.forked_from_digest is None:
+            raise VisibilityForbidden(
+                "Only the fork owner can publish or unpublish it."
+            )
+        if not transition <= {TaskVisibility.PRIVATE, TaskVisibility.PUBLIC_FORK}:
+            raise VisibilityForbidden(
+                "Return the fork to private before changing its audience."
+            )
     if visibility is not TaskVisibility.PRIVATE:
         await _require_security_approval(session, task.task_id)
     changed = task.visibility != visibility

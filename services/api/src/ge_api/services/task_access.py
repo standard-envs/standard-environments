@@ -126,7 +126,7 @@ def public_member(task_id: Any = Task.task_id) -> sa.ColumnElement[bool]:
 
 
 def public_task() -> sa.ColumnElement[bool]:
-    """Whether every signed-in account reads the selected task."""
+    """Tasks open to the shared benchmark audience, including returned forks."""
     return sa.or_(
         Task.visibility == TaskVisibility.BENCHMARK,
         sa.and_(
@@ -153,7 +153,7 @@ def teammates_task(principal: QueryViewer) -> sa.ColumnElement[bool]:
     return sa.and_(
         member_task(principal),
         Task.contributor_id != principal.user_id,
-        Task.visibility != TaskVisibility.BENCHMARK,
+        Task.visibility.not_in((TaskVisibility.BENCHMARK, TaskVisibility.PUBLIC_FORK)),
         ~sa.and_(
             Task.visibility == TaskVisibility.LISTED,
             Task.state == ReviewState.ACCEPTED,
@@ -199,11 +199,14 @@ def shared_task(
 
 def may_run_task(principal: Principal, task: Task) -> bool:
     """Whether *principal* may spend on a gate or Harbor checks run of *task*: its
-    author, an admin, or anyone on an imported benchmark reference (no author)."""
+    author, an admin or a reader of a reference outside fork publication."""
     return (
         principal.is_admin
         or task.contributor_id == principal.user_id
-        or task.provenance is TaskProvenance.BENCHMARK_REFERENCE
+        or (
+            task.provenance is TaskProvenance.BENCHMARK_REFERENCE
+            and task.visibility is not TaskVisibility.PUBLIC_FORK
+        )
     )
 
 
@@ -266,8 +269,11 @@ def _task_access(
         public_member(),
         member_task(principal),
     ]
-    # Reading only: a returned run's page links here, but the fork stays unrunnable.
-    readable.append(sa.false() if benchmark_edit else returned_fork())
+    # Neither a run return nor an owner's publication grants execution.
+    if not benchmark_edit:
+        readable.extend(
+            (returned_fork(), Task.visibility == TaskVisibility.PUBLIC_FORK)
+        )
     return sa.or_(*readable)
 
 

@@ -13,6 +13,7 @@ import type {
   TaskVisibility,
 } from "@/contracts";
 
+import { TASK_VISIBILITIES } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { forkOriginFromWire, forkOriginWireSchema } from "./client";
@@ -95,14 +96,7 @@ const taskWireSchema = z.object({
   digest,
   state: reviewState,
   provenance: z.enum(["contributed", "benchmark_reference"]),
-  visibility: z.enum([
-    "private",
-    "shared",
-    "collaborative",
-    "rfq_submitted",
-    "benchmark",
-    "listed",
-  ]),
+  visibility: z.enum(TASK_VISIBILITIES),
   contributor_id: z.string().min(1),
   can_save_private: z.boolean().optional(),
   can_run: z.boolean().optional(),
@@ -429,6 +423,15 @@ export const REVIEWED_VISIBILITIES: ReadonlySet<TaskVisibility> = new Set<TaskVi
   "benchmark",
   "listed",
 ]);
+
+/** Change the signed-in catalog grant on one owned fork version. */
+export async function setForkPublication(taskId: string, publish: boolean): Promise<void> {
+  await authoringJson(`/tasks/${taskId}/visibility`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ visibility: publish ? "public_fork" : "private" }),
+  });
+}
 
 /** Whether a draft's base is the caller's own private task, which saves without review. */
 export async function fetchDraftBase(

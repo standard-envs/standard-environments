@@ -826,15 +826,8 @@ async def update_visibility(
     task_id: UUID,
     body: VisibilityUpdate,
 ) -> TaskRead:
-    """Set `private`, `shared`, or `collaborative`. The author's call.
-
-    The other three values are refused with a 403 that says why: `benchmark`,
-    `listed`, and `rfq_submitted` record that curation, a review, or an RFQ
-    submission happened, so accepting one here would let any contributor
-    publish to the catalog with a PATCH. The database refuses the same write
-    (`TASK_VISIBILITY_TRIGGER`); this is the layer that turns it into a
-    sentence a human can act on.
-    """
+    """Set private, shared or collaborative access. Only a fork's contributor can switch
+    that version between private and public_fork, which grants signed-in read access."""
     task = await _own_task(session, principal, task_id)
     try:
         await set_visibility(session, task, principal, body.visibility)
