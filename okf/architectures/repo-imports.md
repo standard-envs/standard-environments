@@ -118,8 +118,8 @@ still applies to the Harbor view. The version stamp includes all package files
 except task.toml itself, which Harbor already hashes. CLI push and the API
 derive the same `se-team-package-sha256` comment from sorted paths and their
 content digests. Pull removes that stamp and any following plugin stamp.
-The CLI reads the manifest and the blobs from one revision. The importer keeps the
-commit listing and manifest in `repo_import_trees`. Reuse also requires the
+The CLI reads the manifest and the blobs from one revision. The importer keeps
+only the manifest and an empty tree in `repo_import_trees`. Reuse also requires the
 same manifest digest so changing the mapping takes effect.
 
 Each folder becomes one `repo_import_tasks` row with its git tree sha. A folder whose path and tree sha match a finished row of an earlier import of the same source, read with the same gate file and `[scan] allow` list, is marked done at once, on that row's version, and GitHub is not read for it; its trust is reread from the version as it stands, so an acceptance or a trust granted since shows; a manifest that names another gate file reads every folder again. The route commits the rows, then starts `RepoImportWorkflow` on the deployment's import queue. If Temporal cannot start it, the route marks the import failed and answers 503, which frees the set's one running slot (a partial unique index on source and set, so each set of a repository imports beside the others); an import the workflow already closed (only Temporal's answer was lost) is left as it is and the route answers 202. An import still running an hour after it began (the API died between the commit and the start, or its workflow did) is failed as superseded by the next import of the repository, every such import of every set at once. A failed or superseded import's unread folders are failed with the reason that says to import again. A folder step of an import that is no longer running writes nothing, so neither a superseded import nor one the API failed after Temporal's acknowledgement was lost leaves versions behind, and its late finish changes nothing.

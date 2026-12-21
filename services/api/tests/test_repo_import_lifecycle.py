@@ -832,6 +832,7 @@ async def test_package_import_pins_mapping_for_the_worker(start):
     ]
     start.seams.commit_tree.return_value = [
         tree()[0],
+        TreeEntry("unrelated/source.py", "100644", "blob", "f" * 40, 20),
         *(TreeEntry(f"{PATH}/{f.path}", f.mode, f.kind, f.sha, f.size) for f in files),
     ]
     start.session.answer(reuse_query(start.source, digest=digest), [])
@@ -840,6 +841,7 @@ async def test_package_import_pins_mapping_for_the_worker(start):
     assert_new_folder(row, imported)
     assert snapshot.import_id == imported.import_id
     assert snapshot.manifest["tasks"] == tasks
+    assert snapshot.tree == []
     table = imports.RepoImportTree
     start.session.answer(
         sa.select(table.manifest["tasks"]).where(table.import_id == imported.import_id),

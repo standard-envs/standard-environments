@@ -61,3 +61,31 @@
   status: unknown
   method: "Dependency-only: Searched for archive download dependencies on the CLI packaging ADR. No change to the download endpoint. Did not reread the entire ADR or the storage layer."
   details: "CLI restores wrappers in private staging after archive validation."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:18:33.718315Z"
+  kind: reread
+  status: pass
+  method: "Read first repository reads, kept trees and prompt_discovery.py preparation and upsert against the new package manifest row. Remaining prompt editing and execution sections were not reread."
+  details: "Pin just the manifest on import and fill the tree on the first prompt read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:19:01.815377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for prompt-workspaces, prompt_discovery and keep_import_tree dependencies. Did not reread Task QA or comparisons behavior."
+  details: "Only package imports defer the optional tree read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:19:01.815377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for prompt-workspaces, prompt_discovery and keep_import_tree dependencies. Did not reread Task QA or comparisons behavior."
+  details: "Only package imports defer the optional tree read."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T17:19:03.160532Z"
+  kind: reread
+  status: pass
+  method: "Read the landing deployment and static llms.txt section against the repo guide and the test of GitHub folder scope. VM configuration and the remaining runbook were not reread."
+  details: "The public CLI reference ships as a static file. Privacy test uses the same folder SHA and the captured mapping."

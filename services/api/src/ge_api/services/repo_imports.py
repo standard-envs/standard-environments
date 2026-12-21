@@ -10,7 +10,7 @@ import logging
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import aclosing
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -339,7 +339,7 @@ async def start_import(
         session.add(
             RepoImportTree(
                 import_id=imported.import_id,
-                tree=[asdict(entry) for entry in tree],
+                tree=[],
                 manifest=manifest.model_dump(mode="json", by_alias=True),
             )
         )
