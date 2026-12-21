@@ -103,9 +103,28 @@ it("keeps a task's edited plan when benchmark rows move", async () => {
   expect(screen.getByText("Alpha · v2")).toHaveAttribute("aria-pressed", "true");
 });
 
+it("shows the harness first and clears a command-only credential before switching", async () => {
+  const fetch = setup();
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  expect(screen.getByText("Pick alternate")).toBeVisible();
+  expect(screen.queryByLabelText("Credential")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  fireEvent.click(screen.getByRole("button", { name: "Choose another harness" }));
+  expect(screen.queryByLabelText("Credential")).toBeNull();
+  expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("Lab key");
+  fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "2" } });
+  fireEvent.click(screen.getByText("Preview trials"));
+  await screen.findByText("1 trial");
+  expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: {} });
+});
+
 it("keeps the authored harness when only the credential changes", async () => {
   const fetch = setup();
   fireEvent.click(await screen.findByLabelText("Configure worker"));
+  expect(screen.queryByRole("combobox", { name: "Credential" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
+  expect(screen.queryByText("Pick alternate")).toBeNull();
   const credential = screen.getByRole("combobox", { name: "Credential" });
   expect(credential).toHaveValue("");
   fireEvent.change(credential, { target: { value: key } });
@@ -137,6 +156,7 @@ it("links to credential settings when the vault has no usable key", async () => 
   setup();
   vault.credentials = [];
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
   expect(screen.getByRole("link", { name: "Add a credential" })).toHaveAttribute("href", "/settings");
   expect(screen.getByRole("button", { name: "fixed" })).toBeDisabled();
 });
@@ -145,6 +165,7 @@ it("warns when a selected credential stops being usable", async () => {
   setup();
   const lead = await screen.findByLabelText("Configure lead");
   fireEvent.click(lead);
+  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
   fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
   vault.credentials[0].usable = false;
   fireEvent.click(lead);
