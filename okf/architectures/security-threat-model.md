@@ -581,7 +581,13 @@ not evidence that the threat is controlled.
   trial identity.
 - Empty output, connection errors, missing judge evidence, invalid digests, and
   unreadable artifacts cannot become `scored`, `succeeded`, or a green lineage.
-- Sparse dataset publication binds carried objects to verified inventories and authenticated current references. It checks the presence and size of the complete inventory, then establishes SHA-256 integrity for every carried digest, including bodies semantic validation never opens. A GCS proof is keyed by CAS namespace, digest and immutable live generation, with verified size. Only a complete conditional read can establish the proof. A generation change while streaming refuses publication. Local storage verifies every carried digest and rechecks file identity, size and change times across the read pass. This check trusts GCS immutability within a generation and the Postgres principals that can write proof rows. The application setting defaults to off, and beast's dataset worker deployment turns it on (`infra/beast/env.example`). With it on, every carried digest is SHA-256 verified before publication: on GCS once per storage generation.
+- Sparse dataset publication binds carried objects to verified inventories and authenticated current references. It checks the presence and size of the complete inventory, then establishes SHA-256 integrity for every carried digest, including bodies semantic validation never opens. A GCS proof is keyed by CAS namespace, digest and immutable live generation, with verified size. Only a complete conditional read can establish the proof. A generation change prevents that attempt from committing. Local storage verifies every carried digest and rechecks file identity, size and change times across the read pass. This check trusts GCS immutability within a generation and the Postgres principals that can write proof rows. The application setting defaults to off, and beast's dataset worker deployment turns it on (`infra/beast/env.example`). With it on, every carried digest is SHA-256 verified before publication: on GCS once per storage generation.
+- Registered streaming imports also verify new objects and the envelope header.
+  A generation change during verification permits a retry. A stable size or
+  digest mismatch refuses publication. The final update requires the same
+  manifest and requesting principal and rejects a cancelled or finished run.
+  Recovery rechecks administrator access and matches the receipt to that
+  principal, manifest and dataset ID. Diagnostics exclude provider messages.
 - Agent-produced artifacts cross into a fresh grader only through the declared,
   bounded, digest-verified allowlist.
 - Repository-declared preference artifacts remain untrusted retained evidence. The

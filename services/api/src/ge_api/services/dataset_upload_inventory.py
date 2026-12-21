@@ -236,15 +236,57 @@ class UploadInventory:
         sizes = {row.digest: row.size_bytes for row in manifest.objects}
         if declared != len(sizes):
             raise InventoryConflict("upload inventory differs from manifest")
-        live = await self.storage.available_generations(sizes)
+        return await self._reconcile(sizes)
+
+    async def outstanding(
+        self, manifest: HarborDatasetManifestV1, *, header_size: int
+    ) -> set[str]:
+        """Require the exact declaration and prove the header and all dependencies."""
+        sizes = {row.digest: row.size_bytes for row in manifest.objects}
+        expected = {(row.digest, row.size_bytes, row.kind) for row in manifest.objects}
+        async with self.sessions() as session:
+            declared = await session.execute(
+                sa.select(Object.digest, Object.size_bytes, Object.kind).where(
+                    self.scope
+                )
+            )
+            if set(declared) != expected:
+                raise InventoryConflict("upload inventory differs from manifest")
+        live = await self._reconcile(sizes, header_size=header_size)
+        return (set(sizes) | {self.manifest_digest}) - live
+
+    async def _reconcile(
+        self, sizes: dict[str, int], *, header_size: int | None = None
+    ) -> frozenset[str]:
+        """Trust only live content. The header has no inventory row to checkpoint."""
+        requested = (
+            sizes
+            if header_size is None
+            else {**sizes, self.manifest_digest: header_size}
+        )
+        live = await self.storage.available_generations(requested)
         available = frozenset(live)
-        if live and not await verify_carried_generations(
-            self.storage,
-            self.sessions,
-            {d: sizes[d] for d in live},
-            available,
-            observed=live,
-        ):
+        try:
+            verified = not live or await verify_carried_generations(
+                self.storage,
+                self.sessions,
+                {d: requested[d] for d in live},
+                available,
+                observed=live,
+            )
+        except CorruptObject as exc:
+            # Conditional reads can lose a race with replacement or deletion.
+            # A failed hash against the same live generation is a hard conflict.
+            try:
+                current = await self.storage.available_generations(requested)
+            except CorruptObject as resized:
+                # Size matched on the first read. A persistent mismatch will
+                # still fail the initial metadata check on the next attempt.
+                raise OSError("CAS size changed during verification") from resized
+            if current == live:
+                raise
+            raise OSError("CAS generation changed during verification") from exc
+        if not verified:
             raise OSError("CAS generation changed while recovering uploads")
         await self._checkpoint(sizes, live)
         return available

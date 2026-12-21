@@ -45,6 +45,7 @@ from ge_api.services.harbor_dataset_publish import (
     PublicationPrecheck,
     PublicationRefused,
     ResolvedComponent,
+    UploadedDataset,
     _classify_license_diff,
     _classify_locked,
     _first_publication_error,
@@ -1148,3 +1149,295 @@ async def test_non_inventory_upload_error_does_not_write_a_terminal_refusal(
     with pytest.raises(CorruptObject, match="legacy upload"):
         await publisher.publish(_validated_import())
     record.assert_not_awaited()
+
+
+@pytest.mark.parametrize("linked", [True, False])
+async def test_publication_fence_links_only_matching_live_run(linked: bool) -> None:
+    """A cancellation or competing publication that wins the row prevents commit."""
+    from sqlalchemy.dialects import postgresql
+
+    run_id, dataset_id = uuid4(), uuid4()
+    validated = _validated_import()
+    scope = Mock(return_value=AsyncMock())
+    session = AsyncMock(spec=AsyncSession)
+    scope.return_value.__aenter__.return_value = session
+    session.sync_session = Mock(info={})
+    session.sync_session.in_nested_transaction.return_value = False
+    session.execute.return_value = Mock(
+        one_or_none=Mock(return_value=DatasetPipelineRun(run_id=run_id))
+    )
+    session.scalar.return_value = run_id if linked else None
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=AsyncMock(),
+        session_scope=scope,
+        run_id=run_id,
+        allow_legacy_unclassified=True,
+    )
+    await publisher.record_terminal(
+        publisher._report(validated, "duplicate"), dataset_id
+    )
+    (fence,) = session.sync_session.info.values()
+    session.scalar.assert_not_awaited()
+    if linked:
+        await fence(session)
+    else:
+        with pytest.raises(PublicationRefused):
+            await fence(session)
+    query = session.scalar.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = str(query)
+    assert "UPDATE dataset_pipeline_runs" in sql
+    assert "publication_dataset_id IS NULL" in sql
+    assert "finished_at IS NULL" in sql
+    assert {run_id, dataset_id, validated.manifest_digest} <= set(query.params.values())
+    assert list(query.params.values()).count(dataset_id) == 2
+
+
+@pytest.mark.parametrize("failure", ["missing", "bad_receipt", "corrupt"])
+async def test_registered_gate_precedes_canonical_writes(monkeypatch, failure) -> None:
+    """A deleted object defers the run and a false receipt refuses publication."""
+    from dataclasses import replace
+
+    from ge_api.services.dataset_transfers import DeferredUploads
+    from ge_core.ports.storage import InventoryStorage
+
+    record = ObjectRecord(
+        digest=digest_bytes(b"ok"), size_bytes=2, kind="blob", content_type=None
+    )
+    validated = replace(
+        _validated_import(
+            with_task=False,
+            standalone=(ValidatedObjectSnapshot(record, Path("source")),),
+        ),
+        source=Mock(),
+        objects=(),
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = validated.manifest_digest
+    session.execute.return_value = [(record.digest, 2, "blob")]
+    scope = Mock(return_value=AsyncMock())
+    scope.return_value.__aenter__.return_value = session
+    storage = Mock(spec=InventoryStorage, generation_namespace="bucket")
+    storage.available_generations.return_value = {}
+    if failure == "corrupt":
+        from ge_core.storage_stream import CorruptObject
+
+        storage.available_generations.side_effect = CorruptObject(
+            f"private-path {record.digest}"
+        )
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=storage,
+        session_scope=scope,
+        run_id=uuid4(),
+        allow_legacy_unclassified=True,
+    )
+    monkeypatch.setattr(
+        publisher,
+        "precheck",
+        AsyncMock(return_value=PublicationPrecheck(duplicate=False, components=())),
+    )
+    receipt = StoredObject(
+        digest=record.digest, size_bytes=3 if failure == "bad_receipt" else 2
+    )
+    monkeypatch.setattr(
+        publisher, "upload", AsyncMock(return_value=UploadedDataset((), (), (receipt,)))
+    )
+    terminal = AsyncMock()
+    monkeypatch.setattr(publisher, "record_terminal", terminal)
+    if failure != "missing":
+        await publisher.publish(validated)
+        diagnostic = terminal.await_args.args[0].diagnostics[0]
+        assert diagnostic.code == "publication_conflict"
+        assert record.digest in diagnostic.detail
+        assert "private-path" not in diagnostic.detail
+    else:
+        with pytest.raises(DeferredUploads) as pending:
+            await publisher.publish(validated)
+        assert set(pending.value.digests) == {record.digest, validated.manifest_digest}
+        terminal.assert_not_awaited()
+    assert all(
+        "lock_timeout" not in str(call.args[0])
+        for call in session.execute.await_args_list
+    )
+    session.add.assert_not_called()
+
+
+@pytest.mark.parametrize("outcome", ["new", "racing_duplicate", "license", "cancel"])
+async def test_final_classification_commits_receipt_and_link_together(
+    outcome: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancellation at the commit hook aborts an otherwise successful transaction."""
+    from contextlib import asynccontextmanager
+
+    run_id, dataset_id = uuid4(), uuid4()
+    validated = _validated_import(with_task=False)
+    storage = AsyncMock()
+    storage.put_bytes.return_value = StoredObject(
+        digest=validated.manifest_digest, size_bytes=len(validated.manifest_bytes)
+    )
+    committed = []
+    rolled_back = []
+
+    @asynccontextmanager
+    async def scope():
+        """Simulate the last before-commit hook and publish only surviving writes."""
+        session = AsyncMock(spec=AsyncSession)
+        session.sync_session = Mock(info={})
+        session.sync_session.in_nested_transaction.return_value = False
+        session.execute.return_value = Mock(
+            one_or_none=Mock(return_value=DatasetPipelineRun(run_id=run_id))
+        )
+        pending = []
+        session.add.side_effect = pending.append
+
+        async def commit():
+            """Track any early commit as well as the normal scope exit."""
+            committed.extend(pending)
+            pending.clear()
+
+        session.commit.side_effect = commit
+        yield session
+        receipt = pending[-1]
+        if session.sync_session.info:
+            assert receipt.dataset_id == dataset_id
+            (fence,) = session.sync_session.info.values()
+            session.scalar.return_value = run_id if outcome != "cancel" else None
+            if outcome == "cancel":
+                session.execute.return_value.one_or_none.return_value = None
+            try:
+                await fence(session)
+            except PublicationRefused:
+                rolled_back.extend(pending)
+                raise
+        else:
+            assert receipt.status == "refused"
+        await session.commit()
+
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=storage,
+        session_scope=scope,
+        run_id=run_id,
+        allow_legacy_unclassified=True,
+    )
+    license_only = outcome == "license"
+    initial = PublicationPrecheck(
+        duplicate=False,
+        components=(),
+        metadata_updated=license_only,
+        dataset_id=dataset_id if license_only else None,
+    )
+    final = PublicationPrecheck(
+        duplicate=outcome == "racing_duplicate",
+        components=(),
+        metadata_updated=license_only,
+        dataset_id=dataset_id,
+    )
+    monkeypatch.setattr(publisher, "precheck", AsyncMock(return_value=initial))
+    monkeypatch.setattr(
+        publish_service, "_classify_locked", AsyncMock(return_value=final)
+    )
+    publication = _publication(validated)
+    publication.dataset_id = dataset_id
+
+    async def stage_publication(session, *args):
+        """Put a canonical row in the same pending transaction as the receipt."""
+        session.add(publication)
+        return dataset_id
+
+    create = AsyncMock(side_effect=stage_publication)
+    update = AsyncMock(return_value=dataset_id)
+    monkeypatch.setattr(publisher, "_publish_locked", create)
+    monkeypatch.setattr(publisher, "_update_license_locked", update)
+    report = await publisher.publish(validated)
+    assert committed[-1].status == report.status
+    assert committed[:-1] == ([publication] if outcome == "new" else [])
+    if outcome == "cancel":
+        assert len(committed) == 1 and committed[0].status == "refused"
+        assert rolled_back[0] is publication
+        assert rolled_back[1].status == "accepted"
+    else:
+        assert not rolled_back
+    assert report.status == {"cancel": "refused", "racing_duplicate": "duplicate"}.get(
+        outcome, "accepted"
+    )
+    assert create.await_count == int(outcome in {"new", "cancel"})
+    assert update.await_count == int(license_only)
+    storage.put_bytes.assert_awaited_once()
+
+
+@pytest.mark.parametrize("license_only", [False, True])
+@pytest.mark.parametrize("case", ["complete", "repair", "still_missing", "corrupt"])
+async def test_registered_shortcut_checks_live_dependencies(
+    monkeypatch: pytest.MonkeyPatch, license_only: bool, case: str
+) -> None:
+    """An existing publication can lose a dependency between two imports."""
+    from dataclasses import replace
+
+    from ge_api.services.dataset_transfers import DeferredUploads
+    from ge_core.ports.storage import InventoryStorage
+    from ge_core.storage_stream import CorruptObject
+
+    record = ObjectRecord(
+        digest=digest_bytes(b"ok"), size_bytes=2, kind="blob", content_type=None
+    )
+    validated = replace(
+        _validated_import(
+            with_task=False,
+            standalone=(ValidatedObjectSnapshot(record, Path("source")),),
+        ),
+        source=Mock(),
+        objects=(),
+    )
+    storage = Mock(spec=InventoryStorage, generation_namespace="bucket")
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=storage,
+        session_scope=_no_session,
+        run_id=uuid4(),
+        allow_legacy_unclassified=True,
+    )
+    pre = PublicationPrecheck(
+        duplicate=not license_only,
+        components=(),
+        dataset_id=uuid4(),
+        metadata_updated=license_only,
+    )
+    monkeypatch.setattr(publisher, "precheck", AsyncMock(return_value=pre))
+    terminal, update, send = AsyncMock(), AsyncMock(), AsyncMock()
+    monkeypatch.setattr(publisher, "record_terminal", terminal)
+    monkeypatch.setattr(publisher, "_publish_license_update", update)
+    monkeypatch.setattr(publisher, "_transfer_inventory", send)
+    missing = {record.digest}
+    if license_only:
+        missing.add(validated.manifest_digest)
+    outcomes = {
+        "complete": [set()],
+        "repair": [missing, set()],
+        "still_missing": [missing, missing],
+        "corrupt": [CorruptObject(f"wrong size for {record.digest}")],
+    }
+    check = AsyncMock(side_effect=outcomes[case])
+    monkeypatch.setattr(publish_service.UploadInventory, "declare", AsyncMock())
+    monkeypatch.setattr(publish_service.UploadInventory, "outstanding", check)
+    if case == "still_missing":
+        with pytest.raises(DeferredUploads):
+            await publisher.publish(validated)
+        terminal.assert_not_awaited()
+        update.assert_not_awaited()
+    else:
+        await publisher.publish(validated)
+        if case == "corrupt":
+            assert terminal.await_args.args[0].status == "refused"
+            update.assert_not_awaited()
+        elif license_only:
+            update.assert_awaited_once()
+        else:
+            assert terminal.await_args.args[0].status == "duplicate"
+    if case in ("repair", "still_missing"):
+        send.assert_awaited_once_with(validated, only=missing)
+    else:
+        send.assert_not_awaited()
+    assert check.await_count == len(outcomes[case])

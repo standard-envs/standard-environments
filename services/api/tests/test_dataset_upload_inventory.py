@@ -206,3 +206,75 @@ async def test_claim_skips_live_leases_and_settlement_is_fenced() -> None:
     assert "ConnectionError" in bad.params.values()
     assert "retry_at=CASE" in str(bad)
     assert "attempts" not in str(released)
+
+
+@pytest.mark.parametrize("missing_header", [True, False])
+async def test_finalize_requires_live_header_and_all_layers(
+    missing_header: bool,
+) -> None:
+    """A receipt cannot hide a missing object, including the separate header."""
+    manifest = _manifest(1)
+    (obj,) = manifest.objects
+    live = {obj.digest: 3} if missing_header else {HEADER: 4}
+    storage = Mock(
+        generation_namespace="bucket",
+        available_generations=AsyncMock(return_value=live),
+    )
+    session = AsyncMock()
+    session.execute.side_effect = [
+        [(obj.digest, obj.size_bytes, obj.kind)],
+        [(obj.digest, 3, 4)] if missing_header else [(HEADER, 4, 8)],
+        None,
+    ]
+    inventory = _inventory(storage, session)
+    assert await inventory.outstanding(manifest, header_size=8) == (
+        {HEADER} if missing_header else {obj.digest}
+    )
+    storage.available_generations.assert_awaited_once_with({obj.digest: 4, HEADER: 8})
+    storage.open_generation_reader.assert_not_called()
+    assert HEADER not in [
+        value
+        for key, value in _compiled(session.execute.await_args.args[0]).params.items()
+        if key.startswith("param_")
+    ]
+
+
+async def test_finalize_refuses_stale_declaration_before_reading_storage() -> None:
+    """Counting rows alone misses an incompatible prior declaration."""
+    manifest = _manifest(1)
+    storage = Mock(generation_namespace="bucket")
+    session = AsyncMock()
+    session.execute.return_value = [(manifest.objects[0].digest, 5, "blob")]
+    with pytest.raises(CorruptObject, match="inventory"):
+        await _inventory(storage, session).outstanding(manifest, header_size=8)
+    storage.available_generations.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["deleted", "resized", "unchanged"])
+async def test_generation_changed_during_cold_read_vs_corrupt_bytes(
+    change: str,
+) -> None:
+    """An invalidated generation is recoverable, an unchanged bad hash is not."""
+    manifest = _manifest(1)
+    digest = manifest.objects[0].digest
+    live = {digest: 7}
+    storage = Mock(
+        generation_namespace="bucket",
+        upload_concurrency=1,
+        available_generations=AsyncMock(
+            side_effect=[
+                live,
+                {
+                    "deleted": {},
+                    "resized": CorruptObject("wrong size"),
+                    "unchanged": live,
+                }[change],
+            ]
+        ),
+    )
+    storage.open_generation_reader.side_effect = CorruptObject("generation unavailable")
+    session = AsyncMock()
+    session.scalar.return_value = 1
+    session.execute.return_value = []
+    with pytest.raises(CorruptObject if change == "unchanged" else OSError):
+        await _inventory(storage, session).recover(manifest)

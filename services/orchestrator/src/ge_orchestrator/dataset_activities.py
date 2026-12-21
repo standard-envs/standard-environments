@@ -68,7 +68,7 @@ from ge_api.services.harbor_dataset_import import (
 )
 from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
-    read_import_attempts,
+    read_run_publication_id,
 )
 from ge_api.services.mcp_catalog import sync_catalog
 from ge_api.services.owner_key_spend import (
@@ -1195,6 +1195,17 @@ class DatasetActivities:
                 role=user.role,
                 display_name=user.display_name,
             )
+            if not replay and context.run.publication_dataset_id is not None:
+                linked = await read_run_publication_id(
+                    session, UUID(run_id), expected_digest
+                )
+                if linked != context.run.publication_dataset_id:
+                    raise ApplicationError(
+                        "publication_link_mismatch",
+                        type="publication_link_mismatch",
+                        non_retryable=True,
+                    )
+                return PublishResult(status="duplicate", dataset_id=str(linked))
         storage = build_object_storage(get_settings())
         publisher = PostgresDatasetPublisher(
             principal=principal,
@@ -1255,8 +1266,9 @@ class DatasetActivities:
                 await publisher.record_terminal(report)
             raise _publication_failure(report)
         async with session_scope(self._settings) as session:
-            attempts = await read_import_attempts(session, report.manifest_digest)
-        dataset_id = attempts[-1].dataset_id if attempts else None
+            dataset_id = await read_run_publication_id(
+                session, UUID(run_id), expected_digest
+            )
         if dataset_id is None:
             raise ApplicationError("publication_missing", type="publication_missing")
         publication_status = cast(Literal["accepted", "duplicate"], report.status)
@@ -1276,36 +1288,25 @@ class DatasetActivities:
                     type="dataset_upload_deferred",
                     next_retry_delay=RETRY_DELAY,
                 ) from exc
-        dataset_id = UUID(result.dataset_id)
-        if (upload_seconds := elapsed.get("object_upload")) is None:
-            await self._update(request.run_id, publication_dataset_id=dataset_id)
-        else:
-            await self._update(
-                request.run_id,
-                publication_dataset_id=dataset_id,
-                upload_seconds=upload_seconds,
-            )
+        if (upload_seconds := elapsed.get("object_upload")) is not None:
+            await self._update(request.run_id, upload_seconds=upload_seconds)
         return result
 
     @activity.defn(name="dataset_verify")
     async def verify(self, request: DatasetWorkflowInput) -> None:
         context = await self._context(request)
         async with session_scope(self._settings) as session:
+            # A license update keeps the publication's original digest. Old runs
+            # without a committed link still verify by their original manifest.
+            dataset_id = context.run.publication_dataset_id
             publication = await session.scalar(
                 sa.select(CanonicalDatasetPublication).where(
-                    CanonicalDatasetPublication.manifest_digest
+                    CanonicalDatasetPublication.dataset_id == dataset_id
+                    if dataset_id is not None
+                    else CanonicalDatasetPublication.manifest_digest
                     == context.run.manifest_digest
                 )
             )
-            if publication is None and context.run.publication_dataset_id is not None:
-                # A licence-only update keeps the row's first manifest digest (134),
-                # so the dataset id the publish stage recorded names the row.
-                publication = await session.scalar(
-                    sa.select(CanonicalDatasetPublication).where(
-                        CanonicalDatasetPublication.dataset_id
-                        == context.run.publication_dataset_id
-                    )
-                )
             if publication is None:
                 raise ApplicationError(
                     "publication_missing", type="publication_missing"

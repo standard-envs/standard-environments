@@ -118,7 +118,7 @@ from ge_api.services.dataset_cas_generation_proofs import (
     verify_carried_generations,
     verify_reader,
 )
-from ge_api.services.dataset_transfers import transfer_objects
+from ge_api.services.dataset_transfers import DeferredUploads, transfer_objects
 from ge_api.services.dataset_upload_alerts import watch_upload
 from ge_api.services.dataset_upload_inventory import InventoryConflict, UploadInventory
 from ge_api.services.harbor_dataset_import import (
@@ -264,7 +264,7 @@ class PublicationRefused(RuntimeError):
 
     `detail` is the one place a refusal may say something the code alone does
     not, and it is only ever set from values this module derived -- a field
-    name, never a field value. `unsupported_app_definition` in particular is
+    name or a validated digest. `unsupported_app_definition` in particular is
     raised from four unrelated states, and a curator who has to guess which
     one has to re-run the import to find out.
     """
@@ -890,6 +890,33 @@ def _attempt_identity(row: ImportAttempt) -> DatasetIdentity | None:
     )
 
 
+async def read_run_publication_id(
+    session: AsyncSession,
+    run_id: UUID,
+    manifest_digest: str,
+) -> UUID | None:
+    """Match a run's committed link to its receipt, including license-only changes."""
+    run = DatasetPipelineRun
+    receipt = (
+        sa.select(ImportAttempt.attempt_id)
+        .where(
+            ImportAttempt.manifest_digest == manifest_digest,
+            ImportAttempt.dataset_id == run.publication_dataset_id,
+            ImportAttempt.created_by == run.requested_by,
+            ImportAttempt.status.in_(("accepted", "duplicate")),
+        )
+        .exists()
+    )
+    return await session.scalar(
+        sa.select(run.publication_dataset_id).where(
+            run.run_id == run_id,
+            run.manifest_digest == manifest_digest,
+            run.publication_dataset_id.is_not(None),
+            receipt,
+        )
+    )
+
+
 async def read_import_attempts(
     session: AsyncSession, manifest_digest: str
 ) -> tuple[ImportAttemptRecord, ...]:
@@ -1000,37 +1027,63 @@ class PostgresDatasetPublisher:
 
     async def _check_run_unfinished(self, session: AsyncSession) -> None:
         """Fail fast on an absent or finished run without taking the commit fence."""
-        await self._read_run_unfinished(session, lock=False)
-
-    async def _require_run_unfinished(self, session: AsyncSession) -> None:
-        """Schedule the row lock after all transaction commit hooks have run."""
         if self._run_id is None:
             return
-        await self._read_run_unfinished(session, lock=False)
-        if session.sync_session.in_nested_transaction():
-            await self._take_run_write_fence(session)
-        else:
-            schedule_run_write_fence(session, self._take_run_write_fence)
-
-    async def _take_run_write_fence(self, session: AsyncSession) -> None:
-        """Flush every pending write, then lock the run row through commit."""
-        await session.flush()
-        await self._read_run_unfinished(session, lock=True)
-
-    async def _read_run_unfinished(self, session: AsyncSession, *, lock: bool) -> None:
-        """Refuse an absent or finished run, optionally taking its read lock."""
-        if self._run_id is None:
-            return
-        statement = sa.select(
-            DatasetPipelineRun.run_id,
-            DatasetPipelineRun.finished_at,
-        ).where(DatasetPipelineRun.run_id == self._run_id)
-        if lock:
-            statement = statement.with_for_update(read=True)
-        result = await session.execute(statement)
-        run = result.one_or_none()
-        if run is None or run.finished_at is not None:
+        run = DatasetPipelineRun
+        result = await session.execute(
+            sa.select(run.run_id, run.finished_at).where(
+                run.run_id == self._run_id, run.status != "cancel_requested"
+            )
+        )
+        row = result.one_or_none()
+        if row is None or row.finished_at is not None:
             raise PublicationRefused("publication_run_finished", kind="run")
+
+    async def _link_run(
+        self, session: AsyncSession, report: ImportReport, dataset_id: UUID | None
+    ) -> None:
+        """Commit the run link last, together with the canonical rows and receipt."""
+        if self._run_id is None:
+            return
+        if dataset_id is None:
+            raise PublicationRefused("publication_conflict", kind="run")
+        await self._check_run_unfinished(session)
+        fence = partial(
+            self._take_run_write_fence,
+            manifest_digest=report.manifest_digest,
+            dataset_id=dataset_id,
+        )
+        if session.sync_session.in_nested_transaction():
+            await fence(session)
+        else:
+            schedule_run_write_fence(session, fence)
+
+    async def _take_run_write_fence(
+        self, session: AsyncSession, *, manifest_digest: str, dataset_id: UUID
+    ) -> None:
+        """Abort on cancellation or an incompatible publication."""
+        await session.flush()
+        run = DatasetPipelineRun
+        linked = await session.scalar(
+            sa.update(run)
+            .where(
+                run.run_id == self._run_id,
+                run.requested_by == self._principal.user_id,
+                run.finished_at.is_(None),
+                run.status != "cancel_requested",
+                run.manifest_digest == manifest_digest,
+                sa.or_(
+                    run.publication_dataset_id.is_(None),
+                    run.publication_dataset_id == dataset_id,
+                ),
+            )
+            .values(publication_dataset_id=dataset_id)
+            .returning(run.run_id)
+            .execution_options(synchronize_session=False)
+        )
+        if linked is None:
+            await self._check_run_unfinished(session)
+            raise PublicationRefused("publication_conflict", kind="run")
 
     async def precheck(self, validated: ValidatedDatasetImport) -> PublicationPrecheck:
         """Classify this import under the publication's own locks, writing nothing.
@@ -1062,7 +1115,7 @@ class PostgresDatasetPublisher:
             return await _classify_locked(session, validated, self._storage)
 
     async def _transfer_inventory(
-        self, validated: ValidatedDatasetImport
+        self, validated: ValidatedDatasetImport, *, only: set[str] | None = None
     ) -> dict[str, StoredObject]:
         """Send each declared digest once, including task and component layer files."""
         source = validated.source
@@ -1079,10 +1132,15 @@ class PostgresDatasetPublisher:
         objects = {
             record.digest: record
             for record in validated.manifest.objects
-            if record.digest not in validated.carried_digests
+            if (
+                record.digest in only
+                if only is not None
+                else record.digest not in validated.carried_digests
+            )
         }
         sizes = {key: record.size_bytes for key, record in objects.items()}
-        sizes[validated.manifest_digest] = len(validated.manifest_bytes)
+        if only is None or validated.manifest_digest in only:
+            sizes[validated.manifest_digest] = len(validated.manifest_bytes)
 
         async def send(key: str) -> StoredObject:
             """Treat the envelope header as an independent upload too."""
@@ -1196,6 +1254,78 @@ class PostgresDatasetPublisher:
             raise PublicationRefused("publication_conflict", kind="storage")
         file_done()
         return receipt
+
+    async def _require_uploaded_inventory(
+        self, validated: ValidatedDatasetImport, uploaded: UploadedDataset
+    ) -> None:
+        """Prove fresh receipts and carried layers before taking publication locks."""
+        if validated.source is None:
+            await self._require_declared_objects_present(validated)
+            return
+        manifest = validated.manifest
+        remaining = {
+            row.digest: row.size_bytes
+            for row in manifest.objects
+            if row.digest not in validated.carried_digests
+        }
+        for receipt in uploaded.objects:
+            if remaining.pop(receipt.digest, None) != receipt.size_bytes:
+                raise InventoryConflict(
+                    f"unexpected upload receipt for {receipt.digest}"
+                )
+        if remaining:
+            raise DeferredUploads(set(remaining))
+        await self._check_inventory(validated, repair=False)
+
+    async def _check_inventory(
+        self, validated: ValidatedDatasetImport, *, repair: bool
+    ) -> None:
+        """For a duplicate or license update, repair only missing dependencies."""
+        if self._run_id is None or not isinstance(self._storage, InventoryStorage):
+            raise InventoryConflict("registered upload storage unavailable")
+        manifest = validated.manifest
+        inventory = UploadInventory(
+            self._storage, self._session_scope, validated.manifest_digest
+        )
+        if repair:
+            await inventory.declare(self._run_id, manifest)
+        dataset = manifest.dataset
+        start_pass(
+            "declared_objects_check",
+            f"{dataset.name}@{dataset.version}",
+            files=len(manifest.objects) + 1,
+        )
+        try:
+            size = len(validated.manifest_bytes)
+            pending = await inventory.outstanding(manifest, header_size=size)
+            if repair and pending:
+                async with watch_upload(
+                    self._run_id,
+                    validated.manifest_digest,
+                    len(pending),
+                    self._session_scope,
+                ) as progress:
+                    start_pass(
+                        "object_upload",
+                        f"{dataset.name}@{dataset.version}",
+                        files=len(pending),
+                        on_files=progress,
+                    )
+                    await self._transfer_inventory(validated, only=pending)
+                start_pass(
+                    "declared_objects_check",
+                    f"{dataset.name}@{dataset.version}",
+                    files=len(manifest.objects) + 1,
+                )
+                pending = await inventory.outstanding(manifest, header_size=size)
+        except FileNotFoundError as exc:
+            raise OSError("object disappeared during publication verification") from exc
+        except CorruptObject as exc:
+            raise InventoryConflict(str(exc)) from exc
+        file_done(len(manifest.objects) + 1 - len(pending))
+        if pending:
+            raise DeferredUploads(pending)
+        end_pass()
 
     async def _require_declared_objects_present(
         self, validated: ValidatedDatasetImport
@@ -1501,10 +1631,11 @@ class PostgresDatasetPublisher:
     ) -> ImportReport:
         """License-only diff path (ticket 134): upload just the new manifest, then
         re-classify under the final lock before touching the row."""
-        manifest_receipt = await self._storage.put_bytes(
-            validated.manifest_bytes, content_type=MANIFEST_CONTENT_TYPE
-        )
-        _require_receipt(manifest_receipt.digest, validated.manifest_digest)
+        if validated.source is None:
+            manifest_receipt = await self._storage.put_bytes(
+                validated.manifest_bytes, content_type=MANIFEST_CONTENT_TYPE
+            )
+            _require_receipt(manifest_receipt.digest, validated.manifest_digest)
         async with self._session_scope() as session:
             await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
             await _lock_publication_identities(session, validated)
@@ -1540,7 +1671,7 @@ class PostgresDatasetPublisher:
             )
             _record_attempt(session, report, dataset_id, self._principal.user_id)
             await session.flush()
-            await self._require_run_unfinished(session)
+            await self._link_run(session, report, dataset_id)
         return report
 
     def _report(
@@ -1593,7 +1724,7 @@ class PostgresDatasetPublisher:
             _record_attempt(session, report, dataset_id, self._principal.user_id)
             if self._run_id is not None and report.status == "duplicate":
                 await session.flush()
-                await self._require_run_unfinished(session)
+                await self._link_run(session, report, dataset_id)
         return report
 
     async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
@@ -1636,27 +1767,32 @@ class PostgresDatasetPublisher:
             initial = await self.precheck(validated)
             dataset = validated.manifest.dataset
             name = f"{dataset.name}@{dataset.version}"
-            if validated.sparse and (initial.duplicate or initial.metadata_updated):
-                await self._require_declared_objects_present(validated)
-            if initial.duplicate:
-                return await self.record_terminal(
-                    self._report(
-                        validated,
-                        "duplicate",
-                        private_app_total=initial.private_app_total,
-                    ),
-                    initial.dataset_id,
-                )
-            if initial.metadata_updated:
-                return await self._publish_license_update(validated)
-            files = len(validated.objects)
-            if validated.source is not None:
-                files = (
-                    len(validated.manifest.objects) - len(validated.carried_digests) + 1
-                )
-            elif not validated.sparse:
-                files += tree_file_total(validated.manifest)
             try:
+                if initial.duplicate or initial.metadata_updated:
+                    if validated.source is not None:
+                        await self._check_inventory(validated, repair=True)
+                    elif validated.sparse:
+                        await self._require_declared_objects_present(validated)
+                if initial.duplicate:
+                    return await self.record_terminal(
+                        self._report(
+                            validated,
+                            "duplicate",
+                            private_app_total=initial.private_app_total,
+                        ),
+                        initial.dataset_id,
+                    )
+                if initial.metadata_updated:
+                    return await self._publish_license_update(validated)
+                files = len(validated.objects)
+                if validated.source is not None:
+                    files = (
+                        len(validated.manifest.objects)
+                        - len(validated.carried_digests)
+                        + 1
+                    )
+                elif not validated.sparse:
+                    files += tree_file_total(validated.manifest)
                 async with AsyncExitStack() as stack:
                     if self._run_id is not None and isinstance(
                         self._storage, InventoryStorage
@@ -1682,11 +1818,18 @@ class PostgresDatasetPublisher:
                     )
                     start_pass("object_upload", name, files=files, on_files=on_files)
                     uploaded = await self.upload(validated, initial)
+                await self._require_uploaded_inventory(validated, uploaded)
             except InventoryConflict as exc:
+                # Keep adapter paths and URLs out of the receipt.
+                key = str(exc).rpartition(" ")[2]
+                detail = "upload inventory conflict"
+                if key == validated.manifest_digest or any(
+                    row.digest == key for row in validated.manifest.objects
+                ):
+                    detail = f"upload inventory conflict for {key}"
                 raise PublicationRefused(
-                    "publication_conflict", kind="storage"
+                    "publication_conflict", kind="storage", detail=detail
                 ) from exc
-            await self._require_declared_objects_present(validated)
             async with self._session_scope() as session:
                 await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
                 await _lock_publication_identities(session, validated)
@@ -1727,7 +1870,7 @@ class PostgresDatasetPublisher:
                 )
                 _record_attempt(session, report, dataset_id, self._principal.user_id)
                 await session.flush()
-                await self._require_run_unfinished(session)
+                await self._link_run(session, report, dataset_id)
             return report
         except asyncio.CancelledError:
             raise
