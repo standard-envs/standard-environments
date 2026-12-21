@@ -96,14 +96,23 @@ async def _pass(
 
     async def lease(start: int) -> _Batch:
         """Share one claim transaction across all workers entering the batch."""
+        nonlocal cancelled
         async with acquiring:
+            if cancelled:
+                raise asyncio.CancelledError
             if start not in batches:
                 group = keys[start : start + INVENTORY_BATCH]
                 objects = tuple(
                     key for key in group if key != inventory.manifest_digest
                 )
                 token = uuid4()
-                claimed = await inventory.claim(objects, token)
+                try:
+                    claimed = await inventory.claim(objects, token)
+                except BaseException:
+                    # The claim may have committed. Cleanup filters by token.
+                    cancelled = True
+                    batches[start] = _Batch(token, set(objects), len(group))
+                    raise
                 held.update(set(objects) - claimed)
                 batches[start] = _Batch(token, claimed, len(group))
             return batches[start]
@@ -154,8 +163,8 @@ async def _pass(
                 file_done()
         batch.left -= 1
         if not batch.left:
-            del batches[start]
             await joined(asyncio.create_task(settle(batch)))
+            del batches[start]
 
     try:
         await upload_ordered(range(len(keys)), send, storage.upload_concurrency)

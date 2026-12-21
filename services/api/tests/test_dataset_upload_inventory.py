@@ -198,7 +198,8 @@ async def test_claim_skips_live_leases_and_settlement_is_fenced() -> None:
     good, bad, released = (
         _compiled(call.args[0]) for call in session.execute.await_args_list
     )
-    for update in (good, bad, released):
+    for update, key in zip((good, bad, released), ("a", "b", "c"), strict=True):
+        assert update.params["digest_1"] == [key]
         assert token in update.params.values()
         assert "dataset_upload_objects.claim_id =" in str(update).split("WHERE")[1]
     assert "confirmed_at=now()" in str(good)

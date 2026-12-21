@@ -516,6 +516,11 @@ class _Snapshot[T: TaskPath]:
     resources: TaskResources
 
 
+def _snapshot_path(root: Path, record: ObjectRecord) -> Path:
+    """Use one private path per declared digest, including partially copied files."""
+    return root / record.digest.removeprefix("sha256:")
+
+
 class LocalManifestReader:
     def open_root(self, root: Path | str) -> int:
         raw = os.fspath(root)
@@ -576,7 +581,7 @@ class LocalManifestReader:
         hexdigest = record.digest.removeprefix("sha256:")
         parts = ("objects", "sha256", hexdigest[:2], hexdigest[2:4], hexdigest)
         parent_fd = self._open_directory(root_fd, parts[:-1])
-        target = object_root / hexdigest
+        target = _snapshot_path(object_root, record)
         try:
             path_stat = os.stat(parts[-1], dir_fd=parent_fd, follow_symlinks=False)
             entry = self._copy_file(
@@ -926,27 +931,28 @@ class EnvelopeSource:
         self, storage: ObjectStorage, record: ObjectRecord
     ) -> StoredObject:
         """Recheck source identity and digest on every attempt, then remove the copy."""
-        path = await run_blocking_to_completion(
-            partial(
-                self.reader.snapshot_object,
-                self.root_fd,
-                record,
-                self.scratch,
-                replace(
-                    self.limits,
-                    max_task_bytes=self.limits.max_file_bytes,
-                    max_job_bytes=self.limits.max_file_bytes,
-                ),
-                _JobCounters(),
-                count_progress=False,
-            )
-        )
+        target = _snapshot_path(self.scratch, record)
         try:
+            path = await run_blocking_to_completion(
+                partial(
+                    self.reader.snapshot_object,
+                    self.root_fd,
+                    record,
+                    self.scratch,
+                    replace(
+                        self.limits,
+                        max_task_bytes=self.limits.max_file_bytes,
+                        max_job_bytes=self.limits.max_file_bytes,
+                    ),
+                    _JobCounters(),
+                    count_progress=False,
+                )
+            )
             return await storage.put_file(
                 path, expected_digest=record.digest, content_type=record.content_type
             )
         finally:
-            await run_blocking_to_completion(path.unlink)
+            await run_blocking_to_completion(partial(target.unlink, missing_ok=True))
 
 
 class HarborDatasetImporter:

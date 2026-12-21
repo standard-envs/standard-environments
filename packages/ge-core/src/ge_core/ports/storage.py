@@ -90,7 +90,7 @@ class InventoryStorage(GenerationVerifiedStorage, Protocol):
         ...
 
     def single_attempt(self) -> AbstractContextManager[None]:
-        """Delegate transport retries for this upload to the inventory worker."""
+        """Delegate retries for this upload and tasks spawned in its context."""
         ...
 
     def is_transient(self, error: BaseException) -> bool:

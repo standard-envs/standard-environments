@@ -172,3 +172,74 @@ async def test_slow_first_object_does_not_hold_back_next_claim_batch() -> None:
 
     async with asyncio.timeout(0.5):
         assert len(await transfer_objects(inv, sizes, upload)) == 501
+
+
+async def test_cancel_between_claim_commit_and_return_releases_token() -> None:
+    """The database can commit the claim before the caller gets its result."""
+    inv = _inventory()
+    committed = asyncio.Event()
+
+    async def claim(keys, token):
+        """Simulate a database commit followed by a delayed response."""
+        committed.set()
+        await asyncio.Future()
+
+    inv.claim.side_effect = claim
+    job = asyncio.create_task(transfer_objects(inv, {"claimed": 1}, AsyncMock()))
+    async with asyncio.timeout(0.8):
+        await committed.wait()
+        job.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await job
+    inv.settle.assert_awaited_once_with(
+        inv.claim.await_args.args[1], set(), {}, keys={"claimed"}, deferred=set()
+    )
+
+
+async def test_lost_settle_response_replays_only_the_same_token() -> None:
+    """A failed settlement keeps its original fence during cleanup."""
+    inv = _inventory()
+    inv.settle.side_effect = [ConnectionError(), None]
+    upload = AsyncMock(return_value=StoredObject(digest="written", size_bytes=1))
+    with pytest.raises(ExceptionGroup) as group:
+        await transfer_objects(inv, {"written": 1}, upload)
+    assert isinstance(group.value.exceptions[0], ConnectionError)
+    assert inv.settle.await_count == 2
+    assert inv.settle.await_args_list[0] == inv.settle.await_args_list[1]
+    upload.assert_awaited_once()
+
+
+async def test_partial_snapshot_is_removed_before_retry(tmp_path) -> None:
+    """A transient read error can leave a private copy behind before upload."""
+    from ge_api.services.harbor_dataset_import import (
+        EnvelopeSource,
+        ImportLimits,
+        ObjectRecord,
+    )
+    from ge_core.layer_manifest import digest_bytes
+
+    data = b"validated"
+    key = digest_bytes(data)
+    record = ObjectRecord(
+        digest=key, kind="blob", content_type=None, size_bytes=len(data)
+    )
+    reader = Mock()
+    path = tmp_path / key.removeprefix("sha256:")
+
+    def partial_copy(*args, **kwargs):
+        """Fail after exclusive creation so a second attempt needs a clean path."""
+        with path.open("xb") as f:
+            f.write(data)
+        if reader.snapshot_object.call_count == 1:
+            raise ConnectionError
+        return path
+
+    reader.snapshot_object.side_effect = partial_copy
+    source = EnvelopeSource(reader, 0, tmp_path, ImportLimits())
+    storage = AsyncMock()
+    with pytest.raises(ConnectionError):
+        await source.upload(storage, record)
+    assert not path.exists()
+    await source.upload(storage, record)
+    storage.put_file.assert_awaited_once()
+    assert not path.exists()
