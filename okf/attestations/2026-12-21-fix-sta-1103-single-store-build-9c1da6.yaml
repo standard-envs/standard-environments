@@ -26,3 +26,69 @@
   status: pass
   method: "Read the ADR against TaskImageBuilder.builder, build, create_builder and build_recipe and build_source_policy; test_an_offline_task_builds_once_into_the_daemon_store and test_an_offline_close_removes_its_tags_and_no_builder pass, test_real_offline_roles_fetch_pinned_base_and_deny_run_network passes both cases on beast; the policy-denial and 51.98 GiB figures are beast spikes; the batch egress rule is from network-topology.md, not re-checked in Terraform."
   details: "New ADR for offline builds on the default builder."
+- note: "okf/adrs/adr-0071-offline-task-builds-on-dockers-builder.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T11:52:12.011914Z"
+  kind: reread
+  status: pass
+  method: "Owned-daemon scope (2026-12-21): read the changed sentences against TaskImageBuilder.single_store/builder, SourceDockerEnvironment and GeTeamEnvironment owns_daemon wiring, LocalHarborRunner kwargs and gcp_batch/runner.py source_build_owns_daemon=True; tests test_an_offline_task_on_a_shared_daemon_keeps_the_limited_builder and test_a_job_owned_daemon_is_not_part_of_the_identity cover them. The rest of each note was not re-read."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T11:52:12.011914Z"
+  kind: reread
+  status: pass
+  method: "Owned-daemon scope (2026-12-21): read the changed sentences against TaskImageBuilder.single_store/builder, SourceDockerEnvironment and GeTeamEnvironment owns_daemon wiring, LocalHarborRunner kwargs and gcp_batch/runner.py source_build_owns_daemon=True; tests test_an_offline_task_on_a_shared_daemon_keeps_the_limited_builder and test_a_job_owned_daemon_is_not_part_of_the_identity cover them. The rest of each note was not re-read."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T11:52:12.011914Z"
+  kind: reread
+  status: pass
+  method: "Owned-daemon scope (2026-12-21): read the changed sentences against TaskImageBuilder.single_store/builder, SourceDockerEnvironment and GeTeamEnvironment owns_daemon wiring, LocalHarborRunner kwargs and gcp_batch/runner.py source_build_owns_daemon=True; tests test_an_offline_task_on_a_shared_daemon_keeps_the_limited_builder and test_a_job_owned_daemon_is_not_part_of_the_identity cover them. The rest of each note was not re-read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T11:52:12.011914Z"
+  kind: reread
+  status: pass
+  method: "Owned-daemon scope (2026-12-21): read the changed sentences against TaskImageBuilder.single_store/builder, SourceDockerEnvironment and GeTeamEnvironment owns_daemon wiring, LocalHarborRunner kwargs and gcp_batch/runner.py source_build_owns_daemon=True; tests test_an_offline_task_on_a_shared_daemon_keeps_the_limited_builder and test_a_job_owned_daemon_is_not_part_of_the_identity cover them. The rest of each note was not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T11:52:13.309969Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for local_runner.py, source_environment.py and evaluation_config.py: searched each note for builder, owns_daemon and source_build kwargs; none states the builder choice or the source-build kwarg set. Not re-read beyond that search."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T11:52:13.309969Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for local_runner.py, source_environment.py and evaluation_config.py: searched each note for builder, owns_daemon and source_build kwargs; none states the builder choice or the source-build kwarg set. Not re-read beyond that search."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T11:52:13.309969Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for local_runner.py, source_environment.py and evaluation_config.py: searched each note for builder, owns_daemon and source_build kwargs; none states the builder choice or the source-build kwarg set. Not re-read beyond that search."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T11:52:13.309969Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for local_runner.py, source_environment.py and evaluation_config.py: searched each note for builder, owns_daemon and source_build kwargs; none states the builder choice or the source-build kwarg set. Not re-read beyond that search."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T11:52:13.309969Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for local_runner.py, source_environment.py and evaluation_config.py: searched each note for builder, owns_daemon and source_build kwargs; none states the builder choice or the source-build kwarg set. Not re-read beyond that search."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T11:52:13.309969Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for local_runner.py, source_environment.py and evaluation_config.py: searched each note for builder, owns_daemon and source_build kwargs; none states the builder choice or the source-build kwarg set. Not re-read beyond that search."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T11:52:13.309969Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for local_runner.py, source_environment.py and evaluation_config.py: searched each note for builder, owns_daemon and source_build kwargs; none states the builder choice or the source-build kwarg set. Not re-read beyond that search."
