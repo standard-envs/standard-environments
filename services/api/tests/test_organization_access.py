@@ -180,7 +180,7 @@ def test_a_members_run_is_scoped_to_the_organizations_live_benchmark() -> None:
 
 #: Work already open to everyone, which the organization's lists leave out.
 PUBLIC_TASK = [
-    "tasks.visibility != 'benchmark'",
+    "(tasks.visibility NOT IN ('benchmark', 'public_fork'))",
     "NOT (tasks.visibility = 'listed' AND tasks.state = 'accepted')",
 ]
 
