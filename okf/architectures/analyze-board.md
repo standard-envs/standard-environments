@@ -2774,7 +2774,9 @@ the worker stores a separate `public_analyze_states` row with no relation to
 parts (`waiting=true` when an unbuilt partition falls back to another marked
 partition, `waiting=false` on `AnalyzeStatsUnavailable`, a non-pending mismatch
 or a hidden-task alias) and deletes it when a grant is written or the board
-stops being live. Pass five leaves `public_analyze_states` unchanged.
+stops being live. Since revision `1e2ab0933b2e` pass five deletes that row in the
+commit that asks again, so a repeated identical denial is a new row; the
+revision also asked once for every board then stored as denied.
 This writer release leaves the status and document endpoints and the Zero
 publication below unchanged. A stored answer alone opens no parts.
 

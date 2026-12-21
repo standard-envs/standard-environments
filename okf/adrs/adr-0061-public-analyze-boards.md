@@ -12,6 +12,7 @@ sources:
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/src/ge_api/db/tables/analyze_stats.py"
   - "services/api/migrations/versions/20261217_public_analyze_status.py"
+  - "services/api/migrations/versions/20261221_public_analyze_stale_states.py"
   - "services/api/tests/test_public_analyze_boards.py"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
@@ -83,8 +84,10 @@ A short READ COMMITTED transaction takes the same lock and checks request
 generations and document versions. It writes changed answers, removes obsolete
 ones, upserts non-grant rows in `public_analyze_states` (deleting them when a
 grant is written or the board stops being live), and acknowledges the
-generations it served. Pass five leaves `public_analyze_states` alone and
-withdraws only grants. A concurrent source commit either invalidates the
+generations it served. Pass five withdraws only grants, and since revision
+`1e2ab0933b2e` it deletes each target's `public_analyze_states` row in the commit
+that asks again, so the next answer inserts the row even when it repeats the last
+denial, and Zero sees a change. A concurrent source commit either invalidates the
 worker's snapshot or sees its grant and can withdraw it. A second consumer
 cannot republish an acknowledged generation. Neither path takes source row locks
 after the advisory lock.
@@ -104,6 +107,10 @@ board registered earlier gains those watches only at that ask. Revision `7fccea3
 adds `case_key` to the `tasks` comparison, so a case-only change withdraws a grant at
 commit. Before it, the family's new `score_refresh_queue` row asked again without
 withdrawing, and the grant stayed until the next answer.
+
+Revision `1e2ab0933b2e` asks once for each board denied before it: under lock
+`(1034, 1)` it deletes every `waiting=false` row and upserts that board's ask with a
+new generation. `waiting=true` rows stay, because their build asks again when it lands.
 
 The lock serializes even unrelated changes. An earlier 2026-12-17 local fixture
 with 835 and 52 registered ids plus 12,000 synthetic ids preferred storing one
