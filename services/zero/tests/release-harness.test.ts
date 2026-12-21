@@ -385,6 +385,15 @@ const retryRows: RetryRow[] = [
     check: zero => { assert.equal(zero.nftPort(), '24848'); assert.equal(existsSync(join(zero.config, 'failed-image')), false); }},
   {name: 'a standby teardown still owed', zeroJson: release, retry: 1,
     setup: zero => { zero.upErrors(NEW); zero.breakTeardown('zero-green'); }},
+  {name: 'an old slot whose retirement failed after the swap', zeroJson: release, retry: 1,
+    setup: zero => zero.breakTeardown('zero-blue'),
+    check: zero => {
+      assert.equal(existsSync(join(zero.config, 'pending-retire')), true);
+      rmSync(join(zero.directory, 'stop-fails-zero-blue'));
+      assert.equal(passRetry(zero), 'retry=0', 'the retry pass retires the old slot and finishes');
+      assert.equal(existsSync(join(zero.config, 'pending-retire')), false);
+      assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+    }},
   {name: 'a running report whose publish stalled', zeroJson: release, setup: zero => zero.stallReports(), retry: 1},
   {name: 'a running report that did not publish', zeroJson: release, setup: zero => zero.breakReports(), retry: 1,
     check: zero => {

@@ -765,8 +765,9 @@ apply_once() {
     apply_read
   fi
   exec 9>&-
-  # A teardown or restore the marker records is still owed (STA-477).
-  [ ! -s "$stale_marker" ] || retry_pass=1
+  # A teardown or restore the marker records, or a failed retirement pending-retire records, is still owed
+  # (STA-477); the retry pass's reconcile tries that retirement once more and drops the record.
+  [ ! -s "$stale_marker" ] && [ ! -s "$config_dir/pending-retire" ] || retry_pass=1
   return 0
 }
 
