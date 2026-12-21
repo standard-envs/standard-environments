@@ -1662,7 +1662,10 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   both tables). Both offer it on private versions only, since the delete API refuses any other
   visibility; a delete that empties a later Evaluations or Forks page steps back a page. A member's Runs cell labels its explicit `graded_trial_count` as graded trials and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
-  "Show all graded runs" for the page). The Trials column and Show all use the
+  "Show all graded runs" for the page). Since 2026-12-21 (STA-1128), bulk
+  expansions from Show all load on demand as they enter within 200px of the
+  viewport or receive keyboard focus, while individually opened tasks and
+  browsers without `IntersectionObserver` load immediately. The Trials column and Show all use the
   same graded-trial count. On every lane, both counts and the member's graded-runs list leave out a run that a later succeeded run replaced, and any regrade of it, as the rounds do (`agent_receipts.replaced_by_retry`, which hashes the superseded ids once however many there are; `okf/architectures/run-outcome-classification.md`, 2026-11-19); zero or unknown counts stay collapsed. Once a run-list build has finished, both counts come from the stored run rows and equal the live statement's figures for every reader; the live statement answers a family with a run that holds a trial some reader of the run cannot read (`okf/architectures/run-submission.md`, "Member counts", 2026-11-18). Initial and continuation pages use the bounded
   task-run batch endpoint, with an offset for older rows. Individually opened
   tasks share the same first-page batch and refresh as Show all. Each expansion fits its header and four measured rows, scrolls independently and
