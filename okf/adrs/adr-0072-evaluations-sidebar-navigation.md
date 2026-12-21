@@ -11,6 +11,7 @@ sources:
   - "web/src/app/(app)/tasks/tasks-sections.ts"
   - "web/src/app/(app)/tasks/tasks-surface.tsx"
   - "web/src/app/(app)/tasks/benchmarks-pane.tsx"
+  - "web/src/app/(app)/tasks/tasks-pane.tsx"
   - "web/src/app/(app)/tasks/organization-work.tsx"
   - "web/src/components/agent-traces.tsx"
   - "web/src/lib/docs-targets.ts"

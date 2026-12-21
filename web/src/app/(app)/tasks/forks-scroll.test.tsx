@@ -32,18 +32,15 @@ it("names each fork's original benchmark", async () => {
   });
   mockTaskLists(() => EMPTY_PAGE, () => Promise.resolve({ items: [fork], total: 1, limit: 50, offset: 0 }));
 
-  renderPage({ section: "tasks" });
+  renderPage({ section: "tasks", tab: "forks" });
 
   const section = await screen.findByRole("region", { name: "Forks" });
   expect(await within(section).findByRole("columnheader", { name: "Benchmark" })).toBeVisible();
   expect(within(section).getByRole("cell", { name: "suite" })).toBeVisible();
 });
 
-/** Forks retain paging and selection when the viewport resets for the next page. */
-it("scrolls forks after four rows and starts each page at the top", async () => {
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    return { height: this.tagName === "THEAD" ? 30 : 60 } as DOMRect;
-  });
+/** Forks retain paging and selection without a four-row cap and reset scroll to top on page change. */
+it("scrolls forks at full pane height and starts each page at the top", async () => {
   const firstForkPage: CorpusTaskPage = {
     items: Array.from({ length: 50 }, (_, index) => ownTask({
       id: `fork-${index}`,
@@ -72,11 +69,11 @@ it("scrolls forks after four rows and starts each page at the top", async () => 
   ));
   const user = userEvent.setup();
 
-  renderPage({ section: "tasks" });
+  renderPage({ section: "tasks", tab: "forks" });
 
   const section = await screen.findByRole("region", { name: "Forks" });
   const viewport = await within(section).findByRole("region", { name: "Fork tasks" });
-  expect(viewport).toHaveStyle({ maxHeight: "270px" });
+  expect(viewport.style.maxHeight).toBe("");
   expect(viewport).toHaveAttribute("tabindex", "0");
   expect(within(viewport).getAllByRole("row")).toHaveLength(51);
   expect(viewport.querySelector("thead")).toHaveClass("sticky", "top-0");
@@ -94,7 +91,7 @@ it("scrolls forks after four rows and starts each page at the top", async () => 
   const nextViewport = within(section).getByRole("region", { name: "Fork tasks" });
   expect(nextViewport).not.toBe(viewport);
   expect(nextViewport.scrollTop).toBe(0);
-  expect(nextViewport).toHaveStyle({ maxHeight: "150px" });
+  expect(nextViewport.style.maxHeight).toBe("");
   expect(within(nextViewport).getAllByRole("row")).toHaveLength(3);
   expect(nextViewport.querySelector("thead")).toHaveClass("sticky", "top-0");
   expect(screen.getByRole("region", { name: "Run selection" })).toHaveTextContent("1 task version");

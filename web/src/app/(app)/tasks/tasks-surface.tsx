@@ -3,27 +3,17 @@
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { AgentTraces } from "@/components/agent-traces";
 import {
   CustomBenchmarkForm,
   EMPTY_BENCHMARK_FIELDS,
 } from "@/components/custom-benchmark-form";
-import { DraftCard } from "@/components/draft-delete";
-import { FourRowScroll } from "@/components/four-row-scroll";
-import { PersonName } from "@/components/person-name";
 import { markRepoImportWrite, repoImportKeys, useFreeRepoSets } from "@/components/repo-imports";
-import { TaskDeleteMenu } from "@/components/task-delete";
 import { BUILDER } from "@/components/task-qa/builder";
 import {
-  benchmarkColumn,
-  capabilityColumn,
-  domainColumn,
   isSelectable,
-  TaskRowActions,
-  TaskSetTable,
-  updatedColumn,
   type TaskSetSelection,
 } from "@/components/task-set-table";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -36,9 +26,8 @@ import {
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys, useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import type { CorpusTask } from "@/data/dataset-client";
-import { useDraftList, useInfiniteOwnTaskRows, useOwnTaskRows } from "@/data/hooks";
+import { useInfiniteOwnTaskRows, useOwnTaskRows } from "@/data/hooks";
 import { orgKeys, useOrgs } from "@/data/orgs-hooks";
-import { usePersonNames } from "@/data/person-names-hooks";
 import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
@@ -46,68 +35,20 @@ import type { ModuleCapabilities } from "@/modules/types";
 
 import { MAX_SUBSET_TASKS } from "../runs/benchmark-run-launcher";
 import { BenchmarksPane } from "./benchmarks-pane";
-import { OrganizationTasks } from "./organization-work";
 import { SelectionRun } from "./selection-run";
+import { TasksPane } from "./tasks-pane";
 import {
   benchmarksTabFrom,
   DEFAULT_TASKS_SECTION,
   TASKS_SECTIONS,
   tasksSectionHref,
+  tasksTabFrom,
   type TasksSection,
 } from "./tasks-sections";
-
-type Row = { readonly task: CorpusTask };
 
 /** The forks beside the header's count, which covers only the caller's own tasks. */
 function forkCount(total: number | undefined): string {
   return total ? ` · ${total} fork${total === 1 ? "" : "s"}` : "";
-}
-
-/** Section header bar with count and a page-local collapse toggle button. */
-function SectionHeaderBar({
-  label,
-  count,
-  section,
-  collapsed,
-  controlsId,
-  onToggle,
-}: {
-  label: string;
-  count: number;
-  section: string;
-  collapsed: boolean;
-  controlsId: string;
-  onToggle: () => void;
-}) {
-  return (
-    <div
-      className={`flex items-center gap-2 bg-elev/65 px-4 py-2 ${
-        collapsed ? "" : "border-b border-border-soft"
-      }`}
-    >
-      <span className="section-label">{label}</span>
-      <span className="font-mono text-[10.5px] text-faint">{count}</span>
-      <button
-        type="button"
-        aria-expanded={!collapsed}
-        aria-controls={controlsId}
-        onClick={onToggle}
-        className="button-secondary ml-auto min-h-0 gap-1 px-2.5 py-1 text-[11px] font-medium text-muted hover:text-text"
-      >
-        {collapsed ? `Expand ${section}` : `Collapse ${section}`}
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          className="h-3.5 w-3.5"
-        >
-          <path d={collapsed ? "m4 6 4 4 4-4" : "m4 10 4-4 4 4"} />
-        </svg>
-      </button>
-    </div>
-  );
 }
 
 /** Render the Evaluations sidebar workspace keyed by the active viewer identity. */
@@ -612,9 +553,10 @@ function IdentityTasksSurface({
                 <AgentTraces />
               </>
             ) : (
-              <LegacyTasksSection
+              <TasksPane
                 identity={identity}
                 capabilities={capabilities}
+                initialTab={tasksTabFrom(tab)}
                 tasksQuery={tasksQuery}
                 forks={forks}
                 setForkOffset={setForkOffset}
@@ -633,267 +575,5 @@ function IdentityTasksSurface({
         </div>
       </div>
     </div>
-  );
-}
-
-/** Stacked Tasks, Drafts, Forks, and Organization tasks view (consolidated into sub-tabs in STA-1109). */
-function LegacyTasksSection({
-  identity,
-  capabilities,
-  tasksQuery,
-  forks,
-  setForkOffset,
-  selectionFor,
-  unpick,
-  selectionHeld,
-}: {
-  identity: Identity;
-  capabilities: ModuleCapabilities;
-  tasksQuery: ReturnType<typeof useInfiniteOwnTaskRows>;
-  forks: ReturnType<typeof useOwnTaskRows>;
-  setForkOffset: (offset: number) => void;
-  selectionFor: (rows: readonly CorpusTask[], label: string) => TaskSetSelection;
-  unpick: (taskId: string) => void;
-  selectionHeld: boolean;
-}) {
-  const {
-    data, error, isPending, fetchNextPage, hasNextPage, isFetching, isError,
-    isFetchingNextPage, isFetchNextPageError, refetch,
-  } = tasksQuery;
-  const taskViewport = useRef<HTMLDivElement>(null);
-  const taskSentinel = useRef<HTMLDivElement>(null);
-  const [collapsedDrafts, setCollapsedDrafts] = useState(false);
-  const [collapsedForks, setCollapsedForks] = useState(false);
-  const [collapsedTasks, setCollapsedTasks] = useState(false);
-  const draftsBodyId = useId();
-  const forksBodyId = useId();
-  const tasksBodyId = useId();
-
-  /** Continue when the sentinel approaches the four-row viewport, one request at a time. */
-  useEffect(() => {
-    if (collapsedTasks || !taskViewport.current || !taskSentinel.current || !hasNextPage || isFetching || isError) return;
-    if (typeof IntersectionObserver === "undefined") {
-      if (
-        taskViewport.current.clientHeight > 0 &&
-        taskViewport.current.scrollHeight <= taskViewport.current.clientHeight
-      ) {
-        void fetchNextPage({ cancelRefetch: false });
-      }
-      return;
-    }
-    let active = true;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (active && entry.isIntersecting) void fetchNextPage({ cancelRefetch: false });
-      },
-      { root: taskViewport.current, rootMargin: "0px 0px 100px 0px" },
-    );
-    observer.observe(taskSentinel.current);
-    return () => {
-      active = false;
-      observer.disconnect();
-    };
-  }, [collapsedTasks, fetchNextPage, hasNextPage, isFetching, isError]);
-
-  /* Drafts are private authoring state, never Task rows -- the task listing
-     cannot surface them, so they arrive from their own endpoint. */
-  const drafts = useDraftList(identity.userId);
-  // Names for the Author column and for orgs that are people, one request for the distinct ids.
-  const people = usePersonNames([
-    ...(capabilities.canWrite
-      ? (data?.items ?? []).flatMap((task) => (task.contributorId ? [task.contributorId] : []))
-      : []),
-    ...[...(data?.items ?? []), ...(forks.data?.items ?? []), ...(drafts.data ?? [])].map((task) => task.org),
-  ]);
-
-  return (
-    <>
-      <OrganizationTasks identity={identity} />
-
-      {drafts.data && drafts.data.length > 0 ? (
-        <section aria-label="Drafts" className="surface-card mb-4 overflow-hidden">
-          <SectionHeaderBar
-            label="Drafts"
-            count={drafts.data.length}
-            section="drafts"
-            collapsed={collapsedDrafts}
-            controlsId={draftsBodyId}
-            onToggle={() => setCollapsedDrafts((value) => !value)}
-          />
-          <div id={draftsBodyId} hidden={collapsedDrafts}>
-            {/* Review (Code rule 12), shown invalid: FourRowScroll sets only CSS scroll height to match
-                Forks/Evaluations (#2167, 2026-11-17); all drafts stay rendered and scrollable with no cap. */}
-            <FourRowScroll label="Draft cards" rowSelector="li[data-draft-row]" grid>
-              <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
-                {drafts.data.map((draft) => (
-                  <DraftCard
-                    key={draft.draftId}
-                    draft={draft}
-                    canDelete={capabilities.canWrite}
-                    onDeleted={(taskIds) => taskIds.forEach(unpick)}
-                    held={selectionHeld}
-                    people={people.data}
-                  />
-                ))}
-              </ul>
-            </FourRowScroll>
-          </div>
-        </section>
-      ) : null}
-
-      {forks.isError ? (
-        <p role="alert" className="mb-4 font-mono text-[11.5px] text-err">
-          Could not load your forks.{" "}
-          <button type="button" className="underline" onClick={() => void forks.refetch()}>
-            Retry
-          </button>
-        </p>
-      ) : null}
-      {forks.data && forks.data.total > 0 ? (
-        <section data-docs-target="tasks-forks" tabIndex={-1} aria-label="Forks" className="surface-card mb-4 overflow-hidden">
-          <SectionHeaderBar
-            label="Forks"
-            count={forks.data.total}
-            section="forks"
-            collapsed={collapsedForks}
-            controlsId={forksBodyId}
-            onToggle={() => setCollapsedForks((value) => !value)}
-          />
-          <div id={forksBodyId} hidden={collapsedForks}>
-            <FourRowScroll key={forks.data.offset} label="Fork tasks">
-              <TaskSetTable
-                rows={forks.data.items.map((task) => ({ task }))}
-                selection={selectionFor(forks.data.items, "Select this page of forks")}
-                columns={[benchmarkColumn(), domainColumn(), capabilityColumn(), updatedColumn()]}
-                actions={({ task }) => (
-                  <span className="flex items-center gap-1.5">
-                    <TaskRowActions task={task} canFork={false} onFork={() => undefined} />
-                    {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
-                  </span>
-                )}
-                ariaLabel="Forks"
-                scrollContained
-                people={people.data}
-              />
-            </FourRowScroll>
-            {forks.data.total > forks.data.items.length ? (
-              <nav
-                aria-label="Fork pages"
-                className="flex items-center justify-end gap-2 border-t border-border-soft px-3.5 py-2"
-              >
-                <button
-                  type="button"
-                  className="button-secondary"
-                  disabled={forks.data.offset === 0}
-                  onClick={() => setForkOffset(Math.max(0, forks.data.offset - forks.data.limit))}
-                >
-                  Previous forks
-                </button>
-                <button
-                  type="button"
-                  className="button-secondary"
-                  disabled={forks.data.offset + forks.data.items.length >= forks.data.total}
-                  onClick={() => setForkOffset(forks.data.offset + forks.data.limit)}
-                >
-                  Next forks
-                </button>
-              </nav>
-            ) : null}
-          </div>
-        </section>
-      ) : null}
-
-      {isPending ? (
-        <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
-      ) : error && !data ? (
-        <div role="alert" className="p-4 font-mono text-[11.5px] text-danger">
-          {error.message}{" "}
-          <button type="button" className="button-secondary" disabled={isFetching} onClick={() => void refetch()}>
-            Retry tasks
-          </button>
-        </div>
-      ) : data?.items.length === 0 ? (
-        <p data-docs-target="tasks-table" tabIndex={-1} className="surface-card p-5 font-mono text-[11.5px] text-faint">
-          You haven&apos;t authored any tasks yet. Create one, or fork a task
-          from a <Link href="/benchmarks" className="underline">benchmark</Link>.
-        </p>
-      ) : (
-        <div data-docs-target="tasks-table" tabIndex={-1} className="surface-card overflow-hidden">
-          <SectionHeaderBar
-            label="Tasks"
-            count={data?.total ?? 0}
-            section="tasks"
-            collapsed={collapsedTasks}
-            controlsId={tasksBodyId}
-            onToggle={() => setCollapsedTasks((value) => !value)}
-          />
-          <div id={tasksBodyId} hidden={collapsedTasks}>
-            <FourRowScroll
-              label="Evaluations"
-              viewportRef={taskViewport}
-              onScroll={(event) => {
-                if (typeof IntersectionObserver !== "undefined") return;
-                const element = event.currentTarget;
-                if (
-                  element.scrollHeight - element.scrollTop - element.clientHeight <= 100 &&
-                  hasNextPage &&
-                  !isFetching &&
-                  !isError
-                ) {
-                  void fetchNextPage({ cancelRefetch: false });
-                }
-              }}
-            >
-              <TaskSetTable
-                rows={(data?.items ?? []).map((task) => ({ task }))}
-                selection={selectionFor(data?.items ?? [], "Select loaded tasks")}
-                columns={[
-                  domainColumn(),
-                  capabilityColumn(),
-                  updatedColumn(),
-                  ...(capabilities.canWrite
-                    ? [{
-                        heading: "Author",
-                        cell: (row: Row) => (
-                          <PersonName
-                            person={row.task.contributorId ? people.data?.get(row.task.contributorId) : undefined}
-                            settled={people.isSuccess && row.task.contributorId !== undefined}
-                          />
-                        ),
-                      }]
-                    : []),
-                ]}
-                actions={({ task }) => (
-                  <span className="flex items-center gap-1.5">
-                    <TaskRowActions task={task} canFork={false} onFork={() => undefined} />
-                    {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
-                  </span>
-                )}
-                ariaLabel="Evaluations"
-                scrollContained
-                people={people.data}
-              />
-              <div ref={taskSentinel} aria-hidden="true" className="h-px" />
-              {isFetchingNextPage ? <p role="status" className="p-3 font-mono text-[11px] text-faint">Loading more tasks…</p> : null}
-              {error ? (
-                <div role="alert" className="p-3 font-mono text-[11.5px] text-danger">
-                  {error.message}{" "}
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    disabled={isFetching}
-                    onClick={() => {
-                      void (isFetchNextPageError ? fetchNextPage({ cancelRefetch: false }) : refetch());
-                    }}
-                  >
-                    Retry tasks
-                  </button>
-                </div>
-              ) : null}
-            </FourRowScroll>
-          </div>
-        </div>
-      )}
-    </>
   );
 }

@@ -267,9 +267,10 @@ or regraded on a teammate's version ([Analyze board](analyze-board.md)).
 (`organization-work.tsx`, sharing one `useSharedOrganization` lookup): teammates' private
 benchmarks appear as a conditional My organization tab inside My benchmarks
 (`benchmarks-pane.tsx`, `GET /custom-benchmarks?organization=true`), and teammates' private
-tasks appear under Tasks (`OrganizationTasks`, `GET /tasks?organization=true`). Only someone
-in a shared organization reads or sees either section, and only once a teammate has made
-something private in that category.
+tasks appear as a conditional My organization tab inside Tasks (`tasks-pane.tsx` +
+`OrganizationTasksCard`, `GET /tasks?organization=true`, `/tasks?section=tasks&tab=organization`).
+Only someone in a shared organization reads or sees either tab, and only once a teammate
+has made something private in that category.
 
 **Open pages update.** When an account's keys change, its tabs run their Zero queries
 again. `AccessReset` (`web/src/data/access-reset.tsx`) asks REST again for each task,

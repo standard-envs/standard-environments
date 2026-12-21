@@ -424,12 +424,16 @@ with an error rather than a create. Both tables
 show Domain, Capability, Updated and, on My tasks with write access, Author, with the
 state chip in the Task cell; the old Category, Criteria and Last score columns are
 gone (Capability shows the category, and the list API never filled the other two).
-My tasks and Forks use the same measured four-row viewport with a sticky header.
-Drafts uses `FourRowScroll` in `grid` mode so multi-column draft cards cap at four visual rows
-and scroll the rest. Drafts, Forks, and Tasks each carry a header `Collapse`/`Expand` button
-whose state stays in the page only (not persisted across reloads); collapsing hides the body
-(and `Fork pages` pagination) while pausing Tasks' `IntersectionObserver` until expanded again.
-Forks keeps its page controls outside the viewport and starts each offset at the top.
+Under the Tasks sidebar section (`/tasks?section=tasks`), `TasksPane` (`web/src/app/(app)/tasks/tasks-pane.tsx`)
+consolidates Tasks (default), Drafts (`?tab=drafts`), Forks (`?tab=forks`), and conditional
+My organization tasks (`?tab=organization`, shown only when teammates in a shared organization
+have private tasks) into a `role="tablist"` bar mirrored in the URL via `replaceUrl`. Each
+sub-tab uses the full pane height (without the old four-row `FourRowScroll` caps or
+`Collapse`/`Expand` toggles): Tasks, Forks, and My organization keep sticky table headers
+inside full-height scrolling viewports, Drafts renders an uncapped multi-column card grid,
+and Forks and My organization keep their page controls outside the viewport while starting
+each offset at the top. Switching away from the Tasks tab unmounts the table and disconnects
+its `IntersectionObserver` until the Tasks tab is opened again.
 Scrolling near the end of My tasks requests the next 50 task versions and appends
 them without replacing loaded rows or selection; My tasks has no paging controls.
 The viewport sentinel starts continuation through IntersectionObserver; scroll

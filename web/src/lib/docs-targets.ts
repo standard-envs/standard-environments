@@ -16,7 +16,7 @@ export const DOCS_TARGETS = [
   { key: "tasks-build-agent", label: "Evaluations: Build with agent", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks", audience: "admin" },
   { key: "tasks-agent-traces", label: "Evaluations: Agent traces", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-custom-benchmarks", label: "Evaluations: My benchmarks", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-forks", label: "Evaluations: Forks", href: "/tasks?section=tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-forks", label: "Evaluations: Forks", href: "/tasks?section=tasks&tab=forks", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-table", label: "Evaluations: Evaluations", href: "/tasks?section=tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-instruction", label: "Evaluations: Instruction", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
   { key: "tasks-criteria", label: "Evaluations: Criteria", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
