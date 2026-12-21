@@ -142,3 +142,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for imported history, graded runs and the task expansion. Did not reread Analyze, Benchmark Builder or RandomBench operations."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:05:17.951502Z"
+  kind: reread
+  status: pass
+  method: "Checked the new GET against the page-read rule, runs-client.ts, the generated inventory and the four focused inventory and benchmark assertions."

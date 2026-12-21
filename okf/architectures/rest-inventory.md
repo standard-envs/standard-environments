@@ -99,6 +99,10 @@ STA-1070 marks `POST /tasks/team-plans` as a read. It takes versions, lineup
 choices and an optional judge in the request body. The caller in `web/src/data/team-plans-client.ts`
 makes it a page read.
 
+STA-1070 adds `GET /runs/imported/{task_id}` as a page read from
+`web/src/data/runs-client.ts`. Expanding a benchmark member reads the
+owner’s imported attempts across versions without fetching the raw traces.
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.
