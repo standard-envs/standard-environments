@@ -6,7 +6,6 @@ import { type KeyboardEvent, type MouseEvent, useState } from "react";
 
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
 import type { Identity } from "@/contracts";
-import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
 import {
   useCustomBenchmarks,
   useOrganizationBenchmarks,
@@ -59,78 +58,15 @@ export function BenchmarksPane({
 
   const sharedBenchmarks = useSharedBenchmarks(identity.userId);
   const sharedOrg = useSharedOrganization(identity);
-  if (sharedOrg.sharedId) {
-    return (
-      <SharedOrgBenchmarksPane
-        key={sharedOrg.sharedId}
-        identity={identity}
-        organizationId={sharedOrg.sharedId}
-        benchmarks={benchmarks}
-        sharedBenchmarks={sharedBenchmarks}
-        activeTab={activeTab}
-        onSelectTab={selectTab}
-      />
-    );
-  }
-  return (
-    <BenchmarksPaneBody
-      benchmarks={benchmarks}
-      sharedBenchmarks={sharedBenchmarks}
-      orgBenchmarks={undefined}
-      orgErrorRetry={sharedOrg.isError ? sharedOrg.refetch : undefined}
-      activeTab={activeTab}
-      onSelectTab={selectTab}
-    />
-  );
-}
-
-/** Keyed by shared organization id so benchmarks from one organization never bleed into another. */
-function SharedOrgBenchmarksPane({
-  identity,
-  organizationId,
-  benchmarks,
-  sharedBenchmarks,
-  activeTab,
-  onSelectTab,
-}: {
-  identity: Identity;
-  organizationId: string;
-  benchmarks: BenchmarksQuery;
-  sharedBenchmarks: ReturnType<typeof useSharedBenchmarks>;
-  activeTab: BenchmarksTab;
-  onSelectTab: (nextTab: BenchmarksTab) => void;
-}) {
-  const orgBenchmarks = useOrganizationBenchmarks(identity.userId, organizationId);
-  return (
-    <BenchmarksPaneBody
-      benchmarks={benchmarks}
-      sharedBenchmarks={sharedBenchmarks}
-      orgBenchmarks={orgBenchmarks.data}
-      orgErrorRetry={orgBenchmarks.isError ? () => void orgBenchmarks.refetch() : undefined}
-      activeTab={activeTab}
-      onSelectTab={onSelectTab}
-    />
-  );
-}
-
-/** Render the My benchmarks category body and conditional sub-tab bar for Shared with me and My organization. */
-function BenchmarksPaneBody({
-  benchmarks,
-  sharedBenchmarks,
-  orgBenchmarks,
-  orgErrorRetry,
-  activeTab,
-  onSelectTab,
-}: {
-  benchmarks: BenchmarksQuery;
-  sharedBenchmarks: ReturnType<typeof useSharedBenchmarks>;
-  orgBenchmarks: readonly CustomBenchmark[] | undefined;
-  orgErrorRetry: (() => void) | undefined;
-  activeTab: BenchmarksTab;
-  onSelectTab: (nextTab: BenchmarksTab) => void;
-}) {
+  const orgBenchmarks = useOrganizationBenchmarks(identity.userId, sharedOrg.sharedId);
   const sharedList = sharedBenchmarks.data ?? [];
-  const orgList = orgBenchmarks ?? [];
+  const orgList = sharedOrg.sharedId ? (orgBenchmarks.data ?? []) : [];
+  let orgErrorRetry: (() => void) | undefined;
+  if (sharedOrg.isError) orgErrorRetry = sharedOrg.refetch;
+  else if (sharedOrg.sharedId && orgBenchmarks.isError) {
+    orgErrorRetry = /** Retry reading organization benchmarks. */ () => void orgBenchmarks.refetch();
+  }
+
   const tabCounts: Record<BenchmarksTab, number | undefined> = {
     mine: benchmarks.data?.length,
     shared: sharedList.length,
@@ -153,14 +89,14 @@ function BenchmarksPaneBody({
       return;
     }
     event.preventDefault();
-    onSelectTab(tabId);
+    selectTab(tabId);
   }
 
   /** Allow Space to select a link-rendered tab, matching ViewTab keyboard behavior. */
   function handleTabKeyDown(event: KeyboardEvent<HTMLAnchorElement>, tabId: BenchmarksTab) {
     if (event.key !== " ") return;
     event.preventDefault();
-    onSelectTab(tabId);
+    selectTab(tabId);
   }
 
   return (
@@ -255,7 +191,7 @@ function BenchmarksPaneBody({
       ) : null}
 
       {selectedTab === "organization" && orgList.length > 0 ? (
-        <OrganizationBenchmarksCard benchmarks={orgList} />
+        <OrganizationBenchmarksCard key={sharedOrg.sharedId} benchmarks={orgList} />
       ) : null}
     </>
   );

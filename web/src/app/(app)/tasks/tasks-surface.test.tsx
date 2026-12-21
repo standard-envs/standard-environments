@@ -193,6 +193,35 @@ describe("TasksSurface sidebar and category views", () => {
     expect(screen.queryByRole("link", { name: /Shared suite/ })).not.toBeInTheDocument();
   });
 
+  it("keeps owned benchmark card interactions mounted when organization lookup resolves", async () => {
+    vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-1", name: "Owned suite", canShare: true }),
+    ]);
+    let resolveOrgs!: (value: organizationsApi.BillingOrganizations) => void;
+    vi.mocked(organizationsApi.fetchBillingOrganizations).mockImplementation(
+      () => new Promise((resolve) => { resolveOrgs = resolve; }),
+    );
+    vi.spyOn(customBenchmarksApi, "fetchOrganizationBenchmarks").mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-org", name: "Org suite", ownerId: "teammate", canShare: false }),
+    ]);
+    mockTaskLists(() => EMPTY_PAGE);
+    const user = userEvent.setup();
+
+    renderPage();
+
+    const actionsButton = await screen.findByRole("button", { name: "Actions for Owned suite" });
+    await user.click(actionsButton);
+    expect(screen.getByRole("menu")).toBeVisible();
+
+    resolveOrgs({
+      organizations: [{ organizationId: "acme", name: "Acme", kind: "shared", role: "member" }],
+      invitations: [],
+    });
+
+    await screen.findByRole("tab", { name: /My organization 1/ });
+    expect(screen.getByRole("menu")).toBeVisible();
+  });
+
   it("keeps inline header creation forms usable from the Tasks section", async () => {
     mockTaskLists(() => EMPTY_PAGE);
     const user = userEvent.setup();

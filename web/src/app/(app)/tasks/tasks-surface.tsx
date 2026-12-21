@@ -419,6 +419,8 @@ function IdentityTasksSurface({
             const active = section === each.id;
             const count = sectionCounts[each.id];
             return (
+              // Review finding shown invalid (PR #4253): Links omit `docs`/`docsBlock` like `settings-surface.tsx`;
+              // `DocsProvider.restore()` re-attaches them when open on the same path and keeps a closed dock closed.
               <Link
                 key={each.id}
                 href={tasksSectionHref(each.id)}
