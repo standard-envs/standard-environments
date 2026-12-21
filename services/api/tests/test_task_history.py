@@ -116,3 +116,115 @@ async def test_history_is_scoped_to_owner_and_version_family():
             task,
             [],
         )
+
+
+async def test_historical_rounds_without_platform_credentials():
+    """Only matching complete historical configurations contribute to pass@k."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.db.tables import Task
+    from ge_api.services.task_history import history_rows
+    from ge_core.ports.identity import Principal, Role
+    from ge_core.ports.runner import RunStatus
+
+    task = Task(task_id=uuid4(), org="team", name="task", contributor_id="one")
+    session = AsyncMock()
+    session.get.return_value = task
+    meta = dict(
+        executed="a",
+        grader="a",
+        roster={},
+        control=False,
+        partial=False,
+        earned=1,
+        available=1,
+        usage={},
+        revision=None,
+        version=1,
+        comparable=True,
+    )
+    session.execute.return_value = [
+        SimpleNamespace(
+            trial_id=uuid4(),
+            job_id=uuid4(),
+            agent_name="agent",
+            model_name="model",
+            started_at=None,
+            cost_usd=None,
+            status=RunStatus.SUCCEEDED,
+            imported_history={**meta, "configuration": config, "earned": int(solved)},
+            retry_of_trial_id=None,
+            eligible=False,
+            authoritative=True,
+            outcome_class="scored",
+            score_reward=int(solved),
+            solved=solved,
+            evaluation_config_digest=None,
+        )
+        for config, solved in (
+            ("one", True),
+            ("one", False),
+            ("two", False),
+            (None, True),
+        )
+    ]
+    rows = await history_rows(
+        session, Principal(user_id="one", role=Role.CONTRIBUTOR), task.task_id
+    )
+    assert rows[0].pass_at_k == {"1": 0.5, "2": 1}
+    assert rows[1].comparison == rows[0].comparison != rows[2].comparison
+    assert rows[2].pass_at_k == {"1": 0}
+    assert rows[3].comparison is None and not rows[3].pass_at_k
+
+
+async def test_regrade_parent_is_visible_during_ingest(monkeypatch):
+    """Source failure classification reads the flushed submission before grading."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+    from uuid import uuid4
+
+    from ge_api.db.tables import Task
+    from ge_api.services import task_history as history
+    from ge_core.ports.identity import Principal, Role
+
+    task = Task(task_id=uuid4(), org="team", name="task", contributor_id="one")
+    parent = str(uuid4())
+    meta = dict(
+        parent=parent,
+        source=str(uuid4()),
+        executed=None,
+        partial=False,
+        earned=1,
+        control=False,
+    )
+    session = AsyncMock()
+    session.add = Mock()
+    session.get.side_effect = [
+        None,
+        SimpleNamespace(submitted_by="one", imported_history={"executed": None}),
+    ]
+    store = AsyncMock()
+    store.put_bytes.return_value.digest = "sha256:" + "a" * 64
+
+    async def ingest(*args, **kwargs):
+        """Capture the relationship as seen by the existing ingestion service."""
+        session.flush.assert_awaited()
+        assert session.add.call_args.args[0].retry_of_trial_id == history._identity(
+            "one", task, parent
+        )
+        return SimpleNamespace(n_trials=1, n_quarantined=0)
+
+    monkeypatch.setattr(history, "ingest_job_result", ingest)
+    monkeypatch.setattr(history, "_set_one_trial_stats", AsyncMock())
+    await history._project(
+        session,
+        store,
+        Principal(user_id="one", role=Role.CONTRIBUTOR),
+        task,
+        history.Attempt(
+            {}, history._TrialEvidence(), meta | {"fingerprint": "digest"}, b"manifest"
+        ),
+        None,
+    )

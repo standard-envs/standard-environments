@@ -2909,5 +2909,9 @@ history reader verifies an explicit weighted total against the criteria.
 For a flat verifier with a matching unit score for every dimension it adds
 the normalized sum as the primary reward. Missing or conflicting totals
 stay out of comparisons, as do controls, incomplete records and trials whose
-executed task digest has no match in the owner's family. A hosted job has no
+executed task digest has no match in the owner's family. The importer records
+the regrade parent before ingest so the grader inherits source failures.
+History groups authoritative scored outcomes by their recorded configuration
+without inferring credentials or changing platform leaderboard eligibility.
+A hosted job has no
 import marker and keeps its existing eligibility rules.

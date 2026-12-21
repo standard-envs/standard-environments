@@ -148,3 +148,21 @@
   kind: reread
   status: pass
   method: "Checked the new GET against the page-read rule, runs-client.ts, the generated inventory and the four focused inventory and benchmark assertions."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:18:40.134171Z"
+  kind: reread
+  status: pass
+  method: "Reread Imported attempts against _project and _regrade_source_failure. Confirmed the source ID is flushed first. Did not revisit live worker failure detection."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:18:41.311628Z"
+  kind: reread
+  status: pass
+  method: "Reread Private job history against history_rows and family_round_rows. Confirmed credential-unknown imports use their recorded configuration for private pass@k. Did not revisit Analyze or sharing."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:18:42.500130Z"
+  kind: reread
+  status: pass
+  method: "Reread the history identity and lineage decision against _project and read_attempt. Checked the two regression tests. Did not recheck the raw upload transport."

@@ -133,6 +133,41 @@ async def read_attempt(
         }
         for seat, data in seats.items()
     }
+    model = _object(agent.get("model_info"))
+    configuration = None
+    if (
+        executed
+        and grader
+        and agent.get("name")
+        and agent.get("version")
+        and lock.get("agent")
+        and lock.get("verifier")
+        and (
+            all(seat.get("cli") and seat.get("model") for seat in roster.values())
+            if roster
+            else model.get("name")
+        )
+    ):
+        configuration = public_evaluation_configuration_digest(
+            {
+                "historical_agent": [agent["name"], agent["version"]],
+                "model": [model.get("provider"), model.get("name")],
+                "lock": {
+                    key: lock[key]
+                    for key in (
+                        "agent",
+                        "environment",
+                        "skills",
+                        "bridge_inputs",
+                        "timeout_multiplier",
+                        "verifier",
+                        "override_error_policy",
+                    )
+                    if key in lock
+                },
+                "roster": roster,
+            }
+        )
     usage = _object(await document("agent/hub/usage.json")) if not parent else {}
     total = _object(usage.get("total"))
     details = _object(await document("verifier/reward-details.json"))
@@ -165,6 +200,7 @@ async def read_attempt(
         "executed": executed,
         "grader": grader,
         "roster": roster,
+        "configuration": configuration,
         "control": agent.get("name") in {"nop", "oracle"},
         "partial": not result.get("id") or not result.get("finished_at"),
         "earned": points.earned if points else None,
@@ -282,6 +318,7 @@ async def _project(
         status=status,
     )
     submission.last_error = None
+    submission.retry_of_trial_id = parent
     submission.harbor_job_config = {**submission.harbor_job_config, "owner_only": True}
     submission.imported_history = {
         **meta,
@@ -313,7 +350,6 @@ async def _project(
         raise ValueError("historical trial could not be projected")
     trial = await session.get_one(Trial, trial_id)
     trial.artifacts_digest = meta["fingerprint"]
-    submission.retry_of_trial_id = parent
     if parent:
         submission.imported_history = {
             **submission.imported_history,
@@ -393,7 +429,9 @@ async def history_rows(
             JobSubmission.status,
             JobSubmission.imported_history,
             JobSubmission.retry_of_trial_id,
-            TrialOutcome.eligible,
+            TrialOutcome.authoritative,
+            TrialOutcome.outcome_class,
+            TrialOutcome.score_reward,
             TrialOutcome.solved,
             TrialOutcome.evaluation_config_digest,
         )
@@ -418,15 +456,21 @@ async def history_rows(
         roster = meta["roster"]
         models = sorted({s["model"] for s in roster.values() if s.get("model")})
         comparison = None
+        config = row.evaluation_config_digest or meta.get("configuration")
+        # Platform eligibility needs credential provenance. Private comparisons
+        # use the recorded lock and the same authoritative scored outcome.
         if (
-            row.eligible
+            row.authoritative
+            and row.outcome_class == "scored"
+            and row.score_reward is not None
+            and row.status.value == "succeeded"
             and meta["comparable"]
-            and row.evaluation_config_digest
+            and config
             and row.solved is not None
         ):
             comparison = public_evaluation_configuration_digest(
                 {
-                    "config": row.evaluation_config_digest,
+                    "config": config,
                     "seats": roster,
                     "executed": meta["executed"],
                     "grader": meta["grader"],

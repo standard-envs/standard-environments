@@ -2618,5 +2618,8 @@ The task expansion reads the owner's imported attempts from
 A History button opens the expansion when the qualifying count is zero.
 It shows the execution version when known, the digest or unknown version
 otherwise, the earned points and the available points. Matching eligible
-configurations show pass@k. A regrade links back to its source. Controls
+configurations show pass@k. For private imports with no platform credential
+record, the reader matches the recorded agent version, model or seat lineup,
+launch settings and grader lock. Only authoritative scored outcomes count.
+A regrade links back to its source. Controls
 and partial evidence stay available even when no score qualifies.
