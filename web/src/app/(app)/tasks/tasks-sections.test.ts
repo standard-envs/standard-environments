@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  BENCHMARK_SUBTABS,
+  benchmarksTabFrom,
+  DEFAULT_BENCHMARKS_TAB,
+  DEFAULT_TASKS_SECTION,
+  TASKS_SECTIONS,
+  tasksSectionFrom,
+  tasksSectionHref,
+  tasksTabHref,
+} from "./tasks-sections";
+
+describe("tasks sections", () => {
+  it("resolves every registered section from the URL and falls back to benchmarks", () => {
+    for (const section of TASKS_SECTIONS) {
+      expect(tasksSectionFrom(section.id)).toBe(section.id);
+    }
+    expect(tasksSectionFrom(undefined)).toBe(DEFAULT_TASKS_SECTION);
+    expect(tasksSectionFrom("unknown")).toBe("benchmarks");
+  });
+
+  it("resolves every registered benchmarks sub-tab and falls back to mine", () => {
+    for (const tab of BENCHMARK_SUBTABS) {
+      expect(benchmarksTabFrom(tab.id)).toBe(tab.id);
+    }
+    expect(benchmarksTabFrom(undefined)).toBe(DEFAULT_BENCHMARKS_TAB);
+    expect(benchmarksTabFrom("unknown")).toBe("mine");
+  });
+
+  it("builds canonical section and tab hrefs while omitting defaults", () => {
+    expect(tasksSectionHref("benchmarks")).toBe("/tasks");
+    expect(tasksSectionHref("benchmarks", "mine")).toBe("/tasks");
+    expect(tasksSectionHref("benchmarks", "shared")).toBe("/tasks?tab=shared");
+    expect(tasksSectionHref("benchmarks", "organization")).toBe("/tasks?tab=organization");
+    expect(tasksSectionHref("benchmarks", "invalid")).toBe("/tasks");
+    expect(tasksSectionHref("tasks")).toBe("/tasks?section=tasks");
+    expect(tasksSectionHref("tasks", "shared")).toBe("/tasks?section=tasks");
+  });
+
+  it("preserves unrelated query parameters when mirroring sub-tab switches in the URL", () => {
+    expect(tasksTabHref("/tasks", "docs=tasks&docsBlock=", "benchmarks", "shared")).toBe(
+      "/tasks?docs=tasks&docsBlock=&tab=shared",
+    );
+    expect(tasksTabHref("/tasks", "docs=tasks&tab=shared", "benchmarks", "mine")).toBe(
+      "/tasks?docs=tasks",
+    );
+    expect(tasksTabHref("/tasks", "section=benchmarks&tab=organization", "benchmarks", "mine")).toBe(
+      "/tasks",
+    );
+    expect(tasksTabHref("/tasks", "docs=tasks&tab=shared", "tasks", "mine")).toBe(
+      "/tasks?docs=tasks&section=tasks",
+    );
+  });
+});

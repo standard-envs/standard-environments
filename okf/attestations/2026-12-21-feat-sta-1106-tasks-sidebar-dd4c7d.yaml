@@ -1,0 +1,28 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "antigravity/sta-1108"
+  at: "2026-12-21T15:18:05.786345Z"
+  kind: reread
+  status: pass
+  method: "Read Section 6 against tasks-sections.ts, tasks-surface.tsx, benchmarks-pane.tsx, and page.tsx; the rest of the note was not re-read."
+  details: "Added /tasks left-sidebar layout (tasks-sections.ts, tasks-surface.tsx, benchmarks-pane.tsx, ADR-0072), defaulting to My benchmarks with conditional Shared with me and My organization benchmark sub-tabs and moving Tasks/Drafts/Forks/org tasks to ?section=tasks."
+- note: "okf/architectures/organizations.md"
+  by: "antigravity/sta-1108"
+  at: "2026-12-21T15:18:07.039934Z"
+  kind: reread
+  status: pass
+  method: "Read the Where members find it section against organization-work.tsx, benchmarks-pane.tsx, and organization-work.test.tsx; the rest of the note was not re-read."
+  details: "Updated Where members find it for organization-work.tsx split into OrganizationBenchmarks (under My benchmarks) and OrganizationTasks (under Tasks) sharing useSharedOrganization."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1108"
+  at: "2026-12-21T15:18:08.329454Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for tasks-p, tasks-my-benchmarks, tasks-my-organization, My organization, and Shared with me (no hits for those guide blocks); ran test_docs_seed_content.py (61/61 pass); the rest of the note was not re-read."
+  details: "Updated services/api/src/ge_api/docs_seed/tasks.json prose for /tasks sidebar navigation and split My organization."
+- note: "okf/architectures/docs-rendering.md"
+  by: "antigravity/sta-1108"
+  at: "2026-12-21T15:18:49.369021Z"
+  kind: reread
+  status: pass
+  method: "Read Following app context against web/src/lib/docs-context.tsx, docs-targets.ts, and docs-context.test.tsx; the rest of the note was not re-read."
+  details: "Extended DocsProvider.showInApp same-path query comparison to include tab beside section and pointed tasks-table and tasks-forks to /tasks?section=tasks."

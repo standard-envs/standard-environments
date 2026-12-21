@@ -543,6 +543,27 @@ it("pushes the target href when revealing a section on the same pathname with a 
   await waitFor(/** Wait for the revealed SettingsSurface credentials pane to receive focus. */ () => expect(document.querySelector('[data-docs-target="settings-credentials"]')).toHaveFocus());
 });
 
+it("pushes when revealing a /tasks target in a different section or tab on the same pathname", /** Reveal tasks-table from /tasks and tasks-custom-benchmarks from /tasks?tab=shared. */ () => {
+  navigation.pathname = "/tasks";
+  window.history.replaceState(null, "", "/tasks");
+  /** Trigger reveals of /tasks section and tab targets while mounted on /tasks. */
+  function TasksRevealControls() {
+    const docs = useDocs();
+    return <div>
+      <button onClick={/** Reveal the Tasks table target. */ () => docs.showInApp("tasks-table")}>Reveal tasks</button>
+      <button onClick={/** Reveal the My benchmarks target. */ () => docs.showInApp("tasks-custom-benchmarks")}>Reveal benchmarks</button>
+    </div>;
+  }
+  render(<DocsProvider><TasksRevealControls /></DocsProvider>);
+  fireEvent.click(screen.getByText("Reveal tasks"));
+  expect(push).toHaveBeenCalledWith("/tasks?section=tasks");
+
+  push.mockClear();
+  window.history.replaceState(null, "", "/tasks?tab=shared");
+  fireEvent.click(screen.getByText("Reveal benchmarks"));
+  expect(push).toHaveBeenCalledWith("/tasks");
+});
+
 /** A control that follows a guide on focus, the way the reader follows a focused target. */
 function FocusFollow({ slug, blockId, label }: { slug: string; blockId?: string; label: string }) {
   const docs = useDocs();
@@ -879,7 +900,7 @@ it("connects seeded guide targets to registered DOCS_TARGETS and reveals real Ta
   fireEvent.click(screen.getByText("Reveal runs"));
   await waitFor(/** Wait for the real TaskPageSection to receive focus. */ () => expect(screen.getByRole("region", { name: "Runs" })).toHaveFocus());
   fireEvent.click(screen.getByText("Reveal task table"));
-  expect(push).toHaveBeenCalledWith("/tasks");
+  expect(push).toHaveBeenCalledWith("/tasks?section=tasks");
 });
 
 it("gives every core settings section a target gated like the section itself", /** Hold the core DOCS_TARGETS to the core settings section registry. */ () => {

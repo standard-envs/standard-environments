@@ -135,9 +135,9 @@ key is not in `DOCS_TARGETS`. One example is the `registry` binding that an inst
 imported Registry guide keeps after the Registry page was removed (#1791). Another is
 `tasks-skill2env`, removed with the Skill2Env tile on 2026-11-21, which a stored Tasks guide keeps
 until a guide update brings its draft to the file. When revealing a target on
-the current route whose `href` carries a different query string (such as
-`/settings?section=...`), the provider pushes the target URL before focusing its
-control. On opening, a visible contextual control takes precedence
+the current route whose `href` carries a different `section` or `tab` query
+parameter (such as `/settings?section=...` or `/tasks?section=tasks`), the
+provider pushes the target URL before focusing its control. On opening, a visible contextual control takes precedence
 over its generic route, using the last focused or clicked control when available.
 With Follow enabled, reopening after focusing a different contextual control selects
 its bound guide. Follow disabled preserves the selected guide; explicit guide links

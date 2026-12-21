@@ -263,10 +263,13 @@ for the worker: the fork facts that depend on what the account can read
 hold a task a teammate has a version of, and its run counts on tasks where a run was retried
 or regraded on a teammate's version ([Analyze board](analyze-board.md)).
 
-**Where members find it.** Evaluations (`/tasks`) has a My organization section
-(`organization-work.tsx`). Only someone in a shared organization gets it, and only once a
-teammate has made something private. It reads `GET /custom-benchmarks?organization=true` and
-`GET /tasks?organization=true`.
+**Where members find it.** Evaluations (`/tasks`) splits My organization by category
+(`organization-work.tsx`, sharing one `useSharedOrganization` lookup): teammates' private
+benchmarks appear as a conditional My organization tab inside My benchmarks
+(`benchmarks-pane.tsx`, `GET /custom-benchmarks?organization=true`), and teammates' private
+tasks appear under Tasks (`OrganizationTasks`, `GET /tasks?organization=true`). Only someone
+in a shared organization reads or sees either section, and only once a teammate has made
+something private in that category.
 
 **Open pages update.** When an account's keys change, its tabs run their Zero queries
 again. `AccessReset` (`web/src/data/access-reset.tsx`) asks REST again for each task,

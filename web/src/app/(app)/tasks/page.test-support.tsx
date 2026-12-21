@@ -16,20 +16,25 @@ import * as personNamesApi from "@/data/person-names-client";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 
-import TasksPage from "./page";
+import type { TasksSection } from "./tasks-sections";
+import { TasksSurface } from "./tasks-surface";
 
-/** Renders My tasks under a fresh query client, which it returns with the render. */
-export function renderPage() {
+/** Renders the Evaluations surface under a fresh query client, defaulting to My benchmarks. */
+export function renderPage(options?: { readonly section?: TasksSection; readonly tab?: string }) {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0 },
       mutations: { retry: false },
     },
   });
+  /** Provide a fresh TanStack Query client for the rendered surface. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return { client, ...render(<TasksPage />, { wrapper: Wrapper }) };
+  return {
+    client,
+    ...render(<TasksSurface section={options?.section} tab={options?.tab} />, { wrapper: Wrapper }),
+  };
 }
 
 /** One of the caller's task versions as the task listing returns it. */
@@ -70,12 +75,11 @@ export function mockTaskLists(
     });
 }
 
-/** What every My tasks render reads besides its task lists, answered as empty. */
+/** What every Evaluations render reads besides its task lists, answered as empty. */
 export function mockPageDefaults() {
+  window.history.replaceState(null, "", "/tasks");
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(new Map());
-  // Every render mounts the drafts strip's query; default it to empty so
-  // task-list tests stay about the task list.
   vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchSharedCustomBenchmarks").mockResolvedValue([]);
