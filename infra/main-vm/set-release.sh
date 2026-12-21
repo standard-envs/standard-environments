@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Writes the main VM's release to gs://<bucket>/release.json and waits for ge-release.sh to
+# Writes the main VM's release to gs://<bucket>/release.json; Deploy then waits for ge-release.sh to
 # publish its report on that generation. Usage: set-release.sh <instance> <zone> <bucket> <release JSON | none>
 set -euo pipefail
 
@@ -12,6 +12,8 @@ readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 # 2026-12-22, STA-1345 (Deploy 51092157902): a single apply took 529 s (+32 s poll),
 # and a runtime change that restarts ge-release took 690 s including the prior apply.
 readonly TIMEOUT="${GE_RELEASE_TIMEOUT_SECONDS:-900}"
+# One-shot deadline for each storage request, so a stalled one cannot keep the stopped agent down.
+readonly REQUEST_SECONDS=30
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # GE_RELEASE_WAIT is split on spaces; the default keeps a checkout path with spaces whole.
 wait_report=(uv run --project "${root}" python "${root}/scripts/release_report_wait.py")
@@ -22,12 +24,14 @@ if [[ "${release}" == none ]]; then
 else
   expect="$(jq -er '.commit' <<<"${release}")" || { echo "${usage}" >&2; exit 2; }
 fi
-# The VM's metadata names where its reports arrive (release_events.tf); found before anything is written.
-reports="$(gcloud compute instances describe "${instance}" --zone "${zone}" --format=json \
-  | jq -er '.metadata.items[] | select(.key == "ge-release-reports") | .value | select(. != "")')" \
-  || { echo "set-release: ${instance} metadata names no ge-release-reports; apply Terraform" >&2; exit 1; }
-# Waiters on one subscription ack the reports they skip, so a hand release reads the metadata's name with -operator.
-[[ "${GE_RELEASE_READER:-operator}" == deployer ]] || reports+="-operator"
+# Only Deploy (GE_RELEASE_READER=deployer) may read the VM's reports (release_events.tf), so a hand release
+# waits on none. The metadata names where they arrive; found before anything is written.
+reports=""
+if [[ "${GE_RELEASE_READER:-}" == deployer ]]; then
+  reports="$(gcloud compute instances describe "${instance}" --zone "${zone}" --format=json \
+    | jq -er '.metadata.items[] | select(.key == "ge-release-reports") | .value | select(. != "")')" \
+    || { echo "set-release: ${instance} metadata names no ge-release-reports; apply Terraform" >&2; exit 1; }
+fi
 
 # One root command on the VM over IAP as the caller's own login; Deploy's deployer has no SSH (deploy.yml).
 on_vm() {
@@ -35,6 +39,9 @@ on_vm() {
     gcloud compute ssh "${instance}" --zone "${zone}" --tunnel-through-iap --quiet \
     --ssh-flag=-oBatchMode=yes --command "$1" </dev/null
 }
+
+# Every storage request, ending at its deadline.
+request() { curl --max-time "${REQUEST_SECONDS}" "$@"; }
 
 # A command run on the VM under the pass lock, whose wait ends at this script's report deadline with 75.
 locked() { on_vm "sudo flock -w ${TIMEOUT} -E 75 /run/ge-release.lock systemctl $1"; }
@@ -78,14 +85,14 @@ esac
 
 # The write carries the generation read here (0: only if absent), so a release written
 # meanwhile, from the Mac or the nightly job, is refused rather than replaced.
-status="$(curl -sS -o "${response}" -w '%{http_code}' -H @"${auth}" \
+status="$(request -sS -o "${response}" -w '%{http_code}' -H @"${auth}" \
   "${STORAGE}/storage/v1/b/${bucket}/o/release.json?fields=generation")"
 case "${status}" in
   200) current="$(jq -er .generation "${response}")" ;;
   404) current=0 ;;
   *) echo "set-release: reading gs://${bucket}/release.json answered HTTP ${status}" >&2; exit 1 ;;
 esac
-status="$(curl -sS -o "${response}" -w '%{http_code}' -H @"${auth}" \
+status="$(request -sS -o "${response}" -w '%{http_code}' -H @"${auth}" \
   -H "Content-Type: text/plain" --data-binary "${release}" \
   "${STORAGE}/upload/storage/v1/b/${bucket}/o?uploadType=media&name=release.json&ifGenerationMatch=${current}&fields=generation")"
 case "${status}" in
@@ -94,6 +101,7 @@ case "${status}" in
   *) echo "set-release: writing gs://${bucket}/release.json answered HTTP ${status}" >&2; exit 1 ;;
 esac
 [[ -z "${stopped}" ]] || start_agent
+[[ -n "${reports}" ]] || { echo "set-release: wrote ${expect} as generation ${generation}; a hand release waits on no report"; exit 0; }
 
 report="$(GE_RELEASE_WAIT_TOKEN="$(sed -n 's/^Authorization: Bearer //p' "${auth}")" "${wait_report[@]}" "${reports}" \
   --timeout "${TIMEOUT}" --generation "${generation}")" \

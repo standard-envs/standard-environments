@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Writes the Zero VM's release to gs://<bucket>/zero.json and waits for ge-zero-release.sh to
+# Writes the Zero VM's release to gs://<bucket>/zero.json; Deploy then waits for ge-zero-release.sh to
 # publish that it runs it. Usage: set-zero-release.sh <instance> <zone> <bucket> <image> <commit>
 set -euo pipefail
 
@@ -15,12 +15,14 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 wait_report=(uv run --project "${root}" python "${root}/scripts/release_report_wait.py")
 [[ -z "${GE_RELEASE_WAIT:-}" ]] || read -r -a wait_report <<<"${GE_RELEASE_WAIT}"
 
-# The VM's metadata names where its reports arrive (release_events.tf); found before anything is written.
-reports="$(gcloud compute instances describe "${instance}" --zone "${zone}" --format=json \
-  | jq -er '.metadata.items[] | select(.key == "ge-release-reports") | .value | select(. != "")')" \
-  || { echo "set-zero-release: ${instance} metadata names no ge-release-reports; apply Terraform" >&2; exit 1; }
-# Waiters on one subscription ack the reports they skip, so a hand release reads the metadata's name with -operator.
-[[ "${GE_RELEASE_READER:-operator}" == deployer ]] || reports+="-operator"
+# Only Deploy (GE_RELEASE_READER=deployer) may read the VM's reports (release_events.tf), so a hand release
+# waits on none. The metadata names where they arrive; found before anything is written.
+reports=""
+if [[ "${GE_RELEASE_READER:-}" == deployer ]]; then
+  reports="$(gcloud compute instances describe "${instance}" --zone "${zone}" --format=json \
+    | jq -er '.metadata.items[] | select(.key == "ge-release-reports") | .value | select(. != "")')" \
+    || { echo "set-zero-release: ${instance} metadata names no ge-release-reports; apply Terraform" >&2; exit 1; }
+fi
 
 # One root command on the VM over IAP as the caller's own login; Deploy's deployer has no SSH (deploy.yml).
 on_vm() {
@@ -59,6 +61,7 @@ attempt="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 jq -cn --arg image "${image}" --arg commit "${commit}" --arg attempt "${attempt}" \
   '{image: $image, commit: $commit, attempt: $attempt}' | gcloud storage cp - "gs://${bucket}/zero.json"
 [[ -z "${stopped}" ]] || start_agent
+[[ -n "${reports}" ]] || { echo "set-zero-release: wrote ${image} as attempt ${attempt}; a hand release waits on no report"; exit 0; }
 
 # A failed swap is not ended early: a report may be an earlier attempt's, and the agent retries
 # a transient failure, so no report ends the wait early; the deadline or a broken stream does.

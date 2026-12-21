@@ -184,3 +184,27 @@ def test_one_match_rule_is_required() -> None:
     """A wait names the text or the generation it waits for, never neither."""
     with pytest.raises(SystemExit):
         _module().main([SUB, "--timeout", "5"])
+
+
+def test_the_stream_ends_only_after_its_running_report_callbacks(monkeypatch) -> None:
+    """pubsub runs close callbacks before message callbacks finish unless asked, so a
+    matching report still in its callback would read as a broken stream."""
+    import google.cloud.pubsub_v1 as pubsub
+
+    calls: list[dict[str, object]] = []
+
+    class _Client:
+        """Records how the waiter opens its stream."""
+
+        def __init__(self, credentials: object) -> None:
+            """Accept the token's credentials."""
+
+        def subscribe(self, subscription: str, callback: object, **options: object):
+            """Record the options the stream was opened with."""
+            calls.append(options)
+
+    monkeypatch.setattr(pubsub, "SubscriberClient", _Client)
+
+    _module()._subscribe("ya29.fake")(SUB, lambda message: None)
+
+    assert calls == [{"await_callbacks_on_shutdown": True}]
