@@ -28,6 +28,7 @@ from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_cli_core.job_history import job_trials
 from ge_cli_core.scrubber import scrub
 from ge_core.bundle import task_reference
+from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     LayerEntry,
@@ -98,6 +99,10 @@ async def read_attempt(
         entry = by_path.get(path)
         if not entry or not entry.digest or entry.size is None:
             return None
+        if entry.size > MAX_DETAILS_BYTES:
+            raise ValueError(
+                "history metadata exceeds the Harbor details reader budget"
+            )
         raw = await storage.get_prefix(entry.digest, entry.size + 1)
         if len(raw) != entry.size or digest_bytes(raw) != entry.digest:
             raise ValueError("history document changed")
@@ -399,7 +404,14 @@ async def import_history(
         for name in names:
             try:
                 attempt = await read_attempt(storage, entries, job, name, names)
-            except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                AttributeError,
+                OverflowError,
+                RecursionError,
+            ):
                 counts["incomplete"] += 1
                 continue
             if attempt.provenance["parent"]:

@@ -15,6 +15,8 @@ def test_local_job_inventory(tmp_path: Path):
     (tmp_path / "private").write_bytes(b"not evidence")
     (tmp_path / "jobs" / "orphan").mkdir()
     (tmp_path / "jobs" / "orphan" / "scratch").write_bytes(b"ignored")
+    (trial.parent / "scratch").mkdir()
+    (trial.parent / "scratch" / "secret").write_bytes(b"unrelated")
     files = history_files(tmp_path)
     assert [f["path"] for f in files] == [
         "jobs/example/t/result.json",

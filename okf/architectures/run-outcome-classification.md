@@ -2912,6 +2912,6 @@ stay out of comparisons, as do controls, incomplete records and trials whose
 executed task digest has no match in the owner's family. The importer records
 the regrade parent before ingest so the grader inherits source failures.
 History groups authoritative scored outcomes by their recorded configuration
-without inferring credentials or changing platform leaderboard eligibility.
-A hosted job has no
-import marker and keeps its existing eligibility rules.
+without inferring credentials. Uploaded grades never enter community
+rankings, even if the task becomes public. Hosted jobs keep their existing
+eligibility rules.

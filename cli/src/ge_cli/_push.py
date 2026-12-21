@@ -26,7 +26,7 @@ import httpx
 
 from ge_cli import COMMAND, COMMAND_NAMES
 from ge_cli_core.harbor.publishable_files import collect_publishable_files
-from ge_cli_core.job_history import job_trials
+from ge_cli_core.job_history import history_member, job_trials
 from ge_cli_core.repo_manifest import (
     MANIFEST_NAMES,
     MAX_MANIFEST_BYTES,
@@ -761,7 +761,7 @@ def history_files(root: Path) -> list[dict[str, Any]]:
     selected = job_trials(files)
     listed = []
     for name, path in sorted(files.items()):
-        if name.split("/")[1] not in selected:
+        if not history_member(name, selected):
             continue
         with path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256")

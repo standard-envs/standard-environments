@@ -289,7 +289,27 @@ def test_history_is_separate_for_plain_and_launcher_tasks():
         task = entry("task/task.toml" if package else "task.toml")
         before = folder_files([task], "gate.json", package=package)
         after = folder_files(
-            [task, *job, entry("jobs/orphan/log")], "gate.json", package=package
+            [
+                task,
+                *job,
+                entry("jobs/orphan/log"),
+                entry("jobs/a/sibling/scratch"),
+                entry("jobs/a/trial/link", mode="120000"),
+                entry("jobs/a/trial/module", kind="commit", mode="160000"),
+            ],
+            "gate.json",
+            package=package,
         )
         assert after.files == before.files
         assert after.history == tuple(job)
+        assert after.skipped == ()
+
+
+def test_history_folder_requires_a_regular_trial_marker():
+    """A directory named jobs above the task cannot hide its own jobs."""
+    paths = [
+        entry("suite/jobs/task/jobs/a/trial/result.json"),
+        entry("suite/empty/jobs/scratch/note"),
+        entry("suite/link/jobs/a/trial/lock.json", mode="120000"),
+    ]
+    assert repo_tasks.history_folders(paths) == {"suite/jobs/task"}

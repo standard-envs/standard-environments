@@ -10,7 +10,7 @@ from pathlib import PurePosixPath
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ge_cli_core.job_history import job_trials
+from ge_cli_core.job_history import history_member, job_trials
 from ge_cli_core.repo_manifest import CommittedTasks, package_names
 from ge_core.github_app import TreeEntry
 from ge_core.layer_manifest import LayerEntry
@@ -99,6 +99,19 @@ def task_folders(
     return found
 
 
+def history_folders(entries: Sequence[TreeEntry]) -> set[str]:
+    """Find recognized regular trial markers, even under a root named jobs."""
+    found = set()
+    for entry in entries:
+        if entry.kind != "blob" or entry.mode not in REGULAR_MODES:
+            continue
+        parts = entry.path.split("/")
+        for i, part in enumerate(parts):
+            if part == "jobs" and job_trials(["/".join(parts[i:])]):
+                found.add("/".join(parts[:i]))
+    return found
+
+
 def folder_files(
     entries: Sequence[TreeEntry],
     evidence: str,
@@ -126,7 +139,7 @@ def folder_files(
             continue
         if entry.path.startswith("jobs/"):
             if (
-                entry.path.split("/")[1] in jobs
+                history_member(entry.path, jobs)
                 and entry.mode in REGULAR_MODES
                 and entry.kind == "blob"
             ):

@@ -728,6 +728,7 @@ def push(
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2) from exc
     refused = 0
+    history_failed = 0
     uploaded: list[dict[str, Any]] = []
     with _push.client() as http:
         try:
@@ -752,6 +753,11 @@ def push(
                 uploaded.append(body["task"])
                 if evidence is not None:
                     _trust_one(login, http, body, evidence)
+            except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
+                refused += 1
+                typer.secho(f"  refused: {exc}", fg=typer.colors.RED, err=True)
+                continue
+            try:
                 if history := _push.history_files(task_dir):
                     typer.echo(f"  Uploading private history from {task_dir / 'jobs'}")
                     counts = _push.upload_files(
@@ -769,8 +775,12 @@ def push(
                         + ", ".join(f"{count} {key}" for key, count in counts.items())
                     )
             except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
-                refused += 1
-                typer.secho(f"  refused: {exc}", fg=typer.colors.RED, err=True)
+                history_failed += 1
+                typer.secho(
+                    f"  Task saved in My Tasks. Retry to finish history: {exc}",
+                    fg=typer.colors.RED,
+                    err=True,
+                )
         # Nothing to refresh until a task has uploaded.
         if full_name is not None and uploaded:
             _say_connected(login, http, full_name)
@@ -806,6 +816,7 @@ def push(
             typer.echo(f"Benchmark {benchmark}: {link}")
     if refused:
         typer.secho(f"{refused} of {len(tasks)} refused", fg=typer.colors.RED, err=True)
+    if refused or history_failed:
         raise typer.Exit(code=1)
 
 

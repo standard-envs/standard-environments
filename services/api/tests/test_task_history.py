@@ -24,7 +24,7 @@ def test_round_sum():
     """Sum rubric dimensions once, even with several criteria per dimension."""
     values = dict(closeout=1, communication=1, initialization=0, quality=1, shutdown=1)
     details = {
-        name: {"score": value, "criteria": [{"value": 1}]}
+        name: {"score": value, "criteria": [{"value": 1}, {"value": 0}]}
         for name, value in values.items()
     }
     assert history_score(values, details, None) == (4, 5)
@@ -108,6 +108,8 @@ async def test_history_is_scoped_to_owner_and_version_family():
     task = Task(org="team", name="task", contributor_id="one")
     source = str(uuid4())
     assert _identity("one", task, source) != _identity("two", task, source)
+    for other in (Task(org="team", name="other"), Task(org="other", name="task")):
+        assert _identity("one", task, source) != _identity("one", other, source)
     with pytest.raises(ValueError, match="belong"):
         await import_history(
             AsyncMock(),
@@ -177,6 +179,9 @@ async def test_historical_rounds_without_platform_credentials():
     assert rows[1].comparison == rows[0].comparison != rows[2].comparison
     assert rows[2].pass_at_k == {"1": 0}
     assert rows[3].comparison is None and not rows[3].pass_at_k
+    sql = str(session.execute.call_args.args[0])
+    assert "job_submissions.purged_at IS NULL" in sql
+    assert "job_submissions.imported_history IS NOT NULL" in sql
 
 
 async def test_regrade_parent_is_visible_during_ingest(monkeypatch):
@@ -228,3 +233,146 @@ async def test_regrade_parent_is_visible_during_ingest(monkeypatch):
         ),
         None,
     )
+
+
+def test_imports_cannot_enter_platform_graded_counts():
+    """A private self-reported grade stays private even on a public task."""
+    from sqlalchemy.dialects.postgresql import dialect
+
+    from ge_api.services.trial_policy import completed_graded_run
+
+    sql = str(completed_graded_run().compile(dialect=dialect()))
+    assert "job_submissions.imported_history IS NULL" in sql
+
+
+async def test_oversized_history_metadata_is_not_fetched():
+    """The result reader shares the verifier reader's existing memory bound."""
+    from unittest.mock import AsyncMock
+
+    import pytest
+
+    from ge_api.services.task_history import read_attempt
+    from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES
+    from ge_core.layer_manifest import LayerEntry, digest_bytes
+
+    storage = AsyncMock()
+    storage.get_prefix.return_value = b"{}"
+    entry = LayerEntry(
+        "jobs/job/t/result.json", digest_bytes(b"{}"), MAX_DETAILS_BYTES + 1, mode=0o644
+    )
+    with pytest.raises(ValueError):
+        await read_attempt(storage, [entry], "job", "t", ("t",))
+    storage.get_prefix.assert_not_awaited()
+
+
+def test_invalid_history_weights():
+    """An unrepresentable weight or denominator cannot substantiate a score."""
+    for weights in ([10**400], [1e308, 1e308]):
+        assert (
+            history_score(
+                {"reward": 1}, {}, [{"weight": w, "value": 1} for w in weights]
+            )
+            is None
+        )
+
+
+def test_trace_upload_explains_incompatible_history_target():
+    """A caller can identify which task-only input to remove."""
+    from uuid import uuid4
+
+    import pytest
+
+    from ge_api.schemas import UploadSessionCreate
+
+    with pytest.raises(ValueError, match="history_task_id"):
+        UploadSessionCreate.model_validate(
+            dict(
+                kind="trace_group",
+                folder="f",
+                history_task_id=uuid4(),
+                files=[dict(path="t.json", digest="sha256:" + "a" * 64, size=2)],
+            )
+        )
+
+
+async def test_imported_attempts_are_owner_only():
+    """A missing task or a non-owner read cannot reach the family query."""
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.db.tables import Task
+    from ge_api.routers.runs import imported_attempts
+    from ge_core.ports.identity import Principal, Role
+
+    session = AsyncMock()
+    session.get.side_effect = [None, Task(contributor_id="another")]
+    for _ in range(2):
+        assert (
+            await imported_attempts(
+                uuid4(), session, Principal(user_id="one", role=Role.CONTRIBUTOR)
+            )
+            == []
+        )
+    session.execute.assert_not_awaited()
+
+
+async def test_foreign_regrade_source_is_not_linked():
+    """A source row with another submitter cannot be the parent of a private grade."""
+    from unittest.mock import AsyncMock, Mock
+    from uuid import uuid4
+
+    from ge_api.db.tables import JobSubmission, Task
+    from ge_api.services import task_history as history
+    from ge_core.ports.identity import Principal, Role
+
+    session = AsyncMock()
+    session.add = Mock()
+    session.get.side_effect = [
+        None,
+        JobSubmission(submitted_by="other", imported_history={"executed": None}),
+    ]
+    attempt = history.Attempt(
+        {},
+        history._TrialEvidence(),
+        dict(parent=str(uuid4()), source=str(uuid4()), executed=None),
+        b"",
+    )
+    assert (
+        await history._project(
+            session,
+            AsyncMock(),
+            Principal(user_id="one", role=Role.CONTRIBUTOR),
+            Task(org="team", name="task", contributor_id="one"),
+            attempt,
+            None,
+        )
+        == "incomplete"
+    )
+    session.add.assert_not_called()
+
+
+async def test_history_reuse_reads_only_submitted_job_folders():
+    """Pushing a new job needs no manifests from unrelated older jobs."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects.postgresql import dialect
+
+    from ge_api.db.tables import Task
+    from ge_api.services.upload_sessions import _history_files
+    from ge_core.ports.identity import Principal, Role
+
+    session = AsyncMock()
+    session.scalars.return_value = []
+    await _history_files(
+        session,
+        AsyncMock(),
+        Principal(user_id="one", role=Role.CONTRIBUTOR),
+        Task(org="team", name="task"),
+        {"experiment"},
+    )
+    query = session.scalars.call_args.args[0].compile(
+        dialect=dialect(), compile_kwargs={"literal_binds": True}
+    )
+    assert "->> 'job'" in str(query)
+    assert "'experiment'" in str(query)
+    assert "purged_at IS NULL" in str(query)

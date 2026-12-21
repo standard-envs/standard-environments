@@ -125,7 +125,7 @@ async def check_upload_secrets(
     """Refuse *streamed* when a finding matches no *allow* glob; returns the findings
     the globs allowed. Without *archives*, an archive the upload holds is no finding."""
     return await check_entry_secrets(
-        storage, streamed.entries, streamed.flagged, allow, archives
+        storage, streamed.entries, streamed.flagged, allow, archives=archives
     )
 
 
@@ -134,6 +134,7 @@ async def check_entry_secrets(
     entries: Sequence[LayerEntry],
     flagged: AbstractSet[str],
     allow: Sequence[str],
+    *,
     archives: bool,
 ) -> list[str]:
     """Apply the same findings policy to bundles and separate history trees."""

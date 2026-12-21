@@ -23,11 +23,14 @@ links:
 
 [STA-1070](https://linear.app/standard-environments/issue/STA-1070) requires
 CLI push and repository imports to preserve completed attempts. The same
-trial may arrive through both. A historical grade can outlive its task lock.
+trial may arrive through both. Some older grades have no task lock or no matching retained task version.
 
 ## Decision
 
-Read the selected folder's jobs separately. Store evidence in shared CAS
+Read local jobs on CLI push, including uncommitted files. GitHub imports
+read only the chosen commit. For a mapped team package, use the launcher
+root even when the caller names its inner task. Use the task root for an
+ordinary task. Read its jobs separately. Store evidence in shared CAS
 and project private external submissions through Harbor ingestion. Scope
 source IDs to the owner and family. Preserve the execution and grader digests
 independently of the commit that supplied the files. Attach a regrade to
@@ -35,9 +38,14 @@ the source execution and omit copied agent usage from its grade.
 
 ## Consequences
 
-A history-only change keeps the task version. A conflicting trial stays
-unchanged. Only the owner can see raw evidence. A historical snapshot can
+A history-only change keeps the task version. For an existing owner, family and
+source trial ID, a different trial subtree digest is a conflict. Keep the
+first record regardless of which transport supplied it. A regrade that
+disagrees with its source execution digest also conflicts. Only the owner can see raw evidence. A historical snapshot can
 show its awarded points without a verified execution version. Controls and
 unresolved versions stay out of comparisons. Unit dimensions contribute one
 point each. A weighted rubric contributes the sum of earned criterion points.
-An explicit verifier total counts once.
+An explicit verifier total counts once. Client-supplied grades never enter
+public rankings. The importer counts a trial as incomplete if a metadata
+file exceeds Harbor’s existing verifier details read limit. The raw files
+remain in private storage.

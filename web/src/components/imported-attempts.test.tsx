@@ -22,4 +22,6 @@ it("counts a regrade once and matches only proven rounds", () => {
   const rows = [trial, { ...trial, trial_id: "b", source_trial_id: "a" },
     { ...trial, trial_id: "c", comparison: "config" }, { ...trial, trial_id: "d", comparison: "config" }];
   expect(historyGroups(rows).map(([key, group]) => [key, group.length])).toEqual([["a", 2], ["config", 2]]);
+  render(<ImportedAttempts items={[...rows, { ...trial, trial_id: "e", source_trial_id: "c", comparison: "config" }]} />);
+  expect(screen.getByText("2 rounds")).toBeVisible();
 });

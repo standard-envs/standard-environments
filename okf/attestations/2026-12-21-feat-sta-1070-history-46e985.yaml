@@ -166,3 +166,39 @@
   kind: reread
   status: pass
   method: "Reread the history identity and lineage decision against _project and read_attempt. Checked the two regression tests. Did not recheck the raw upload transport."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:23:52.680336Z"
+  kind: reread
+  status: pass
+  method: "Reread the private history and ranking sections against completed_graded_run, _round_statement, history_rows and read_attempt. Checked both security regressions and the existing MAX_DETAILS_BYTES limit. Did not reread unrelated launch rules."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:23:52.680336Z"
+  kind: reread
+  status: pass
+  method: "Reread the private history and ranking sections against completed_graded_run, _round_statement, history_rows and read_attempt. Checked both security regressions and the existing MAX_DETAILS_BYTES limit. Did not reread unrelated launch rules."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:23:52.680336Z"
+  kind: reread
+  status: pass
+  method: "Reread the private history and ranking sections against completed_graded_run, _round_statement, history_rows and read_attempt. Checked both security regressions and the existing MAX_DETAILS_BYTES limit. Did not reread unrelated launch rules."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:30:25.373671Z"
+  kind: reread
+  status: pass
+  method: "Compared Decision and Consequences with push_targets, history_member in job_history.py, _project in task_history.py and history_score.py. Checked root selection, repeated fingerprints, incompatible parents and weight overflow. Did not inspect unrelated version migrations."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:30:26.497251Z"
+  kind: reread
+  status: pass
+  method: "Reread job selection and reuse against history_folders, history_member, folder_files and start_import. Checked trial marker, audit and scratch folder behavior. Did not recheck human review settings."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:30:27.621430Z"
+  kind: reread
+  status: pass
+  method: "Read Where run files live for historical jobs against the owner-only submission and manifest in _project, and history_rows. Did not recheck hosted runner uploads."

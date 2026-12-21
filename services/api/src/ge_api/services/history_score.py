@@ -41,16 +41,19 @@ def history_score(
             criteria = [row for d in details.values() for row in _rows(d)]
         if not criteria:
             return Points(total, 1)
-        if not all(
-            _unit(row.get("value"))
-            and type(row.get("weight")) in (int, float)
-            and math.isfinite(row["weight"])
-            and row["weight"] > 0
-            for row in criteria
-        ):
+        try:
+            if not all(
+                _unit(row.get("value"))
+                and type(row.get("weight")) in (int, float)
+                and math.isfinite(row["weight"])
+                and row["weight"] > 0
+                for row in criteria
+            ):
+                return None
+            available = math.fsum(row["weight"] for row in criteria)
+            earned = math.fsum(row["weight"] * row["value"] for row in criteria)
+        except OverflowError:
             return None
-        available = math.fsum(row["weight"] for row in criteria)
-        earned = math.fsum(row["weight"] * row["value"] for row in criteria)
         if not math.isclose(earned / available, total, abs_tol=0.0001):
             return None
         return Points(earned, available)

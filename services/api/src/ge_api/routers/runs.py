@@ -310,6 +310,8 @@ async def imported_attempts(
     task_id: UUID, session: DbSession, principal: CurrentUser
 ) -> list[ImportedAttemptRead]:
     """Read the owner's attempts, including ungraded evidence."""
+    # Review: only summary rows for this family. Grouping and pass@k need all
+    # rounds. Code rule 12 excludes a speculative row cap. Traces load separately.
     from ge_api.services.task_history import history_rows
 
     return await history_rows(session, principal, task_id)

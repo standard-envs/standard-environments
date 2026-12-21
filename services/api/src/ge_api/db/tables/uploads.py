@@ -55,11 +55,13 @@ class UploadSession(Base):
         server_default=sa.text("'task'"),
     )
     #: The `org/name` the client says it pushes; it only narrows the skipped files.
+    task_name: Mapped[str | None] = mapped_column(sa.Text)
+    #: Existing private task receiving a separate history upload.
     history_task_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    #: Trial counts returned by repeat finalization.
     history_summary: Mapped[dict[str, int] | None] = mapped_column(
         JSONB(none_as_null=True)
     )
-    task_name: Mapped[str | None] = mapped_column(sa.Text)
     #: Target trace folder name for `kind='trace_group'` (owner get-or-create).
     folder_name: Mapped[str | None] = mapped_column(sa.Text)
     #: Existing owned trace folder id for `kind='trace_group'` (owner-only).

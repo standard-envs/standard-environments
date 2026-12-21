@@ -63,6 +63,7 @@ from ge_api.services.trace_upload_finalize import (
     iter_bounded_utf8_lines as _iter_bounded_utf8_lines,  # noqa: F401
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
+from ge_cli_core.scrubber import scrub
 from ge_cli_core.secret_scan import task_toml_refusal
 from ge_cli_core.trace_layout import (
     TraceLayoutError,
@@ -186,7 +187,8 @@ async def open_session(
     historical: set[tuple[str, int]] = set()
     if body.history_task_id is not None:
         target = await _history_target(session, principal, body.history_task_id)
-        historical = await _history_files(session, storage, principal, target)
+        jobs = {scrub(ref.path.split("/")[1]) for ref in body.files}
+        historical = await _history_files(session, storage, principal, target, jobs)
     now = datetime.now(UTC)
     owned = (
         set()
@@ -325,13 +327,10 @@ def _check_files(body: UploadSessionCreate) -> None:
     if body.kind == UploadSessionKind.TRACE_GROUP:
         return
     if body.history_task_id is not None:
-        from ge_cli_core.job_history import job_trials
+        from ge_cli_core.job_history import history_member, job_trials
 
         jobs = job_trials(paths)
-        if not jobs or any(
-            not path.startswith("jobs/") or path.split("/")[1] not in jobs
-            for path in paths
-        ):
+        if not jobs or any(not history_member(path, jobs) for path in paths):
             raise UploadRefused("history requires files under a Harbor job")
         return
     toml = next((ref for ref in body.files if ref.path == "task.toml"), None)
@@ -695,7 +694,11 @@ async def _read_and_publish_files(
 
 
 async def _history_files(
-    session: AsyncSession, storage: ObjectStorage, principal: Principal, target: Task
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    target: Task,
+    jobs: set[str],
 ) -> set[tuple[str, int]]:
     """Offer reuse only for evidence retained by this owner in the same family."""
     outputs = await session.scalars(
@@ -705,6 +708,7 @@ async def _history_files(
             JobSubmission.submitted_by == principal.user_id,
             JobSubmission.purged_at.is_(None),
             JobSubmission.imported_history.is_not(None),
+            JobSubmission.imported_history["job"].astext.in_(jobs),
             Task.org == target.org,
             Task.name == target.name,
         )
@@ -769,7 +773,8 @@ async def _finalize(
             entries,
             {file.path for file in files if file.digest in suspect},
             row.allow,
-            False,
+            # Like Git imports, retain private native sessions as opaque archives.
+            archives=False,
         )
         counts = await import_history(session, storage, principal, task, entries)
         row.history_summary = counts

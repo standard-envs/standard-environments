@@ -125,8 +125,11 @@ same manifest digest so changing the mapping takes effect.
 
 An import reads jobs under the selected task root separately. The CLI reads
 local jobs even when it stages committed task files. GitHub reads committed
-jobs from the chosen revision. A prior import with no history summary or
-unresolved attempts reads the folder again. The folder reports imported,
+jobs from the chosen revision. Both keep regular files in recognized trials,
+shared job files and audit artifacts. They skip links, submodules and unrelated
+sibling directories. History archives stay opaque. The importer rereads a
+folder with trial markers if the previous history summary is missing or
+reports incomplete or conflicting attempts. The folder reports imported,
 reused, conflicting and incomplete counts. A job never enters the task archive.
 
 Each folder becomes one `repo_import_tasks` row with its git tree sha. A folder whose path and tree sha match a finished row of an earlier import of the same source, read with the same gate file and `[scan] allow` list, reuses that version when the history check above permits it, and GitHub is not read for it; its trust is reread from the version as it stands, so an acceptance or a trust granted since shows; a manifest that names another gate file reads every folder again. The route commits the rows, then starts `RepoImportWorkflow` on the deployment's import queue. If Temporal cannot start it, the route marks the import failed and answers 503, which frees the set's one running slot (a partial unique index on source and set, so each set of a repository imports beside the others); an import the workflow already closed (only Temporal's answer was lost) is left as it is and the route answers 202. An import still running an hour after it began (the API died between the commit and the start, or its workflow did) is failed as superseded by the next import of the repository, every such import of every set at once. A failed or superseded import's unread folders are failed with the reason that says to import again. A folder step of an import that is no longer running writes nothing, so neither a superseded import nor one the API failed after Temporal's acknowledgement was lost leaves versions behind, and its late finish changes nothing.

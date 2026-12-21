@@ -488,10 +488,11 @@ class JobSubmission(Base):
         sa.ForeignKey("job_submissions.job_id", ondelete="RESTRICT"),
         index=True,
     )
-    #: The server-classified source outcome and original trial id, if known.
+    #: Private import provenance and reported results. Platform runs leave this null.
     imported_history: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True)
     )
+    #: The server-classified source outcome and original trial id, if known.
     source_agent_provenance: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     source_evidence_digest: Mapped[str | None] = mapped_column(sa.Text)
     #: 182: a durable digest this job retained (e.g. a completed agent phase),

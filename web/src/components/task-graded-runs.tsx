@@ -253,7 +253,7 @@ export function TaskRunExpansion({
         }}
       >
         {items.length === 0 ? (
-          imported.length ? null : <p className="text-faint">No graded runs.</p>
+          imported.length || (includeHistory && !history.isSuccess) ? null : <p className="text-faint">No graded runs.</p>
         ) : (
           <CompletedRunsTable runs={items} ariaLabel="Graded runs" showVersion scrollContained groupRounds active={active}
             totals={totals} gradeCounts={gradeCounts} onShowAllRounds={() => setLoadAllRounds(true)} />

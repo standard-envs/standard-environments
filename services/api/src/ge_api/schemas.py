@@ -2698,7 +2698,9 @@ class UploadSessionCreate(BaseModel):
                     raise ValueError("label must not be blank")
                 self.label = stripped_label
             if self.task is not None or self.allow or self.history_task_id is not None:
-                raise ValueError("trace_group uploads do not accept task or allow")
+                raise ValueError(
+                    "trace_group uploads do not accept task or allow or history_task_id"
+                )
         else:
             if (
                 self.folder is not None

@@ -1721,3 +1721,37 @@ def test_a_refusal_lists_every_flagged_path_for_allow(tmp_path, monkeypatch, log
     result = runner.invoke(app, ["push", str(task)])
     assert result.exit_code == 1 and seen == []
     assert all(f"environment/k{n}.env" in result.output for n in range(12))
+
+
+def test_push_reports_saved_task_when_history_fails(tmp_path, monkeypatch, login):
+    """The failed part of a two-stage upload must be clear to the caller."""
+    task = make_task(tmp_path / "case")
+    trial = task / "jobs" / "job" / "trial"
+    trial.mkdir(parents=True)
+    (trial / "result.json").write_text("{}")
+    replies = iter(
+        [
+            httpx.Response(
+                201,
+                json={
+                    "task": dict(
+                        task_id="id-a",
+                        org="acme",
+                        name="widget",
+                        version=1,
+                        state="draft",
+                        visibility="private",
+                        contributor_id="dev-contributor",
+                    ),
+                    "created": True,
+                },
+            ),
+            httpx.Response(409, json={"detail": "history conflict"}),
+        ]
+    )
+    mock_platform(monkeypatch, lambda request: next(replies))
+    result = runner.invoke(app, ["push", str(task)])
+    assert result.exit_code == 1
+    assert "Task saved in My Tasks" in result.output
+    assert "history" in result.output
+    assert "1 of 1 refused" not in result.output

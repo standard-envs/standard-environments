@@ -301,8 +301,15 @@ def completed_graded_run(
     retained = (Trial.job_id == JobSubmission.job_id, authoritative_trial(Trial))
     status_matches = JobSubmission.status == status if status is not None else sa.true()
     counted = sa.exists().where(*retained, complete).correlate(JobSubmission)
-    comparable = JobSubmission.imported_history["comparable"].as_boolean().is_not(False)
-    return sa.and_(status_matches, full_inventory, counted, comparable)
+    # Review: this predicate feeds public rankings, deletion protection and the
+    # platform grade count. Uploads have no platform attestation. Their owners
+    # see every result via history_rows, including ungraded and control attempts.
+    return sa.and_(
+        status_matches,
+        full_inventory,
+        counted,
+        JobSubmission.imported_history.is_(None),
+    )
 
 
 def _errored_reward(trial: type[Trial]) -> sa.ColumnElement[bool]:

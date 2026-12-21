@@ -110,6 +110,7 @@ from ge_core.repo_tasks import (
     StorePointer,
     at_or_under,
     folder_files,
+    history_folders,
     task_folders,
 )
 from ge_core.storage_stream import TooLarge
@@ -343,7 +344,7 @@ async def start_import(
                 manifest=manifest.model_dump(mode="json", by_alias=True),
             )
         )
-    with_jobs = {e.path.partition("/jobs/")[0] for e in tree if "/jobs/" in e.path}
+    with_jobs = history_folders(tree)
     for folder in folders:
         prior, prior_task = earlier.get((folder.path, folder.tree_sha), (None, None))
         if (
@@ -752,6 +753,8 @@ async def read_folder(
         )
         if refusal := _tree_refusal(listing):
             raise TaskImportRefused(refusal)
+        # Review: the GitHub tree bounds discovery and the worker streams blobs.
+        # Code rules 12 and 14 prohibit a new unmeasured history cap or refusal.
         all_files = listing.files + listing.history
         kept = await kept_blobs(
             session, source.source_id, (entry.sha for entry in all_files)
@@ -829,7 +832,8 @@ async def read_folder(
                 history,
                 await _flags(session, storage, history, key_prefix),
                 source.allow,
-                False,
+                # Keep native sessions opaque under the repository scan policy.
+                archives=False,
             )
         gate = await _gate_document(github, token, source, listing.evidence)
     except httpx.HTTPStatusError as exc:
@@ -957,7 +961,7 @@ async def import_task(
     reads: asyncio.Semaphore | None = None,
 ) -> None:
     """Read one pending folder at its import's commit into the owner's private versions
-    and record its gate result; three short transactions, none across GitHub reads."""
+    and commit the version, optional history and trust separately."""
     found = await read_folder(
         session, storage, github, import_id, path, key_prefix, reads=reads
     )
@@ -969,13 +973,19 @@ async def import_task(
         if read.history:
             from ge_api.services.task_history import import_history
 
-            row = await session.get_one(
-                RepoImportTask, (import_id, path), with_for_update=True
-            )
             task = await session.get_one(Task, task_id)
             principal = Principal(user_id=source.owner_id, role=Role.CONTRIBUTOR)
-            row.history_summary = await import_history(
+            summary = await import_history(
                 session, storage, principal, task, read.history, source.commit_sha
+            )
+            await session.execute(
+                sa.update(RepoImportTask)
+                .where(
+                    RepoImportTask.import_id == import_id,
+                    RepoImportTask.path == path,
+                    RepoImportTask.state == "pending",
+                )
+                .values(history_summary=summary)
             )
             await session.commit()
         await trust_folder(

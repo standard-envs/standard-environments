@@ -23,3 +23,16 @@ def job_trials(paths: Iterable[str]) -> dict[str, tuple[str, ...]]:
                 ):
                     groups[job].add(trial)
     return {job: tuple(sorted(names)) for job, names in sorted(groups.items())}
+
+
+def history_member(path: str, jobs: dict[str, tuple[str, ...]]) -> bool:
+    """Keep shared job files, the Harbor audit and each recognized trial subtree."""
+    match path.split("/", 3):
+        case ["jobs", job, _] if job in jobs:
+            return True
+        case ["jobs", job, trial, leaf] if job in jobs:
+            return trial in jobs[job] or (
+                trial == "audit" and leaf.startswith("artifacts/")
+            )
+        case _:
+            return False
