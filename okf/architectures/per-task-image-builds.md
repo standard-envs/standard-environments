@@ -144,8 +144,13 @@ included. Measured on beast (2026-12-20, a cybench fork FROM `cybench/cybench`, 
 compressed): the BuildKit store and the daemon each held 51.7 GiB, so the build peaked
 at 103 GiB and the trial then held 52 GiB. Before layouts were limited, the environment
 build added a 19.1 GiB layout and held all three copies through the trial, and the
-verifier's rebuild wrote 38 GiB of layouts. The builder honors the
-Harbor environment CPU/memory limits and build timeout. Only Docker client settings
+verifier's rebuild wrote 38 GiB of layouts. A task whose build network is
+`mode = "none"` skips the BuildKit container and the layouts: it builds on the daemon's
+`default` builder, which writes the one copy straight into the daemon (the same cybench
+build peaked at 51.98 GiB that way), and a verifier recipe reads its sibling by tag
+([ADR-0071](../adrs/adr-0071-offline-task-builds-on-dockers-builder.md)). The BuildKit
+container honors the Harbor environment CPU/memory limits; the default builder does not.
+Both honor the build timeout. Only Docker client settings
 are passed to build commands; agent and judge environment credentials are not passed.
 No image push, cache export to a cloud service, or boot-image baking is involved.
 Before its network starts, a build moves any mirrored base with a compressed layer over

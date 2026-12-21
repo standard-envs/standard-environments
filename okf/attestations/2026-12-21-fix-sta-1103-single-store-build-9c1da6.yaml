@@ -1,0 +1,34 @@
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/sta-1103-single-store-build"
+  at: "2026-12-21T11:27:26.239867Z"
+  kind: reread
+  status: pass
+  method: "Read the copies paragraph against TaskImageBuilder.builder, build, create_builder and build_recipe; test_an_offline_task_builds_once_into_the_daemon_store fails on main and passes on the branch, and test_real_offline_roles_fetch_pinned_base_and_deny_run_network (both cases) passes on beast's Docker 29.10.1. The 51.98 GiB figure is a 1 s df sample of the Docker root during a default-builder cybench build on beast. The rest of the note was not re-read."
+  details: "Offline tasks build on the daemon's default builder: no BuildKit container or layouts; limits apply only to the BuildKit container."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/sta-1103-single-store-build"
+  at: "2026-12-21T11:27:27.535967Z"
+  kind: reread
+  status: pass
+  method: "Read the mode none paragraph against TaskImageBuilder.builder, build and build_recipe and source_approval.build_source_policy; on beast an unapproved FROM is denied by EXPERIMENTAL_BUILDKIT_SOURCE_POLICY on the default builder and a sibling tag builds once allowed. The enforcement and cleanup sections were not re-read."
+  details: "Offline tasks build on the daemon's default builder with --network none; bases pulled by the daemon, held to approved digests by the source policy."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/sta-1103-single-store-build"
+  at: "2026-12-21T11:30:31.542385Z"
+  kind: reread
+  status: pass
+  method: "Re-read the allowlist-hosts and mode none paragraphs against TaskImageBuilder.build and daemon_policy after review: an offline task builds without BuildNetwork, its bases held by the source policy; allowlist fetches keep the registry-only proxy. Enforcement and cleanup sections not re-read."
+  details: "Removed the claim that an offline daemon reaches registries only through the build network."
+- note: "okf/adrs/adr-0071-offline-task-builds-on-dockers-builder.md"
+  by: "claude/sta-1103-single-store-build"
+  at: "2026-12-21T11:31:44.263092Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR against TaskImageBuilder.builder, build, create_builder and build_recipe and build_source_policy; test_an_offline_task_builds_once_into_the_daemon_store and test_an_offline_close_removes_its_tags_and_no_builder pass, test_real_offline_roles_fetch_pinned_base_and_deny_run_network passes both cases on beast; the policy-denial and 51.98 GiB figures are beast spikes; the batch egress rule is from network-topology.md, not re-checked in Terraform."
+  details: "New ADR for offline builds on the default builder."
+- note: "okf/adrs/adr-0071-offline-task-builds-on-dockers-builder.md"
+  by: "claude/fix-sta-1103-single-store-build"
+  at: "2026-12-21T12:03:30.282697Z"
+  kind: reread
+  status: pass
+  method: "Limits bullet (2026-12-21): read against TaskImageBuilder.build (create_builder skipped for offline_runs) and lane-contract.md's rule that Harbor runs on a machine the lane starts; the rest of the ADR was not re-read."

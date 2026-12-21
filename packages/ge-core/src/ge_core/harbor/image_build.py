@@ -41,6 +41,7 @@ from ge_core.harbor.source_approval import (
     approved_mirrors,
     approved_source_images,
     build_source_policy,
+    normalized_image,
     pinned_image,
 )
 from ge_core.harbor.source_client import (
@@ -347,6 +348,12 @@ class TaskImageBuilder:
         hosts = {*self.task_policy.allowed_hosts, *fetches.allowed_hosts}
         return BuildNetworkPolicy("allowlist", tuple(sorted(hosts)))
 
+    @property
+    def builder(self) -> str:
+        """Docker's own builder for an offline task, which writes the one image copy
+        straight into the daemon's store; otherwise this build's networked builder."""
+        return "default" if self.offline_runs else self.name
+
     def build_network(self, daemon_policy: BuildNetworkPolicy) -> BuildNetwork:
         """Task builds share the platform hosts; `mode = "none"` stays registry-only."""
         return BuildNetwork(
@@ -527,75 +534,28 @@ class TaskImageBuilder:
             # on its own 120 s timeout, and a stalled registry would stall the build's
             # own pulls from it anyway; spending the budget here would fail a build the
             # mirror can still serve (test_a_stalled_size_read_keeps_the_mirror_...).
+            # Review note: offline tasks too. The daemon's own pulls go through the same
+            # Artifact Registry mirror, whose 9.9 GiB request limit is the reason.
             await self.unmirror_oversized()
             async with asyncio.timeout(timeout):
-                self.network_created = True
-                self.save()
-                await self.network.start(self.command)
-                self.created = True
-                self.save()
-                limits = []
-                if self.cpus:
-                    limits.extend(
-                        [
-                            "--driver-opt",
-                            f"cpu-period=100000,cpu-quota={self.cpus * 100000}",
-                        ]
-                    )
-                if self.memory_mb:
-                    limits.extend(["--driver-opt", f"memory={self.memory_mb}m"])
-                try:
-                    await self.command(
-                        "buildx",
-                        "create",
-                        "--name",
-                        self.name,
-                        "--driver",
-                        "docker-container",
-                        "--driver-opt",
-                        f"image={BUILDKIT_IMAGE}",
-                        *self.network.driver_options(),
-                        *limits,
-                    )
-                    await self.command("buildx", "inspect", "--bootstrap", self.name)
-                except Exception as exc:
-                    raise TaskImageBuildSetupError(
-                        f"{self.role}: task image builder setup failed; "
-                        f"see {self.evidence.name}"
-                    ) from exc
+                # Review note: no cpus/memory limit on the default builder, as for every
+                # Dockerfile task Harbor builds with `docker compose build`; trials run
+                # only on a VM the lane starts for one job (lane-contract.md), so no
+                # other job shares this daemon.
+                if not self.offline_runs:
+                    await self.create_builder()
                 setup_complete = True
                 recipes = self.sources.ordered(self.role)
-                self.layout_keys = frozenset(
-                    self.sources.aliases[dep].key
-                    for recipe in recipes
-                    for dep in recipe.dependencies
-                    if dep in self.sources.aliases
-                )
+                if not self.offline_runs:
+                    self.layout_keys = frozenset(
+                        self.sources.aliases[dep].key
+                        for recipe in recipes
+                        for dep in recipe.dependencies
+                        if dep in self.sources.aliases
+                    )
                 for recipe in recipes:
                     await self.build_recipe(recipe, timeout)
-                for key, alias in self.sources.image_services.items():
-                    if (
-                        key.startswith(self.role + "/")
-                        and alias not in self.sources.aliases
-                    ):
-                        context = self.root / ("import-" + key.replace("/", "-"))
-                        context.mkdir()
-                        dockerfile = context / "Dockerfile"
-                        target = self.registry_images[alias]
-                        dockerfile.write_text(f"FROM {target}\n", encoding="utf-8")
-                        await self.build_recipe(
-                            ImageRecipe(
-                                key=key,
-                                role=self.role,
-                                service=key.split("/", 1)[1],
-                                context=context,
-                                dockerfile=dockerfile,
-                                alias=None,
-                                dependencies=(target,),
-                                platform=self.sources.image_service_platforms.get(key),
-                            ),
-                            timeout,
-                        )
+                await self.build_imports(timeout)
         except TimeoutError as exc:
             error = (
                 TaskImageBuildError
@@ -613,6 +573,67 @@ class TaskImageBuilder:
                 f"{self.role}: task image builder setup failed; "
                 f"see {self.evidence.name}"
             ) from exc
+        return self.built_images()
+
+    async def create_builder(self) -> None:
+        """Start the build network and a builder behind it, held to this VM's limits."""
+        self.network_created = True
+        self.save()
+        await self.network.start(self.command)
+        self.created = True
+        self.save()
+        limits = []
+        if self.cpus:
+            limits.extend(
+                ["--driver-opt", f"cpu-period=100000,cpu-quota={self.cpus * 100000}"]
+            )
+        if self.memory_mb:
+            limits.extend(["--driver-opt", f"memory={self.memory_mb}m"])
+        try:
+            await self.command(
+                "buildx",
+                "create",
+                "--name",
+                self.name,
+                "--driver",
+                "docker-container",
+                "--driver-opt",
+                f"image={BUILDKIT_IMAGE}",
+                *self.network.driver_options(),
+                *limits,
+            )
+            await self.command("buildx", "inspect", "--bootstrap", self.name)
+        except Exception as exc:
+            raise TaskImageBuildSetupError(
+                f"{self.role}: task image builder setup failed; "
+                f"see {self.evidence.name}"
+            ) from exc
+
+    async def build_imports(self, timeout: float) -> None:
+        """Tag each image service that names an approved base rather than a recipe."""
+        for key, alias in self.sources.image_services.items():
+            if key.startswith(self.role + "/") and alias not in self.sources.aliases:
+                context = self.root / ("import-" + key.replace("/", "-"))
+                context.mkdir()
+                dockerfile = context / "Dockerfile"
+                target = self.registry_images[alias]
+                dockerfile.write_text(f"FROM {target}\n", encoding="utf-8")
+                await self.build_recipe(
+                    ImageRecipe(
+                        key=key,
+                        role=self.role,
+                        service=key.split("/", 1)[1],
+                        context=context,
+                        dockerfile=dockerfile,
+                        alias=None,
+                        dependencies=(target,),
+                        platform=self.sources.image_service_platforms.get(key),
+                    ),
+                    timeout,
+                )
+
+    def built_images(self) -> dict[str, str]:
+        """Each service's built tag, after starting the build store's release."""
         # Off the caller's start deadline: removing a large store is slow; close waits.
         self.release_task = asyncio.ensure_future(self.release_build_store())
         images = {
@@ -676,7 +697,7 @@ class TaskImageBuilder:
         if host in common:
             return None
         runnable = emulated_platforms(
-            await self.command("buildx", "inspect", self.name)
+            await self.command("buildx", "inspect", self.builder)
         )
         try:
             if not common:
@@ -768,7 +789,7 @@ class TaskImageBuilder:
             "buildx",
             "build",
             "--builder",
-            self.name,
+            self.builder,
             "--progress",
             "plain",
             "--file",
@@ -795,7 +816,18 @@ class TaskImageBuilder:
         layout_aliases: set[str] = set()
         for dep in recipe.dependencies:
             dependency = self.sources.aliases.get(dep)
-            if dependency:
+            if dependency and self.offline_runs:
+                # Docker's builder reads the sibling from the daemon's store by its tag.
+                # Review note: a tag, not a digest. Retagging needs the daemon socket,
+                # which is root on the host; the classic image store was not checked for
+                # resolving a local image by digest, so a pin could fail there.
+                local = "docker-image://" + normalized_image(
+                    self.images[dependency.key]
+                )
+                layout_aliases.add(dep)
+                layout_sources.append(local)
+                args.extend(["--build-context", f"{dep}={local}"])
+            elif dependency:
                 source = self.layouts[dependency.key]
                 index = json.loads((source / "index.json").read_text())
                 digest = index["manifests"][0]["digest"]
