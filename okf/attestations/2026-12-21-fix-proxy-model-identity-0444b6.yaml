@@ -1,0 +1,82 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:36.079226Z"
+  kind: reread
+  status: pass
+  method: "Read the edited proxy paragraphs against evaluate_configuration (api_proxy key, api-proxy provider), public_configuration, progress_configuration, public_evaluation_configuration and the backfill's legacy_proxy_name selector; did not re-read the rest of each note."
+  details: "Proxied runs keep the model's own name; roles and reported provider move to an api_proxy key in the stored and public digests; the backfill re-proves records under the old proxy- name."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:36.079226Z"
+  kind: reread
+  status: pass
+  method: "Read the edited proxy paragraphs against evaluate_configuration (api_proxy key, api-proxy provider), public_configuration, progress_configuration, public_evaluation_configuration and the backfill's legacy_proxy_name selector; did not re-read the rest of each note."
+  details: "Proxied runs keep the model's own name; roles and reported provider move to an api_proxy key in the stored and public digests; the backfill re-proves records under the old proxy- name."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:36.079226Z"
+  kind: reread
+  status: pass
+  method: "Read the edited proxy paragraphs against evaluate_configuration (api_proxy key, api-proxy provider), public_configuration, progress_configuration, public_evaluation_configuration and the backfill's legacy_proxy_name selector; did not re-read the rest of each note."
+  details: "Proxied runs keep the model's own name; roles and reported provider move to an api_proxy key in the stored and public digests; the backfill re-proves records under the old proxy- name."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:36.079226Z"
+  kind: reread
+  status: pass
+  method: "Read the edited proxy paragraphs against evaluate_configuration (api_proxy key, api-proxy provider), public_configuration, progress_configuration, public_evaluation_configuration and the backfill's legacy_proxy_name selector; did not re-read the rest of each note."
+  details: "Proxied runs keep the model's own name; roles and reported provider move to an api_proxy key in the stored and public digests; the backfill re-proves records under the old proxy- name."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:37.290906Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api_proxy, model_name and digest wording (rg -i); none describes the proxied model's stored name or the public configuration fields this change touches. Not re-read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:37.290906Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api_proxy, model_name and digest wording (rg -i); none describes the proxied model's stored name or the public configuration fields this change touches. Not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:37.290906Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api_proxy, model_name and digest wording (rg -i); none describes the proxied model's stored name or the public configuration fields this change touches. Not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:37.290906Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api_proxy, model_name and digest wording (rg -i); none describes the proxied model's stored name or the public configuration fields this change touches. Not re-read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:37.290906Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api_proxy, model_name and digest wording (rg -i); none describes the proxied model's stored name or the public configuration fields this change touches. Not re-read in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:37.290906Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api_proxy, model_name and digest wording (rg -i); none describes the proxied model's stored name or the public configuration fields this change touches. Not re-read in full."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:37.290906Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api_proxy, model_name and digest wording (rg -i); none describes the proxied model's stored name or the public configuration fields this change touches. Not re-read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:37.290906Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api_proxy, model_name and digest wording (rg -i); none describes the proxied model's stored name or the public configuration fields this change touches. Not re-read in full."
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "claude/fix-proxy-model-identity"
+  at: "2026-12-21T14:22:37.290906Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for proxy, api_proxy, model_name and digest wording (rg -i); none describes the proxied model's stored name or the public configuration fields this change touches. Not re-read in full."
