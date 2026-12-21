@@ -37,7 +37,7 @@ export function TeamSeatPicker({ user, credentials, vaultError, pick, change }: 
           <select aria-label="Credential" className="input h-8 min-w-0 w-full text-xs"
             value={pick?.credentialId ?? ""} disabled={!credentials}
             onChange={(event) => {
-              setKeepingTask(false);
+              setKeepingTask(!event.target.value);
               change(event.target.value ? { credentialId: event.target.value } : undefined);
             }}>
             <option value="">Task default</option>

@@ -119,6 +119,18 @@ it("shows the harness first and clears a command-only credential before switchin
   expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: {} });
 });
 
+it("keeps the authored harness open when restoring its default credential", async () => {
+  setup();
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: "" } });
+  expect(screen.getByLabelText("Credential")).toHaveValue("");
+  expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("Lab key");
+  fireEvent.click(screen.getByRole("button", { name: "Choose another harness" }));
+  expect(screen.getByText("Pick alternate")).toBeVisible();
+});
+
 it("keeps the authored harness when only the credential changes", async () => {
   const fetch = setup();
   fireEvent.click(await screen.findByLabelText("Configure worker"));
