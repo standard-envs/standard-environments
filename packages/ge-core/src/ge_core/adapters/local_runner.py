@@ -104,7 +104,10 @@ from ge_core.harbor.harness_releases import (
 from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.harbor.launch_options import LaunchOptionRefused, admit_launch_options
 from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
-from ge_core.harbor.provider_liveness import docker_client_environment
+from ge_core.harbor.provider_liveness import (
+    DOCKER_CLIENT_ENV_NAMES,
+    docker_client_environment,
+)
 from ge_core.harbor.provider_support import (
     credentialless_harnesses,
     gateway_channel_for,
@@ -1061,6 +1064,96 @@ class LocalHarborRunner:
             env["HOME"] = str(home)
         return env
 
+    def compose_interpolation_env(
+        self,
+        spec: JobSpec,
+        *,
+        base_env: Mapping[str, str] | None = None,
+    ) -> dict[str, str]:
+        """Sanitized Compose variables matching Harbor's child and judge channels."""
+        return compose_interpolation_env(
+            spec,
+            assume_egress_kernel_support=self._assume_egress_kernel_support,
+            container_cpus=self._container_limits[CONTAINER_CPUS_ENV],
+            container_memory_mib=self._container_limits[CONTAINER_MEMORY_ENV],
+            bootstrap_env=self._bootstrap_env,
+            base_env=base_env,
+        )
+
+    @staticmethod
+    def _verifier_channel(spec: JobSpec) -> RoleCredentialChannel:
+        """Pure verifier channel (no disk writes) shared with Compose interpolation."""
+        platform_env: dict[str, str] = {}
+        if spec.gateway_runtime is None and spec.litellm_key:
+            platform_env = {
+                "OPENAI_API_KEY": spec.litellm_key,
+                "LITELLM_KEY": spec.litellm_key,
+            }
+        verifier_env = dict(platform_env)
+        _judge_on_gateway = _judge_on_agent_gateway(spec)
+        if _judge_on_gateway and spec.judge_credential is not None:
+            # Applying it would replace the gateway environment and spend
+            # outside the gateway's accounting (CodeRabbit, PR 431).
+            raise UnsafeModelRoute(
+                "a gateway-routed judge must not carry a separate credential"
+            )
+        if _judge_on_gateway and spec.gateway_runtime is not None:
+            # RewardKit's judge is LiteLLM-based and reaches the gateway alias
+            # through OPENAI_BASE_URL, even when the agent speaks Anthropic.
+            verifier_env = gateway_protocol_definition(
+                GatewayProtocol.OPENAI_COMPATIBLE
+            ).runtime_env(
+                key=spec.gateway_runtime.key,
+                base_url=spec.gateway_runtime.base_url,
+            )
+        if spec.judge_gateway_runtime is not None:
+            # Uncapped like every route key (review, PR 1703): a cap needs a measured
+            # reason and the owner's yes. This key is per job and model, revoked when
+            # the job ends; before it, an OpenRouter-key judge put the raw key here.
+            if spec.judge_credential is not None:
+                raise UnsafeModelRoute(
+                    "a judge spending a saved key on the gateway must not carry it"
+                )
+            verifier_env = gateway_protocol_definition(
+                GatewayProtocol.OPENAI_COMPATIBLE
+            ).runtime_env(
+                key=spec.judge_gateway_runtime.key,
+                base_url=spec.judge_gateway_runtime.base_url,
+            )
+        verifier_unset: frozenset[str] = frozenset()
+        if spec.judge_credential is not None:
+            verifier_env = spec.judge_credential.apply(
+                {} if spec.gateway_runtime else verifier_env
+            )
+            verifier_unset = spec.judge_credential.unset
+        # The selected judge always reaches the verifier; a name the task requires
+        # that nothing supplies gets a saved task secret, else empty for a judge name.
+        verifier_env.update(
+            {k: v for k, v in spec.extra_env.items() if k in JOB_ENV_SELECTOR_NAMES}
+        )
+        # An API judge names its model in REWARDKIT_JUDGE; a grader that needs
+        # REWARDKIT_MODEL too gets the same value, which Reward Kit accepts or ignores.
+        fill = api_judge_model_fill(
+            verifier_env.get("REWARDKIT_JUDGE"), verifier_env.get("REWARDKIT_MODEL")
+        )
+        if fill is not None:
+            verifier_env["REWARDKIT_MODEL"] = fill
+        # A bare drop-params keeps API judges that reject `reasoning_effort` working,
+        # and the minimum makes the grader hold its CLI judge to the pinned release.
+        verifier_env["LITELLM_DROP_PARAMS"] = "true"
+        verifier_env.update(judge_minimum_env(verifier_env.get("REWARDKIT_JUDGE", "")))
+        fills, blank = verifier_fills(
+            job_required_host_vars(spec.harbor_job_config),
+            verifier_env,
+            spec.task_secrets,
+        )
+        verifier_env.update(fills)
+        for switch in UPDATE_OFF.values():
+            verifier_env.update(switch)
+        return RoleCredentialChannel(
+            env=verifier_env, unset=verifier_unset, blank=blank
+        )
+
     def _credential_channels(
         self, spec: JobSpec, job_dir: Path
     ) -> tuple[RoleCredentialChannel, RoleCredentialChannel]:
@@ -1102,38 +1195,8 @@ class LocalHarborRunner:
         if spec.gateway_runtime is None:
             agent_platform_env = platform_env
         agent_env = dict(agent_platform_env)
-        verifier_env = dict(platform_env)
-        _judge_on_gateway = _judge_on_agent_gateway(spec)
-        if _judge_on_gateway and spec.judge_credential is not None:
-            # Applying it would replace the gateway environment and spend
-            # outside the gateway's accounting (CodeRabbit, PR 431).
-            raise UnsafeModelRoute(
-                "a gateway-routed judge must not carry a separate credential"
-            )
-        if _judge_on_gateway and spec.gateway_runtime is not None:
-            # RewardKit's judge is LiteLLM-based and reaches the gateway alias
-            # through OPENAI_BASE_URL, even when the agent speaks Anthropic.
-            verifier_env = gateway_protocol_definition(
-                GatewayProtocol.OPENAI_COMPATIBLE
-            ).runtime_env(
-                key=spec.gateway_runtime.key, base_url=spec.gateway_runtime.base_url
-            )
-        if spec.judge_gateway_runtime is not None:
-            # Uncapped like every route key (review, PR 1703): a cap needs a measured
-            # reason and the owner's yes. This key is per job and model, revoked when
-            # the job ends; before it, an OpenRouter-key judge put the raw key here.
-            if spec.judge_credential is not None:
-                raise UnsafeModelRoute(
-                    "a judge spending a saved key on the gateway must not carry it"
-                )
-            verifier_env = gateway_protocol_definition(
-                GatewayProtocol.OPENAI_COMPATIBLE
-            ).runtime_env(
-                key=spec.judge_gateway_runtime.key,
-                base_url=spec.judge_gateway_runtime.base_url,
-            )
+        verifier_channel = self._verifier_channel(spec)
         agent_unset: frozenset[str] = frozenset()
-        verifier_unset: frozenset[str] = frozenset()
         if spec.credential is not None:
             agent_env = spec.credential.apply({} if spec.gateway_runtime else agent_env)
             agent_unset = spec.credential.unset
@@ -1196,33 +1259,6 @@ class LocalHarborRunner:
                 }
                 if needing:
                     agent_env[PROMPT_CACHE_MODELS_ENV] = json.dumps(needing)
-        if spec.judge_credential is not None:
-            verifier_env = spec.judge_credential.apply(
-                {} if spec.gateway_runtime else verifier_env
-            )
-            verifier_unset = spec.judge_credential.unset
-        # The selected judge always reaches the verifier; a name the task requires
-        # that nothing supplies gets a saved task secret, else empty for a judge name.
-        verifier_env.update(
-            {k: v for k, v in spec.extra_env.items() if k in JOB_ENV_SELECTOR_NAMES}
-        )
-        # An API judge names its model in REWARDKIT_JUDGE; a grader that needs
-        # REWARDKIT_MODEL too gets the same value, which Reward Kit accepts or ignores.
-        fill = api_judge_model_fill(
-            verifier_env.get("REWARDKIT_JUDGE"), verifier_env.get("REWARDKIT_MODEL")
-        )
-        if fill is not None:
-            verifier_env["REWARDKIT_MODEL"] = fill
-        # A bare drop-params keeps API judges that reject `reasoning_effort` working,
-        # and the minimum makes the grader hold its CLI judge to the pinned release.
-        verifier_env["LITELLM_DROP_PARAMS"] = "true"
-        verifier_env.update(judge_minimum_env(verifier_env.get("REWARDKIT_JUDGE", "")))
-        fills, blank = verifier_fills(
-            job_required_host_vars(spec.harbor_job_config),
-            verifier_env,
-            spec.task_secrets,
-        )
-        verifier_env.update(fills)
         # A CLI that replaces its own binary would run a release other than the one
         # recorded, so each agent and every CLI judge carries its update switch.
         for agent in spec.harbor_job_config.get("agents") or ():
@@ -1230,8 +1266,6 @@ class LocalHarborRunner:
             if isinstance(name, str) and (switch := UPDATE_OFF.get(name)):
                 own = per_agent.setdefault(name, {})
                 own["env"] = {**own.get("env", {}), **switch}
-        for switch in UPDATE_OFF.values():
-            verifier_env.update(switch)
         return (
             RoleCredentialChannel(
                 env=agent_env,
@@ -1239,7 +1273,7 @@ class LocalHarborRunner:
                 kwargs=agent_kwargs,
                 per_agent=per_agent,
             ),
-            RoleCredentialChannel(env=verifier_env, unset=verifier_unset, blank=blank),
+            verifier_channel,
         )
 
     @staticmethod
@@ -2308,6 +2342,79 @@ class LocalHarborRunner:
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
         """Harbor's `JobResult`, as a dict, verbatim (SPEC 7.1 category A)."""
         return await asyncio.to_thread(self._collect_sync, handle)
+
+
+def compose_interpolation_layers(
+    spec: JobSpec,
+    *,
+    assume_egress_kernel_support: bool = False,
+    container_cpus: int | None = None,
+    container_memory_mib: int | None = None,
+    bootstrap_env: Mapping[str, str] | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Return `(child_env, service_env)` sanitized for Compose interpolation so
+    callers can apply `[environment.env]` to child before merging service last."""
+    if base_env is None:
+        env = (
+            dict(bootstrap_env)
+            if bootstrap_env is not None
+            else docker_client_environment()
+        )
+    else:
+        env = {"PATH": base_env.get("PATH", os.defpath)}
+        env.update(
+            {
+                name: base_env[name]
+                for name in DOCKER_CLIENT_ENV_NAMES
+                if name in base_env
+            }
+        )
+    for name, value in spec.extra_env.items():
+        if name in JOB_ENV_SELECTOR_NAMES and not _credential_bearing(value):
+            env[name] = value
+    for item in job_required_host_vars(spec.harbor_job_config):
+        if item.section == "environment" and item.var in spec.task_secrets:
+            env[item.var] = "1" if spec.task_secrets[item.var] else ""
+    if assume_egress_kernel_support:
+        env["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] = "assumed"
+    if container_cpus:
+        env[CONTAINER_CPUS_ENV] = str(container_cpus)
+    if container_memory_mib:
+        env[CONTAINER_MEMORY_ENV] = str(container_memory_mib)
+    service: dict[str, str] = {}
+    with contextlib.suppress(UnsafeModelRoute):
+        service_env = LocalHarborRunner._service_channel(
+            LocalHarborRunner._verifier_channel(spec)
+        ).env
+        for key, value in service_env.items():
+            if key in JOB_ENV_SELECTOR_NAMES and not _credential_bearing(value):
+                service[key] = value
+            else:
+                service[key] = "1" if value else ""
+    return env, service
+
+
+def compose_interpolation_env(
+    spec: JobSpec,
+    *,
+    assume_egress_kernel_support: bool = False,
+    container_cpus: int | None = None,
+    container_memory_mib: int | None = None,
+    bootstrap_env: Mapping[str, str] | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Sanitized Compose variables from Harbor's child allowlist and judge slice,
+    excluding ambient host keys outside Docker client names and raw secrets."""
+    child, service = compose_interpolation_layers(
+        spec,
+        assume_egress_kernel_support=assume_egress_kernel_support,
+        container_cpus=container_cpus,
+        container_memory_mib=container_memory_mib,
+        bootstrap_env=bootstrap_env,
+        base_env=base_env,
+    )
+    return {**child, **service}
 
 
 def _pid_alive(pid: int) -> bool:

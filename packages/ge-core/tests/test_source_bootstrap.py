@@ -101,7 +101,7 @@ async def test_source_images_never_use_host_daemon_staging(
     staged = []
     inspected = []
 
-    def collect(_directory, references):
+    def collect(_directory, references, **_kw):
         inspected.extend(references)
         return {}
 

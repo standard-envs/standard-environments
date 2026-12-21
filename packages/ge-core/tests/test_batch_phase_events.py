@@ -277,7 +277,7 @@ async def test_idle_phase_reads_status_only_after_threaded_exit(
             work=tmp_path / "work",
             secret=None,
             stage=lambda _: None,
-            collect_image_digests=lambda *_: {},
+            collect_image_digests=lambda *_, **_kw: {},
             on_started=started,
             poll_seconds=0,
         ),
@@ -481,7 +481,7 @@ async def test_pending_cancellation_waits_for_a_new_state_event(
             work=tmp_path / "work",
             secret=None,
             stage=lambda _: None,
-            collect_image_digests=lambda *_: {},
+            collect_image_digests=lambda *_, **_kw: {},
             stop=stop,
             on_started=on_started,
             poll_seconds=0,
@@ -557,7 +557,7 @@ async def test_phase_refuses_to_launch_when_native_watch_setup_fails(
             work=tmp_path / "work",
             secret=None,
             stage=lambda _: None,
-            collect_image_digests=lambda *_: {},
+            collect_image_digests=lambda *_, **_kw: {},
         )
     assert submissions == []
 
@@ -738,7 +738,7 @@ async def test_phase_consumes_receipt_before_supervisor_callback(
             work=tmp_path / "work",
             secret=None,
             stage=lambda _: None,
-            collect_image_digests=lambda *_: {},
+            collect_image_digests=lambda *_, **_kw: {},
             on_started=on_started,
             poll_seconds=0,
         )

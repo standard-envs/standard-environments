@@ -16,23 +16,41 @@ import copy
 import json
 import logging
 import os
+import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+import tomllib
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from contextlib import nullcontext, suppress
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, TypeGuard, cast
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
 
 from ge_cli_core.harbor.pin import running_harbor_commit
+from ge_cli_core.harbor.safe_read import (
+    _O_CLOEXEC,
+    _O_NOFOLLOW,
+    _O_NONBLOCK,
+    MAX_INGEST_JSON_BYTES,
+    _open_dir_nofollow,
+    resolve_chosen_root,
+)
 from ge_cli_core.scrubber import Scrubber, scrub_materials
-from ge_core.adapters.local_runner import LocalHarborRunner, _runner_state_event
+from ge_cli_core.task_path import TaskPath
+from ge_core.adapters.local_runner import (
+    LocalHarborRunner,
+    _credential_bearing,
+    _runner_state_event,
+    compose_interpolation_layers,
+)
 from ge_core.bundle import bundle_path, materialise_bundle, skill_reference_parts
 from ge_core.filesystem_events import _AsyncTreeChanges
 from ge_core.gcp_batch.client import WORK_DIR, read_secret_version
@@ -52,6 +70,13 @@ from ge_core.gcp_batch.manifest import (
     usage_object,
 )
 from ge_core.gcp_batch.objects import NamedObjectStore
+from ge_core.gcp_batch.registry import (
+    _DEFAULT_VARIANT,
+    _FULL_DIGEST,
+    PullEvidence,
+    _requested_platform,
+    registry_region_for,
+)
 from ge_core.gcp_batch.usage import (
     PhaseUsage,
     UsageSampler,
@@ -70,6 +95,7 @@ from ge_core.harbor_runtime import (
 )
 from ge_core.layer_manifest import put_run_tree
 from ge_core.live.vm import VmLivePublication
+from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.ports.storage import ObjectStorage
@@ -234,16 +260,906 @@ def stage_images(
         logger.info("staged image %s <- %s", local, remote)
 
 
-def image_digests(job_dir: Path, staged: Iterable[str] = ()) -> dict[str, str]:
-    """`docker image inspect` ids for the staged images and any a lock names."""
+_COMPOSE_BRACE_OP_RE = re.compile(
+    r"^([A-Za-z_][A-Za-z0-9_]*)(:-|:\+|:\?|-|\+|\?)(.*)$", re.S
+)
+_COMPOSE_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _is_pinned_ref(reference: str) -> bool:
+    """Whether *reference* names a repository with a full 64-hex sha256 pin."""
+    base, at, digest = reference.partition("@")
+    return bool(at and "/" in base and _FULL_DIGEST.fullmatch(digest))
+
+
+def _active_direct_ar_roles(
+    raw: Mapping[str, Any] | None,
+    *,
+    phase: BatchPhase | None,
+    verifier_disabled: bool,
+) -> tuple[bool, bool]:
+    """Return `(include_environment, include_verifier)` for *phase* and *raw*."""
+    include_verifier = not verifier_disabled
+    # Review (PR 4230): graded-in-place AGENT jobs run verifiers (including separate
+    # step verifiers) on the agent VM with verifier.disable unset; two-phase AGENT
+    # jobs set verifier.disable=True, so verifier_disabled is the authoritative gate.
+    if phase is not BatchPhase.GRADER:
+        return True, include_verifier
+    if not include_verifier:
+        return False, False
+    if raw is None:
+        return True, True
+    from ge_cli_core.harbor.task_instruction import declared_step_names, is_step_name
+    from ge_cli_core.task_layout import step_verifier_separate
+
+    verifier = raw.get("verifier")
+    verifier_map = verifier if isinstance(verifier, Mapping) else {}
+    declared = raw.get("steps")
+    if isinstance(declared, list) and declared:
+        step_by_name = {
+            step.get("name"): step
+            for step in declared
+            if isinstance(step, Mapping) and isinstance(step.get("name"), str)
+        }
+        names = [name for name in declared_step_names(raw) if is_step_name(name)]
+        if not names:
+            return True, True
+        any_shared = any(
+            not step_verifier_separate(
+                verifier_map,
+                (
+                    step_verifier
+                    if isinstance(
+                        (step_verifier := step_by_name.get(name, {}).get("verifier")),
+                        Mapping,
+                    )
+                    else {}
+                ),
+            )
+            for name in names
+        )
+        return any_shared, True
+    separate = step_verifier_separate(verifier_map, {})
+    has_own_verifier_env = isinstance(verifier_map.get("environment"), Mapping)
+    return (not separate or not has_own_verifier_env), True
+
+
+def _resolve_compose_image_interpolation(
+    value: str, env: Mapping[str, str] | None = None
+) -> str:
+    """Resolve Docker Compose `${VAR:-default}` and `$VAR` in a single pass
+    without re-interpolating substituted environment values."""
+    if "$" not in value:
+        return value
+    lookup = env or {}
+    sentinel = "\x00DOLLAR\x00"
+    while sentinel in value:
+        sentinel += "\x00"
+    out: list[str] = []
+    stack: list[tuple[str, int]] = [(value.replace("$$", sentinel), 0)]
+    while stack:
+        raw, i = stack.pop()
+        n = len(raw)
+        while i < n:
+            if raw[i] == "$" and i + 1 < n:
+                if raw[i + 1] == "{":
+                    depth = 1
+                    j = i + 2
+                    while j < n and depth > 0:
+                        if raw[j] == "$" and j + 1 < n and raw[j + 1] == "{":
+                            depth += 1
+                            j += 2
+                            continue
+                        if raw[j] == "}":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        j += 1
+                    if depth == 0:
+                        result, should_expand = _eval_compose_brace(
+                            raw[i + 2 : j], lookup
+                        )
+                        if should_expand:
+                            if j + 1 < n:
+                                stack.append((raw, j + 1))
+                            stack.append((result, 0))
+                            break
+                        out.append(result)
+                        i = j + 1
+                        continue
+                elif raw[i + 1].isalpha() or raw[i + 1] == "_":
+                    j = i + 2
+                    while j < n and (raw[j].isalnum() or raw[j] == "_"):
+                        j += 1
+                    out.append(lookup.get(raw[i + 1 : j], ""))
+                    i = j
+                    continue
+            out.append(raw[i])
+            i += 1
+    return "".join(out).replace(sentinel, "$")
+
+
+def _eval_compose_brace(expr: str, env: Mapping[str, str]) -> tuple[str, bool]:
+    """Evaluate one `${...}` expression; default/alternate words expand further,
+    while substituted env values and literals never re-interpolate."""
+    if match := _COMPOSE_BRACE_OP_RE.match(expr):
+        name, op, word = match.group(1), match.group(2), match.group(3)
+        val = env.get(name)
+        if op == ":-":
+            return (val, False) if val else (word, True)
+        if op == "-":
+            return (val, False) if val is not None else (word, True)
+        if op == ":+":
+            return (word, True) if val else ("", False)
+        if op == "+":
+            return (word, True) if val is not None else ("", False)
+        if op == ":?":
+            return (val, False) if val else ("", False)
+        return (val, False) if val is not None else ("", False)
+    if _COMPOSE_VAR_NAME_RE.match(expr):
+        return env.get(expr, ""), False
+    return "${" + expr + "}", False
+
+
+def _canonical_platform(value: object) -> str | None:
+    """Canonical `os/arch[/variant]` via `registry._requested_platform`, else None."""
+    if not isinstance(value, str):
+        return None
+    key = _requested_platform(value.strip())
+    if key is None:
+        return None
+    os_name, arch, variant = key
+    if variant and variant != _DEFAULT_VARIANT.get(arch, ""):
+        return f"{os_name}/{arch}/{variant}"
+    return f"{os_name}/{arch}"
+
+
+def _norm_platform(platform: str | None) -> str:
+    """Normalize an optional Compose platform, defaulting to the central platform."""
+    return _canonical_platform(platform) or CENTRAL_REGISTRY_PLATFORM
+
+
+class _HostConfinedTaskPath:
+    """Host-owned, link-free `TaskPath` view over *root* for `executed_build_roles`."""
+
+    def __init__(self, root: Path, current: Path | None = None) -> None:
+        """Bind confinement *root* and optional child path *current*."""
+        self._root = root
+        self._path = root if current is None else current
+
+    def __truediv__(self, other: str) -> _HostConfinedTaskPath:
+        """Return a confined child view under the same root."""
+        return _HostConfinedTaskPath(self._root, self._path / other)
+
+    def is_dir(self) -> bool:
+        """True iff every component from root to self is a host-owned directory."""
+        try:
+            parts = self._path.relative_to(self._root).parts
+        except ValueError:
+            return False
+        if any(not part or part in {".", ".."} or "\x00" in part for part in parts):
+            return False
+        euid = os.geteuid()
+        try:
+            cur_fd = _open_dir_nofollow(
+                os.fspath(self._root), path=self._path, label=f"root {self._root}"
+            )
+        except OSError:
+            return False
+        try:
+            if os.fstat(cur_fd).st_uid != euid:
+                return False
+            for part in parts:
+                nxt_fd = _open_dir_nofollow(
+                    part, path=self._path, label=part, dir_fd=cur_fd
+                )
+                os.close(cur_fd)
+                cur_fd = nxt_fd
+                if os.fstat(cur_fd).st_uid != euid:
+                    return False
+            return True
+        except OSError:
+            return False
+        finally:
+            os.close(cur_fd)
+
+    def is_file(self) -> bool:
+        """True iff self is a host-owned, link-free regular file under root."""
+        fd = _open_host_owned_confined_fd(self._path, root=self._root)
+        if fd is None:
+            return False
+        os.close(fd)
+        return True
+
+
+def _task_direct_ar_targets(
+    task_root: Path,
+    *,
+    phase: BatchPhase | None = None,
+    verifier_disabled: bool = False,
+    env: Mapping[str, str] | None = None,
+    service_env: Mapping[str, str] | None = None,
+    volumes_only: bool = False,
+) -> set[tuple[str, str | None]]:
+    """Direct full-digest AR `(ref, compose_platform)` pairs active for *phase*;
+    when *volumes_only* is True, collect only Compose `type: image` mounts."""
+    from ge_core.harbor.image_sources import (
+        EXECUTED_COMPOSE_FILE,
+        executed_build_roles,
+        parse_compose,
+        step_verifier_roles,
+    )
+
+    found: set[tuple[str, str | None]] = set()
+    try:
+        resolved_root = resolve_chosen_root(task_root)
+    except OSError:
+        return found
+    task_toml_text = _read_host_owned_evidence_text(
+        resolved_root / "task.toml", root=resolved_root
+    )
+    raw: dict[str, Any] | None = None
+    if task_toml_text is not None:
+        with suppress(tomllib.TOMLDecodeError):
+            parsed = tomllib.loads(task_toml_text)
+            if isinstance(parsed, dict):
+                raw = parsed
+    include_environment, include_verifier = _active_direct_ar_roles(
+        raw, phase=phase, verifier_disabled=verifier_disabled
+    )
+    # Harbor executes only `docker-compose.yaml` for roles in `executed_build_roles`.
+    compose_paths: list[Path] = []
+    if raw is not None:
+        confined = cast(TaskPath, _HostConfinedTaskPath(resolved_root))
+        executed_roles = executed_build_roles(confined, raw)
+        seen_roles: set[str] = set()
+        for role, config in executed_roles:
+            seen_roles.add(role)
+            if role == "environment" and not include_environment:
+                continue
+            if role != "environment" and not include_verifier:
+                continue
+            if not volumes_only:
+                ref = config.get("docker_image")
+                if (
+                    isinstance(ref, str)
+                    and _is_pinned_ref(ref)
+                    and registry_region_for(ref) is not None
+                ):
+                    found.add((ref, None))
+            compose_paths.append(resolved_root / role / EXECUTED_COMPOSE_FILE)
+        if include_verifier and not volumes_only:
+            # Separate step verifiers with an explicit docker_image need no folder.
+            for role, config in step_verifier_roles(raw):
+                if role in seen_roles:
+                    continue
+                ref = config.get("docker_image")
+                if (
+                    isinstance(ref, str)
+                    and _is_pinned_ref(ref)
+                    and registry_region_for(ref) is not None
+                ):
+                    found.add((ref, None))
+    elif include_environment:
+        compose_paths.append(resolved_root / "environment" / EXECUTED_COMPOSE_FILE)
+    seen_paths: set[Path] = set()
+    child_env = dict(env or {})
+    overlay_env = {
+        k: ("1" if _credential_bearing(v) else v)
+        for k, v in (service_env or {}).items()
+        if isinstance(k, str) and k and isinstance(v, str)
+    }
+    default_env = {**child_env, **overlay_env}
+    env_compose_path = resolved_root / "environment" / EXECUTED_COMPOSE_FILE
+    task_env: dict[str, str] | None = None
+    if raw is not None:
+        env_table = raw.get("environment")
+        declared_env = env_table.get("env") if isinstance(env_table, Mapping) else None
+        if isinstance(declared_env, Mapping) and declared_env:
+            task_env = dict(child_env)
+            for k, v in declared_env.items():
+                if not isinstance(k, str) or not k or not isinstance(v, str):
+                    continue
+                resolved_val = _resolve_compose_image_interpolation(v, child_env)
+                task_env[k] = "1" if _credential_bearing(resolved_val) else resolved_val
+            # Match GuardedDockerEnvironment._compose_env_vars: service_env wins last.
+            task_env.update(overlay_env)
+    for compose_path in compose_paths:
+        if compose_path in seen_paths:
+            continue
+        seen_paths.add(compose_path)
+        compose_text = _read_host_owned_evidence_text(compose_path, root=resolved_root)
+        if compose_text is None:
+            continue
+        path_env = (
+            task_env
+            if task_env is not None and compose_path == env_compose_path
+            else default_env
+        )
+        with suppress(OSError, UnicodeDecodeError):
+            doc = parse_compose(compose_text)
+            services = doc.get("services")
+            if not isinstance(services, Mapping):
+                continue
+            for cfg in services.values():
+                if not isinstance(cfg, Mapping) or cfg.get("profiles"):
+                    continue
+                raw_platform = cfg.get("platform")
+                service_platform = (
+                    _canonical_platform(
+                        _resolve_compose_image_interpolation(raw_platform, path_env)
+                    )
+                    if isinstance(raw_platform, str)
+                    else None
+                )
+                raw_policy = cfg.get("pull_policy")
+                pull_policy = (
+                    _resolve_compose_image_interpolation(raw_policy, path_env)
+                    .strip()
+                    .lower()
+                    if isinstance(raw_policy, str)
+                    else ""
+                )
+                raw_refs: list[tuple[str, str | None]] = []
+                compose_ref: object = cfg.get("image")
+                if (
+                    not volumes_only
+                    and isinstance(compose_ref, str)
+                    and "build" not in cfg
+                    and pull_policy not in {"never", "build"}
+                ):
+                    raw_refs.append((compose_ref, service_platform))
+                volumes = cfg.get("volumes")
+                if isinstance(volumes, list):
+                    for vol in volumes:
+                        if (
+                            isinstance(vol, Mapping)
+                            and vol.get("type") == "image"
+                            and isinstance(vol.get("source"), str)
+                        ):
+                            raw_refs.append((vol["source"], None))
+                for raw_ref, target_plat in raw_refs:
+                    resolved_ref = _resolve_compose_image_interpolation(
+                        raw_ref, path_env
+                    ).strip()
+                    if (
+                        _is_pinned_ref(resolved_ref)
+                        and registry_region_for(resolved_ref) is not None
+                    ):
+                        found.add((resolved_ref, target_plat))
+    return found
+
+
+def _task_direct_ar_refs(
+    task_root: Path,
+    *,
+    phase: BatchPhase | None = None,
+    verifier_disabled: bool = False,
+    env: Mapping[str, str] | None = None,
+    service_env: Mapping[str, str] | None = None,
+) -> set[str]:
+    """Direct digest-pinned AR image refs active for *phase* in *task_root*."""
+    return {
+        ref
+        for ref, _ in _task_direct_ar_targets(
+            task_root,
+            phase=phase,
+            verifier_disabled=verifier_disabled,
+            env=env,
+            service_env=service_env,
+        )
+    }
+
+
+def _compose_interpolation_layers(
+    manifest: PhaseManifest,
+    secret: SecretPayload | None,
+    *,
+    spec: JobSpec | None = None,
+    container_cpus: int | None = None,
+    container_memory_mib: int | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Sanitized `(child_env, service_env)` from `local_runner`, never ambient
+    `os.environ` or raw secret values."""
+    resolved_spec = (
+        spec
+        if spec is not None
+        else _build_spec(manifest, manifest.harbor_job_config, secret)
+    )
+    return compose_interpolation_layers(
+        resolved_spec,
+        assume_egress_kernel_support=True,
+        container_cpus=container_cpus,
+        container_memory_mib=container_memory_mib,
+        base_env=base_env,
+    )
+
+
+def _compose_interpolation_env(
+    manifest: PhaseManifest,
+    secret: SecretPayload | None,
+    *,
+    spec: JobSpec | None = None,
+    container_cpus: int | None = None,
+    container_memory_mib: int | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Sanitized Compose variables from `local_runner.compose_interpolation_layers`,
+    never ambient `os.environ` or raw secret values."""
+    child, service = _compose_interpolation_layers(
+        manifest,
+        secret,
+        spec=spec,
+        container_cpus=container_cpus,
+        container_memory_mib=container_memory_mib,
+        base_env=base_env,
+    )
+    return {**child, **service}
+
+
+def _open_host_owned_confined_fd(path: Path, *, root: Path) -> int | None:
+    """Open *path* under *root* without following links, verifying host UID on
+    every traversed directory and the regular file itself."""
+    try:
+        parts = path.relative_to(root).parts
+    except ValueError:
+        return None
+    if not parts or any(
+        not part or part in {".", ".."} or "\x00" in part for part in parts
+    ):
+        return None
+    euid = os.geteuid()
+    try:
+        cur_fd = _open_dir_nofollow(os.fspath(root), path=path, label=f"root {root}")
+    except OSError:
+        return None
+    try:
+        if os.fstat(cur_fd).st_uid != euid:
+            return None
+        for index, part in enumerate(parts[:-1]):
+            traversed = root.joinpath(*parts[: index + 1])
+            nxt_fd = _open_dir_nofollow(
+                part, path=path, label=f"parent {traversed}", dir_fd=cur_fd
+            )
+            os.close(cur_fd)
+            cur_fd = nxt_fd
+            if os.fstat(cur_fd).st_uid != euid:
+                return None
+        fd = os.open(
+            parts[-1],
+            os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW | _O_CLOEXEC,
+            dir_fd=cur_fd,
+        )
+    except OSError:
+        return None
+    finally:
+        os.close(cur_fd)
+    try:
+        st = os.fstat(fd)
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or st.st_uid != euid
+            or st.st_size > MAX_INGEST_JSON_BYTES
+        ):
+            os.close(fd)
+            return None
+        os.set_blocking(fd, True)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _read_host_owned_evidence_text(path: Path, *, root: Path) -> str | None:
+    """Read *path* under *root* iff every traversed dir and regular file is
+    host-owned, link-free, and within `MAX_INGEST_JSON_BYTES`."""
+    try:
+        resolved_root = resolve_chosen_root(root)
+        try:
+            target = resolved_root / path.relative_to(root)
+        except ValueError:
+            target = path
+    except OSError:
+        return None
+    fd = _open_host_owned_confined_fd(target, root=resolved_root)
+    if fd is None:
+        return None
+    try:
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_INGEST_JSON_BYTES:
+                return None
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(fd)
+
+
+def _is_host_owned_dir(path: Path) -> bool:
+    """Whether *path* is a real (non-symlink) directory owned by this uid."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid()
+
+
+def _host_owned_trial_files(
+    job_dir: Path, filename_glob: str, *, job_id: UUID | None = None
+) -> tuple[Path, list[Path]]:
+    """Return `(root, paths)` for host-owned trial-root files only, never
+    recursing into container-mounted subdirectories such as `agent/`."""
+    try:
+        resolved_job = resolve_chosen_root(job_dir)
+    except OSError:
+        return job_dir, []
+    if job_id is not None:
+        output_dir = resolved_job / LOCAL_JOBS_SUBDIR / str(job_id)
+        if not _is_host_owned_dir(output_dir):
+            return resolved_job, []
+        found: list[Path] = []
+        with suppress(OSError):
+            for trial_dir in sorted(output_dir.iterdir()):
+                if not _is_host_owned_dir(trial_dir):
+                    continue
+                for candidate in sorted(trial_dir.glob(filename_glob)):
+                    if candidate.parent == trial_dir and not candidate.is_symlink():
+                        found.append(candidate)
+        return resolved_job, found
+    jobs_root = resolved_job / LOCAL_JOBS_SUBDIR
+    if _is_host_owned_dir(jobs_root):
+        found = []
+        with suppress(OSError):
+            for run_dir in sorted(jobs_root.iterdir()):
+                if not _is_host_owned_dir(run_dir):
+                    continue
+                for trial_dir in sorted(run_dir.iterdir()):
+                    if not _is_host_owned_dir(trial_dir):
+                        continue
+                    for candidate in sorted(trial_dir.glob(filename_glob)):
+                        if candidate.parent == trial_dir and not candidate.is_symlink():
+                            found.append(candidate)
+        return resolved_job, found
+    if not _is_host_owned_dir(resolved_job):
+        return resolved_job, []
+    found = []
+    with suppress(OSError):
+        for candidate in sorted(resolved_job.glob(filename_glob)):
+            if candidate.parent == resolved_job and not candidate.is_symlink():
+                found.append(candidate)
+        for trial_dir in sorted(resolved_job.iterdir()):
+            if not _is_host_owned_dir(trial_dir):
+                continue
+            for candidate in sorted(trial_dir.glob(filename_glob)):
+                if candidate.parent == trial_dir and not candidate.is_symlink():
+                    found.append(candidate)
+    return resolved_job, found
+
+
+@dataclass(frozen=True)
+class SourceBuildStoreEvidence:
+    """Reconciled BuildKit pull evidence for one builder store in one phase;
+    `pulls` is None when no confirmed layer or confirmed cache hit exists."""
+
+    builder: str
+    pulls: tuple[PullEvidence, ...] | None
+    withheld: frozenset[str] = frozenset()
+    incomplete: bool = False
+
+
+@dataclass
+class _BuilderStoreState:
+    """Chronological per-builder layer history across `image-build-*.jsonl` rows."""
+
+    proven: dict[str, tuple[str, str]] = field(default_factory=dict)
+    prior_sources: dict[str, set[tuple[str, str | None, str | None]]] = field(
+        default_factory=dict
+    )
+    withheld: set[str] = field(default_factory=set)
+    cached: set[tuple[str, str]] = field(default_factory=set)
+    other_incomplete: bool = False
+    history_compromised: bool = False
+
+
+def _is_valid_observations(observations: object) -> TypeGuard[list[str]]:
+    """Whether *observations* is a list of observation kind strings."""
+    return isinstance(observations, list) and all(
+        isinstance(item, str) for item in observations
+    )
+
+
+def _is_reuse_only_row(row: Mapping[str, Any]) -> bool:
+    """Whether *row* is a non-confirmed reuse observation with no `ingest`."""
+    observations = row.get("observations")
+    return (
+        _is_valid_observations(observations)
+        and "ingest" not in observations
+        and row.get("delivery") != "confirmed"
+    )
+
+
+def _has_ingest_before_commit(observations: object) -> bool:
+    """Whether *observations* records active `ingest` strictly before `commit`."""
+    if not _is_valid_observations(observations):
+        return False
+    first_ingest = next(
+        (idx for idx, item in enumerate(observations) if item == "ingest"), None
+    )
+    if first_ingest is None:
+        return False
+    return any(item == "commit" for item in observations[first_ingest + 1 :])
+
+
+# Review note (PR 4230): STA-986 (Part 5A) ships these pure discovery and host-owned
+# reconciliation helpers; STA-988 (Part 5B) wires them into run_phase accounting
+# (`okf/architectures/two-vm-gcp-batch.md`).
+def _source_build_pull_plan(
+    job_dir: Path,
+    approved_refs: Collection[str],
+    *,
+    job_id: UUID | None = None,
+) -> list[SourceBuildStoreEvidence]:
+    """Reconcile host-owned `image-build-*.jsonl` `pull_candidates` per builder
+    store into STA-984 `PullEvidence`, withholding ambiguous or unproved layers."""
+    all_approved = {
+        ref for ref in approved_refs if isinstance(ref, str) and _is_pinned_ref(ref)
+    }
+    if not any(registry_region_for(ref) is not None for ref in all_approved):
+        return []
+    evidence_root, log_paths = _host_owned_trial_files(
+        job_dir, "image-build-*.jsonl", job_id=job_id
+    )
+    stores: dict[str, _BuilderStoreState] = {}
+    for log_path in log_paths:
+        text = _read_host_owned_evidence_text(log_path, root=evidence_root)
+        if text is None:
+            continue
+        file_corrupt_seen = False
+        active_builders: dict[str, str] = {}
+        file_builders: set[str] = set()
+        for raw_line in text.splitlines():
+            if not raw_line.strip():
+                continue
+            try:
+                event = json.loads(raw_line)
+            except json.JSONDecodeError:
+                file_corrupt_seen = True
+                for name in file_builders:
+                    stores[name].other_incomplete = True
+                continue
+            if not isinstance(event, dict):
+                file_corrupt_seen = True
+                for name in file_builders:
+                    stores[name].other_incomplete = True
+                continue
+            status = event.get("status")
+            raw_recipe = event.get("recipe")
+            recipe = raw_recipe if isinstance(raw_recipe, str) else None
+            if status == "building" and recipe:
+                image = event.get("image")
+                if isinstance(image, str) and ":" in image:
+                    active_builders[recipe] = image.partition(":")[0]
+            elif status in {"built", "failed"} and recipe:
+                active_builders.pop(recipe, None)
+            cmd = event.get("command")
+            is_build = isinstance(cmd, list) and cmd[:2] == ["buildx", "build"]
+            if "pull_candidates" not in event and not is_build:
+                continue
+            raw_builder = event.get("builder")
+            builder = (
+                raw_builder.strip()
+                if isinstance(raw_builder, str) and raw_builder.strip()
+                else None
+            )
+            expected = active_builders.get(recipe) if recipe else None
+            builder_conflict = builder is None or (
+                expected is not None and builder != expected
+            )
+            store_key = builder or expected or f"unknown:{log_path.name}"
+            state = stores.setdefault(store_key, _BuilderStoreState())
+            file_builders.add(store_key)
+            if file_corrupt_seen:
+                state.history_compromised = True
+                state.other_incomplete = True
+            if builder_conflict:
+                state.other_incomplete = True
+            raw_candidates = event.get("pull_candidates")
+            if not isinstance(raw_candidates, list) or not raw_candidates:
+                state.other_incomplete = True
+                continue
+            by_digest: dict[str, list[dict[str, Any]]] = {}
+            for row in raw_candidates:
+                if not isinstance(row, dict):
+                    state.other_incomplete = True
+                    continue
+                row_builder = row.get("builder")
+                row_bad_builder = row_builder is not None and row_builder != builder
+                if row_bad_builder:
+                    state.other_incomplete = True
+                if row.get("delivery") == "cached" and row.get("digest") is None:
+                    ref = row.get("reference")
+                    plat = _canonical_platform(row.get("platform"))
+                    if (
+                        not builder_conflict
+                        and not row_bad_builder
+                        and not state.history_compromised
+                        and row.get("source") == "remote"
+                        and isinstance(ref, str)
+                        and ref in all_approved
+                        and registry_region_for(ref) is not None
+                        and plat is not None
+                    ):
+                        state.cached.add((ref, plat))
+                    else:
+                        state.other_incomplete = True
+                    continue
+                raw_digest = row.get("digest")
+                if not isinstance(raw_digest, str) or not _FULL_DIGEST.fullmatch(
+                    raw_digest
+                ):
+                    state.other_incomplete = True
+                    continue
+                by_digest.setdefault(raw_digest, []).append(row)
+            for digest, rows in by_digest.items():
+                if digest in state.proven:
+                    if all(_is_reuse_only_row(row) for row in rows):
+                        continue
+                    proven_source: tuple[str, str | None, str | None] = (
+                        "remote",
+                        *state.proven[digest],
+                    )
+                    conflict = builder_conflict or state.history_compromised
+                    prior = state.prior_sources.setdefault(digest, {proven_source})
+                    for row in rows:
+                        raw_source = row.get("source")
+                        source = (
+                            raw_source if isinstance(raw_source, str) else "unknown"
+                        )
+                        raw_ref = row.get("reference")
+                        ref = raw_ref if isinstance(raw_ref, str) else None
+                        plat = _canonical_platform(row.get("platform"))
+                        row_builder = row.get("builder")
+                        row_bad_builder = (
+                            row_builder is not None and row_builder != builder
+                        )
+                        candidate_source = (source, ref, plat)
+                        prior.add(candidate_source)
+                        if (
+                            row_bad_builder
+                            or not _is_valid_observations(row.get("observations"))
+                            or candidate_source != proven_source
+                        ):
+                            conflict = True
+                    if conflict:
+                        prior.add(("unknown", None, None))
+                        state.proven.pop(digest, None)
+                        state.withheld.add(digest)
+                    continue
+                cmd_sources: set[tuple[str, str | None, str | None]] = set()
+                confirmed_targets: set[tuple[str, str]] = set()
+                for row in rows:
+                    raw_source = row.get("source")
+                    source = raw_source if isinstance(raw_source, str) else "unknown"
+                    raw_ref = row.get("reference")
+                    ref = raw_ref if isinstance(raw_ref, str) else None
+                    plat = _canonical_platform(row.get("platform"))
+                    row_builder = row.get("builder")
+                    row_bad_builder = row_builder is not None and row_builder != builder
+                    cmd_sources.add((source, ref, plat))
+                    if (
+                        not builder_conflict
+                        and not row_bad_builder
+                        and not state.history_compromised
+                        and row.get("delivery") == "confirmed"
+                        and source == "remote"
+                        and ref is not None
+                        and ref in all_approved
+                        and plat is not None
+                        and _has_ingest_before_commit(row.get("observations"))
+                    ):
+                        confirmed_targets.add((ref, plat))
+                prior = state.prior_sources.setdefault(digest, set())
+                all_sources = prior | cmd_sources
+                state.prior_sources[digest] = all_sources
+                sole = next(iter(all_sources)) if len(all_sources) == 1 else None
+                if (
+                    not builder_conflict
+                    and not state.history_compromised
+                    and sole is not None
+                    and sole[0] == "remote"
+                    and sole[1] is not None
+                    and sole[1] in all_approved
+                    and sole[2] is not None
+                    and (sole[1], sole[2]) in confirmed_targets
+                ):
+                    state.proven[digest] = (sole[1], sole[2])
+                    state.withheld.discard(digest)
+                else:
+                    state.withheld.add(digest)
+    out: list[SourceBuildStoreEvidence] = []
+    for builder, state in stores.items():
+        incomplete = state.other_incomplete or bool(state.withheld)
+        layers_by_target: dict[tuple[str, str], set[str]] = {}
+        for digest, target in state.proven.items():
+            layers_by_target.setdefault(target, set()).add(digest)
+        has_confirmed_ar = any(
+            registry_region_for(ref) is not None for ref, _ in layers_by_target
+        )
+        if not incomplete:
+            for target in state.cached:
+                layers_by_target.setdefault(target, set())
+        if has_confirmed_ar or (not incomplete and state.cached):
+            pulls: tuple[PullEvidence, ...] | None = tuple(
+                PullEvidence(
+                    reference=ref,
+                    platform=plat,
+                    manifest_digest=None,
+                    layers=frozenset(layers_by_target[(ref, plat)]),
+                )
+                for ref, plat in sorted(layers_by_target)
+            )
+        else:
+            pulls = None
+        out.append(
+            SourceBuildStoreEvidence(
+                builder=builder,
+                pulls=pulls,
+                withheld=frozenset(state.withheld),
+                incomplete=incomplete,
+            )
+        )
+    return out
+
+
+def _lock_ar_refs(job_dir: Path, *, job_id: UUID | None = None) -> set[str]:
+    """Artifact Registry refs in host-owned `lock.json` files (discovery only,
+    never proof of a registry transfer)."""
+    found: set[str] = set()
+    evidence_root, lock_paths = _host_owned_trial_files(
+        job_dir, "lock.json", job_id=job_id
+    )
+    for lock_path in lock_paths:
+        text = _read_host_owned_evidence_text(lock_path, root=evidence_root)
+        if text is None:
+            continue
+        with suppress(json.JSONDecodeError):
+            lock = json.loads(text)
+            env = lock.get("environment") if isinstance(lock, dict) else None
+            if not isinstance(env, dict):
+                continue
+            for key in ("docker_image", "image", "prebuilt_image"):
+                value = env.get(key)
+                if isinstance(value, str) and registry_region_for(value) is not None:
+                    found.add(value)
+    return found
+
+
+def image_digests(
+    job_dir: Path, staged: Iterable[str] = (), *, job_id: UUID | None = None
+) -> dict[str, str]:
+    """`docker image inspect` ids for staged images and host-owned lock files."""
     references = {
         ref: staged[ref] if isinstance(staged, Mapping) and "@" in ref else ref
         for ref in staged
     }
-    for lock_path in job_dir.rglob("lock.json"):
+    evidence_root, lock_paths = _host_owned_trial_files(
+        job_dir, "lock.json", job_id=job_id
+    )
+    for lock_path in lock_paths:
+        text = _read_host_owned_evidence_text(lock_path, root=evidence_root)
+        if text is None:
+            continue
         try:
-            lock = json.loads(lock_path.read_text())
-        except (OSError, json.JSONDecodeError):
+            lock = json.loads(text)
+        except json.JSONDecodeError:
             continue
         env = lock.get("environment") if isinstance(lock, dict) else None
         if isinstance(env, dict):
@@ -268,6 +1184,14 @@ def image_digests(job_dir: Path, staged: Iterable[str] = ()) -> dict[str, str]:
     return digests
 
 
+class ImageDigestCollector(Protocol):
+    """Collector for staged and host-owned trial lock image IDs."""
+
+    def __call__(
+        self, job_dir: Path, staged: Iterable[str], /, *, job_id: UUID | None = None
+    ) -> dict[str, str]: ...
+
+
 async def run_phase(
     *,
     job_id: UUID,
@@ -283,9 +1207,7 @@ async def run_phase(
     runner_image: str | None = None,
     source_build_gcp_registry_host: str | None = None,
     source_build_token_source: Callable[[], Awaitable[PullToken]] | None = None,
-    collect_image_digests: Callable[[Path, Iterable[str]], dict[str, str]] = (
-        image_digests
-    ),
+    collect_image_digests: ImageDigestCollector = image_digests,
     stage: Callable[[dict[str, str]], None] = stage_images,
     before_submit: Callable[[], Awaitable[None]] | None = None,
     on_started: Callable[[RunHandle], Awaitable[None]] | None = None,
@@ -621,7 +1543,7 @@ async def run_phase(
         (job_dir / "source-image-approvals.json").write_text(
             json.dumps(approvals), encoding="utf-8"
         )
-    digests = collect_image_digests(job_dir, staged_images)
+    digests = collect_image_digests(job_dir, staged_images, job_id=job_id)
     disk_used["finished"], disk_total = _disk_gib(work)
     # In the shipped tree, not done.json: a worker's `PhaseDone` refuses unknown keys.
     (job_dir / "disk.json").write_text(
