@@ -1,0 +1,58 @@
+---
+type: adr
+title: "ADR-0072: Evaluations sidebar navigation and category views on /tasks"
+description: "Convert /tasks into a four-item left-sidebar workspace backed by ?section= and ?tab= query parameters while placing each existing section inside its category."
+resource: "web/src/app/(app)/tasks/page.tsx"
+tags: [adr, frontend, tasks, evaluations, navigation]
+status: stable
+timestamp: "2026-12-21"
+sources:
+  - "web/src/app/(app)/tasks/page.tsx"
+  - "web/src/app/(app)/tasks/organization-work.tsx"
+  - "web/src/components/agent-traces.tsx"
+  - "web/src/lib/docs-targets.ts"
+  - "web/src/lib/docs-context.tsx"
+related:
+  - "okf/architectures/ui-lab-consoles.md"
+  - "okf/architectures/organizations.md"
+  - "okf/architectures/trace-data.md"
+  - "okf/architectures/in-app-docs.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-1106"
+  - "https://linear.app/standard-environments/issue/STA-1108"
+  - "https://linear.app/standard-environments/issue/STA-1109"
+  - "https://linear.app/standard-environments/issue/STA-1110"
+---
+
+# ADR-0072: Evaluations sidebar navigation and category views on /tasks
+
+Agreed in [STA-1106](https://linear.app/standard-environments/issue/STA-1106) on 2026-12-21. Implemented across [STA-1108](https://linear.app/standard-environments/issue/STA-1108), [STA-1109](https://linear.app/standard-environments/issue/STA-1109), and [STA-1110](https://linear.app/standard-environments/issue/STA-1110).
+
+## Context
+
+`/tasks` (**Evaluations**) currently stacks six distinct surfaces inside one vertically scrolling container: **My benchmarks**, **Shared with me**, **My organization** (both teammates' benchmarks and teammates' tasks), **Drafts**, **Agent traces**, **Forks**, and **Tasks**, plus inline creation forms and cross-table run selection. Because every surface competed for vertical space, `Drafts`, `Forks`, and `Tasks` were capped to four visual rows with `FourRowScroll` and `Collapse`/`Expand` controls (`#2167`), leaving no room to add upcoming **Evals** and **Workflows** workspaces.
+
+## Decision
+
+Keep the `/tasks` route and convert it into a `WorkspaceHeader` + left-sidebar + scrollable main-pane workspace driven by `?section=` and `?tab=` query parameters, mirroring `/settings` (`settings-sections.ts`, `settings-surface.tsx`) and `replaceUrl` (`web/src/lib/url-view.ts`):
+
+1. **Four-item left sidebar** (ordered top to bottom):
+   - **My benchmarks** (`benchmarks`, default on `/tasks`) — shows the benchmark count badge and hosts **My benchmarks**, conditional **Shared with me** (`?tab=shared`), and conditional **My organization** benchmarks (`?tab=organization`).
+   - **Tasks** (`?section=tasks`) — shows the authored-task count badge and consolidates **Tasks** (default), **Drafts** (`?tab=drafts`), **Forks** (`?tab=forks`), and conditional **My organization** tasks (`?tab=organization`) into a `role="tablist"` sub-tab bar inside the pane.
+   - **Evals** (`?section=evals`) — no count badge; remains blank for future eval management.
+   - **Workflows** (`?section=workflows`) — no count badge; remains blank for most callers and hosts conditional **Agent traces** (`AgentTraces`) when the `trace-to-skill` switch opens it for the caller.
+2. **Category-aligned placement and scoped reads**:
+   - Split `OrganizationWork` (`web/src/app/(app)/tasks/organization-work.tsx`) around one shared `useSharedOrganization` hook into `OrganizationBenchmarks` (under **My benchmarks**) and `OrganizationTasks` (under **Tasks**), preserving zero reads for accounts not in a shared organization.
+   - Scope section-specific queries (`useSharedBenchmarks`, `OrganizationBenchmarks`, `useDraftList`, `usePersonNames`, `OrganizationTasks`, `AgentTraces`) to their owning section while keeping header/sidebar counts on the shared shell.
+3. **Preserved shared shell state**:
+   - Keep `IdentityTasksSurface` mounted (keyed only by `identity.userId`) across `?section=` and `?tab=` switches so `+ New task`, `Create custom benchmark`, `creatingAny` mutual exclusion, and cross-table `SelectionRun` picks spanning **Tasks** and **Forks** persist without aborting in-flight creates or launches.
+   - Remove the `/tasks`-only `FourRowScroll` caps and `SectionHeaderBar` collapse toggles once `Tasks`, `Drafts`, `Forks`, and `My organization` tasks live in separate full-height sub-tabs (preserving sticky headers, `Tasks` infinite scroll, and `Forks` / `My organization` pagination).
+4. **Layout frame & in-app docs parity**:
+   - Outer shell obeys `web/src/components/layout-frames.test.ts` (`overflow-clip`, `min-h-0`, `min-w-0`, explicit `grid-cols-1`, responsive horizontal strip below `md` and `220px` left rail on `md+`).
+   - Extend `DocsProvider.showInApp` (`web/src/lib/docs-context.tsx`) to navigate on `?tab=` changes alongside `?section=` changes on the same pathname, leaving `DOCS_TARGETS[].view` exclusively for `CUSTOM_BENCHMARK_VIEWS`, and bind `tasks-custom-benchmarks`, `tasks-table`, `tasks-forks`, and `tasks-agent-traces` to their respective `?section=` / `?tab=` URLs.
+
+## Alternatives Considered
+
+- **Separate App Router sub-routes (`/tasks/benchmarks`, `/tasks/drafts`, `/tasks/forks`, `/tasks/evals`, `/tasks/workflows`)**: rejected because it forces route rewrites, redirects, and shared layout state gymnastics to preserve cross-table `SelectionRun` selections across `Tasks` and `Forks`, whereas `/tasks?section=&tab=` retains the existing `/tasks` URL and matches `/settings` with minimal code.
+- **Nested child links for `Drafts` and `Forks` directly inside the left sidebar**: rejected to keep the sidebar strictly four top-level categories matching the mockup while consolidating `Tasks`, `Drafts`, `Forks`, and org tasks inside the `Tasks` pane.
+- **Keeping `My organization` combined under `My benchmarks` or adding extra sidebar rows for `Shared with me` / `My organization` / `Agent traces`**: rejected because each item belongs in its functional category (`Shared with me` and org benchmarks under **My benchmarks**; org tasks under **Tasks**; `Agent traces` under **Workflows**), keeping the sidebar clean and predictable.
