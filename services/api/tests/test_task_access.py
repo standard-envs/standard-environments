@@ -24,7 +24,7 @@ from ge_api.services.task_access import (
     visible_to,
 )
 from ge_api.services.task_capabilities import read_task_capabilities
-from ge_core.models.task import SHARE_SCOPED, TaskProvenance
+from ge_core.models.task import SHARE_SCOPED, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 
@@ -141,8 +141,6 @@ async def test_read_task_capabilities_projects_gate_spend_separately() -> None:
             """Return execution permission for the capability projection."""
             return True
 
-    from ge_core.models.task import TaskVisibility
-
     session = _Session()
     author = Principal(user_id="author-1", role=Role.CONTRIBUTOR)
     other = Principal(user_id="other-1", role=Role.CONTRIBUTOR)
@@ -247,7 +245,11 @@ def test_visible_to_and_runnable_to_distinguish_read_and_edit_grants() -> None:
 
     read_branches = [_compile(part) for part in read_clause.clauses]
     run_branches = [_compile(part) for part in run_clause.clauses]
-    assert len(read_branches) == 8
+    assert "tasks.visibility = 'public_fork'" in read_branches
+    assert len(read_branches) == 9
+    assert "public_fork" not in _compile(run_clause)
+    assert "public_fork" not in _compile(visible_to(None))
+    assert "public_fork" not in _compile(visible_to(None, benchmark_id=uuid4()))
     assert len(run_branches) == 7
     scoped = ", ".join(f"'{value}'" for value in sorted(SHARE_SCOPED))
     _assert_contributor_common_branches(read_branches, scoped)
@@ -270,3 +272,15 @@ def test_visible_to_and_runnable_to_distinguish_read_and_edit_grants() -> None:
         for branch in run_branches
     )
     assert not any("task_run_returns" in branch for branch in run_branches)
+
+
+def test_public_fork_of_a_reference_does_not_grant_gate_spend() -> None:
+    """Forks inherit reference provenance, but publication grants read access only."""
+    task = Task(
+        contributor_id="owner",
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        forked_from_digest="sha256:" + "a" * 64,
+        visibility=TaskVisibility.PUBLIC_FORK,
+    )
+    assert not may_run_task(Principal(user_id="viewer", role=Role.CONTRIBUTOR), task)
+    assert may_run_task(Principal(user_id="owner", role=Role.CONTRIBUTOR), task)

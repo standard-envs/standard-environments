@@ -10,6 +10,13 @@ sources:
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/services/task_access.py"
+  - "services/api/src/ge_api/services/visibility.py"
+  - "services/api/src/ge_api/services/task_keys.py"
+  - "services/api/migrations/versions/20261221_public_fork.py"
+  - "web/src/contracts/index.ts"
+  - "web/src/data/authoring-client.ts"
+  - "web/src/data/client.ts"
+  - "web/src/app/(app)/tasks/[id]/workbench.tsx"
   - "services/api/src/ge_api/services/review.py"
   - "web/src/components/fork-dialog.tsx"
 related:
@@ -58,8 +65,42 @@ let a recipient fork the task.
 Fork to edit, the fork dialog and `se task fork` show a refusal from the
 creation policy as the server words it; see ADR-0031.
 
+## Publishing one version
+
+Open a private fork in the workbench and choose **Publish fork**. Anyone
+signed in can find that version through task search and read it, including
+its files. **Unpublish fork** removes this catalog grant. Publication gives
+no editing or execution rights. Forking the version requires a separate
+right to run it. To edit a published version through the private save
+flow, unpublish it first. A new fork version starts private.
+
+`PATCH /tasks/{task_id}/visibility` locks the version and checks its
+contributor and parent digest before moving between `private` and
+`public_fork`. Even an operator needs to own the version. A hidden task
+returns 404. A visible task returns 403 for an unauthorized change, a
+missing fork parent digest, a move directly between publication and a
+different sharing state, or a missing security approval on publication.
+The task list and workspace clients both decode `public_fork` using
+`TASK_VISIBILITIES`. The database enforces lineage. Revision `c2ecf5e0a471` adds the label
+and updates the [stored read keys](../architectures/zero-display-sync.md).
+
+These rules apply across Docker, GKE and GCP Batch. The grant creates
+no benchmark membership or public-site listing and exposes no run results.
+Unpublishing preserves the following independent access paths.
+
+- The contributor and platform operators can still read the version.
+- Shared organization members and named benchmark recipients retain their
+  access, subject to generated-task security approval. A benchmark owner
+  also holds the stored benchmark key for approved members.
+- A live published benchmark opens its approved members to signed-in
+  readers. A separate site listing can show its members to visitors.
+- Returning runs to a still-curated parent lets signed-in users read the
+  fork and can make completed graded runs visible to visitors.
+
+Direct task shares apply in share-scoped states. Returning to private
+leaves those grants dormant. Publication leaves benchmark calculations,
+review outcomes and marketplace listings unchanged.
+
 ## Open work
 
-This change enforces the private start. Checking billing setup at creation
-and giving the fork owner control over subsequent publication remain open.
-Existing publication, membership edits and run returns keep their own rules.
+Checking billing setup at fork creation remains open.

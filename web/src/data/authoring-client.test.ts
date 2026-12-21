@@ -238,9 +238,10 @@ it("carries the gate's rung rewards and canary for the task page's gate section"
 });
 
 it.each([
-  { version: 1, latest_version: 4, can_update: true },
-  null,
-])("identifies a fork even when its origin data is %j", async (origin) => {
+  ["private", { version: 1, latest_version: 4, can_update: true }],
+  ["private", null],
+  ["public_fork", null],
+] as const)("identifies a %s fork even when its origin data is %j", async (visibility, origin) => {
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(
@@ -248,7 +249,7 @@ it.each([
         task: {
           task_id: TASK_ID, org: "dev-contributor", name: "ledger-fork", version: 2,
           digest: `sha256:${"a".repeat(64)}`, state: "draft", provenance: "contributed",
-          visibility: "private", contributor_id: "dev-contributor", title: "Ledger",
+          visibility, contributor_id: "dev-contributor", title: "Ledger",
           domain: null, task_format_version: "1.4", profile_version: null, app_slugs: [],
           created_at: "2026-11-14T12:00:00Z", validity_gate: null,
           author_run_status: "not_applicable",
@@ -269,6 +270,7 @@ it.each([
   const { task } = await loadTaskPreviewWorkspace(TASK_ID);
 
   expect(task.isFork).toBe(true);
+  expect(task.visibility).toBe(visibility);
   expect(task.forkOrigin).toEqual(origin ? { version: 1, latestVersion: 4, canUpdate: true } : null);
 });
 

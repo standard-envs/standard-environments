@@ -1,0 +1,25 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/fork-e-publish"
+  at: "2026-12-21T21:02:15.280464Z"
+  kind: reread
+  status: pass
+  method: "Compared the hand-written feature description and site heading with ADR-0033 and the llms.txt landing checks."
+  details: "The custom benchmark section distinguishes publication to signed-in readers from running or copying the fork."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/fork-e-publish"
+  at: "2026-12-21T21:02:17.733024Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for private forks, publication and task visibility in dependents of the catalog and Zero notes. Checked the builder catalog paragraph. Did not reread campaign mechanics, other builder sections or historical Zero measurements."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/fork-e-publish"
+  at: "2026-12-21T21:02:17.733024Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for private forks, publication and task visibility in dependents of the catalog and Zero notes. Checked the builder catalog paragraph. Did not reread campaign mechanics, other builder sections or historical Zero measurements."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/fork-e-publish"
+  at: "2026-12-21T21:02:17.733024Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for private forks, publication and task visibility in dependents of the catalog and Zero notes. Checked the builder catalog paragraph. Did not reread campaign mechanics, other builder sections or historical Zero measurements."
