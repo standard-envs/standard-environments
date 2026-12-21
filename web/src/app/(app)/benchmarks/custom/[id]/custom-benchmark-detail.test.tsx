@@ -171,6 +171,11 @@ async function readyDefinitions(userId = identityStore.PRESETS.contributor.userI
   await act(async () => { markReady(); });
 }
 
+/** Confirm the stream covers both Run scores subjects before answering the first read. */
+async function readyScores() {
+  expect(streamSubjects()).toEqual(expect.arrayContaining(["scores", `user_runs:${identityStore.PRESETS.contributor.userId}`]));
+  await act(/** Admit the requested subjects together. */ async () => { markReady(); });
+}
 
 it("heads a Multiple benchmark with every domain and every capability, joined", async () => {
   serve([member(1)]);
@@ -1052,6 +1057,7 @@ it.each(Object.keys(SHOWN_BY_VIEW))("shows its %s view while access is being re-
   const appeared = watchForText("Checking access");
   await withdrawStoredRow(opened);
   await opened.user.click(screen.getByRole("tab", { name: new RegExp(`^${tab}`) }));
+  if (tab === "Run scores") await readyScores();
   await waitFor(SHOWN_BY_VIEW[tab]);
   expect(appeared()).toBe(false);
 });
@@ -2033,6 +2039,7 @@ it("shows a Run scores tab that reads the rounds and mirrors ?view=scores", asyn
   renderDetail();
 
   await user.click(await screen.findByRole("tab", { name: "Run scores" }));
+  await readyScores();
 
   expect(await screen.findByText(/No scored runs yet/)).toBeVisible();
   expect(window.location.search).toBe("?view=scores");
@@ -2054,6 +2061,8 @@ it("opens on the Run scores tab when the URL asks for it", async () => {
   });
 
   renderDetail("scores");
+  await screen.findByRole("tab", { name: "Run scores" });
+  await readyScores();
 
   expect(await screen.findByText(/No scored runs yet/)).toBeVisible();
   expect(screen.getByRole("tab", { name: "Run scores" })).toHaveAttribute(
@@ -2101,6 +2110,7 @@ it("leaves the tab that replaces a kept-mounted Prompts workspace to time itself
   await user.click(await screen.findByRole("tab", { name: "Prompts" }));
   await waitFor(() => expect(loads().map((load) => load.view)).toEqual(["tasks", "prompts"]));
   await user.click(screen.getByRole("tab", { name: "Run scores" }));
+  await readyScores();
   await act(async () => { await Promise.resolve(); });
   expect(loads().map((load) => load.view)).toEqual(["tasks", "prompts"]);
 
