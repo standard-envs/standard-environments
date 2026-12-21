@@ -871,6 +871,10 @@ stops and disables the old timer before checkout, removes its links, and links t
 one-shot service when present. No timer starts it. The healer dispatches CI, Build images
 or landing deploys, not Migrate; the hourly schedule, a release or a dispatch starts
 Migrate (ADR-0028). A Migrate run waiting for review is not repaired by the healer.
+The healer and release share `~/.local/state/ge/healer.lock`; the release waits up to
+four minutes before changing its worktree and holds the lock until the service is linked.
+During timer retirement, the release also stops the old unlocked service. If that stop
+interrupts a sent repair before its marker is written, a later explicit run can repeat it.
 
 The healer acts only when `main`'s tip has a green push CI by actor `130847618` and no
 CI or Build run is still moving. A run counts as moving while a job is unfinished, it waits

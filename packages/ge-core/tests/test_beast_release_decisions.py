@@ -14,7 +14,10 @@ COMMIT = "a" * 40
 
 MOCKS = r"""
 mkdir() { :; }
-flock() { printf 'flock <%s>\n' "$*" >>"$TEST_LOG"; }
+flock() {
+  printf 'flock <%s>\n' "$*" >>"$TEST_LOG"
+  [[ "$*" != '-w 240 8' || "${TEST_HEALER_LOCK_FAIL:-}" != 1 ]]
+}
 sed() {
   case "$*" in
     *GE_TEMPORAL__ENDPOINT*) printf '%s\n' 'temporal.example:7233' ;;
@@ -71,8 +74,11 @@ systemctl() {
       fi
       cat "$GE_RELEASE_STATE/release-pending" >>"$TEST_LOG" ;;
     *'show -p NRestarts'*) printf '0\n' ;;
+    *'show -p LoadState'*) printf '%s\n' "${TEST_HEALER_LOAD:-loaded}" ;;
     *'is-active --quiet ge-release-healer.timer'*)
       [[ "${TEST_TIMER_ACTIVE:-1}" == 1 ]] ;;
+    *'is-active --quiet ge-release-healer.service'*)
+      [[ "${TEST_HEALER_STATE:-active}" == active ]] ;;
     *'restart ge-dataset-orchestrator'*)
       [[ "${TEST_RESTART_FAIL:-}" != 1 ]] || return 1 ;;
     *'is-active --quiet ge-dataset-orchestrator'*)
@@ -357,9 +363,82 @@ def test_release_retires_an_installed_healer_timer(release_box, tmp_path: Path) 
     calls = log.read_text()
     assert "systemctl <--user stop ge-release-healer.timer>" in calls
     assert "systemctl <--user disable ge-release-healer.timer>" in calls
+    assert (
+        calls.index("systemctl <--user stop ge-release-healer.timer>")
+        < calls.index("systemctl <--user stop ge-release-healer.service>")
+        < calls.index("checkout --quiet --detach")
+    )
     assert "enable --now ge-release-healer.timer" not in calls
     assert f"systemctl <--user link {healer}.service>" in calls
     assert not (units / "ge-release-healer.timer").is_symlink()
+
+
+def test_release_locks_healer_before_checkout(release_box, tmp_path: Path) -> None:
+    """The release holds the healer lock before changing the shared worktree."""
+    _, log, run = release_box
+    state = tmp_path / "home/.local/state/ge"
+    state.mkdir(parents=True)
+
+    result = run("", GE_RELEASE_STATE=str(state))
+
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    assert (state / "healer.lock").exists()
+    assert calls.index("flock <-w 240 8>") < calls.index("checkout --quiet --detach")
+
+
+def test_healer_service_uses_release_state_lock() -> None:
+    """The oneshot acquires the same lock file as the release."""
+    unit = (ROOT / "infra/beast/ge-release-healer.service").read_text()
+    assert (
+        "ExecStart=/usr/bin/flock %h/.local/state/ge/healer.lock "
+        "%h/ge-release/.venv/bin/python scripts/release_healer.py"
+    ) in unit
+
+
+def test_healer_lock_timeout_leaves_checkout_untouched(release_box) -> None:
+    """A release cannot mutate its worktree without the healer lock."""
+    _, log, run = release_box
+
+    result = run("", TEST_HEALER_LOCK_FAIL="1")
+
+    assert result.returncode != 0
+    assert "checkout --quiet --detach" not in log.read_text()
+
+
+def test_release_stops_an_activating_legacy_healer(release_box, tmp_path: Path) -> None:
+    """An old oneshot still starting must stop before checkout."""
+    _, log, run = release_box
+    timer = tmp_path / "timer"
+    timer.touch()
+    units = tmp_path / "config/systemd/user"
+    units.mkdir(parents=True)
+    (units / "ge-release-healer.timer").symlink_to(timer)
+
+    result = run(
+        "", XDG_CONFIG_HOME=str(tmp_path / "config"), TEST_HEALER_STATE="activating"
+    )
+
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    assert calls.index(
+        "systemctl <--user stop ge-release-healer.service>"
+    ) < calls.index("checkout --quiet --detach")
+
+
+def test_release_skips_a_missing_legacy_healer(release_box, tmp_path: Path) -> None:
+    """A timer link without a service does not block retirement."""
+    _, log, run = release_box
+    units = tmp_path / "config/systemd/user"
+    units.mkdir(parents=True)
+    (units / "ge-release-healer.timer").symlink_to(tmp_path / "missing")
+
+    result = run(
+        "", XDG_CONFIG_HOME=str(tmp_path / "config"), TEST_HEALER_LOAD="not-found"
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "systemctl <--user stop ge-release-healer.service>" not in log.read_text()
 
 
 def test_release_disables_an_inactive_healer_timer(release_box, tmp_path: Path) -> None:

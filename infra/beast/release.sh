@@ -166,12 +166,21 @@ checkout="${GE_CHECKOUT:-${HOME}/Projects/general-environments}"
 worktree="${GE_RELEASE_WORKTREE:-${HOME}/ge-release}"
 
 git -C "${checkout}" fetch --quiet origin
+# Serialize the release with healer units that use healer.lock.
+exec 8>"${state}/healer.lock"
+flock -w 240 8
 # Retire the old timer before checkout removes the linked unit file.
 units="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
 timer="${units}/ge-release-healer.timer"
 if [[ -e "${timer}" || -L "${timer}" || -L "${units}/timers.target.wants/ge-release-healer.timer" ]]; then
   if systemctl --user is-active --quiet ge-release-healer.timer; then
     systemctl --user stop ge-release-healer.timer
+  fi
+  # Review note: the old unit did not take healer.lock; stopping it can interrupt
+  # a sent repair before its marker, so a later explicit run may repeat it.
+  healer_load="$(systemctl --user show -p LoadState --value ge-release-healer.service)"
+  if [[ "${healer_load}" != not-found ]]; then
+    systemctl --user stop ge-release-healer.service
   fi
   if [[ -e "${timer}" ]]; then
     systemctl --user disable ge-release-healer.timer
@@ -222,5 +231,7 @@ elif [[ -L "${units}/ge-release-healer.service" ]]; then
   fi
   systemctl --user daemon-reload
 fi
+flock -u 8
+exec 8>&-
 # Every step passed, so nothing is pending any more.
 rm -f "${pending}"
