@@ -16,7 +16,9 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.services.evaluation_config import (
+    API_PROXY_PROVIDER,
     JUDGE_ENV_NAMES,
+    LEGACY_PROXY_NAME_PREFIX,
     UnrecordedReason,
     configuration_columns,
     configuration_credential_source,
@@ -66,8 +68,8 @@ async def backfill_evaluation_configs(
     after: UUID | None = None,
     trial_id: UUID | None = None,
 ) -> EvaluationConfigBackfillReport:
-    """Populate missing trial configuration identities, and re-prove a regrade proven
-    under a credential source other than its source agent job's, in stable pages."""
+    """Populate missing trial configuration identities, and re-prove a misstamped
+    regrade or a proxied record under the old `proxy-` model name, in stable pages."""
     regrade, source = sa.orm.aliased(JobSubmission), sa.orm.aliased(JobSubmission)
     # Asked to clear a selected regrade that fails re-proof (PR 1441): none can.
     # Ingest now writes a regrade under this same source, so only rows from before
@@ -85,6 +87,13 @@ async def backfill_evaluation_configs(
             != sa.cast(source.credential_source, sa.Text)
         )
     )
+    # A proxied record from before proxied models kept their own name.
+    legacy_proxy_name = sa.and_(
+        Trial.evaluation_config["model_provider"].astext == API_PROXY_PROVIDER,
+        Trial.evaluation_config["model_name"].astext.startswith(
+            LEGACY_PROXY_NAME_PREFIX, autoescape=True
+        ),
+    )
     query = (
         sa.select(Trial)
         .where(
@@ -94,6 +103,7 @@ async def backfill_evaluation_configs(
                     Trial.evaluation_config_digest.is_(None),
                 ),
                 misstamped,
+                legacy_proxy_name,
             )
         )
         .order_by(Trial.trial_id)

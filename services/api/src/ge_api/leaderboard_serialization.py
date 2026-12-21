@@ -61,6 +61,9 @@ def public_configuration(
         public_document["model_load_settings"] = published_load_settings(
             document["model_load_settings"]
         )
+    if document.get("api_proxy"):
+        # Keeps a proxied round apart from a direct one of the same model.
+        public_document["api_proxy"] = document["api_proxy"]
     return DatasetLeaderboardConfigurationRead.model_validate(
         {
             "digest": public_evaluation_configuration_digest(public_document),

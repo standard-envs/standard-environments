@@ -4552,6 +4552,8 @@ class EvaluationConfigurationRead(BaseModel):
     model_parameters: dict[str, float | int] | None = None
     #: A Studio model's KV cache type and extra arguments, when its load set either.
     model_load_settings: dict[str, str | list[str]] | None = None
+    #: A proxied run's roles (`agent`, `judge`, `agent+judge`) and the model's provider.
+    api_proxy: dict[str, str] | None = None
     harness: str
     harness_version: str
     reasoning_effort: str
@@ -4585,6 +4587,8 @@ class DatasetLeaderboardConfigurationRead(BaseModel):
     model_parameters: dict[str, float | int] | None = None
     #: A Studio model's KV cache type and extra arguments, when its load set either.
     model_load_settings: dict[str, str | list[str]] | None = None
+    #: A proxied run's roles and the model's provider, as the trial record keeps them.
+    api_proxy: dict[str, str] | None = None
     harness: str
     harness_version: str
     reasoning_effort: str

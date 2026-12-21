@@ -2485,15 +2485,25 @@ def test_proxy_identity_cannot_join_the_claimed_vendor_round() -> None:
     vendor = resolved_config(trial)
     assert vendor is not None
     setups = {vendor[1]}
-    for agent, judge in ((True, False), (False, True), (True, True)):
+    roles = {
+        (True, False): "agent",
+        (False, True): "judge",
+        (True, True): "agent+judge",
+    }
+    for (agent, judge), role in roles.items():
         result = resolved_config(trial, agent_proxy=agent, judge_proxy=judge)
         assert result is not None
         model, digest = result
         assert model["model_provider"] == "api-proxy"
-        assert "proxy" in model["model_name"]
-        assert vendor[0]["model_name"] in model["model_name"]
+        # The model keeps its own name, as every page shows it; the roles stand apart.
+        assert model["model_name"] == vendor[0]["model_name"]
+        assert model["api_proxy"] == {
+            "roles": role,
+            "provider": vendor[0]["model_provider"],
+        }
         setups.add(digest)
     assert len(setups) == 4
+    assert "api_proxy" not in vendor[0]
 
 
 @pytest.mark.parametrize(
@@ -2560,7 +2570,8 @@ def test_antigravity_proxy_uses_the_recorded_cli_protocol(override):
     assert result is not None
     record, digest = result
     assert record["model_provider"] == "api-proxy"
-    assert record["model_name"] == "proxy-agent/openai/gpt-5"
+    assert record["model_name"] == "gpt-5"
+    assert record["api_proxy"] == {"roles": "agent", "provider": "openai"}
     assert digest
     trial["agent_info"]["model_info"]["name"] = "other"
     assert resolved_config(trial, agent_proxy=True) is None

@@ -1796,8 +1796,8 @@ def public_evaluation_configuration(
     # A run's configurations are read by everyone who may see the run.
     load_settings = published_load_settings(public_document["model_load_settings"])
     public_document["model_load_settings"] = load_settings or None
-    for frozen_key in ("model_parameters", "model_load_settings"):
-        # Only a self-hosted run froze any; absent keeps other digests as they were.
+    for frozen_key in ("model_parameters", "model_load_settings", "api_proxy"):
+        # Only a self-hosted or proxied run has these; absent keeps other digests.
         if public_document[frozen_key] is None:
             del public_document[frozen_key]
     return configuration.model_copy(
