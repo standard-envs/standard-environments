@@ -8,6 +8,7 @@ import hashlib
 import io
 import logging
 import os
+import random
 import shutil
 import stat
 import tarfile
@@ -97,6 +98,8 @@ _logger = logging.getLogger(__name__)
 _StagingDelete = Literal["deleted", "gone", "refused"]
 _TIMEOUT = 30.0
 _MAX_ATTEMPTS = 4
+#: Full-jitter backoff base; the ceiling doubles per attempt from here.
+_BACKOFF_BASE_SECONDS = 0.05
 #: Cloud Storage JSON batch limit: https://docs.cloud.google.com/storage/docs/batch
 _GCS_BATCH_SIZE = 100
 #: Provider 5xx/429 plus the transport failures `retry=None` stops the client retrying
@@ -115,6 +118,12 @@ TRANSIENT_ERRORS = (
     requests.exceptions.Timeout,
 )
 _T = TypeVar("_T")
+
+
+def _backoff_delay(attempt: int) -> float:
+    """Full-jitter backoff over the exponential ceiling, so concurrent retries
+    do not re-trip a burst filter in lockstep (2026-12-21)."""
+    return random.uniform(0, _BACKOFF_BASE_SECONDS * (2**attempt))
 
 
 def _transient(error: BaseException) -> bool:
@@ -491,7 +500,7 @@ class GcsStorage:
             except Exception as exc:
                 if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
-                time.sleep(0.05 * (2**attempt))
+                time.sleep(_backoff_delay(attempt))
 
     @property
     def _active_uploads(self) -> SharedUploads:
@@ -523,7 +532,7 @@ class GcsStorage:
             except Exception as exc:
                 if not _transient(exc) or attempt + 1 == attempts:
                     raise
-                await asyncio.sleep(0.05 * (2**attempt))
+                await asyncio.sleep(_backoff_delay(attempt))
         raise AssertionError("unreachable retry state")
 
     async def _finish_on_cancel(self, operation: Coroutine[Any, Any, _T]) -> _T:
@@ -1074,7 +1083,7 @@ class GcsStorage:
             except Exception as exc:
                 if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
-                time.sleep(0.05 * (2**attempt))
+                time.sleep(_backoff_delay(attempt))
         raise AssertionError("unreachable retry state")
 
     def open_reader(
@@ -1569,7 +1578,7 @@ class GcsStorage:
             except Exception as exc:
                 if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
-                time.sleep(0.05 * (2**attempt))
+                time.sleep(_backoff_delay(attempt))
         # The reloaded handle carries its generation, so every range is read from it.
         what = f"staged upload {name} at the version first read"
         reader = _OneGeneration(
