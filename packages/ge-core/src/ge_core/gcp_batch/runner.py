@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Protocol, TypeGuard
+from typing import Any, Protocol, TypeGuard, cast
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -44,12 +44,12 @@ from ge_cli_core.harbor.safe_read import (
     resolve_chosen_root,
 )
 from ge_cli_core.scrubber import Scrubber, scrub_materials
-from ge_cli_core.task_layout import step_compose_files
+from ge_cli_core.task_path import TaskPath
 from ge_core.adapters.local_runner import (
     LocalHarborRunner,
     _credential_bearing,
     _runner_state_event,
-    compose_interpolation_env,
+    compose_interpolation_layers,
 )
 from ge_core.bundle import bundle_path, materialise_bundle, skill_reference_parts
 from ge_core.filesystem_events import _AsyncTreeChanges
@@ -419,20 +419,75 @@ def _norm_platform(platform: str | None) -> str:
     return _canonical_platform(platform) or CENTRAL_REGISTRY_PLATFORM
 
 
+class _HostConfinedTaskPath:
+    """Host-owned, link-free `TaskPath` view over *root* for `executed_build_roles`."""
+
+    def __init__(self, root: Path, current: Path | None = None) -> None:
+        """Bind confinement *root* and optional child path *current*."""
+        self._root = root
+        self._path = root if current is None else current
+
+    def __truediv__(self, other: str) -> _HostConfinedTaskPath:
+        """Return a confined child view under the same root."""
+        return _HostConfinedTaskPath(self._root, self._path / other)
+
+    def is_dir(self) -> bool:
+        """True iff every component from root to self is a host-owned directory."""
+        try:
+            parts = self._path.relative_to(self._root).parts
+        except ValueError:
+            return False
+        if any(not part or part in {".", ".."} or "\x00" in part for part in parts):
+            return False
+        euid = os.geteuid()
+        try:
+            cur_fd = _open_dir_nofollow(
+                os.fspath(self._root), path=self._path, label=f"root {self._root}"
+            )
+        except OSError:
+            return False
+        try:
+            if os.fstat(cur_fd).st_uid != euid:
+                return False
+            for part in parts:
+                nxt_fd = _open_dir_nofollow(
+                    part, path=self._path, label=part, dir_fd=cur_fd
+                )
+                os.close(cur_fd)
+                cur_fd = nxt_fd
+                if os.fstat(cur_fd).st_uid != euid:
+                    return False
+            return True
+        except OSError:
+            return False
+        finally:
+            os.close(cur_fd)
+
+    def is_file(self) -> bool:
+        """True iff self is a host-owned, link-free regular file under root."""
+        fd = _open_host_owned_confined_fd(self._path, root=self._root)
+        if fd is None:
+            return False
+        os.close(fd)
+        return True
+
+
 def _task_direct_ar_targets(
     task_root: Path,
     *,
     phase: BatchPhase | None = None,
     verifier_disabled: bool = False,
     env: Mapping[str, str] | None = None,
+    service_env: Mapping[str, str] | None = None,
     volumes_only: bool = False,
 ) -> set[tuple[str, str | None]]:
     """Direct full-digest AR `(ref, compose_platform)` pairs active for *phase*;
     when *volumes_only* is True, collect only Compose `type: image` mounts."""
     from ge_core.harbor.image_sources import (
         EXECUTED_COMPOSE_FILE,
+        executed_build_roles,
         parse_compose,
-        prebuilt_role_images,
+        step_verifier_roles,
     )
 
     found: set[tuple[str, str | None]] = set()
@@ -443,9 +498,6 @@ def _task_direct_ar_targets(
     task_toml_text = _read_host_owned_evidence_text(
         resolved_root / "task.toml", root=resolved_root
     )
-    task_toml_bytes: bytes | None = (
-        task_toml_text.encode("utf-8") if task_toml_text is not None else None
-    )
     raw: dict[str, Any] | None = None
     if task_toml_text is not None:
         with suppress(tomllib.TOMLDecodeError):
@@ -455,43 +507,63 @@ def _task_direct_ar_targets(
     include_environment, include_verifier = _active_direct_ar_roles(
         raw, phase=phase, verifier_disabled=verifier_disabled
     )
-    if raw is not None and not volumes_only:
-        for role, ref in prebuilt_role_images(raw).items():
+    # Harbor executes only `docker-compose.yaml` for roles in `executed_build_roles`.
+    compose_paths: list[Path] = []
+    if raw is not None:
+        confined = cast(TaskPath, _HostConfinedTaskPath(resolved_root))
+        executed_roles = executed_build_roles(confined, raw)
+        seen_roles: set[str] = set()
+        for role, config in executed_roles:
+            seen_roles.add(role)
             if role == "environment" and not include_environment:
                 continue
             if role != "environment" and not include_verifier:
                 continue
-            if _is_pinned_ref(ref) and registry_region_for(ref) is not None:
-                found.add((ref, None))
-    # Harbor executes only `docker-compose.yaml`; skip unused `.yml` siblings.
-    compose_paths: list[Path] = []
-    if include_environment:
+            if not volumes_only:
+                ref = config.get("docker_image")
+                if (
+                    isinstance(ref, str)
+                    and _is_pinned_ref(ref)
+                    and registry_region_for(ref) is not None
+                ):
+                    found.add((ref, None))
+            compose_paths.append(resolved_root / role / EXECUTED_COMPOSE_FILE)
+        if include_verifier and not volumes_only:
+            # Separate step verifiers with an explicit docker_image need no folder.
+            for role, config in step_verifier_roles(raw):
+                if role in seen_roles:
+                    continue
+                ref = config.get("docker_image")
+                if (
+                    isinstance(ref, str)
+                    and _is_pinned_ref(ref)
+                    and registry_region_for(ref) is not None
+                ):
+                    found.add((ref, None))
+    elif include_environment:
         compose_paths.append(resolved_root / "environment" / EXECUTED_COMPOSE_FILE)
-    if include_verifier:
-        compose_paths.append(resolved_root / "tests" / EXECUTED_COMPOSE_FILE)
-        steps = (
-            step_compose_files(task_toml_bytes) if task_toml_bytes is not None else ()
-        )
-        if steps:
-            compose_paths.extend(
-                resolved_root / name
-                for name in steps
-                if Path(name).name == EXECUTED_COMPOSE_FILE
-            )
     seen_paths: set[Path] = set()
-    base_env = env or {}
+    child_env = dict(env or {})
+    overlay_env = {
+        k: ("1" if _credential_bearing(v) else v)
+        for k, v in (service_env or {}).items()
+        if isinstance(k, str) and k and isinstance(v, str)
+    }
+    default_env = {**child_env, **overlay_env}
     env_compose_path = resolved_root / "environment" / EXECUTED_COMPOSE_FILE
     task_env: dict[str, str] | None = None
     if raw is not None:
         env_table = raw.get("environment")
         declared_env = env_table.get("env") if isinstance(env_table, Mapping) else None
         if isinstance(declared_env, Mapping) and declared_env:
-            task_env = dict(base_env)
+            task_env = dict(child_env)
             for k, v in declared_env.items():
                 if not isinstance(k, str) or not k or not isinstance(v, str):
                     continue
-                resolved_val = _resolve_compose_image_interpolation(v, base_env)
+                resolved_val = _resolve_compose_image_interpolation(v, child_env)
                 task_env[k] = "1" if _credential_bearing(resolved_val) else resolved_val
+            # Match GuardedDockerEnvironment._compose_env_vars: service_env wins last.
+            task_env.update(overlay_env)
     for compose_path in compose_paths:
         if compose_path in seen_paths:
             continue
@@ -502,7 +574,7 @@ def _task_direct_ar_targets(
         path_env = (
             task_env
             if task_env is not None and compose_path == env_compose_path
-            else base_env
+            else default_env
         )
         with suppress(OSError, UnicodeDecodeError):
             doc = parse_compose(compose_text)
@@ -564,6 +636,7 @@ def _task_direct_ar_refs(
     phase: BatchPhase | None = None,
     verifier_disabled: bool = False,
     env: Mapping[str, str] | None = None,
+    service_env: Mapping[str, str] | None = None,
 ) -> set[str]:
     """Direct digest-pinned AR image refs active for *phase* in *task_root*."""
     return {
@@ -573,8 +646,34 @@ def _task_direct_ar_refs(
             phase=phase,
             verifier_disabled=verifier_disabled,
             env=env,
+            service_env=service_env,
         )
     }
+
+
+def _compose_interpolation_layers(
+    manifest: PhaseManifest,
+    secret: SecretPayload | None,
+    *,
+    spec: JobSpec | None = None,
+    container_cpus: int | None = None,
+    container_memory_mib: int | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Sanitized `(child_env, service_env)` from `local_runner`, never ambient
+    `os.environ` or raw secret values."""
+    resolved_spec = (
+        spec
+        if spec is not None
+        else _build_spec(manifest, manifest.harbor_job_config, secret)
+    )
+    return compose_interpolation_layers(
+        resolved_spec,
+        assume_egress_kernel_support=True,
+        container_cpus=container_cpus,
+        container_memory_mib=container_memory_mib,
+        base_env=base_env,
+    )
 
 
 def _compose_interpolation_env(
@@ -586,20 +685,17 @@ def _compose_interpolation_env(
     container_memory_mib: int | None = None,
     base_env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Sanitized Compose variables from `local_runner.compose_interpolation_env`,
+    """Sanitized Compose variables from `local_runner.compose_interpolation_layers`,
     never ambient `os.environ` or raw secret values."""
-    resolved_spec = (
-        spec
-        if spec is not None
-        else _build_spec(manifest, manifest.harbor_job_config, secret)
-    )
-    return compose_interpolation_env(
-        resolved_spec,
-        assume_egress_kernel_support=True,
+    child, service = _compose_interpolation_layers(
+        manifest,
+        secret,
+        spec=spec,
         container_cpus=container_cpus,
         container_memory_mib=container_memory_mib,
         base_env=base_env,
     )
+    return {**child, **service}
 
 
 def _open_host_owned_confined_fd(path: Path, *, root: Path) -> int | None:
@@ -802,6 +898,9 @@ def _has_ingest_before_commit(observations: object) -> bool:
     return any(item == "commit" for item in observations[first_ingest + 1 :])
 
 
+# Review note (PR 4230): STA-986 (Part 5A) ships these pure discovery and host-owned
+# reconciliation helpers; STA-988 (Part 5B) wires them into run_phase accounting
+# (`okf/architectures/two-vm-gcp-batch.md`).
 def _source_build_pull_plan(
     job_dir: Path,
     approved_refs: Collection[str],

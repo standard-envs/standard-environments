@@ -2344,7 +2344,7 @@ class LocalHarborRunner:
         return await asyncio.to_thread(self._collect_sync, handle)
 
 
-def compose_interpolation_env(
+def compose_interpolation_layers(
     spec: JobSpec,
     *,
     assume_egress_kernel_support: bool = False,
@@ -2352,9 +2352,9 @@ def compose_interpolation_env(
     container_memory_mib: int | None = None,
     bootstrap_env: Mapping[str, str] | None = None,
     base_env: Mapping[str, str] | None = None,
-) -> dict[str, str]:
-    """Sanitized Compose variables from Harbor's child allowlist and judge slice,
-    excluding ambient host keys outside Docker client names and raw secrets."""
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Return `(child_env, service_env)` sanitized for Compose interpolation so
+    callers can apply `[environment.env]` to child before merging service last."""
     if base_env is None:
         env = (
             dict(bootstrap_env)
@@ -2382,16 +2382,39 @@ def compose_interpolation_env(
         env[CONTAINER_CPUS_ENV] = str(container_cpus)
     if container_memory_mib:
         env[CONTAINER_MEMORY_ENV] = str(container_memory_mib)
+    service: dict[str, str] = {}
     with contextlib.suppress(UnsafeModelRoute):
         service_env = LocalHarborRunner._service_channel(
             LocalHarborRunner._verifier_channel(spec)
         ).env
         for key, value in service_env.items():
             if key in JOB_ENV_SELECTOR_NAMES and not _credential_bearing(value):
-                env[key] = value
+                service[key] = value
             else:
-                env[key] = "1" if value else ""
-    return env
+                service[key] = "1" if value else ""
+    return env, service
+
+
+def compose_interpolation_env(
+    spec: JobSpec,
+    *,
+    assume_egress_kernel_support: bool = False,
+    container_cpus: int | None = None,
+    container_memory_mib: int | None = None,
+    bootstrap_env: Mapping[str, str] | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Sanitized Compose variables from Harbor's child allowlist and judge slice,
+    excluding ambient host keys outside Docker client names and raw secrets."""
+    child, service = compose_interpolation_layers(
+        spec,
+        assume_egress_kernel_support=assume_egress_kernel_support,
+        container_cpus=container_cpus,
+        container_memory_mib=container_memory_mib,
+        bootstrap_env=bootstrap_env,
+        base_env=base_env,
+    )
+    return {**child, **service}
 
 
 def _pid_alive(pid: int) -> bool:

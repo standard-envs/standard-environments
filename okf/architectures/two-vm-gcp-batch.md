@@ -346,17 +346,18 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    priced (STA-998).
    `gcp_batch/runner.py` (STA-986) adds the pure discovery and host-owned evidence
    helpers upstream of `observed_layer_bytes` (with no NIC-cap helper). `_task_direct_ar_targets`
-   scans active roles (`_active_direct_ar_roles`, gating `AGENT` verifier roles on
-   `verifier_disabled` because graded-in-place `AGENT` jobs execute verifiers) in
-   `task.toml`, root `environment/`/`tests/` `docker-compose.yaml`, and only declared
-   step Compose paths from `step_compose_files` (never globbing undeclared `steps/*`,
-   and skipping sibling `.yml` files, profiled services, building services, and
-   `pull_policy` `never`/`build`, and restricting to `type: image` volumes when
-   `volumes_only=True`), resolving `${...}`/`$VAR` in a
-   single pass via `local_runner.compose_interpolation_env` (Docker client names,
-   safe selectors, limits, and masked service-channel presence flags; no ambient host
-   env or agent credentials) and keeping full-digest (`@sha256:<64-hex>`) strict AR
-   refs with platforms validated via `registry._requested_platform`.
+   derives executed roles from `image_sources.executed_build_roles` through a host-owned,
+   link-free `TaskPath` view (skipping unused `tests/`, shared verifiers, shared steps,
+   and undeclared `steps/*`, and gating `AGENT` verifier roles on `verifier_disabled`
+   via `_active_direct_ar_roles` because graded-in-place `AGENT` jobs execute verifiers;
+   skipping sibling `.yml` files, profiled services, building services, and `pull_policy`
+   `never`/`build`, and restricting to `type: image` volumes when `volumes_only=True`).
+   It resolves `${...}`/`$VAR` in a single pass via `local_runner.compose_interpolation_layers`
+   (explicit `(child_env, service_env)` mappings: Docker client names, safe selectors,
+   limits, and masked service-channel presence flags with no ambient host env or agent
+   credentials, applying `[environment.env]` to `child_env` before overlaying `service_env`
+   last to match `GuardedDockerEnvironment._compose_env_vars`) and keeps full-digest
+   (`@sha256:<64-hex>`) strict AR refs with platforms validated via `registry._requested_platform`.
    `_host_owned_trial_files` and `_read_host_owned_evidence_text` restrict `task.toml`,
    `docker-compose.yaml`, `lock.json`, and `image-build-*.jsonl` reads (including
    `image_digests`, which `run_phase` confines to the current `job_id`, and `_lock_ar_refs`,

@@ -2725,3 +2725,185 @@ async def test_source_build_pull_plan_reconciles_later_ingested_claims(
     assert store.pulls is None
     assert layer_d in store.withheld
     assert store.incomplete is True
+
+
+def test_task_direct_ar_targets_preserves_service_channel_precedence(
+    tmp_path: Path,
+) -> None:
+    """Service-channel env wins over [environment.env], matching runtime."""
+    from ge_core.adapters.local_runner import (
+        compose_interpolation_env,
+        compose_interpolation_layers,
+    )
+    from ge_core.gcp_batch.runner import (
+        _compose_interpolation_layers,
+        _task_direct_ar_refs,
+        _task_direct_ar_targets,
+    )
+    from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
+    from ge_core.ports.runner import JobSpec
+
+    judge_ref = "us-east1-docker.pkg.dev/p/r/judge@sha256:" + "a" * 64
+    mirror_ref = "us-west1-docker.pkg.dev/p/r/mirror@sha256:" + "b" * 64
+
+    (tmp_path / "task.toml").write_text(
+        '[environment.env]\nOPENAI_API_KEY = ""\nMIRROR = "${OPENAI_API_KEY}"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "environment" / "docker-compose.yaml").write_text(
+        "services:\n"
+        "  sim:\n"
+        f"    image: ${{OPENAI_API_KEY:+{judge_ref}}}\n"
+        "  sibling:\n"
+        f"    image: ${{MIRROR:+{mirror_ref}}}\n",
+        encoding="utf-8",
+    )
+
+    manifest = PhaseManifest(
+        job_id=uuid4(),
+        phase=BatchPhase.AGENT,
+        task_cas=CasLocation(bucket="cas", project="proj"),
+        tree_cas=CasLocation(bucket="cas", project="proj"),
+        task_archive_digests=[],
+        harbor_job_config={"agents": [{"name": "claude-code"}], "tasks": []},
+    )
+    secret = SecretPayload(
+        judge_credential=env_for(
+            CredentialProvider.OPENAI, CredentialKind.API_KEY, "sk-judge-secret"
+        ),
+    )
+    child_env, service_env = _compose_interpolation_layers(
+        manifest, secret, base_env={}
+    )
+    assert "OPENAI_API_KEY" not in child_env
+    assert service_env.get("OPENAI_API_KEY") == "1"
+    # Backwards-compatible flat helper still returns {**child, **service}.
+    spec = JobSpec(
+        job_id=manifest.job_id,
+        harbor_job_config=manifest.harbor_job_config,
+        judge_credential=secret.judge_credential,
+    )
+    assert compose_interpolation_layers(
+        spec, assume_egress_kernel_support=True, base_env={}
+    ) == (child_env, service_env)
+    assert compose_interpolation_env(
+        spec, assume_egress_kernel_support=True, base_env={}
+    ) == {**child_env, **service_env}
+
+    assert _task_direct_ar_targets(
+        tmp_path, env=child_env, service_env=service_env
+    ) == {(judge_ref, None)}
+    assert _task_direct_ar_refs(tmp_path, env=child_env, service_env=service_env) == {
+        judge_ref
+    }
+
+
+def test_task_direct_ar_targets_follows_executed_build_roles(
+    tmp_path: Path,
+) -> None:
+    """Verifier discovery follows executed_build_roles under host confinement."""
+    from ge_core.gcp_batch.runner import _task_direct_ar_targets
+
+    env_ref = "us-east1-docker.pkg.dev/p/r/env@sha256:" + "1" * 64
+    root_ver_ref = "europe-west1-docker.pkg.dev/p/r/root-ver@sha256:" + "2" * 64
+    root_img_ref = "europe-west1-docker.pkg.dev/p/r/root-img@sha256:" + "3" * 64
+    shared_step_ref = "asia-east1-docker.pkg.dev/p/r/shared-step@sha256:" + "4" * 64
+    sep_step_ref = "us-west1-docker.pkg.dev/p/r/sep-step@sha256:" + "5" * 64
+    sym_ref = "us-central1-docker.pkg.dev/p/r/sym@sha256:" + "6" * 64
+
+    # (a) Default shared (no [verifier]) and explicit shared verifiers ignore tests/.
+    for slug, ver_section in (
+        ("default-shared", ""),
+        (
+            "explicit-shared",
+            '[verifier]\nenvironment_mode = "shared"\n'
+            f'[verifier.environment]\ndocker_image = "{root_img_ref}"\n',
+        ),
+    ):
+        root = tmp_path / slug
+        (root / "tests").mkdir(parents=True)
+        (root / "task.toml").write_text(
+            f'[environment]\ndocker_image = "{env_ref}"\n{ver_section}',
+            encoding="utf-8",
+        )
+        (root / "tests" / "docker-compose.yaml").write_text(
+            f"services:\n  v:\n    image: {root_ver_ref}\n", encoding="utf-8"
+        )
+        assert _task_direct_ar_targets(root) == {(env_ref, None)}
+
+    # (b) Multi-step task ignores a declared step whose verifier is shared.
+    shared_step = tmp_path / "shared-step"
+    (shared_step / "steps" / "s_shared" / "tests").mkdir(parents=True)
+    (shared_step / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{env_ref}"\n'
+        '[verifier]\nenvironment_mode = "shared"\n'
+        '[[steps]]\nname = "s_shared"\n'
+        '[steps.verifier]\nenvironment_mode = "shared"\n',
+        encoding="utf-8",
+    )
+    (shared_step / "steps" / "s_shared" / "tests" / "docker-compose.yaml").write_text(
+        f"services:\n  v:\n    image: {shared_step_ref}\n", encoding="utf-8"
+    )
+    assert _task_direct_ar_targets(shared_step) == {(env_ref, None)}
+
+    # (c) Separate step with its own Compose file skips unused root tests/.
+    own_step = tmp_path / "own-step"
+    (own_step / "tests").mkdir(parents=True)
+    (own_step / "steps" / "s1" / "tests").mkdir(parents=True)
+    (own_step / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{env_ref}"\n'
+        '[verifier]\nenvironment_mode = "shared"\n'
+        '[[steps]]\nname = "s1"\n'
+        '[steps.verifier]\nenvironment_mode = "separate"\n',
+        encoding="utf-8",
+    )
+    (own_step / "tests" / "docker-compose.yaml").write_text(
+        f"services:\n  v:\n    image: {root_ver_ref}\n", encoding="utf-8"
+    )
+    (own_step / "steps" / "s1" / "tests" / "docker-compose.yaml").write_text(
+        f"services:\n  v:\n    image: {sep_step_ref}\n", encoding="utf-8"
+    )
+    assert _task_direct_ar_targets(own_step) == {(env_ref, None), (sep_step_ref, None)}
+
+    # (d) Separate step without its own folder falls back to root tests/.
+    fallback_step = tmp_path / "fallback-step"
+    (fallback_step / "tests").mkdir(parents=True)
+    (fallback_step / "steps" / "s1" / "tests").mkdir(parents=True)
+    (fallback_step / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{env_ref}"\n'
+        '[verifier]\nenvironment_mode = "shared"\n'
+        '[[steps]]\nname = "s1"\n'
+        '[steps.verifier]\nenvironment_mode = "separate"\n'
+        '[[steps]]\nname = "s2"\n'
+        '[steps.verifier]\nenvironment_mode = "separate"\n',
+        encoding="utf-8",
+    )
+    (fallback_step / "tests" / "docker-compose.yaml").write_text(
+        f"services:\n  v:\n    image: {root_ver_ref}\n", encoding="utf-8"
+    )
+    (fallback_step / "steps" / "s1" / "tests" / "docker-compose.yaml").write_text(
+        f"services:\n  v:\n    image: {sep_step_ref}\n", encoding="utf-8"
+    )
+    assert _task_direct_ar_targets(fallback_step) == {
+        (env_ref, None),
+        (sep_step_ref, None),
+        (root_ver_ref, None),
+    }
+
+    # (e) Symlinked step verifier directory is confined out and never followed.
+    outside = tmp_path / "outside-step"
+    outside.mkdir()
+    (outside / "docker-compose.yaml").write_text(
+        f"services:\n  v:\n    image: {sym_ref}\n", encoding="utf-8"
+    )
+    sym_root = tmp_path / "sym-step"
+    (sym_root / "steps" / "s1").mkdir(parents=True)
+    (sym_root / "steps" / "s1" / "tests").symlink_to(outside)
+    (sym_root / "task.toml").write_text(
+        f'[environment]\ndocker_image = "{env_ref}"\n'
+        '[[steps]]\nname = "s1"\n'
+        '[steps.verifier]\nenvironment_mode = "separate"\n',
+        encoding="utf-8",
+    )
+    assert _task_direct_ar_targets(sym_root) == {(env_ref, None)}
