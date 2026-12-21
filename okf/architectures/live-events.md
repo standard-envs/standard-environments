@@ -14,6 +14,7 @@ sources:
   - resource: "scripts/polling_guard/bindings.py"
   - resource: "scripts/polling_guard/python.py"
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - resource: "services/api/migrations/versions/20261217_comparison_verdict_live_changes.py"
   - resource: "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - resource: "services/api/migrations/versions/20261127_live_lane_readiness.py"
   - resource: "services/api/migrations/versions/20261202_credential_display_health.py"
@@ -25,6 +26,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - resource: "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - resource: "web/src/lib/live-events.tsx"
+  - resource: "web/src/components/measured-verdicts.tsx"
+  - resource: "web/src/data/comparison-verdicts.ts"
   - resource: "web/src/lib/query-client.ts"
   - resource: "web/src/lib/api-transport.ts"
   - resource: "services/worker/src/ge_worker/service.py"
@@ -48,6 +51,7 @@ covers:
   - "scripts/polling_guard/bindings.py"
   - "scripts/polling_guard/python.py"
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - "services/api/migrations/versions/20261217_comparison_verdict_live_changes.py"
   - "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - "services/api/migrations/versions/20261114_live_run_group_retry.py"
   - "services/api/migrations/versions/20261127_live_lane_readiness.py"
@@ -81,8 +85,11 @@ covers:
   - "services/api/migrations/versions/20261105_cli_listing_queue_wakes.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
+  - "web/src/components/measured-verdicts.tsx"
+  - "web/src/data/comparison-verdicts.ts"
   - "web/src/lib/api-transport.ts"
   - "web/src/lib/api-transport.test.ts"
+  - "web/src/components/measured-verdicts.test.tsx"
   - "web/src/lib/live-events.test-support.tsx"
   - "web/src/lib/live-events-drain.test.tsx"
   - "web/eslint.config.mjs"
@@ -504,6 +511,26 @@ score event commits after the consumer locked its asks is not in that set, and t
 measures it. The cost in production is reasoned from the code, not timed. Nothing on the
 page subscribes to it.
 
+An open comparison card in Runs, Analyze or Task QA follows
+`run_group_verdicts:<group id>` for each group it displays. The API checks the group's
+evidence access at subscription. A notice makes `ComparisonVerdicts` refresh that group's
+REST query for the current reader, even if the last answer was empty. Siblings with a
+known comparison id share a query key, so one batch refreshes it once. Without that id,
+each group has its own key. Unrelated comparisons keep their answers. REST still withholds
+a measure if the reader lacks access to any contributing group or trial. An ordinary
+`run_group` notice does not refresh verdicts.
+
+Revision `b87101c4f62e` sends these notices on insert, delete or any changed column of
+`comparison_verdicts`. A measurement rewrites `computed_at` even when the numbers stay
+the same, which can change the order of results on an issue. Each member reads the whole
+comparison, so the trigger names every group in the old and new comparisons and both
+endpoints of the old and new rows. That includes a group already gone in a cascading delete.
+For each origin linked to an issue it also sends `benchmark_analyses` for the issue's
+custom benchmark or dataset. The open issue list then refreshes even if the issue state
+stays the same. Deleting a baseline can remove the origin first, so an origin delete
+also notifies the issue's benchmark using the old issue id. Analysis-only origins have
+no issue list to refresh. Postgres folds repeated notices in the same transaction.
+
 A stored leaderboard page's keys are asked for the same way (revision `f4b8d2e6a371`,
 2026-11-30, STA-74). A page key drop that takes no lock, and the `task_keys` trigger that
 narrows a page, append asks to `analyze_page_key_asks` in the dropping commit (a row names
@@ -585,6 +612,7 @@ writes send neither subject.
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
 | `job_stage` | job id | the `job` read rule (`SAME_RULE` in `live_changes.py`): a run's stage, cancel request, error or finish moving |
+| `run_group_verdicts` | run group id | the `run_group` read rule (`SAME_RULE`) for comparison verdict changes |
 | `run_group_retry` | run group id | the `run_group` read rule (`SAME_RULE`): a write that can change the group's retry state |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `benchmark_analyses` | benchmark or dataset id | the REST read (`_rest_readable_benchmarks` in `REST_READS`): published datasets and readable custom benchmarks (`benchmark_access(..., edit=False)`). Sent by `notify_benchmark_analyses` on commit when an analysis is uploaded (`store_analysis`), launched (`launch_plugin_run`), finished (`file_plugin_result`), or deleted (`delete_analysis`) for any `run_group`, `jobs` (via `credited_membership`), or `round` report belonging to that benchmark, so every viewer with its Analyze history open sees another author's new or deleted report without polling. Since 2026-12-01 (STA-76) the `improvement_issues` trigger sends it too, for the issue's own benchmark or dataset, on an issue's insert, delete, or change of `state` or `dismissed_reason`, and `project_findings` sends it whenever it projects a report, for every benchmark or dataset whose report history includes it (`benchmark_analysis_owners`), a jobs report spanning several included, and since STA-111 for the owner of every stored board (each `analyze_stats.BOARD_OWNERS` table) that counts a run, by regrade root, the report assessed, so a dataset board counting another owner's run by task hears it, on projection and on deletion (whose owners are read before the rows go) (`test_benchmark_analysis_owners.py`) (a verdict can leave both watched columns as they were, and since STA-111 the attempts it writes carry the invented-claim assessment); the Analyze panel's issues list follows both, and the Analyze board's status read follows this subject so the viewer's `invented_claims` count moves when a report is projected or deleted. The wake reaches every viewer who may watch the benchmark, including for a report that viewer cannot read; it carries no report data and the refetch still filters through `analysis_facts`, showing them nothing new. A jobs report uploaded over a regrade job before `TrialOutcome` records `root_agent_job_id` misses this wake and is not yet listed by `_benchmark_analyses_filter` (which uses the same `credited_membership` relation); 0 production analyses have hit that window as of 2026-11-28 |
