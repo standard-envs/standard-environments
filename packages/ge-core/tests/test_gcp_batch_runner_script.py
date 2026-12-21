@@ -880,6 +880,14 @@ def _qa_pull(remote: str) -> list[str]:
 _REMOTE = f"us-east1-docker.pkg.dev/p/ge/sidecar@{_PULL_DIGEST}"
 
 
+def _docker_calls(remote: str, *, tag: str | None, info: bool = True) -> list[str]:
+    """The exact ordered docker calls `stage_images` makes for one image: `info`, the
+    pull and, when *tag* is given, the tag onto that local name."""
+    calls = [f"info --format {_DOCKER_INFO_FORMAT}"] if info else []
+    calls.append(f"pull {remote}")
+    return [*calls, f"tag {remote} {tag}"] if tag else calls
+
+
 def test_stage_images_returns_fetched_and_cached_layers_on_the_containerd_store(
     tmp_path: Path,
 ) -> None:
@@ -898,7 +906,7 @@ def test_stage_images_returns_fetched_and_cached_layers_on_the_containerd_store(
             layers=frozenset({_LAYER_B, _LAYER_C}),
         )
     ]
-    assert f"pull {_REMOTE}" in log.read_text().splitlines()
+    assert log.read_text().splitlines() == _docker_calls(_REMOTE, tag="sidecar:1")
 
 
 def test_stage_images_reads_an_up_to_date_pull_as_a_verified_zero(
@@ -932,9 +940,14 @@ def test_stage_images_reads_an_up_to_date_pull_as_a_verified_zero(
         [f"{_LAYER_A}: Already exists", f"{_LAYER_A}: Download complete", _REMOTE],
         [f"Digest: {_PULL_DIGEST}", f"Status: Downloaded newer image for {_REMOTE}"],
         [f"Digest: {_PULL_DIGEST}", f"Digest: sha256:{'e' * 64}", _REMOTE],
+        # Contradictory outcomes: up to date and downloaded, or up to date with a fetch.
+        [f"Status: Image is up to date for {_REMOTE}",
+         f"Status: Downloaded newer image for {_REMOTE}", _REMOTE],
+        [f"{_LAYER_B}: Download complete",
+         f"Status: Image is up to date for {_REMOTE}", _REMOTE],
     ],
     ids=["unknown-line", "unknown-status", "pull-complete-only", "both", "no-layer",
-         "two-digests"],
+         "two-digests", "up-to-date-and-newer", "up-to-date-with-download"],
 )  # fmt: skip
 def test_stage_images_withholds_an_ambiguous_pull(
     tmp_path: Path, lines: list[str]
@@ -945,7 +958,7 @@ def test_stage_images_withholds_an_ambiguous_pull(
 
     fake, log = _fake_docker(tmp_path, info=_CONTAINERD_INFO, pull=lines)
     assert stage_images({"sidecar:1": _REMOTE}, docker=str(fake)) == [None]
-    assert "tag" in log.read_text()
+    assert log.read_text().splitlines() == _docker_calls(_REMOTE, tag="sidecar:1")
 
 
 @pytest.mark.parametrize(
@@ -967,7 +980,7 @@ def test_stage_images_has_no_evidence_off_the_verified_store(
 
     fake, log = _fake_docker(tmp_path, info=info, pull=_qa_pull(_REMOTE))
     assert stage_images({"sidecar:1": _REMOTE}, docker=str(fake)) is None
-    assert f"tag {_REMOTE} sidecar:1" in log.read_text().splitlines()
+    assert log.read_text().splitlines() == _docker_calls(_REMOTE, tag="sidecar:1")
 
 
 def test_stage_images_has_no_evidence_when_docker_info_times_out(
@@ -985,8 +998,11 @@ def test_stage_images_has_no_evidence_when_docker_info_times_out(
         return real_run(args, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "run", hung_info)
-    fake, _ = _fake_docker(tmp_path, info=_CONTAINERD_INFO, pull=_qa_pull(_REMOTE))
+    fake, log = _fake_docker(tmp_path, info=_CONTAINERD_INFO, pull=_qa_pull(_REMOTE))
     assert runner.stage_images({"sidecar:1": _REMOTE}, docker=str(fake)) is None
+    # The hung `info` never reached the fake; the pull and tag still ran.
+    expected = _docker_calls(_REMOTE, tag="sidecar:1", info=False)
+    assert log.read_text().splitlines() == expected
 
 
 def test_stage_images_fails_a_pull_after_a_completed_layer_as_before(
@@ -1002,7 +1018,7 @@ def test_stage_images_fails_a_pull_after_a_completed_layer_as_before(
         stage_images({"sidecar:1": _REMOTE}, docker=str(fake))
     assert raised.value.returncode == 1
     assert "boom" in capfd.readouterr().err
-    assert "tag" not in log.read_text()
+    assert log.read_text().splitlines() == _docker_calls(_REMOTE, tag=None)
 
 
 def test_stage_images_kills_a_pull_past_its_deadline(
