@@ -8,12 +8,14 @@ import io
 import json
 import os
 import re
+import subprocess
 import tarfile
+import tempfile
 import time
 import tomllib
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from itertools import batched
 from pathlib import Path
@@ -28,7 +30,9 @@ from ge_cli_core.repo_manifest import (
     MANIFEST_NAMES,
     MAX_MANIFEST_BYTES,
     ManifestInvalid,
+    RepoManifest,
     WorkflowManifest,
+    package_names,
     parse_manifest,
 )
 
@@ -196,7 +200,7 @@ def _collection_path(path: Path, relative: str, field: str) -> Path:
     return candidate
 
 
-def _collection_root(path: Path) -> Path:
+def _collection(path: Path) -> RepoManifest | None:
     """Select a committed collection when the author declares one."""
     for name in MANIFEST_NAMES:
         manifest = _collection_path(path, name, name)
@@ -205,29 +209,117 @@ def _collection_root(path: Path) -> Path:
         with manifest.open("rb") as stream:
             raw = stream.read(MAX_MANIFEST_BYTES + 1)
         try:
-            collection = parse_manifest(raw).tasks
+            collection = parse_manifest(raw)
         except WorkflowManifest:
             continue
         except ManifestInvalid as exc:
             raise PushRefused(f"{name}: {exc}") from exc
-        if collection is None:
-            return path
-        return _collection_path(path, collection.root, "tasks.root")
-    return path
+        return collection
+    return None
+
+
+@dataclass(frozen=True)
+class Package:
+    """A committed launcher package, with its selected blobs in Git tree order."""
+
+    repo: Path
+    blobs: list[tuple[str, str, str]]
+
+
+def _packages(repo: Path, root: Path, manifest: RepoManifest) -> dict[Path, Package]:
+    """Read the committed tree once so a local install never becomes an upload."""
+    collection = manifest.tasks
+    assert collection is not None
+    listing = subprocess.run(
+        ["git", "--literal-pathspecs", "ls-tree", "-rz", "HEAD", "--", collection.root],
+        cwd=repo,
+        capture_output=True,
+    )
+    if listing.returncode:
+        raise PushRefused(f"cannot list committed packages in {repo}")
+    files = {}
+    for record in listing.stdout.split(b"\0"):
+        if record:
+            header, path = record.decode().split("\t", 1)
+            mode, _, sha = header.split()
+            files[(repo / path).relative_to(root).as_posix()] = (mode, sha)
+    packages = {root / name: Package(repo, []) for name in package_names(set(files))}
+    for name, (mode, sha) in files.items():
+        child, _, path = name.partition("/")
+        package = packages.get(root / child)
+        if package is None or not path or path == manifest.gate.evidence:
+            continue
+        if dest := collection.package_path(path):
+            if mode not in {"100644", "100755"}:
+                raise PushRefused(f"cannot publish a link or submodule: {name}")
+            package.blobs.append((dest, mode, sha))
+    return packages
+
+
+@contextmanager
+def staged(path: Path, package: Package | None) -> Iterator[Path]:
+    """Expose the exact committed bytes to the existing scanner and uploader."""
+    if package is None:
+        yield path
+        return
+    from ge_cli import _task_archive
+
+    with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryFile() as requests:
+        root = Path(temp) / path.name
+        names = _task_archive._ArchivePathIndex()
+        for _, _, sha in package.blobs:
+            requests.write(f"{sha}\n".encode())
+        requests.seek(0)
+        with subprocess.Popen(
+            ["git", "cat-file", "--batch"],
+            cwd=package.repo,
+            stdin=requests,
+            stdout=subprocess.PIPE,
+        ) as git:
+            assert git.stdout is not None
+            total = 0
+            for name, mode, sha in package.blobs:
+                relative = _task_archive.canonical_member_path(name, is_dir=False)
+                names.record(relative, is_dir=False)
+                header = git.stdout.readline().decode().split()
+                if header[:2] != [sha, "blob"]:
+                    raise PushRefused(f"cannot read {name} from Git")
+                size = int(header[2])
+                total += size
+                if total > MAX_BUNDLE_DECOMPRESSED_BYTES:
+                    raise PushRefused("the task unpacks past what the server accepts")
+                dest = root / relative
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(git.stdout.read(size))
+                if git.stdout.read(1) != b"\n":
+                    raise PushRefused(f"incomplete Git blob for {name}")
+                dest.chmod(int(mode, 8) & 0o777)
+        yield root
 
 
 def task_dirs(paths: list[Path]) -> list[Path]:
-    """Each task dir in *paths*: one with task.toml, or every one below it."""
-    found: list[Path] = []
+    """List task and package directories in publication order."""
+    return list(push_targets(paths))
+
+
+def push_targets(paths: list[Path]) -> dict[Path, Package | None]:
+    """Collect ordinary task folders and packages named by a repository manifest."""
+    found: dict[Path, Package | None] = {}
     for path in paths:
         path = path.resolve()
         if (path / "task.toml").is_file():
-            found.append(path)
+            found[path] = None
             continue
-        path = _collection_root(path)
+        manifest = _collection(path)
+        if manifest and manifest.tasks:
+            root = _collection_path(path, manifest.tasks.root, "tasks.root")
+            if manifest.tasks.kind == "team-package":
+                found.update(_packages(path, root, manifest))
+                continue
+            path = root
         for folder, children, files in os.walk(path):
             if "task.toml" in files:
-                found.append(Path(folder))
+                found[Path(folder)] = None
                 children.clear()
             else:
                 children[:] = sorted(
@@ -235,7 +327,7 @@ def task_dirs(paths: list[Path]) -> list[Path]:
                 )
     if not found:
         raise PushRefused("no task.toml under " + ", ".join(map(str, paths)))
-    return list(dict.fromkeys(found))
+    return found
 
 
 def check_url(url: str) -> None:
@@ -367,10 +459,14 @@ def _member(archive: tarfile.TarFile, path: Path, name: str) -> tarfile.TarInfo:
     return info
 
 
-def pack(task_dir: Path) -> bytes:
+def pack(task_dir: Path, *, package: bool = False) -> bytes:
     """Harbor's publishable files as a deterministic .tar.gz, owner and times zeroed."""
     root = task_dir.resolve()
-    files = publishable_files(root)
+    files = (
+        sorted(p for p in root.rglob("*") if p.is_file())
+        if package
+        else publishable_files(root)
+    )
     sink = _CappedSink()
     # mtime=0 on the gzip layer too, so the same tree packs to the same bytes.
     with (

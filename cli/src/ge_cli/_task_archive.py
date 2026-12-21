@@ -17,6 +17,7 @@ from urllib.parse import quote
 import httpx
 
 from ge_cli import _push
+from ge_cli_core.repo_manifest import LAUNCHER
 
 _CHUNK_BYTES = 64 * 1024
 _DIR_MODE = 0o755
@@ -252,6 +253,27 @@ def _verify_task_toml(content_dir: Path, expected_task_name: str) -> None:
         )
 
 
+def _restore_package(content: Path) -> Path:
+    """Restore the launcher around its verified Harbor task in private staging."""
+    launcher = content / LAUNCHER
+    if not (launcher / "start.sh").is_file():
+        return content
+    package = content.parent / "package"
+    launcher.rename(package)
+    task = package / "task"
+    if task.exists():
+        for override in task.rglob("*"):
+            if override.is_file():
+                target = content / override.relative_to(task)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists():
+                    raise _push.PushRefused(f"duplicate launcher file: {override.name}")
+                override.rename(target)
+        shutil.rmtree(task)
+    content.rename(task)
+    return package
+
+
 def _publish_no_clobber(content_dir: Path, dest: Path, destination: Path) -> None:
     """Publish *content_dir* to *dest* atomically without clobbering existing paths."""
     if _is_windows():
@@ -334,7 +356,7 @@ def pull_archive(
         _stream_download(login, client, task_id, archive_path)
         _extract_archive(archive_path, content_dir)
         _verify_task_toml(content_dir, expected_task_name)
-        _publish_no_clobber(content_dir, dest, destination)
+        _publish_no_clobber(_restore_package(content_dir), dest, destination)
         published = True
         return dest
     finally:

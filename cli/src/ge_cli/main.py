@@ -723,8 +723,8 @@ def push(
         _push.check_allow(allow)
         full_name = None if repo is None else _push.github_repo(repo)
         login = _push.load_login()
-        tasks = _push.task_dirs(paths)
-    except _push.PushRefused as exc:
+        tasks = _push.push_targets(paths)
+    except (_push.PushRefused, ValueError, OSError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2) from exc
     refused = 0
@@ -735,17 +735,20 @@ def push(
         except (_push.PushRefused, httpx.HTTPError) as exc:
             typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=2) from exc
-        for task_dir in tasks:
+        for task_dir, package in tasks.items():
             try:
-                body, evidence = _push_one(
-                    login,
-                    http,
-                    task_dir,
-                    trust=trust,
-                    judge=_Judge(judge, judge_model, judge_effort, judge_env_file),
-                    allow=allow,
-                    user=user,
-                )
+                typer.echo(f"{task_dir}")
+                with _push.staged(task_dir, package) as staged:
+                    body, evidence = _push_one(
+                        login,
+                        http,
+                        staged,
+                        trust=trust,
+                        judge=_Judge(judge, judge_model, judge_effort, judge_env_file),
+                        allow=allow,
+                        user=user,
+                        package=package is not None,
+                    )
                 uploaded.append(body["task"])
                 if evidence is not None:
                     _trust_one(login, http, body, evidence)
@@ -845,11 +848,11 @@ def _push_one(
     judge: _Judge,
     allow: list[str],
     user: str,
+    package: bool,
 ) -> tuple[dict[str, Any], dict[str, object] | None]:
     """Check and upload one task, printing its link and state; returns the upload's
     answer and the gate document to trust it with (None without `--trust`)."""
-    typer.echo(f"{task_dir}")
-    bundle = _push.pack(task_dir)
+    bundle = _push.pack(task_dir, package=True) if package else _push.pack(task_dir)
     reasons = _push.unsafe_reasons(task_dir, bundle, _push.key_prefix(login.key), allow)
     if reasons:
         raise _refusal(reasons)
@@ -859,7 +862,11 @@ def _push_one(
         typer.secho(
             f"  allowed: {reasons.allowed.omitted} more", fg=typer.colors.YELLOW
         )
-    structure = _profile.check_structure(task_dir)
+    structure = (
+        _profile.check_structure(task_dir, require_solution=False)
+        if package and not trust
+        else _profile.check_structure(task_dir)
+    )
     if not all(finding.ok for finding in structure):
         raise _push.PushRefused(
             "; ".join(f"{f.name}: {f.detail}" for f in structure if not f.ok)

@@ -1,0 +1,42 @@
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T16:58:47.095368Z"
+  kind: reread
+  status: pass
+  method: "Read committed team collection sections against eval_sets, start_import, read_folder, folder_files, CLI push and pull. Compared both readers on the two committed Rex packages and checked both lineup previews. Unrelated sections and hosted execution were not checked."
+  details: "Team packages preserve launcher companions and local overlays, and pin the mapping at import."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T16:58:47.095368Z"
+  kind: reread
+  status: pass
+  method: "Read committed team collection sections against eval_sets, start_import, read_folder, folder_files, CLI push and pull. Compared both readers on the two committed Rex packages and checked both lineup previews. Unrelated sections and hosted execution were not checked."
+  details: "Team packages preserve launcher companions and local overlays, and pin the mapping at import."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T16:59:11.178079Z"
+  kind: reread
+  status: pass
+  method: "Compared guide blocks and the team paragraph in llms.txt with the CLI push, restore and version paths. Read the affected sections of the notes only. No hosted trial or docs deployment."
+  details: "Explain how a package contributes one version and keeps local overrides."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T16:59:11.178079Z"
+  kind: reread
+  status: pass
+  method: "Compared guide blocks and the team paragraph in llms.txt with the CLI push, restore and version paths. Read the affected sections of the notes only. No hosted trial or docs deployment."
+  details: "Explain how a package contributes one version and keeps local overrides."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T16:59:11.178079Z"
+  kind: reread
+  status: pass
+  method: "Compared guide blocks and the team paragraph in llms.txt with the CLI push, restore and version paths. Read the affected sections of the notes only. No hosted trial or docs deployment."
+  details: "Explain how a package contributes one version and keeps local overrides."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/se-team-file-mapping"
+  at: "2026-12-21T16:59:11.178079Z"
+  kind: reread
+  status: pass
+  method: "Compared guide blocks and the team paragraph in llms.txt with the CLI push, restore and version paths. Read the affected sections of the notes only. No hosted trial or docs deployment."
+  details: "Explain how a package contributes one version and keeps local overrides."

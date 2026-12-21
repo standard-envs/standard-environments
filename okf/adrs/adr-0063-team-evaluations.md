@@ -36,6 +36,8 @@ The author resolves the workflow into `metadata.team` in the committed task.
 The repository manifest locates the tasks. Bind declared plugin content to the
 stored task version so a loader change invalidates the Harbor lock digest.
 Preserve the task's role, prompts, startup, communication and stop rules.
+For self-running packages, ADR-0072 also binds the launcher and its helpers
+to the task version.
 
 Treat a lineup as one target. The web editor starts from the task and picks
 one runtime per named seat. A credential reference alone preserves the original

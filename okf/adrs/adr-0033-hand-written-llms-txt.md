@@ -43,6 +43,8 @@ does not run for it, since `run_worker_first` names no `/llms.txt`. It leaves ou
 money, this repo's tooling, and limits or button-by-button steps. Of the tools only admins can use,
 it describes just the benchmark builder and Task QA, each saying it stays admin-only until an admin
 opens it to everyone. The public pages list includes the CLI reference at `/docs/cli/`.
+The team section distinguishes Harbor task collections from launcher
+packages and names the manifest field for local overrides.
 There is no `llms-full.txt`.
 
 In-app docs rule 1 in `CLAUDE.md` keeps it current: the PR that changes a feature updates this

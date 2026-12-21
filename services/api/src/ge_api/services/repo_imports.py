@@ -10,7 +10,7 @@ import logging
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import aclosing
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     RepoBenchmark,
     RepoImport,
     RepoImportTask,
+    RepoImportTree,
     RepoSource,
     Task,
     TaskOwnerTrust,
@@ -75,6 +76,7 @@ from ge_cli_core.repo_manifest import (
     DEFAULT_GATE_EVIDENCE,
     DEFAULT_MANIFEST_PATH,
     MAX_MANIFEST_BYTES,
+    CommittedTasks,
 )
 from ge_cli_core.secret_scan import (
     ARCHIVE_SUFFIXES,
@@ -273,7 +275,9 @@ async def start_import(
     # Review note (PR 804): no folder cap. GitHub truncates a listing past about
     # 100,000 entries (refused above), and folders run one at a time on the worker.
     # A cap is a new refusal, which the principal decides.
-    folders = task_folders(tree, root)
+    collection = manifest.tasks if manifest else None
+    packages = collection is not None and collection.kind == "team-package"
+    folders = task_folders(tree, root, packages=packages)
     if not folders:
         # Why no manifest was read (several found, say) is the likelier cause here.
         why = (
@@ -296,6 +300,11 @@ async def start_import(
             .join(Task, Task.task_id == RepoImportTask.task_id)
             .where(
                 RepoImport.source_id == source.source_id,
+                *(
+                    [RepoImport.manifest_digest == report.manifest_digest]
+                    if packages
+                    else []
+                ),
                 RepoImport.gate_evidence == evidence,
                 RepoImport.allow_globs == allow,
                 RepoImportTask.state == "done",
@@ -326,6 +335,14 @@ async def start_import(
         raise RepoImportRefused(
             "an import of this eval set is already running"
         ) from exc
+    if packages and manifest is not None:
+        session.add(
+            RepoImportTree(
+                import_id=imported.import_id,
+                tree=[asdict(entry) for entry in tree],
+                manifest=manifest.model_dump(mode="json", by_alias=True),
+            )
+        )
     for folder in folders:
         prior, prior_task = earlier.get((folder.path, folder.tree_sha), (None, None))
         binding = None
@@ -666,6 +683,23 @@ async def _archives_exist(
             raise ValueError(f"{entry.path}: {entry.sha} is not in the content store")
 
 
+async def _package(
+    session: AsyncSession, import_id: UUID, entries: Sequence[TreeEntry]
+) -> CommittedTasks | None:
+    """Load the pinned mapping for folders with a launcher and nested task."""
+    paths = {entry.path for entry in entries}
+    if not {"start.sh", "task/task.toml"} <= paths:
+        return None
+    config = await session.scalar(
+        sa.select(RepoImportTree.manifest["tasks"]).where(
+            RepoImportTree.import_id == import_id
+        )
+    )
+    if config and config.get("kind") == "team-package":
+        return CommittedTasks.model_validate(config)
+    return None
+
+
 async def read_folder(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -690,9 +724,9 @@ async def read_folder(
         return None
     try:
         token = await _readable_token(github, source)
+        tree = await github.tree(token, source.full_name, tree_sha)
         listing = folder_files(
-            await github.tree(token, source.full_name, tree_sha),
-            source.gate_evidence,
+            tree, source.gate_evidence, package=await _package(session, import_id, tree)
         )
         if refusal := _tree_refusal(listing):
             raise TaskImportRefused(refusal)
@@ -937,8 +971,13 @@ async def prefetch_blobs(
     by_folder = _by_folder(tree, paths)
     listed: dict[str, tuple[TreeEntry, ...]] = {}
     needed: dict[str, list[TreeEntry]] = {}
+    package = (
+        await _package(session, import_id, next(iter(by_folder.values())))
+        if by_folder
+        else None
+    )
     for folder, entries in by_folder.items():
-        listing = folder_files(entries, source.gate_evidence)
+        listing = folder_files(entries, source.gate_evidence, package=package)
         # A folder its own read refuses by the tree alone has no blob copied for it.
         if _tree_refusal(listing) is not None:
             continue

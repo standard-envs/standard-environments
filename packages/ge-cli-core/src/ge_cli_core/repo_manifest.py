@@ -173,11 +173,39 @@ class Scan(BaseModel):
         return value
 
 
+LAUNCHER = "team/launcher"
+
+
+def package_names(paths: set[str]) -> list[str]:
+    """Find direct children with both a launcher and a nested Harbor task."""
+    return sorted(
+        path.split("/", 1)[0]
+        for path in paths
+        if path.count("/") == 1
+        and path.endswith("/start.sh")
+        and f"{path.removesuffix('start.sh')}task/task.toml" in paths
+    )
+
+
 class CommittedTasks(BaseModel):
     """A collection of already authored Harbor tasks."""
 
     root: str
-    kind: Literal["team"]
+    kind: Literal["team", "team-package"]
+    launcher_files: list[PromptPath] = Field(default_factory=list)
+
+    def package_path(self, path: str) -> str | None:
+        """Keep launcher files separate from the Harbor task they prepare."""
+        parts = PurePosixPath(path).parts
+        if parts[0] == "jobs" or ".env" in parts or ".eval-venv" in parts:
+            return None
+        if path.startswith("task/"):
+            relative = path.removeprefix("task/")
+            if relative.startswith(f"{LAUNCHER}/"):
+                raise ValueError(f"{LAUNCHER} is reserved for the launcher")
+            if relative not in self.launcher_files:
+                return relative
+        return f"{LAUNCHER}/{path}"
 
     @field_validator("root")
     @classmethod

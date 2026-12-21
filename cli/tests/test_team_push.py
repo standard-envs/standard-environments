@@ -141,3 +141,69 @@ def test_float_schema_cannot_expand_collection_to_all_tasks(tmp_path):
     (tmp_path / "unrelated/task.toml").write_text("[task]")
     with pytest.raises(_push.PushRefused, match="schema"):
         _push.task_dirs([tmp_path])
+
+
+def test_committed_packages_round_trip_without_local_state(tmp_path):
+    """Exclude local staging output and secrets from a launcher package."""
+    import subprocess
+
+    from ge_cli import _task_archive
+
+    root = tmp_path / "cases" / "example"
+    (tmp_path / "se.toml").write_text(
+        'schema=1\n[tasks]\nroot="cases"\nkind="team-package"\n'
+        'launcher_files=["tests/docker-compose.yaml"]'
+    )
+    files = {
+        "task/task.toml": (
+            '[task]\nname="a/b"\n[[metadata.team.plugins]]\nsource="team/plugins/x"'
+        ),
+        "task/runner/main.py": "run",
+        "task/tests/docker-compose.yaml": "local",
+        "start.sh": "start",
+        "runtime/tool": "helper",
+    }
+    for name, data in {
+        **files,
+        "jobs/a": "log",
+        "gate.json": "{}",
+        "task/.env": "key",
+    }.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(data)
+    (root / "start.sh").chmod(0o755)
+    for args in (
+        ["init", "-q"],
+        ["add", "."],
+        [
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+    ):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True)
+    (root / "task/local").write_text("private")
+    (root / "start.sh").write_text("edited")
+    (tmp_path / "cases/retired/task").mkdir(parents=True)
+    packages = _push.push_targets([tmp_path])
+    assert list(packages) == [root]
+    with _push.staged(root, packages[root]) as task:
+        bundle = _push.pack(task, package=True)
+    archive = tmp_path / "task.tar.gz"
+    archive.write_bytes(bundle)
+    content = tmp_path / "content"
+    content.mkdir()
+    _task_archive._extract_archive(archive, content)
+    assert (content / "task.toml").is_file()
+    assert not (content / "tests/docker-compose.yaml").exists()
+    pulled = _task_archive._restore_package(content)
+    assert {
+        f.relative_to(pulled).as_posix(): f.read_text()
+        for f in pulled.rglob("*")
+        if f.is_file()
+    } == files
+    assert (pulled / "start.sh").stat().st_mode & 0o111

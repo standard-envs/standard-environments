@@ -87,6 +87,7 @@ from ge_cli_core.harbor.task_instruction import (
     has_required_instruction,
 )
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
+from ge_cli_core.repo_manifest import LAUNCHER
 from ge_cli_core.team import TEAM_HARNESS, linked_path, plugin_sources
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import REQUIRED_TASK_FILES, OpenedBundle, derive_bundle, parse_view
@@ -707,7 +708,8 @@ async def prepare_bundle(
         raise BundleError(f"bundle contains a symlink: {link.relative_to(source_dir)}")
     declaration = (source_dir / "task.toml").read_bytes()
     sources = plugin_sources(declaration)
-    if not sources and not _PLUGIN_STAMP.search(declaration):
+    package = (source_dir / LAUNCHER / "start.sh").is_file()
+    if not package and not sources and not _PLUGIN_STAMP.search(declaration):
         digest = harbor_content_digest(source_dir)
         stored = (
             await storage.put_dir_layered(source_dir)
@@ -715,7 +717,11 @@ async def prepare_bundle(
             else await storage.put_dir(source_dir)
         )
     elif not layered:
-        entries = await asyncio.to_thread(_archive_plugins, source_dir, sources)
+        entries = (
+            await asyncio.to_thread(tree_entries, source_dir, archive_only=True)
+            if package
+            else await asyncio.to_thread(_archive_plugins, source_dir, sources)
+        )
         versioned = await asyncio.to_thread(version_plugins, declaration, entries)
         overrides = {"task.toml": versioned}
         digest = harbor_content_digest(source_dir, captured_files=overrides)
@@ -741,13 +747,16 @@ def version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:
     if not entries:
         return original
     prefixes = tuple(f"{source}/" for source in plugin_sources(original))
-    if not prefixes:
+    package = any(entry.path == f"{LAUNCHER}/start.sh" for entry in entries)
+    if not prefixes and not package:
         return original
     # Harbor versions content. Legacy tar strips executable bits that layers retain.
     files = [
         replace(entry, mode=REGULAR_MODE) if entry.mode != REGULAR_MODE else entry
         for entry in entries
-        if not entry.directory and entry.path.startswith(prefixes)
+        if not entry.directory
+        and entry.path != "task.toml"
+        and (package or entry.path.startswith(prefixes))
     ]
     if not files:
         return original

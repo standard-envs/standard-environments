@@ -108,7 +108,9 @@ plugin workflows. Both Import and CLI push skip those files and try the
 older manifest name in the same directory, including at the root. If no
 repository manifest remains, read `evals/`. Other invalid manifests still have
 a diagnostic. For committed team collections, use `tasks.root` for both the
-full read and the stored snapshot.
+full read and the stored snapshot. With `kind = "team-package"`, that root
+holds the launcher directories. A package import captures the manifest for
+worker reads so its `launcher_files` mapping stays fixed at the selected commit.
 
 An eval set is keyed by its manifest's path under the newest name (`MANIFEST_PREFIXES`, `se` then `ge`), whichever file the commit holds. So `a/ge.toml` is the set `a/se.toml`, read from `a/ge.toml` until the repository renames it. A source naming its own file reads that file or, while it is missing, the older-named file beside it (`manifest_candidates`). Renaming `ge.toml` to `se.toml` keeps a set's imports, benchmark links and prompt picks. Migration `20261104_se_toml_manifest_paths.py` rewrote the stored `manifest_path` of sources, imports and benchmark links (71 rows on 2026-11-04) and the `repo_sources` default from `ge` names to `se`. It also rewrote the copy each skill refinement froze in `target.prompt_snapshot` and in its apply receipts (21 refinements, 5 receipts), because applying a Prompts refinement compares that snapshot with the import's current path and answers 409 on any difference. Its downgrade restores all of them.
 The manifest migration test uses the shared reflected-table insert at the prior revision
