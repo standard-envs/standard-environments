@@ -376,3 +376,28 @@ async def test_history_reuse_reads_only_submitted_job_folders():
     assert "->> 'job'" in str(query)
     assert "'experiment'" in str(query)
     assert "purged_at IS NULL" in str(query)
+
+
+def test_step_only_jobs_use_the_playback_layout():
+    """A partial step or root transcript counts without a result or a task lock."""
+    assert job_trials(
+        [
+            "jobs/j/review/steps/analyze/agent/trajectory.json",
+            "jobs/j/summary/agent/root-trajectory.json",
+            "jobs/j/copied/artifacts/steps/analyze/agent/trajectory.json",
+            "jobs/j/bad/steps/../agent/trajectory.json",
+        ]
+    ) == {"j": ("review", "summary")}
+
+
+def test_history_scores_tolerate_float_roundoff():
+    """A last-bit difference cannot invalidate a dimension."""
+    assert history_score({"x": 0.3}, {"x": {"score": 0.1 + 0.2}}, None) == (0.3, 1)
+    assert history_score({"x": 0.31}, {"x": {"score": 0.3}}, None) is None
+
+
+def test_legacy_lists_preserve_evidence_without_guessing_a_total():
+    """Legacy lists describe separate checks, without one dimension score."""
+    legacy = {"x": [{"criteria": [{"name": "correct", "value": 1}]}]}
+    assert history_score({"x": 1}, legacy, None) is None
+    assert history_score({"reward": 0.5}, legacy, None) == (0.5, 1)

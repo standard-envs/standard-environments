@@ -37,8 +37,9 @@ def history_score(
         total = values["reward"]
         if not _unit(total):
             return None
-        if criteria is None and any("components" in d for d in details.values()):
-            criteria = [row for d in details.values() for row in _rows(d)]
+        objects = [d for d in details.values() if isinstance(d, dict)]
+        if criteria is None and any("components" in d for d in objects):
+            criteria = [row for d in objects for row in _rows(d)]
         if not criteria:
             return Points(total, 1)
         try:
@@ -61,7 +62,9 @@ def history_score(
         return None
     if any(
         not _unit(value)
-        or details[key].get("score") != value
+        or not isinstance(details[key], dict)
+        or not _unit(details[key].get("score"))
+        or not math.isclose(details[key]["score"], value)
         or "components" in details[key]
         for key, value in values.items()
     ):

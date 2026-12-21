@@ -202,3 +202,15 @@
   kind: reread
   status: pass
   method: "Read Where run files live for historical jobs against the owner-only submission and manifest in _project, and history_rows. Did not recheck hosted runner uploads."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:41:47.178385Z"
+  kind: reread
+  status: pass
+  method: "Reread completed trajectory paths and step discovery against trial_display, job_history and the playback and partial step tests. Did not revisit task prompt chunking."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:41:48.317505Z"
+  kind: reread
+  status: pass
+  method: "Compared the imported attempts section to history_score, the legacy detail_leaves parser, and unit and weighted score tests. Verified rounding and list evidence separately. Did not revisit campaign scoring."

@@ -3,6 +3,33 @@
 from collections import defaultdict
 from collections.abc import Iterable
 
+from ge_cli_core.task_layout import is_step_name
+from ge_cli_core.team import SEAT_PATH
+
+DEFAULT_ARTIFACT = "agent/trajectory.json"
+
+
+def artifact_step_name(path: str) -> str | None:
+    """Use Harbor's shared path-component contract for per-step artifacts."""
+    segments = path.split("/")
+    return (
+        segments[1]
+        if len(segments) == 4
+        and segments[0] == "steps"
+        and segments[2:] == ["agent", "trajectory.json"]
+        and is_step_name(segments[1])
+        else None
+    )
+
+
+def valid_artifact_path(path: str) -> bool:
+    """Recognize combined, root, step and team member playback paths."""
+    return (
+        path in {DEFAULT_ARTIFACT, "agent/root-trajectory.json"}
+        or artifact_step_name(path) is not None
+        or SEAT_PATH.fullmatch(path) is not None
+    )
+
 
 def job_trials(paths: Iterable[str]) -> dict[str, tuple[str, ...]]:
     """Return job and trial names relative to one selected task root."""
@@ -15,12 +42,7 @@ def job_trials(paths: Iterable[str]) -> dict[str, tuple[str, ...]]:
                     "lock.json",
                     "verifier/reward.json",
                     "verifier/reward-details.json",
-                    "agent/trajectory.json",
-                } or (
-                    leaf.startswith("agent/")
-                    and leaf.endswith("/trajectory.json")
-                    and leaf.count("/") == 2
-                ):
+                } or valid_artifact_path(leaf):
                     groups[job].add(trial)
     return {job: tuple(sorted(names)) for job, names in sorted(groups.items())}
 
