@@ -15137,6 +15137,28 @@
         "title": "HistoryCollection",
         "type": "object"
       },
+      "HistoryImportRead": {
+        "description": "Trial counts from one private history upload.",
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "history_summary": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "History Summary",
+            "type": "object"
+          }
+        },
+        "required": [
+          "history_summary",
+          "created"
+        ],
+        "title": "HistoryImportRead",
+        "type": "object"
+      },
       "HistoryRevision": {
         "description": "An immutable, operator-visible historical snapshot.",
         "properties": {
@@ -15640,6 +15662,187 @@
           "outcome"
         ],
         "title": "HumanReviewSave",
+        "type": "object"
+      },
+      "ImportedAttemptRead": {
+        "description": "Owner-only history summary. Trial detail carries the evidence.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "earned": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earned"
+          },
+          "executed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executed"
+          },
+          "grader": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grader"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "pass_at_k": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Pass At K",
+            "type": "object"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "source_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Trial Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          },
+          "unpriced": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpriced"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "trial_id",
+          "job_id",
+          "source_trial_id",
+          "version",
+          "executed",
+          "grader",
+          "revision",
+          "status",
+          "agent",
+          "models",
+          "started_at",
+          "earned",
+          "available",
+          "cost_usd",
+          "unpriced",
+          "comparison",
+          "pass_at_k"
+        ],
+        "title": "ImportedAttemptRead",
         "type": "object"
       },
       "ImprovementIssueRead": {
@@ -24257,6 +24460,20 @@
       "RepoImportTaskRead": {
         "description": "One task folder of an import and the private version it became.",
         "properties": {
+          "history_summary": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Summary"
+          },
           "path": {
             "title": "Path",
             "type": "string"
@@ -35802,6 +36019,18 @@
               }
             ],
             "title": "Folder Id"
+          },
+          "history_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Task Id"
           },
           "kind": {
             "default": "task",
@@ -56840,6 +57069,54 @@
         ]
       }
     },
+    "/runs/imported/{task_id}": {
+      "get": {
+        "description": "Read the owner's attempts, including ungraded evidence.",
+        "operationId": "importedAttempts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ImportedAttemptRead"
+                  },
+                  "title": "Response Importedattempts",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Imported Attempts",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
     "/runs/trial-summaries": {
       "post": {
         "description": "Return only readable authoritative details from at most 100 requested IDs.",
@@ -65739,6 +66016,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/TraceGroupRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HistoryImportRead"
                     }
                   ],
                   "title": "Response 200 Finalizeupload"
@@ -65757,6 +66037,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/TraceGroupRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HistoryImportRead"
                     }
                   ],
                   "title": "Response Finalizeupload"
