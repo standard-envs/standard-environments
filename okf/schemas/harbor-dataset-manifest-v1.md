@@ -47,7 +47,9 @@ A registered import can reuse a pinned predecessor when both verified inventorie
 Recovery of the same registered GCS manifest uses the existing V1 object
 list and authenticated layer entries. The worker can carry any verified
 digest in that inventory, including loose blobs and archives. A missing
-digest still requires its retained envelope object. No new V1 fields apply.
+digest still requires its retained envelope object. Registered GCS transfers
+stage each outstanding digest on demand after validation. App-bearing runs
+retain full tree validation. No new V1 fields apply.
 
 ## Top-level fields
 

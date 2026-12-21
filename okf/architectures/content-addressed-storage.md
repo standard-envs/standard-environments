@@ -135,7 +135,7 @@ share the slots. Callers writing the same digest share one transfer and one
 slot through the presence probe, retries and receipt check. A separate
 semaphore of the same size limits temporary layer copies across tree walks.
 The HTTP pool still limits provider calls independently.
-Full dataset publication calls `all_exist` once for all declared digests. GCS checks exact object names in metadata batches of up to 100 requests. Local CAS stats the paths off the event loop. Sparse publication also supplies every declared size. GCS requests `size` in the same batches and local CAS compares the same stat results. Absence or a size mismatch returns false. Incomplete results, malformed required metadata and provider failures surface as errors.
+Legacy full dataset publication calls `all_exist` once for all declared digests. GCS checks exact object names in metadata batches of up to 100 requests. Local CAS stats the paths off the event loop. Sparse publication also supplies every declared size. GCS requests `size` in the same batches and local CAS compares the same stat results. Absence or a size mismatch returns false. Incomplete results, malformed required metadata and provider failures surface as errors.
 The shared API plugin-file provider forwards the configured capacity. Plugin
 workers use that capacity with their explicit worker credentials.
 Regression checks verify a capacity of 1000 on the actual HTTPS adapters of
@@ -257,9 +257,12 @@ SHA-256. A failed precondition refuses publication. A recorded proof lets later
 checks compare the live generation and size without a body read. See the
 [dataset loading pipeline](dataset-loading-pipeline.md).
 
-Only GCS implements `InventoryStorage`. Its `upload_receipts` hook reports byte, file and
-layer writes within the caller's upload context. It reports full sizes even
-for deduplicated writes. For recovery, `available_generations` keeps matches
+Only GCS implements `InventoryStorage`. Its `upload_receipts` hook reports
+successful byte, file and layer writes in the caller's context, with full
+sizes even on reuse. Registered streaming transfers check the returned
+receipt directly. They select `single_attempt` to schedule the adapter's
+four attempts across passes. Other callers keep the adapter's retry loop.
+For recovery, `available_generations` keeps matches
 beside a 404. Wrong sizes, incomplete batches and provider errors still fail.
 The final `object_generations` check requires every key.
 

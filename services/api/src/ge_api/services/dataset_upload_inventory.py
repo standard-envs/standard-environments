@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from itertools import batched
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -23,7 +24,8 @@ if TYPE_CHECKING:
     from ge_api.services.harbor_dataset_import import HarborDatasetManifestV1
     from ge_api.services.harbor_dataset_publish import SessionScope
 
-_BATCH = 500
+INVENTORY_BATCH = 500
+RETRY_DELAY = timedelta(minutes=2)
 logger = logging.getLogger(__name__)
 
 
@@ -69,7 +71,7 @@ class UploadInventory:
             if bound != self.manifest_digest:
                 raise InventoryConflict("upload manifest changed")
             for batch in batched(
-                sorted(manifest.objects, key=lambda row: row.digest), _BATCH
+                sorted(manifest.objects, key=lambda row: row.digest), INVENTORY_BATCH
             ):
                 await session.execute(
                     insert(Object).on_conflict_do_nothing(),
@@ -126,7 +128,7 @@ class UploadInventory:
                 raise InventoryConflict(f"unexpected receipt size for {digest}")
             async with lock:
                 pending.add(digest)
-                if len(pending) >= _BATCH:
+                if len(pending) >= INVENTORY_BATCH:
                     await flush()
 
         try:
@@ -142,10 +144,89 @@ class UploadInventory:
         else:
             await flush()
 
+    async def claim(self, keys: tuple[str, ...], token: UUID) -> set[str]:
+        """Lease only due, uncontested keys. Worker death expires with its heartbeat."""
+        if not keys:
+            return set()
+        due = (
+            sa.select(Object.digest)
+            .where(
+                self.scope,
+                Object.digest.in_(keys),
+                sa.or_(
+                    Object.claim_until.is_(None), Object.claim_until <= sa.func.now()
+                ),
+                sa.or_(Object.retry_at.is_(None), Object.retry_at <= sa.func.now()),
+            )
+            .order_by(Object.digest)
+            .with_for_update(skip_locked=True)
+        )
+        async with self.sessions() as session:
+            owned = await session.scalars(
+                sa.update(Object)
+                .where(self.scope, Object.digest.in_(due))
+                .values(
+                    claim_id=token, claim_until=sa.func.now() + timedelta(minutes=10)
+                )
+                .returning(Object.digest)
+                .execution_options(synchronize_session=False)
+            )
+            return set(owned)
+
+    async def settle(
+        self,
+        token: UUID,
+        completed: set[str],
+        errors: Mapping[str, str],
+        *,
+        keys: set[str],
+        deferred: set[str],
+    ) -> None:
+        """Fence late results by token and release untouched leases on cancellation."""
+        if not keys:
+            return
+        async with self.sessions() as session:
+            leased = sa.update(Object).where(self.scope, Object.claim_id == token)
+            if completed:
+                await session.execute(
+                    leased.where(Object.digest.in_(completed)).values(
+                        attempts=Object.attempts + 1,
+                        confirmed_at=sa.func.now(),
+                        generation=None,
+                        error_class=None,
+                        retry_at=None,
+                        claim_id=None,
+                        claim_until=None,
+                    )
+                )
+            failures = {key: errors[key] for key in keys.intersection(errors)}
+            if failures:
+                await session.execute(
+                    leased.where(Object.digest.in_(failures.keys())).values(
+                        attempts=Object.attempts + 1,
+                        confirmed_at=None,
+                        generation=None,
+                        error_class=sa.case(failures, value=Object.digest),
+                        retry_at=sa.case(
+                            (
+                                Object.digest.in_(deferred),
+                                sa.func.now() + RETRY_DELAY,
+                            )
+                        ),
+                        claim_id=None,
+                        claim_until=None,
+                    )
+                )
+            unstarted = keys - completed - failures.keys()
+            if unstarted:
+                await session.execute(
+                    leased.where(Object.digest.in_(unstarted)).values(
+                        claim_id=None, claim_until=None
+                    )
+                )
+
     async def recover(self, manifest: HarborDatasetManifestV1) -> frozenset[str] | None:
         """Reconcile even unacknowledged creates; never trust a timestamp as proof."""
-        if manifest.apps:
-            return None  # Component trees still require full validation.
         async with self.sessions() as session:
             declared = await session.scalar(
                 sa.select(sa.func.count()).select_from(Object).where(self.scope)
@@ -172,7 +253,7 @@ class UploadInventory:
         self, sizes: Mapping[str, int], live: Mapping[str, int]
     ) -> None:
         """Set each exact generation, clearing obsolete receipts for deleted keys."""
-        for group in batched(sorted(sizes), _BATCH):
+        for group in batched(sorted(sizes), INVENTORY_BATCH):
             values = sa.values(
                 sa.column("key", sa.Text),
                 sa.column("version", sa.BigInteger),

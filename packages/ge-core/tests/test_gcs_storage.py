@@ -2665,3 +2665,51 @@ async def test_receipts_follow_the_uploading_context_and_layer_workers(
     assert seen[:3] == [(digest_of(b"shared"), 6)] * 3
     assert len(seen) == 4
     assert seen[-1][0] == layer
+
+
+async def test_inventory_takes_over_retries_only_inside_upload_context() -> None:
+    """An executor attempt consumes one request even when the SDK can retry."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.failures["upload"] = [_read_timeout(), _read_timeout()]
+    storage = gcs_storage(client, BUCKET)
+    with storage.single_attempt(), pytest.raises(requests.exceptions.ReadTimeout):
+        await storage.put_bytes(b"dataset")
+    assert len(bucket.upload_calls) == 1
+    await storage.put_bytes(b"standalone")
+    assert len(bucket.upload_calls) == 3
+
+
+async def test_cancel_during_file_hash_waits_before_source_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancelled transfer still owns its scratch path until hashing finishes."""
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    path = tmp_path / "stage"
+    path.write_bytes(b"x")
+    start = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    module = native_gcs_module()
+    real = module._digest_file
+
+    def blocked(source):
+        """Hold the checksum worker after it has picked up the private path."""
+        loop.call_soon_threadsafe(start.set)
+        assert release.wait(1)
+        return real(source)
+
+    monkeypatch.setattr(module, "_digest_file", blocked)
+    task = asyncio.create_task(storage.put_file(path, expected_digest=digest_of(b"x")))
+    try:
+        async with asyncio.timeout(0.8):
+            await start.wait()
+            task.cancel()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            drained = not task.done()
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert drained

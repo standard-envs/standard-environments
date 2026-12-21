@@ -90,7 +90,7 @@ from ge_core.storage_stream import (
     upload_ordered,
     validate_upload_chunk,
 )
-from ge_core.thread_work import joined
+from ge_core.thread_work import joined, shielded_thread
 
 _logger = logging.getLogger(__name__)
 #: What one staging delete did; only a refusal is worth a warning.
@@ -362,6 +362,7 @@ class GcsStorage:
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads = SharedUploads()
+        self._single_attempt = ContextVar[bool]("single_attempt", default=False)
         self._receipts: ContextVar[Callable[[str, int], Awaitable[None]] | None] = (
             ContextVar("gcs_upload_receipts", default=None)
         )
@@ -491,15 +492,30 @@ class GcsStorage:
                     raise
                 time.sleep(0.05 * (2**attempt))
 
+    @property
+    def upload_attempts(self) -> int:
+        """Share the same attempt budget with the dataset transfer executor."""
+        return _MAX_ATTEMPTS
+
+    @contextmanager
+    def single_attempt(self) -> Iterator[None]:
+        """Leave retry scheduling to the calling worker and its child tasks."""
+        token = self._single_attempt.set(True)
+        try:
+            yield
+        finally:
+            self._single_attempt.reset(token)
+
     async def _call(
         self, function: Callable[..., _T], /, *args: Any, **kwargs: Any
     ) -> _T:
-        for attempt in range(_MAX_ATTEMPTS):
+        attempts = 1 if self._single_attempt.get() else _MAX_ATTEMPTS
+        for attempt in range(attempts):
             try:
                 async with self._operations:
                     return await run_blocking(function, *args, **kwargs)
             except Exception as exc:
-                if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
+                if not _transient(exc) or attempt + 1 == attempts:
                     raise
                 await asyncio.sleep(0.05 * (2**attempt))
         raise AssertionError("unreachable retry state")
@@ -722,7 +738,7 @@ class GcsStorage:
             existing = Path(name)
             try:
                 await self._download_file(digest, existing, expected_size=size)
-                if await asyncio.to_thread(_digest_file, source) != (digest, size):
+                if await shielded_thread(_digest_file, source) != (digest, size):
                     raise ValueError(f"staged source changed for {digest}")
             finally:
                 existing.unlink(missing_ok=True)
@@ -818,7 +834,7 @@ class GcsStorage:
         under this digest, but the caller never gets told it succeeded.
         """
         source = Path(source)
-        digest, size = await asyncio.to_thread(_digest_file, source)
+        digest, size = await shielded_thread(_digest_file, source)
         if digest != expected_digest:
             raise ValueError(
                 f"expected digest {expected_digest!r} does not match "
@@ -827,7 +843,7 @@ class GcsStorage:
         stored, _created = await self._put_staged_file(
             digest, source, size, content_type
         )
-        if await asyncio.to_thread(_digest_file, source) != (digest, size):
+        if await shielded_thread(_digest_file, source) != (digest, size):
             raise ValueError(f"staged source changed for {digest}")
         if record := self._receipts.get():
             await record(digest, size)
@@ -1369,6 +1385,7 @@ class GcsStorage:
     async def _generations(
         self, expected_sizes: Mapping[str, int], *, partial_inventory: bool
     ) -> dict[str, int] | None:
+        """Return live versions, omitting absent keys only for partial inventories."""
         generations: dict[str, int] = {}
         for group in batched(expected_sizes, _GCS_BATCH_SIZE):
             result = await self._finish_on_cancel(

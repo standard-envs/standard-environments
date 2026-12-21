@@ -42,10 +42,10 @@ the writes. A cold retry can read every previously transferred object.
 The worker still checks task semantics, admission and the complete sparse
 inventory before publication. A receipt alone cannot authorize publication.
 
-App-bearing manifests rebuild their component snapshots and submit all objects
-through the full upload path. GCS can still deduplicate those writes. A transfer
-exception can still stop the current pass. [STA-1119](https://linear.app/standard-environments/issue/STA-1119)
-covers independent retries and [STA-1120](https://linear.app/standard-environments/issue/STA-1120)
+[ADR-0076](adr-0076-independent-dataset-transfers.md) extends this decision
+to independent retries. App-bearing manifests still rebuild each component
+snapshot for validation. They can skip transfers for verified digests.
+[STA-1120](https://linear.app/standard-environments/issue/STA-1120)
 covers finalization and lost workflow acknowledgements.
 
 Apply the migration before starting the new worker. Legacy runs need no

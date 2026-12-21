@@ -118,6 +118,7 @@ from ge_api.services.dataset_cas_generation_proofs import (
     verify_carried_generations,
     verify_reader,
 )
+from ge_api.services.dataset_transfers import transfer_objects
 from ge_api.services.dataset_upload_alerts import watch_upload
 from ge_api.services.dataset_upload_inventory import InventoryConflict, UploadInventory
 from ge_api.services.harbor_dataset_import import (
@@ -1060,49 +1061,64 @@ class PostgresDatasetPublisher:
             await _lock_publication_identities(session, validated)
             return await _classify_locked(session, validated, self._storage)
 
+    async def _transfer_inventory(
+        self, validated: ValidatedDatasetImport
+    ) -> dict[str, StoredObject]:
+        """Send each declared digest once, including task and component layer files."""
+        source = validated.source
+        if (
+            source is None
+            or self._run_id is None
+            or not isinstance(self._storage, InventoryStorage)
+        ):
+            raise InventoryConflict("registered upload source unavailable")
+        storage = self._storage
+        inventory = UploadInventory(
+            storage, self._session_scope, validated.manifest_digest
+        )
+        objects = {
+            record.digest: record
+            for record in validated.manifest.objects
+            if record.digest not in validated.carried_digests
+        }
+        sizes = {key: record.size_bytes for key, record in objects.items()}
+        sizes[validated.manifest_digest] = len(validated.manifest_bytes)
+
+        async def send(key: str) -> StoredObject:
+            """Treat the envelope header as an independent upload too."""
+            if key == validated.manifest_digest:
+                return await storage.put_bytes(
+                    validated.manifest_bytes, content_type=MANIFEST_CONTENT_TYPE
+                )
+            return await source.upload(storage, objects[key])
+
+        return await transfer_objects(inventory, sizes, send)
+
     async def upload(
         self,
         validated: ValidatedDatasetImport,
         precheck: PublicationPrecheck,
     ) -> UploadedDataset:
-        """Put every declared byte in CAS and check what the store says back.
-
-        Runs between `precheck` and the publication transaction, and writes
-        no publication rows. That ordering makes a storage failure
-        cheap: an adapter `OSError` or `TimeoutError` propagates from here with
-        no row to undo, and the content-addressed writes it already made are
-        the same bytes a retry would write again.
-
-        Order is fixed for the manifest, the tasks and the components --
-        manifest first, then tasks in manifest ordinal order, then components
-        in app-identity order. **Standalone objects are no longer ordered on
-        the wire**: they go up concurrently, so their *calls* interleave. Their
-        *results* stay in digest order, because that is what the publication
-        transaction reads, but a test may no longer assert a call sequence over
-        them. Everything else is still issued in the same order on every run.
-
-        Every component tree M1 validated is uploaded, whether the preflight
-        bound it to a reviewed catalog component or planned it privately: the
-        dataset's tasks materialize from the bytes either way, and which
-        relational table the binding lands in is the publication transaction's
-        question, not this one's.
-        """
-        # Unused: `upload` puts what the manifest declared, not what the
-        # preflight decided. Kept in the signature so the phase boundary stays
-        # explicit and a caller cannot reach the upload without a preflight.
+        """Transfer registered sources by digest. Legacy imports upload whole trees.
+        Both paths return checked receipts in deterministic order."""
         del precheck
-        manifest_receipt = await self._storage.put_bytes(
-            validated.manifest_bytes,
-            content_type=MANIFEST_CONTENT_TYPE,
-        )
-        _require_receipt(manifest_receipt.digest, validated.manifest_digest)
-        if manifest_receipt.size_bytes != len(validated.manifest_bytes):
-            raise PublicationRefused("publication_conflict", kind="storage")
+        transferred: dict[str, StoredObject] = {}
+        if validated.source is not None:
+            transferred = await self._transfer_inventory(validated)
+            transferred.pop(validated.manifest_digest)
+        else:
+            manifest_receipt = await self._storage.put_bytes(
+                validated.manifest_bytes,
+                content_type=MANIFEST_CONTENT_TYPE,
+            )
+            _require_receipt(manifest_receipt.digest, validated.manifest_digest)
+            if manifest_receipt.size_bytes != len(validated.manifest_bytes):
+                raise PublicationRefused("publication_conflict", kind="storage")
         prepared_tasks: list[PreparedBundle] = []
         dataset_metadata = validated.manifest.dataset.model_dump(mode="python")
         layers = (
             {item.digest: item for item in validated.manifest.objects}
-            if validated.sparse
+            if validated.sparse or validated.source is not None
             else {}
         )
         for task in validated.tasks:
@@ -1135,20 +1151,25 @@ class PostgresDatasetPublisher:
         for entry in sorted(
             validated.components, key=lambda item: item.record.identity
         ):
-            component_receipt = await self._storage.put_dir_layered(entry.snapshot)
-            _require_receipt(
-                component_receipt.digest, entry.record.component.layer_manifest_digest
-            )
+            layer_digest = entry.record.component.layer_manifest_digest
+            if entry.snapshot is not None:
+                component_receipt = await self._storage.put_dir_layered(entry.snapshot)
+                _require_receipt(component_receipt.digest, layer_digest)
+            elif (
+                layer_digest not in transferred
+                and layer_digest not in validated.carried_digests
+            ):
+                raise InventoryConflict("missing component receipt")
             uploaded_components.append(
                 UploadedComponent(
                     app_identity=entry.record.identity,
-                    layer_manifest_digest=component_receipt.digest,
+                    layer_manifest_digest=layer_digest,
                 )
             )
         ordered_objects = sorted(
             validated.objects, key=lambda value: value.record.digest
         )
-        uploaded_objects: list[StoredObject] = []
+        uploaded_objects = list(transferred.values())
         if ordered_objects:
             try:
                 uploaded_objects = await upload_ordered(
@@ -1188,7 +1209,7 @@ class PostgresDatasetPublisher:
             f"{dataset.name}@{dataset.version}",
             files=len(digests),
         )
-        if validated.sparse:
+        if validated.sparse or validated.source is not None:
             try:
                 present = await self._check_sparse_objects(validated)
             except (CorruptObject, FileNotFoundError, IsADirectoryError) as exc:
@@ -1629,7 +1650,11 @@ class PostgresDatasetPublisher:
             if initial.metadata_updated:
                 return await self._publish_license_update(validated)
             files = len(validated.objects)
-            if not validated.sparse:
+            if validated.source is not None:
+                files = (
+                    len(validated.manifest.objects) - len(validated.carried_digests) + 1
+                )
+            elif not validated.sparse:
                 files += tree_file_total(validated.manifest)
             try:
                 async with AsyncExitStack() as stack:
@@ -1641,9 +1666,12 @@ class PostgresDatasetPublisher:
                             self._session_scope,
                             validated.manifest_digest,
                         )
-                        await stack.enter_async_context(
-                            inventory.recording(self._run_id, validated.manifest)
-                        )
+                        if validated.source is not None:
+                            await inventory.declare(self._run_id, validated.manifest)
+                        else:
+                            await stack.enter_async_context(
+                                inventory.recording(self._run_id, validated.manifest)
+                            )
                     on_files = await stack.enter_async_context(
                         watch_upload(
                             self._run_id,

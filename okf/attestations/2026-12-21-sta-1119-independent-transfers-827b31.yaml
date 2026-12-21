@@ -1,0 +1,72 @@
+- note: "okf/adrs/adr-0075-dataset-upload-inventory.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:29:09.175414Z"
+  kind: reread
+  status: pass
+  method: "Read the transfer decision, storage port, upload concurrency, recovery, and manifest sections. Compared staged object lifetime, conditional writes, layer digests and retry scope with the importer, publisher and GCS adapter. Used fake GCS and mock SQL sessions for a 2,000-object failure and resume. Did not reverify other providers or deployment."
+- note: "okf/adrs/adr-0076-independent-dataset-transfers.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:29:09.175414Z"
+  kind: reread
+  status: pass
+  method: "Read the transfer decision, storage port, upload concurrency, recovery, and manifest sections. Compared staged object lifetime, conditional writes, layer digests and retry scope with the importer, publisher and GCS adapter. Used fake GCS and mock SQL sessions for a 2,000-object failure and resume. Did not reverify other providers or deployment."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:29:09.175414Z"
+  kind: reread
+  status: pass
+  method: "Read the transfer decision, storage port, upload concurrency, recovery, and manifest sections. Compared staged object lifetime, conditional writes, layer digests and retry scope with the importer, publisher and GCS adapter. Used fake GCS and mock SQL sessions for a 2,000-object failure and resume. Did not reverify other providers or deployment."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:29:09.175414Z"
+  kind: reread
+  status: pass
+  method: "Read the transfer decision, storage port, upload concurrency, recovery, and manifest sections. Compared staged object lifetime, conditional writes, layer digests and retry scope with the importer, publisher and GCS adapter. Used fake GCS and mock SQL sessions for a 2,000-object failure and resume. Did not reverify other providers or deployment."
+- note: "okf/schemas/harbor-dataset-manifest-v1.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:29:09.175414Z"
+  kind: reread
+  status: pass
+  method: "Read the transfer decision, storage port, upload concurrency, recovery, and manifest sections. Compared staged object lifetime, conditional writes, layer digests and retry scope with the importer, publisher and GCS adapter. Used fake GCS and mock SQL sessions for a 2,000-object failure and resume. Did not reverify other providers or deployment."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:29:10.490432Z"
+  kind: reread
+  status: pass
+  method: "Read the dataset publish and replay paragraphs and upload stall decision against the activity and deadline code. Tested the two-minute retry override and current file receipts. Did not reread unrelated workflows, alert delivery infrastructure or run a production activity."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:29:10.490432Z"
+  kind: reread
+  status: pass
+  method: "Read the dataset publish and replay paragraphs and upload stall decision against the activity and deadline code. Tested the two-minute retry override and current file receipts. Did not reread unrelated workflows, alert delivery infrastructure or run a production activity."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:29:11.789327Z"
+  kind: reread
+  status: pass
+  method: "Checked the CAS decision on retained bytes and the publication lock ordering sections only. Transfers remain outside canonical locks and retain CAS digests. Did not reverify unrelated evidence retention or settlement triggers."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:29:11.789327Z"
+  kind: reread
+  status: pass
+  method: "Checked the CAS decision on retained bytes and the publication lock ordering sections only. Transfers remain outside canonical locks and retain CAS digests. Did not reverify unrelated evidence retention or settlement triggers."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:29:13.090510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched upload_concurrency, single_attempt, dataset_upload_deferred, generation proof and predecessor. No changes to the general ObjectStorage contract, sizing settings or bundle downloads. Did not reread the submission, capacity or download notes in full."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:29:13.090510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched upload_concurrency, single_attempt, dataset_upload_deferred, generation proof and predecessor. No changes to the general ObjectStorage contract, sizing settings or bundle downloads. Did not reread the submission, capacity or download notes in full."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:29:13.090510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched upload_concurrency, single_attempt, dataset_upload_deferred, generation proof and predecessor. No changes to the general ObjectStorage contract, sizing settings or bundle downloads. Did not reread the submission, capacity or download notes in full."

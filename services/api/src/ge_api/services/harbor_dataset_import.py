@@ -48,7 +48,7 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
 )
 from ge_core.ports.identity import Principal
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.publish_progress import end_pass, file_done, start_pass
 from ge_core.storage_stream import run_blocking_to_completion
 from ge_core.task_tree import (
@@ -56,6 +56,7 @@ from ge_core.task_tree import (
     TaskPath,
 )
 from ge_core.taxonomy_evidence import (
+    TaxonomyEvidenceError,
     taxonomy_evidence_digest,
     taxonomy_evidence_from_bundle,
 )
@@ -434,7 +435,7 @@ class ValidatedSparseTask:
 @dataclass(frozen=True, slots=True)
 class ValidatedComponentSnapshot:
     record: AppRecord
-    snapshot: Path
+    snapshot: Path | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -455,6 +456,7 @@ class ValidatedDatasetImport:
     objects: tuple[ValidatedObjectSnapshot, ...]
     sparse: bool = False
     carried_digests: frozenset[str] = frozenset()
+    source: EnvelopeSource | None = None
 
 
 class DatasetPublisher(Protocol):
@@ -470,6 +472,7 @@ class DatasetReusePlan:
     publisher: DatasetPublisher
     taxonomy_required: bool = False
     confirmed: frozenset[str] = frozenset()
+    stream: bool = False
 
 
 class RejectingDatasetPublisher:
@@ -567,6 +570,8 @@ class LocalManifestReader:
         object_root: Path,
         limits: ImportLimits,
         job: _JobCounters,
+        *,
+        count_progress: bool = True,
     ) -> Path:
         hexdigest = record.digest.removeprefix("sha256:")
         parts = ("objects", "sha256", hexdigest[:2], hexdigest[2:4], hexdigest)
@@ -583,6 +588,7 @@ class LocalManifestReader:
                 _JobCounters(),
                 job,
                 limits,
+                count_progress=count_progress,
             )
         finally:
             os.close(parent_fd)
@@ -809,6 +815,8 @@ class LocalManifestReader:
         task: _JobCounters,
         job: _JobCounters,
         limits: ImportLimits,
+        *,
+        count_progress: bool = True,
     ) -> LayerEntry:
         task.files += 1
         job.files += 1
@@ -873,7 +881,8 @@ class LocalManifestReader:
         finally:
             os.close(source)
             os.close(destination)
-        file_done()
+        if count_progress:
+            file_done()
         return LayerEntry(
             path=relative,
             digest=f"sha256:{hasher.hexdigest()}",
@@ -902,6 +911,42 @@ def _create_snapshot_root(parent: Path | None) -> Path:
 def _record(created: list[Path], root: Path) -> Path:
     created.append(root)
     return root
+
+
+@dataclass(frozen=True, slots=True)
+class EnvelopeSource:
+    """Stage one previously validated object inside the lifetime of the open root."""
+
+    reader: LocalManifestReader
+    root_fd: int
+    scratch: Path
+    limits: ImportLimits
+
+    async def upload(
+        self, storage: ObjectStorage, record: ObjectRecord
+    ) -> StoredObject:
+        """Recheck source identity and digest on every attempt, then remove the copy."""
+        path = await run_blocking_to_completion(
+            partial(
+                self.reader.snapshot_object,
+                self.root_fd,
+                record,
+                self.scratch,
+                replace(
+                    self.limits,
+                    max_task_bytes=self.limits.max_file_bytes,
+                    max_job_bytes=self.limits.max_file_bytes,
+                ),
+                _JobCounters(),
+                count_progress=False,
+            )
+        )
+        try:
+            return await storage.put_file(
+                path, expected_digest=record.digest, content_type=record.content_type
+            )
+        finally:
+            await run_blocking_to_completion(path.unlink)
 
 
 class HarborDatasetImporter:
@@ -983,11 +1028,19 @@ class HarborDatasetImporter:
                 _validate_manifest(manifest, self._limits)
                 name = f"{manifest.dataset.name}@{manifest.dataset.version}"
                 publisher = self._publisher
+                stream = False
+                confirmed: frozenset[str] = frozenset()
+                taxonomy_required = False
                 if not dry_run and self._prepare_reuse is not None:
                     publishing = True
                     reuse = await self._prepare_reuse(manifest, digest)
                     publisher = reuse.publisher
-                    if reuse.predecessor is not None or reuse.confirmed:
+                    stream = reuse.stream
+                    confirmed = reuse.confirmed
+                    taxonomy_required = reuse.taxonomy_required
+                    if reuse.predecessor is not None or (
+                        confirmed and not manifest.apps
+                    ):
                         snapshot_root = await run_blocking_to_completion(
                             lambda: _record(
                                 created, _create_snapshot_root(self._snapshot_parent)
@@ -1021,7 +1074,7 @@ class HarborDatasetImporter:
                     )
                 )
                 job = _JobCounters()
-                validated_tasks: list[ValidatedTaskSnapshot] = []
+                validated_tasks: list[ValidatedTaskSnapshot | ValidatedSparseTask] = []
                 validated_components: list[ValidatedComponentSnapshot] = []
                 validated_objects: list[ValidatedObjectSnapshot] = []
                 covered_digests: set[str] = set()
@@ -1037,12 +1090,29 @@ class HarborDatasetImporter:
                             job,
                         )
                     )
-                    await run_blocking_to_completion(
-                        partial(_validate_task_snapshot, task, snapshot, objects)
-                    )
-                    validated_tasks.append(
-                        ValidatedTaskSnapshot(record=task, snapshot=snapshot.path)
-                    )
+                    if stream:
+                        validated_tasks.append(
+                            await run_blocking_to_completion(
+                                partial(
+                                    _validated_task,
+                                    task,
+                                    snapshot,
+                                    objects,
+                                    manifest.dataset,
+                                    taxonomy_required,
+                                )
+                            )
+                        )
+                        await run_blocking_to_completion(
+                            partial(shutil.rmtree, snapshot.path)
+                        )
+                    else:
+                        await run_blocking_to_completion(
+                            partial(_validate_task_snapshot, task, snapshot, objects)
+                        )
+                        validated_tasks.append(
+                            ValidatedTaskSnapshot(record=task, snapshot=snapshot.path)
+                        )
                     covered_digests.add(task.bundle_manifest_digest)
                     covered_digests.update(
                         entry.digest
@@ -1063,8 +1133,14 @@ class HarborDatasetImporter:
                     await run_blocking_to_completion(
                         partial(_validate_component_snapshot, app, snapshot, objects)
                     )
+                    if stream:
+                        await run_blocking_to_completion(
+                            partial(shutil.rmtree, snapshot.path)
+                        )
                     validated_components.append(
-                        ValidatedComponentSnapshot(record=app, snapshot=snapshot.path)
+                        ValidatedComponentSnapshot(
+                            record=app, snapshot=None if stream else snapshot.path
+                        )
                     )
                     covered_digests.add(app.component.layer_manifest_digest)
                     covered_digests.update(
@@ -1092,6 +1168,18 @@ class HarborDatasetImporter:
                 start_pass("import_object_copy", name, files=loose)
                 for record in manifest.objects:
                     if record.digest not in covered_digests:
+                        if stream:
+                            # read_object already authenticated these loose objects.
+                            job.files += 1
+                            job.logical_bytes += record.size_bytes
+                            if (
+                                job.files > self._limits.max_files_per_job
+                                or job.logical_bytes > self._limits.max_job_bytes
+                                or record.size_bytes > self._limits.max_task_bytes
+                            ):
+                                raise _Refusal("resource_limit")
+                            file_done()
+                            continue
                         object_snapshot = await run_blocking_to_completion(
                             partial(
                                 self._reader.snapshot_object,
@@ -1117,6 +1205,12 @@ class HarborDatasetImporter:
                         tasks=tuple(validated_tasks),
                         components=tuple(validated_components),
                         objects=tuple(validated_objects),
+                        carried_digests=confirmed,
+                        source=EnvelopeSource(
+                            self._reader, root_fd, object_root, self._limits
+                        )
+                        if stream
+                        else None,
                     )
                 )
         except _Refusal as exc:
@@ -1478,6 +1572,24 @@ def _validate_manifest(
         for parent, child in zip(ordered_paths, ordered_paths[1:], strict=False)
     ):
         raise _Refusal("manifest_schema_invalid")
+
+
+def _validated_task(
+    task: TaskRecord,
+    snapshot: _Snapshot[Path] | _Snapshot[ManifestPath],
+    objects: Mapping[str, ObjectRecord],
+    dataset: DatasetRecord,
+    taxonomy_required: bool,
+) -> ValidatedSparseTask:
+    """Keep only the semantic results of validating one tree."""
+    metadata = _validate_task_snapshot(task, snapshot, objects, dataset)
+    taxonomy = None
+    if taxonomy_required:
+        try:
+            taxonomy = taxonomy_evidence_expectation(task, snapshot.path, dataset)
+        except TaxonomyEvidenceError as exc:
+            raise _Refusal("taxonomy_report_invalid", kind="task") from exc
+    return ValidatedSparseTask(task, metadata, taxonomy)
 
 
 def _validate_task_snapshot(

@@ -51,6 +51,8 @@ from ge_api.services.dataset_source_metadata import (
     resolve_source_metadata,
     source_upstream_url,
 )
+from ge_api.services.dataset_transfers import DeferredUploads
+from ge_api.services.dataset_upload_inventory import RETRY_DELAY
 from ge_api.services.harbor_dataset_curate import (
     CuratedEnvelope,
     CurationRefused,
@@ -1266,7 +1268,14 @@ class DatasetActivities:
         context = await self._context(request)
         await self._update(request.run_id, stage="publish")
         with record_run(request.run_id) as elapsed:
-            result = await self._publish_once(context, request.run_id)
+            try:
+                result = await self._publish_once(context, request.run_id)
+            except DeferredUploads as exc:
+                raise ApplicationError(
+                    str(exc),
+                    type="dataset_upload_deferred",
+                    next_retry_delay=RETRY_DELAY,
+                ) from exc
         dataset_id = UUID(result.dataset_id)
         if (upload_seconds := elapsed.get("object_upload")) is None:
             await self._update(request.run_id, publication_dataset_id=dataset_id)
