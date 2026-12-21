@@ -736,9 +736,7 @@ input remains accepted during rollout.
 ## Per-task source builds (GE-265)
 
 For `[metadata.ge] image_policy = "on_demand"`, each phase builds its recipe
-closure locally using an isolated BuildKit builder; a `mode = "none"` task builds on
-the VM daemon's `default` builder instead, since the job owns that daemon
-([ADR-0071](../adrs/adr-0071-offline-task-builds-on-dockers-builder.md)). The grader rebuilds any agent
+closure locally using an isolated BuildKit builder. The grader rebuilds any agent
 image dependency from source on the grader VM; task images are neither pushed to a
 registry nor transferred from the agent VM. This policy does not bake task images
 into boot disks or export a persistent build cache.

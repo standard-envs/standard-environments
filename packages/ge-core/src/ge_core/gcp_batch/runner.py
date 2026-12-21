@@ -409,8 +409,6 @@ async def run_phase(
             source_build_registry_hosts=source_registry_hosts,
             source_build_gcp_registry_host=source_build_gcp_registry_host,
             source_build_registry_token_path=str(channel.path) if channel else None,
-            # Its daemon too: offline tasks build once, on Docker's own builder.
-            source_build_owns_daemon=True,
             container_cpus=limits.cpus if limits else None,
             container_memory_mib=limits.memory_mib if limits else None,
         )

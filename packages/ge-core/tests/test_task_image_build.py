@@ -882,9 +882,7 @@ async def test_an_offline_task_builds_once_into_the_daemon_store(tmp_path, monke
     """An offline task builds on Docker's own builder: no builder, network or layout
     copy, and the verifier reads its sibling by tag under the source policy."""
     sources = inspect_image_sources(offline_source_task(tmp_path / "task"))
-    builder = TaskImageBuilder(
-        sources, "tests", tmp_path / "events.jsonl", owns_daemon=True
-    )
+    builder = TaskImageBuilder(sources, "tests", tmp_path / "events.jsonl")
     calls, policies = [], []
 
     async def command(*args, **kwargs):
@@ -924,42 +922,10 @@ async def test_an_offline_task_builds_once_into_the_daemon_store(tmp_path, monke
 
 
 @pytest.mark.asyncio
-async def test_an_offline_task_on_a_shared_daemon_keeps_the_limited_builder(
-    tmp_path, monkeypatch
-):
-    """Docker's builder takes no limits, so a daemon the job does not own keeps the
-    docker-container builder with the task's CPU and memory."""
-    sources = inspect_image_sources(offline_source_task(tmp_path / "task"))
-    builder = TaskImageBuilder(
-        sources, "tests", tmp_path / "events.jsonl", cpus=2, memory_mb=4096
-    )
-    calls = []
-
-    async def command(*args, **kwargs):
-        """Record each command and emulate the layouts it asks for."""
-        calls.append(args)
-        _write_layouts(args)
-        return network_command_result(args)
-
-    monkeypatch.setattr(builder, "command", command)
-    try:
-        await builder.build(10)
-        create = next(call for call in calls if call[:2] == ("buildx", "create"))
-        assert "memory=4096m" in create
-        assert "cpu-period=100000,cpu-quota=200000" in create
-        builds = [call for call in calls if call[:2] == ("buildx", "build")]
-        assert {call[call.index("--builder") + 1] for call in builds} == {builder.name}
-    finally:
-        await builder.close()
-
-
-@pytest.mark.asyncio
 async def test_an_offline_close_removes_its_tags_and_no_builder(tmp_path, monkeypatch):
     """An offline build has no builder or network to release; close removes its tags."""
     sources = inspect_image_sources(offline_source_task(tmp_path / "task"))
-    builder = TaskImageBuilder(
-        sources, "tests", tmp_path / "events.jsonl", owns_daemon=True
-    )
+    builder = TaskImageBuilder(sources, "tests", tmp_path / "events.jsonl")
     calls = []
 
     async def command(*args, **kwargs):
