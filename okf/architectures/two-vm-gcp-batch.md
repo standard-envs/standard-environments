@@ -311,7 +311,7 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    still be included, so these raw NIC sums cannot independently establish a billable
    pull or Cloud NAT bytes. STA-987 stores the four VM-reported scalar totals on
    `compute_usage_measurements` at close as untrusted observations only and emits no
-   transfer events or charges (STA-987-AUTH). STA-988 owns collecting these phase
+   transfer events or charges ([STA-987](https://linear.app/standard-environments/issue/STA-987)). STA-988 owns collecting these phase
    transfer counters, and VM transfer billing awaits an authenticated source.
    `RegistryImageResolver.observed_layer_bytes` (`gcp_batch/registry.py`, STA-984)
    prices Artifact Registry pulls only from what one image store reported fetching in

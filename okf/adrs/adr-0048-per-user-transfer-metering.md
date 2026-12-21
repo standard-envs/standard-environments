@@ -98,7 +98,7 @@ the conversation ID as their `attempt` subject, and analysis reports use the tri
    [ADR-0036](adr-0036-gcp-batch-job-write-isolation.md)), so collection stays separate
    from authorization to bill. Phase counter collection is tracked in STA-988, and VM
    transfer billing awaits an authenticated source outside the privileged VM
-   (STA-987-AUTH).
+   ([STA-987](https://linear.app/standard-environments/issue/STA-987)).
 
    BuildKit plain progress yields [layer candidates](../architectures/per-task-image-builds.md)
    with unknown delivery (STA-985, STA-1006). An ingest offset may include a
