@@ -438,6 +438,7 @@ class LocalHarborRunner:
         source_build_registry_hosts: list[str] | None = None,
         source_build_gcp_registry_host: str | None = None,
         source_build_registry_token_path: str | None = None,
+        source_build_owns_daemon: bool = False,
         central_repository: str = CENTRAL_REPOSITORY,
         container_cpus: int | None = None,
         container_memory_mib: int | None = None,
@@ -470,6 +471,7 @@ class LocalHarborRunner:
         self._source_build_registry_hosts = list(source_build_registry_hosts or [])
         self._source_build_gcp_registry_host = source_build_gcp_registry_host
         self._source_build_registry_token_path = source_build_registry_token_path
+        self._source_build_owns_daemon = source_build_owns_daemon
         self._central_repository = central_repository
         self._bootstrap_env: dict[str, str] | None = None
         self._runtime_lock = threading.Lock()
@@ -835,6 +837,11 @@ class LocalHarborRunner:
                 "source_build_gcp_registry_host": self._source_build_gcp_registry_host,
                 "source_build_registry_token_path": (
                     self._source_build_registry_token_path
+                ),
+                **(
+                    {"source_build_owns_daemon": True}
+                    if self._source_build_owns_daemon
+                    else {}
                 ),
             }
         elif not team_job and environment["type"] == "docker" and frozen_aliases:

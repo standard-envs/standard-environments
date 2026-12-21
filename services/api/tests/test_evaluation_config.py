@@ -324,6 +324,33 @@ def test_source_build_environment_projects_no_private_values() -> None:
     assert "private-token" not in str(projected[0])
 
 
+@pytest.mark.parametrize("owns", [True, False])
+def test_a_job_owned_daemon_is_not_part_of_the_identity(owns) -> None:
+    """The Batch lane marks its daemon as the job's own; where the build ran is no
+    part of the run's identity, and any other value is refused."""
+    trial = retained_config_payload()
+    trial["config"]["environment"] = {
+        "type": "docker",
+        "import_path": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+        "kwargs": {
+            "source_build_state": f"/var/lib/ge/.image-builds/{uuid4()}",
+            "source_build_images": {},
+            "source_build_registry_hosts": [],
+            "source_build_gcp_registry_host": None,
+            "source_build_registry_token_path": None,
+            "source_build_owns_daemon": owns,
+        },
+    }
+
+    projected = resolved_config(trial)
+
+    if owns:
+        assert projected is not None
+        assert projected[0]["environment"] == {"type": "docker", "source_build": True}
+    else:
+        assert projected is None
+
+
 def test_pinned_environment_projects_as_the_default_docker_identity() -> None:
     """Pinning an alias to the digest already frozen at submit changes no result,
     so a pinned trial keeps the identity and digest of a plain Docker one."""

@@ -716,7 +716,13 @@ def _safe_environment(value: object) -> dict[str, object] | None:
         if type(kwargs) is not dict or kwargs:
             return None
         return {"type": environment_type, "source_build": False}
-    if not isinstance(kwargs, Mapping) or set(kwargs) != _SOURCE_BUILD_KWARGS:
+    if (
+        not isinstance(kwargs, Mapping)
+        or set(kwargs) - {"source_build_owns_daemon"} != _SOURCE_BUILD_KWARGS
+    ):
+        return None
+    # Where the build ran, not what ran: never part of the run's identity.
+    if kwargs.get("source_build_owns_daemon", True) is not True:
         return None
     state = kwargs.get("source_build_state")
     images = kwargs.get("source_build_images")

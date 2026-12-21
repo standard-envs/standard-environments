@@ -275,8 +275,10 @@ class TaskImageBuilder:
         registry_hosts: tuple[str, ...] = (),
         gcp_registry_host: str | None = None,
         registry_token_path: str | None = None,
+        owns_daemon: bool = False,
     ) -> None:
         self.sources, self.role = sources, role
+        self.owns_daemon = owns_daemon
         if sources.task_root is None:
             raise TaskImageBuildError(f"{role}: source approval has no task bundle")
         try:
@@ -349,10 +351,16 @@ class TaskImageBuilder:
         return BuildNetworkPolicy("allowlist", tuple(sorted(hosts)))
 
     @property
+    def single_store(self) -> bool:
+        """An offline task on a daemon this job owns builds on Docker's own builder,
+        which takes no limits; a shared daemon keeps the limited builder."""
+        return self.offline_runs and self.owns_daemon
+
+    @property
     def builder(self) -> str:
-        """Docker's own builder for an offline task, which writes the one image copy
-        straight into the daemon's store; otherwise this build's networked builder."""
-        return "default" if self.offline_runs else self.name
+        """Docker's own builder for a single-store build, which writes the one image
+        copy straight into the daemon's store; otherwise this build's own builder."""
+        return "default" if self.single_store else self.name
 
     def build_network(self, daemon_policy: BuildNetworkPolicy) -> BuildNetwork:
         """Task builds share the platform hosts; `mode = "none"` stays registry-only."""
@@ -538,13 +546,11 @@ class TaskImageBuilder:
             # Artifact Registry mirror, whose 9.9 GiB request limit is the reason.
             await self.unmirror_oversized()
             async with asyncio.timeout(timeout):
-                # Review note: no cpus/memory limit on the default builder, as for every
-                # Dockerfile task Harbor builds itself with `docker compose build`.
-                if not self.offline_runs:
+                if not self.single_store:
                     await self.create_builder()
                 setup_complete = True
                 recipes = self.sources.ordered(self.role)
-                if not self.offline_runs:
+                if not self.single_store:
                     self.layout_keys = frozenset(
                         self.sources.aliases[dep].key
                         for recipe in recipes
@@ -814,7 +820,7 @@ class TaskImageBuilder:
         layout_aliases: set[str] = set()
         for dep in recipe.dependencies:
             dependency = self.sources.aliases.get(dep)
-            if dependency and self.offline_runs:
+            if dependency and self.single_store:
                 # Docker's builder reads the sibling from the daemon's store by its tag.
                 # Review note: a tag, not a digest. Retagging needs the daemon socket,
                 # which is root on the host; the classic image store was not checked for

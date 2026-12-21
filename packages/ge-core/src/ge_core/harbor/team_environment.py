@@ -24,6 +24,7 @@ _SOURCE_BUILD_KWARGS = frozenset(
         "source_build_registry_hosts",
         "source_build_gcp_registry_host",
         "source_build_registry_token_path",
+        "source_build_owns_daemon",
         "ge_gateway_file",
     }
 )
@@ -304,6 +305,9 @@ def _source_aware_env_class(
             self._ge_source_registry_token_path = kwargs.pop(
                 "source_build_registry_token_path", None
             )
+            self._ge_source_owns_daemon = bool(
+                kwargs.pop("source_build_owns_daemon", False)
+            )
             self._ge_source_builder: Any = None
             raw_gateway_file = kwargs.pop(GE_GATEWAY_FILE_KWARG, None)
             self._ge_gateway_key: str | None = None
@@ -395,6 +399,7 @@ def _source_aware_env_class(
                             registry_hosts=self._ge_source_registry_hosts,
                             gcp_registry_host=self._ge_source_gcp_registry_host,
                             registry_token_path=self._ge_source_registry_token_path,
+                            owns_daemon=self._ge_source_owns_daemon,
                         )
                         self._ge_source_builder = builder
                         try:

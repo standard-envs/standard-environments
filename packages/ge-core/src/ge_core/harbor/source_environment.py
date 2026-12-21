@@ -53,6 +53,7 @@ class SourceDockerEnvironment(GuardedDockerEnvironment):
         source_build_registry_hosts: list[str] | None = None,
         source_build_gcp_registry_host: str | None = None,
         source_build_registry_token_path: str | None = None,
+        source_build_owns_daemon: bool = False,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -60,6 +61,7 @@ class SourceDockerEnvironment(GuardedDockerEnvironment):
         self._source_registry_hosts = tuple(source_build_registry_hosts or ())
         self._source_gcp_registry_host = source_build_gcp_registry_host
         self._source_registry_token_path = source_build_registry_token_path
+        self._source_owns_daemon = source_build_owns_daemon
         self._source_images = source_build_images
 
     @property
@@ -97,6 +99,7 @@ class SourceDockerEnvironment(GuardedDockerEnvironment):
             registry_hosts=self._source_registry_hosts,
             gcp_registry_host=self._source_gcp_registry_host,
             registry_token_path=self._source_registry_token_path,
+            owns_daemon=self._source_owns_daemon,
         )
         try:
             clock = await asyncio.to_thread(

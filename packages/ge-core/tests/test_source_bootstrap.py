@@ -140,6 +140,7 @@ async def test_source_images_never_use_host_daemon_staging(
             result["config"]["environment"]["kwargs"]["source_build_gcp_registry_host"]
             == "registry.example"
         )
+        assert result["config"]["environment"]["kwargs"]["source_build_owns_daemon"]
 
 
 @pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
