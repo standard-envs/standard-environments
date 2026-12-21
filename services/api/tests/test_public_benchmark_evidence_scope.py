@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
@@ -11,6 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.dialects.postgresql.base import PGCompiler
 
 from ge_api.db.tables import AnalyzeGroupStats
 from ge_api.schemas import LeaderboardComparisonGroup
@@ -46,13 +48,30 @@ SUBMITTER = Principal(user_id="submitter-1", role=Role.CONTRIBUTOR)
 STRANGER = Principal(user_id="stranger-1", role=Role.CONTRIBUTOR)
 
 
+class _InlineJsonbCompiler(PGCompiler):
+    """PostgreSQL compiler that also inlines JSONB values, which SQLAlchemy cannot."""
+
+    def render_literal_value(self, value: Any, type_: sa.types.TypeEngine[Any]) -> str:
+        """Render a JSONB value as a quoted `::jsonb` literal; defer for other types."""
+        if isinstance(type_, postgresql.JSONB):
+            return "'" + json.dumps(value).replace("'", "''") + "'::jsonb"
+        return super().render_literal_value(value, type_)
+
+
 def _compile(expr: sa.ClauseElement) -> str:
     """Compile a SQLAlchemy expression with inline PostgreSQL literals."""
     return str(
-        expr.compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        _InlineJsonbCompiler(
+            postgresql.dialect(), expr, compile_kwargs={"literal_binds": True}
         )
     )
+
+
+def test_compile_inlines_jsonb_values_and_escapes_quotes() -> None:
+    """`_compile` writes a JSONB value as a `::jsonb` literal, doubling quotes."""
+    sql = _compile(sa.select(sa.cast({"k": "it's"}, postgresql.JSONB)))
+
+    assert """'{"k": "it''s"}'::jsonb""" in sql
 
 
 def _benchmark(
