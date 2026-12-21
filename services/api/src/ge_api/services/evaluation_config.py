@@ -199,6 +199,10 @@ _MISSING = object()
 _PUBLIC_CONFIGURATION_DIGEST_DOMAIN = b"ge.public-evaluation-configuration.v1\0"
 #: Shown beside a configuration, not part of its identity: a level moves as runs land.
 _DISPLAY_ONLY_FIELDS = frozenset({"effective_reasoning_effort"})
+#: How a proxied run's provider starts (`api-proxy-agent-openai`).
+API_PROXY_PROVIDER = "api-proxy"
+#: How records stored before 2026-12-21 named a proxied model (`proxy-agent/<model>`).
+LEGACY_PROXY_NAME_PREFIX = "proxy-"
 
 
 class UnrecordedReason(StrEnum):
@@ -1402,8 +1406,8 @@ def evaluate_configuration(
             for role, used in (("agent", agent_proxy), ("judge", judge_proxy))
             if used
         )
-        model_name = f"proxy-{roles}/{model_provider}/{model_name}"
-        model_provider = "api-proxy"
+        # The model keeps its own name; the provider keeps each role's pool apart.
+        model_provider = f"{API_PROXY_PROVIDER}-{roles}-{model_provider}"
     safe_options = _safe_options(
         harness,
         config,

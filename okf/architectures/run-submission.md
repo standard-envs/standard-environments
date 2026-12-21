@@ -567,9 +567,15 @@ Missing or stale model rates never block a BYOK launch.
 For a proxy agent, ingestion validates the model and options against the
 CLI transport. A judge-only proxy leaves the agent's identity checks unchanged.
 A proxy can report a vendor's model name without proving its identity. Ingestion
-and configuration backfill therefore group these scores under `api-proxy`
-with a model name beginning `proxy-agent/`, `proxy-judge/` or
-`proxy-agent+judge/`. Regrades take the agent's credential kind from the
+and configuration backfill therefore group these scores under an `api-proxy`
+provider. Since 2026-12-21 the record keeps the model's own name (`grok-4.7`), so
+every page shows it bare. The provider names which roles went through the proxy
+and the provider the model reported (`api-proxy-agent-openai`,
+`api-proxy-judge-<provider>`, `api-proxy-agent+judge-<provider>`). Every pool keyed
+on provider and model (rounds, campaigns, model groups) keeps them apart from each
+other and from direct runs, whose records do not change. The configuration
+backfill re-proves records stored before then under the old
+`proxy-agent/<provider>/<model>` name. Regrades take the agent's credential kind from the
 source job and the judge's from the grading job. A credential recorded on
 both the job and its gateway route counts once for the same role. Distinct
 credential IDs stay distinct. Vendor rounds stay separate.

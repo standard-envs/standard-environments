@@ -65,7 +65,9 @@ proxy with the same base and client key. There is no named GE gateway route.
 
 A proxy can report a model name without proving which model answered. Evaluation
 configurations group proxy agent and judge results under the `api-proxy` provider,
-including on regrade.
+including on regrade. Since 2026-12-21 the model keeps its own name in the record,
+and the proxied roles and reported provider go in the provider value
+(`api-proxy-agent-openai`), so pages show `grok-4.7` and not a `proxy-agent/` name.
 
 Proxy discovery asks for the pinned Codex version. GE saves the visible
 models' supported effort levels, default, context and modalities. The picker

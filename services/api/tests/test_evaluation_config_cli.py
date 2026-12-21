@@ -54,3 +54,27 @@ async def test_evaluation_config_backfill_rejects_zero_before_opening_session(
     args = cli.build_parser().parse_args(["evaluation-config-backfill", "--limit", "0"])
 
     assert await cli._run_evaluation_config_backfill(args) == 2
+
+
+async def test_evaluation_config_backfill_reselects_old_proxy_model_names() -> None:
+    """A record stored as `proxy-agent/<provider>/<model>` is re-proven under the rule
+    that keeps the model's own name, alongside the empty and misstamped ones."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+
+    session = AsyncMock()
+    session.scalars.return_value = []
+    await backfill_evaluation_configs(session, dry_run=True)
+    query = session.scalars.await_args.args[0]
+    where = str(
+        query.whereclause.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert (
+        "(trials.evaluation_config ->> 'model_provider') = 'api-proxy' AND "
+        "(((trials.evaluation_config ->> 'model_name')) LIKE 'proxy-' || '%%'"
+    ) in where
