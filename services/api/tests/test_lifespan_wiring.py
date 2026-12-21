@@ -375,6 +375,7 @@ async def test_lifespan_wires_the_listen_channels_and_their_callbacks(
         assert worker_wakes.available
 
     assert set(channels) == {
+        main_module.dataset_upload_alerts.CHANNEL,
         TASK_QA_EVENT_CHANNEL,
         COMMAND_CHANNEL,
         SITE_COUNTS_CHANNEL,
@@ -383,6 +384,10 @@ async def test_lifespan_wires_the_listen_channels_and_their_callbacks(
         CHANGED_CHANNEL,
         READY_CHANNEL,
     }
+    assert (
+        channels["ge_dataset_upload_alerts"]
+        is main_module.dataset_upload_alerts.receive
+    )
     assert channels[TASK_QA_EVENT_CHANNEL] == task_qa_wakes.receive
     assert channels[COMMAND_CHANNEL] == command_wakes.receive
     assert channels[LIVE_CHANNEL] == main_module._receive_live_change
