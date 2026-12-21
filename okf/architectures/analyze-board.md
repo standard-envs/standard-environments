@@ -3298,6 +3298,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   version once the benchmark is unpublished, archived or deleting or stops holding the later
   version. Every public board's input list (`public_analyze_inputs`) names its benchmark's
   member tasks, Model setups' boards too, so a change to a held version withdraws the grant.
+  Aliases stay per `org/name` family, so such a version keeps its name only while no other
+  covered version of its family stays hidden.
 - **The field statistics compare one set of run groups on the tasks they all share.**
   Omnibus tests, the Holm family, rank intervals and tiers, task discrimination, and the
   field's bands and medians run over the compared set (`compared_set` in `analyze_statistics.py`),

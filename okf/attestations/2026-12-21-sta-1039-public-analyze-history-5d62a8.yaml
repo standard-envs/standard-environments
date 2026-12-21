@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: named by ge-okf impact through analyze-board.md. Searched campaigns.md for carried_trial_clause and superseded: line 63 ('Every carried trial must also pass carried_trial_clause ... a trial on an earlier version of a task that benchmark still holds') and line 132 (tile reopens on a version carried_trial_clause refuses). Read those two sentences against visibility.carried_trial_clause, which now calls superseded_version(benchmark_id) with the same EXISTS (public=False adds nothing); test_campaign_carries.py passed on the edited tree. The rest of the note was not read."
   details: "No campaign behavior changes; carried_trial_clause now calls superseded_version."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1039-public-analyze-history"
+  at: "2026-12-21T22:07:42.887361Z"
+  kind: reread
+  status: pass
+  method: "Read the two new sentences ending the 'A live published benchmark names its own history' bullet against analyze_queries.TASKS (board task key o.task_org || '/' || o.task_name, one row per family across versions) and _hidden_tasks (names.setdefault keyed by org/name for every hidden covered task). Rest of the note not re-read."
+  details: "Local review finding: a history version keeps its name only while no other covered version of its family stays hidden, since aliases are per family."
