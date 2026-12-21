@@ -469,6 +469,7 @@ class DatasetReusePlan:
     storage: ObjectStorage
     publisher: DatasetPublisher
     taxonomy_required: bool = False
+    confirmed: frozenset[str] = frozenset()
 
 
 class RejectingDatasetPublisher:
@@ -986,7 +987,7 @@ class HarborDatasetImporter:
                     publishing = True
                     reuse = await self._prepare_reuse(manifest, digest)
                     publisher = reuse.publisher
-                    if reuse.predecessor is not None:
+                    if reuse.predecessor is not None or reuse.confirmed:
                         snapshot_root = await run_blocking_to_completion(
                             lambda: _record(
                                 created, _create_snapshot_root(self._snapshot_parent)

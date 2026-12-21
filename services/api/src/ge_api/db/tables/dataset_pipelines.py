@@ -237,3 +237,49 @@ __all__ = [
     "DatasetPipelineRun",
     "run_write_rule",
 ]
+
+
+class DatasetUploadRun(Base):
+    """A run's immutable envelope and current CAS namespace."""
+
+    __tablename__ = "dataset_upload_runs"
+    __table_args__ = (digest_check("manifest_digest"),)
+
+    run_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("dataset_pipeline_runs.run_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    namespace: Mapped[str] = mapped_column(sa.Text)
+    manifest_digest: Mapped[str] = mapped_column(sa.Text)
+
+
+class DatasetUploadObject(Base):
+    """One recoverable CAS key, shared across attempts at the same manifest."""
+
+    __tablename__ = "dataset_upload_objects"
+    __table_args__ = (
+        digest_check("manifest_digest"),
+        digest_check("digest"),
+        sa.CheckConstraint(
+            "kind IN ('blob', 'layered_manifest', 'archive', 'evidence', 'diagnostic')",
+            name="kind_known",
+        ),
+        sa.CheckConstraint("size_bytes >= 0 AND attempts >= 0", name="nonnegative"),
+        sa.CheckConstraint("generation > 0", name="generation_positive"),
+        sa.CheckConstraint(
+            "(claim_id IS NULL) = (claim_until IS NULL)", name="claim_complete"
+        ),
+    )
+
+    namespace: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    manifest_digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    size_bytes: Mapped[int] = mapped_column(sa.BigInteger)
+    kind: Mapped[str] = mapped_column(sa.Text)
+    attempts: Mapped[int] = mapped_column(server_default=sa.text("0"))
+    generation: Mapped[int | None] = mapped_column(sa.BigInteger)
+    confirmed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    claim_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    claim_until: Mapped[datetime | None] = mapped_column(Timestamp)
+    error_class: Mapped[str | None] = mapped_column(sa.Text)
+    retry_at: Mapped[datetime | None] = mapped_column(Timestamp)

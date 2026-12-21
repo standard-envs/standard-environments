@@ -15,7 +15,17 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import timedelta
 from itertools import batched
 from pathlib import Path
@@ -352,6 +362,9 @@ class GcsStorage:
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads = SharedUploads()
+        self._receipts: ContextVar[Callable[[str, int], Awaitable[None]] | None] = (
+            ContextVar("gcs_upload_receipts", default=None)
+        )
         self._bytes_read = 0
         self._bytes_read_lock = threading.Lock()
         if native_client:
@@ -720,6 +733,17 @@ class GcsStorage:
             raise ValueError(f"uploaded object size does not match for {digest}")
         return True
 
+    @contextmanager
+    def upload_receipts(
+        self, record: Callable[[str, int], Awaitable[None]]
+    ) -> Iterator[None]:
+        """Follow the caller's transfers, including its worker tasks."""
+        token = self._receipts.set(record)
+        try:
+            yield
+        finally:
+            self._receipts.reset(token)
+
     async def put_bytes(
         self,
         data: bytes,
@@ -736,6 +760,8 @@ class GcsStorage:
                 return await self._upload_bytes(digest, data, content_type)
 
         created = await self._uploads.create(digest, upload, claim=newly_stored)
+        if record := self._receipts.get():
+            await record(digest, len(data))
         size = len(data) if not newly_stored or created else 0
         return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
 
@@ -803,6 +829,8 @@ class GcsStorage:
         )
         if await asyncio.to_thread(_digest_file, source) != (digest, size):
             raise ValueError(f"staged source changed for {digest}")
+        if record := self._receipts.get():
+            await record(digest, size)
         return stored
 
     async def put_dir(
@@ -867,6 +895,8 @@ class GcsStorage:
                 else REGULAR_MODE
             )
             entry = LayerEntry(path=relative, digest=digest, size=size, mode=mode)
+            if record := self._receipts.get():
+                await record(digest, size)
             file_done()
             return entry, size if created else 0
 
@@ -1244,6 +1274,7 @@ class GcsStorage:
         expected_sizes: Mapping[str, int] | None,
         *,
         include_generation: bool = False,
+        partial_inventory: bool = False,
     ) -> dict[str, int] | None:
         """Check exact-key metadata for one batch of digests."""
         keys = tuple(map(_key_for, digests))
@@ -1291,6 +1322,8 @@ class GcsStorage:
             except ValueError as exc:
                 raise OSError("invalid size in GCS presence batch response") from exc
             if stored_size != expected_sizes[digest]:
+                if partial_inventory:
+                    raise CorruptObject(f"wrong size for {digest}")
                 inventory_matches = False
             if include_generation:
                 generation = metadata.get("generation")
@@ -1303,7 +1336,7 @@ class GcsStorage:
                 ):
                     raise OSError("missing or invalid generation in GCS metadata")
                 generations[digest] = int(generation)
-        return generations if inventory_matches else None
+        return generations if inventory_matches or partial_inventory else None
 
     async def all_exist(
         self, digests: Sequence[str], *, expected_sizes: Mapping[str, int] | None = None
@@ -1322,6 +1355,20 @@ class GcsStorage:
         self, expected_sizes: Mapping[str, int]
     ) -> dict[str, int] | None:
         """Check live metadata once per exact-key batch without downloading objects."""
+        return await self._generations(expected_sizes, partial_inventory=False)
+
+    async def available_generations(
+        self, expected_sizes: Mapping[str, int]
+    ) -> dict[str, int]:
+        """Keep matches beside 404s. Wrong sizes and provider failures raise."""
+        found = await self._generations(expected_sizes, partial_inventory=True)
+        if found is None:
+            raise OSError("incomplete GCS inventory")
+        return found
+
+    async def _generations(
+        self, expected_sizes: Mapping[str, int], *, partial_inventory: bool
+    ) -> dict[str, int] | None:
         generations: dict[str, int] = {}
         for group in batched(expected_sizes, _GCS_BATCH_SIZE):
             result = await self._finish_on_cancel(
@@ -1330,6 +1377,7 @@ class GcsStorage:
                     group,
                     expected_sizes,
                     include_generation=True,
+                    partial_inventory=partial_inventory,
                 )
             )
             if result is None:

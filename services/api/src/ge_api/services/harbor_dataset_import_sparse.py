@@ -54,15 +54,16 @@ async def publish_sparse(
     limits: ImportLimits,
 ) -> ImportReport:
     """Validate authenticated task layers and stage each new digest once."""
-    assert reuse.predecessor is not None
     if manifest.apps:
         raise _Refusal("sparse_apps_unsupported", kind="app")
     objects = {obj.digest: obj for obj in manifest.objects}
-    base = {obj.digest: (obj.size_bytes, obj.kind) for obj in reuse.predecessor.objects}
+    prior = reuse.predecessor.objects if reuse.predecessor is not None else ()
+    base = {obj.digest: (obj.size_bytes, obj.kind) for obj in prior}
     matching = {
         obj.digest
         for obj in manifest.objects
-        if base.get(obj.digest) == (obj.size_bytes, obj.kind)
+        if obj.digest in reuse.confirmed
+        or base.get(obj.digest) == (obj.size_bytes, obj.kind)
     }
     staging_limits = replace(
         limits,
@@ -70,11 +71,15 @@ async def publish_sparse(
         max_job_bytes=limits.max_file_bytes,
     )
     staged: dict[str, ValidatedObjectSnapshot] = {}
+    # Exact-manifest recovery also covers loose blobs and archives.
     # Evidence and diagnostics are bound directly by the authenticated header.
-    carried = matching & {
-        *(task.validation.evidence_digest for task in manifest.tasks),
-        *(failure.diagnostic_digest for failure in manifest.conversion_failures),
-    }
+    carried = set(reuse.confirmed) | (
+        matching
+        & {
+            *(task.validation.evidence_digest for task in manifest.tasks),
+            *(failure.diagnostic_digest for failure in manifest.conversion_failures),
+        }
+    )
 
     async def stage(record: ObjectRecord) -> Path:
         """Open and authenticate one new-to-base object from the envelope."""

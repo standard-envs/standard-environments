@@ -3267,6 +3267,9 @@ async def test_publish_records_upload_time_and_keeps_it_on_duplicate_and_replay(
 )
 @pytest.mark.parametrize("reuse_enabled", [False, True])
 @pytest.mark.parametrize("with_taxonomy_report", [False, True])
+@pytest.mark.parametrize(
+    ("resumable", "declared"), [(False, False), (True, False), (True, True)]
+)
 async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -3274,10 +3277,14 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     replay: bool,
     reuse_enabled: bool,
     with_taxonomy_report: bool,
+    resumable: bool,
+    declared: bool,
 ) -> None:
     """Keep run-scoped predecessor checks wired through both activities."""
     from unittest.mock import AsyncMock, Mock
 
+    from ge_api.services.dataset_upload_inventory import UploadInventory
+    from ge_core.ports.storage import InventoryStorage
     from ge_core.task_taxonomy import (
         OPENROUTER_JEV_MODEL,
         OPENROUTER_TAXONOMY_PROVIDER,
@@ -3295,7 +3302,10 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     assert settings.dataset_reuse_predecessor is False
     if reuse_enabled:
         settings = settings.model_copy(update={"dataset_reuse_predecessor": True})
-    storage = object()
+    storage = Mock(spec=InventoryStorage) if resumable else object()
+    confirmed = frozenset({_digest(b"saved")})
+    recover = AsyncMock(return_value=confirmed if declared else None)
+    monkeypatch.setattr(UploadInventory, "recover", recover)
     dataset_id = uuid4()
     harbor_name = "enterpriseops/incident-1"
     manifest = {"tasks": [{"harbor_name": harbor_name}]}
@@ -3380,15 +3390,29 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     assert wrapped.storage is storage
     assert wrapped.replay is replay
     prepare_reuse = importer.call_args.kwargs["prepare_reuse"]
-    if reuse_enabled:
+    resume = resumable and not replay
+    if reuse_enabled or resume:
         assert prepare_reuse.func == wrapped.prepare_reuse
-        monkeypatch.setattr(
-            PredecessorCheckingPublisher, "_resolve", AsyncMock(return_value=None)
-        )
+        base = object()
+        resolve = AsyncMock(return_value=base)
+        monkeypatch.setattr(PredecessorCheckingPublisher, "_resolve", resolve)
         reuse = await prepare_reuse(manifest, run.manifest_digest)
         assert reuse.taxonomy_required is with_taxonomy_report
+        recovered = resume and declared
+        assert reuse.confirmed == (confirmed if recovered else frozenset())
+        assert reuse.predecessor is (base if reuse_enabled and not recovered else None)
+        if reuse_enabled:
+            resolve.assert_awaited_once_with(manifest, run.manifest_digest)
+            assert reuse.publisher is publisher.return_value
+        else:
+            resolve.assert_not_awaited()
+            assert reuse.publisher is wrapped
     else:
         assert prepare_reuse is None
+    if resume:
+        recover.assert_awaited_once_with(manifest)
+    else:
+        recover.assert_not_awaited()
     requested_settings.clear()
     async with wrapped.sessions():
         pass

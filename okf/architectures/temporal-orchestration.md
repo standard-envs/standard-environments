@@ -280,6 +280,11 @@ on the existing `ge-dev-temporal` VM, with short-lived controller impersonation
 from the VM's metadata identity. Macs serve local development only; production
 services, credentials and release automation must work with every Mac offline.
 Dataset publish and replay use the predecessor decision stored on the run row. The `GE_API_DATASET_REUSE_PREDECESSOR` setting (default off; beast's worker env template sets it on) lets the worker skip local reads and snapshots for carried objects. The publisher checks the complete CAS inventory and verifies carried SHA-256 before committing, issuing a replay receipt or updating only license fields. Cold GCS generations and local objects are streamed outside publication locks. A live GCS generation with a verified proof needs only metadata at this gate.
+
+A registered GCS publish attempt can also resume a previously declared,
+app-free manifest regardless of the predecessor setting. It checks live
+generations before skipping snapshots. Replay retains the original path.
+See [ADR-0075](../adrs/adr-0075-dataset-upload-inventory.md).
 The catalog worker refuses private signing configuration.
 `CatalogSyncWorkflow`, `McpCatalogSyncWorkflow` and `ImageLivenessWorkflow` run
 the catalogue and submit-time registry work where beast's disk is mounted, so the API never

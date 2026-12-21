@@ -166,6 +166,8 @@ from ge_api.db.tables.custom_benchmarks import (
 from ge_api.db.tables.dataset_pipelines import (
     DatasetPipelineDefinition,
     DatasetPipelineRun,
+    DatasetUploadObject,
+    DatasetUploadRun,
 )
 from ge_api.db.tables.dataset_private_apps import (
     CanonicalDatasetPrivateComponent,
@@ -574,6 +576,8 @@ __all__ = [
     "DatasetPrivateAppTool",
     "DatasetPipelineDefinition",
     "DatasetPipelineRun",
+    "DatasetUploadObject",
+    "DatasetUploadRun",
     "DraftRevision",
     "DraftRevisionRun",
     "DraftRevisionGateResult",
