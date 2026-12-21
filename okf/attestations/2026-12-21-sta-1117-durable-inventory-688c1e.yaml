@@ -106,3 +106,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched sparse, upload_receipts, dataset_upload, predecessor, generation_namespace, verify_carried and dataset pipeline. Only internal progress tables and recovery for registered GCS transfers change. Did not reread unrelated UI, metering, authorization, taxonomy, QA or workflow contracts."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1117"
+  at: "2026-12-21T21:36:51.330538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched capacity-model for dataset, upload, predecessor and generation. The workflow note explains which inputs skip copies. No capacity settings change. Did not reread the sizing model."
