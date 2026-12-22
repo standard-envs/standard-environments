@@ -589,11 +589,12 @@ def _stop_hooks(codex: Codex) -> list[Any]:
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, folder: Path, *, se: bool = True) -> None:
-    """Run as an installation whose programs are in *folder*."""
+    """Run `python -m ge_cli` as an installation whose programs are in *folder*."""
     folder.mkdir(parents=True)
     if se:
         (folder / "se").touch()
     monkeypatch.setattr(sys, "executable", str(folder / "python"))
+    monkeypatch.setattr(sys, "argv", [str(folder / "lib" / "ge_cli" / "__main__.py")])
 
 
 def test_hooks_name_the_full_path_of_the_se_that_connected(
@@ -607,11 +608,12 @@ def test_hooks_name_the_full_path_of_the_se_that_connected(
     assert group == {"hooks": [{"type": "command", "command": command}]}
 
 
+@pytest.mark.parametrize("beside_python", [False, True])
 def test_hooks_name_the_se_that_was_started_when_python_is_elsewhere(
-    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, beside_python: bool
 ) -> None:
-    """`pip install --user` puts `se` in a folder of its own, away from Python's."""
-    _install(monkeypatch, tmp_path / "python", se=False)
+    """`pip install --user` keeps `se` away from Python, which can have another one."""
+    _install(monkeypatch, tmp_path / "python", se=beside_python)
     (tmp_path / "local").mkdir()
     (tmp_path / "local" / "se").touch()
     # Started as the older `ge`, by a path relative to the project.
@@ -630,13 +632,15 @@ def test_connect_changes_nothing_when_it_cannot_find_its_own_se(
     """A bare name would only ever start somebody else's program."""
     _install(monkeypatch, tmp_path / "python", se=False)
     monkeypatch.setattr(sys, "argv", [str(tmp_path / "local" / "ge")])
-    project = Path(".se/workflow.json")
+    key, project = state.key_path(WORKFLOW), Path(".se/workflow.json")
+    key.write_text("old-key")
     project.write_text(json.dumps({"workflow_id": OTHER}))
     result = _connect("--cli", "codex")
     assert result.exit_code == 1
     shown = result.output.replace("\n", "")
     assert f"{tmp_path}/python/se" in shown
     assert f"{tmp_path}/local/se" in shown
+    assert key.read_text() == "old-key"
     assert json.loads(project.read_text()) == {"workflow_id": OTHER}
     assert not codex.home.exists()
 

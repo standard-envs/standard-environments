@@ -118,8 +118,9 @@ The hooks go last: if only they fail, `connect` says so, exits 1 and leaves the
 project connected.
 Each hook names the full path of the `se` that ran `connect` (`hook_command`), because a
 CLI looks a bare name up on PATH, outside its sandbox, and a project can put its own `se`
-there. It takes the `se` beside the interpreter, or else the one beside the program that
-was started, since `pip install --user` keeps the two apart. With neither, `connect` says
+there. It takes the `se` beside the program that was started, or else the one beside the
+interpreter: `pip install --user` keeps the two apart, and Python's folder can hold the
+`se` of another installation. With neither, `connect` says
 where it looked and changes nothing. Connecting again from another installation updates
 our own entry in its place.
 A nonempty `SE_WORKFLOW_ID` overrides

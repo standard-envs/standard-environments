@@ -91,7 +91,7 @@ def hook_command(cli: str) -> str:
     # though whoever can write there can change it. The README tells users, and Code
     # rule 14 reserves that new refusal for the principal.
     started = Path(sys.argv[0]).absolute()
-    places = [path.with_name("se") for path in (Path(sys.executable), started)]
+    places = [path.with_name("se") for path in (started, Path(sys.executable))]
     for se in places:
         if se.is_file():
             return f"{shlex.quote(str(se))} workflow hook {cli}"
