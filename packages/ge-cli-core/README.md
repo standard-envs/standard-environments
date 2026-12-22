@@ -28,8 +28,8 @@ checked on a laptop and on the server is checked by one definition.
   harness and MCP source packages, and the repository manifest, `se.toml`.
 - `ge_cli_core.harbor.publishable_files`: the files `se push` uploads, chosen by the pinned
   Harbor publisher's rules without importing Harbor.
-- `ge_cli_core.native_projection_registry` and the `*_projection` modules: a CLI's log lines into
-  ATIF steps, with no Harbor or ge-core installed. `harness_shapes` holds the shape rows and
+- `ge_cli_core.native_projection_registry` and the `*_projection` modules: turn a CLI's log lines
+  into ATIF steps, with no Harbor or ge-core installed. `harness_shapes` holds the shape rows and
   `live_models` the live step models. `claude_code_projection.project_claude_session` reads a
   Claude Code session file in pieces.
 
