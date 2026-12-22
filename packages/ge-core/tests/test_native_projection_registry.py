@@ -211,7 +211,9 @@ def test_a_harness_that_writes_no_log_lists_none(
     name: str, files: tuple[str, ...]
 ) -> None:
     """A `LiveSource.NONE` row writes no `<name>.txt`, so it is not one of its files."""
-    assert live_profile_for(name).native_files == files
+    profile = live_profile_for(name)
+    assert profile is not None
+    assert profile.native_files == files
 
 
 def test_universal_projectors_name_their_agent() -> None:
