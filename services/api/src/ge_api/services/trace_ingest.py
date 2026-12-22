@@ -499,11 +499,12 @@ def _step_cost(step: dict[str, Any]) -> float | None:
     elif not isinstance(extra, dict):
         return None
     creation = extra.get("cache_creation")
-    hour = (
-        creation.get("ephemeral_1h_input_tokens", 0)
-        if isinstance(creation, dict)
-        else 0
-    )
+    if creation is None:
+        hour = 0
+    elif not isinstance(creation, dict):
+        return None
+    else:
+        hour = creation.get("ephemeral_1h_input_tokens", 0)
     writes = extra.get("cache_creation_input_tokens")
     if writes is None:
         writes = extra.get("cache_write_input_tokens", 0)

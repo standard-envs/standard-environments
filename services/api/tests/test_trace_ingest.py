@@ -288,6 +288,48 @@ def _priced_step(step_id: int, model: str) -> dict[str, Any]:
     }
 
 
+@pytest.mark.parametrize("creation", [["writes"], "writes", 5])
+def test_a_cache_creation_that_is_not_an_object_has_no_price(creation: Any) -> None:
+    """A cache_creation that is present but not an object prices nothing."""
+    step = _priced_step(1, "claude-sonnet-5-6")
+    step["metrics"]["extra"]["cache_creation_input_tokens"] = 10_000
+    step["metrics"]["extra"]["cache_creation"] = creation
+    assert trace_ingest._step_cost(step) is None
+
+
+@pytest.mark.parametrize("creation", [None, "missing"])
+def test_a_missing_cache_creation_keeps_the_five_minute_price(creation: Any) -> None:
+    """No cache_creation, or a null one, prices the writes at the 5-minute rate."""
+    step = _priced_step(1, "claude-sonnet-5-6")
+    step["metrics"]["prompt_tokens"] = 10_000
+    step["metrics"]["extra"]["cache_creation_input_tokens"] = 10_000
+    if creation is None:
+        step["metrics"]["extra"]["cache_creation"] = None
+    assert trace_ingest._step_cost(step) == pytest.approx(0.025)
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        "prompt_tokens",
+        "completion_tokens",
+        "cached_tokens",
+        "cache_creation_input_tokens",
+        "ephemeral_1h_input_tokens",
+    ],
+)
+def test_a_usage_count_that_is_a_string_has_no_price(place: str) -> None:
+    """A count named as a string is unknown usage, so the step has no price."""
+    step = _priced_step(1, "claude-sonnet-5-6")
+    if place == "ephemeral_1h_input_tokens":
+        step["metrics"]["extra"]["cache_creation"] = {place: "10"}
+    elif place == "cache_creation_input_tokens":
+        step["metrics"]["extra"][place] = "10"
+    else:
+        step["metrics"][place] = "10"
+    assert trace_ingest._step_cost(step) is None
+
+
 async def test_a_session_is_priced_per_step_and_blanked_by_one_unpriced(
     database: Database, store: LocalNamedObjectStore
 ) -> None:
