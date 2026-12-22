@@ -103,7 +103,7 @@ class QaEvidenceGroupMeta(QaModel):
 
 
 class QaEvidenceGroups(QaModel):
-    """Stage 1 group catalog for private benchmark Task QA evidence selection."""
+    """Stage 1 group catalog for owner/admin benchmark Task QA evidence selection."""
 
     max_selected_runs: int = MAX_SELECTED_RUNS
     groups: list[QaEvidenceGroupMeta]

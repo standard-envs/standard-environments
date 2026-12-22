@@ -429,30 +429,68 @@ def test_an_indexed_choice_uses_the_trials_digest_and_status() -> None:
     assert unindexed["model"] == "Unspecified model"
 
 
-def test_visible_family_aliases_replaces_only_unreadable_saved_aliases() -> None:
-    """Unreadable saved task ids map to a visible family id; readable ids stay put."""
+async def test_load_standard_catalog_replaces_unreadable_alias_via_shared_helper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Catalog reuses leaderboard_groups._visible_aliases for unreadable saved ids."""
     from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
-    from ge_api.services.task_qa_choices import _visible_family_aliases
+    from ge_api.services import task_qa_choices
+    from ge_core.ports.identity import Principal, Role
 
-    saved_unreadable, visible_replacement, saved_readable = uuid4(), uuid4(), uuid4()
-    tasks = [
-        SimpleNamespace(task_id=visible_replacement, org="acme", name="alpha"),
-        SimpleNamespace(task_id=saved_readable, org="acme", name="beta"),
+    saved_unreadable, visible_replacement = uuid4(), uuid4()
+    g_id = uuid4()
+    stored = [
+        {
+            "group_id": str(g_id),
+            "name": "Aliased",
+            "legacy": False,
+            "task_ids": [str(saved_unreadable)],
+            "task_families": {str(saved_unreadable): ["acme", "alpha"]},
+            "task_version_from": 1,
+            "task_version_to": 1,
+            "run_group_ids": None,
+            "harness_versions": {"codex": ["1.0"]},
+            "harness_models": {},
+        }
     ]
-    saved_rows = [
-        (SimpleNamespace(task_id=saved_unreadable, org="acme", name="alpha"), False),
-        (SimpleNamespace(task_id=saved_readable, org="acme", name="beta"), True),
-    ]
-    aliases = _visible_family_aliases(
-        {saved_unreadable: ("acme", "alpha"), saved_readable: ("acme", "beta")},
-        cast(list, tasks),
-        saved_rows,
+    benchmark = SimpleNamespace(
+        benchmark_id=uuid4(),
+        owner_id="owner-1",
+        visibility="private",
+        published_at=None,
+        archived_at=None,
+        deletion_started_at=None,
     )
-    assert aliases == {
-        ("acme", "alpha"): str(visible_replacement),
-        ("acme", "beta"): str(saved_readable),
-    }
+    visible_task = SimpleNamespace(
+        task_id=visible_replacement, org="acme", name="alpha"
+    )
+    saved_task = SimpleNamespace(task_id=saved_unreadable, org="acme", name="alpha")
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_owner",
+        lambda _b: SimpleNamespace(definitions=AsyncMock(return_value=stored)),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "visible_benchmark_group_tasks",
+        AsyncMock(return_value=[visible_task]),
+    )
+    monkeypatch.setattr(
+        task_qa_choices, "fetch_rows", AsyncMock(return_value=[(saved_task, False)])
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_member_families",
+        AsyncMock(return_value=frozenset({("acme", "alpha")})),
+    )
+    catalog = await task_qa_choices._load_standard_catalog(
+        AsyncMock(), Principal(user_id="admin-1", role=Role.ADMIN), benchmark
+    )
+    aliased_group, allowed = catalog.standard[str(g_id)]
+    assert aliased_group.task_ids == [visible_replacement]
+    assert allowed == {("acme", "alpha"): str(visible_replacement)}
 
 
 async def test_load_standard_catalog_checks_pinned_runs_and_skips_unused_legacy(

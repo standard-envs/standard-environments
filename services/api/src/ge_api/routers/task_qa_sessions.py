@@ -117,10 +117,20 @@ async def _task_qa_user(principal: CurrentUser, db: DbSession) -> Principal:
     return principal
 
 
+async def _read_only_task_qa_user(principal: CurrentUser, db: DbSession) -> Principal:
+    """Open one read-only repeatable snapshot before Task QA authorization."""
+    await db.execute(
+        sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+    )
+    return await _task_qa_user(principal, db)
+
+
 #: A chat's owner acting on it while its plugin's launch switch still lets them in.
 ChatUser = Annotated[Principal, Depends(_chat_user)]
 #: A caller Task QA's launch switch lets in, for its routes that name no conversation.
 TaskQaUser = Annotated[Principal, Depends(_task_qa_user)]
+#: A Task QA caller authorized inside a consistent read-only repeatable snapshot.
+ReadOnlyTaskQaUser = Annotated[Principal, Depends(_read_only_task_qa_user)]
 
 
 def _session(row: TaskQaSession) -> dict[str, Any]:

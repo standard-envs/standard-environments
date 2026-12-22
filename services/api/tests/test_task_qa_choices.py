@@ -148,10 +148,10 @@ async def test_evidence_groups_response_has_a_closed_schema():
 async def test_read_only_task_qa_user_opens_repeatable_snapshot_before_auth(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """Stage 1 sets REPEATABLE READ READ ONLY before Task QA launch-switch auth."""
+    """Stage 1 sets REPEATABLE READ READ ONLY then delegates to _task_qa_user."""
     from unittest.mock import AsyncMock
 
-    from ge_api.routers import task_qa as task_qa_router
+    from ge_api.routers import task_qa_sessions
 
     events: list[str] = []
     db = AsyncMock()
@@ -165,9 +165,9 @@ async def test_read_only_task_qa_user_opens_repeatable_snapshot_before_auth(
         events.append("chat_allowed")
 
     db.execute.side_effect = fake_execute
-    monkeypatch.setattr(task_qa_router, "chat_allowed", fake_chat_allowed)
+    monkeypatch.setattr(task_qa_sessions, "chat_allowed", fake_chat_allowed)
     principal = _owner()
-    assert await task_qa_router._read_only_task_qa_user(principal, db) is principal
+    assert await task_qa_sessions._read_only_task_qa_user(principal, db) is principal
     assert events == [
         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
         "chat_allowed",
@@ -180,16 +180,16 @@ async def test_read_only_task_qa_user_propagates_launch_switch_refusal(
     """A disabled or admins-only launch switch refuses evidence-groups with 403."""
     from unittest.mock import AsyncMock
 
-    from ge_api.routers import task_qa as task_qa_router
+    from ge_api.routers import task_qa_sessions
 
     db = AsyncMock()
     monkeypatch.setattr(
-        task_qa_router,
+        task_qa_sessions,
         "chat_allowed",
         AsyncMock(side_effect=HTTPException(403, "Task QA is off")),
     )
     with pytest.raises(HTTPException) as exc_info:
-        await task_qa_router._read_only_task_qa_user(_owner(), db)
+        await task_qa_sessions._read_only_task_qa_user(_owner(), db)
     assert exc_info.value.status_code == 403
 
 
@@ -213,72 +213,126 @@ async def test_evidence_groups_returns_404_when_benchmark_not_owned(
     assert exc_info.value.status_code == 404
 
 
-async def test_evidence_groups_lists_all_standard_and_model_parts_without_executions(
+@pytest.mark.parametrize(
+    ("published", "has_models"),
+    [(False, True), (False, False), (True, False)],
+    ids=["private-with-models", "private-without-models", "published-owner-admin"],
+)
+async def test_evidence_groups_assembles_catalog_with_db_boundary_mocks(
     monkeypatch: pytest.MonkeyPatch,
+    published: bool,
+    has_models: bool,
 ):
-    """Stage 1 returns group catalog metadata without execution inventory or CTEs."""
+    """Stage 1 assembles Standard and optional Model groups across private/published."""
+    from datetime import UTC, datetime
     from unittest.mock import AsyncMock
 
+    from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
     from ge_api.services import task_qa_choices
 
-    benchmark = SimpleNamespace(benchmark_id=uuid4(), owner_id=OWNER)
+    task_id, visible_run, hidden_run = uuid4(), uuid4(), uuid4()
+    g_ok, g_hidden, part_id = uuid4(), uuid4(), uuid4()
+    benchmark = SimpleNamespace(
+        benchmark_id=uuid4(),
+        owner_id=OWNER,
+        visibility="public" if published else "private",
+        published_at=datetime(2026, 12, 1, tzinfo=UTC) if published else None,
+        archived_at=None,
+        deletion_started_at=None,
+    )
+    stored = [
+        {
+            "group_id": str(g_ok),
+            "name": "Standard 1",
+            "legacy": False,
+            "task_ids": [str(task_id)],
+            "task_families": {str(task_id): ["acme", "alpha"]},
+            "task_version_from": 1,
+            "task_version_to": 1,
+            "run_group_ids": [str(visible_run)],
+            "harness_versions": {"codex": ["1.0"]},
+            "harness_models": {},
+        },
+        {
+            "group_id": str(g_hidden),
+            "name": "Hidden Run",
+            "legacy": False,
+            "task_ids": [str(task_id)],
+            "task_families": {str(task_id): ["acme", "alpha"]},
+            "task_version_from": 1,
+            "task_version_to": 1,
+            "run_group_ids": [str(hidden_run)],
+            "harness_versions": {"codex": ["1.0"]},
+            "harness_models": {},
+        },
+    ]
+    task_obj = SimpleNamespace(task_id=task_id, org="acme", name="alpha")
+    model_group = LeaderboardModelGroupDefinition(
+        group_id=part_id,
+        name="Luna High",
+        model_provider="openai",
+        model_name="gpt-6-luna",
+        reasoning_effort="high",
+        task_version_from=1,
+        task_version_to=1,
+        harness_versions={"codex": ["1.0"]},
+    )
+
     monkeypatch.setattr(
         task_qa_choices, "load_owned", AsyncMock(return_value=benchmark)
     )
     monkeypatch.setattr(
         task_qa_choices,
-        "_load_standard_catalog",
-        AsyncMock(
-            return_value=task_qa_choices._StandardCatalog(
-                meta=[{"id": "std-1", "name": "Standard 1", "unavailable": False}],
-                standard={},
-                legacy_id=None,
-                legacy=None,
-            )
-        ),
+        "benchmark_owner",
+        lambda _b: SimpleNamespace(definitions=AsyncMock(return_value=stored)),
     )
     monkeypatch.setattr(
         task_qa_choices,
-        "_load_model_catalog",
-        AsyncMock(
-            return_value=task_qa_choices._ModelCatalog(
-                meta={
-                    "id": "models",
-                    "name": "Model groups",
-                    "unavailable": False,
-                    "parts": [{"id": "part-1", "name": "Luna High"}],
-                },
-                groups=[],
-                families={},
-            )
-        ),
+        "visible_benchmark_group_tasks",
+        AsyncMock(return_value=[task_obj]),
+    )
+    monkeypatch.setattr(
+        task_qa_choices, "fetch_rows", AsyncMock(return_value=[(task_obj, True)])
     )
     monkeypatch.setattr(
         task_qa_choices,
-        "_load_executions",
-        AsyncMock(side_effect=AssertionError("Stage 1 must not read executions")),
+        "benchmark_member_families",
+        AsyncMock(return_value=frozenset({("acme", "alpha")})),
     )
     monkeypatch.setattr(
         task_qa_choices,
-        "read_groups",
-        AsyncMock(side_effect=AssertionError("Stage 1 must not call read_groups")),
+        "default_audience",
+        AsyncMock(return_value="custom" if has_models else None),
     )
-    result = await task_qa_choices.evidence_groups(
-        AsyncMock(), _owner(), benchmark.benchmark_id
+    monkeypatch.setattr(
+        task_qa_choices,
+        "model_group_context",
+        AsyncMock(return_value=SimpleNamespace(groups=[model_group])),
     )
-    assert result == {
-        "max_selected_runs": 100,
-        "groups": [
-            {"id": "all", "name": "All benchmark runs", "unavailable": False},
-            {"id": "std-1", "name": "Standard 1", "unavailable": False},
+    monkeypatch.setattr(
+        task_qa_choices,
+        "setup_families",
+        lambda _ctx: {("acme", "alpha"): str(task_id)},
+    )
+    db = AsyncMock()
+    db.scalars.return_value = [visible_run]
+
+    result = await task_qa_choices.evidence_groups(db, _owner(), benchmark.benchmark_id)
+    expected_groups: list[dict[str, object]] = [
+        {"id": "all", "name": "All benchmark runs", "unavailable": False},
+        {"id": str(g_ok), "name": "Standard 1", "unavailable": False},
+        {"id": str(g_hidden), "name": "Hidden Run", "unavailable": True},
+    ]
+    if has_models:
+        expected_groups.append(
             {
                 "id": "models",
                 "name": "Model groups",
                 "unavailable": False,
-                "parts": [{"id": "part-1", "name": "Luna High"}],
-            },
-        ],
-    }
+                "parts": [{"id": str(part_id), "name": "Luna High"}],
+            }
+        )
+    assert result == {"max_selected_runs": 100, "groups": expected_groups}
 
 
 def test_context_rejects_excessive_run_selection_before_reads():

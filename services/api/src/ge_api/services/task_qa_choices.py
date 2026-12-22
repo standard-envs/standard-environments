@@ -40,6 +40,8 @@ from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owne
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT, public_reasoning_effort
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import (
+    _group_task_access,
+    _visible_aliases,
     benchmark_member_families,
     classify_executions,
     group_rows,
@@ -63,8 +65,6 @@ from ge_api.services.leaderboard_settings import read_settings
 from ge_api.services.leaderboard_sources import fetch_rows
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.runs import config_agent_entries
-from ge_api.services.task_access import is_live_public, public_task
-from ge_api.services.task_access import visible_to as task_visible_to
 from ge_api.services.visibility import (
     job_evidence_allowed,
     run_group_evidence_allowed,
@@ -594,29 +594,6 @@ class _ModelCatalog:
     families: dict[tuple[str, str], str] | None
 
 
-def _benchmark_task_access(
-    benchmark: CustomBenchmark, principal: Principal
-) -> sa.ColumnElement[bool]:
-    """Match leaderboard group task visibility for saved aliases and members."""
-    return public_task() if is_live_public(benchmark) else task_visible_to(principal)
-
-
-def _visible_family_aliases(
-    selected: dict[UUID, tuple[str, str]], tasks: list[Task], saved: list[Any]
-) -> dict[tuple[str, str], str]:
-    """Replace only unreadable saved task aliases with a visible family id."""
-    unreadable = {row[0].task_id for row in saved if not row[1]}
-    visible: dict[tuple[str, str], str] = {}
-    for task in tasks:
-        visible.setdefault((task.org, task.name), str(task.task_id))
-    return {
-        family: visible[family]
-        if task_id in unreadable and family in visible
-        else str(task_id)
-        for task_id, family in selected.items()
-    }
-
-
 async def _load_standard_catalog(
     db: AsyncSession, principal: Principal, benchmark: CustomBenchmark
 ) -> _StandardCatalog:
@@ -629,7 +606,7 @@ async def _load_standard_catalog(
     saved_rows = (
         await fetch_rows(
             db,
-            sa.select(Task, _benchmark_task_access(benchmark, principal)).where(
+            sa.select(Task, _group_task_access(benchmark, principal)).where(
                 Task.task_id == sa.any_(uuid_array(saved_ids))
             ),
         )
@@ -647,7 +624,7 @@ async def _load_standard_catalog(
     }
     members = await benchmark_member_families(db, benchmark)
     groups = [without_removed_members(g, chosen_families, members) for g in groups]
-    aliases = _visible_family_aliases(chosen_families, visible_tasks, saved_rows)
+    aliases = _visible_aliases(chosen_families, visible_tasks, saved_rows)
     needed_run_ids = {
         gid
         for group in groups

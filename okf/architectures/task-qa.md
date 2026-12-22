@@ -641,7 +641,7 @@ Alongside the legacy `GET /task-qa/benchmarks/{benchmark_id}/evidence-choices` e
 `GET /task-qa/benchmarks/{benchmark_id}/evidence-groups` (`QaEvidenceGroups`) reads
 Stage 1 comparison group metadata inside a `REPEATABLE READ READ ONLY` transaction
 snapshot started before `chat_allowed` and `load_owned` (`_read_only_task_qa_user` in
-`routers/task_qa.py`). It returns `max_selected_runs` and metadata for `all`, saved
+`routers/task_qa_sessions.py`). It returns `max_selected_runs` and metadata for `all`, saved
 Standard and Legacy groups (checking `visible_run_scope` only for pinned
 `run_group_ids` and loading `read_settings` only when a legacy group exists, without
 running `benchmark_group_evidence` or `_load_executions`), and `models`

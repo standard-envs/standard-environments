@@ -23998,7 +23998,7 @@
       },
       "QaEvidenceGroups": {
         "additionalProperties": false,
-        "description": "Stage 1 group catalog for private benchmark Task QA evidence selection.",
+        "description": "Stage 1 group catalog for owner/admin benchmark Task QA evidence selection.",
         "properties": {
           "groups": {
             "items": {
