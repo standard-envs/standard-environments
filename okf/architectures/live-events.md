@@ -1075,8 +1075,31 @@ being read. `useLiveReads` does the same for a list of
 queries (`useQueries`), one subscription and gate per query, so one query's change re-reads no
 other. Falsy subjects subscribe to nothing, which is how a
 query waits only while it is queued or running. Subscriptions added in one tick reopen the
-stream once, and the old stream stays open until the new one sends `ready`, so no change
-falls between them. `readUntil` serves the first pick and the Studio load form.
+stream once. When the new request shares subjects with the last ready set and the
+current stream has an id, an ordinary swap sends that id as `retire` on the same GET
+unless a dropped stream already requires recovery.
+The server requests retirement after subscribing. The new stream delivers
+immediately. The old one can still have a batch queued from before the swap, so the
+tab listens until its `end`. After `ready`, the tab accepts old frames only for
+subjects the replacement admitted. A quiet, completed drain adds no reads for unchanged subjects.
+A change heard on both streams can still cause another read.
+
+A further change opens a replacement even if the current stream has sent
+neither an id nor `ready`. In that case the tab cannot request retirement.
+At the next `ready` it re-reads the subjects shared with the last ready set
+that the new stream still hears. New subjects use the usual catch-up.
+A query that needs both gets one read for that `ready` event.
+
+At most two old streams overlap the current one. Each swap keeps its immediate
+predecessor and the active drain or earliest remaining listener. The tab remembers
+gaps from superseded drains until the next `ready`. If a retirement notice fails,
+the old stream can stay open until a later swap, resync, token handover or teardown.
+An old stream that fails after `ready` triggers an immediate read of its shared
+subjects that the replacement admitted. A drop before `ready` uses the usual
+reconnect recovery. Token renewal covers unfinished drains with a recovery read
+when the handover finishes.
+
+`readUntil` serves the first pick and the Studio load form.
 It has its own deadline and no timer re-read. The first pick and the Studio
 load form's progress follow run one read at a time (`oneAtATime`): a change that lands
 mid-read asks for one more read after it, so an older reply never lands after a newer one.
