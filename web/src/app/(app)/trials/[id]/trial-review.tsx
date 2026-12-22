@@ -337,9 +337,11 @@ export function TrialReview({ trialId }: { trialId: string }) {
                   (row) =>
                     row.kind !== "output-archive" && row.kind !== "output-file",
                 )}
-                missingSeats={Object.keys(detail.data?.imported?.seats ?? {}).filter(
-                  (seat) => !traces.data?.some((row) => row.name === seatTrace(seat)),
-                )}
+                missingSeats={traces.isSuccess
+                  ? Object.keys(detail.data?.imported?.seats ?? {}).filter(
+                      (seat) => !traces.data.some((row) => row.name === seatTrace(seat)),
+                    )
+                  : []}
                 isPending={traces.isPending}
                 transcript={transcript}
                 capabilities={capabilities}

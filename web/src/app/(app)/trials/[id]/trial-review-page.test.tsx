@@ -54,7 +54,7 @@ afterEach(() => {
 });
 
 /** Render the whole trial page for *trialId* with no transcript yet and a finished run. */
-function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}, refusal: "off" | null = null, traces?: string[]) {
+function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}, refusal: "off" | null = null, traces?: string[] | "fail") {
   /** Keep the detail observer the real workspace mounts while stubbing panel data. */
   function useObservedWorkspace(_taskId: string | undefined, selectedTrialId: string | undefined, _intents: unknown, userId?: string) {
     useQuery({
@@ -86,7 +86,13 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
   });
   vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
   // The page's other reads (verifier, grading retry) are not this test's subject.
-  if (traces) stubTraces(traces);
+  if (traces === "fail") {
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(
+      String(url).endsWith("/artifacts")
+        ? new Response("{}", { status: 500 })
+        : new Response("{}", { status: 404 }),
+    )));
+  } else if (traces) stubTraces(traces);
   else vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 404 })));
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const page = render(
@@ -414,5 +420,12 @@ it("names a recorded seat whose trajectory file is absent, and lists traces when
     "agent/lead/trajectory.json",
   ]);
   expect(await screen.findByText("agent/lead/trajectory.json")).toBeInTheDocument();
+  expect(screen.queryByText("trace missing")).not.toBeInTheDocument();
+});
+
+it("names no missing trace when the traces read fails", async () => {
+  const page = renderPage(TRIAL, undefined, { imported: imported() }, null, "fail");
+  expect(await screen.findByText("3 / 5")).toBeInTheDocument();
+  await waitFor(() => expect(page.queries.getQueryState(["trial", TRIAL, "traces", "dev-contributor"])?.status).toBe("error"));
   expect(screen.queryByText("trace missing")).not.toBeInTheDocument();
 });
