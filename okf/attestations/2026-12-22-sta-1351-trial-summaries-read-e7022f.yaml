@@ -4,4 +4,4 @@
   kind: reread
   status: pass
   method: "Read lines 1785-1835 of okf/architectures/run-outcome-classification.md against read_trial_summaries and _direct_trial_summary_grant in services/api/src/ge_api/services/runs.py; other sections of the note were not reread."
-  details: "Documented D2 Stage 1 predicates, null-sentinel whole-batch candidate_summary_jobs fallback, unscoped organization_run scope limit, and unchanged admin/anonymous/empty paths."
+  details: "Documented direct Stage 1 predicates, null-sentinel whole-batch candidate_summary_jobs fallback, unscoped organization_run scope limit, and unchanged admin/anonymous/empty paths."

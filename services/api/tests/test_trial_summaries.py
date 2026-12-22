@@ -1,4 +1,4 @@
-"""Unit tests for `read_trial_summaries` D2 fast path and scoped fallback."""
+"""Unit tests for `read_trial_summaries` direct fast path and scoped fallback."""
 
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ async def test_admin_and_anonymous_stay_on_original_single_statement(
 async def test_contributor_fast_path_sql_shape_aliases_and_guards(
     principal: Principal,
 ) -> None:
-    """Non-admin reads use D2 with real privacy/authority guards and no recursion."""
+    """Non-admin reads use direct grants with privacy/authority guards, no recursion."""
     tid = uuid4()
     session = AsyncMock()
     session.execute.return_value = [_summary_row(tid)]
@@ -105,13 +105,28 @@ async def test_contributor_fast_path_sql_shape_aliases_and_guards(
     assert set(out) == {tid}
     assert session.execute.call_count == 1
     sql = _sql(session.execute.call_args.args[0])
-    d2_join = (
+    direct_join = (
         "LEFT OUTER JOIN trials "
         "ON trials.trial_id = anon_1.trial_id AND anon_1.permitted"
     )
-    assert d2_join in sql
+    assert direct_join in sql
     assert "run_group_jobs" in sql
     assert "run_groups" in sql
+    assert "run_group_jobs.job_id = trials.job_id" in sql
+    # Actual `shared_group` protection: private group, benchmark grant/publication,
+    # and unapproved generated-task checks (rejects replacing `shared_group` with true).
+    assert "run_groups.owner_only IS true" in sql
+    assert "run_group_task_revisions.group_id = run_groups.group_id" in sql
+    assert "custom_benchmarks.benchmark_id = run_groups.custom_benchmark_id" in sql
+    assert (
+        "custom_benchmark_shares.benchmark_id = custom_benchmarks.benchmark_id" in sql
+    )
+    assert f"custom_benchmark_shares.user_id = '{principal.user_id}'" in sql
+    assert "custom_benchmarks.visibility = 'public'" in sql
+    assert "custom_benchmarks.archived_at IS NULL" in sql
+    assert "custom_benchmarks.deletion_started_at IS NULL" in sql
+    assert "run_group_tasks.group_id = run_groups.group_id" in sql
+    assert "generated_origin = 'unapproved'" in sql
     assert "WITH RECURSIVE" not in sql
     assert "group_runs" not in sql
     # Real canonical privacy, purge, kind, authority, and task-mismatch guards.
@@ -216,11 +231,11 @@ async def test_partial_with_null_discards_first_read_entirely_on_withdrawal() ->
 
     stage1_sql = _sql(session.execute.call_args_list[0].args[0])
     stage2_sql = _sql(session.execute.call_args_list[1].args[0])
-    d2_join = (
+    direct_join = (
         "LEFT OUTER JOIN trials "
         "ON trials.trial_id = anon_1.trial_id AND anon_1.permitted"
     )
-    assert d2_join in stage1_sql
+    assert direct_join in stage1_sql
     assert "WITH RECURSIVE" not in stage1_sql
     # Stage 2 runs whole-batch scoped fallback with authority, privacy, lineage, org.
     assert "AS permitted" not in stage2_sql
