@@ -70,7 +70,7 @@ derives each child's depth from its parent when writing lanes.
 `se workflow connect <workflow-id>` stores the UUID in `.se/workflow.json` at the
 Git root, or the current directory outside Git. It prompts for the workflow key
 and saves that key in the user's `se` config folder with owner-only permissions;
-`--key-stdin` reads it from standard input. `SE_WORKFLOW_ID`, when set, overrides
+`--key-stdin` reads it from standard input. A nonempty `SE_WORKFLOW_ID` overrides
 the project file and must be a UUID.
 The project's file contains no key or server URL. Lookup walks from the current
 directory to the Git root, or checks only the current directory outside Git.

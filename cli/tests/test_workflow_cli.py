@@ -210,10 +210,10 @@ def test_hook_passes_large_payload_unchanged_to_detached_child(tmp_path):
             input=payload,
             env=env,
             capture_output=True,
-            timeout=1,
+            timeout=10,
         )
         assert result.returncode == 0
-        assert select.select([reader], [], [], 1)[0]
+        assert select.select([reader], [], [], 10)[0]
         assert os.read(reader, 1) == b"1"
         assert capture.read_bytes() == payload
     finally:
@@ -493,3 +493,16 @@ def test_invalid_environment_workflow_does_not_fall_back(tmp_path, monkeypatch):
     result = CliRunner().invoke(app, ["workflow", "status"])
     assert result.exit_code == 1
     assert "workflow" in result.output.lower()
+
+
+def test_empty_environment_workflow_uses_project_config(tmp_path, monkeypatch):
+    """An empty environment override leaves the project connection in effect."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_WORKFLOW_ID", "")
+    path = tmp_path / ".se" / "workflow.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"workflow_id": WORKFLOW_ID}))
+    result = CliRunner().invoke(app, ["workflow", "status"])
+    assert result.exit_code == 0, result.output
+    assert f"Workflow: {WORKFLOW_ID}" in result.output

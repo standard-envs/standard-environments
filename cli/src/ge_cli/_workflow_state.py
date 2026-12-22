@@ -46,9 +46,7 @@ def connection(cwd: Path) -> tuple[Path, str]:
     """Resolve a project and workflow, preferring the environment override."""
     path = project_config(cwd)
     value = (
-        os.environ["SE_WORKFLOW_ID"]
-        if "SE_WORKFLOW_ID" in os.environ
-        else json.loads(path.read_text())["workflow_id"]
+        os.environ.get("SE_WORKFLOW_ID") or json.loads(path.read_text())["workflow_id"]
     )
     if not isinstance(value, str):
         raise ValueError("workflow ID must be a string")

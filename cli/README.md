@@ -267,8 +267,8 @@ enter its workflow key at the prompt, or use `--key-stdin` to read it from
 standard input. The project stores the workflow ID in
 `.se/workflow.json`; the key stays in your user configuration. `se workflow status`
 shows the connection, last sent batch and last uploader error; a project without
-a saved workflow key is off. Set `SE_WORKFLOW_ID` to use a workflow ID without
-the project file; it must be a UUID and overrides the file. `se workflow off`
+a saved workflow key is off. Set `SE_WORKFLOW_ID` to a nonempty UUID to use a
+workflow ID without the project file; it overrides the file. `se workflow off`
 stops tracing for this project for your user, and connecting again turns it on.
 
 An agent's `se workflow hook` passes its event to a detached uploader. Set
