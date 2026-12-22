@@ -3015,7 +3015,8 @@ hosted network.
 The lineup's Collapse lineup / Expand lineup button hides or restores the selector and
 export controls on every board kind. At 1280 px and wider a closed lineup keeps its guidance
 and sector links. Below that width (`BELOW_DESKTOP`, STA-1233) it draws one line, the number
-of rows in the lineup and the button, so the pinned bar leaves the charts in view.
+of rows in the lineup and the button, so the pinned bar leaves the charts in view. There a
+sector link, which shows only in the open lineup, closes it before the jump.
 The controls stay mounted, preserving the open picker and export settings, and the choice
 is remembered per signed-in user in this browser across boards. With none saved the lineup
 starts open at 1280 px and wider and closed below it, following a resize across that width.

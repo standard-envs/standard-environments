@@ -40,3 +40,10 @@
   status: pass
   method: "Printed the collapse passage and read it against BELOW_DESKTOP, useCollapsedLineup and the Lineup section in web/src/components/analyze-board/analyze-board.tsx; the rest of the note was not re-read for this change"
   details: "Below 1280 px a closed lineup is one line (count and button) and is the default with no saved choice; at 1280 px and wider it starts open and a closed one keeps guidance and sector links."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T05:29:28.193711Z"
+  kind: reread
+  status: pass
+  method: "Printed the collapse passage and read it against clearForJump and the sector links in web/src/components/analyze-board/analyze-board.tsx; the rest of the note was not re-read for this change"
+  details: "Below 1280 px a sector link closes the open lineup and re-measures it before the browser follows the link."

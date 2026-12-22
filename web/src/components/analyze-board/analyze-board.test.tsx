@@ -1299,6 +1299,31 @@ it("starts the lineup as one line below the desktop width and opens it in full, 
 });
 
 it.each([
+  ["closes the open lineup below the desktop width before the jump", true, "Expand lineup", "122px"],
+  ["leaves the lineup open at the desktop width", false, "Collapse lineup", "692px"],
+])("on a sector link, %s", async (_, narrow, button, margin) => {
+  atWidth(narrow);
+  // The open lineup is 638 px and the closed one 68, under a 42 px header.
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const closed = !!this.querySelector(":scope > div[hidden]");
+    return { height: this.matches("header") ? 42 : closed ? 68 : 638 } as DOMRect;
+  });
+  serve();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><section><header className="workspace-header sticky">Heading</header>
+    <AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></section></QueryClientProvider>);
+  if (narrow) fireEvent.click(await screen.findByRole("button", { name: "Expand lineup" }));
+  const link = within(await screen.findByRole("navigation", { name: "Sectors" })).getByRole("link", { name: "Time and speed" });
+  // Heard on the window, after React's own handler and before the browser follows the link.
+  let landing = "";
+  const heard = vi.fn(() => { landing = document.getElementById("analyze-time")!.style.scrollMarginTop; });
+  window.addEventListener("click", heard, { once: true });
+  fireEvent.click(link);
+  expect(landing).toBe(margin);
+  expect(screen.getByRole("button", { name: button })).toBeTruthy();
+});
+
+it.each([
   ["one row", [row(A)], {}, "1 run group"],
   ["no row", [], {}, "No run group chosen"],
   ["a model board", [`group:${A.key}`], { board: MODEL_BOARD }, "1 model group"],

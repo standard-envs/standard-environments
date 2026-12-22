@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, viewerStats, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -62,7 +63,7 @@ function useCollapsedLineup(userId: string) {
     setSaved({ userId, collapsed: !collapsed });
     try { localStorage.setItem(`analyze-lineup-collapsed:${userId}`, String(!collapsed)); } catch { /* The in-memory preference still applies. */ }
   };
-  return [collapsed, toggle, collapsed && narrow] as const;
+  return [collapsed, toggle, narrow] as const;
 }
 
 /** A small (i) that shows what a chart's metric is and why it matters; none when there is no text. */
@@ -348,7 +349,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const [picking, setPicking] = useState(false);
   const [detailed, setDetailed] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
-  const [collapsed, toggleCollapsed, oneLine] = useCollapsedLineup(userId);
+  const [collapsed, toggleCollapsed, narrow] = useCollapsedLineup(userId);
   const lineupControls = useId();
   const lineupElement = useRef<HTMLElement>(null);
   const [offsets, setOffsets] = useState({ header: 0, lineup: 0 });
@@ -445,7 +446,14 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const foldedSectorIds = new Set(detailedSectors.map(({ sector }) => sector.id));
   const foldedCards = CARDS.filter((c) => !foldedSectorIds.has(c.sector) && c.detailed && hasCard(c));
   const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>;
-  // All a closed lineup says below the desktop width.
+  /** Below the desktop width a sector link shows only in the open lineup: close and re-measure before the jump. */
+  const clearForJump = () => {
+    if (!narrow) return;
+    flushSync(toggleCollapsed);
+    flushSync(() => setOffsets((was) => ({ ...was, lineup: lineupElement.current!.getBoundingClientRect().height })));
+  };
+  // Below the desktop width a closed lineup is one line, saying only how many rows it holds.
+  const oneLine = collapsed && narrow;
   const held = say(m, !lineup.length ? "No run group chosen" : `${lineup.length} run group${lineup.length === 1 ? "" : "s"}`);
   return <HeldChoices place={choices}><div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
@@ -500,7 +508,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
       </div>
       {collapsed ? null : guidance}
       {oneLine ? null : <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent"
-        onClick={() => { if (foldedSectorIds.has(s.id)) { if (detailsRef.current) detailsRef.current.open = true; setDetailed(true); } }}>{s.name}</a>)}</nav>}
+        onClick={() => { clearForJump(); if (foldedSectorIds.has(s.id)) { if (detailsRef.current) detailsRef.current.open = true; setDetailed(true); } }}>{s.name}</a>)}</nav>}
     </section>
 
     {/* Review findings do not hold. A gated-out board keeps the docs anchor: the gate card and the stored-before-sectors
