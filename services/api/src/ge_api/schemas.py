@@ -5071,6 +5071,11 @@ class LeaderboardGroupsSummary(BaseModel):
 
     archived: bool
     groups: list[LeaderboardComparisonGroup]
+    opens_group_id: UUID | None = Field(
+        default=None,
+        description="The first group with a ranked row this viewer may read, which "
+        "Analyze opens when none is chosen; null when none has one or none was sought.",
+    )
 
 
 class LeaderboardGroupsRead(LeaderboardGroupsSummary):

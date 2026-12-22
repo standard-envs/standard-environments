@@ -148,6 +148,7 @@ from ge_api.services.round_completion import (
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.stored_leaderboard import (
     StoredCoverage,
+    benchmark_opening_group,
     benchmark_read_evidence,
     reads_live,
     stored_groups_summary,
@@ -1317,9 +1318,13 @@ async def comparison_group_operation(
                 )
         else:
             if summary_only:
-                result = await read_groups(
+                summary = await read_groups(
                     session, benchmark, principal, summary_only=True
                 )
+                summary.opens_group_id = await benchmark_opening_group(
+                    session, benchmark, principal, summary.groups
+                )
+                result = summary
             else:
                 result = await read_groups(session, benchmark, principal)
         response = leaderboard_response(result)

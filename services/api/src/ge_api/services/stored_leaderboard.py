@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -725,8 +725,91 @@ async def stored_groups_summary(
     marks = await marks_of(session, boards)
     if not all(serves_stored_page(why) for _, why in marks.values()):
         return None
+
+    async def reads(row: Any) -> bool:
+        """Whether the viewer reads the board too: one held while its page moved on can
+        count a trial the page's check above never saw."""
+        paged = row.trial_ids if row.page_trial_ids is None else row.page_trial_ids
+        return set(row.trial_ids) <= set(paged) or await viewer_reads_all(
+            session, principal, benchmark, row.trial_ids, row.run_group_ids
+        )
+
     return LeaderboardGroupsSummary(
-        archived=benchmark.archived_at is not None, groups=entries
+        archived=benchmark.archived_at is not None,
+        groups=entries,
+        opens_group_id=await first_ranked_group(entries, stored, reads),
+    )
+
+
+async def first_ranked_group(
+    groups: Sequence[LeaderboardComparisonGroup],
+    boards: Mapping[UUID, Any],
+    reads: Callable[[Any], Awaitable[bool]],
+) -> UUID | None:
+    """The first of *groups* whose stored board counts a trial and passes *reads*; None
+    says as much of a refused group as of an empty one."""
+    for group in groups:
+        board = boards.get(group.group_id)
+        if group.unavailable or board is None or not board.trial_ids:
+            continue
+        if await reads(board):
+            return group.group_id
+    return None
+
+
+async def _live_opening_group(
+    session: AsyncSession,
+    table: Any,
+    groups: Sequence[LeaderboardComparisonGroup],
+    reads: Callable[[Any], Awaitable[bool]],
+    *owned: sa.ColumnElement[bool],
+) -> UUID | None:
+    """`first_ranked_group` over the boards *table* stores for *groups*; one group alone
+    leaves nothing to choose, so its board is not read."""
+    if len(groups) < 2:
+        return None
+    rows = await session.execute(
+        sa.select(table.group_id, table.trial_ids, table.run_group_ids).where(
+            *owned, table.group_id == sa.any_(uuid_array([g.group_id for g in groups]))
+        )
+    )
+    return await first_ranked_group(groups, {r.group_id: r for r in rows.all()}, reads)
+
+
+async def benchmark_opening_group(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    groups: Sequence[LeaderboardComparisonGroup],
+) -> UUID | None:
+    """The benchmark group Analyze opens when the stored summary does not answer this
+    viewer, under the board read's own trial and run rules."""
+    return await _live_opening_group(
+        session,
+        AnalyzeGroupStats,
+        groups,
+        lambda row: viewer_reads_all(
+            session, principal, benchmark, row.trial_ids, row.run_group_ids
+        ),
+        AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+        AnalyzeGroupStats.is_default.is_(True),
+    )
+
+
+async def dataset_opening_group(
+    session: AsyncSession,
+    dataset_id: UUID,
+    principal: Principal,
+    groups: Sequence[LeaderboardComparisonGroup],
+) -> UUID | None:
+    """The dataset group Analyze opens for this viewer; the trial-set rule is a dataset
+    board's whole read rule."""
+    return await _live_opening_group(
+        session,
+        AnalyzeDatasetStats,
+        groups,
+        lambda row: trial_set_readable(session, principal, frozenset(row.trial_ids)),
+        AnalyzeDatasetStats.dataset_id == dataset_id,
     )
 
 

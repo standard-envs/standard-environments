@@ -50,6 +50,7 @@ from ge_api.services.leaderboard_groups import (
 from ge_api.services.leaderboard_sort import SortKey
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.stored_leaderboard import (
+    dataset_opening_group,
     dataset_read_evidence,
     stored_dataset_page,
 )
@@ -215,6 +216,17 @@ async def read_dataset_groups(
         harness_versions=harness_versions,
         harness_models=harness_models,
     )
+
+
+async def read_dataset_groups_to_open(
+    session: AsyncSession, dataset_id: UUID, principal: Principal
+) -> DatasetLeaderboardGroupsRead:
+    """The groups this viewer reads, with the one Analyze opens; no save asks for it."""
+    read = await read_dataset_groups(session, dataset_id, principal)
+    read.opens_group_id = await dataset_opening_group(
+        session, dataset_id, principal, read.groups
+    )
+    return read
 
 
 def _validate(

@@ -9207,6 +9207,19 @@
             "title": "Harness Versions",
             "type": "object"
           },
+          "opens_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first group with a ranked row this viewer may read, which Analyze opens when none is chosen; null when none has one or none was sought.",
+            "title": "Opens Group Id"
+          },
           "run_groups": {
             "items": {
               "$ref": "#/components/schemas/LeaderboardGroupRunChoice"
@@ -17939,6 +17952,19 @@
             "title": "Harness Versions",
             "type": "object"
           },
+          "opens_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first group with a ranked row this viewer may read, which Analyze opens when none is chosen; null when none has one or none was sought.",
+            "title": "Opens Group Id"
+          },
           "run_groups": {
             "items": {
               "$ref": "#/components/schemas/LeaderboardGroupRunChoice"
@@ -17990,6 +18016,19 @@
             },
             "title": "Groups",
             "type": "array"
+          },
+          "opens_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first group with a ranked row this viewer may read, which Analyze opens when none is chosen; null when none has one or none was sought.",
+            "title": "Opens Group Id"
           }
         },
         "required": [
