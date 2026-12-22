@@ -210,11 +210,20 @@ class LocalNamedObjectStore:
         return path.read_bytes()
 
     async def read_prefix(self, name: str, max_bytes: int) -> bytes:
+        """Read up to *max_bytes* of *name* in chunks without pre-allocating it."""
         path = self._path(name)
         if not path.is_file():
             raise NamedObjectMissing(name)
+        chunks: list[bytes] = []
+        remaining = max_bytes
         with path.open("rb") as stream:
-            return stream.read(max_bytes)
+            while remaining > 0:
+                chunk = stream.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+        return b"".join(chunks)
 
     async def write(self, name: str, data: bytes) -> None:
         path = self._path(name)
