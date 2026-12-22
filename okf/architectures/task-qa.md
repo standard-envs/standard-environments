@@ -674,6 +674,29 @@ materialize an execution inventory; for non-admin callers on private benchmarks,
 shared group-visibility predicates (`benchmark_evaluation_access` -> `organization_group`
 -> `open_group`), which include correlated existence checks against `run_group_jobs`,
 `run_group_attempt_executions`, `job_submissions` and `trials`.
+`POST /task-qa/benchmarks/{benchmark_id}/evidence-selection` (`QaEvidenceSelectionRequest`
+-> `QaEvidenceSelection`) runs under the same `ReadOnlyTaskQaUser` snapshot and
+`load_owned` gate and evaluates only the requested `filter.comparison_id` (`all`, `models`,
+one saved Standard group, or Legacy), reusing Stage 1's `_load_standard_catalog` and
+`_load_model_catalog` and skipping unused catalogs (`all` skips both; `models` skips
+Standard; Standard/Legacy skips Model groups). It streams authorized runs
+(`RunGroup.custom_benchmark_id`, `RunGroup.submitted_by`, `run_group_evidence_allowed`,
+plus pinned `run_group_ids` when set) via lossless keyset-paged `_iter_run_batches`
+(`_EXECUTION_PAGE_ROWS = 2_500`, `_RUN_BATCH_MAX_RUNS = 25`,
+`_RUN_BATCH_TARGET_TRIALS = 2_500`) and lossless keyset-paged `_EXECUTION_PAGE_ROWS = 2_500`
+`MATERIALIZED` CTE reads over `group_job_membership`, `JobSubmission.status.in_(TERMINAL_JOBS)`,
+`job_evidence_allowed`, batch-scoped `MATERIALIZED visible_trials` membership
+(`trial_visible_to(principal, candidate_job_ids=page_jobs)`), and narrowed JSONB
+projection (`harbor_job_config['agents']` and five `evaluation_config` keys). Trailing
+`(run_id, job_id)` rows are carried across keyset page boundaries (`_iter_batch_records`)
+so multi-trial jobs never split hidden-trial fallback suppression. Stage 2 adds no new row,
+cell, or input-array limits (`enforce_budget=False`); it returns complete cascading facets
+(`models` or `parts`, `tasks`, `harnesses`, `versions`, lossless 50-run
+`EVIDENCE_RUN_PAGE_SIZE` offset-paged `runs` plus off-page `selected_run`), exact counts,
+canonical `selection_digest`, and frozen `selection` only when `include_selection` is true
+and `0 < run_count <= MAX_SELECTED_RUNS` (100). The existing `MAX_RESPONSE_BYTES` (8 MiB)
+limit returns 413 (`capacity_error`) when exceeded, and callers can retry with
+`include_selection=false` to recover facets, counts and `selection_digest`.
 Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
 Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
 Models and tasks support independent checkbox subsets within the selected group;

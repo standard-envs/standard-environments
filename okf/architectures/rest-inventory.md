@@ -113,6 +113,12 @@ attributed to `web/src/data/task-qa-client.ts` because `qaRequest` uses the glue
 literal `/task-qa${path}`, which matches every operation under `/task-qa` even
 before the web picker calls this route directly.
 
+STA-1132-A2 adds `POST /task-qa/benchmarks/{benchmark_id}/evidence-selection`
+and marks it `read` in `web/scripts/rest-inventory.marks.json` (matching
+`analyze-context`), because `QaEvidenceFilter` carries task and model arrays in
+the body. Like `evidence-groups`, the inventory classifies it as `page-read`
+attributed to `web/src/data/task-qa-client.ts` via `qaRequest`'s glued literal.
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.

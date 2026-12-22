@@ -109,6 +109,77 @@ class QaEvidenceGroups(QaModel):
     groups: list[QaEvidenceGroupMeta]
 
 
+class QaEvidenceSelectionRequest(QaModel):
+    """Stage 2 read-only preview request for one comparison group and filter."""
+
+    filter: QaEvidenceFilter
+    include_selection: bool = True
+    #: Offset into lossless 50-run pages of matching runs; never drops matches.
+    run_offset: int = Field(default=0, ge=0)
+
+
+class QaEvidenceModelChoice(QaModel):
+    """One distinct model identity observed in the selected comparison group."""
+
+    key: str
+    model: str
+    model_name: str | None = None
+    model_provider: str | None = None
+    reasoning_effort: str | None = None
+
+
+class QaEvidenceTaskChoice(QaModel):
+    """One distinct task observed in the selected comparison group."""
+
+    task_id: UUID
+    task_org: str
+    task_name: str
+    task_version: int
+
+
+class QaEvidenceRunChoice(QaModel):
+    """One matching run in newest-first order with its 1-based display index."""
+
+    run_id: UUID
+    created_at: str
+    index: int
+
+
+class QaEvidenceFrozenSelection(QaModel):
+    """Exact frozen run, job, trial and task identities within run capacity."""
+
+    group_ids: list[UUID]
+    selected_jobs: dict[UUID, list[UUID]]
+    trial_ids: list[UUID]
+    task_ids: list[UUID]
+
+
+class QaEvidenceSelection(QaModel):
+    """Stage 2 scoped facets, counts, digest and bounded selection for one group."""
+
+    max_selected_runs: int = MAX_SELECTED_RUNS
+    unavailable: bool
+    #: Distinct models for Standard/Legacy/All; empty when `parts` lists Model groups.
+    models: list[QaEvidenceModelChoice]
+    parts: list[QaEvidencePartMeta] | None = None
+    tasks: list[QaEvidenceTaskChoice]
+    harnesses: list[str]
+    versions: list[str]
+    #: Lossless 50-run page slice starting at `run_offset`.
+    runs: list[QaEvidenceRunChoice]
+    #: Populated when `filter.run_id` matches outside the current 50-run page slice.
+    selected_run: QaEvidenceRunChoice | None = None
+    runs_total: int
+    runs_next_offset: int | None = None
+    run_count: int
+    task_count: int
+    job_count: int
+    trial_count: int
+    oversized: bool
+    selection_digest: str | None = None
+    selection: QaEvidenceFrozenSelection | None = None
+
+
 class QaAnalyzeSelection(QaModel):
     """Analyze selectors are resolved against canonical graded leaderboard evidence."""
 
