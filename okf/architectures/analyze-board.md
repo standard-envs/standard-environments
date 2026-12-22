@@ -3402,6 +3402,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 
   Rule 4 reads no message or exception name, so a harness that crashes before its first token
   is `system` too, and a quota, billing or network stop after output began stays `agent`.
+  Export CSV classes each trial it reads with the same function (`observability._project_trial`, STA-1228),
+  but counts an `agent` failure as reward 0 ([export statistics](../strategy/ge-analyze-implementation.md)).
   The payer rule itself is unchanged, so no charge moves. An `agent` failure counts in the outcome
   breakdown and the agent failure rate; a void, unscored, grading-failed or platform-failed
   attempt shows in the outcome breakdown only, a grading failure as Failed (grading). Reward, cost, tokens, time and criteria come from scored attempts, as the

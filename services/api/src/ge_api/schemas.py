@@ -3628,6 +3628,11 @@ class TrialDetail(TrialRead):
     #: The import's own record, for its submitter; null for everyone else and for
     #: a trial the platform ran.
     imported: TrialImportedRead | None = None
+    #: Observability snapshot only: whose failure it was, by `class_of_failure`.
+    #: Null means no attempt failed: the trial is scored, unscored or void.
+    failure_class: (  # type: ignore[valid-type]
+        Literal["agent", "grader", "system"] | None | MISSING
+    ) = MISSING
 
 
 # --------------------------------------------------------------------------
@@ -6424,7 +6429,8 @@ class ObservedJobRead(BaseModel):
     draft_revision_id: UUID | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
-    # The recorded failure's kind, and whether a system kind explains it or the agent.
+    # The recorded failure's kind, and whether a system kind explains it or the agent,
+    # from the job's reason alone; a trial's own `failure_class` reads its evidence too.
     failure_kind: str | None = None
     failure_class: Literal["system", "agent"] | None = None
     retry_of_trial_id: UUID | None = None

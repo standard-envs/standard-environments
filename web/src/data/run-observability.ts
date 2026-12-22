@@ -71,7 +71,7 @@ async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal
     if (task.digest && !e.trial_id && !e.configuration?.task_digest) e.configuration = { ...e.configuration, task_digest: task.digest };
   }
 }
-const trialSchema = trialWireSchema.extend({ harbor_payload: z.unknown().optional() });
+const trialSchema = trialWireSchema.extend({ harbor_payload: z.unknown().optional(), failure_class: z.enum(["system", "grader", "agent"]).nullish() });
 // Each phase parses on its own, so one step that never started stays uncovered instead of voiding the rest.
 const phaseSchema = z.object({ started_at: z.string(), finished_at: z.string() }).nullable().optional().catch(null);
 const num = z.number().finite().nullish().catch(null);
@@ -156,9 +156,10 @@ function purposeOf(job: z.infer<typeof jobSchema>): Detail["grading_purpose"] {
   return job.graded_trial_of ? job.grading_purpose ?? "replace" : null;
 }
 
-/** A failed execution's kind and class: the job's recorded failure, else the agent's (nothing shows it was the system). */
-function failureOf(job: z.infer<typeof jobSchema>, failed: boolean): Pick<Detail, "failure_kind" | "failure_class"> {
-  return failed ? { failure_kind: job.failure_kind ?? null, failure_class: job.failure_class ?? "agent" } : { failure_kind: null, failure_class: null };
+/** A failed execution's kind and class: its trial's own class, null included; with none sent, the job's
+ *  recorded failure, else the agent's (nothing shows it was the system). */
+function failureOf(job: z.infer<typeof jobSchema>, failed: boolean, own: Detail["failure_class"] = job.failure_class ?? "agent"): Pick<Detail, "failure_kind" | "failure_class"> {
+  return failed ? { failure_kind: job.failure_kind ?? null, failure_class: own } : { failure_kind: null, failure_class: null };
 }
 
 /** Load one explicit trial set, such as a leaderboard row's evidence, read as a round is. */
@@ -325,7 +326,7 @@ export async function projectRunObservability({ groupId, group, rows, records, k
             ? { gateway_requests: null, gateway_failed_requests: null }
             : { gateway_requests: payload.gateway_requests, gateway_failed_requests: payload.gateway_failed_requests }),
           failure_reason: failed ? base.detail!.failure_reason : null, reward_dimension: trial.reward_dimension ?? null,
-          ...failureOf(job, failed), graded_trial_of: job.graded_trial_of ?? null, grading_purpose: purposeOf(job) },
+          ...failureOf(job, failed, trial.failure_class), graded_trial_of: job.graded_trial_of ?? null, grading_purpose: purposeOf(job) },
         metrics: {
           ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "recorded reward dimension")])),
           input_tokens: measured(trial.n_input_tokens, "indexed trial"), output_tokens: measured(trial.n_output_tokens, "indexed trial"),

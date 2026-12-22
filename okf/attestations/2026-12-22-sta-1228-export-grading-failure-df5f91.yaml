@@ -1,0 +1,101 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:16.710415Z"
+  kind: reread
+  status: pass
+  method: "Read the five-rule list and the paragraph after it against class_of_failure in board_inputs.py, _project_trial in observability.py and roleOf in analysis-stats.ts. The rest of the note was not re-read."
+  details: "Export CSV classes each trial with the same function and counts an agent failure as reward 0."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:19.489614Z"
+  kind: reread
+  status: pass
+  method: "Read the zip and column_version passage, the no-recorded-source bullet and the paragraphs from the pass line to the per-round rule against analysis-export.ts, roleOf, rounds and summarize in analysis-stats.ts, failureOf in run-observability.ts, and _project_trial and _project_jobs in observability.py. Searched web/src for a caller of summarize: only buildExport. The rest of the note was not re-read."
+  details: "The export's failure class is the trial's own by the boards' rule; grading failures and void trials are left out and counted; column_version is 2; the removed Compare runs panel is no longer described as drawing these numbers."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:22.374977Z"
+  kind: reread
+  status: pass
+  method: "Read the Evaluation statistics formulas, from the counted run to judge consistency, against passed, passAtK, passHatK, estimate, welch, perRound and judgeConsistency in analysis-stats.ts; no formula changed. The later lines on judge names, grading slots and refetching were not checked against the code, and the rest of the note was not re-read."
+  details: "The statistics feed the export's summary files only; the Compare runs panel is gone."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:25.132296Z"
+  kind: reread
+  status: pass
+  method: "Read the failure_class passage against failure_class and USER_PAID_REASONS in payer.py and class_of_failure in board_inputs.py. The rest of the note was not re-read."
+  details: "The payer rule is the first of the rules behind the board's and the export's failure class; billing is unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:28.075454Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze guide lines against the new analyze-metrics-export paragraph of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "Names the guide's Export CSV paragraph."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:31.069268Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py or openapi.json changed (TrialDetail gains an optional failure_class, sent only in the observability snapshot). Searched each note for failure_class, failure class, /observability/, ObservabilitySnapshot, TrialDetail, analysis-stats, Export CSV, grading_failures and system_failures; the two matches (a terminal failure classifier, TrialDetail.readable_job_id) are unaffected. The notes were not re-read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:31.069268Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py or openapi.json changed (TrialDetail gains an optional failure_class, sent only in the observability snapshot). Searched each note for failure_class, failure class, /observability/, ObservabilitySnapshot, TrialDetail, analysis-stats, Export CSV, grading_failures and system_failures; the two matches (a terminal failure classifier, TrialDetail.readable_job_id) are unaffected. The notes were not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:31.069268Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py or openapi.json changed (TrialDetail gains an optional failure_class, sent only in the observability snapshot). Searched each note for failure_class, failure class, /observability/, ObservabilitySnapshot, TrialDetail, analysis-stats, Export CSV, grading_failures and system_failures; the two matches (a terminal failure classifier, TrialDetail.readable_job_id) are unaffected. The notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:31.069268Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py or openapi.json changed (TrialDetail gains an optional failure_class, sent only in the observability snapshot). Searched each note for failure_class, failure class, /observability/, ObservabilitySnapshot, TrialDetail, analysis-stats, Export CSV, grading_failures and system_failures; the two matches (a terminal failure classifier, TrialDetail.readable_job_id) are unaffected. The notes were not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:31.069268Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py or openapi.json changed (TrialDetail gains an optional failure_class, sent only in the observability snapshot). Searched each note for failure_class, failure class, /observability/, ObservabilitySnapshot, TrialDetail, analysis-stats, Export CSV, grading_failures and system_failures; the two matches (a terminal failure classifier, TrialDetail.readable_job_id) are unaffected. The notes were not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:31.069268Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py or openapi.json changed (TrialDetail gains an optional failure_class, sent only in the observability snapshot). Searched each note for failure_class, failure class, /observability/, ObservabilitySnapshot, TrialDetail, analysis-stats, Export CSV, grading_failures and system_failures; the two matches (a terminal failure classifier, TrialDetail.readable_job_id) are unaffected. The notes were not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:31.069268Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py or openapi.json changed (TrialDetail gains an optional failure_class, sent only in the observability snapshot). Searched each note for failure_class, failure class, /observability/, ObservabilitySnapshot, TrialDetail, analysis-stats, Export CSV, grading_failures and system_failures; the two matches (a terminal failure classifier, TrialDetail.readable_job_id) are unaffected. The notes were not re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:31.069268Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py or openapi.json changed (TrialDetail gains an optional failure_class, sent only in the observability snapshot). Searched each note for failure_class, failure class, /observability/, ObservabilitySnapshot, TrialDetail, analysis-stats, Export CSV, grading_failures and system_failures; the two matches (a terminal failure classifier, TrialDetail.readable_job_id) are unaffected. The notes were not re-read."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:31.069268Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py or openapi.json changed (TrialDetail gains an optional failure_class, sent only in the observability snapshot). Searched each note for failure_class, failure class, /observability/, ObservabilitySnapshot, TrialDetail, analysis-stats, Export CSV, grading_failures and system_failures; the two matches (a terminal failure classifier, TrialDetail.readable_job_id) are unaffected. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:31.069268Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py or openapi.json changed (TrialDetail gains an optional failure_class, sent only in the observability snapshot). Searched each note for failure_class, failure class, /observability/, ObservabilitySnapshot, TrialDetail, analysis-stats, Export CSV, grading_failures and system_failures; the two matches (a terminal failure classifier, TrialDetail.readable_job_id) are unaffected. The notes were not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T06:41:31.069268Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py or openapi.json changed (TrialDetail gains an optional failure_class, sent only in the observability snapshot). Searched each note for failure_class, failure class, /observability/, ObservabilitySnapshot, TrialDetail, analysis-stats, Export CSV, grading_failures and system_failures; the two matches (a terminal failure classifier, TrialDetail.readable_job_id) are unaffected. The notes were not re-read."

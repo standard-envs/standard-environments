@@ -88,6 +88,7 @@ dataset audiences, exact model selection and the Standard results shown when mod
 The Analyze and Custom benchmarks guides describe Create model group on the Standard group bar, including who is offered it.
 The Analyze guide also says which measures the Sector card's bars take as a median and which as a mean, and why Where the time goes shows means (STA-1224).
 The Analyze guide also says which failed attempts raise the agent failure rate, and that Trial outcomes splits failures into agent, grading and system (STA-1222).
+Its `analyze-metrics-export` paragraph lists the files Export CSV downloads and which attempts their summaries leave out (STA-1228).
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
 Since STA-1231 its `analyze-outcome-p` paragraph says what a Rasch ability bar measures, and `analyze-significance-p` says a gap's interval and its detectable gap are widened to match the Holm-adjusted p.
 Its `analyze-metrics-hidden-tasks` paragraph (STA-1039) says how a task you cannot see is named and lists when a published benchmark names an earlier version of its task instead.

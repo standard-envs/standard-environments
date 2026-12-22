@@ -380,8 +380,9 @@ none, so both are unchanged. `is_transfer_bill_line` keeps its own control-plane
 egress stays out of owner transfer billed cents. Lines imported before each rule keep their class,
 so a key restated after a release can have lines in both classes. `failure_class` applies the same
 reasons to evaluation
-statistics: a system error kind or platform reason is `system` and stays out of a
-model's rates (GE Analyze's export and Compare runs), anything else is `agent`;
+statistics: a system error kind or platform reason is `system`, anything else is `agent`. It is
+only the first of the rules that decide who caused a failed trial for the Analyze board and its
+CSV export (`board_inputs.class_of_failure`, listed in [Analyze board](analyze-board.md)).
 `USER_PAID_REASONS` changes only the payer, so `artifact_collection_failed` stays `system`.
 
 ## The bill
