@@ -1,0 +1,21 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1365-app-write-token"
+  at: "2026-12-22T18:12:35.980516Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph in Tokens and the manifest, the installation_token paragraph and the owner access paragraph against installation_token, write_token, _check_write_approved, can_read, can_write and _permission in github_app.py and authorize_source_access and authorize_source_write in repo_sources.py. The other sections were not re-read against code."
+  details: "Names the App's write token, who it is minted for and the not-approved answer."
+- note: "okf/adrs/adr-0085-app-write-token.md"
+  by: "claude/sta-1365-app-write-token"
+  at: "2026-12-22T18:12:37.337911Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against github_app.py and repo_sources.py, and push_pull_request in prompt_workspaces.py for today's user-token path. The hour's life, the approval rule and the workflows permission are from GitHub's documentation and STA-1187. No token was minted against GitHub."
+  details: "New decision."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1365-app-write-token"
+  at: "2026-12-22T18:33:57.971218Z"
+  kind: reread
+  status: pass
+  method: "After review round 1: read the write token paragraph against authorize_source_access and authorize_source_write in repo_sources.py and can_read and can_write in github_app.py. The rest of the note was not re-read."
+  details: "The no-access answer for an owner who cannot push belongs to authorize_source_write only; reads are unchanged."

@@ -23,6 +23,7 @@ verified:
 stale_after: "2027-01-01"
 related:
   - "okf/runbooks/workos-auth-foundation.md"
+  - "okf/adrs/adr-0085-app-write-token.md"
 depends_on: []
 covers:
   - "packages/ge-core/src/ge_core/github_app.py"
@@ -102,6 +103,16 @@ The callback page posts `code` and `state` to `POST /repo-sources/github/connect
 ## Tokens and the manifest
 
 `GithubApp.installation_token` signs the App JWT (RS256, issued a minute back, valid ten) and mints a token scoped to one repository with `contents: read` and `metadata: read` (`github_app.py`, `installation_token`). Nothing caches it; each use mints its own. A 404 there means the App was uninstalled, and the source's manifest reads as `disconnected`. `GET /repo-sources/{id}/manifest?ref=` resolves the ref (the default branch when absent) to a commit and reads every eval set there, each manifest capped at 64 KiB (`eval_sets`). Each `se.toml` is an eval set, imported and kept by a benchmark of its own (`repo-imports.md`). A source left at the default `se.toml` reads every `se.toml` or `ge.toml` in that commit's tree (`_manifests_listed`); a folder holding both is one set, read from `se.toml` whose path an import can name (relative, no `..`, at most 255 characters, `nameable_manifest_path`), such as one per plugin in a monorepo (one recursive tree read; a truncated tree reads only the root's); a repository with none has one set, `evals`, under the key `se.toml`. A path the owner set is the source's only set, so the tree's other files are not read. The answer's `sets` lists each set's path and its own status, `found` with the parsed manifest, `missing` or `invalid` with the reason, so one invalid file spoils no other set; the top-level `status`, `reason`, `manifest` and `path` describe the one set when there is one; with several, `status` is `found` when any set is, else the first set's status with its reason, and `manifest` and `path` stay null. A read of the default branch (no `ref`) also names the set of imports and links made before eval sets (`resolve_legacy`, `repo-imports.md`); a read of another ref names none, since its sets may sit elsewhere. Imports and links pick their set from this list (`[generate] output` is then that manifest's folder, relative to the repository root), and the Prompts tab reads its import's set with `manifest_at`. Every read first reads the repository by id and checks the owner's access (below). Only then does it store a moved name or default branch, so a user without access learns nothing new about the repository. A ref with no commit (GitHub 422, or 409 for an empty repository) reads as `missing`. The answer also carries the source's name and branch as now stored, and the page reloads its list when they moved. It answers `found` with the parsed manifest, `missing`, `invalid` with the reason, `disconnected` (App removed, or the repository left the installation), or `no-access`. Any other GitHub error or timeout on these routes is a 502 naming GitHub's status.
+
+`authorize_source_write` returns a second token, which can push a branch and open a pull
+request in that one repository as the App (`GithubApp.write_token`: `contents: write`,
+`pull_requests: write`, `metadata: read`). It is minted after the read checks below and
+only while the owner's permission on GitHub is `write` or `admin`; otherwise this call
+alone is refused as `no-access`, and an owner who can still read the repository keeps every
+read. When the installation's account has not approved the write
+permissions, `GithubPermissionsNotApproved` names the account and links the page that
+approves them. Every read keeps the read token, and nothing calls this one yet
+([ADR-0085](../adrs/adr-0085-app-write-token.md)).
 
 During set discovery, only integer schema 2 manifests containing a `[team]` table describe
 plugin workflows. Both Import and CLI push skip those files and try the
