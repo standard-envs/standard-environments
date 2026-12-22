@@ -1,0 +1,14 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent9/sta-1132-a2-scoped-selection"
+  at: "2026-12-22T07:18:03.906427Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/benchmark-builder.md and okf/architectures/task-qa-comparisons.md with rg for evidence-selection, evidence_selection, evidence-choices, evidence_choices, evidence-groups, evidence_groups and ReadBudget (0 matches); neither note was re-read in full because only Stage 2 POST /evidence-selection was added alongside legacy GET /evidence-choices."
+  details: "STA-1132-A2 adds Stage 2 POST /task-qa/benchmarks/{benchmark_id}/evidence-selection alongside legacy GET /evidence-choices; dependent notes unaffected."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "agent9/sta-1132-a2-scoped-selection"
+  at: "2026-12-22T07:18:03.906427Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/benchmark-builder.md and okf/architectures/task-qa-comparisons.md with rg for evidence-selection, evidence_selection, evidence-choices, evidence_choices, evidence-groups, evidence_groups and ReadBudget (0 matches); neither note was re-read in full because only Stage 2 POST /evidence-selection was added alongside legacy GET /evidence-choices."
+  details: "STA-1132-A2 adds Stage 2 POST /task-qa/benchmarks/{benchmark_id}/evidence-selection alongside legacy GET /evidence-choices; dependent notes unaffected."

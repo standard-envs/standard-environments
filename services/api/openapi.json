@@ -24381,6 +24381,58 @@
         "title": "QaEvidenceFilter",
         "type": "object"
       },
+      "QaEvidenceFrozenSelection": {
+        "additionalProperties": false,
+        "description": "Exact frozen run, job, trial and task identities within run capacity.",
+        "properties": {
+          "group_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Group Ids",
+            "type": "array"
+          },
+          "selected_jobs": {
+            "additionalProperties": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Selected Jobs",
+            "type": "object"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Task Ids",
+            "type": "array"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_ids",
+          "selected_jobs",
+          "trial_ids",
+          "task_ids"
+        ],
+        "title": "QaEvidenceFrozenSelection",
+        "type": "object"
+      },
       "QaEvidenceGroup": {
         "additionalProperties": false,
         "description": "A saved comparison and indices into the shared execution inventory.",
@@ -24490,6 +24542,59 @@
         "title": "QaEvidenceGroups",
         "type": "object"
       },
+      "QaEvidenceModelChoice": {
+        "additionalProperties": false,
+        "description": "One distinct model identity observed in the selected comparison group.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          }
+        },
+        "required": [
+          "key",
+          "model"
+        ],
+        "title": "QaEvidenceModelChoice",
+        "type": "object"
+      },
       "QaEvidencePart": {
         "additionalProperties": false,
         "description": "One saved model group within the Model groups choice.",
@@ -24536,6 +24641,234 @@
           "name"
         ],
         "title": "QaEvidencePartMeta",
+        "type": "object"
+      },
+      "QaEvidenceRunChoice": {
+        "additionalProperties": false,
+        "description": "One matching run in newest-first order with its 1-based display index.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "created_at",
+          "index"
+        ],
+        "title": "QaEvidenceRunChoice",
+        "type": "object"
+      },
+      "QaEvidenceSelection": {
+        "additionalProperties": false,
+        "description": "Stage 2 scoped facets, counts, digest and bounded selection for one group.",
+        "properties": {
+          "harnesses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Harnesses",
+            "type": "array"
+          },
+          "job_count": {
+            "title": "Job Count",
+            "type": "integer"
+          },
+          "max_selected_runs": {
+            "default": 100,
+            "title": "Max Selected Runs",
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/QaEvidenceModelChoice"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "oversized": {
+            "title": "Oversized",
+            "type": "boolean"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QaEvidencePartMeta"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/QaEvidenceRunChoice"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "runs_next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runs Next Offset"
+          },
+          "runs_total": {
+            "title": "Runs Total",
+            "type": "integer"
+          },
+          "selected_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaEvidenceRunChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaEvidenceFrozenSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selection_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Digest"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/QaEvidenceTaskChoice"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "trial_count": {
+            "title": "Trial Count",
+            "type": "integer"
+          },
+          "unavailable": {
+            "title": "Unavailable",
+            "type": "boolean"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "unavailable",
+          "models",
+          "tasks",
+          "harnesses",
+          "versions",
+          "runs",
+          "runs_total",
+          "run_count",
+          "task_count",
+          "job_count",
+          "trial_count",
+          "oversized"
+        ],
+        "title": "QaEvidenceSelection",
+        "type": "object"
+      },
+      "QaEvidenceSelectionRequest": {
+        "additionalProperties": false,
+        "description": "Stage 2 read-only preview request for one comparison group and filter.",
+        "properties": {
+          "filter": {
+            "$ref": "#/components/schemas/QaEvidenceFilter"
+          },
+          "include_selection": {
+            "default": true,
+            "title": "Include Selection",
+            "type": "boolean"
+          },
+          "run_offset": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Run Offset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filter"
+        ],
+        "title": "QaEvidenceSelectionRequest",
+        "type": "object"
+      },
+      "QaEvidenceTaskChoice": {
+        "additionalProperties": false,
+        "description": "One distinct task observed in the selected comparison group.",
+        "properties": {
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "task_name": {
+            "title": "Task Name",
+            "type": "string"
+          },
+          "task_org": {
+            "title": "Task Org",
+            "type": "string"
+          },
+          "task_version": {
+            "title": "Task Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "task_org",
+          "task_name",
+          "task_version"
+        ],
+        "title": "QaEvidenceTaskChoice",
         "type": "object"
       },
       "QaFeedback": {
@@ -62105,6 +62438,60 @@
           }
         },
         "summary": "Benchmark Evidence Groups",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/benchmarks/{benchmark_id}/evidence-selection": {
+      "post": {
+        "description": "Read complete facets and bounded selection for one comparison group.",
+        "operationId": "previewBenchmarkEvidenceSelection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QaEvidenceSelectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QaEvidenceSelection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Benchmark Evidence Selection",
         "tags": [
           "task-qa"
         ]

@@ -1,7 +1,9 @@
 """Saved leaderboard filters over retained executions, including unscored failures."""
 
 import json
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from itertools import groupby
 from typing import Any
 from uuid import UUID
@@ -63,20 +65,33 @@ from ge_api.services.leaderboard_model_groups import (
 )
 from ge_api.services.leaderboard_settings import read_settings
 from ge_api.services.leaderboard_sources import fetch_rows
+from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.runs import config_agent_entries
+from ge_api.services.task_qa import TERMINAL_JOBS
 from ge_api.services.visibility import (
     job_evidence_allowed,
     run_group_evidence_allowed,
     trial_visible_to,
 )
-from ge_api.task_qa_schemas import MAX_SELECTED_RUNS
+from ge_api.task_qa_schemas import (
+    MAX_SELECTED_RUNS,
+    QaEvidenceFilter,
+    QaEvidenceSelectionRequest,
+)
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_cli_core.models.model_shapes import SELF_HOSTED_MODEL_PREFIX
 from ge_core.harbor.harness_releases import pinned_version
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
+
+#: Lossless run page size for scoped previews, matching `/sessions` and `/task-runs`.
+EVIDENCE_RUN_PAGE_SIZE = 50
+#: Lossless SQL chunking batch sizes (never refusal or truncation caps).
+_RUN_BATCH_MAX_RUNS = 25
+_RUN_BATCH_TARGET_TRIALS = 2_500
+_EXECUTION_PAGE_ROWS = 2_500
 
 
 async def evidence_choices(
@@ -376,7 +391,9 @@ async def _load_executions(
     return [row._mapping for row in records]
 
 
-def _configured_agents(config: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _configured_agents(
+    config: dict[str, Any] | None, *, enforce_budget: bool = True
+) -> list[dict[str, Any]]:
     """Retain valid configured identities while tolerating old incomplete entries."""
     agents = []
     for entry in config_agent_entries(config):
@@ -397,7 +414,7 @@ def _configured_agents(config: dict[str, Any] | None) -> list[dict[str, Any]]:
                 "effort_explicit": effort not in (None, PROVIDER_DEFAULT),
             }
         )
-        if len(agents) > leaderboard_budget.MAX_READ_ROWS:
+        if enforce_budget and len(agents) > leaderboard_budget.MAX_READ_ROWS:
             raise capacity_error()
     return agents
 
@@ -476,7 +493,22 @@ def _configuration_key(agent: dict[str, Any]) -> tuple[str, str | None, str]:
     )
 
 
-def _execution_choices(records: list[sa.RowMapping]) -> list[dict[str, Any]]:
+def _trial_eval_metadata(row: sa.RowMapping) -> dict[str, Any]:
+    """Read trial harness and model fields from full or narrowed projections."""
+    if "evaluation_config" in row:
+        return row["evaluation_config"] or {}
+    return {
+        "harness": row["eval_harness"],
+        "harness_version": row["eval_harness_version"],
+        "model_name": row["eval_model_name"],
+        "model_provider": row["eval_model_provider"],
+        "reasoning_effort": row["eval_reasoning_effort"],
+    }
+
+
+def _execution_choices(
+    records: list[sa.RowMapping], *, enforce_budget: bool = True
+) -> list[dict[str, Any]]:
     """Retain indexed trials and unmatched configured agents from terminal failures."""
     choices: list[dict[str, Any]] = []
     matching_cells = 0
@@ -489,22 +521,23 @@ def _execution_choices(records: list[sa.RowMapping]) -> list[dict[str, Any]]:
         if not rows:
             continue
         first = rows[0]
-        if first["status"] not in {
-            RunStatus.SUCCEEDED,
-            RunStatus.FAILED,
-            RunStatus.CANCELLED,
-        }:
+        if first["status"] not in TERMINAL_JOBS:
             continue
-        configured = _configured_agents(first["job_config"])
+        job_config = (
+            {"agents": first["job_agents"]}
+            if "job_agents" in first
+            else first["job_config"]
+        )
+        configured = _configured_agents(job_config, enforce_budget=enforce_budget)
         matching_cells += len(rows) * max(len(configured), 1)
-        if matching_cells > leaderboard_budget.MAX_AGGREGATION_CELLS:
+        if enforce_budget and matching_cells > leaderboard_budget.MAX_AGGREGATION_CELLS:
             raise capacity_error()
         observed = []
         matched_configurations = set()
         for row in rows:
             if not row["trial_id"]:
                 continue
-            metadata = row["evaluation_config"] or {}
+            metadata = _trial_eval_metadata(row)
             harness = metadata.get("harness") or row["agent_name"]
             model = metadata.get("model_name") or row["model_name"]
             identity = _model_fields(
@@ -547,7 +580,7 @@ def _execution_choices(records: list[sa.RowMapping]) -> list[dict[str, Any]]:
             for agent in configured or ([{}] if not observed else []):
                 if not agent or _configuration_key(agent) not in matched_configurations:
                     choices.append(_execution_choice(first, agent, indexed=False))
-        if len(choices) > leaderboard_budget.MAX_READ_ROWS:
+        if enforce_budget and len(choices) > leaderboard_budget.MAX_READ_ROWS:
             raise capacity_error()
     return choices
 
@@ -575,8 +608,6 @@ def _execution_choice(
     }
 
 
-# Review (PR 4314, unused catalog fields): retained for split Stage 2 (`STA-1132-A2`);
-# `read_settings` also computes legacy `source_unavailable` here.
 @dataclass(frozen=True)
 class _StandardCatalog:
     """Resolved Standard and Legacy comparison definitions without scoring CTEs."""
@@ -730,3 +761,566 @@ async def evidence_groups(
     if models is not None:
         groups.append(models.meta)
     return {"max_selected_runs": MAX_SELECTED_RUNS, "groups": groups}
+
+
+def _pack_run_batches(
+    runs: Iterable[tuple[UUID, int]],
+    *,
+    max_runs: int = _RUN_BATCH_MAX_RUNS,
+    target_trials: int = _RUN_BATCH_TARGET_TRIALS,
+) -> list[list[UUID]]:
+    """Pack ordered candidate runs into lossless disjoint batches without reordering."""
+    batches: list[list[UUID]] = []
+    current: list[UUID] = []
+    planned = 0
+    for run_id, planned_trials in runs:
+        weight = max(int(planned_trials), 1)
+        if current and (len(current) >= max_runs or planned + weight > target_trials):
+            batches.append(current)
+            current = []
+            planned = 0
+        current.append(run_id)
+        planned += weight
+    if current:
+        batches.append(current)
+    return batches
+
+
+def _execution_cursor_clause(
+    cursor: tuple[datetime, UUID, UUID, UUID | None],
+) -> sa.ColumnElement[bool]:
+    """Keyset predicate strictly after `(created_at DESC, run_id, job_id, trial_id)`."""
+    last_ts, last_run, last_job, last_trial = cursor
+    after_job = sa.or_(
+        RunGroup.created_at < last_ts,
+        sa.and_(
+            RunGroup.created_at == last_ts,
+            sa.or_(
+                RunGroup.group_id > last_run,
+                sa.and_(
+                    RunGroup.group_id == last_run,
+                    JobSubmission.job_id > last_job,
+                ),
+            ),
+        ),
+    )
+    if last_trial is None:
+        return after_job
+    same_job_more_trials = sa.and_(
+        RunGroup.created_at == last_ts,
+        RunGroup.group_id == last_run,
+        JobSubmission.job_id == last_job,
+        Trial.trial_id > last_trial,
+    )
+    return sa.or_(same_job_more_trials, after_job)
+
+
+async def _load_execution_page(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    batch_run_ids: list[UUID],
+    cursor: tuple[datetime, UUID, UUID, UUID | None] | None,
+    *,
+    page_rows: int = _EXECUTION_PAGE_ROWS,
+) -> list[sa.RowMapping]:
+    """Fetch one lossless keyset page of narrowed execution rows for *batch_run_ids*."""
+    members = group_job_membership(group_ids=batch_run_ids)
+    links = (
+        sa.select(members.c.group_id, members.c.job_id)
+        .distinct()
+        .subquery("batch_links")
+    )
+    where_clauses: list[sa.ColumnElement[bool]] = [
+        RunGroup.group_id == sa.any_(uuid_array(batch_run_ids)),
+        RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+        RunGroup.submitted_by == benchmark.owner_id,
+        run_group_evidence_allowed(principal),
+        JobSubmission.status.in_(TERMINAL_JOBS),
+        job_evidence_allowed(principal),
+    ]
+    if cursor is not None:
+        where_clauses.append(_execution_cursor_clause(cursor))
+    page_cte = (
+        sa.select(
+            RunGroup.group_id.label("run_id"),
+            RunGroup.created_at.label("created_at"),
+            JobSubmission.job_id.label("job_id"),
+            JobSubmission.status.label("status"),
+            JobSubmission.harbor_job_config["agents"].label("job_agents"),
+            Task.task_id.label("task_id"),
+            Task.org.label("task_org"),
+            Task.name.label("task_name"),
+            Task.version.label("task_version"),
+            sa.func.coalesce(
+                RunGroupTaskRevision.revision_digest, RunGroupTask.task_digest
+            ).label("job_task_digest"),
+            Trial.trial_id.label("trial_id"),
+            Trial.agent_name.label("agent_name"),
+            Trial.model_name.label("model_name"),
+            Trial.model_provider.label("model_provider"),
+            Trial.resolved_model_name.label("resolved_model_name"),
+            Trial.agent_version.label("agent_version"),
+            Trial.evaluation_config["harness"].astext.label("eval_harness"),
+            Trial.evaluation_config["harness_version"].astext.label(
+                "eval_harness_version"
+            ),
+            Trial.evaluation_config["model_name"].astext.label("eval_model_name"),
+            Trial.evaluation_config["model_provider"].astext.label(
+                "eval_model_provider"
+            ),
+            Trial.evaluation_config["reasoning_effort"].astext.label(
+                "eval_reasoning_effort"
+            ),
+            Trial.task_digest.label("trial_task_digest"),
+        )
+        .select_from(RunGroup)
+        .join(links, links.c.group_id == RunGroup.group_id)
+        .join(JobSubmission, JobSubmission.job_id == links.c.job_id)
+        .join(Task, Task.task_id == JobSubmission.task_id)
+        .join(
+            RunGroupTask,
+            sa.and_(
+                RunGroupTask.group_id == RunGroup.group_id,
+                RunGroupTask.task_id == Task.task_id,
+            ),
+        )
+        .outerjoin(
+            RunGroupTaskRevision,
+            sa.and_(
+                RunGroupTaskRevision.group_id == RunGroup.group_id,
+                RunGroupTaskRevision.task_id == Task.task_id,
+            ),
+        )
+        .outerjoin(Trial, Trial.job_id == JobSubmission.job_id)
+        .where(*where_clauses)
+        .order_by(
+            RunGroup.created_at.desc(),
+            RunGroup.group_id.asc(),
+            JobSubmission.job_id.asc(),
+            Trial.trial_id.asc().nulls_first(),
+        )
+        .limit(page_rows)
+        .cte("execution_page")
+        .prefix_with("MATERIALIZED")
+    )
+    page_jobs = sa.select(page_cte.c.job_id).distinct()
+    page_trial_ids = (
+        sa.select(page_cte.c.trial_id)
+        .where(page_cte.c.trial_id.is_not(None))
+        .distinct()
+    )
+    visible_trials = (
+        sa.select(Trial.trial_id)
+        .where(
+            Trial.trial_id.in_(page_trial_ids),
+            trial_visible_to(principal, candidate_job_ids=page_jobs),
+        )
+        .cte("visible_trials")
+    )
+    rows = (
+        await db.execute(
+            sa.select(
+                page_cte,
+                visible_trials.c.trial_id.is_not(None).label("trial_visible"),
+            )
+            .select_from(page_cte)
+            .outerjoin(visible_trials, visible_trials.c.trial_id == page_cte.c.trial_id)
+            .order_by(
+                page_cte.c.created_at.desc(),
+                page_cte.c.run_id.asc(),
+                page_cte.c.job_id.asc(),
+                page_cte.c.trial_id.asc().nulls_first(),
+            )
+        )
+    ).all()
+    return [row._mapping for row in rows]
+
+
+async def _iter_batch_records(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    batch_run_ids: list[UUID],
+    *,
+    page_rows: int = _EXECUTION_PAGE_ROWS,
+) -> AsyncIterator[list[sa.RowMapping]]:
+    """Yield complete `(run_id, job_id)` groups across lossless keyset-paged reads."""
+    carry: list[sa.RowMapping] = []
+    cursor: tuple[datetime, UUID, UUID, UUID | None] | None = None
+    while True:
+        page = await _load_execution_page(
+            db, principal, benchmark, batch_run_ids, cursor, page_rows=page_rows
+        )
+        combined = carry + page
+        if len(page) < page_rows:
+            if combined:
+                yield combined
+            return
+        last = page[-1]
+        tail_key = (last["run_id"], last["job_id"])
+        split = len(combined)
+        while (
+            split > 0
+            and (combined[split - 1]["run_id"], combined[split - 1]["job_id"])
+            == tail_key
+        ):
+            split -= 1
+        if split > 0:
+            yield combined[:split]
+        carry = combined[split:]
+        cursor = (last["created_at"], last["run_id"], last["job_id"], last["trial_id"])
+
+
+class _SelectionAccumulator:
+    """Stream admitted choices into cascading facets, counts, digest and selection."""
+
+    def __init__(
+        self,
+        filter_spec: QaEvidenceFilter,
+        *,
+        parts: list[dict[str, str]] | None = None,
+        include_selection: bool = True,
+        run_offset: int = 0,
+        max_selected_runs: int = MAX_SELECTED_RUNS,
+    ) -> None:
+        """Initialize facet tables and precomputed filter sets for one preview."""
+        self.filter = filter_spec
+        self.parts = parts
+        self.include_selection = include_selection
+        self.run_offset = run_offset
+        self.max_selected_runs = max_selected_runs
+        self._model_keys = (
+            None if filter_spec.model_keys is None else set(filter_spec.model_keys)
+        )
+        self._task_ids = (
+            None
+            if filter_spec.task_ids is None
+            else {str(tid) for tid in filter_spec.task_ids}
+        )
+        self.models: dict[str, dict[str, Any]] = {}
+        self.tasks: dict[str, dict[str, Any]] = {}
+        self.harnesses: dict[str, None] = {}
+        self.versions: dict[str, None] = {}
+        self.runs: dict[str, str] = {}
+        self.matched_jobs: dict[str, dict[str, None]] = {}
+        self.matched_all_jobs: set[str] = set()
+        self.matched_tasks: dict[str, None] = {}
+        self.matched_trials: dict[str, None] = {}
+
+    def add(self, choice: dict[str, Any], *, part_ids: set[str] | None = None) -> None:
+        """Fold one admitted execution choice into every applicable cascade level."""
+        if self.parts is None:
+            model_key = choice.get("model_key") or choice["model"]
+            if model_key not in self.models:
+                self.models[model_key] = {
+                    "key": model_key,
+                    "model": choice["model"],
+                    "model_name": choice.get("model_name"),
+                    "model_provider": choice.get("model_provider"),
+                    "reasoning_effort": choice.get("reasoning_effort"),
+                }
+        task_id = choice["task_id"]
+        if task_id not in self.tasks:
+            self.tasks[task_id] = {
+                "task_id": task_id,
+                "task_org": choice["task_org"],
+                "task_name": choice["task_name"],
+                "task_version": choice["task_version"],
+            }
+        if self.filter.model and choice["model"] != self.filter.model:
+            return
+        if self.parts is not None:
+            if self._model_keys is not None and not (
+                (part_ids or set()) & self._model_keys
+            ):
+                return
+        elif self._model_keys is not None:
+            model_key = choice.get("model_key") or choice["model"]
+            if model_key not in self._model_keys:
+                return
+        if self._task_ids is not None and task_id not in self._task_ids:
+            return
+        harness = choice["harness"]
+        self.harnesses.setdefault(harness, None)
+        if self.filter.harness and harness != self.filter.harness:
+            return
+        version = choice["version"]
+        self.versions.setdefault(version, None)
+        if self.filter.version and version != self.filter.version:
+            return
+        run_id = choice["run_id"]
+        self.runs.setdefault(run_id, choice["created_at"])
+        if self.filter.run_id and run_id != self.filter.run_id:
+            return
+        job_id = choice["job_id"]
+        self.matched_jobs.setdefault(run_id, {}).setdefault(job_id, None)
+        self.matched_all_jobs.add(job_id)
+        self.matched_tasks.setdefault(task_id, None)
+        trial_id = choice.get("trial_id")
+        if trial_id is not None:
+            self.matched_trials.setdefault(trial_id, None)
+
+    def build(self) -> dict[str, Any]:
+        """Finalize paged runs, counts, canonical digest and bounded selection."""
+        all_runs = [
+            {"run_id": rid, "created_at": created_at, "index": index}
+            for index, (rid, created_at) in enumerate(self.runs.items(), start=1)
+        ]
+        runs_total = len(all_runs)
+        end = self.run_offset + EVIDENCE_RUN_PAGE_SIZE
+        page_runs = all_runs[self.run_offset : end]
+        page_ids = {item["run_id"] for item in page_runs}
+        selected_run = (
+            next(
+                (
+                    item
+                    for item in all_runs
+                    if item["run_id"] == self.filter.run_id
+                    and item["run_id"] not in page_ids
+                ),
+                None,
+            )
+            if self.filter.run_id
+            else None
+        )
+        run_count = len(self.matched_jobs)
+        oversized = run_count > self.max_selected_runs
+        selection_digest = canonical_run_group_digest(
+            {
+                "group_ids": sorted(self.matched_jobs),
+                "selected_jobs": {
+                    rid: sorted(jobs) for rid, jobs in sorted(self.matched_jobs.items())
+                },
+                "trial_ids": sorted(self.matched_trials),
+            }
+        )
+        selection = (
+            {
+                "group_ids": list(self.matched_jobs),
+                "selected_jobs": {
+                    rid: list(jobs) for rid, jobs in self.matched_jobs.items()
+                },
+                "trial_ids": list(self.matched_trials),
+                "task_ids": list(self.matched_tasks),
+            }
+            if self.include_selection and 0 < run_count <= self.max_selected_runs
+            else None
+        )
+        return {
+            "max_selected_runs": self.max_selected_runs,
+            "unavailable": False,
+            "models": list(self.models.values()),
+            "parts": self.parts,
+            "tasks": list(self.tasks.values()),
+            "harnesses": list(self.harnesses),
+            "versions": list(self.versions),
+            "runs": page_runs,
+            "selected_run": selected_run,
+            "runs_total": runs_total,
+            "runs_next_offset": end if end < runs_total else None,
+            "run_count": run_count,
+            "task_count": len(self.matched_tasks),
+            "job_count": len(self.matched_all_jobs),
+            "trial_count": len(self.matched_trials),
+            "oversized": oversized,
+            "selection_digest": selection_digest,
+            "selection": selection,
+        }
+
+
+def _unavailable_selection() -> dict[str, Any]:
+    """Empty Stage 2 response for a missing or unavailable comparison group."""
+    return {
+        "max_selected_runs": MAX_SELECTED_RUNS,
+        "unavailable": True,
+        "models": [],
+        "parts": None,
+        "tasks": [],
+        "harnesses": [],
+        "versions": [],
+        "runs": [],
+        "selected_run": None,
+        "runs_total": 0,
+        "runs_next_offset": None,
+        "run_count": 0,
+        "task_count": 0,
+        "job_count": 0,
+        "trial_count": 0,
+        "oversized": False,
+        "selection_digest": None,
+        "selection": None,
+    }
+
+
+async def _legacy_members_and_families(
+    db: AsyncSession, legacy: BenchmarkLeaderboardSettings
+) -> tuple[dict[str, str], set[tuple[str, str]]]:
+    """Resolve legacy task digests and families without a ReadBudget row cap."""
+    source_tasks = (
+        next(
+            (
+                g.tasks
+                for g in legacy.run_groups
+                if g.group_id == legacy.source_group_id
+            ),
+            [],
+        )
+        if legacy.source_group_id
+        else legacy.tasks
+    )
+    members = {
+        str(t.task_id): t.task_digest
+        for t in source_tasks
+        if legacy.task_ids is None or t.task_id in legacy.task_ids
+    }
+    if not members:
+        return members, set()
+    rows = (
+        await db.execute(
+            sa.select(Task.task_id, Task.org, Task.name).where(
+                Task.task_id == sa.any_(uuid_array(UUID(t) for t in members))
+            )
+        )
+    ).all()
+    return members, {(row[1], row[2]) for row in rows}
+
+
+async def _candidate_runs(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    pinned_run_ids: list[UUID] | None = None,
+) -> list[tuple[UUID, int]]:
+    """List authorized benchmark run ids and planned trial counts, newest first."""
+    clauses: list[sa.ColumnElement[bool]] = [
+        RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+        RunGroup.submitted_by == benchmark.owner_id,
+        run_group_evidence_allowed(principal),
+    ]
+    if pinned_run_ids is not None:
+        if not pinned_run_ids:
+            return []
+        clauses.append(RunGroup.group_id == sa.any_(uuid_array(pinned_run_ids)))
+    rows = (
+        await db.execute(
+            sa.select(RunGroup.group_id, RunGroup.planned_trial_count)
+            .where(*clauses)
+            .order_by(RunGroup.created_at.desc(), RunGroup.group_id.asc())
+        )
+    ).all()
+    return [(row[0], int(row[1])) for row in rows]
+
+
+async def evidence_selection(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    body: QaEvidenceSelectionRequest,
+) -> dict[str, Any]:
+    """Stream one comparison group's complete facets and bounded selection."""
+    try:
+        benchmark = await load_owned(db, principal, benchmark_id)
+    except CustomBenchmarkNotFound as exc:
+        raise HTTPException(404, "Private benchmark not found") from exc
+
+    comparison_id = body.filter.comparison_id
+    mode: str
+    standard_rule: (
+        tuple[LeaderboardComparisonGroup, dict[tuple[str, str], str]] | None
+    ) = None
+    legacy_settings: BenchmarkLeaderboardSettings | None = None
+    legacy_members: dict[str, str] = {}
+    legacy_families: set[tuple[str, str]] = set()
+    model_catalog: _ModelCatalog | None = None
+    pinned_runs: list[UUID] | None = None
+
+    if comparison_id == "all":
+        mode = "all"
+    elif comparison_id == "models":
+        model_catalog = await _load_model_catalog(db, principal, benchmark)
+        if model_catalog is None or model_catalog.meta["unavailable"]:
+            return _unavailable_selection()
+        mode = "models"
+    else:
+        standard = await _load_standard_catalog(db, principal, benchmark)
+        if comparison_id in standard.standard:
+            mode = "standard"
+            standard_rule = standard.standard[comparison_id]
+            pinned_runs = standard_rule[0].run_group_ids
+        elif comparison_id == standard.legacy_id and standard.legacy is not None:
+            mode = "legacy"
+            legacy_settings = standard.legacy
+            legacy_members, legacy_families = await _legacy_members_and_families(
+                db, legacy_settings
+            )
+        else:
+            return _unavailable_selection()
+
+    parts = model_catalog.meta.get("parts") if model_catalog is not None else None
+    accumulator = _SelectionAccumulator(
+        body.filter,
+        parts=parts,
+        include_selection=body.include_selection,
+        run_offset=body.run_offset,
+    )
+    candidates = await _candidate_runs(db, principal, benchmark, pinned_runs)
+    for batch_run_ids in _pack_run_batches(candidates):
+        async for records in _iter_batch_records(
+            db, principal, benchmark, batch_run_ids
+        ):
+            batch_choices = _execution_choices(records, enforce_budget=False)
+            if not batch_choices:
+                continue
+            if mode == "all":
+                for choice in batch_choices:
+                    accumulator.add(choice)
+            elif mode == "legacy":
+                assert legacy_settings is not None
+                for choice in batch_choices:
+                    match = (
+                        (choice["task_org"], choice["task_name"]) in legacy_families
+                        if legacy_settings.ignore_task_versions
+                        else legacy_members.get(choice["task_id"])
+                        == choice["task_digest"]
+                    )
+                    if match:
+                        accumulator.add(choice)
+            elif mode == "standard":
+                assert standard_rule is not None
+                group, allowed = standard_rule
+                runs_filter = (
+                    None
+                    if group.run_group_ids is None
+                    else set(map(str, group.run_group_ids))
+                )
+                admitted = await _admitted(
+                    db, batch_choices, allowed, group, runs_filter
+                )
+                for index in sorted(admitted):
+                    accumulator.add(batch_choices[index])
+            else:
+                assert model_catalog is not None and model_catalog.families is not None
+                task_ids = [UUID(value) for value in model_catalog.families.values()]
+                admitted_parts: dict[int, set[str]] = {}
+                for model_group in model_catalog.groups:
+                    admitted = await _admitted(
+                        db,
+                        batch_choices,
+                        model_catalog.families,
+                        group_comparison(model_group, task_ids),
+                        None,
+                    )
+                    part_id = str(model_group.group_id)
+                    for index in admitted:
+                        if _is_model(batch_choices[index], model_group):
+                            admitted_parts.setdefault(index, set()).add(part_id)
+                for index in sorted(admitted_parts):
+                    accumulator.add(
+                        batch_choices[index], part_ids=admitted_parts[index]
+                    )
+
+    result = accumulator.build()
+    if len(json.dumps(result).encode()) > leaderboard_budget.MAX_RESPONSE_BYTES:
+        raise HTTPException(413, str(capacity_error()))
+    return result

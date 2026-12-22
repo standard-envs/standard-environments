@@ -388,6 +388,7 @@
     {"method":"POST","path":"/task-qa/benchmarks/{benchmark_id}/analyze-context","tag":"task-qa","summary":"Preview Analyze Context","kind":"page-read","files":["src/data/task-qa-client.ts"]},
     {"method":"GET","path":"/task-qa/benchmarks/{benchmark_id}/evidence-choices","tag":"task-qa","summary":"Benchmark Evidence Choices","kind":"page-read","files":["src/data/task-qa-client.ts"]},
     {"method":"GET","path":"/task-qa/benchmarks/{benchmark_id}/evidence-groups","tag":"task-qa","summary":"Benchmark Evidence Groups","kind":"page-read","files":["src/data/task-qa-client.ts"]},
+    {"method":"POST","path":"/task-qa/benchmarks/{benchmark_id}/evidence-selection","tag":"task-qa","summary":"Preview Benchmark Evidence Selection","kind":"page-read","files":["src/data/task-qa-client.ts"]},
     {"method":"GET","path":"/task-qa/benchmarks/{benchmark_id}/issues/{issue_id}/start","tag":"task-qa","summary":"Start From Issue","kind":"page-read","files":["src/data/task-qa-client.ts"]},
     {"method":"GET","path":"/task-qa/runtime/{session_id}/{generation}/events","tag":"task-qa","summary":"Runtime Commands","kind":"file-or-stream","files":["src/data/task-qa-client.ts"]},
     {"method":"POST","path":"/task-qa/runtime/{session_id}/{generation}/events","tag":"task-qa","summary":"Runtime Event","kind":"write","files":["src/data/task-qa-client.ts"]},

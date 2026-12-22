@@ -9,6 +9,7 @@
     "POST /runs/by-tasks": ["read", "Reads bounded pages of graded runs for a task list; the POST carries the ids."],
     "POST /runs/trial-summaries": ["read", "Returns the readable details for up to 100 trial ids; the POST carries the ids."],
     "POST /tasks/team-plans": ["read", "Counts lineups for selected task versions without creating jobs."],
-    "POST /task-qa/benchmarks/{benchmark_id}/analyze-context": ["read", "Previews the Analyze evidence without changing a chat or running compute."]
+    "POST /task-qa/benchmarks/{benchmark_id}/analyze-context": ["read", "Previews the Analyze evidence without changing a chat or running compute."],
+    "POST /task-qa/benchmarks/{benchmark_id}/evidence-selection": ["read", "Previews scoped Task QA evidence facets and bounded selection for one comparison group without mutating state."]
   }
 }

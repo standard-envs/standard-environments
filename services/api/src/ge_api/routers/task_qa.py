@@ -78,6 +78,8 @@ from ge_api.task_qa_schemas import (
     QaAnalyzeSelection,
     QaEvidenceChoices,
     QaEvidenceGroups,
+    QaEvidenceSelection,
+    QaEvidenceSelectionRequest,
     QaIssueStart,
     QaRuntimeEvent,
     QaToolCall,
@@ -118,6 +120,22 @@ async def benchmark_evidence_groups(
     from ge_api.services.task_qa_choices import evidence_groups
 
     return await evidence_groups(db, principal, benchmark_id)
+
+
+@router.post(
+    "/benchmarks/{benchmark_id}/evidence-selection",
+    response_model=QaEvidenceSelection,
+)
+async def preview_benchmark_evidence_selection(
+    benchmark_id: UUID,
+    body: QaEvidenceSelectionRequest,
+    principal: ReadOnlyTaskQaUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Read complete facets and bounded selection for one comparison group."""
+    from ge_api.services.task_qa_choices import evidence_selection
+
+    return await evidence_selection(db, principal, benchmark_id, body)
 
 
 @router.post("/benchmarks/{benchmark_id}/analyze-context")
