@@ -212,6 +212,26 @@ Each request keeps its own headers and cookies. The last lease closes the pool.
 The last stream releases its lease and an idle node disconnects after a minute.
 [ADR-0040](../adrs/adr-0040-cli-api-proxy.md) covers the boundary.
 
+Once worker materialization and a team-capable lane are enabled
+([ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md)), hosted team
+proxy grants (`ProxyUse.team_seat` and `ProxyUse.team_judge`, `kind="team"`)
+keep both private tailnet and public HTTPS proxy keys inside mediation at
+`/api/cli-proxy/<credential_id>` (inactive while `supports_team_harness` is
+`False`). Public proxy rows reject tokens not claiming `kind="team"` before
+reading the secret store; public team hops resolve via `public_address`, refuse
+non-public or mixed DNS answers, and pin the checked IP with `Host` and TLS SNI
+(`public_transport`). Each request is checked before and after upload against
+the active non-cancelled job, `workflow_run_id`, owner, credential revision,
+`JobSeatCredential.binding` or `JobCredential(JUDGE)` plus `JobEnv`, exact
+model slug (with no empty-list fallback or prefix stripping), trailing
+non-whitespace body bytes, credential-bearing query parameters (`key`,
+`api_key`, `access_token`), and the signed protocol's allowed paths, including
+the explicit native Gemini route
+`/api/cli-proxy/<credential_id>/v1beta/models/<model>:<action>`
+(`generateContent`, `streamGenerateContent`, `countTokens`, forwarding
+`x-goog-api-key` and allowing only the `alt` query parameter). Ordinary
+non-team callers keep their existing direct-public and private-tailnet behavior.
+
 ## Two addresses, one gateway
 
 | Address | Who dials it | Setting |

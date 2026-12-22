@@ -1653,6 +1653,17 @@ async def resolve_job_credentials(
     judge_env.update(judge_defaults or {})
     judge = judge_provider_for_selector(judge_env.get("REWARDKIT_JUDGE"))
     judge_harness = judge.harness if judge else None
+
+    def _job_proxy_use(current_role: CredentialRole) -> Callable[[], ProxyUse]:
+        """Defer ProxyUse.job construction until an API_PROXY credential needs it."""
+
+        def build() -> ProxyUse:
+            """Build the single-agent proxy grant for this job role."""
+            assert job is not None
+            return ProxyUse.job(job, current_role, judge_defaults)
+
+        return build
+
     for role, credential_id in bindings.items():
         resolved_by_role[role] = await resolve_for_run(
             session,
@@ -1661,9 +1672,7 @@ async def resolve_job_credentials(
             user_id=user_id,
             now=now,
             harness=harness if role is CredentialRole.AGENT else judge_harness,
-            proxy_use=ProxyUse.job(job, role, judge_defaults)
-            if job is not None
-            else None,
+            proxy_use=_job_proxy_use(role) if job is not None else None,
         )
     return resolved_by_role
 
@@ -2647,7 +2656,7 @@ async def resolve_for_run(
     user_id: str,
     now: datetime | None = None,
     harness: str | None = None,
-    proxy_use: ProxyUse | None = None,
+    proxy_use: ProxyUse | Callable[[], ProxyUse] | None = None,
 ) -> CredentialMaterial:
     """A credential, turned into the environment a run needs.
 
@@ -2668,12 +2677,12 @@ async def resolve_for_run(
         session, store, credential_id=credential_id, user_id=user_id, now=now
     )
     try:
-        material = (
-            proxy_material(credential, secret, harness, proxy_use)
-            if credential.kind is CredentialKind.API_PROXY
-            else env_for(credential.provider, credential.kind, secret)
-        )
-    except CredentialNotMaterialisable as exc:
+        if credential.kind is CredentialKind.API_PROXY:
+            resolved_use = proxy_use() if callable(proxy_use) else proxy_use
+            material = proxy_material(credential, secret, harness, resolved_use)
+        else:
+            material = env_for(credential.provider, credential.kind, secret)
+    except (CredentialNotMaterialisable, CredentialShapeRejected) as exc:
         raise CredentialUnusable(str(exc)) from exc
     except ValueError:
         raise CredentialUnusable(

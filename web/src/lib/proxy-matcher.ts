@@ -13,6 +13,7 @@ export const CORE_PROXY_EXCLUSIONS = [
   "api/github/repo-sources$",
   "api/internal/gateway/(?:saved-keys|record-switch)$",
   "api/cli-proxy/[0-9a-f-]{36}/v1/[a-z_/]+$",
+  "api/cli-proxy/[0-9a-f-]{36}/v1beta/models/[a-zA-Z0-9][a-zA-Z0-9._-]*:(?:generateContent|streamGenerateContent|countTokens)$",
   "api/ge/(?:harnesses/versions|mcp-catalog/servers|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|workflows/[^/]+/batches|uploads/[^/]+/files/\\d+)$",
 ] as const;
 

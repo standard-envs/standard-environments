@@ -118,7 +118,21 @@ describe("proxy matcher", () => {
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);
   });
 
-  it.each([["/api/internal/gateway/saved-keys", false], ["/api/internal/gateway/tailnet", true], ["/api/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1/messages", false], ["/api/internal/gateway/tailnetx", true], ["/api/internal/gateway/saved-keysx", true], ["/api/internal/gateway/record-switch", false], ["/api/internal/gateway/record-switchx", true], ["/api/internal/gateway/other", true]] as const)("exempts only the exact gateway relays, which bring their own token and no session: %s", async (url, matched) => {
+  it.each([
+    ["/api/internal/gateway/saved-keys", false],
+    ["/api/internal/gateway/tailnet", true],
+    ["/api/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1/messages", false],
+    ["/api/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1beta/models/gemini-3.8-flash:generateContent", false],
+    ["/api/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1beta/models/gemini-3.8-flash:streamGenerateContent", false],
+    ["/api/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1beta/models/gemini-3.8-flash:countTokens", false],
+    ["/api/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1beta/models/gemini-3.8-flash:embedContent", true],
+    ["/api/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1beta/models/a/b:generateContent", true],
+    ["/api/internal/gateway/tailnetx", true],
+    ["/api/internal/gateway/saved-keysx", true],
+    ["/api/internal/gateway/record-switch", false],
+    ["/api/internal/gateway/record-switchx", true],
+    ["/api/internal/gateway/other", true],
+  ] as const)("exempts only the exact gateway relays, which bring their own token and no session: %s", async (url, matched) => {
     const { config } = await import("./proxy");
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);
   });
