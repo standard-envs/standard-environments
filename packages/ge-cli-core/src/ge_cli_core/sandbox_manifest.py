@@ -216,6 +216,8 @@ def render_start(
     }
     command = _REFERENCE.sub(lambda m: f'"${_VARIABLES[m[1]]}"', section.start.command)
     env = {_VARIABLES[k]: v for k, v in values.items() if k != "prompt"}
+    # Only {prompt}, $SE_PROMPT and ${SE_PROMPT} request the prompt. Matching
+    # ${SE_PROMPT:-x} would disclose it to a command that can use its own fallback.
     if re.search(r"\$(?:SE_PROMPT\b|\{SE_PROMPT\})", command):
         env["SE_PROMPT"] = _REFERENCE.sub(lambda m: values[m[1]], section.start.prompt)
     return command, env
