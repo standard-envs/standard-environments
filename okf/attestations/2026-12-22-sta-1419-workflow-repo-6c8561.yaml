@@ -1,0 +1,105 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T18:54:51.479069Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
+  details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/adrs/adr-0088-workflow-repository-link.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T20:07:27.296130Z"
+  kind: reread
+  status: pass
+  method: "Read the note in full beside workflow_repositories.py, the WorkflowRepository table, the link routes in routers/workflows.py, the refinement field in routers/traces.py, the file list route in routers/repo_sources.py, and the load, delete, add and rename paths in services/repo_sources.py. Searched services/api/src and services/worker/src for other deletes of a repository source. Renumbered from 0087 after that read, which changed only the number. Decision 6, the Next round column and the picker describe later changes with no code here, so they were not checked against any."
+  details: "Records the link between a workflow and a connected repository and folder, and what later rounds do with it."

@@ -33,6 +33,7 @@ from ge_api.services import traces as trace_service
 from ge_api.services.content_store_sweep import digest_check_columns
 from ge_api.services.live_changes import readable_subjects
 from ge_api.services.trial_display import MAX_PLAYBACK_BYTES
+from ge_api.settings import ApiSettings
 from ge_core.layer_manifest import digest_bytes
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
@@ -158,7 +159,9 @@ async def test_operator_lists_own_folders_and_cannot_open_another(role: Role) ->
     )
     session.scalar.return_value = None
     with pytest.raises(HTTPException) as refused:
-        await traces.get_trace_folder(principal, session, UUID(int=42))
+        await traces.get_trace_folder(
+            principal, session, ApiSettings.model_construct(), UUID(int=42)
+        )
     assert refused.value.status_code == 404
     _assert_folder_visibility(session.scalar.await_args.args[0], principal)
     assert session.scalars.await_count == 2
@@ -181,7 +184,10 @@ async def test_folder_detail_withholds_group_manifest() -> None:
     session.scalars.return_value = [_group()]
 
     folder = await traces.get_trace_folder(
-        principal=SHAREE, session=session, folder_id=FOLDER_ID
+        principal=SHAREE,
+        session=session,
+        config=ApiSettings.model_construct(),
+        folder_id=FOLDER_ID,
     )
 
     _assert_folder_visibility(session.scalar.await_args.args[0], SHAREE)

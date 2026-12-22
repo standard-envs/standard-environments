@@ -29,6 +29,7 @@ sources:
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
   - resource: "services/api/src/ge_api/routers/traces.py"
+  - resource: "services/api/src/ge_api/services/workflow_repositories.py"
   - resource: "services/api/src/ge_api/routers/uploads.py"
   - resource: "services/api/src/ge_api/services/traces.py"
   - resource: "services/api/src/ge_api/routers/workflows.py"
@@ -300,6 +301,18 @@ on each read. The REST routes return 404 for both missing and denied IDs.
 The stream checks `trace_folder` access when the subscription opens.
 Only the owner can rename or delete a folder, grant or revoke a share, upload
 a group or delete one.
+
+`GET /trace-folders/{id}` also carries `refinement` (STA-1419,
+[ADR-0088](../adrs/adr-0088-workflow-repository-link.md)). It is null while
+`GE_API_REFINEMENT_SERVICE_URL` is empty. Otherwise its `repository` is null or the
+linked repository's name, the folder (empty for the whole repository), when it was
+linked and, for the owner only, `source_id`. The owner sets the link with
+`PUT /workflows/{id}/repository` and removes it with `DELETE` on the same path. Both
+answer 404 to everyone else and while the setting is empty. `PUT` takes only a
+repository the caller connected, and an admin gets no exception. It locks the
+workflow, then the source `FOR KEY SHARE`, so a source being removed at that moment is
+not found. `workflow_repositories` keeps one row per workflow and cascades from both
+`trace_folders` and `repo_sources`.
 
 Creation and rename trim surrounding whitespace and reject an empty name.
 Sharing returns an empty 204 for an eligible recipient or an unknown account.
