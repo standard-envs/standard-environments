@@ -1,0 +1,6 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1294-intent-preload"
+  at: "2026-12-22T12:14:12.038761Z"
+  kind: reread
+  status: pass
+  method: "Read prepared-display-reads and checked link behavior against both AppLayout mounts, ReadIntentPrefetch and the three query builders. Checked Zero retention in zero-display-sync. Did not revalidate unrelated server preparation or artifact limits."

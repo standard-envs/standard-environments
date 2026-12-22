@@ -21,9 +21,25 @@ export function ReadIntentPrefetch() {
   useEffect(() => () => { client.removeQueries({ queryKey: ["prepared-display", identity.userId] }); }, [client, identity.userId]);
   useEffect(() => {
     const cleanups = new Map<string, () => void>();
+    let hovered: Element | null = null;
+    let lastTarget: EventTarget | null = null;
+    /** Keep the same hover when crossing between children of a link. */
+    const leave = (event: PointerEvent) => {
+      lastTarget = null;
+      if (!(event.relatedTarget instanceof Node) || !hovered?.contains(event.relatedTarget)) hovered = null;
+    };
     /** Limit intent prefetch to real same-origin resource links and metadata. */
     const prefetch = (event: Event) => {
+      const moving = event.type === "pointermove";
+      if (moving) {
+        if (event.target === lastTarget || ("pointerType" in event && event.pointerType === "touch")) return;
+        lastTarget = event.target;
+      }
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (moving) {
+        if (anchor === hovered) return;
+        hovered = anchor;
+      }
       if (!(anchor instanceof HTMLAnchorElement) || anchor.origin !== location.origin) return;
       const match = TARGET.exec(anchor.pathname);
       if (!match) return;
@@ -46,9 +62,13 @@ export function ReadIntentPrefetch() {
         }
       }
     };
-    for (const type of ["pointerover", "focusin", "touchstart"]) document.addEventListener(type, prefetch, { passive: true });
+    // Scrolling can fire pointerover as rows pass beneath a stationary cursor.
+    const events = ["pointermove", "focusin", "touchstart"];
+    document.addEventListener("pointerout", leave);
+    for (const type of events) document.addEventListener(type, prefetch, { passive: true });
     return () => {
-      for (const type of ["pointerover", "focusin", "touchstart"]) document.removeEventListener(type, prefetch);
+      document.removeEventListener("pointerout", leave);
+      for (const type of events) document.removeEventListener(type, prefetch);
       for (const cleanup of cleanups.values()) cleanup();
 
     };
