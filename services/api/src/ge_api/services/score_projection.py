@@ -281,8 +281,8 @@ def _root(trial_id: UUID, parents: dict[UUID, UUID | None]) -> UUID:
 
 def _grade_status(rewards: Sequence[Any], trial_grade_status: str | None = None) -> str:
     """One status for a grade: withheld or errored first, else primary's status."""
-    if trial_grade_status == "withheld":
-        return "withheld"
+    if trial_grade_status in ("withheld", "errored"):
+        return trial_grade_status
     if any(row.status == RewardStatus.ERRORED for row in rewards):
         return str(RewardStatus.ERRORED)
     primary = [row for row in rewards if row.dimension == PREFERRED_REWARD_DIMENSION]
@@ -592,7 +592,7 @@ async def compute_family(
             agent_name=trial.agent_name,
             worked=worked,
         )[1]
-        if grade_status == "withheld":
+        if grade_status in ("withheld", "errored", "incomplete"):
             projected = ProjectedReward(score=None, solved=None, unscored=True)
             shown_reward = None
         score = projected.score
@@ -609,7 +609,8 @@ async def compute_family(
         runtime = trial.runtime_seconds
         outcome = (
             "unscored"
-            if grade_status == "withheld" and trial.outcome_class == "scored"
+            if grade_status in ("withheld", "errored", "incomplete")
+            and trial.outcome_class == "scored"
             else trial.outcome_class
         )
         outcomes[trial.trial_id] = {

@@ -317,15 +317,63 @@ async def test_withheld_incomplete_and_genuine_zero_projection_and_policy(
     )
     assert A not in proj_plain.grades
 
-    # _grade_status preserves "incomplete" even with a primary reward row.
+    # _grade_status preserves "incomplete" and "errored" even with a primary reward row.
     assert (
         score_projection._grade_status(
             [reward_row("reward", 0.5, SCORED)], "incomplete"
         )
         == "incomplete"
     )
+    assert (
+        score_projection._grade_status([reward_row("reward", 1.0, SCORED)], "errored")
+        == "errored"
+    )
 
-    # SQL predicates guard grade_status NULL-safely.
+    # Errored grade_status with a scored primary reward row stays unscored and errored.
+    errored_scored_row = family_row(
+        trial_id=A,
+        job_id=C,
+        task_id=D,
+        task_version=1,
+        task_digest=DIGEST_V1,
+        grade_status="errored",
+        agent_name=TEAM_HARNESS,
+        outcome_class="scored",
+        authoritative=True,
+        counted=False,
+        finished_at=NOON,
+        from_ungraded=False,
+        root_trial_id=A,
+        job_eligible=False,
+    )
+    monkeypatch.setattr(
+        score_projection,
+        "_load_family",
+        AsyncMock(return_value=({A: errored_scored_row}, {}, [errored_scored_row], [])),
+    )
+    proj_err_scored = await score_projection.compute_family(
+        cast(
+            AsyncSession,
+            SimpleNamespace(
+                execute=AsyncMock(
+                    return_value=Rows([reward_row("reward", 1.0, SCORED, trial_id=A)])
+                )
+            ),
+        ),
+        "rex",
+        "roll-call",
+    )
+    assert proj_err_scored.outcomes[A]["outcome_class"] == "unscored"
+    assert proj_err_scored.outcomes[A]["score_reward"] is None
+    assert proj_err_scored.outcomes[A]["display_reward"] is None
+    assert proj_err_scored.outcomes[A]["solved"] is None
+    assert proj_err_scored.outcomes[A]["eligible"] is False
+    assert proj_err_scored.outcomes[A]["ungraded"] is True
+    assert proj_err_scored.grades[A]["status"] == "errored"
+    assert proj_err_scored.grades[A]["reward"] is None
+    assert proj_err_scored.grades[A]["counted"] is False
+
+    # SQL predicates guard grade_status NULL-safely for withheld, incomplete, errored.
     cg_sql = str(
         sa.select(Trial.trial_id)
         .where(trial_policy.complete_grade(Trial))
@@ -339,7 +387,7 @@ async def test_withheld_incomplete_and_genuine_zero_projection_and_policy(
             )
         ).compile(dialect=postgresql.dialect())
     )
-    assert oc_sql.count("grade_status IS DISTINCT FROM") == 2
+    assert oc_sql.count("grade_status IS DISTINCT FROM") == 3
 
 
 def test_team_harness_evaluation_config_stability_and_distinctness() -> None:
@@ -479,7 +527,7 @@ def test_single_agent_golden_digest_unchanged() -> None:
 
 
 def test_team_retained_trajectory_inventory_and_harbor_inventory_matches(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Team traces are discovered cleanly; missing or linked traces stay incomplete."""
     trial_dir = tmp_path / "team__1"
@@ -579,6 +627,11 @@ def test_team_retained_trajectory_inventory_and_harbor_inventory_matches(
     assert retained_job_metrics.harbor_inventory_matches(
         traceless, {"total_trajectories": 1}
     )
+
+    # Oversized result.json past MAX_INGEST_JSON_BYTES is skipped without JSON decode.
+    monkeypatch.setattr(retained_agent_metadata, "MAX_INGEST_JSON_BYTES", 32)
+    is_team, expected = retained_agent_metadata._team_result_seats(partial_dir)
+    assert (is_team, expected) == (False, set())
 
 
 async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_error(

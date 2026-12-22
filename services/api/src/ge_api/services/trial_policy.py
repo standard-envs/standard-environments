@@ -113,6 +113,7 @@ def outcome_class(
                 scored,
                 trial.grade_status.is_distinct_from("withheld"),
                 trial.grade_status.is_distinct_from("incomplete"),
+                trial.grade_status.is_distinct_from("errored"),
             ),
             "scored",
         ),

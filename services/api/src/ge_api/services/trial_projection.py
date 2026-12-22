@@ -360,7 +360,7 @@ async def load_trial_detail(
                 TrialOutcome.trial_id == trial.trial_id
             )
         )
-    if trial.grade_status == "withheld":
+    if trial.grade_status in ("withheld", "errored", "incomplete"):
         detail.reward_dimension, detail.reward, detail.solved = None, None, None
     detail.human_preference = (
         preferences.get(trial.trial_id)

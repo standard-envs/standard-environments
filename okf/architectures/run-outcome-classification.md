@@ -3003,23 +3003,25 @@ published, and the web app needs none: a comparable import that succeeded with a
 `"startup_failed"`, `"errored"`, `"timed_out"`, and `"completed"`. Per-seat usage prefers `usage.json`
 (Harbor input sum, failing closed to `null` if any present component is invalid; `cost_usd = null` when
 all requests are unpriced on 64-bit counts and `usd` is 0/null; 32-bit bounds for `sa.Integer` fields),
-falling back per token metric to ATIF trajectories. `retained_agent_metadata._team_seat_directories`
-keeps expected seats declaring `trajectory` in `result.json` plus present/symlinked `agent/<seat>`
-traces so missing or linked traces never present partial coverage as complete, and
-`retained_job_metrics.harbor_inventory_matches` counts declared traced seats (or `1` on trace-less
-runs).
+falling back per token metric to ATIF trajectories. `retained_agent_metadata._team_seat_directories` reads `result.json` bounded to
+`MAX_INGEST_JSON_BYTES` (`_team_result_seats`), keeping expected seats declaring `trajectory` in
+`result.json` plus present/symlinked `agent/<seat>` traces so missing or linked traces never present
+partial coverage as complete, and `retained_job_metrics.harbor_inventory_matches` counts declared
+traced seats (or `1` on trace-less runs).
 
-`trial_policy.complete_grade` guards `Trial.grade_status` against `"withheld"`, `"incomplete"`, and
-`"errored"` (`IS DISTINCT FROM`, NULL-safe); `trial_policy.outcome_class` excludes `"withheld"` and
-`"incomplete"` from `"scored"`. `score_projection.compute_family` projects withheld trials as unscored
-(`TrialGrade.status = "withheld"`, `counted = false`), preserves `"incomplete"` in `_grade_status`,
-copies `grader_task_digest` and `rubric_revision` into `TrialGrade`, and emits no empty-reward grade
-rows for non-withheld trials lacking rewards and a retry parent, while genuine `reward = 0.0` stays
+`trial_policy.complete_grade` and `trial_policy.outcome_class` both guard `Trial.grade_status`
+against `"withheld"`, `"incomplete"`, and `"errored"` (`IS DISTINCT FROM`, NULL-safe).
+`score_projection.compute_family` projects withheld, errored, and incomplete `grade_status` trials
+as unscored (`score_reward = null`, `display_reward = null`, `solved = null`, `counted = false`),
+preserves `"withheld"`, `"errored"`, and `"incomplete"` in `_grade_status`, copies
+`grader_task_digest` and `rubric_revision` into `TrialGrade`, and emits no empty-reward grade rows
+for non-withheld trials lacking rewards and a retry parent, while genuine `reward = 0.0` stays
 `score_reward = 0.0`, `solved = false`, `TrialGrade.status = "scored"`.
 
 `TrialDetail` exposes `grader_task_digest`, `rubric_revision`, `grade_status`, and `team_members`
-(`trial_projection.load_trial_detail` queries `TrialTeamMember` only for `team-harness` and masks
-`startup_error` when `detail.redacted` is true). `evaluation_config.evaluate_configuration` handles
+(`trial_projection.load_trial_detail` queries `TrialTeamMember` only for `team-harness`, clears
+reward/solved for `"withheld"`, `"errored"`, and `"incomplete"` grades, and masks `startup_error`
+when `detail.redacted` is true). `evaluation_config.evaluate_configuration` handles
 `team-harness` before `model_info`, validates config via `_safe_options`/`_safe_environment(allow_team=True)`,
 normalizes trusted seats (allowing omitted `model`, rejecting colliding stripped seat names), hashes
 `lineup_digest = team_digest(...)`, runs the shared judge check, and returns the configuration document

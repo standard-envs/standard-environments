@@ -16,6 +16,7 @@ from ge_cli_core.harbor.safe_read import (
     MAX_INGEST_JSON_BYTES,
     open_confined_bytes,
     open_confined_text,
+    read_confined_bytes,
     read_confined_text,
 )
 from ge_cli_core.models.model_providers import effort_log_field
@@ -136,25 +137,35 @@ def _steps_without_agent(trial_dir: TaskPath) -> set[str]:
     return {name for name in names if isinstance(name, str)}
 
 
+def _team_result_seats(trial_dir: TaskPath) -> tuple[bool, set[str]]:
+    """Read bounded `result.json` once to detect `team-harness` and traced seats."""
+    path = trial_dir / "result.json"
+    if isinstance(path, ManifestPath) and not path.is_file():
+        return False, set()
+    try:
+        raw = read_confined_bytes(path, root=trial_dir, max_bytes=MAX_INGEST_JSON_BYTES)
+        doc = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError, LookupError):
+        return False, set()
+    if not isinstance(doc, Mapping) or not isinstance(
+        info := doc.get("agent_info"), Mapping
+    ):
+        return False, set()
+    if info.get("name") != TEAM_HARNESS:
+        return False, set()
+    return True, {
+        k
+        for k, e in result_team_seats(doc).items()
+        if SEAT_PATH.fullmatch(f"agent/{k}/trajectory.json") and e.get("trajectory")
+    }
+
+
 def _team_seat_directories(trial_dir: TaskPath, root: TaskPath) -> list[TaskPath]:
     """Return sorted `agent/<seat>` dirs for expected/present team traces, bounded."""
     rt = root / "trajectory.json"
     if (isinstance(rt, Path) and rt.is_symlink()) or rt.is_file():
         return []
-    names: set[str] = set()
-    is_team = False
-    try:
-        doc = json.loads(read_confined_text(trial_dir / "result.json", root=trial_dir))
-    except (OSError, ValueError, RecursionError, LookupError):
-        doc = None
-    if isinstance(doc, Mapping) and isinstance(info := doc.get("agent_info"), Mapping):
-        is_team = info.get("name") == TEAM_HARNESS
-        if is_team:
-            for k, e in result_team_seats(doc).items():
-                if SEAT_PATH.fullmatch(f"agent/{k}/trajectory.json") and e.get(
-                    "trajectory"
-                ):
-                    names.add(k)
+    is_team, names = _team_result_seats(trial_dir)
     for count, entry in enumerate(_session_children(root)):
         if count >= _MAX_RETAINED_STEP_ENTRIES:
             return []
