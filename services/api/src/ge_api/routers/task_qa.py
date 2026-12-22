@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,6 +59,7 @@ from ge_api.services.task_qa import (
     artifact_download,
     authorize_context,
     broker_session,
+    chat_allowed,
     owned_session,
     runtime_allowed,
     selected_context,
@@ -76,18 +77,32 @@ from ge_api.services.task_tree import TaskTreeError, read_manifest_file
 from ge_api.task_qa_schemas import (
     QaAnalyzeSelection,
     QaEvidenceChoices,
+    QaEvidenceGroups,
     QaIssueStart,
     QaRuntimeEvent,
     QaToolCall,
 )
 from ge_api.workspace_errors import WORKSPACE_FAILURES
 from ge_cli_core.scrubber import scrub
-from ge_core.conversation_tools import argument_problem
+from ge_core.conversation_tools import DEFAULT_PLUGIN, argument_problem
 from ge_core.github_app import GithubApp
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal
 
 router = APIRouter(prefix="/task-qa", tags=["task-qa"], route_class=QaRoute)
+
+
+async def _read_only_task_qa_user(principal: CurrentUser, db: DbSession) -> Principal:
+    """Open one read-only repeatable snapshot before Task QA authorization."""
+    await db.execute(
+        sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+    )
+    await chat_allowed(db, DEFAULT_PLUGIN, principal)
+    return principal
+
+
+#: A Task QA caller authorized inside a consistent read-only repeatable snapshot.
+ReadOnlyTaskQaUser = Annotated[Principal, Depends(_read_only_task_qa_user)]
 
 
 @router.get(
@@ -102,6 +117,20 @@ async def benchmark_evidence_choices(
     from ge_api.services.task_qa_choices import evidence_choices
 
     return await evidence_choices(db, principal, benchmark_id)
+
+
+@router.get(
+    "/benchmarks/{benchmark_id}/evidence-groups", response_model=QaEvidenceGroups
+)
+async def benchmark_evidence_groups(
+    benchmark_id: UUID,
+    principal: ReadOnlyTaskQaUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Read selectable comparison group metadata without scanning executions."""
+    from ge_api.services.task_qa_choices import evidence_groups
+
+    return await evidence_groups(db, principal, benchmark_id)
 
 
 @router.post("/benchmarks/{benchmark_id}/analyze-context")

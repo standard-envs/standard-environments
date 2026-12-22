@@ -103,6 +103,10 @@ STA-1070 adds `GET /runs/imported/{task_id}` as a page read from
 `web/src/data/runs-client.ts`. Expanding a benchmark member reads the
 owner’s imported attempts across versions without fetching the raw traces.
 
+STA-1132-A adds `GET /task-qa/benchmarks/{benchmark_id}/evidence-groups` for
+Stage 1 comparison group metadata without scanning executions. It stays
+`api-read` until the web picker migrates in a later PR.
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.

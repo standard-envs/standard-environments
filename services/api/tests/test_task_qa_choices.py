@@ -129,6 +129,158 @@ async def test_evidence_choices_response_has_a_closed_schema():
     )
 
 
+async def test_evidence_groups_response_has_a_closed_schema():
+    """Stage 1 evidence-groups publishes closed group and part metadata schemas."""
+    from ge_api.main import create_app
+
+    groups_path = "/task-qa/benchmarks/{benchmark_id}/evidence-groups"
+    document = scoped_openapi(create_app(), groups_path)
+    schema = document["paths"][groups_path]["get"]["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"]
+    assert schema == {"$ref": "#/components/schemas/QaEvidenceGroups"}
+    for name in ("QaEvidenceGroups", "QaEvidenceGroupMeta", "QaEvidencePartMeta"):
+        assert document["components"]["schemas"][name]["additionalProperties"] is False
+    group_meta = document["components"]["schemas"]["QaEvidenceGroupMeta"]
+    assert {"id", "name", "unavailable"} <= set(group_meta["required"])
+
+
+async def test_read_only_task_qa_user_opens_repeatable_snapshot_before_auth(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Stage 1 sets REPEATABLE READ READ ONLY before Task QA launch-switch auth."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import task_qa as task_qa_router
+
+    events: list[str] = []
+    db = AsyncMock()
+
+    async def fake_execute(statement):
+        """Record the transaction isolation statement order."""
+        events.append(str(statement))
+
+    async def fake_chat_allowed(_db, _plugin, _principal):
+        """Record that Task QA launch-switch auth ran inside the snapshot."""
+        events.append("chat_allowed")
+
+    db.execute.side_effect = fake_execute
+    monkeypatch.setattr(task_qa_router, "chat_allowed", fake_chat_allowed)
+    principal = _owner()
+    assert await task_qa_router._read_only_task_qa_user(principal, db) is principal
+    assert events == [
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+        "chat_allowed",
+    ]
+
+
+async def test_read_only_task_qa_user_propagates_launch_switch_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A disabled or admins-only launch switch refuses evidence-groups with 403."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import task_qa as task_qa_router
+
+    db = AsyncMock()
+    monkeypatch.setattr(
+        task_qa_router,
+        "chat_allowed",
+        AsyncMock(side_effect=HTTPException(403, "Task QA is off")),
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await task_qa_router._read_only_task_qa_user(_owner(), db)
+    assert exc_info.value.status_code == 403
+
+
+async def test_evidence_groups_returns_404_when_benchmark_not_owned(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Stage 1 evidence-groups preserves 404 for ordinary non-owners."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_qa_choices
+    from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound
+
+    monkeypatch.setattr(
+        task_qa_choices,
+        "load_owned",
+        AsyncMock(side_effect=CustomBenchmarkNotFound("missing")),
+    )
+    other = Principal(user_id="other-user", role=Role.CONTRIBUTOR)
+    with pytest.raises(HTTPException) as exc_info:
+        await task_qa_choices.evidence_groups(AsyncMock(), other, uuid4())
+    assert exc_info.value.status_code == 404
+
+
+async def test_evidence_groups_lists_all_standard_and_model_parts_without_executions(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Stage 1 returns group catalog metadata without reading executions."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_qa_choices
+
+    benchmark = SimpleNamespace(benchmark_id=uuid4(), owner_id=OWNER)
+    monkeypatch.setattr(
+        task_qa_choices, "load_owned", AsyncMock(return_value=benchmark)
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "_load_standard_catalog",
+        AsyncMock(
+            return_value=task_qa_choices._StandardCatalog(
+                meta=[{"id": "std-1", "name": "Standard 1", "unavailable": False}],
+                standard={},
+                legacy_id=None,
+                legacy=None,
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "_load_model_catalog",
+        AsyncMock(
+            return_value=task_qa_choices._ModelCatalog(
+                meta={
+                    "id": "models",
+                    "name": "Model groups",
+                    "unavailable": False,
+                    "parts": [{"id": "part-1", "name": "Luna High"}],
+                },
+                groups=[],
+                families={},
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "_load_executions",
+        AsyncMock(side_effect=AssertionError("Stage 1 must not read executions")),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "read_groups",
+        AsyncMock(side_effect=AssertionError("Stage 1 must not call read_groups")),
+    )
+    result = await task_qa_choices.evidence_groups(
+        AsyncMock(), _owner(), benchmark.benchmark_id
+    )
+    assert result == {
+        "max_selected_runs": 100,
+        "groups": [
+            {"id": "all", "name": "All benchmark runs", "unavailable": False},
+            {"id": "std-1", "name": "Standard 1", "unavailable": False},
+            {
+                "id": "models",
+                "name": "Model groups",
+                "unavailable": False,
+                "parts": [{"id": "part-1", "name": "Luna High"}],
+            },
+        ],
+    }
+
+
 def test_context_rejects_excessive_run_selection_before_reads():
     """Oversized new selections cannot begin per-run authorization or snapshots."""
     from ge_api.services.task_qa import validate_selection_capacity

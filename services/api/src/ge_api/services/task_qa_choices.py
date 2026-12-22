@@ -1,6 +1,7 @@
 """Saved leaderboard filters over retained executions, including unscored failures."""
 
 import json
+from dataclasses import dataclass
 from itertools import groupby
 from typing import Any
 from uuid import UUID
@@ -37,7 +38,20 @@ from ge_api.schemas import (
 from ge_api.services.custom_benchmark_leaderboard import BenchmarkRevisionNotFound
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT, public_reasoning_effort
-from ge_api.services.leaderboard_groups import classify_executions, read_groups
+from ge_api.services.group_owners import benchmark_owner
+from ge_api.services.leaderboard_groups import (
+    benchmark_member_families,
+    classify_executions,
+    group_rows,
+    group_unavailable,
+    read_groups,
+    saved_definitions,
+    saved_groups,
+    selected_families,
+    visible_benchmark_group_tasks,
+    visible_run_scope,
+    without_removed_members,
+)
 from ge_api.services.leaderboard_model_groups import (
     ModelGroupOwner,
     default_audience,
@@ -46,8 +60,11 @@ from ge_api.services.leaderboard_model_groups import (
     setup_families,
 )
 from ge_api.services.leaderboard_settings import read_settings
+from ge_api.services.leaderboard_sources import fetch_rows
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.runs import config_agent_entries
+from ge_api.services.task_access import is_live_public, public_task
+from ge_api.services.task_access import visible_to as task_visible_to
 from ge_api.services.visibility import (
     job_evidence_allowed,
     run_group_evidence_allowed,
@@ -556,3 +573,177 @@ def _execution_choice(
         "version": agent.get("harness_version") or "Unknown",
         "status": row["status"].value,
     }
+
+
+@dataclass(frozen=True)
+class _StandardCatalog:
+    """Resolved Standard and Legacy comparison definitions without scoring CTEs."""
+
+    meta: list[dict[str, Any]]
+    standard: dict[str, tuple[LeaderboardComparisonGroup, dict[tuple[str, str], str]]]
+    legacy_id: str | None
+    legacy: BenchmarkLeaderboardSettings | None
+
+
+@dataclass(frozen=True)
+class _ModelCatalog:
+    """Resolved saved Model groups metadata and family mapping, or None if unsaved."""
+
+    meta: dict[str, Any]
+    groups: list[LeaderboardModelGroupDefinition]
+    families: dict[tuple[str, str], str] | None
+
+
+def _benchmark_task_access(
+    benchmark: CustomBenchmark, principal: Principal
+) -> sa.ColumnElement[bool]:
+    """Match leaderboard group task visibility for saved aliases and members."""
+    return public_task() if is_live_public(benchmark) else task_visible_to(principal)
+
+
+def _visible_family_aliases(
+    selected: dict[UUID, tuple[str, str]], tasks: list[Task], saved: list[Any]
+) -> dict[tuple[str, str], str]:
+    """Replace only unreadable saved task aliases with a visible family id."""
+    unreadable = {row[0].task_id for row in saved if not row[1]}
+    visible: dict[tuple[str, str], str] = {}
+    for task in tasks:
+        visible.setdefault((task.org, task.name), str(task.task_id))
+    return {
+        family: visible[family]
+        if task_id in unreadable and family in visible
+        else str(task_id)
+        for task_id, family in selected.items()
+    }
+
+
+async def _load_standard_catalog(
+    db: AsyncSession, principal: Principal, benchmark: CustomBenchmark
+) -> _StandardCatalog:
+    """Resolve Standard and Legacy group availability without reading executions."""
+    stored = await benchmark_owner(benchmark).definitions(db)
+    groups = saved_groups(stored)
+    visible_tasks = await visible_benchmark_group_tasks(db, benchmark, principal)
+    visible_families = {(task.org, task.name) for task in visible_tasks}
+    saved_ids = {tid for group in groups for tid in group.task_ids}
+    saved_rows = (
+        await fetch_rows(
+            db,
+            sa.select(Task, _benchmark_task_access(benchmark, principal)).where(
+                Task.task_id == sa.any_(uuid_array(saved_ids))
+            ),
+        )
+        if saved_ids
+        else []
+    )
+    definitions = saved_definitions(stored)
+    by_task = {row[0].task_id: row for row in saved_rows}
+    chosen_families = {
+        task_id: family
+        for group in groups
+        for task_id, family in selected_families(
+            definitions, group, group_rows(group, by_task)
+        ).items()
+    }
+    members = await benchmark_member_families(db, benchmark)
+    groups = [without_removed_members(g, chosen_families, members) for g in groups]
+    aliases = _visible_family_aliases(chosen_families, visible_tasks, saved_rows)
+    needed_run_ids = {
+        gid
+        for group in groups
+        if not group.legacy and group.run_group_ids is not None
+        for gid in group.run_group_ids
+    }
+    visible_run_ids = (
+        set(
+            await db.scalars(
+                sa.select(RunGroup.group_id).where(
+                    *visible_run_scope(benchmark, principal),
+                    RunGroup.group_id == sa.any_(uuid_array(needed_run_ids)),
+                )
+            )
+        )
+        if needed_run_ids
+        else set()
+    )
+    legacy = (
+        await read_settings(db, benchmark, principal)
+        if any(group.legacy for group in groups)
+        else None
+    )
+    meta: list[dict[str, Any]] = []
+    standard: dict[
+        str, tuple[LeaderboardComparisonGroup, dict[tuple[str, str], str]]
+    ] = {}
+    legacy_id: str | None = None
+    for group in groups:
+        unavailable = group_unavailable(
+            group, chosen_families, visible_families, visible_run_ids
+        ) or bool(group.legacy and legacy is not None and legacy.source_unavailable)
+        group_key = str(group.group_id)
+        meta.append({"id": group_key, "name": group.name, "unavailable": unavailable})
+        if unavailable:
+            continue
+        if group.legacy:
+            legacy_id = group_key
+        else:
+            allowed = {
+                chosen_families[tid]: aliases[chosen_families[tid]]
+                for tid in group.task_ids
+            }
+            aliased_group = group.model_copy(
+                update={
+                    "task_ids": [
+                        UUID(aliases[chosen_families[tid]]) for tid in group.task_ids
+                    ]
+                }
+            )
+            standard[group_key] = (aliased_group, allowed)
+    return _StandardCatalog(meta, standard, legacy_id, legacy)
+
+
+async def _load_model_catalog(
+    db: AsyncSession, principal: Principal, benchmark: CustomBenchmark
+) -> _ModelCatalog | None:
+    """Resolve saved Model groups metadata without reading executions."""
+    owner = ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
+    if await default_audience(db, {"custom": owner}) is None:
+        return None
+    context = await model_group_context(db, owner)
+    if not context.groups:
+        return None
+    try:
+        families = setup_families(context)
+    except BenchmarkRevisionNotFound:
+        return _ModelCatalog(
+            {"id": "models", "name": "Model groups", "unavailable": True},
+            [],
+            None,
+        )
+    parts = [
+        {"id": str(group.group_id), "name": group.name} for group in context.groups
+    ]
+    return _ModelCatalog(
+        {"id": "models", "name": "Model groups", "unavailable": False, "parts": parts},
+        list(context.groups),
+        families,
+    )
+
+
+async def evidence_groups(
+    db: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> dict[str, Any]:
+    """Return Stage 1 comparison group metadata with zero execution reads."""
+    try:
+        benchmark = await load_owned(db, principal, benchmark_id)
+    except CustomBenchmarkNotFound as exc:
+        raise HTTPException(404, "Private benchmark not found") from exc
+    standard = await _load_standard_catalog(db, principal, benchmark)
+    models = await _load_model_catalog(db, principal, benchmark)
+    groups: list[dict[str, Any]] = [
+        {"id": "all", "name": "All benchmark runs", "unavailable": False},
+        *standard.meta,
+    ]
+    if models is not None:
+        groups.append(models.meta)
+    return {"max_selected_runs": MAX_SELECTED_RUNS, "groups": groups}
