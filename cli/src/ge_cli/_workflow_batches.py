@@ -240,7 +240,9 @@ class Session:
                 )
                 and not pending
             ):
-                if skip == len(piece.steps) and (piece.consumed or target.cli.project_stateful):
+                if skip == len(piece.steps) and (
+                    piece.consumed or target.cli.project_stateful
+                ):
                     self._advance(piece)
                 return
 
