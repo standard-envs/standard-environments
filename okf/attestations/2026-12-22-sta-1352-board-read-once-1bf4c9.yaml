@@ -19,3 +19,17 @@
   status: pass
   method: "Read the paragraph on opens_group_id, its page half, against the opening rule and the wait's call in leaderboard-group-bar.tsx. Its API half was compared only with first_ranked_group and the two opening-group functions in stored_leaderboard.py. The rest of the note was not re-read."
   details: "STA-1352: the opened later group's first page read waits up to one second for the live stream when Zero holds no row for it."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1352-board-read-once"
+  at: "2026-12-22T17:32:18.718643Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for leaderboard-group-bar, first read, ADR-0049, one second, opens_group, whenSubjectsSettle, leaderboard page, cold page, cold read, cold open and picked by hand. No hit is about when a leaderboard page is first read. Neither note was re-read."
+  details: "STA-1352 changes when Analyze first reads the page of a group it opens by itself, which neither note states."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1352-board-read-once"
+  at: "2026-12-22T17:32:18.718643Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for leaderboard-group-bar, first read, ADR-0049, one second, opens_group, whenSubjectsSettle, leaderboard page, cold page, cold read, cold open and picked by hand. No hit is about when a leaderboard page is first read. Neither note was re-read."
+  details: "STA-1352 changes when Analyze first reads the page of a group it opens by itself, which neither note states."
