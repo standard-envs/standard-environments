@@ -543,3 +543,23 @@ def test_a_cut_after_a_json_credential_keeps_the_bracket_that_closes_its_array()
             )
         )
         assert json.loads(served)["a"][-1] == "[redacted:credential]", pad
+
+
+def test_a_forced_cut_never_splits_an_se_api_key() -> None:
+    """A forced window cut inside an unregistered SE key holds it back and masks it."""
+    key = "".join(("ge", "-", "sk", "-", "0123456789ab", ".", "aB3_-" * 8, "xyz"))
+    pad = "x" * 179 + " "
+    text = pad + key + " " + "y" * 180
+    windows = list(
+        scrubbed_text_chunks(
+            [text],
+            read_bytes=10,
+            flush_chars=20,
+            max_buffer_chars=200,
+        )
+    )
+    served = "".join(windows)
+    expected = pad + "[redacted:se-api-key]" + " " + "y" * 180
+    split_ok = len(windows) > 1
+    masked_ok = key not in served and served == expected
+    assert split_ok and masked_ok, f"split_ok={split_ok} masked_ok={masked_ok}"

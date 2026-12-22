@@ -296,7 +296,7 @@ from `packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json`, shared 
 binary or non-UTF-8 files before any bytes are sent, masks each file sequentially
 using `redactSecrets` (`web/src/lib/credential-patterns.mjs`, reading the same
 `packages/ge-cli-core/src/ge_cli_core/sensitive-key-policy.json` registry as Python and the CLI,
-including `github-fine-grained-token` and `google-oauth`)
+including `se-api-key`, `github-fine-grained-token` and `google-oauth`)
 before hashing the masked UTF-8 bytes with Web Crypto SHA-256 and staging those masked
 bytes for upload (browser masking covers known secret shapes and sensitive JSON keys
 only, never local environment-variable secrets or CLI login keys, and the server re-masks

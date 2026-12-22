@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/mask-se-key"
+  at: "2026-12-22T05:48:24.849860Z"
+  kind: reread
+  status: pass
+  method: "Re-read trace-data.md:290-306 against sensitive-key-policy.json:55-76, web/src/lib/credential-patterns.mjs:74-80, and packages/ge-cli-core/src/ge_cli_core/scrubber.py:80-90 after editing. The rest of the note was not re-read."
+  details: "Added se-api-key shape row before openai-api-key in sensitive-key-policy.json and named se-api-key beside github-fine-grained-token and google-oauth in trace-data.md:299."
+- note: "okf/architectures/alert-triage.md"
+  by: "agy/mask-se-key"
+  at: "2026-12-22T06:18:07.057171Z"
+  kind: reread
+  status: pass
+  method: "Re-read alert-triage.md:68-74 against packages/plugins/alert-triage/src/graph/alert_triage/redact.py:12-26 and packages/ge-cli-core/src/ge_cli_core/linear_shapes.py:50-58 after adding re.ASCII. The rest of the note was not re-read."
+  details: "Compiled alert-triage masking patterns with re.ASCII in redact.py:16 (preserved through LinearShape) and recorded that in alert-triage.md:70."

@@ -189,3 +189,26 @@ def test_a_private_key_cut_off_before_its_end_is_masked():
     masked = redact(f"key follows\n-----BEGIN PRIVATE KEY-----\n{body}\n{body}\n")
     assert body not in masked
     assert masked.startswith("key follows\n")
+
+
+def test_policy_shapes_after_a_non_ascii_letter_are_masked():
+    """Policy shapes use ASCII boundaries after é and linear_shape keeps re.ASCII."""
+    import re
+
+    from alert_triage.redact import SHAPES
+
+    se_key = "".join(("ge", "-", "sk", "-", "0123456789ab", ".", "aB3_-" * 8, "xyz"))
+    jwt = "eyJ" + "a" * 8 + ".bbbbbbbb.cccccccc"
+    cases = (
+        ("se-api-key", se_key),
+        ("github-token", GITHUB),
+        ("anthropic-api-key", ANTHROPIC),
+        ("oauth-jwt", jwt),
+    )
+    for label, token in cases:
+        masked = redact(f"caf\u00e9{token} end")
+        ok = token not in masked and masked == f"caf\u00e9[redacted:{label}] end"
+        assert ok, f"{label} masked_after_accent={ok}"
+    by_name = dict(SHAPES)
+    assert bool(by_name["oauth-jwt"].flags & re.ASCII)
+    assert bool(by_name["se-api-key"].flags & re.ASCII)
