@@ -1,0 +1,284 @@
+"""Tests for scripts/test_hosted_pair.py and the public pre-push .hosted handoff."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+from hosted_image_test_support import _git
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+RUNNER = REPO_ROOT / "scripts" / "test_hosted_pair.py"
+PUBLIC_HOOK = REPO_ROOT / ".githooks" / "pre-push"
+ZERO_SHA = "0" * 40
+
+
+def _init_repo(repo: Path, files: dict[str, str]) -> str:
+    """Create a minimal git repo with one initial commit."""
+    repo.mkdir(parents=True, exist_ok=True)
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.name", "Test")
+    _git(repo, "config", "user.email", "test@example.com")
+    for rel, content in files.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "initial")
+    return _git(repo, "rev-parse", "HEAD").strip()
+
+
+def _write_recording_uv(
+    bin_dir: Path, log: Path, *, read_path: str | None = None, fail_on: str = ""
+) -> None:
+    """Install a stub uv binary recording argv, cwd, and core/git env vars."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    uv_path = bin_dir / "uv"
+    read_expr = (
+        f"Path({read_path!r}).read_text() if Path({read_path!r}).exists() else None"
+        if read_path
+        else "None"
+    )
+    uv_path.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        f"with open({str(log)!r}, 'a', encoding='utf-8') as f:\n"
+        "    f.write(json.dumps({\n"
+        "        'argv': sys.argv[1:],\n"
+        "        'cwd': os.getcwd(),\n"
+        "        'mypypath': os.environ.get('MYPYPATH'),\n"
+        "        'se_core_dir': os.environ.get('SE_CORE_DIR'),\n"
+        "        'git_dir': os.environ.get('GIT_DIR'),\n"
+        f"        'content': {read_expr},\n"
+        "    }) + '\\n')\n"
+        f"if {fail_on!r} and {fail_on!r} in sys.argv[1:]:\n"
+        "    raise SystemExit(1)\n",
+        encoding="utf-8",
+    )
+    uv_path.chmod(uv_path.stat().st_mode | stat.S_IXUSR)
+
+
+def _runner_env(bin_dir: Path, extra: dict[str, str]) -> dict[str, str]:
+    """Build a clean environment with stubbed uv first in PATH."""
+    return {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": os.environ.get("HOME", "/tmp"),
+        **extra,
+    }
+
+
+def test_private_side_runs_full_suite_and_snapshots_non_head(tmp_path: Path) -> None:
+    """Private push matches H/.githooks/pre-push contract, strips git env, snapshots
+    non-HEAD commits, skips deletions, and propagates check failures."""
+    core = tmp_path / "core"
+    hosted = core / ".hosted"
+    _init_repo(core, {"packages/ge-core/pyproject.toml": "[project]\nname='ge-core'\n"})
+    base_sha = _init_repo(hosted, {"ge_hosted/__init__.py": "v = 1\n"})
+    _git(hosted, "checkout", "-b", "feature")
+    (hosted / "ge_hosted" / "only_feature.py").write_text("x = 2\n", encoding="utf-8")
+    _git(hosted, "add", ".")
+    _git(hosted, "commit", "-m", "feature")
+    feature_sha = _git(hosted, "rev-parse", "HEAD").strip()
+    _git(hosted, "checkout", "main")
+
+    # 1. Deletion-only push skips everything.
+    log_del = tmp_path / "del.jsonl"
+    bin_del = tmp_path / "bin_del"
+    _write_recording_uv(bin_del, log_del)
+    res_del = subprocess.run(
+        [sys.executable, str(RUNNER), "origin", "https://example.invalid/h.git"],
+        cwd=hosted,
+        input=f"(delete) {ZERO_SHA} refs/heads/old {base_sha}\n",
+        text=True,
+        capture_output=True,
+        env=_runner_env(
+            bin_del,
+            {
+                "SE_CORE_DIR": str(core),
+                "SE_HOSTED_DIR": str(hosted),
+                "GIT_DIR": str(tmp_path / "fake-git-dir"),
+            },
+        ),
+        check=False,
+    )
+    assert res_del.returncode == 0, res_del.stderr
+    assert not log_del.exists()
+
+    # 2. Pushing non-HEAD branch snapshots feature_sha and runs ruff, mypy, pytest.
+    log_feat = tmp_path / "feat.jsonl"
+    bin_feat = tmp_path / "bin_feat"
+    _write_recording_uv(bin_feat, log_feat, read_path="ge_hosted/only_feature.py")
+    res_feat = subprocess.run(
+        [sys.executable, str(RUNNER), "origin", "https://example.invalid/h.git"],
+        cwd=hosted,
+        input=f"refs/heads/feature {feature_sha} refs/heads/feature {base_sha}\n",
+        text=True,
+        capture_output=True,
+        env=_runner_env(
+            bin_feat,
+            {
+                "SE_CORE_DIR": str(core),
+                "SE_HOSTED_DIR": str(hosted),
+                "GIT_DIR": str(tmp_path / "fake-git-dir"),
+            },
+        ),
+        check=False,
+    )
+    assert res_feat.returncode == 0, res_feat.stderr
+    calls = [json.loads(line) for line in log_feat.read_text().splitlines()]
+    assert [c["argv"] for c in calls] == [
+        ["run", "--project", str(hosted.resolve()), "ruff", "check", "."],
+        ["run", "--project", str(core.resolve()), "--frozen", "mypy"],
+        ["run", "--project", str(core.resolve()), "--frozen", "pytest"],
+    ]
+    assert all(c["cwd"] != str(hosted.resolve()) for c in calls)
+    assert all(c["content"] == "x = 2\n" for c in calls)
+    assert all(c["se_core_dir"] == str(core.resolve()) for c in calls)
+    assert all(c["git_dir"] is None for c in calls)
+    expected_mypypath = ":".join(
+        str(core.resolve() / rel)
+        for rel in (
+            "packages/ge-cli-core/src",
+            "packages/ge-core/src",
+            "services/api/src",
+            "services/worker/src",
+        )
+    )
+    assert calls[1]["mypypath"] == expected_mypypath
+
+    # 3. A failing check stops the push non-zero.
+    log_fail = tmp_path / "fail.jsonl"
+    bin_fail = tmp_path / "bin_fail"
+    _write_recording_uv(bin_fail, log_fail, fail_on="mypy")
+    res_fail = subprocess.run(
+        [sys.executable, str(RUNNER), "origin", "https://example.invalid/h.git"],
+        cwd=hosted,
+        input=f"refs/heads/main {base_sha} refs/heads/main {ZERO_SHA}\n",
+        text=True,
+        capture_output=True,
+        env=_runner_env(
+            bin_fail, {"SE_CORE_DIR": str(core), "SE_HOSTED_DIR": str(hosted)}
+        ),
+        check=False,
+    )
+    assert res_fail.returncode == 1
+
+
+def test_public_side_skips_when_hosted_absent_or_unrelated_and_runs_when_coupled(
+    tmp_path: Path,
+) -> None:
+    """Public side skips cleanly when .hosted is absent or only unrelated paths
+    changed, and runs the full private suite when a hosted-coupled path changed."""
+    core = tmp_path / "core"
+    _init_repo(core, {"packages/ge-core/pyproject.toml": "[project]\nname='ge-core'\n"})
+    hosted = core / ".hosted"
+    paths_coupled = tmp_path / "coupled.json"
+    paths_coupled.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "groups": [
+                    {"sha": "a" * 40, "paths": ["services/api/src/ge_api/serve.py"]}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    paths_unrelated = tmp_path / "unrelated.json"
+    paths_unrelated.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "groups": [{"sha": "a" * 40, "paths": ["okf/README.md", "cli/x.py"]}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 1. Absent .hosted skips cleanly with zero uv invocations.
+    log = tmp_path / "uv.jsonl"
+    bin_dir = tmp_path / "bin"
+    _write_recording_uv(bin_dir, log)
+    res_absent = subprocess.run(
+        [
+            sys.executable,
+            str(RUNNER),
+            "--side",
+            "public",
+            "--paths-file",
+            str(paths_coupled),
+        ],
+        cwd=core,
+        text=True,
+        capture_output=True,
+        env=_runner_env(
+            bin_dir, {"SE_CORE_DIR": str(core), "SE_HOSTED_DIR": str(hosted)}
+        ),
+        check=False,
+    )
+    assert res_absent.returncode == 0, res_absent.stderr
+    assert "skipping" in res_absent.stdout.lower()
+    assert not log.exists()
+
+    # 2. Present .hosted + unrelated public paths skips cleanly.
+    _init_repo(hosted, {"ge_hosted/__init__.py": "v = 1\n"})
+    res_unrel = subprocess.run(
+        [
+            sys.executable,
+            str(RUNNER),
+            "--side",
+            "public",
+            "--paths-file",
+            str(paths_unrelated),
+        ],
+        cwd=core,
+        text=True,
+        capture_output=True,
+        env=_runner_env(
+            bin_dir, {"SE_CORE_DIR": str(core), "SE_HOSTED_DIR": str(hosted)}
+        ),
+        check=False,
+    )
+    assert res_unrel.returncode == 0, res_unrel.stderr
+    assert "skipping" in res_unrel.stdout.lower()
+    assert not log.exists()
+
+    # 3. Present .hosted + coupled public path runs full private ruff + mypy + pytest.
+    res_coupled = subprocess.run(
+        [
+            sys.executable,
+            str(RUNNER),
+            "--side",
+            "public",
+            "--paths-file",
+            str(paths_coupled),
+        ],
+        cwd=core,
+        text=True,
+        capture_output=True,
+        env=_runner_env(
+            bin_dir, {"SE_CORE_DIR": str(core), "SE_HOSTED_DIR": str(hosted)}
+        ),
+        check=False,
+    )
+    assert res_coupled.returncode == 0, res_coupled.stderr
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [c["argv"] for c in calls] == [
+        ["run", "--project", str(hosted.resolve()), "ruff", "check", "."],
+        ["run", "--project", str(core.resolve()), "--frozen", "mypy"],
+        ["run", "--project", str(core.resolve()), "--frozen", "pytest"],
+    ]
+    assert all(c["cwd"] == str(hosted.resolve()) for c in calls)
+
+
+def test_public_pre_push_hook_hands_off_to_pair_runner_when_hosted_exists() -> None:
+    """Public .githooks/pre-push invokes test_hosted_pair.py if .hosted exists."""
+    hook_text = PUBLIC_HOOK.read_text(encoding="utf-8")
+    assert "test_hosted_pair.py" in hook_text
+    assert ".hosted" in hook_text
+    assert "--side public" in hook_text

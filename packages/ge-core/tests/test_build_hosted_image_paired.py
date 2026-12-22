@@ -1,0 +1,746 @@
+"""Paired public + private candidate image tests for scripts/build_hosted_image.py."""
+
+from __future__ import annotations
+
+import base64
+import csv
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+from hosted_image_test_support import (
+    _git,
+    _load,
+)
+from hosted_image_test_support import (
+    _no_host_images as _no_host_images,
+)
+
+
+def _write_wheel(dest: Path, package: str, files: dict[str, str]) -> Path:
+    """Write a minimal PEP 427 wheel with a valid RECORD file."""
+    dist_info = f"{package}-0.1.0.dist-info"
+    wheel_path = dest / f"{package}-0.1.0-py3-none-any.whl"
+    entries = {
+        **files,
+        f"{dist_info}/WHEEL": (
+            "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+        ),
+        f"{dist_info}/METADATA": (
+            f"Metadata-Version: 2.1\nName: {package}\nVersion: 0.1.0\n"
+        ),
+    }
+    record_rows: list[tuple[str, str, str]] = []
+    with zipfile.ZipFile(wheel_path, "w") as archive:
+        for name, text in sorted(entries.items()):
+            data = text.encode("utf-8")
+            archive.writestr(
+                zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0)), data
+            )
+            digest = (
+                base64.urlsafe_b64encode(hashlib.sha256(data).digest())
+                .rstrip(b"=")
+                .decode("ascii")
+            )
+            record_rows.append((name, f"sha256={digest}", str(len(data))))
+        record_name = f"{dist_info}/RECORD"
+        record_rows.append((record_name, "", ""))
+        buf = io.StringIO()
+        csv.writer(buf, lineterminator="\n").writerows(record_rows)
+        archive.writestr(
+            zipfile.ZipInfo(record_name, date_time=(1980, 1, 1, 0, 0, 0)),
+            buf.getvalue().encode("utf-8"),
+        )
+    return wheel_path
+
+
+def _sample_entrypoint_files() -> tuple[dict[str, str], dict[str, str]]:
+    """Minimal ge_api and ge_worker files carrying the exact real __main__ tails."""
+    api_files = {
+        "ge_api/__init__.py": "",
+        "ge_api/serve.py": (
+            "def main(argv=None, *, app='ge_api.main:app'):\n"
+            "    print(f'PUBLIC_SERVE:{app}')\n\n\n"
+            "if __name__ == '__main__':\n".replace("'", '"')
+            + "    main()\n"
+        ),
+        "ge_api/cli.py": (
+            "def main(argv=None, **kwargs):\n"
+            "    print(f'PUBLIC_CLI:{sorted(kwargs.items())}')\n"
+            "    return 0\n\n\n"
+            'if __name__ == "__main__":  # pragma: no cover\n'
+            "    raise SystemExit(main())\n"
+        ),
+    }
+    worker_files = {
+        "ge_worker/__init__.py": "",
+        "ge_worker/main.py": (
+            "def main(**options):\n"
+            "    print(f'PUBLIC_WORKER:{sorted(options.items())}')\n\n\n"
+            'if __name__ == "__main__":\n'
+            "    main()\n"
+        ),
+        "ge_worker/billing_job.py": (
+            "import asyncio\nimport logging\n\n"
+            "async def _main():\n    print('PUBLIC_BILLING')\n\n\n"
+            'if __name__ == "__main__":\n'
+            "    logging.basicConfig(level=logging.INFO)\n"
+            "    asyncio.run(_main())\n"
+        ),
+    }
+    return api_files, worker_files
+
+
+def _write_fake_hosted_pkg(root: Path) -> None:
+    """Create a minimal ge_hosted package mimicking real callbacks into core."""
+    pkg = root / "ge_hosted"
+    pkg.mkdir(parents=True, exist_ok=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "serve.py").write_text(
+        "from ge_api import serve as public_serve\n"
+        "def main():\n"
+        "    print('HOSTED_SERVE')\n"
+        "    public_serve.main(app='ge_hosted.api:app')\n",
+        encoding="utf-8",
+    )
+    (pkg / "cli.py").write_text(
+        "from ge_api import cli as public_cli\n"
+        "def main(argv=None):\n"
+        "    print('HOSTED_CLI')\n"
+        "    return public_cli.main(argv, hosted=True)\n",
+        encoding="utf-8",
+    )
+    (pkg / "worker.py").write_text(
+        "from ge_worker import main as worker_main\n"
+        "def main():\n"
+        "    print('HOSTED_WORKER')\n"
+        "    worker_main.main(hosted=True)\n",
+        encoding="utf-8",
+    )
+    (pkg / "billing_job.py").write_text(
+        "def main():\n    print('HOSTED_BILLING')\n",
+        encoding="utf-8",
+    )
+
+
+def test_patch_hosted_wheels_delegates_all_four_entrypoints_without_recursion(
+    tmp_path: Path,
+) -> None:
+    """Patched wheels rewrite RECORD cleanly, delegate all 4 __main__ blocks without
+    recursion, and crash loudly instead of falling back when ge_hosted is missing."""
+    mod = _load()
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    api_files, worker_files = _sample_entrypoint_files()
+    api_whl = _write_wheel(stage, "ge_api", api_files)
+    worker_whl = _write_wheel(stage, "ge_worker", worker_files)
+
+    mod._patch_hosted_wheels(stage)
+
+    # Verify RECORD hashes and sizes match every rewritten wheel member.
+    site = tmp_path / "site"
+    site.mkdir()
+    for whl in (api_whl, worker_whl):
+        with zipfile.ZipFile(whl) as archive:
+            record_name = next(
+                n for n in archive.namelist() if n.endswith(".dist-info/RECORD")
+            )
+            rows = list(csv.reader(archive.read(record_name).decode().splitlines()))
+            by_name = {name: (h, size) for name, h, size in rows}
+            for name in archive.namelist():
+                if name == record_name:
+                    assert by_name[name] == ("", "")
+                    continue
+                data = archive.read(name)
+                expected_hash = "sha256=" + base64.urlsafe_b64encode(
+                    hashlib.sha256(data).digest()
+                ).rstrip(b"=").decode("ascii")
+                assert by_name[name] == (expected_hash, str(len(data)))
+            archive.extractall(site)
+
+    # Without ge_hosted, launching any patched entrypoint must fail (no fallback).
+    env_missing = {**os.environ, "PYTHONPATH": str(site)}
+    missing = subprocess.run(
+        [sys.executable, "-m", "ge_api.serve"],
+        capture_output=True,
+        text=True,
+        env=env_missing,
+        check=False,
+    )
+    assert missing.returncode != 0
+    assert "PUBLIC_SERVE" not in missing.stdout
+
+    # With ge_hosted present, all 4 entrypoints delegate cleanly with zero recursion.
+    _write_fake_hosted_pkg(site)
+    env_ok = {**os.environ, "PYTHONPATH": str(site)}
+    expected = {
+        "ge_api.serve": ["HOSTED_SERVE", "PUBLIC_SERVE:ge_hosted.api:app"],
+        "ge_api.cli": ["HOSTED_CLI", "PUBLIC_CLI:[('hosted', True)]"],
+        "ge_worker.main": ["HOSTED_WORKER", "PUBLIC_WORKER:[('hosted', True)]"],
+        "ge_worker.billing_job": ["HOSTED_BILLING"],
+    }
+    for module_name, lines in expected.items():
+        run = subprocess.run(
+            [sys.executable, "-m", module_name],
+            capture_output=True,
+            text=True,
+            env=env_ok,
+            check=False,
+        )
+        assert run.returncode == 0, f"{module_name}: {run.stderr}"
+        assert run.stdout.splitlines() == lines
+
+
+def test_patch_hosted_wheels_fails_loudly_when_tail_drifts(tmp_path: Path) -> None:
+    """Staging fails loudly if a public entrypoint's __main__ tail no longer matches."""
+    mod = _load()
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    api_files, worker_files = _sample_entrypoint_files()
+    api_files["ge_api/serve.py"] = (
+        "def main():\n    pass\n\nif __name__ == '__main__':\n    main(custom=True)\n"
+    )
+    _write_wheel(stage, "ge_api", api_files)
+    _write_wheel(stage, "ge_worker", worker_files)
+
+    with pytest.raises(ValueError, match="ge_api/serve.py"):
+        mod._patch_hosted_wheels(stage)
+
+
+def test_real_public_entrypoints_match_hosted_launcher_tails() -> None:
+    """Every real public entrypoint matches its exact tail in _HOSTED_LAUNCHERS."""
+    mod = _load()
+    roots = {
+        "ge_api/serve.py": mod.REPO_ROOT / "services/api/src/ge_api/serve.py",
+        "ge_api/cli.py": mod.REPO_ROOT / "services/api/src/ge_api/cli.py",
+        "ge_worker/main.py": mod.REPO_ROOT / "services/worker/src/ge_worker/main.py",
+        "ge_worker/billing_job.py": (
+            mod.REPO_ROOT / "services/worker/src/ge_worker/billing_job.py"
+        ),
+    }
+    assert set(roots) == set(mod._HOSTED_LAUNCHERS)
+    for member, path in roots.items():
+        _prefix, expected_tail, _replacement = mod._HOSTED_LAUNCHERS[member]
+        text = path.read_text(encoding="utf-8").rstrip("\n")
+        assert text.endswith(expected_tail), member
+
+
+def test_control_plane_dockerfile_wires_hosted_profile_pth_and_import_check() -> None:
+    """control-plane Dockerfile accepts GE_HOSTED_PROFILE, adds /app .pth, and
+    verifies hosted imports at build time when GE_HOSTED_PROFILE is non-empty."""
+    mod = _load()
+    dockerfile = (mod.REPO_ROOT / "images" / "control-plane" / "Dockerfile").read_text()
+    assert "ARG GE_HOSTED_PROFILE=" in dockerfile
+    assert "ENV GE_HOSTED_PROFILE=${GE_HOSTED_PROFILE}" in dockerfile
+    assert "ge_hosted_app.pth" in dockerfile
+    for module in (
+        "ge_hosted.api",
+        "ge_hosted.billing_job",
+        "ge_hosted.cli",
+        "ge_hosted.serve",
+        "ge_hosted.worker",
+    ):
+        assert module in dockerfile
+
+
+def _init_hosted_repo(
+    hosted_dir: Path,
+    *,
+    hosted_marker: str = "v1",
+    private_heads: tuple[tuple[str, str | None, str | None], ...] = (
+        ("bbbb2222bbbb", None, "aaaa1111aaaa"),
+    ),
+    web_marker: str = "web-v1",
+    zero_marker: str = "export const z = 1;\n",
+) -> str:
+    """Create a minimal private .hosted git repo with stub assemblers."""
+    hosted_dir.mkdir(parents=True, exist_ok=True)
+    if not (hosted_dir / ".git").exists():
+        _git(hosted_dir, "init", "-b", "main")
+        _git(hosted_dir, "config", "user.name", "Test")
+        _git(hosted_dir, "config", "user.email", "test@example.com")
+
+    (hosted_dir / "ge_hosted").mkdir(exist_ok=True)
+    (hosted_dir / "ge_hosted" / "__init__.py").write_text(
+        f"MARKER = {hosted_marker!r}\n", encoding="utf-8"
+    )
+    (hosted_dir / "scripts").mkdir(exist_ok=True)
+    (hosted_dir / "scripts" / "__init__.py").write_text("", encoding="utf-8")
+    (hosted_dir / "scripts" / "core_checkout.py").write_text(
+        "OK = True\n", encoding="utf-8"
+    )
+
+    # Stub assemble_migrations.py matching RS-06's exact CLI signature.
+    revs_literal = repr(list(private_heads))
+    (hosted_dir / "scripts" / "assemble_migrations.py").write_text(
+        "import argparse, json\n"
+        "from pathlib import Path\n"
+        "from scripts import core_checkout\n"
+        "assert core_checkout.OK\n"
+        "p = argparse.ArgumentParser()\n"
+        "p.add_argument('app', type=Path)\n"
+        "p.add_argument('--repo-root', type=Path)\n"
+        "p.add_argument('--core-dir', type=Path)\n"
+        "p.add_argument('--core-sha')\n"
+        "p.add_argument('--private-commit')\n"
+        "p.add_argument('--live', action='store_true')\n"
+        "args = p.parse_args()\n"
+        "mig = args.app / 'services' / 'api' / 'migrations'\n"
+        "vers = mig / 'versions'\n"
+        "vers.mkdir(parents=True, exist_ok=True)\n"
+        "(mig / 'env.py').write_text('# env\\n')\n"
+        "(vers / '0001_core.py').write_text(\n"
+        "    'revision = \"aaaa1111aaaa\"\\ndown_revision = None\\n'\n"
+        ")\n"
+        f"for idx, (rev, down, dep) in enumerate({revs_literal}, start=2):\n"
+        "    body = f'revision = {rev!r}\\ndown_revision = {down!r}\\n'\n"
+        "    if dep is not None:\n"
+        "        body += f'depends_on = {dep!r}\\n'\n"
+        "    body += f'branch_labels = (\"hosted_{idx}\",)\\n'\n"
+        "    (vers / f'{idx:04d}_{rev}.py').write_text(body)\n"
+        "print(json.dumps({'core_commit': args.core_sha, "
+        "'private_commit': args.private_commit}))\n",
+        encoding="utf-8",
+    )
+
+    (hosted_dir / "hosted_web").mkdir(exist_ok=True)
+    (hosted_dir / "hosted_web" / "marker.txt").write_text(web_marker, encoding="utf-8")
+    (hosted_dir / "hosted_web" / "zero_schema.ts").write_text(
+        zero_marker, encoding="utf-8"
+    )
+    # Stub assemble_web_zero.py matching RS-05's exact CLI signature.
+    (hosted_dir / "scripts" / "assemble_web_zero.py").write_text(
+        "import argparse, json, subprocess\n"
+        "from pathlib import Path\n"
+        "from scripts import core_checkout\n"
+        "assert core_checkout.OK\n"
+        "p = argparse.ArgumentParser()\n"
+        "p.add_argument('dest', type=Path)\n"
+        "p.add_argument('--profile')\n"
+        "p.add_argument('--public', action='store_true')\n"
+        "p.add_argument('--core-dir', type=Path)\n"
+        "p.add_argument('--core-sha')\n"
+        "p.add_argument('--private-commit')\n"
+        "args = p.parse_args()\n"
+        "root = Path(__file__).resolve().parents[1]\n"
+        "ref = args.private_commit or 'HEAD'\n"
+        "web_text = subprocess.run(\n"
+        "    ['git', '-C', str(root), 'show', f'{ref}:hosted_web/marker.txt'],\n"
+        "    check=True, capture_output=True, text=True,\n"
+        ").stdout\n"
+        "zero_text = subprocess.run(\n"
+        "    ['git', '-C', str(root), 'show', f'{ref}:hosted_web/zero_schema.ts'],\n"
+        "    check=True, capture_output=True, text=True,\n"
+        ").stdout\n"
+        "(args.dest / 'web').mkdir(parents=True, exist_ok=True)\n"
+        "(args.dest / 'web' / 'hosted.txt').write_text(\n"
+        "    web_text + (args.profile or '')\n"
+        ")\n"
+        "(args.dest / 'services' / 'zero' / 'src').mkdir(parents=True, exist_ok=True)\n"
+        "(args.dest / 'services' / 'zero' / 'package.json').write_text(\n"
+        '    \'{"name": "zero"}\\n\'\n'
+        ")\n"
+        "(args.dest / 'services' / 'zero' / 'package-lock.json').write_text('{}\\n')\n"
+        "(args.dest / 'services' / 'zero' / 'src' / 'schema.ts').write_text(\n"
+        "    zero_text\n"
+        ")\n"
+        "print(json.dumps({'profile': args.profile}))\n",
+        encoding="utf-8",
+    )
+    _git(hosted_dir, "add", ".")
+    _git(hosted_dir, "commit", "-m", f"hosted {hosted_marker} {web_marker}")
+    return _git(hosted_dir, "rev-parse", "HEAD").strip()
+
+
+def _stub_control_plane_build(
+    monkeypatch: pytest.MonkeyPatch,
+    mod: Any,
+    *,
+    built_commands: list[list[str]],
+    digest: str = "sha256:" + "d" * 64,
+    registry: dict[str, str] | None = None,
+) -> None:
+    """Stub docker/uv calls for fast control-plane main() tests."""
+    api_files, worker_files = _sample_entrypoint_files()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setattr(mod, "_baked_clis_toml", lambda: "# baked\n")
+    monkeypatch.setattr(mod, "_runner_contract", lambda: "c" * 64)
+    monkeypatch.setattr(
+        mod,
+        "workspace_members",
+        lambda _export: ["services/api", "services/worker"],
+    )
+    monkeypatch.setattr(mod, "execution_members", lambda _root: ())
+    monkeypatch.setattr(mod, "control_plane_export", lambda *_extra: "")
+    monkeypatch.setattr(mod, "drop_older_local_copies", lambda *_a, **_k: None)
+    monkeypatch.setattr(mod, "add_tag", lambda *_a, **_k: None)
+    monkeypatch.setattr(mod, "local_image_id", lambda *_a: None)
+    monkeypatch.setattr(mod, "trusted_runner_source", lambda *_a: True)
+
+    reg = registry or {}
+    monkeypatch.setattr(
+        mod,
+        "pushed_reference",
+        lambda tag: f"{tag.rsplit(':', 1)[0]}@{reg[tag]}" if tag in reg else None,
+    )
+
+    real_run = subprocess.run
+
+    def fake_run(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and cmd[:3] == ["uv", "build", "--quiet"]:
+            out_dir = Path(cmd[cmd.index("--out-dir") + 1])
+            cwd = Path(kwargs["cwd"])
+            if cwd.name == "api":
+                _write_wheel(out_dir, "ge_api", api_files)
+            elif cwd.name == "worker":
+                _write_wheel(out_dir, "ge_worker", worker_files)
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+
+    def fake_call(cmd, *_args, **_kwargs):
+        actual = list(cmd)
+        if actual and actual[0].endswith("retry_network.sh"):
+            actual = actual[2:]
+        built_commands.append(actual)
+        meta = Path(actual[actual.index("--metadata-file") + 1])
+        meta.write_text(json.dumps({"containerimage.digest": digest}))
+        return 0
+
+    monkeypatch.setattr(mod.subprocess, "call", fake_call)
+
+
+def test_paired_control_plane_emits_alembic_head_and_changes_tag_on_hosted_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Paired control-plane emits top-level alembic_head and hosted provenance, passes
+    GE_HOSTED_PROFILE, changes content tag on H-only edits, and leaves public-only
+    records unchanged."""
+    mod = _load()
+    base_ref = f"r.example/p/ge/runtime@sha256:{'1' * 64}"
+    hosted_dir = tmp_path / ".hosted"
+    sha1 = _init_hosted_repo(
+        hosted_dir,
+        hosted_marker="v1",
+        private_heads=(
+            ("bbbb2222bbbb", None, "aaaa1111aaaa"),
+            ("cccc3333cccc", None, None),
+        ),
+    )
+
+    # 1. Public-only control-plane build keeps today's JSON shape (no alembic_head).
+    pub_cmds: list[list[str]] = []
+    _stub_control_plane_build(monkeypatch, mod, built_commands=pub_cmds)
+    rc_pub = mod.main(
+        [
+            "control-plane",
+            "--registry",
+            "r.example/p/ge",
+            "--base-ref",
+            base_ref,
+            "--json",
+        ]
+    )
+    assert rc_pub == 0
+    pub_row = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert "alembic_head" not in pub_row
+    assert "private_commit" not in pub_row
+    assert "hosted_profile" not in pub_row
+    assert not any(arg.startswith("GE_HOSTED_PROFILE=") for arg in pub_cmds[0])
+
+    # 2. Paired control-plane emits sorted effective heads (depends_on collapses core).
+    pair_cmds: list[list[str]] = []
+    _stub_control_plane_build(monkeypatch, mod, built_commands=pair_cmds)
+    rc1 = mod.main(
+        [
+            "control-plane",
+            "--registry",
+            "r.example/p/ge",
+            "--base-ref",
+            base_ref,
+            "--hosted-dir",
+            str(hosted_dir),
+            "--hosted-sha",
+            sha1,
+            "--hosted-profile",
+            "production",
+            "--json",
+        ]
+    )
+    assert rc1 == 0
+    row1 = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert row1["alembic_head"] == "bbbb2222bbbb,cccc3333cccc"
+    assert row1["private_commit"] == sha1
+    assert row1["hosted_profile"] == "production"
+    assert "GE_HOSTED_PROFILE=production" in pair_cmds[0]
+
+    # 3. An H-only edit changes the paired control-plane content tag.
+    sha2 = _init_hosted_repo(
+        hosted_dir,
+        hosted_marker="v2",
+        private_heads=(("bbbb2222bbbb", None, "aaaa1111aaaa"),),
+    )
+    pair_cmds2: list[list[str]] = []
+    _stub_control_plane_build(monkeypatch, mod, built_commands=pair_cmds2)
+    rc2 = mod.main(
+        [
+            "control-plane",
+            "--registry",
+            "r.example/p/ge",
+            "--base-ref",
+            base_ref,
+            "--hosted-dir",
+            str(hosted_dir),
+            "--hosted-sha",
+            sha2,
+            "--hosted-profile",
+            "production",
+            "--json",
+        ]
+    )
+    assert rc2 == 0
+    row2 = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert row2["alembic_head"] == "bbbb2222bbbb"
+    assert row2["tag"] != row1["tag"]
+
+
+def test_paired_build_skips_commit_tag_shortcut_and_reuses_verified_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Paired builds never take the U-only commit-tag shortcut, and reuse through
+    --build-record preserves alembic_head and build_private_commit."""
+    mod = _load()
+    base_ref = f"r.example/p/ge/runtime@sha256:{'1' * 64}"
+    hosted_dir = tmp_path / ".hosted"
+    sha1 = _init_hosted_repo(hosted_dir, hosted_marker="v1")
+
+    # Paired mode without --build-record MUST build even if commit_tag exists.
+    cmds: list[list[str]] = []
+    digest = "sha256:" + "e" * 64
+    _stub_control_plane_build(
+        monkeypatch,
+        mod,
+        built_commands=cmds,
+        digest=digest,
+        registry={"r.example/p/ge/control-plane:rel-1": "sha256:" + "9" * 64},
+    )
+    rc = mod.main(
+        [
+            "control-plane",
+            "--registry",
+            "r.example/p/ge",
+            "--image-version",
+            "rel-1",
+            "--base-ref",
+            base_ref,
+            "--hosted-dir",
+            str(hosted_dir),
+            "--hosted-sha",
+            sha1,
+            "--reuse",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    assert len(cmds) == 1
+    built_row = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert built_row["alembic_head"] == "bbbb2222bbbb"
+
+    # Now reuse that exact tag via --build-record without rebuilding.
+    record_file = tmp_path / "record.json"
+    record_file.write_text(
+        json.dumps(
+            [
+                {
+                    **built_row,
+                    "build_source": built_row["commit"],
+                    "build_private_commit": sha1,
+                    "runner_contract": "c" * 64,
+                }
+            ]
+        )
+    )
+    reuse_cmds: list[list[str]] = []
+    _stub_control_plane_build(
+        monkeypatch,
+        mod,
+        built_commands=reuse_cmds,
+        registry={built_row["tag"]: digest},
+    )
+    rc_reuse = mod.main(
+        [
+            "control-plane",
+            "--registry",
+            "r.example/p/ge",
+            "--image-version",
+            "rel-2",
+            "--base-ref",
+            base_ref,
+            "--hosted-dir",
+            str(hosted_dir),
+            "--hosted-sha",
+            sha1,
+            "--reuse",
+            "--build-record",
+            str(record_file),
+            "--json",
+        ]
+    )
+    assert rc_reuse == 0
+    assert reuse_cmds == []
+    reused_row = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert reused_row["ref"] == f"r.example/p/ge/control-plane@{digest}"
+    assert reused_row["alembic_head"] == "bbbb2222bbbb"
+    assert reused_row["build_private_commit"] == sha1
+
+
+def test_paired_web_and_zero_fingerprints_isolate_hosted_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An H-only web change changes web's tag without changing zero's tag; an H-only
+    Zero change changes zero's tag while comment-only edits stay normalized."""
+    mod = _load()
+    hosted_dir = tmp_path / ".hosted"
+    sha1 = _init_hosted_repo(
+        hosted_dir, web_marker="web-v1", zero_marker="export const z = 1;\n"
+    )
+    sha2 = _init_hosted_repo(
+        hosted_dir, web_marker="web-v2", zero_marker="export const z = 1; // comment\n"
+    )
+    sha3 = _init_hosted_repo(
+        hosted_dir, web_marker="web-v2", zero_marker="export const z = 2;\n"
+    )
+
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setattr(mod, "apt_fingerprint", lambda *_a: "a" * 64)
+    monkeypatch.setattr(
+        mod,
+        "offered_files",
+        lambda _img: {"ca-certificates-bundle": "b" * 64},
+    )
+    monkeypatch.setattr(mod, "drop_older_local_copies", lambda *_a, **_k: None)
+    monkeypatch.setattr(mod, "local_image_id", lambda *_a: None)
+
+    def run_build(image_name: str, sha: str) -> str:
+        def fake_call(cmd, *_a, **_k):
+            actual = list(cmd)
+            if actual and actual[0].endswith("retry_network.sh"):
+                actual = actual[2:]
+            meta = Path(actual[actual.index("--metadata-file") + 1])
+            meta.write_text(json.dumps({"containerimage.digest": "sha256:" + "f" * 64}))
+            return 0
+
+        monkeypatch.setattr(mod.subprocess, "call", fake_call)
+        rc = mod.main(
+            [
+                image_name,
+                "--registry",
+                "r.example/p/ge",
+                "--hosted-dir",
+                str(hosted_dir),
+                "--hosted-sha",
+                sha,
+                "--json",
+            ]
+        )
+        assert rc == 0
+        return json.loads(capsys.readouterr().out.splitlines()[-1])["tag"]
+
+    web1 = run_build("web", sha1)
+    web2 = run_build("web", sha2)
+    zero1 = run_build("zero", sha1)
+    zero2 = run_build("zero", sha2)
+    zero3 = run_build("zero", sha3)
+
+    assert web1 != web2
+    assert zero1 == zero2
+    assert zero2 != zero3
+
+
+@pytest.mark.parametrize("image_name", ["runtime", "plugin-run"])
+def test_runtime_and_plugin_run_are_identical_with_or_without_hosted_checkout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    image_name: str,
+) -> None:
+    """Public-only images never refuse --hosted-dir and produce identical tags and
+    JSON rows whether .hosted is present or absent."""
+    mod = _load()
+    hosted_dir = tmp_path / ".hosted"
+    sha = _init_hosted_repo(hosted_dir, hosted_marker="v1")
+
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setattr(mod, "apt_fingerprint", lambda *_a: "a" * 64)
+    monkeypatch.setattr(mod, "drop_older_local_copies", lambda *_a, **_k: None)
+    monkeypatch.setattr(mod, "local_image_id", lambda *_a: None)
+    if image_name == "runtime":
+        monkeypatch.setattr(mod, "harbor_fork_pin", lambda: object())
+        monkeypatch.setattr(
+            mod,
+            "stage_harbor_wheels",
+            lambda _pin, stage: (stage / "harbor.whl").write_bytes(b"h"),
+        )
+        monkeypatch.setattr(mod, "export_requirements", lambda *_a, **_k: "req\n")
+        monkeypatch.setattr(mod, "_runner_contract", lambda: "c" * 64)
+        monkeypatch.setattr(
+            mod,
+            "build_wheels",
+            lambda _root, out: [out / "ge_core.whl"],
+        )
+        monkeypatch.setattr(
+            mod,
+            "write_manifest",
+            lambda _w, out: (out / "manifest.json").write_text("{}"),
+        )
+
+    def run_once(extra_args: list[str]) -> dict[str, Any]:
+        def fake_call(cmd, *_a, **_k):
+            actual = list(cmd)
+            if actual and actual[0].endswith("retry_network.sh"):
+                actual = actual[2:]
+            meta = Path(actual[actual.index("--metadata-file") + 1])
+            meta.write_text(json.dumps({"containerimage.digest": "sha256:" + "7" * 64}))
+            return 0
+
+        monkeypatch.setattr(mod.subprocess, "call", fake_call)
+        base_args = (
+            ["--base-ref", f"r.example/p/ge/runtime@sha256:{'1' * 64}"]
+            if image_name == "plugin-run"
+            else []
+        )
+        rc = mod.main(
+            [
+                image_name,
+                "--registry",
+                "r.example/p/ge",
+                *base_args,
+                *extra_args,
+                "--json",
+            ]
+        )
+        assert rc == 0
+        return json.loads(capsys.readouterr().out.splitlines()[-1])
+
+    without_hosted = run_once([])
+    with_hosted = run_once(
+        [
+            "--hosted-dir",
+            str(hosted_dir),
+            "--hosted-sha",
+            sha,
+            "--hosted-profile",
+            "production",
+        ]
+    )
+    assert with_hosted == without_hosted
+    assert "private_commit" not in with_hosted
+    assert "hosted_profile" not in with_hosted

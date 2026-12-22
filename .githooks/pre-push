@@ -168,3 +168,9 @@ run_gate() {
 (run_gate) &
 gate_pid=$!
 wait "$gate_pid"
+
+pair_runner="$tooling/test_hosted_pair.py"
+if [ -f "$pair_runner" ] && [ -e "$repo_root/.hosted/.git" ]; then
+  SE_CORE_DIR="$repo_root" SE_HOSTED_DIR="$repo_root/.hosted" \
+    "$python" "$pair_runner" --side public --paths-file "$test_paths_file"
+fi

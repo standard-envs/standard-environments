@@ -19,22 +19,28 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import csv
 import hashlib
 import io
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import tomllib
+import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import httpx
+from alembic.script import ScriptDirectory
 from build_batch_runner_image import (
     DirtyCheckout,
     _refuse_if_dirty,
@@ -66,6 +72,292 @@ _RUNNER_METADATA = Path("runner-code/runner-contract.json")
 #: The services the control-plane image runs; their workspace members come along.
 CONTROL_PLANE_PACKAGES = ("ge-api", "ge-worker", "ge-orchestrator")
 _EXPORT = ("export", "--frozen", "--no-dev", "--no-header")
+_HEX40 = re.compile(r"^[0-9a-f]{40}$")
+_HOSTED_WEB_CORE_HELPERS = (
+    ".nvmrc",
+    "images/web/fetch_node.py",
+    "images/web/node-releases.json",
+    "images/web/reuse-port.cjs",
+)
+_HOSTED_ZERO_CORE_HELPERS = (
+    ".nvmrc",
+    "images/web/fetch_node.py",
+    "images/web/node-releases.json",
+)
+#: Exact __main__ tails replaced in hosted control-plane wheels; main() stays intact.
+_HOSTED_LAUNCHERS: dict[str, tuple[str, str, str]] = {
+    "ge_api/serve.py": (
+        "ge_api-",
+        'if __name__ == "__main__":\n    main()',
+        'if __name__ == "__main__":\n'
+        "    from ge_hosted.serve import main as _hosted_main\n\n"
+        "    _hosted_main()",
+    ),
+    "ge_api/cli.py": (
+        "ge_api-",
+        'if __name__ == "__main__":  # pragma: no cover\n    raise SystemExit(main())',
+        'if __name__ == "__main__":  # pragma: no cover\n'
+        "    from ge_hosted.cli import main as _hosted_main\n\n"
+        "    raise SystemExit(_hosted_main())",
+    ),
+    "ge_worker/main.py": (
+        "ge_worker-",
+        'if __name__ == "__main__":\n    main()',
+        'if __name__ == "__main__":\n'
+        "    from ge_hosted.worker import main as _hosted_main\n\n"
+        "    _hosted_main()",
+    ),
+    "ge_worker/billing_job.py": (
+        "ge_worker-",
+        'if __name__ == "__main__":\n'
+        "    logging.basicConfig(level=logging.INFO)\n"
+        "    asyncio.run(_main())",
+        'if __name__ == "__main__":\n'
+        "    from ge_hosted.billing_job import main as _hosted_main\n\n"
+        "    _hosted_main()",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class HostedPair:
+    """Verified private hosted checkout, commit SHA and profile for a combined build."""
+
+    root: Path
+    sha: str
+    profile: str
+    allow_dirty: bool = False
+
+
+def _clean_git_env() -> dict[str, str]:
+    """Return os.environ stripped of repo-local Git variables for cross-repo calls."""
+    local_vars = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    blocked = set(local_vars)
+    return {k: v for k, v in os.environ.items() if k not in blocked}
+
+
+def resolve_hosted_pair(
+    hosted_dir: Path | None,
+    hosted_sha: str | None,
+    hosted_profile: str | None,
+    *,
+    allow_dirty: bool,
+) -> HostedPair | None:
+    """Verify the private checkout and commit when --hosted-dir is provided."""
+    if hosted_dir is None:
+        return None
+    root = hosted_dir.resolve()
+    env = _clean_git_env()
+    if not allow_dirty:
+        status = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        ).stdout.strip()
+        if status:
+            raise DirtyCheckout(f"hosted checkout {root} has uncommitted changes")
+    if hosted_sha is not None:
+        if not _HEX40.fullmatch(hosted_sha):
+            raise SystemExit(f"invalid --hosted-sha: {hosted_sha!r}")
+        resolved = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "rev-parse",
+                "--verify",
+                f"{hosted_sha}^{{commit}}",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        ).stdout.strip()
+        if resolved != hosted_sha:
+            raise SystemExit(f"--hosted-sha {hosted_sha} not found in {root}")
+        sha = resolved
+    else:
+        sha = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        ).stdout.strip()
+    return HostedPair(
+        root=root,
+        sha=sha,
+        profile=hosted_profile or "production",
+        allow_dirty=allow_dirty,
+    )
+
+
+def _hosted_script_env(hosted: HostedPair) -> dict[str, str]:
+    """Return a clean environment with the private repo root first on PYTHONPATH."""
+    env = _clean_git_env()
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = (
+        f"{hosted.root}{os.pathsep}{existing}" if existing else str(hosted.root)
+    )
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _archive_from(repo: Path, commit: str, context: Path, *paths: str) -> None:
+    """Extract `paths` at `commit` from `repo` into `context`."""
+    blob = subprocess.run(
+        ["git", "-C", str(repo), "archive", "--format=tar", commit, *paths],
+        check=True,
+        capture_output=True,
+        env=_clean_git_env(),
+    ).stdout
+    with tarfile.open(fileobj=io.BytesIO(blob)) as archive:
+        archive.extractall(context, filter="data")
+
+
+def _record_hash(data: bytes) -> str:
+    """Return a PEP 427 RECORD sha256 digest string for *data*."""
+    encoded = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+    return f"sha256={encoded.decode('ascii')}"
+
+
+def _patch_hosted_wheels(stage: Path) -> None:
+    """Rewrite the four hosted __main__ tails in staged wheels and update RECORD."""
+    by_prefix: dict[str, dict[str, tuple[str, str]]] = {}
+    for member, (prefix, expected, replacement) in _HOSTED_LAUNCHERS.items():
+        by_prefix.setdefault(prefix, {})[member] = (expected, replacement)
+
+    for prefix, targets in by_prefix.items():
+        matches = sorted(stage.glob(f"{prefix}*.whl"))
+        if len(matches) != 1:
+            raise ValueError(f"expected one {prefix}*.whl in {stage}, found {matches}")
+        wheel_path = matches[0]
+        patched_members: dict[str, bytes] = {}
+        tmp_wheel = wheel_path.with_suffix(".whl.tmp")
+        with zipfile.ZipFile(wheel_path, "r") as src:
+            names = set(src.namelist())
+            missing = sorted(set(targets) - names)
+            if missing:
+                raise ValueError(
+                    f"{wheel_path.name} missing launcher targets: {missing}"
+                )
+            record_names = [
+                n for n in src.namelist() if n.endswith(".dist-info/RECORD")
+            ]
+            if len(record_names) != 1:
+                raise ValueError(f"{wheel_path.name} missing dist-info/RECORD")
+            record_name = record_names[0]
+            with zipfile.ZipFile(
+                tmp_wheel, "w", compression=zipfile.ZIP_DEFLATED
+            ) as dst:
+                for info in src.infolist():
+                    raw = src.read(info.filename)
+                    if info.filename == record_name:
+                        continue
+                    if info.filename in targets:
+                        expected, replacement = targets[info.filename]
+                        text = raw.decode("utf-8")
+                        stripped = text.rstrip("\n")
+                        if not stripped.endswith(expected):
+                            raise ValueError(
+                                f"{info.filename}: unexpected __main__ tail; "
+                                "update _HOSTED_LAUNCHERS"
+                            )
+                        updated = stripped[: -len(expected)] + replacement + "\n"
+                        raw = updated.encode("utf-8")
+                        patched_members[info.filename] = raw
+                    dst.writestr(info, raw)
+                record_info = src.getinfo(record_name)
+                rows = list(
+                    csv.reader(src.read(record_name).decode("utf-8").splitlines())
+                )
+                new_rows: list[list[str]] = []
+                for row in rows:
+                    if row and row[0] in patched_members:
+                        data = patched_members[row[0]]
+                        new_rows.append([row[0], _record_hash(data), str(len(data))])
+                    else:
+                        new_rows.append(row)
+                buf = io.StringIO()
+                csv.writer(buf, lineterminator="\n").writerows(new_rows)
+                dst.writestr(record_info, buf.getvalue().encode("utf-8"))
+        tmp_wheel.replace(wheel_path)
+
+
+def staged_alembic_head(migrations_dir: Path) -> str:
+    """Return sorted effective Alembic heads (with depends_on) joined by commas."""
+    scripts = ScriptDirectory(str(migrations_dir))
+    with scripts._catch_revision_errors():
+        heads = sorted(scripts.get_heads(consider_depends_on=True))
+    if not heads:
+        raise ValueError(f"no Alembic heads found in {migrations_dir}")
+    return ",".join(heads)
+
+
+def _directory_digest(root: Path) -> str:
+    """Hash every path, mode, symlink target and file byte under *root*."""
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root)
+        value = ""
+        if path.is_symlink():
+            value = os.readlink(path)
+        elif path.is_file():
+            with path.open("rb") as contents:
+                value = hashlib.file_digest(contents, "sha256").hexdigest()
+        digest.update(
+            json.dumps((relative.as_posix(), path.lstat().st_mode, value)).encode()
+        )
+    return digest.hexdigest()
+
+
+def _staged_inputs(context: Path, image: HostedImage) -> bytes:
+    """Hash staged `image.inputs` under `context`, normalizing regular files."""
+    use_norm = bool(image.normalize_input and image.normalized_inputs)
+    prefixes = tuple(image.normalized_inputs)
+    out: list[bytes] = []
+    seen: set[str] = set()
+    for rel in image.inputs:
+        base = context / rel
+        if not base.exists() and not base.is_symlink():
+            continue
+        paths = (
+            [base] if base.is_symlink() or base.is_file() else sorted(base.rglob("*"))
+        )
+        for path in paths:
+            if path.is_dir() and not path.is_symlink():
+                continue
+            rel_posix = path.relative_to(context).as_posix()
+            if rel_posix in seen:
+                continue
+            seen.add(rel_posix)
+            if path.is_symlink():
+                target = os.readlink(path).encode("utf-8", errors="surrogateescape")
+                digest = b"sym-" + hashlib.sha256(target).hexdigest().encode("ascii")
+                mode = b"120000"
+            else:
+                raw = path.read_bytes()
+                mode = b"100755" if os.access(path, os.X_OK) else b"100644"
+                digest = hashlib.sha256(raw).hexdigest().encode("ascii")
+                if use_norm and rel_posix.startswith(prefixes):
+                    assert image.normalize_input is not None
+                    normalized = image.normalize_input(rel_posix, raw)
+                    if normalized is not None:
+                        digest = b"norm-" + hashlib.sha256(
+                            normalized
+                        ).hexdigest().encode("ascii")
+            out.append(
+                mode + b" blob " + digest + b"\t" + rel_posix.encode("utf-8") + b"\0"
+            )
+    out.sort(key=lambda entry: entry.split(b"\t", 1)[1])
+    return b"".join(out)
 
 
 def _archive(context: Path, *paths: str) -> None:
@@ -115,7 +407,12 @@ def _stage_runtime(context: Path) -> None:
     _stage_runner_code(context)
 
 
-def _stage_control_plane(context: Path) -> None:
+def _stage_control_plane(
+    context: Path,
+    *,
+    source_commit: str | None = None,
+    hosted: HostedPair | None = None,
+) -> None:
     """Stage application wheels, requirements, app, contract metadata and CLIs;
     the shared runtime supplies execution and Harbor wheels."""
     stage = context / "stage"
@@ -129,6 +426,8 @@ def _stage_control_plane(context: Path) -> None:
             cwd=REPO_ROOT / member,
             check=True,
         )
+    if hosted is not None:
+        _patch_hosted_wheels(stage)
     (stage / "requirements.txt").write_text(
         control_plane_export(
             "--no-emit-workspace",
@@ -138,7 +437,10 @@ def _stage_control_plane(context: Path) -> None:
             "harbor-rewardkit",
         )
     )
-    _stage_app(context)
+    if hosted is None:
+        _stage_app(context)
+    else:
+        _stage_app(context, source_commit=source_commit, hosted=hosted)
     _stage_runner_contract(context)
     _stage_clis(context)
 
@@ -168,18 +470,67 @@ def _stage_clis(context: Path) -> None:
     (context / "clis" / "baked_clis.toml").write_text(_baked_clis_toml())
 
 
-def _stage_app(context: Path) -> None:
-    """WORKDIR: the committed smoke ledger, `packages/plugins` (plugins the worker
-    publishes and runs) and the migrations naming the schema head it expects."""
+def _stage_app(
+    context: Path,
+    *,
+    source_commit: str | None = None,
+    hosted: HostedPair | None = None,
+) -> None:
+    """WORKDIR: smoke ledger, plugins, migrations, and (when paired) hosted code."""
     app = context / "app"
     app.mkdir()
+    if hosted is None:
+        _archive(
+            app,
+            "scripts/temporal-dev.sh",
+            "services/api/scripts",
+            "services/api/migrations",
+            "okf/research/gateway-smokes.json",
+            *plugin_paths(),
+        )
+        return
     _archive(
         app,
         "scripts/temporal-dev.sh",
         "services/api/scripts",
-        "services/api/migrations",
+        "services/api/alembic.ini",
         "okf/research/gateway-smokes.json",
         *plugin_paths(),
+    )
+    if hosted.allow_dirty:
+        shutil.copytree(
+            hosted.root / "ge_hosted",
+            app / "ge_hosted",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+    else:
+        _archive_from(hosted.root, hosted.sha, app, "ge_hosted")
+    core_sha = (
+        source_commit
+        or subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    )
+    assemble_cmd = [
+        sys.executable,
+        str(hosted.root / "scripts" / "assemble_migrations.py"),
+        str(app),
+        "--repo-root",
+        str(hosted.root),
+        "--core-dir",
+        str(REPO_ROOT),
+        "--core-sha",
+        core_sha,
+        *(["--live"] if hosted.allow_dirty else ["--private-commit", hosted.sha]),
+    ]
+    subprocess.run(
+        assemble_cmd,
+        check=True,
+        cwd=hosted.root,
+        env=_hosted_script_env(hosted),
     )
 
 
@@ -228,9 +579,53 @@ def _stage_runner_code(context: Path) -> None:
     _write_runner_contract(context, contract)
 
 
-def _stage_web(context: Path) -> None:
+def _run_assemble_web_zero(
+    context: Path, source_commit: str, hosted: HostedPair
+) -> None:
+    """Invoke the private checkout's assemble_web_zero.py into *context*."""
+    cmd = [
+        sys.executable,
+        str(hosted.root / "scripts" / "assemble_web_zero.py"),
+        str(context),
+        "--profile",
+        hosted.profile,
+        "--core-dir",
+        str(REPO_ROOT),
+        *(
+            []
+            if hosted.allow_dirty
+            else ["--core-sha", source_commit, "--private-commit", hosted.sha]
+        ),
+    ]
+    subprocess.run(
+        cmd,
+        check=True,
+        cwd=hosted.root,
+        env=_hosted_script_env(hosted),
+    )
+
+
+def _stage_web(
+    context: Path,
+    *,
+    source_commit: str | None = None,
+    hosted: HostedPair | None = None,
+) -> None:
     """The Next app, shared display sources and JSON, and pinned Node installer."""
-    _archive(context, *_WEB_INPUTS)
+    if hosted is None:
+        _archive(context, *_WEB_INPUTS)
+        return
+    core_sha = (
+        source_commit
+        or subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    )
+    _run_assemble_web_zero(context, core_sha, hosted)
+    _archive(context, *_HOSTED_WEB_CORE_HELPERS)
 
 
 _WEB_INPUTS = (
@@ -281,10 +676,28 @@ def _git_blobs(blobs: list[str]) -> dict[str, bytes]:
     return contents
 
 
-def _stage_zero(context: Path) -> None:
+def _stage_zero(
+    context: Path,
+    *,
+    source_commit: str | None = None,
+    hosted: HostedPair | None = None,
+) -> None:
     """Stage Zero's manifest, lockfile, sources and the pinned Node installer where
     its Dockerfile copies them."""
-    _archive(context, *_ZERO_INPUTS)
+    if hosted is None:
+        _archive(context, *_ZERO_INPUTS)
+        return
+    core_sha = (
+        source_commit
+        or subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    )
+    _run_assemble_web_zero(context, core_sha, hosted)
+    _archive(context, *_HOSTED_ZERO_CORE_HELPERS)
 
 
 def _plugin_pnpm_manifest() -> bytes:
@@ -336,6 +749,7 @@ class HostedImage:
     normalized_inputs: tuple[str, ...] = ()
     normalize_input: Callable[[str, bytes], bytes | None] | None = None
     extra_inputs: Callable[[], tuple[str, ...]] | None = None
+    combined: bool = False
 
 
 IMAGES: dict[str, HostedImage] = {
@@ -350,6 +764,7 @@ IMAGES: dict[str, HostedImage] = {
         REPO_ROOT / "images" / "control-plane" / "Dockerfile",
         _stage_control_plane,
         base="runtime",
+        combined=True,
     ),
     "web": HostedImage(
         "web",
@@ -358,6 +773,7 @@ IMAGES: dict[str, HostedImage] = {
         build_args=("NEXT_PUBLIC_GE_ZERO_URL",),
         inputs=_WEB_INPUTS,
         apt_packages=("ca-certificates",),
+        combined=True,
     ),
     "zero": HostedImage(
         "zero",
@@ -366,6 +782,7 @@ IMAGES: dict[str, HostedImage] = {
         inputs=_ZERO_INPUTS,
         normalized_inputs=("services/zero/package.json", "services/zero/src/"),
         normalize_input=normalize_zero_input,
+        combined=True,
     ),
     "plugin-run": HostedImage(
         "plugin-run",
@@ -487,11 +904,12 @@ def content_version(
     offered: Mapping[str, str],
     *,
     extra: Mapping[str, str] | None = None,
+    listed_override: bytes | None = None,
 ) -> str:
     """Hash the archived and checked-out files, resolved packages, and build inputs."""
     # `_archive` stages the inputs from HEAD, while buildx reads the Dockerfile and its
     # ignore file from the checkout, so an uncommitted edit to either names a new image.
-    listed = _listed_inputs(image)
+    listed = _listed_inputs(image) if listed_override is None else listed_override
     dockerfile = image.dockerfile
     ignore = dockerfile.with_name(f"{dockerfile.name}.dockerignore")
     read = [path for path in (dockerfile, ignore) if path.exists()]
@@ -592,10 +1010,17 @@ def trusted_runner_source(source: str, head: str) -> bool:
         return False
 
 
-def recorded_build(
-    path: Path, repository: str, tag: str, head: str, runner_contract: str | None
-) -> tuple[str, str] | None:
-    """Find the digest and original source for these inputs in the verified record."""
+def _matched_record_row(
+    path: Path,
+    repository: str,
+    tag: str,
+    head: str,
+    runner_contract: str | None,
+    *,
+    hosted: HostedPair | None = None,
+    alembic_head: str | None = None,
+) -> dict[str, Any] | None:
+    """Return the single verified Build record row matching *tag*, or None."""
     try:
         rows = json.loads(path.read_text())
     except (OSError, ValueError):
@@ -621,7 +1046,64 @@ def recorded_build(
         or not trusted_runner_source(source, head)
     ):
         return None
-    return ref, source
+    if hosted is not None:
+        priv_source = row.get("build_private_commit")
+        if (
+            row.get("hosted_profile") != hosted.profile
+            or not isinstance(priv_source, str)
+            or not _HEX40.fullmatch(priv_source)
+        ):
+            return None
+        if alembic_head is not None and row.get("alembic_head") != alembic_head:
+            return None
+    elif row.get("hosted_profile") is not None:
+        return None
+    return row
+
+
+def recorded_build(
+    path: Path,
+    repository: str,
+    tag: str,
+    head: str,
+    runner_contract: str | None,
+    *,
+    hosted: HostedPair | None = None,
+    alembic_head: str | None = None,
+) -> tuple[str, str] | None:
+    """Find the digest and original source for these inputs in the verified record."""
+    row = _matched_record_row(
+        path,
+        repository,
+        tag,
+        head,
+        runner_contract,
+        hosted=hosted,
+        alembic_head=alembic_head,
+    )
+    if row is None:
+        return None
+    return str(row["ref"]), str(row["build_source"])
+
+
+def _stage_image(
+    image: HostedImage,
+    context: Path,
+    source_commit: str,
+    hosted: HostedPair | None,
+) -> None:
+    """Run *image*'s staging hook, forwarding paired metadata only when combined."""
+    if hosted is None:
+        image.stage(context)
+        return
+    if image.repository == "control-plane":
+        _stage_control_plane(context, source_commit=source_commit, hosted=hosted)
+    elif image.repository == "web":
+        _stage_web(context, source_commit=source_commit, hosted=hosted)
+    elif image.repository == "zero":
+        _stage_zero(context, source_commit=source_commit, hosted=hosted)
+    else:
+        image.stage(context)
 
 
 def prepare_debian_content(
@@ -631,10 +1113,14 @@ def prepare_debian_content(
     environment: Mapping[str, str],
     base_ref: str | None,
     apt_program: bytes,
+    *,
+    hosted: HostedPair | None = None,
 ) -> tuple[str | None, str | None, str | None, bool]:
     """Resolve the content version, package plan, runner contract and staged context."""
     apt_digest: str | None = None
     extra = {**environment}
+    if hosted is not None:
+        extra["hosted_profile"] = hosted.profile
     if image.apt_packages:
         try:
             apt_digest = apt_fingerprint(image, base_ref, apt_program)
@@ -653,16 +1139,22 @@ def prepare_debian_content(
         )
     if base_ref:
         extra["base"] = base_ref
-    staged = not image.inputs
+    staged = (not image.inputs) or (hosted is not None)
     if staged:
-        image.stage(context)
+        _stage_image(image, context, source_commit, hosted)
     runner_contract = None
     try:
-        if staged:
+        listed_override: bytes | None = None
+        if staged and not image.inputs:
             extra["context"], runner_contract = control_plane_context(
                 context, source_commit
             )
-        version = content_version(image, {}, extra=extra)
+        elif staged:
+            extra["context"] = _directory_digest(context)
+            listed_override = b""
+        version = content_version(
+            image, {}, extra=extra, listed_override=listed_override
+        )
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(
             f"{image.repository}: missing fingerprint; building ({exc})",
@@ -684,6 +1176,7 @@ def build_command(
     offered: Mapping[str, str] | None = None,
     apt_digest: str | None = None,
     base_ref: str | None = None,
+    hosted_profile: str | None = None,
 ) -> list[str]:
     """The buildx command for *image* at *tag*, and at *release* when given, pushing
     or loading it; each *offered* SHA-256 goes to the `apk fetch` step it names."""
@@ -721,6 +1214,8 @@ def build_command(
         command += ["--build-arg", "GE_APT_PACKAGES=" + " ".join(image.apt_packages)]
         if apt_digest:
             command += ["--build-arg", f"GE_APT_PLAN_SHA256={apt_digest}"]
+    if hosted_profile and image.repository == "control-plane":
+        command += ["--build-arg", f"GE_HOSTED_PROFILE={hosted_profile}"]
     environment = os.environ if build_environment is None else build_environment
     for name in image.build_args:
         if value := environment.get(name):
@@ -840,6 +1335,22 @@ def main(argv: list[str] | None = None) -> int:
         "--build-record", type=Path, help="verified previous Build record"
     )
     parser.add_argument("--base-ref", help="release base digest produced by this Build")
+    parser.add_argument(
+        "--hosted-dir",
+        type=Path,
+        default=None,
+        help="Optional private hosted checkout for combined images.",
+    )
+    parser.add_argument(
+        "--hosted-sha",
+        default=None,
+        help="Exact 40-hex commit SHA to stage from --hosted-dir.",
+    )
+    parser.add_argument(
+        "--hosted-profile",
+        default=None,
+        help="Hosted feature profile (default: production when --hosted-dir is set).",
+    )
     args = parser.parse_args(argv)
 
     image = IMAGES[args.image]
@@ -851,20 +1362,36 @@ def main(argv: list[str] | None = None) -> int:
         capture_output=True,
         text=True,
     ).stdout.strip()
-    repository = f"{args.registry}/{image.repository}"
-    commit_tag = f"{repository}:{args.image_version or source_commit[:12]}"
-    uses_commit_tag = bool(args.image_version or image.apt_packages or image.base)
-    # Review (Code 14) invalid: main's plugin-run already took this commit-tag fast
-    # return; a moved base changes its content tag (extra["base"]) so a Build rerun
-    # rebuilds derived images. Reuse is existing behavior, not a new deploy gate.
-    # Refusing first keeps a dirty build from reading the registry or package indexes.
     if not args.print_only:
         try:
             _refuse_if_dirty(allow_dirty=args.allow_dirty)
         except DirtyCheckout as exc:
             raise SystemExit(str(exc)) from exc
+    paired: HostedPair | None = None
+    if image.combined and args.hosted_dir is not None:
+        try:
+            paired = resolve_hosted_pair(
+                args.hosted_dir,
+                args.hosted_sha,
+                args.hosted_profile,
+                allow_dirty=args.allow_dirty,
+            )
+        except DirtyCheckout as exc:
+            raise SystemExit(str(exc)) from exc
+    repository = f"{args.registry}/{image.repository}"
+    default_version = (
+        f"{source_commit[:12]}-{paired.sha[:12]}"
+        if paired is not None
+        else source_commit[:12]
+    )
+    commit_tag = f"{repository}:{args.image_version or default_version}"
+    uses_commit_tag = bool(
+        args.image_version or image.apt_packages or image.base or paired is not None
+    )
+    # Never take the U-only commit-tag shortcut for a combined image (paired is set).
     if (
-        args.build_record is None
+        paired is None
+        and args.build_record is None
         and uses_commit_tag
         and args.reuse
         and not args.print_only
@@ -875,10 +1402,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     tag = commit_tag
     offered: dict[str, str] = {}
-    if image.inputs and not image.apt_packages:
+    if image.inputs and not image.apt_packages and paired is None:
         offered = offered_files(image)
         tag = f"{repository}:{content_version(image, offered)}"
-    if args.print_only:
+    if args.print_only and paired is None:
         print(json.dumps({"tag": tag, "dockerfile": str(image.dockerfile)}, indent=2))
         return 0
 
@@ -888,11 +1415,36 @@ def main(argv: list[str] | None = None) -> int:
         apt_digest = None
         base_ref = args.base_ref
         runner_contract = None
+        alembic_head: str | None = None
         staged = False
+        zero_listed: bytes | None = None
         apt_program = (
             (REPO_ROOT / _APT_PROGRAM).read_bytes() if image.apt_packages else b""
         )
         environment = {name: os.environ.get(name, "") for name in image.build_args}
+        if image.inputs and not image.apt_packages and paired is not None:
+            offered = offered_files(image)
+            _stage_image(image, context, source_commit, paired)
+            staged = True
+            zero_listed = _staged_inputs(context, image)
+            tag = f"{repository}:" + content_version(
+                image,
+                offered,
+                extra={"hosted_profile": paired.profile},
+                listed_override=zero_listed,
+            )
+            if args.print_only:
+                print(
+                    json.dumps(
+                        {"tag": tag, "dockerfile": str(image.dockerfile)}, indent=2
+                    )
+                )
+                return 0
+        elif args.print_only:
+            print(
+                json.dumps({"tag": tag, "dockerfile": str(image.dockerfile)}, indent=2)
+            )
+            return 0
         if (image.apt_packages or image.base) and push:
             if base_release := base_tag(image, commit_tag):
                 if base_ref is not None:
@@ -905,17 +1457,41 @@ def main(argv: list[str] | None = None) -> int:
                     base_ref = pushed_reference(base_release)
                 if base_ref is None:
                     raise SystemExit(f"{image.base} release digest is unavailable")
-            version, apt_digest, runner_contract, staged = prepare_debian_content(
-                image, context, source_commit, environment, base_ref, apt_program
-            )
+            if paired is None:
+                version, apt_digest, runner_contract, staged = prepare_debian_content(
+                    image, context, source_commit, environment, base_ref, apt_program
+                )
+            else:
+                version, apt_digest, runner_contract, staged = prepare_debian_content(
+                    image,
+                    context,
+                    source_commit,
+                    environment,
+                    base_ref,
+                    apt_program,
+                    hosted=paired,
+                )
             if version:
                 tag = f"{repository}:{version}"
+        if paired is not None and image.repository == "control-plane":
+            if not staged:
+                _stage_image(image, context, source_commit, paired)
+                staged = True
+            alembic_head = staged_alembic_head(
+                context / "app" / "services" / "api" / "migrations"
+            )
 
         release = commit_tag if tag != commit_tag and uses_commit_tag else None
-        record = None
+        matched_row: dict[str, Any] | None = None
         if args.reuse and args.build_record is not None and tag != commit_tag:
-            record = recorded_build(
-                args.build_record, repository, tag, source_commit, runner_contract
+            matched_row = _matched_record_row(
+                args.build_record,
+                repository,
+                tag,
+                source_commit,
+                runner_contract,
+                hosted=paired,
+                alembic_head=alembic_head,
             )
         # Build checks an independent record. Zero's standalone reuse predates it.
         legacy = (
@@ -924,7 +1500,7 @@ def main(argv: list[str] | None = None) -> int:
             and not image.base
             and (tag != commit_tag or not uses_commit_tag)
         )
-        if args.reuse and (record is not None or legacy):
+        if args.reuse and (matched_row is not None or legacy):
             try:
                 pushed = pushed_reference(tag)
             except (
@@ -942,7 +1518,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 pushed = None
                 tag, release = commit_tag, None
-            if pushed is not None and (legacy or (record and pushed == record[0])):
+            if pushed is not None and (
+                legacy or (matched_row is not None and pushed == matched_row["ref"])
+            ):
                 if release:
                     add_tag(pushed, release)
                 print(f"reused {pushed}")
@@ -951,13 +1529,24 @@ def main(argv: list[str] | None = None) -> int:
                     tag,
                     pushed,
                     source_commit,
-                    build_source=record[1] if record else source_commit,
+                    build_source=(
+                        str(matched_row["build_source"])
+                        if matched_row is not None
+                        else source_commit
+                    ),
                     runner_contract=runner_contract,
+                    paired=paired,
+                    build_private_commit=(
+                        str(matched_row["build_private_commit"])
+                        if matched_row is not None and paired is not None
+                        else None
+                    ),
+                    alembic_head=alembic_head,
                 )
                 return 0
 
         if not staged:
-            image.stage(context)
+            _stage_image(image, context, source_commit, paired)
         if image.apt_packages:
             apt_target = context / _APT_PROGRAM
             apt_target.parent.mkdir(parents=True, exist_ok=True)
@@ -976,6 +1565,7 @@ def main(argv: list[str] | None = None) -> int:
                 apt_digest=apt_digest,
                 base_ref=base_ref,
                 build_environment=environment,
+                hosted_profile=paired.profile if paired is not None else None,
             )
             print(shlex.join(command), flush=True)
             if sys.stderr.isatty():
@@ -990,7 +1580,12 @@ def main(argv: list[str] | None = None) -> int:
         # on a retry loop (Code rule 12); a loop would re-read Alpine's index until it
         # settled, which is the polling Code rule 10 forbids.
         if status != 0 and offered and (again := offered_files(image)) != offered:
-            tag = f"{repository}:{content_version(image, again)}"
+            extra_zero = (
+                {"hosted_profile": paired.profile} if paired is not None else None
+            )
+            tag = f"{repository}:" + content_version(
+                image, again, extra=extra_zero, listed_override=zero_listed
+            )
             print(
                 f"Alpine served new files during the build; building {tag}", flush=True
             )
@@ -1006,7 +1601,15 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"pushed {tag} but buildx reported no digest")
         print(f"pushed {pushed}")
         drop_older_local_copies(tag, displaced)
-        _print_record(args, tag, pushed, source_commit, runner_contract=runner_contract)
+        _print_record(
+            args,
+            tag,
+            pushed,
+            source_commit,
+            runner_contract=runner_contract,
+            paired=paired,
+            alembic_head=alembic_head,
+        )
     return 0
 
 
@@ -1018,6 +1621,9 @@ def _print_record(
     *,
     build_source: str | None = None,
     runner_contract: str | None = None,
+    paired: HostedPair | None = None,
+    build_private_commit: str | None = None,
+    alembic_head: str | None = None,
 ) -> None:
     """Print the release result and retain provenance in Build mode."""
     if args.json:
@@ -1027,6 +1633,13 @@ def _print_record(
             row["build_source"] = build_source or commit
             if runner_contract is not None:
                 row["runner_contract"] = runner_contract
+        if paired is not None:
+            row["private_commit"] = paired.sha
+            row["hosted_profile"] = paired.profile
+            if args.build_record is not None:
+                row["build_private_commit"] = build_private_commit or paired.sha
+            if alembic_head is not None:
+                row["alembic_head"] = alembic_head
         print(json.dumps(row))
 
 
