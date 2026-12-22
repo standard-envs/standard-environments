@@ -97,3 +97,10 @@
   status: pass
   method: "Reread the staging-delete paragraph against main_vm.tf cas_staging_delete (line 93), main_vm_plugin_run_cleanup (line 116) and main_vm_workflow_batch_cleanup (line 133), and infra/gcpbatch/main.tf worker_plugin_run_cleanup (line 367). Other sections not reread."
   details: "The paragraph names three delete scopes for these accounts: staging/, plugin-runs/ and users/<owner>/workflows/, and names the worker account's separate plugin-runs/ grant."
+- note: "okf/runbooks/main-vm.md"
+  by: "grok/sta-1206-cas-users-delete"
+  at: "2026-12-22T01:55:54.742313Z"
+  kind: reread
+  status: pass
+  method: "Reread the workflow-batch grant sentence (lines 284-287) against main_vm.tf main_vm_workflow_batch_cleanup: startsWith objects/users/, extract of /objects/users/{owner}/workflows/ non-empty, and that extract equal to extract of /objects/users/{owner}/. The rest of the runbook was not re-read."
+  details: "The condition now compares two extracts so the owner must be one path segment, and the runbook sentence says so."

@@ -128,8 +128,8 @@ resource "google_storage_bucket_iam_member" "main_vm_plugin_run_cleanup" {
 }
 
 # API confirmation deletes live workflow batches under users/<owner>/workflows/.
-# extract() lets {owner} span slashes, so users/a/b/workflows/ would match too. The server
-# starts every users/ name with users/<owner UUID>/workflows/, so no such name exists.
+# The two extracts are equal only when {owner} holds no slash: extract() stops at the
+# first suffix, so users/a/b/workflows/ gives "a/b" against "a" and is refused.
 resource "google_storage_bucket_iam_member" "main_vm_workflow_batch_cleanup" {
   for_each = merge(
     { for name in local.main_vm : name => local.runtime_sa_member },
@@ -143,6 +143,7 @@ resource "google_storage_bucket_iam_member" "main_vm_workflow_batch_cleanup" {
     expression = join(" && ", [
       "resource.name.startsWith(\"projects/_/buckets/${var.project_id}-cas/objects/users/\")",
       "resource.name.extract(\"/objects/users/{owner}/workflows/\") != \"\"",
+      "resource.name.extract(\"/objects/users/{owner}/workflows/\") == resource.name.extract(\"/objects/users/{owner}/\")",
     ])
   }
 }
