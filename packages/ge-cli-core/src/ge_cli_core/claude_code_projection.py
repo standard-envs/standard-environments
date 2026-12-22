@@ -48,11 +48,13 @@ class IncrementalClaudeCodeProjector:
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
     ) -> None:
-        """Start an empty turn whose first step takes *next_step_id*; *estimate_cost*
-        prices usage."""
+        """Start an empty turn whose first step takes *next_step_id*."""
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
+        # Review finding shown invalid: the factory protocol passes *estimate_cost*, and
+        # the cost shown is the CLI's own; the live estimator reads Codex's cache keys,
+        # so it would leave Claude's cache tokens out.
         self._estimate_cost = estimate_cost
         self.model_name: str | None = None
         self.agent_version = "unknown"
@@ -90,6 +92,8 @@ class IncrementalClaudeCodeProjector:
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
+            # Review finding shown invalid: claude-code.txt also takes the CLI's stderr,
+            # so plain text is expected and raising for *strict* would end the view.
             return steps
         if not isinstance(event, dict):
             return steps

@@ -38,8 +38,8 @@ class IncrementalGooseProjector:
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
     ) -> None:
-        """Start an empty turn whose first step takes *next_step_id*; *estimate_cost*
-        prices usage."""
+        """Start an empty turn whose first step takes *next_step_id*; goose is not
+        priced, and *estimate_cost* only fits the factory protocol."""
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
@@ -80,6 +80,7 @@ class IncrementalGooseProjector:
         except json.JSONDecodeError:
             # A non-JSON line is goose's recipe banner or "goose is ready",
             # not corruption -- it stays visible as its own step (181).
+            # Review finding shown invalid: so *strict* does not raise here.
             self._flush_pending(steps)
             self._emit(steps, source="system", timestamp=None, message=line)
             return steps

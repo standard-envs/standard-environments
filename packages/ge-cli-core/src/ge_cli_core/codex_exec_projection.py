@@ -68,7 +68,9 @@ class IncrementalCodexExecProjector:
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
-            return steps  # codex prints its banner and warnings as plain text
+            # Review finding shown invalid: codex prints its banner and warnings as
+            # plain text, so *strict* does not raise; only its rollout file must parse.
+            return steps
         if not isinstance(event, dict):
             return steps
         kind = event.get("type")
