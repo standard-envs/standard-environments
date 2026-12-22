@@ -261,11 +261,11 @@ def _scripted(*scripts: str) -> dict[str, Any]:
 
 
 class _CountSession:
-    """A session answering the correction's two reads, in the order things happened."""
+    """A session answering the correction's reads, in the order things happened."""
 
-    def __init__(self, families: list[Any], traces: list[Any]) -> None:
-        """Hold the families found and the stored traces read under their locks."""
-        self.families, self.traces = families, traces
+    def __init__(self, families: list[Any], traces: list[list[Any]]) -> None:
+        """Hold the families found and the stored traces each commit reads."""
+        self.families, self.traces = families, iter(traces)
         self.log: list[tuple[str, Any]] = []
 
     @asynccontextmanager
@@ -280,22 +280,23 @@ class _CountSession:
         return Rows(self.families)
 
     async def stream(self, statement: Any) -> Any:
-        """Answer the read of stored traces."""
+        """Answer one commit's read of stored traces."""
         self.log.append(("traces", None))
+        traces = next(self.traces)
 
         async def rows():
             """Each trace row in turn."""
-            for row in self.traces:
+            for row in traces:
                 yield row
 
         return rows()
 
 
 async def _corrected(
-    monkeypatch: pytest.MonkeyPatch, families: list[Any], traces: list[Any]
+    monkeypatch: pytest.MonkeyPatch, families: list[Any], *traces: list[Any]
 ) -> tuple[int, list[tuple[str, Any]]]:
     """What the correction returns and, in order, what it read, locked and wrote."""
-    session = _CountSession(families, traces)
+    session = _CountSession(families, [*traces])
 
     def noted(step: str):
         """A stand-in noting the families *step* was given."""
@@ -367,9 +368,34 @@ async def test_a_start_with_every_call_counted_locks_and_marks_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """The second start finds no family, so it takes no lock and marks no board."""
-    written, log = await _corrected(monkeypatch, [], [])
+    written, log = await _corrected(monkeypatch, [])
     assert written == 0
-    assert [step for step, _ in log] == ["families", "commit"]
+    assert [step for step, _ in log] == ["families"]
+
+
+async def test_the_correction_frees_each_batch_of_families_before_the_next(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Each batch commits its counts and marks its own boards before the next is locked,
+    so a family another projection holds keeps no other batch's families waiting."""
+    monkeypatch.setattr(board_inputs, "FAMILIES_PER_COMMIT", 2)
+    families = [("org", "a"), ("org", "b"), ("org", "c")]
+    script = _scripted('await tools.exec_command({cmd:"ls"});')
+    written, log = await _corrected(
+        monkeypatch,
+        families,
+        [(UUID(int=1), "codex", script), (UUID(int=2), "codex", script)],
+        [(UUID(int=3), "codex", script)],
+    )
+    assert written == 6
+    assert [entry for entry in log if entry[0] in ("lock", "mark", "commit")] == [
+        ("lock", families[:2]),
+        ("mark", families[:2]),
+        ("commit", None),
+        ("lock", families[2:]),
+        ("mark", families[2:]),
+        ("commit", None),
+    ]
 
 
 async def test_a_trace_another_writer_replaced_writes_and_marks_nothing(

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
+from itertools import batched
 from typing import Any
 from uuid import UUID
 
@@ -45,6 +46,8 @@ logger = logging.getLogger(__name__)
 #: Rows one backfill commit writes; the stored inputs are small, so a few hundred.
 OUTCOMES_PER_COMMIT = 200
 ROOTS_PER_COMMIT = 20
+#: Families, not rows: about ten counts each on production (2026-12-22).
+FAMILIES_PER_COMMIT = 50
 
 
 #: Agent-phase failure codes that say the task's image never came up, so no agent ran.
@@ -352,13 +355,17 @@ async def _backfill_call_counts(sessions: async_sessionmaker[AsyncSession]) -> i
     from ge_api.services.score_projection import _write_projection
 
     servers, calls = (sa.orm.aliased(TrialMetricValue) for _ in range(2))
+    # Review findings (misses trials, trusts an outdated trace, never empties) do not
+    # hold: a trace that ran a script stores its servers, and the projector drops them
+    # with an outdated trace. Read-only on production (2026-12-22): all 5,022 trials
+    # found have a current trace, and none outside them had a wrong count.
     uncounted = sa.and_(
         servers.metric_key == "mcp_servers_used",
         ~sa.exists().where(
             calls.trial_id == servers.trial_id, calls.metric_key == "mcp_calls"
         ),
     )
-    async with sessions() as session, session.begin():
+    async with sessions() as session:
         found = await session.execute(
             sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
             .distinct()
@@ -366,41 +373,46 @@ async def _backfill_call_counts(sessions: async_sessionmaker[AsyncSession]) -> i
             .where(uncounted)
         )
         families = [(org, name) for org, name in found]
-        if not families:
-            return 0
-        # A projection writes under this lock, so neither overwrites a newer count.
-        await lock_families(session, families)
-        traces = await session.stream(
-            sa.select(Trial.trial_id, Trial.agent_name, TrialMetricProjection.document)
-            .join(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
-            .join(servers, servers.trial_id == Trial.trial_id)
-            .join(
-                TrialMetricProjection, TrialMetricProjection.trial_id == Trial.trial_id
+    written = 0
+    for batch in batched(families, FAMILIES_PER_COMMIT):
+        async with sessions() as session, session.begin():
+            # A projection writes under this lock, so neither overwrites a newer count.
+            await lock_families(session, batch)
+            traces = await session.stream(
+                sa.select(
+                    Trial.trial_id, Trial.agent_name, TrialMetricProjection.document
+                )
+                .join(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
+                .join(servers, servers.trial_id == Trial.trial_id)
+                .join(
+                    TrialMetricProjection,
+                    TrialMetricProjection.trial_id == Trial.trial_id,
+                )
+                .where(
+                    uncounted,
+                    in_arrays(
+                        (TrialOutcome.task_org, TrialOutcome.task_name),
+                        text_array(org for org, _ in batch),
+                        text_array(name for _, name in batch),
+                    ),
+                )
+                .execution_options(yield_per=100)
             )
-            .where(
-                uncounted,
-                in_arrays(
-                    (TrialOutcome.task_org, TrialOutcome.task_name),
-                    text_array(org for org, _ in families),
-                    text_array(name for _, name in families),
-                ),
-            )
-            .execution_options(yield_per=100)
-        )
-        rows: dict[tuple[UUID, str], dict[str, Any]] = {}
-        async for trial_id, harness, document in traces:
-            counted = extract_metrics(
-                TrialMetricInput(agent_name=harness, trace=document)
-            )
-            for key in counted.keys() & {"tool_calls", "mcp_calls"}:
-                rows[(trial_id, key)] = {
-                    "trial_id": trial_id,
-                    "metric_key": key,
-                    "value": counted[key].value,
-                    "complete": counted[key].complete,
-                }
-        if rows:
-            await _write_projection(session, TrialMetricValue, rows)
-            # The start pass asks for every marked board's rebuild when it ends.
-            await mark_family_boards(session, families)
-        return len(rows)
+            rows: dict[tuple[UUID, str], dict[str, Any]] = {}
+            async for trial_id, harness, document in traces:
+                counted = extract_metrics(
+                    TrialMetricInput(agent_name=harness, trace=document)
+                )
+                for key in counted.keys() & {"tool_calls", "mcp_calls"}:
+                    rows[(trial_id, key)] = {
+                        "trial_id": trial_id,
+                        "metric_key": key,
+                        "value": counted[key].value,
+                        "complete": counted[key].complete,
+                    }
+            if rows:
+                await _write_projection(session, TrialMetricValue, rows)
+                # The start pass asks for every marked board's rebuild when it ends.
+                await mark_family_boards(session, batch)
+                written += len(rows)
+    return written

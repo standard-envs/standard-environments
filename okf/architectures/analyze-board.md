@@ -2260,13 +2260,12 @@ the family's next change or a worker restart.
 The backfill's last step corrects stored call counts (`_backfill_call_counts`, STA-1232). A
 trial stored with `mcp_servers_used` and no `mcp_calls` was counted before 2026-12-22, when a
 script was one tool call and its MCP calls were unknown (5,022 trials in 962 families on
-production, all Codex; Tool calls was short on 2,274 of them). In one transaction it takes those
-families' score locks, reads their stored traces, writes both measures as the registry now
-counts them, and marks every board counting one of the families. No trajectory file is read again
-and no family is re-projected. A corrected trial no longer matches, so a later start writes nothing; one
-an older worker projects after the pass is corrected, and its boards marked, at the next start.
-On a scratch Postgres with as many trials and families it took 1.6 to 4.3 s, and 35 to 50 ms once
-none was left.
+production, all Codex; Tool calls was short on 2,274 of them). Fifty families a commit
+(`FAMILIES_PER_COMMIT`), it takes their score locks, reads their stored traces, writes both measures
+as the registry now counts them and, unlike the steps before it, marks every board counting one of
+those families. No trajectory file is read again and no family is re-projected. A corrected trial no
+longer matches, so a later start writes nothing; one an older worker projects after the pass is
+corrected, and its boards marked, at the next start.
 
 A scored trial changes no board in its own transaction: the drain marks, and the owner's
 rebuild pass builds. While the trial's run still has a job going, the mark is a `score`

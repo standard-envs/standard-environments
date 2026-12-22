@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched both notes for tool_calls, mcp, tool mix, tools called, read share and behaviour: no line names what this change edits. Neither note was read through."
   details: "Named only because analyze-board.md and metric_registry.py changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1232-one-tool-count"
+  at: "2026-12-22T04:46:34.167414Z"
+  kind: reread
+  status: pass
+  method: "Read the start-up correction paragraph after editing it, against _backfill_call_counts and FAMILIES_PER_COMMIT in board_inputs.py and the delete of values a projection no longer has in score_projection.py. The rest of the note was not re-read."
+  details: "The correction commits fifty families at a time and marks their boards in the same commit."
