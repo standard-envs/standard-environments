@@ -158,7 +158,7 @@ def _flush_end_pending(
             state.write_state(meta_path, meta)
         return
     try:
-        lead.end(target, whole_run=True)
+        lead.end(target, whole_run=True, cleanup=False)
     except UploadFailed as exc:
         lead.error(exc)
         if exc.status not in _PERMANENT_REFUSALS:

@@ -2147,3 +2147,91 @@ def test_grok_run2_off_hook_uses_shared_send_lock(
     ]
     assert run2_msgs == ["r2 pub", "a2 pub", "r2 after", "a2 after"]
     assert "r2 secret" not in json.dumps(platform.batches)
+
+
+def test_grok_end_pending_does_not_delete_run2_tool_result(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deferred done end on Run 1 must not delete Run 2 tool results before send."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    now = [1_766_480_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    runner = CliRunner()
+    path = _grok_log(root, "grok-ep")
+
+    # Turn 1 fails to send (offline), so done gets 404 and records end_pending=True.
+    upload(_grok_event("user_prompt_submit", "grok-ep", now[0]), cli="grok")
+    path.write_text(
+        _grok_rec("user", [{"type": "text", "text": "ep job 1"}])
+        + _grok_rec("assistant", [{"type": "text", "text": "ep ans 1"}])
+    )
+    platform.next_batch_status.append(httpx.ConnectError("offline"))
+    upload(
+        _grok_event("stop", "grok-ep", now[0] + 1, path, reason="end_turn"),
+        cli="grok",
+    )
+    now[0] += 2
+    monkeypatch.setenv("GROK_SESSION_ID", "grok-ep")
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    # Prompt 2 + tool call arrive while still offline, saving Run 2's tool result.
+    now[0] += 2
+    platform.next_batch_status.append(httpx.ConnectError("offline"))
+    upload(_grok_event("user_prompt_submit", "grok-ep", now[0]), cli="grok")
+    with path.open("a") as handle:
+        handle.write(
+            _grok_rec("user", [{"type": "text", "text": "ep job 2"}])
+            + _grok_rec(
+                "assistant",
+                [
+                    {"type": "text", "text": "ep tool"},
+                    {"type": "tool_use", "id": "ep-c2", "name": "Shell", "input": {}},
+                ],
+            )
+        )
+    platform.next_batch_status.append(httpx.ConnectError("offline"))
+    upload(
+        _grok_event(
+            "post_tool_use",
+            "grok-ep",
+            now[0] + 1,
+            path,
+            toolUseId="ep-c2",
+            toolResult="kept-across-end-pending",
+        ),
+        cli="grok",
+    )
+
+    # Server recovers on Stop: Run 1 flushes and sends deferred /end, then Run 2 sends.
+    upload(
+        _grok_event("stop", "grok-ep", now[0] + 2, path, reason="end_turn"),
+        cli="grok",
+    )
+    run2 = [b for b in platform.batches if b["run"] == "grok-ep-2"]
+    assert run2 and run2[0]["batch"] == 1
+    assert (
+        run2[-1]["steps"][-1]["observation"]["results"][0]["content"]
+        == "kept-across-end-pending"
+    )
+    # Leftover unjoined results are still cleaned up when the CLI session ends.
+    upload(
+        _grok_event(
+            "post_tool_use",
+            "grok-ep",
+            now[0] + 3,
+            path,
+            toolUseId="ep-orphan",
+            toolResult="stray",
+        ),
+        cli="grok",
+    )
+    [(meta_path, _)] = state.leads(root, WORKFLOW)
+    results_dir = state.lead_folder(meta_path) / "results"
+    assert list(results_dir.glob("*.json"))
+    upload(
+        _grok_event("session_end", "grok-ep", now[0] + 4, path, reason="shutdown"),
+        cli="grok",
+    )
+    assert not list(results_dir.glob("*.json")) if results_dir.exists() else True

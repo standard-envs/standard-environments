@@ -160,7 +160,9 @@ class Session:
             if exc.status not in (413, 422):
                 raise
 
-    def end(self, target: Destination, *, whole_run: bool = False) -> None:
+    def end(
+        self, target: Destination, *, whole_run: bool = False, cleanup: bool = True
+    ) -> None:
         """End a session or its implicit run after the final batches."""
         body = target.run.copy()
         if not whole_run:
@@ -170,7 +172,7 @@ class Session:
             raise _refused("end", response.status_code)
         if not self.row.get("pending"):
             self.save(last_error=None)
-            if target.cli.on_ended is not None:
+            if cleanup and target.cli.on_ended is not None:
                 target.cli.on_ended(self)
 
     def recover_receipt(self, target: Destination) -> tuple[int, int, bool]:
