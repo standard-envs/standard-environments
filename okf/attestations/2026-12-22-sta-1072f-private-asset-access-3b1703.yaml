@@ -33,3 +33,10 @@
   status: pass
   method: "Compared the private grant decision and rollout step 4 to job_identities.tf from line 102, the project lookup in main.tf and the IAM guard in test_run_bucket_access.py. Other rollout steps and live policies were outside this check."
   details: "Each grant requires a validated allowlisted bucket outside the reserved set with a matching project number and uniform access. Operators check privacy and inherited access. Object names determine IAM scope. Generation and checksum checks cover input format."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "codex/sta-1072f-private-asset-access"
+  at: "2026-12-22T22:53:48.062167Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the generation paragraph against job_identities.tf lines 171\u2013180 and the maximum and overflow cases in team_private_assets.tftest.hcl. No other section was reread in this check."
+  details: "Generation values must fit a positive signed int64 for both grant types. Prefix grants can still omit the field."

@@ -84,9 +84,9 @@ Terraform creates no project-level binding for it. Set
 `retain_team_private_asset_reader_role` (default `false`) to keep the role ID
 between grants.
 
-Exact objects require a positive decimal generation of up to 19 digits without
-leading zeros and a `sha256:` checksum with 64 lowercase hex digits. Prefix
-grants may omit either field. Terraform checks their format when supplied.
+Exact objects require a decimal generation from 1 through 9223372036854775807
+without leading zeros and a `sha256:` checksum with 64 lowercase hex digits.
+Prefix grants may omit either field. Supplied values follow the same rules.
 IAM matches object names alone, so changing this metadata leaves the binding
 unchanged. The VM bootstrap does not yet verify either field at download.
 

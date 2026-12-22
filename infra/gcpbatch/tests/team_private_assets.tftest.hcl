@@ -594,6 +594,75 @@ run "private_asset_rejects_overlong_generation" {
   expect_failures = [var.team_private_asset_grants]
 }
 
+run "private_asset_accepts_maximum_generation" {
+  command = plan
+
+  variables {
+    team_private_asset_buckets = ["synthetic-team-assets"]
+    job_identity_canaries      = ["11111111-1111-4111-8111-111111111111"]
+    team_private_asset_grants = {
+      team-alpha = {
+        job_id        = "11111111-1111-4111-8111-111111111111"
+        bucket        = "synthetic-team-assets"
+        object_prefix = "releases/team-alpha/manifest.json"
+        generation    = "9223372036854775807"
+        checksum      = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+      team-beta = {
+        job_id        = "11111111-1111-4111-8111-111111111111"
+        bucket        = "synthetic-team-assets"
+        object_prefix = "releases/team-beta/"
+        generation    = "9223372036854775807"
+      }
+    }
+  }
+
+  assert {
+    condition     = length(google_storage_bucket_iam_member.team_private_asset_read) == 2
+    error_message = "The largest GCS generation must be valid on exact objects and prefixes."
+  }
+}
+
+run "private_asset_rejects_generation_above_int64" {
+  command = plan
+
+  variables {
+    team_private_asset_buckets = ["synthetic-team-assets"]
+    job_identity_canaries      = ["11111111-1111-4111-8111-111111111111"]
+    team_private_asset_grants = {
+      team-alpha = {
+        job_id        = "11111111-1111-4111-8111-111111111111"
+        bucket        = "synthetic-team-assets"
+        object_prefix = "releases/team-alpha/manifest.json"
+        generation    = "9223372036854775808"
+        checksum      = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  }
+
+  expect_failures = [var.team_private_asset_grants]
+}
+
+run "private_asset_rejects_prefix_generation_above_int64" {
+  command = plan
+
+  variables {
+    team_private_asset_buckets = ["synthetic-team-assets"]
+    job_identity_canaries      = ["11111111-1111-4111-8111-111111111111"]
+    team_private_asset_grants = {
+      team-alpha = {
+        job_id        = "11111111-1111-4111-8111-111111111111"
+        bucket        = "synthetic-team-assets"
+        object_prefix = "releases/team-alpha/"
+        generation    = "9223372036854775808"
+        checksum      = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  }
+
+  expect_failures = [var.team_private_asset_grants]
+}
+
 run "private_asset_rejects_unlisted_bucket" {
   command = plan
 

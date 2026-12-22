@@ -168,15 +168,15 @@ variable "team_private_asset_grants" {
     ])
     error_message = "Each private asset object_prefix must be a safe relative object path without empty or dot segments, wildcards or CEL characters."
   }
-  # GCS object generation is an int64; canonical positive decimal is at most 19 digits.
+  # GCS generations are signed int64 values. On 2026-12-22 the digit check accepted 9223372036854775808.
   validation {
     condition = alltrue([
       for asset in values(var.team_private_asset_grants) :
-      endswith(asset.object_prefix, "/")
-      ? (asset.generation == null || can(regex("^[1-9][0-9]{0,18}$", asset.generation)))
-      : (asset.generation != null && can(regex("^[1-9][0-9]{0,18}$", asset.generation)))
+      asset.generation == null
+      ? endswith(asset.object_prefix, "/")
+      : try(tonumber(regex("^[1-9][0-9]{0,18}$", asset.generation)) <= 9223372036854775807, false)
     ])
-    error_message = "Each exact-object private asset grant (object_prefix with no trailing /) needs a canonical positive GCS generation string (at most 19 digits); add a trailing / for a prefix grant that may omit it."
+    error_message = "Use a decimal GCS generation from 1 through 9223372036854775807 without leading zeros. Only a trailing-slash prefix may omit the generation."
   }
   # SHA-256 is 32 bytes, so its lowercase hex digest is 64 characters.
   validation {
