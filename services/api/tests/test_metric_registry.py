@@ -650,6 +650,39 @@ def test_a_sed_that_can_write_or_a_broken_line_stays_a_run(command):
     assert values["share_run"] == (1.0, True)
 
 
+@pytest.mark.parametrize(
+    "script",
+    [
+        "sed -n '1p;w out' file",
+        "sed -n '1p;e touch x' file",
+        "sed -n '1p\nw out' file",
+    ],
+)
+def test_a_sed_script_that_writes_after_a_print_stays_a_run(script):
+    """A `w` or `e` after a `;` or newline inside the script writes, so it stays
+    a run even though the script also prints."""
+    trace = _trace("claude-code", ("Bash", {"command": script}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    ("wrapped", "expected"),
+    [
+        ("timeout 5 cat a.py", "read"),
+        ("FOO=1 cat a.py", "read"),
+        ("if true; then cat a.py; fi", "run"),
+        ("cd src && rg 'a|b' file", "search"),
+    ],
+)
+def test_a_wrapper_or_assignment_before_a_read_still_reads(wrapped, expected):
+    """A launch wrapper, an assignment or a shell keyword before a read does not
+    make the call a run."""
+    trace = _trace("claude-code", ("Bash", {"command": wrapped}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values[f"share_{expected}"] == (1.0, True)
+
+
 def _steps_trace(agent: str, *steps: dict[str, Any]) -> dict[str, Any]:
     """The projection of agent steps shaped as the prod survey of 2026-10-21 found."""
     return compact_trajectory(

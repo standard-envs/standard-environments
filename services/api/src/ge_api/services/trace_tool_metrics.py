@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
+from ge_api.services._shell_scan import command_words
 from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY
 
 MAX_TOOL_KEY_BYTES = 256
@@ -352,9 +353,8 @@ _WRITING_FLAGS: dict[str, frozenset[str]] = {
 #: A lone `&` starts a command the program split misses, so the call stays a run.
 #: Substitutions (`$(…)`, backticks, `<(…)`) also run commands the split misses.
 _HIDDEN_COMMAND = re.compile(r"(?<![&>|])&(?![&>])|\$\(|`|<\(")
-#: A sed command that writes a file (`w`, `W`) or runs a command (`e`).
-_SED_WRITES = re.compile(r"(?:^|[\n;{}])[0-9,$.]*[wWe]")
 #: What a print-only `sed -n` script may hold: an address and `p`, `l`, `=` or `q`.
+#: A `w`, `W` or `e` in the script fails this, so the call stays a run.
 _SED_PRINTS = re.compile(r"[0-9$,]*\s*[plq=]")
 
 
@@ -376,23 +376,38 @@ def _sed_prints_only(words: list[str]) -> bool:
         else:
             scripts.append(word)
             break
-    if not scripts or not all(_SED_PRINTS.fullmatch(s) for s in scripts):
-        return False
-    return all(_SED_WRITES.search(s) is None for s in scripts)
+    return bool(scripts) and all(_SED_PRINTS.fullmatch(s) for s in scripts)
 
 
 def shell_class(line: str) -> str | None:
     """ "read" or "search" when every program in the line only reads or searches and
     nothing redirects into a file; otherwise None, and the call stays a run."""
-    from ge_api.services._shell_scan import scan_commands
-
     if ">" in _HARMLESS_REDIRECT.sub("", line) or _HIDDEN_COMMAND.search(line):
         return None
-    parsed = scan_commands(line)
+    parsed = command_words(line)
     if parsed is None:
         return None
     classes = []
-    for program, words in parsed:
+    for words in parsed:
+        keywords = {
+            "if",
+            "then",
+            "else",
+            "elif",
+            "fi",
+            "for",
+            "while",
+            "until",
+            "do",
+            "done",
+            "case",
+            "esac",
+            "{",
+            "}",
+        }
+        if all(word in keywords for word in words):
+            continue
+        program = shell_program(" ".join(words))
         flags = _WRITING_FLAGS.get(program, frozenset())
         if any(word.split("=")[0] in flags for word in words):
             return None

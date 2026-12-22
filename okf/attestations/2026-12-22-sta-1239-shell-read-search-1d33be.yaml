@@ -1,14 +1,7 @@
-- note: "okf/architectures/prepared-display-reads.md"
-  by: "agent8/sta-1239-shell-read-search"
-  at: "2026-12-22T21:30:20.286555Z"
-  kind: reread
-  status: pass
-  method: "re-read both notes against the diff: prepared-display-reads.md lines 120-133 and worker-loop.md lines 2055-2062, plus trace_metrics.py EXTRACTOR_VERSION and trace_tool_metrics.py shell_class"
-  details: "EXTRACTOR_VERSION 10 reclassifies quoted pipes and print-only sed; the display note records that this version is separate from the display projection"
 - note: "okf/runbooks/worker-loop.md"
   by: "agent8/sta-1239-shell-read-search"
-  at: "2026-12-22T21:30:20.286555Z"
+  at: "2026-12-22T21:39:23.797010Z"
   kind: reread
   status: pass
-  method: "re-read both notes against the diff: prepared-display-reads.md lines 120-133 and worker-loop.md lines 2055-2062, plus trace_metrics.py EXTRACTOR_VERSION and trace_tool_metrics.py shell_class"
-  details: "EXTRACTOR_VERSION 10 reclassifies quoted pipes and print-only sed; the display note records that this version is separate from the display projection"
+  method: "re-read worker-loop.md lines 2055-2062 against trace_metrics.py EXTRACTOR_VERSION and trace_tool_metrics.py shell_class"
+  details: "EXTRACTOR_VERSION 10 reclassifies a pipe inside quotes and a print-only sed -n"
