@@ -832,6 +832,9 @@ async def benchmark_opening_group(
 ) -> UUID | None:
     """The benchmark group Analyze opens when the stored summary does not answer this
     viewer, under the board read's own trial and run rules."""
+    # Review finding (the judge pairing is not checked) shown invalid: the one pairing
+    # joins every group's board check, so an unreadable one refuses them all, and null
+    # for that would tell the viewer a hidden group has results.
     return await _live_opening_group(
         session,
         AnalyzeGroupStats,

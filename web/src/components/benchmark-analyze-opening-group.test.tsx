@@ -1,6 +1,6 @@
 import { DATASET_GROUPS, FIRST, groupsResponse, mount, synced } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { fetchAnalyzeBoardStatus } from "@/data/analyze-board";
@@ -158,6 +158,87 @@ it("opens the next group named once the opened one is gone from the list", async
   await act(async () => { await client.invalidateQueries(); });
   await waitFor(async () => expect(await selector()).toHaveValue(EMPTY.group_id));
   expect(screen.queryByRole("button", { name: "Show available groups" })).not.toBeInTheDocument();
+});
+
+it.each(KINDS)("opens the only %s group, which its list need not name", async (kind) => {
+  serve(null, [OWN]);
+  visit();
+  mount(kind);
+  await waitFor(() => expect(boardGroups()).toEqual([OWN.group_id]));
+  expect(await selector()).toHaveValue(OWN.group_id);
+});
+
+/** One visit on *opens* or the first group, then the list as another session left it. */
+async function relist(kind: typeof KINDS[number], opens: string | null, groups: typeof GROUPS, next: string | null) {
+  serve(opens);
+  visit();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  mount(kind, client);
+  await waitFor(() => expect(boardGroups()).toEqual([EMPTY.group_id]));
+  serve(next, groups);
+  await act(async () => { await client.invalidateQueries(); });
+}
+
+it.each(KINDS.flatMap((kind) => [[kind, EMPTY.group_id], [kind, null]] as const))("opens the %s group named once the first one is gone, having opened it for %s", async (kind, opens) => {
+  await relist(kind, opens, [OWN, THIRD], THIRD.group_id);
+  await waitFor(async () => expect(await selector()).toHaveValue(THIRD.group_id));
+  expect(boardGroups()).not.toContain(OWN.group_id);
+});
+
+it.each(KINDS)("stays on the %s group it opened when another is listed before it", async (kind) => {
+  await relist(kind, EMPTY.group_id, [THIRD, EMPTY, OWN], THIRD.group_id);
+  expect(listReads().length).toBeGreaterThan(1);
+  expect(await selector()).toHaveValue(EMPTY.group_id);
+  expect(boardGroups()).not.toContain(THIRD.group_id);
+});
+
+it.each([["REST", false], ["Zero", true]] as const)("asks %s for no second page when the group it opened becomes the first listed", async (_source, zero) => {
+  const replica = pageReplica((args) => pageRow(args, { total: 81, calculation: args.groupId ? 2 : 1 }));
+  if (zero) { vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test"); synced.zero = replica; }
+  serve(OWN.group_id);
+  visit();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  mount("custom", client);
+  await waitFor(() => expect(boardGroups()).toEqual([OWN.group_id]));
+  /** The pages and boards asked for so far, over REST and from the replica. */
+  const pages = () => [openedGroups().length, replica.requests.length, boardGroups().length];
+  const before = pages();
+  serve(OWN.group_id, [OWN, THIRD]);
+  await act(async () => { await client.invalidateQueries({ predicate: (query) => query.queryKey.includes("groups-summary") }); });
+  expect(listReads()).toHaveLength(2);
+  expect(within(await selector()).getAllByRole("option").map((option) => option.getAttribute("value"))).toEqual([OWN.group_id, THIRD.group_id]);
+  expect(await selector()).toHaveValue(OWN.group_id);
+  expect(pages()).toEqual(before);
+});
+
+it("returns to the opened group on Back, whatever got results meanwhile", async () => {
+  serve(OWN.group_id);
+  visit();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  mount("custom", client);
+  await waitFor(() => expect(saved()).toMatchObject({ group_id: OWN.group_id, opened: true }));
+  await userEvent.setup().selectOptions(await selector(), THIRD.group_id);
+  await waitFor(() => expect(saved()).toMatchObject({ group_id: THIRD.group_id }));
+  serve(EMPTY.group_id);
+  await act(async () => { await client.invalidateQueries(); });
+  await act(async () => { window.history.back(); await new Promise((done) => window.addEventListener("popstate", done, { once: true })); });
+  expect(await selector()).toHaveValue(OWN.group_id);
+  await waitFor(() => expect(saved()).toMatchObject({ group_id: OWN.group_id, opened: true }));
+});
+
+it("goes to the first group left when its reader deletes the first one, reading no page of it", async () => {
+  const next = { ...OWN, group_id: "44444444-0000-4000-8000-000000000004", name: "Group 4" };
+  serve(OWN.group_id, [OWN, next, THIRD]);
+  visit();
+  const user = userEvent.setup();
+  mount("dataset");
+  await waitFor(() => expect(boardGroups()).toEqual([OWN.group_id]));
+  await user.click(screen.getByRole("button", { name: "Delete group" }));
+  const before = openedGroups().length;
+  serve(THIRD.group_id, [next, THIRD]);
+  await user.click(screen.getByRole("button", { name: `Delete “${OWN.name}”` }));
+  await waitFor(async () => expect(await selector()).toHaveValue(next.group_id));
+  expect(openedGroups().slice(before)).not.toContain(OWN.group_id);
 });
 
 it("reads no page of an opened group its reader has just deleted", async () => {

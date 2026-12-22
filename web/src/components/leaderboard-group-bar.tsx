@@ -51,9 +51,12 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const navigation = useLeaderboardGroupSelection(devUserId, benchmarkId, enabled);
   const { partitionId } = navigation;
   const ownerScope = JSON.stringify(ownerKey);
-  // The group opened for this visit when none is named, null for the first; the link and the saved choice never hold it.
-  const [opening, setOpening] = useState<{ owner: string; id: string | null }>();
-  const openedGroupId = navigation.groupId === null && opening?.owner === ownerScope ? opening.id : null;
+  // The group this visit opened when none is named; the link and the saved choice never hold it. The first group is
+  // asked for without its id, so only another one is `named`.
+  // Review finding (a cleared choice brings the opening back) shown invalid: a choice only covers it, so Back
+  // shows the group the reader left, and Task QA needs that handoff marked, since no group is named.
+  const [opening, setOpening] = useState<{ owner: string; id: string; named: boolean }>();
+  const openedGroupId = navigation.groupId === null && opening?.owner === ownerScope && opening.named ? opening.id : null;
   const groupId = navigation.groupId ?? openedGroupId;
   const selectionKey = JSON.stringify([groupId, partitionId]);
   const sortKey = sort.join(",");
@@ -178,7 +181,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
       await owner.remove?.(benchmarkId, group.group_id);
       setConfirmDelete(undefined);
       // Leave the removed group first, so the refresh reads no page of it.
-      flushSync(/** Fall back from a group this visit opened by itself. */ () => setOpening({ owner: ownerScope, id: null }));
+      const left = groupsQuery.data?.groups.find((g) => g.group_id !== group.group_id)?.group_id;
+      flushSync(/** Open the first group left. */ () => setOpening(left ? { owner: ownerScope, id: left, named: left !== listedFirst } : undefined));
       chooseComparison(null);
       await afterGroupWrite();
     } catch (error) {
@@ -241,16 +245,17 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const listedFirst = groupsQuery.data && (groupsQuery.data.groups[0]?.group_id ?? null);
   const [first, setFirst] = useState<{ owner: string; id: string | null }>();
   if (listedFirst !== undefined && (first?.owner !== ownerScope || first.id !== listedFirst)) setFirst({ owner: ownerScope, id: listedFirst });
-  // The visit's first answer decides it, naming a group or none, so results landing in another group move no reader;
-  // a group no longer listed is decided again.
+  // The visit's first answer decides which group opens, the first one if it names none. That group stays until it
+  // leaves the list, whatever gets results or is listed before it; then the list decides again.
   const listing = openOnResults && navigation.groupId === null ? groupsQuery.data : undefined;
   /** Whether the list still holds this group. */
   const isListed = (id: string | null | undefined) => !!listing?.groups.some((g) => g.group_id === id);
   // An earlier visit's list may name none only because it is old, so while it is re-read it does not decide.
   const listStands = readSummary && !summaryRead.isFetching;
-  if (listing && !(opening?.owner === ownerScope && (opening.id === null || isListed(opening.id)))) {
-    const opens = isListed(listing.opens_group_id) ? listing.opens_group_id : undefined;
-    if (opens || listStands) setOpening({ owner: ownerScope, id: !opens || opens === listedFirst ? null : opens });
+  const held = opening?.owner === ownerScope && isListed(opening.id) ? opening : undefined;
+  if (listing && !(held && (held.named || held.id === listedFirst))) {
+    const id = held?.id ?? (isListed(listing.opens_group_id) ? listing.opens_group_id : listStands ? listedFirst : undefined);
+    if (id) setOpening({ owner: ownerScope, id, named: id !== listedFirst });
     else if (opening) setOpening(undefined);
   }
   // Review finding (a deleted first group stays selected) shown invalid: the kept id is used only

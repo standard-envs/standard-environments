@@ -418,6 +418,23 @@ async def test_a_dataset_opens_its_first_ranked_group(
     assert read.opens_group_id == opens
 
 
+async def test_one_saved_group_reads_no_board() -> None:
+    """With nothing to choose the answer is null, before the board that has results."""
+    bench, group = benchmark(), _group(FIRST)
+    session = StoredSession(*_board(bench, FIRST, 2), _pooled(FIRST, 2))
+
+    named = [
+        await stored_leaderboard.benchmark_opening_group(
+            session, bench, READER, [group]
+        ),
+        await stored_leaderboard.dataset_opening_group(
+            session, DATASET, READER, [group]
+        ),
+    ]
+
+    assert (named, session.read) == ([None, None], [])
+
+
 async def test_a_dataset_save_reads_no_board_for_the_opening_group(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

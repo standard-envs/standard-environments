@@ -47,6 +47,14 @@ it.each([
   expect(qa.qaRequest).not.toHaveBeenCalled();
 });
 
+it("accepts the rows of a chosen group after the choice is cleared when it is the first saved one", async () => {
+  serve("second", "first");
+  await rememberQaAnalyzeSelection("viewer", "benchmark", SELECTION, ["trial"], "standard");
+  const handoff = open();
+  await waitFor(() => expect(handoff.current.data).toBeDefined());
+  expect(handoff.current.error).toBeNull();
+});
+
 it("refuses an opened group's rows once the viewer chose another group", async () => {
   serve("first", "second");
   await rememberQaAnalyzeSelection("viewer", "benchmark", { ...SELECTION, opened: true }, ["trial"], "standard");

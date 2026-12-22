@@ -3083,11 +3083,14 @@ viewer may read; a custom group's counted runs must be visible too, as the board
 `first_ranked_group` (`stored_leaderboard.py`) states the rule once; it asks whether the viewer may
 read the first such group alone, and only if not, all the others in one check. Null means no group qualified
 or none was sought, and never which, so a refused group answers as an empty one does; the page then
-opens the first group. The board read's own check also covers the benchmark's judge pairing, one row
-for all groups, which this answer leaves out. In the page, `openOnResults` keeps what
-the visit's first answer says, the named group or the first one when it names none, so results landing
-elsewhere move no reader. An earlier visit's cached list that names none does not decide while it is
-re-read. The page decides again once the list no longer holds the group. A reader who deletes it goes to the first group. The opened group is never
+opens the first group. The board read's own check also covers the owner's judge pairing, one row
+added to every group's check. This answer leaves it out: a pairing the viewer may not read refuses every
+group's board alike, and null for that reason would tell them a hidden group has results. In the page,
+`openOnResults` opens the group the visit's first answer names, or the first one when it names none, and keeps that group's
+id until the group leaves the list; then the list decides again. So the reader stays when another
+group gets results or is listed before theirs. A choice only covers the opened group: Back shows it
+again. An earlier visit's cached list that names none does not decide while it is
+re-read. A reader who deletes the group on screen goes to the first one left. The opened group is never
 written to the address, the history or the remembered choice. When it is the first group the page
 makes the reads it made before; otherwise it reads that group's page and board instead. The Leaderboard tab
 and Task QA's own start keep the first group: the leaderboard also lists rows with no complete round.
