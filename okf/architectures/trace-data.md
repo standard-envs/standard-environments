@@ -535,9 +535,26 @@ launch switch or saved conversations. Both use the API's folder permissions
 on every lane. After the first successful folder list read, the section shows
 the upload drop zone (`web/src/components/trace-drop-zone.tsx`) above the list,
 even when the list is empty. A failed first read shows an alert with Retry.
-The target folder selector includes only folders the caller owns (`owner_id === userId`)
-plus a "New folder…" option (or a direct "New folder name" field when the caller owns
-none), keeping shared folders read-only; a blank new folder name shows an inline alert
+The page labels trace folders as "workflows" (while keeping "folder" for local
+disk directory pickers). `CreateWorkflowForm` and `WorkflowSetupPanel`
+(`web/src/components/workflow-keys.tsx`) let any signed-in user create a
+workflow via `POST /trace-folders` (`createTraceFolder`). For write-capable
+accounts (`capabilitiesFor(identity).canWrite`), creating a workflow also calls
+`POST /settings/api-keys` with `workflow_id` (label trimmed to 100 chars,
+90-day expiry) and displays the new secret once in local component state; a
+failed key creation keeps the workflow and shows the error so the owner can
+retry. Each owned workflow row hides its copyable workflow id, live keys
+(filtered from `useApiKeys(userId)` by `workflowId`, with no extra request per
+row), inline key-creation form, terminal connect commands (derived from
+`window.location.origin` + `API_BASE_URL`), and install-only Claude Code setup
+prompt (running `uv tool install standardenvs`, `claude plugin marketplace add
+standard-envs/live-traces`, and `claude plugin install live-traces`, never
+containing or asking for the key) behind a `Setup` toggle; the panel opens
+automatically right after creation. Shared rows show no `Setup` toggle,
+workflow id, or keys. Live runs do not arrive until STA-1139 and STA-1208 ship.
+The target workflow selector includes only workflows the caller owns (`owner_id === userId`)
+plus a "New workflow…" option (or a direct "New workflow name" field when the caller owns
+none), keeping shared workflows read-only; a blank new workflow name shows an inline alert
 and sends nothing. Dropping files or directories (capturing every `webkitGetAsEntry` / `getAsFile` item synchronously before awaiting filesystem reads) or using the
 button-styled "Choose trace files" / "Choose trace folder" pickers uploads immediately
 through `uploadTraceGroup` (`web/src/data/traces-client.ts`): it strips one shared outer

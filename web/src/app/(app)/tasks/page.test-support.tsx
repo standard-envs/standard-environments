@@ -3,6 +3,7 @@ import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { vi } from "vitest";
 
+import * as apiKeysApi from "@/data/api-keys-client";
 import * as authoringApi from "@/data/authoring-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
@@ -16,6 +17,9 @@ import * as identityStore from "@/lib/identity-store";
 
 import type { TasksSection } from "./tasks-sections";
 import { TasksSurface } from "./tasks-surface";
+
+vi.mock("../../../../../services/zero/src/schema", async () => (await import("@/lib/zero-reads.test-support")).schemaModule);
+vi.mock("../../../../../services/zero/src/queries", async () => (await import("@/lib/zero-reads.test-support")).queriesModule);
 
 /** Renders the Evaluations surface under a fresh query client, defaulting to My benchmarks. */
 export function renderPage(options?: { readonly section?: TasksSection; readonly tab?: string }) {
@@ -93,5 +97,6 @@ export function mockPageDefaults() {
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
   vi.spyOn(organizationsApi, "fetchBillingOrganizations").mockResolvedValue({ organizations: [], invitations: [] });
   vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({ orgs: [], githubOrganizations: [] });
+  vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([]);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
 }
