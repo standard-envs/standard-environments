@@ -33,6 +33,14 @@ from ge_core.ports.runner import RunStatus
 #: A replacement in these statuses blocks another regrade.
 GRADING_REPLACEMENT_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
+#: `Trial.grade_status` values that never project or display a scored reward.
+UNSCORED_GRADE_STATUSES = frozenset({"withheld", "incomplete", "errored"})
+
+
+def grade_status_unscored(grade_status: str | None) -> bool:
+    """Whether *grade_status* suppresses scored reward and solved projection/display."""
+    return grade_status in UNSCORED_GRADE_STATUSES
+
 
 def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
     """Exclude a trial once a successful, completely graded retry replaced it, and a
@@ -108,7 +116,15 @@ def outcome_class(
     return sa.case(
         (failed_attempt(trial), "failed"),
         (void_trial(trial, errored=errored), "void"),
-        (scored, "scored"),
+        (
+            sa.and_(
+                scored,
+                trial.grade_status.is_distinct_from("withheld"),
+                trial.grade_status.is_distinct_from("incomplete"),
+                trial.grade_status.is_distinct_from("errored"),
+            ),
+            "scored",
+        ),
         else_="unscored",
     )
 
@@ -177,7 +193,8 @@ def timeout_grade_evidence(authority: object) -> bool:
 
 
 def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
-    """A trial whose primary `reward` scored and none of whose dimensions errored."""
+    """A trial whose primary `reward` scored, no dimension errored, and grade is not
+    withheld, incomplete, or errored."""
     primary_score = (
         sa.exists()
         .where(
@@ -195,7 +212,12 @@ def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
         )
         .correlate(trial)
     )
-    return sa.and_(primary_score, ~errored_grade)
+    not_withheld_or_incomplete = sa.and_(
+        trial.grade_status.is_distinct_from("withheld"),
+        trial.grade_status.is_distinct_from("incomplete"),
+        trial.grade_status.is_distinct_from("errored"),
+    )
+    return sa.and_(primary_score, ~errored_grade, not_withheld_or_incomplete)
 
 
 #: Output a trial's or step's agent reported; one unmeasured step leaves the total NULL.

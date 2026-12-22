@@ -39,6 +39,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
+  - resource: "packages/ge-core/src/ge_core/harbor/team_evidence.py"
+  - resource: "services/api/src/ge_api/services/trial_projection.py"
 verified:
   - by: "codex/benchmark-step-manifest-review"
     at: "2026-10-12T15:20:00Z"
@@ -2989,3 +2991,44 @@ group. `familyTotals` folds the same totals from the owner's Zero rows. `outcome
 published, and the web app needs none: a comparable import that succeeded with a reward is always
 `scored`. `runDestination` opens a superseded original through `imported.trial_id`, since its
 `trial_ids` are empty.
+
+## Hosted team-harness evidence, rubric revisions, and withheld grades
+
+`packages/ge-core/src/ge_core/harbor/team_evidence.py` (`parse_team_evidence`,
+`merge_team_member_evidence`, `result_team_seats`) parses confined, non-symlink
+`agent/hub/{lifecycle,usage,messages}.json`, `agent/<seat>/trajectory.json` (`SEAT_PATH`,
+`MAX_INGEST_JSON_BYTES`, skipping unfetched manifest files), and `result.json`
+`agent_result.metadata.team.seats`. With hub/trace evidence observed, silent seats classify as
+`"unassigned"` (`assigned = false`, `assignment_count = 0`; else `"unknown"`), distinct from
+`"startup_failed"`, `"errored"`, `"timed_out"`, and `"completed"`. Per-seat usage prefers `usage.json`
+(Harbor input sum, failing closed to `null` if any present component is invalid; `cost_usd = null` when
+all requests are unpriced on 64-bit counts and `usd` is 0/null; 32-bit bounds for `sa.Integer` fields),
+falling back per token metric to ATIF trajectories. `retained_agent_metadata._team_seat_directories` reads `result.json` bounded to
+`MAX_INGEST_JSON_BYTES` (`_team_result_seats`), keeping expected seats declaring `trajectory` in
+`result.json` plus present/symlinked `agent/<seat>` traces so missing or linked traces never present
+partial coverage as complete, and `retained_job_metrics.harbor_inventory_matches` counts declared
+traced seats (or `1` on trace-less runs).
+
+`trial_policy.complete_grade` and `trial_policy.outcome_class` both guard `Trial.grade_status`
+against `"withheld"`, `"incomplete"`, and `"errored"` (`IS DISTINCT FROM`, NULL-safe).
+`score_projection.compute_family` projects withheld, errored, and incomplete `grade_status` trials
+as unscored (`score_reward = null`, `display_reward = null`, `solved = null`, `counted = false`),
+preserves `"withheld"`, `"errored"`, and `"incomplete"` in `_grade_status`, copies
+`grader_task_digest` and `rubric_revision` into `TrialGrade`, and emits no empty-reward grade rows
+for non-withheld trials lacking rewards and a retry parent, while genuine `reward = 0.0` stays
+`score_reward = 0.0`, `solved = false`, `TrialGrade.status = "scored"`.
+
+`TrialDetail` exposes `grader_task_digest`, `rubric_revision`, `grade_status`, and `team_members`
+(`trial_projection.load_trial_detail` queries `TrialTeamMember` only for `team-harness` and masks
+`startup_error` when `detail.redacted` is true). `trial_policy.grade_status_unscored` and
+`trial_projection.apply_trial_grade_summary` suppress reward and solved values for `"withheld"`,
+`"errored"`, and `"incomplete"` grades consistently across `/trials/{id}` detail, `/trials` list
+(`routers/trials.list_trials`), and shared `runs.trial_grade_summaries`.
+`evaluation_config.evaluate_configuration` handles `team-harness` before `model_info`, validates
+config via `_safe_options`/`_safe_environment(allow_team=True)`, requires explicit frozen
+`team_seats` (failing closed with `NO_MODEL_INFO` when omitted, never falling back to artifact
+`result.json` seats), normalizes seats (allowing omitted `model`, rejecting colliding stripped seat
+names), hashes `lineup_digest = team_digest(...)`, runs the shared judge check, and returns the
+configuration document keyed by `round_identity_digest` without altering other harnesses. Hosted
+`results.py` ingest wiring (`TrialTeamMember` persistence, `reward_valid=False` withholding, frozen
+`JobTeamSeat` loading, and lock-first rubric ingest) is tracked separately in STA-1075C.

@@ -1,0 +1,625 @@
+"""Unit tests for pure team-harness evidence parsing (STA-1075B)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+from ge_core.harbor.team_evidence import (
+    PlannedSeatSpec,
+    TeamMemberEvidence,
+    merge_team_member_evidence,
+    parse_team_evidence,
+)
+
+
+def _write_json(path: Path, payload: Any) -> bytes:
+    """Write *payload* as JSON under *path* and return its raw UTF-8 bytes."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = json.dumps(payload).encode("utf-8")
+    path.write_bytes(raw)
+    return raw
+
+
+def _trajectory(
+    seat: str,
+    *,
+    cli: str,
+    model: str,
+    version: str = "2.1.348",
+    steps: int = 4,
+    prompt_tokens: int = 62256,
+    cached_tokens: int = 52751,
+    completion_tokens: int = 421,
+    cost_usd: float | None = 0.0949862,
+) -> dict[str, Any]:
+    """Build one ATIF-v1.7 seat trajectory matching Roll Call production shape."""
+    final_metrics: dict[str, Any] = {
+        "total_prompt_tokens": prompt_tokens,
+        "total_completion_tokens": completion_tokens,
+        "total_cached_tokens": cached_tokens,
+        "total_steps": steps,
+    }
+    if cost_usd is not None:
+        final_metrics["total_cost_usd"] = cost_usd
+    return {
+        "schema_version": "ATIF-v1.7",
+        "session_id": f"sess-{seat}",
+        "agent": {"name": cli, "version": version, "model_name": model},
+        "steps": [
+            {"step_id": i, "source": "agent", "message": "ok"}
+            for i in range(1, steps + 1)
+        ],
+        "extra": {"seat": seat},
+        "final_metrics": final_metrics,
+    }
+
+
+def test_parse_team_evidence_distinguishes_completed_unassigned_and_startup_failed(
+    tmp_path: Path,
+) -> None:
+    """Distinguish completed, unassigned, startup_failed, errored, and timed_out."""
+    trial_dir = tmp_path / "trial__1"
+    traj_orch = _write_json(
+        trial_dir / "agent" / "orchestrator" / "trajectory.json",
+        _trajectory(
+            "orchestrator", cli="claude-code", model="claude-opus-5-5", steps=11
+        ),
+    )
+    traj_a1 = _write_json(
+        trial_dir / "agent" / "agent1" / "trajectory.json",
+        _trajectory("agent1", cli="claude-code", model="claude-opus-5-5", steps=4),
+    )
+    traj_a8 = _write_json(
+        trial_dir / "agent" / "agent8" / "trajectory.json",
+        _trajectory(
+            "agent8",
+            cli="cursor-agent",
+            model="grok-4.7-high",
+            version="0.9.1",
+            steps=7,
+            prompt_tokens=101060,
+            cached_tokens=74752,
+            completion_tokens=1572,
+            cost_usd=None,
+        ),
+    )
+    _write_json(
+        trial_dir / "agent" / "hub" / "lifecycle.json",
+        {
+            "ended": "orchestrator finished",
+            "stop_utc": "2026-12-16T12:44:28.461671+00:00",
+            "seats": {
+                "orchestrator": {
+                    "cli": "claude",
+                    "model": "claude-opus-5-5",
+                    "launch_utc": "2026-12-16T12:43:55+00:00",
+                    "exit_utc": "2026-12-16T12:44:26+00:00",
+                    "exit": 0,
+                    "stop_checked": True,
+                },
+                "agent1": {
+                    "cli": "claude",
+                    "model": "claude-opus-5-5",
+                    "launch_utc": "2026-12-16T12:44:01+00:00",
+                    "exit_utc": "2026-12-16T12:44:08+00:00",
+                    "exit": 0,
+                    "stop_checked": True,
+                },
+                "agent8": {
+                    "cli": "cursor-agent",
+                    "model": "grok-4.7-high",
+                    "launch_utc": "2026-12-16T12:44:02+00:00",
+                    "exit": None,
+                    "stop_checked": True,
+                },
+                "agent_boot_fail": {
+                    "cli": "codex",
+                    "model": "gpt-6-luna",
+                    "launch_utc": None,
+                    "exit": 1,
+                    "startup_error": "container failed to register with hub",
+                },
+                "agent_err": {
+                    "cli": "codex",
+                    "model": "gpt-6-luna",
+                    "launch_utc": "2026-12-16T12:44:02+00:00",
+                    "exit_utc": "2026-12-16T12:44:10+00:00",
+                    "exit": 2,
+                    "stop_checked": True,
+                },
+                "agent_timeout": {
+                    "cli": "agy",
+                    "model": "gemini-4-neon-high",
+                    "launch_utc": "2026-12-16T12:44:02+00:00",
+                    "status": "timed_out",
+                    "exit": None,
+                },
+            },
+        },
+    )
+    _write_json(
+        trial_dir / "agent" / "hub" / "usage.json",
+        {
+            "budget_usd": None,
+            "agent_budget_usd": None,
+            "total": {
+                "requests": 21,
+                "usd": 0.427935,
+                "unpriced": 10,
+                "tokens": {
+                    "input": 26334,
+                    "output": 3726,
+                    "cache_read": 313229,
+                    "cache_write": 0,
+                    "cache_write_1h": 42132,
+                },
+            },
+            "agents": {
+                "orchestrator": {
+                    "requests": 10,
+                    "usd": 0.332949,
+                    "unpriced": 0,
+                    "tokens": {
+                        "input": 20,
+                        "output": 1733,
+                        "cache_read": 185726,
+                        "cache_write": 0,
+                        "cache_write_1h": 32633,
+                    },
+                },
+                "agent1": {
+                    "requests": 3,
+                    "usd": 0.094986,
+                    "unpriced": 0,
+                    "tokens": {
+                        "input": 6,
+                        "output": 421,
+                        "cache_read": 52751,
+                        "cache_write": 0,
+                        "cache_write_1h": 9499,
+                    },
+                },
+                "agent8": {
+                    "requests": 8,
+                    "usd": 0.0,
+                    "unpriced": 7,
+                    "tokens": {
+                        "input": 26308,
+                        "output": 1572,
+                        "cache_read": 74752,
+                        "cache_write": 0,
+                        "cache_write_1h": 0,
+                    },
+                },
+                "agent_err": {
+                    "requests": 3,
+                    "usd": 0,
+                    "unpriced": 3,
+                    "tokens": {
+                        "input": 1068,
+                        "output": 261,
+                        "cache_read": 11520,
+                        "cache_write": 0,
+                        "cache_write_1h": 0,
+                    },
+                },
+            },
+        },
+    )
+    _write_json(
+        trial_dir / "agent" / "hub" / "messages.json",
+        [
+            {"n": 1, "from": "orchestrator", "to": ["agent1"], "text": "do task 1"},
+            {"n": 2, "from": "orchestrator", "to": ["agent1"], "text": "follow up"},
+            {"n": 3, "from": "orchestrator", "to": ["agent8"], "text": "do task 2"},
+            {"n": 4, "from": "orchestrator", "to": ["agent_err"], "text": "do task 3"},
+            {"n": 5, "from": "agent1", "to": ["orchestrator"], "text": "done"},
+            {"n": 6, "from": "orchestrator", "to": None, "text": "broadcast sign-off"},
+        ],
+    )
+    result_payload = {
+        "agent_info": {"name": "team-harness", "version": "0.1.0"},
+        "agent_result": {
+            "metadata": {
+                "team": {
+                    "seats": {
+                        "orchestrator": {
+                            "cli": "claude",
+                            "model": "claude-opus-5-5",
+                            "exit": 0,
+                            "trajectory": "orchestrator/trajectory.json",
+                            "steps": 11,
+                        },
+                        "agent1": {
+                            "cli": "claude",
+                            "model": "claude-opus-5-5",
+                            "exit": 0,
+                            "trajectory": "agent1/trajectory.json",
+                            "steps": 4,
+                        },
+                        "agent8": {
+                            "cli": "cursor-agent",
+                            "model": "grok-4.7-high",
+                            "exit": None,
+                            "trajectory": "agent8/trajectory.json",
+                            "steps": 7,
+                        },
+                    }
+                }
+            }
+        },
+    }
+    planned = {
+        "orchestrator": PlannedSeatSpec(
+            role="orchestrator",
+            cli="claude",
+            model="claude-opus-5-5",
+            reasoning="high",
+        ),
+        "agent1": PlannedSeatSpec(
+            role="builder", cli="claude", model="claude-opus-5-5", reasoning="high"
+        ),
+        "agent8": PlannedSeatSpec(
+            role="builder", cli="cursor-agent", model="grok-4.7-high", reasoning=None
+        ),
+        "agent_idle": PlannedSeatSpec(
+            role="reviewer", cli="pi", model="deepseek-flash", reasoning="max"
+        ),
+        "agent_boot_fail": PlannedSeatSpec(
+            role="builder", cli="codex", model="gpt-6-luna", reasoning="xhigh"
+        ),
+        "agent_err": PlannedSeatSpec(
+            role="builder", cli="codex", model="gpt-6-luna", reasoning="xhigh"
+        ),
+        "agent_timeout": PlannedSeatSpec(
+            role="builder", cli="agy", model="gemini-4-neon-high", reasoning="high"
+        ),
+    }
+
+    parsed = parse_team_evidence(trial_dir, result_payload, planned_seats=planned)
+    by_seat = {m.seat_name: m for m in parsed.members}
+
+    assert set(by_seat) == set(planned)
+
+    orch = by_seat["orchestrator"]
+    assert orch.lifecycle_status == "completed"
+    assert orch.assigned is True
+    assert orch.role == "orchestrator"
+    assert orch.planned_reasoning == "high"
+    assert orch.observed_cli == "claude-code"
+    assert orch.observed_version == "2.1.348"
+    assert orch.trajectory_path == "agent/orchestrator/trajectory.json"
+    assert orch.trace_digest == f"sha256:{hashlib.sha256(traj_orch).hexdigest()}"
+    assert orch.n_steps == 11
+    assert orch.n_input_tokens == 20 + 185726 + 32633
+    assert orch.n_cache_tokens == 185726
+    assert orch.n_output_tokens == 1733
+    assert orch.cost_usd == 0.332949
+    assert orch.unpriced_requests == 0
+
+    a1 = by_seat["agent1"]
+    assert a1.lifecycle_status == "completed"
+    assert a1.assigned is True
+    assert a1.assignment_count == 2
+    assert a1.n_input_tokens == 62256
+    assert a1.n_cache_tokens == 52751
+    assert a1.n_output_tokens == 421
+    assert a1.cost_usd == 0.094986
+    assert a1.trace_digest == f"sha256:{hashlib.sha256(traj_a1).hexdigest()}"
+
+    # agent8 stopped cleanly (`exit: None, stop_checked: True`), 7/8 unpriced.
+    a8 = by_seat["agent8"]
+    assert a8.lifecycle_status == "completed"
+    assert a8.assigned is True
+    assert a8.assignment_count == 1
+    assert a8.cost_usd == 0.0
+    assert a8.unpriced_requests == 7
+    assert a8.trace_digest == f"sha256:{hashlib.sha256(traj_a8).hexdigest()}"
+
+    # Planned seat never launched and never assigned -> unassigned (not an error!).
+    idle = by_seat["agent_idle"]
+    assert idle.lifecycle_status == "unassigned"
+    assert idle.assigned is False
+    assert idle.assignment_count == 0
+    assert idle.startup_error is None
+    assert idle.trajectory_path is None
+    assert idle.planned_cli == "pi"
+    assert idle.planned_model == "deepseek-flash"
+
+    # Seat with startup_error -> startup_failed (distinct from unassigned!).
+    boot_fail = by_seat["agent_boot_fail"]
+    assert boot_fail.lifecycle_status == "startup_failed"
+    assert boot_fail.startup_error == "container failed to register with hub"
+    assert boot_fail.assigned is False
+
+    # All-unpriced seat (3 of 3 unpriced, usd=0) keeps cost_usd=None, never $0.00.
+    err = by_seat["agent_err"]
+    assert err.lifecycle_status == "errored"
+    assert err.cost_usd is None
+    assert err.unpriced_requests == 3
+    assert err.n_input_tokens == 1068 + 11520
+
+    assert by_seat["agent_timeout"].lifecycle_status == "timed_out"
+
+    # Total usage summary from usage.json uses Harbor input semantics.
+    assert parsed.usage is not None
+    assert parsed.usage.n_input_tokens == 26334 + 313229 + 42132
+    assert parsed.usage.n_cache_tokens == 313229
+    assert parsed.usage.n_output_tokens == 3726
+    assert parsed.usage.cost_usd == 0.427935
+    assert parsed.usage.unpriced_requests == 10
+
+
+def test_parse_team_evidence_falls_back_to_trajectory_metrics_without_usage_json(
+    tmp_path: Path,
+) -> None:
+    """When usage.json is absent, per-seat tokens/cost come from ATIF trajectory."""
+    trial_dir = tmp_path / "trial__fallback"
+    _write_json(
+        trial_dir / "agent" / "worker1" / "trajectory.json",
+        _trajectory(
+            "worker1",
+            cli="codex",
+            model="gpt-6.3-astra",
+            version="0.12.0",
+            steps=3,
+            prompt_tokens=1500,
+            cached_tokens=500,
+            completion_tokens=200,
+            cost_usd=0.05,
+        ),
+    )
+    parsed = parse_team_evidence(
+        trial_dir,
+        {
+            "agent_info": {"name": "team-harness", "version": "0.1.0"},
+            "agent_result": {
+                "metadata": {
+                    "team": {
+                        "seats": {
+                            "worker1": {
+                                "cli": "codex",
+                                "model": "gpt-6.3-astra",
+                                "exit": 0,
+                                "steps": 3,
+                            }
+                        }
+                    }
+                }
+            },
+        },
+    )
+    assert len(parsed.members) == 1
+    m = parsed.members[0]
+    assert m.seat_name == "worker1"
+    assert m.lifecycle_status == "completed"
+    assert m.n_input_tokens == 1500
+    assert m.n_cache_tokens == 500
+    assert m.n_output_tokens == 200
+    assert m.cost_usd == 0.05
+    assert parsed.usage is None
+
+
+def test_merge_team_member_evidence_adds_unassigned_planned_seats() -> None:
+    """Merging planned seats keeps observed ones and adds unassigned planned seats."""
+    observed = (
+        TeamMemberEvidence(
+            seat_name="orchestrator",
+            observed_cli="claude",
+            observed_model="claude-opus-5-5",
+            lifecycle_status="completed",
+            assigned=True,
+            assignment_count=0,
+        ),
+    )
+    planned = {
+        "orchestrator": PlannedSeatSpec(
+            role="lead", cli="claude", model="claude-opus-5-5", reasoning="high"
+        ),
+        "bench_seat": PlannedSeatSpec(
+            role="worker", cli="codex", model="gpt-6-luna", reasoning="medium"
+        ),
+    }
+    merged = {
+        m.seat_name: m
+        for m in merge_team_member_evidence(observed, planned_seats=planned)
+    }
+    assert merged["orchestrator"].role == "lead"
+    assert merged["orchestrator"].planned_cli == "claude"
+    assert merged["orchestrator"].lifecycle_status == "completed"
+    assert merged["bench_seat"].lifecycle_status == "unassigned"
+    assert merged["bench_seat"].assigned is False
+    assert merged["bench_seat"].assignment_count == 0
+    assert merged["bench_seat"].planned_model == "gpt-6-luna"
+
+
+def test_parse_team_evidence_ignores_symlinked_hub_and_trajectory_files(
+    tmp_path: Path,
+) -> None:
+    """Confined reads ignore symlinked hub files and symlinked seat trajectories."""
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps({"seats": {"evil": {"cli": "claude", "exit": 0}}}))
+    trial_dir = tmp_path / "trial__sym"
+    (trial_dir / "agent" / "hub").mkdir(parents=True)
+    (trial_dir / "agent" / "hub" / "lifecycle.json").symlink_to(outside)
+    (trial_dir / "agent" / "agent1").mkdir(parents=True)
+    (trial_dir / "agent" / "agent1" / "trajectory.json").symlink_to(outside)
+
+    parsed = parse_team_evidence(
+        trial_dir,
+        {"agent_info": {"name": "team-harness", "version": "0.1.0"}},
+    )
+    assert parsed.members == ()
+    assert parsed.usage is None
+
+
+def test_parse_team_evidence_without_hub_uses_unknown_and_keeps_explicit_completed(
+    tmp_path: Path,
+) -> None:
+    """Missing hub evidence yields unknown (not unassigned); explicit completed wins."""
+    no_hub = parse_team_evidence(
+        None,
+        {
+            "agent_info": {"name": "team-harness", "version": "0.1.0"},
+            "agent_result": {
+                "metadata": {
+                    "team": {
+                        "seats": {
+                            "agent1": {"cli": "codex", "effort": "high"},
+                            "reviewer": {"cli": "claude", "status": "completed"},
+                        }
+                    }
+                }
+            },
+        },
+        planned_seats={"agent2": PlannedSeatSpec(cli="pi", model="deepseek-flash")},
+    )
+    by_seat = {m.seat_name: m for m in no_hub.members}
+    assert by_seat["agent1"].lifecycle_status == "unknown"
+    assert by_seat["agent1"].assigned is None
+    assert by_seat["agent1"].planned_reasoning is None
+    assert by_seat["agent2"].lifecycle_status == "unknown"
+    assert by_seat["agent2"].assigned is None
+    assert by_seat["reviewer"].lifecycle_status == "completed"
+
+    trial_dir = tmp_path / "trial__explicit"
+    _write_json(
+        trial_dir / "agent" / "hub" / "lifecycle.json",
+        {"seats": {"reviewer": {"cli": "claude", "status": "completed"}}},
+    )
+    explicit = parse_team_evidence(trial_dir, None)
+    assert explicit.members[0].lifecycle_status == "completed"
+
+
+def test_parse_team_evidence_bounds_int32_rejects_bad_tokens_and_handles_not_fetched(
+    tmp_path: Path,
+) -> None:
+    """Enforce int32 bounds, fail closed on invalid token parts, and skip NotFetched."""
+    from ge_core.task_tree import NotFetched
+
+    trial_dir = tmp_path / "trial__edge"
+    _write_json(
+        trial_dir / "agent" / "agent1" / "trajectory.json",
+        _trajectory(
+            "agent1",
+            cli="codex",
+            model="gpt-6-luna",
+            steps=4,
+            prompt_tokens=9000,
+            cached_tokens=2000,
+            completion_tokens=300,
+            cost_usd=0.11,
+        ),
+    )
+    _write_json(
+        trial_dir / "agent" / "hub" / "lifecycle.json",
+        {
+            "ended": "all finished",
+            "seats": {
+                "agent1": {
+                    "cli": "codex",
+                    "model": "gpt-6-luna",
+                    "exit": 0,
+                    "assignment_count": (1 << 31),
+                },
+                "agent2": {
+                    "cli": "claude",
+                    "model": "claude-opus-5-5",
+                    "exit": 0,
+                    "assignment_count": 2,
+                },
+            },
+        },
+    )
+    _write_json(
+        trial_dir / "agent" / "hub" / "usage.json",
+        {
+            "total": {
+                "requests": (1 << 40),
+                "unpriced": (1 << 32),
+                "usd": 0.5,
+                "tokens": {"input": -5, "cache_read": 1000, "output": 50},
+            },
+            "agents": {
+                # Partial usage.json (no tokens block) must preserve ATIF token fallback
+                # while keeping all-unpriced cost_usd=None.
+                "agent1": {"requests": 3, "unpriced": 3, "usd": 0},
+                # Invalid input token field must produce n_input_tokens=None, not 1000.
+                "agent2": {
+                    "requests": 2,
+                    "unpriced": 0,
+                    "usd": 0.05,
+                    "tokens": {"input": "bad", "cache_read": 1000, "output": 40},
+                },
+            },
+        },
+    )
+
+    parsed = parse_team_evidence(trial_dir, None)
+    by_seat = {m.seat_name: m for m in parsed.members}
+    # 32-bit overflow rejected -> None rather than crashing Postgres Integer insert.
+    assert by_seat["agent1"].assignment_count is None
+    assert by_seat["agent2"].assignment_count == 2
+    assert parsed.usage is not None
+    assert parsed.usage.requests is None
+    assert parsed.usage.unpriced_requests is None
+    assert parsed.usage.n_input_tokens is None
+
+    # Partial usage.json falls back per token metric to ATIF, keeps unpriced cost None.
+    assert by_seat["agent1"].n_input_tokens == 9000
+    assert by_seat["agent1"].n_cache_tokens == 2000
+    assert by_seat["agent1"].n_output_tokens == 300
+    assert by_seat["agent1"].cost_usd is None
+    assert by_seat["agent1"].unpriced_requests == 3
+
+    # Invalid present token component produces None rather than silently undercounting.
+    assert by_seat["agent2"].n_input_tokens is None
+    assert by_seat["agent2"].n_cache_tokens == 1000
+    assert by_seat["agent2"].n_output_tokens == 40
+
+    # Unfetched manifest entry raising NotFetched (LookupError) is skipped cleanly.
+    class _UnfetchedPath:
+        """Fake ManifestPath raising NotFetched on stat/open."""
+
+        name = "lifecycle.json"
+
+        def stat(self) -> Any:
+            """Raise NotFetched to simulate an unfetched manifest entry."""
+            raise NotFetched("not fetched")
+
+    from ge_core.harbor.team_evidence import _read_json
+
+    assert _read_json(_UnfetchedPath(), trial_dir) is None  # type: ignore[arg-type]
+
+    # Overflowing all-unpriced counts (1 << 40) with usd=0 still yield cost_usd=None.
+    overflow_dir = tmp_path / "trial__overflow"
+    _write_json(
+        overflow_dir / "agent" / "hub" / "usage.json",
+        {
+            "total": {
+                "requests": 1 << 40,
+                "unpriced": 1 << 40,
+                "usd": 0.0,
+                "tokens": {"input": 100, "output": 20},
+            },
+            "agents": {
+                "agent1": {
+                    "requests": 1 << 40,
+                    "unpriced": 1 << 40,
+                    "usd": 0.0,
+                    "tokens": {"input": 100, "output": 20},
+                }
+            },
+        },
+    )
+    overflow_parsed = parse_team_evidence(overflow_dir, None)
+    assert overflow_parsed.usage is not None
+    assert overflow_parsed.usage.cost_usd is None
+    assert overflow_parsed.usage.requests is None
+    assert overflow_parsed.usage.n_input_tokens == 100
+    assert overflow_parsed.members[0].cost_usd is None
+    assert overflow_parsed.members[0].unpriced_requests is None
+    assert overflow_parsed.members[0].n_input_tokens == 100

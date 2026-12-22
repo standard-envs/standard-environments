@@ -35251,6 +35251,34 @@
             ],
             "title": "Finished At"
           },
+          "grade_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "complete",
+                  "incomplete",
+                  "withheld",
+                  "errored"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade Status"
+          },
+          "grader_task_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grader Task Digest"
+          },
           "grading_judge_switchable": {
             "default": true,
             "title": "Grading Judge Switchable",
@@ -35564,6 +35592,17 @@
             "title": "Rewards",
             "type": "array"
           },
+          "rubric_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rubric Revision"
+          },
           "score_reason": {
             "anyOf": [
               {
@@ -35661,6 +35700,13 @@
               }
             ],
             "title": "Task Version"
+          },
+          "team_members": {
+            "items": {
+              "$ref": "#/components/schemas/TrialTeamMemberRead"
+            },
+            "title": "Team Members",
+            "type": "array"
           },
           "trial_id": {
             "format": "uuid",
@@ -36968,6 +37014,231 @@
           "score"
         ],
         "title": "TrialScoreRead",
+        "type": "object"
+      },
+      "TrialTeamMemberRead": {
+        "description": "One team seat's lifecycle, assignment evidence, usage, and trace ref.",
+        "properties": {
+          "assigned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned"
+          },
+          "assignment_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignment Count"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "lifecycle_status": {
+            "enum": [
+              "completed",
+              "unassigned",
+              "startup_failed",
+              "errored",
+              "timed_out",
+              "unknown"
+            ],
+            "title": "Lifecycle Status",
+            "type": "string"
+          },
+          "n_cache_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Cache Tokens"
+          },
+          "n_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Input Tokens"
+          },
+          "n_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Output Tokens"
+          },
+          "n_steps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Steps"
+          },
+          "observed_cli": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Cli"
+          },
+          "observed_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Model"
+          },
+          "observed_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Version"
+          },
+          "planned_cli": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Cli"
+          },
+          "planned_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Model"
+          },
+          "planned_reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Reasoning"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "seat_name": {
+            "title": "Seat Name",
+            "type": "string"
+          },
+          "startup_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startup Error"
+          },
+          "trace_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Digest"
+          },
+          "trajectory_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trajectory Path"
+          },
+          "unpriced_requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpriced Requests"
+          }
+        },
+        "required": [
+          "seat_name",
+          "lifecycle_status"
+        ],
+        "title": "TrialTeamMemberRead",
         "type": "object"
       },
       "TrustCreate": {

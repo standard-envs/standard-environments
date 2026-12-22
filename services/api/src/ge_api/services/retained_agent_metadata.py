@@ -16,12 +16,15 @@ from ge_cli_core.harbor.safe_read import (
     MAX_INGEST_JSON_BYTES,
     open_confined_bytes,
     open_confined_text,
+    read_confined_bytes,
     read_confined_text,
 )
 from ge_cli_core.models.model_providers import effort_log_field
 from ge_cli_core.scrubber import scrub as shape_scrub
+from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.harbor.step_agents import agent_skipped
+from ge_core.harbor.team_evidence import result_team_seats
 from ge_core.harbor.trajectory_metrics import (
     complete_metrics,
     metric_number,
@@ -134,8 +137,56 @@ def _steps_without_agent(trial_dir: TaskPath) -> set[str]:
     return {name for name in names if isinstance(name, str)}
 
 
+def _team_result_seats(trial_dir: TaskPath) -> tuple[bool, set[str]]:
+    """Read bounded `result.json` once to detect `team-harness` and traced seats."""
+    path = trial_dir / "result.json"
+    if isinstance(path, ManifestPath) and not path.is_file():
+        return False, set()
+    try:
+        raw = read_confined_bytes(path, root=trial_dir, max_bytes=MAX_INGEST_JSON_BYTES)
+        doc = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError, LookupError):
+        return False, set()
+    if not isinstance(doc, Mapping) or not isinstance(
+        info := doc.get("agent_info"), Mapping
+    ):
+        return False, set()
+    if info.get("name") != TEAM_HARNESS:
+        return False, set()
+    return True, {
+        k
+        for k, e in result_team_seats(doc).items()
+        if SEAT_PATH.fullmatch(f"agent/{k}/trajectory.json") and e.get("trajectory")
+    }
+
+
+def _team_seat_directories(trial_dir: TaskPath, root: TaskPath) -> list[TaskPath]:
+    """Return sorted `agent/<seat>` dirs for expected/present team traces, bounded."""
+    rt = root / "trajectory.json"
+    if (isinstance(rt, Path) and rt.is_symlink()) or rt.is_file():
+        return []
+    is_team, names = _team_result_seats(trial_dir)
+    for count, entry in enumerate(_session_children(root)):
+        if count >= _MAX_RETAINED_STEP_ENTRIES:
+            return []
+        if not SEAT_PATH.fullmatch(f"agent/{entry.name}/trajectory.json"):
+            continue
+        if isinstance(entry, Path) and entry.is_symlink():
+            if is_team and entry.name not in {"hub", "sessions"}:
+                names.add(entry.name)
+        elif entry.is_dir():
+            tr = entry / "trajectory.json"
+            if (isinstance(tr, Path) and tr.is_symlink()) or tr.is_file():
+                names.add(entry.name)
+    return (
+        []
+        if len(names) > _MAX_RETAINED_STEP_ENTRIES
+        else [root / n for n in sorted(names)]
+    )
+
+
 def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
-    """Bound expected step agents before choosing a single root fallback."""
+    """Bound expected step agents before choosing team seat dirs or root fallback."""
     if isinstance(trial_dir, Path) and trial_dir.is_symlink():
         return []
     steps_root = trial_dir / "steps"
@@ -160,7 +211,10 @@ def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
     root = trial_dir / "agent"
     if isinstance(root, Path) and root.is_symlink():
         return [root]
-    return [root] if root.is_dir() else []
+    if not root.is_dir():
+        return []
+    team_seats = _team_seat_directories(trial_dir, root)
+    return team_seats if team_seats else [root]
 
 
 def _session_children(directory: TaskPath) -> Generator[TaskPath, None, None]:
@@ -204,13 +258,15 @@ def _retained_session_paths(
 
 
 def _trial_boundary(agent_dir: TaskPath) -> TaskPath:
-    """Enclosing trial dir for ``<trial>/agent`` or ``<trial>/steps/<s>/agent``."""
+    """Enclosing trial dir for `<trial>/agent`, `<trial>/agent/<seat>`, or step dir."""
     if not isinstance(agent_dir, Path):
         return agent_dir
     if agent_dir.name == "agent" and agent_dir.parent.parent.name == "steps":
         return agent_dir.parent.parent.parent
     if agent_dir.name == "agent":
         return agent_dir.parent
+    if agent_dir.parent.name == "agent":
+        return agent_dir.parent.parent
     return agent_dir
 
 
@@ -437,7 +493,7 @@ def _collect_agent_metadata(
     summary = summarize_trajectories(projections, metrics)
     summary["trajectories"] = [
         {
-            "name": path.parent.name,
+            "name": path.name if path.parent.name == "agent" else path.parent.name,
             "model_name": agent.get("model_name")
             if isinstance(agent := (projection or {}).get("agent"), Mapping)
             else None,

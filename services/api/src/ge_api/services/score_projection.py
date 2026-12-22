@@ -90,6 +90,7 @@ from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
     counted_trial,
+    grade_status_unscored,
     outcome_class,
     trial_runtime_seconds,
 )
@@ -101,7 +102,7 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.models.trial import RewardStatus
 from ge_core.process_logging import info_line
-from ge_core.reward_map import sentinel_scores
+from ge_core.reward_map import ProjectedReward, sentinel_scores
 
 logger = logging.getLogger(__name__)
 #: `drain`'s timing line, which production reads in every process.
@@ -279,12 +280,16 @@ def _root(trial_id: UUID, parents: dict[UUID, UUID | None]) -> UUID:
     return current
 
 
-def _grade_status(rewards: Sequence[Any]) -> str:
-    """One status for a grade: errored if any dimension errored, else the primary's."""
+def _grade_status(rewards: Sequence[Any], trial_grade_status: str | None = None) -> str:
+    """One status for a grade: withheld or errored first, else primary's status."""
+    if trial_grade_status in ("withheld", "errored"):
+        return trial_grade_status
     if any(row.status == RewardStatus.ERRORED for row in rewards):
         return str(RewardStatus.ERRORED)
     primary = [row for row in rewards if row.dimension == PREFERRED_REWARD_DIMENSION]
-    return str(primary[0].status) if primary else "missing"
+    if primary and trial_grade_status != "incomplete":
+        return str(primary[0].status)
+    return "incomplete" if trial_grade_status == "incomplete" else "missing"
 
 
 @dataclass(frozen=True)
@@ -339,6 +344,7 @@ def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Selec
             Trial.task_digest,
             Trial.grader_task_digest,
             Trial.rubric_revision,
+            Trial.grade_status,
             Trial.exception_type,
             Trial.finished_at,
             Trial.cost_usd,
@@ -570,6 +576,7 @@ async def compute_family(
         trial_rewards = rewards[trial.trial_id]
         rule = rules[trial.task_id]
         worked = agent_worked(trial.harbor_payload, trial.n_output_tokens)
+        grade_status = getattr(trial, "grade_status", None)
         projected = project_trial_reward(
             {
                 r.dimension: r.value
@@ -580,6 +587,15 @@ async def compute_family(
             worked=worked,
             agent_name=trial.agent_name,
         )
+        shown_reward = display_reward(
+            ((r.dimension, r.value) for r in trial_rewards),
+            rule,
+            agent_name=trial.agent_name,
+            worked=worked,
+        )[1]
+        if grade_status_unscored(grade_status):
+            projected = ProjectedReward(score=None, solved=None, unscored=True)
+            shown_reward = None
         score = projected.score
         # A sentinel with no agent output leaves the run unpositioned, like an error.
         # Review (#1265): the job row keeps the shared SQL eligibility; all 3 stored
@@ -592,6 +608,11 @@ async def compute_family(
         ranked = eligible.get(trial.trial_id) or ungraded.get(trial.trial_id)
         root = _root(trial.trial_id, parents)
         runtime = trial.runtime_seconds
+        outcome = (
+            "unscored"
+            if grade_status_unscored(grade_status) and trial.outcome_class == "scored"
+            else trial.outcome_class
+        )
         outcomes[trial.trial_id] = {
             "trial_id": trial.trial_id,
             "job_id": trial.job_id,
@@ -604,9 +625,9 @@ async def compute_family(
             "authoritative": bool(trial.authoritative),
             "eligible": trial.trial_id in eligible,
             "ungraded": trial.trial_id in ungraded,
-            "outcome_class": trial.outcome_class,
+            "outcome_class": outcome,
             "failure_class": class_of_failure(
-                trial.outcome_class,
+                outcome,
                 trial.failure_reason,
                 trial.harbor_payload,
                 trial.n_output_tokens,
@@ -617,12 +638,7 @@ async def compute_family(
             "refusal": (trial.harbor_payload or {}).get(SCORE_REASON_KEY) == REFUSAL,
             "score_reward": score,
             "solved": projected.solved,
-            "display_reward": display_reward(
-                ((r.dimension, r.value) for r in trial_rewards),
-                rule,
-                agent_name=trial.agent_name,
-                worked=worked,
-            )[1],
+            "display_reward": shown_reward,
             "evaluation_config_digest": trial.evaluation_config_digest,
             "contributor_user_id": (
                 ranked.contributor_user_id if ranked is not None else trial.submitted_by
@@ -643,7 +659,11 @@ async def compute_family(
             },
         }
         # A regrade's trial is a grade even without a reward: stored, not counted.
-        if trial_rewards or trial.retry_of_trial_id is not None:
+        if (
+            trial_rewards
+            or trial.retry_of_trial_id is not None
+            or grade_status == "withheld"
+        ):
             # Review (PR 4301), shown invalid: STA-1075B wires Trial ingest; copying
             # these nullable columns keeps `_write_projection` from raising KeyError.
             grades[trial.trial_id] = {
@@ -651,7 +671,7 @@ async def compute_family(
                 "run_trial_id": root,
                 "grading_job_id": trial.job_id,
                 "reward": score,
-                "status": _grade_status(trial_rewards),
+                "status": _grade_status(trial_rewards, grade_status),
                 "submitted_at": trial.submitted_at,
                 "counted": trial.trial_id in eligible,
                 "grader_task_digest": trial.grader_task_digest,
