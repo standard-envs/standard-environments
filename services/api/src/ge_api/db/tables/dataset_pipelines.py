@@ -118,6 +118,7 @@ class DatasetPipelineRun(Base):
             name="stage_closed",
         ),
         sa.UniqueConstraint("resume_of", name="uq_dataset_run_resume_of"),
+        digest_check("definition_digest"),
         digest_check("conversion_identity"),
         digest_check("manifest_digest"),
         digest_check("reuse_base_manifest_digest"),
@@ -181,8 +182,12 @@ class DatasetPipelineRun(Base):
     force_add: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
     )
-    resume_of: Mapped[UUID | None] = mapped_column(sa.Uuid)
-    envelope_run_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    resume_of: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("dataset_pipeline_runs.run_id")
+    )
+    envelope_run_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("dataset_pipeline_runs.run_id")
+    )
     definition_digest: Mapped[str | None] = mapped_column(sa.Text)
     retry_at: Mapped[datetime | None] = mapped_column(Timestamp)
     retry_attempt: Mapped[int] = mapped_column(sa.Integer, server_default="0")

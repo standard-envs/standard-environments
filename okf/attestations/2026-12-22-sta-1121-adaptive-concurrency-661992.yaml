@@ -220,3 +220,33 @@
   kind: reread
   status: pass
   method: "Read the Drift section and the examples for write rows without web callers. Checked the added POST /dataset-pipelines/runs/{run_id}/resume against the regenerated OpenAPI spec and REST inventory. The route is a write with an empty files array. Both drift tests now pass. Other operations excluded."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T01:02:42.621097Z"
+  kind: reread
+  status: pass
+  method: "Read only the checked-in guide hierarchy and settings-admin placement. Verified the Dataset imports guide, retry eligibility, cancel action and CLI resume path against the API, service and worker. Other guides excluded."
+- note: "okf/adrs/adr-0078-dataset-recovery.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T01:02:44.010264Z"
+  kind: reread
+  status: pass
+  method: "Reread only the retry window, patched activity, transfer feedback and progress paragraphs. Verified the initial two-minute spread, doubling, five-second summary throttle, paired failure fields and drift handling against worker, adapter and status tests. Unrelated sections excluded."
+- note: "okf/adrs/adr-0076-independent-dataset-transfers.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T01:02:44.010264Z"
+  kind: reread
+  status: pass
+  method: "Reread only the retry window, patched activity, transfer feedback and progress paragraphs. Verified the initial two-minute spread, doubling, five-second summary throttle, paired failure fields and drift handling against worker, adapter and status tests. Unrelated sections excluded."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T01:02:44.010264Z"
+  kind: reread
+  status: pass
+  method: "Reread only the retry window, patched activity, transfer feedback and progress paragraphs. Verified the initial two-minute spread, doubling, five-second summary throttle, paired failure fields and drift handling against worker, adapter and status tests. Unrelated sections excluded."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T01:02:44.010264Z"
+  kind: reread
+  status: pass
+  method: "Reread only the retry window, patched activity, transfer feedback and progress paragraphs. Verified the initial two-minute spread, doubling, five-second summary throttle, paired failure fields and drift handling against worker, adapter and status tests. Unrelated sections excluded."

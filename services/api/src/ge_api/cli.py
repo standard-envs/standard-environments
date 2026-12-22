@@ -2186,6 +2186,7 @@ async def _run_dataset_pipeline_status(args: argparse.Namespace) -> int:
             options=[defer(DatasetPipelineRun.admission_report)],
         )
         if run is None:
+            print("dataset pipeline not found", file=sys.stderr)
             return 3
         print(DatasetPipelineRunRead.model_validate(run).model_dump_json())
     return 0

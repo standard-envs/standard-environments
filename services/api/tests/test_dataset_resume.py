@@ -19,7 +19,16 @@ def test_resume_command_targets_the_original_run() -> None:
 
 
 @pytest.mark.parametrize(
-    "reason", ["cancelled", "identity_conflict", "superseded", "drift", "disabled"]
+    "reason",
+    [
+        "cancelled",
+        "identity_conflict",
+        "superseded",
+        "drift",
+        "disabled",
+        "no_timer",
+        "requester",
+    ],
 )
 async def test_refuse_invalid_automatic_resume(reason, monkeypatch) -> None:
     """Never start a cancelled, stale or permanently invalid publication."""
@@ -43,9 +52,12 @@ async def test_refuse_invalid_automatic_resume(reason, monkeypatch) -> None:
         run.status = "cancelled"
     if reason == "identity_conflict":
         run.error_code = reason
-    if reason == "disabled":
+    if reason == "no_timer":
         run.retry_at = None
-    session.get.side_effect = [run, type("Definition", (), {"active": True})()]
+    session.get.side_effect = [
+        run,
+        type("Definition", (), {"active": reason != "disabled"})(),
+    ]
     session.scalar.side_effect = [
         None,
         uuid4() if reason == "superseded" else run.run_id,
@@ -57,8 +69,20 @@ async def test_refuse_invalid_automatic_resume(reason, monkeypatch) -> None:
         lambda _: "wrong" if reason == "drift" else "pin",
     )
     with pytest.raises(PipelineBlocked):
-        await resume_run(session, workflow, run_id=run.run_id, requested_by=None)
+        await resume_run(
+            session,
+            workflow,
+            run_id=run.run_id,
+            requested_by="other" if reason == "requester" else None,
+        )
     workflow.start.assert_not_awaited()
+    if reason in ("drift", "disabled"):
+        update = session.execute.await_args.args[0]
+        assert "started_at IS NULL" in str(update)
+        assert "finished_at IS NULL" in str(update)
+        assert "resume_of =" in str(update)
+        assert "failed" in update.compile().params.values()
+        session.commit.assert_awaited_once()
 
 
 @pytest.mark.parametrize("count", [0, 4])
@@ -108,6 +132,12 @@ async def test_manual_and_timer_share_successor(monkeypatch, count) -> None:
     session.scalar.side_effect = [successor]
     second = await resume_run(session, workflow, run_id=run.run_id, requested_by=None)
     assert first.run_id == second.run_id
+    successor.status = "failed"
+    session.get.side_effect = [run, definition]
+    session.scalar.side_effect = [successor]
+    with pytest.raises(PipelineBlocked, match="pipeline") as blocked:
+        await resume_run(session, workflow, run_id=run.run_id, requested_by="admin")
+    assert blocked.value.reasons == ["successor_failed"]
     assert workflow.start.await_count == 2
     assert all(
         call.kwargs["resume"]["task_total"] == count

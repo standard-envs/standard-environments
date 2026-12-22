@@ -58,7 +58,7 @@ const uploadProgress = z.object({
 
 const runWireSchema = z.object({
   upload_progress: uploadProgress.nullish(),
-  retry_at: z.string().nullish(),
+  retry_at: z.string().datetime({ offset: true }).nullish(),
   run_id: z.string().uuid(),
   definition_id: z.string().uuid(),
   workflow_id: z.string().nullable(),

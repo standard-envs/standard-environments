@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -32,6 +33,10 @@ RETRY_DELAY = timedelta(minutes=2)
 logger = logging.getLogger(__name__)
 
 
+class InventoryUnavailable(OSError):
+    """Storage could not confirm the generations yet."""
+
+
 class InventoryConflict(CorruptObject):
     """A receipt or run binding conflicts with the declared inventory."""
 
@@ -49,6 +54,7 @@ class UploadInventory:
     ) -> None:
         """Share the object inventory across runs of the same immutable input."""
         self.run_id = run_id
+        self._next_summary = 0.0
         self.storage = storage
         self.sessions = sessions
         self.manifest_digest = manifest_digest
@@ -128,6 +134,7 @@ class UploadInventory:
                     )
                 )
             pending.clear()
+            await self._refresh()
 
         async def record(digest: str, size: int) -> None:
             """Buffer only declared objects of the expected size."""
@@ -234,7 +241,19 @@ class UploadInventory:
                     )
                 )
 
-            await self._project(session)
+        await self._refresh(force=bool(deferred))
+
+    async def _refresh(self, *, force: bool = False) -> None:
+        """Commit receipts first and limit aggregate reads during a busy pass."""
+        now = time.monotonic()
+        if self.run_id is None or (not force and now < self._next_summary):
+            return
+        self._next_summary = now + 5
+        try:
+            async with asyncio.timeout(5), self.sessions() as session:
+                await self._project(session)
+        except Exception:
+            logger.exception("Upload summary unavailable for run=%s", self.run_id)
 
     async def _project(self, session: AsyncSession) -> None:
         """Refresh the active run from durable rows, including prior attempts."""
@@ -275,7 +294,12 @@ class UploadInventory:
                     "next_retry",
                     sa.func.min(Object.retry_at).filter(failed),
                     "error_class",
-                    sa.func.min(Object.error_class).filter(failed),
+                    sa.select(Object.error_class)
+                    .where(self.scope, failed)
+                    .order_by(Object.digest)
+                    .limit(1)
+                    .correlate(None)
+                    .scalar_subquery(),
                     "failed_digest",
                     sa.func.min(Object.digest).filter(failed),
                 )
@@ -323,6 +347,19 @@ class UploadInventory:
     async def _reconcile(
         self, sizes: dict[str, int], *, header_size: int | None = None
     ) -> frozenset[str]:
+        """Defer transport failures without hiding corrupt input or database errors."""
+        try:
+            return await self._verify_live(sizes, header_size=header_size)
+        except CorruptObject:
+            raise
+        except Exception as exc:
+            if self.storage.is_transient(exc) is True:
+                raise InventoryUnavailable("inventory unavailable") from exc
+            raise
+
+    async def _verify_live(
+        self, sizes: dict[str, int], *, header_size: int | None
+    ) -> frozenset[str]:
         """Trust only live content. The header has no inventory row to checkpoint."""
         requested = (
             sizes
@@ -347,16 +384,20 @@ class UploadInventory:
             except CorruptObject as resized:
                 # Size matched on the first read. A persistent mismatch will
                 # still fail the initial metadata check on the next attempt.
-                raise OSError("CAS size changed during verification") from resized
+                raise InventoryUnavailable(
+                    "CAS size changed during verification"
+                ) from resized
             if current == live:
                 raise
-            raise OSError("CAS generation changed during verification") from exc
+            raise InventoryUnavailable(
+                "CAS generation changed during verification"
+            ) from exc
         if not verified:
-            raise OSError("CAS generation changed while recovering uploads")
+            raise InventoryUnavailable(
+                "CAS generation changed while recovering uploads"
+            )
         await self._checkpoint(sizes, live)
-        if self.run_id is not None:
-            async with self.sessions() as session:
-                await self._project(session)
+        await self._refresh(force=True)
         return available
 
     async def _checkpoint(

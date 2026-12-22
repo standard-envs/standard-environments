@@ -368,7 +368,8 @@ its files or report still returns 404. Neither display publishes raw artifacts,
 file contents, conversation messages, credentials or execution data.
 
 Dataset imports shows the aggregate `upload_progress` and `retry_at`
-from the run row. The per-object inventory, envelope path and alert payload
+from the run row. The summary includes one failed digest and its error class.
+The per-object table, envelope path and alert payload
 stay outside the publication. Cancel retry uses the existing cancel mutation.
 
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions

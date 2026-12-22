@@ -950,7 +950,7 @@ async def test_deferred_publish_releases_parent_and_fires_one_timer(
     from ge_orchestrator.dataset_workflow import DatasetRetryWorkflow
 
     class Interrupted(SuccessfulActivities):
-        """Report a deferred upload after application retries have drained."""
+        """Report deferral once after the transfer passes finish."""
 
         @activity.defn(name="dataset_publish")
         async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
@@ -1012,7 +1012,7 @@ async def test_deferred_publish_releases_parent_and_fires_one_timer(
     ]
 
 
-async def test_retained_upload_skips_finished_stages_and_still_replays() -> None:
+async def test_retained_upload_skips_finished_stages_and_calls_replay() -> None:
     """A retained run resumes at publish without paying to classify again."""
     from dataclasses import replace
 

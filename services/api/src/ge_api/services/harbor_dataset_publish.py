@@ -1804,6 +1804,7 @@ class PostgresDatasetPublisher:
                             self._storage,
                             self._session_scope,
                             validated.manifest_digest,
+                            run_id=self._run_id,
                         )
                         if validated.source is not None:
                             await inventory.declare(self._run_id, validated.manifest)

@@ -136,3 +136,39 @@ async def test_pipeline_start_exits_six_naming_the_unfinished_run(
     assert (
         "dataset pipeline run active: run_id=00000000-0000-0000-0000-0000000000bb"
     ) in capsys.readouterr().err
+
+
+async def test_unknown_status_and_unauthorized_resume(monkeypatch, capsys) -> None:
+    """Status names missing rows. Resume refuses before dispatch."""
+    from unittest.mock import AsyncMock, Mock
+
+    from ge_api.services import owner_key_spend
+
+    key = "00000000-0000-0000-0000-000000000001"
+    session = AsyncMock()
+    session.get.return_value = None
+    monkeypatch.setattr(cli, "session_scope", Mock(return_value=session))
+    session.__aenter__.return_value = session
+    admin = SimpleNamespace(user_id="other", is_admin=True)
+    monkeypatch.setattr(cli, "_pipeline_operator", AsyncMock(return_value=admin))
+    monkeypatch.setattr(cli, "_ensure_user", AsyncMock(return_value=admin))
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(temporal=None))
+    monkeypatch.setattr(cli, "TemporalDatasetWorkflowClient", lambda _: object())
+    monkeypatch.setattr(owner_key_spend, "may_spend_owner_keys", lambda *_: False)
+    resume = AsyncMock()
+    monkeypatch.setattr(cli, "resume_run", resume)
+    parser = cli.build_parser()
+    assert (
+        await cli._run_dataset_pipeline_status(
+            parser.parse_args(["dataset-pipeline-status", key])
+        )
+        == 3
+    )
+    assert "not found" in capsys.readouterr().err
+    assert (
+        await cli._run_dataset_pipeline_start(
+            parser.parse_args(["dataset-pipeline-resume", key])
+        )
+        == 2
+    )
+    resume.assert_not_awaited()

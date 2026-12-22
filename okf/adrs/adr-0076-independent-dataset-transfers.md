@@ -51,6 +51,7 @@ checkpoints interrupted batches. A lost batch is recovered from live generations
 
 Exhausted transient errors retain their exception class and a two-minute due
 time. [ADR-0078](adr-0078-dataset-recovery.md) replaces the finite publish
-activity retry policy for these deferrals with a separate timer. A missing receipt or held
+activity retry policy for patched workflows with a separate timer. Older
+histories retain their original activity policy. A missing receipt or held
 claim prevents a partial commit. Local stores, standalone imports, dry runs
 and replay keep their prior behavior.

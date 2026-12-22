@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import datetime as dt
+import errno
 import hashlib
 import io
 import json
@@ -2772,7 +2773,7 @@ async def test_same_key_writers_keep_distinct_retry_budgets(
     assert ordinary.digest == digest_of(b"shared")
 
 
-@pytest.mark.parametrize("code", [101, 113])
+@pytest.mark.parametrize("code", [errno.ENETUNREACH, errno.EHOSTUNREACH])
 def test_route_errors_and_wrappers_are_transient(code: int) -> None:
     """Replay the two route failures observed on the publishing worker."""
     from google.api_core.exceptions import RetryError
@@ -2788,6 +2789,9 @@ def test_route_errors_and_wrappers_are_transient(code: int) -> None:
     assert not storage.is_transient(CorruptObject("wrong size"))
     assert not storage.is_transient(PermissionError("denied"))
     assert not storage.is_transient(requests.exceptions.SSLError("invalid certificate"))
+    assert storage.is_transient(
+        requests.exceptions.SSLError("EOF occurred in violation of protocol")
+    )
 
 
 @pytest.mark.parametrize("limit", [1, 4])
@@ -2803,7 +2807,10 @@ async def test_adapter_shrinks_on_retry_and_recovers_gradually(
     )
     now = 0.0
     monkeypatch.setattr(storage._object_uploads, "_clock", lambda: now)
-    bucket.failures["upload"] = [OSError(101, "route"), OSError(113, "host")]
+    bucket.failures["upload"] = [
+        OSError(errno.ENETUNREACH, "route"),
+        OSError(errno.EHOSTUNREACH, "host"),
+    ]
     await storage.put_bytes(b"first")
     assert storage.upload_stats.limit == max(1, limit // 2)
     assert storage.upload_stats.retries == 2
@@ -2818,6 +2825,9 @@ async def test_adapter_shrinks_on_retry_and_recovers_gradually(
     await storage.put_dir_layered(tmp_path)
     assert storage.upload_stats.limit == 1
     now += 1.0
+    for _ in range(10):
+        await storage.put_bytes(b"first")
+    assert storage.upload_stats.limit == 1
     for index in range(1, 6):
         for item in range(8):
             await storage.put_bytes(f"{index}-{item}".encode())

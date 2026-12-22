@@ -137,8 +137,8 @@ A single-attempt writer and an ordinary writer use separate conditional
 writes under the same slot limit. Neither can change the other's retries. A separate
 semaphore of the same size limits temporary layer copies across tree walks.
 The HTTP pool still limits provider calls independently.
-Two transient upload failures within ten seconds halve the window down to
-one. In-flight transfers drain normally. Eight clean writes and at least
+Each pair of transient upload failures within ten seconds halves the current
+limit, with a floor of one. In-flight transfers drain normally. Eight clean writes and at least
 one second without a failure allow one more slot up to the configured limit.
 Legacy full dataset publication calls `all_exist` once for all declared digests. GCS checks exact object names in metadata batches of up to 100 requests. Local CAS stats the paths off the event loop. Sparse publication also supplies every declared size. GCS requests `size` in the same batches and local CAS compares the same stat results. Absence or a size mismatch returns false. Incomplete results, malformed required metadata and provider failures surface as errors.
 The shared API plugin-file provider forwards the configured capacity. Plugin

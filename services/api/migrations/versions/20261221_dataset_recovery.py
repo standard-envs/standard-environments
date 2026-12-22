@@ -24,11 +24,31 @@ def upgrade() -> None:
     )
     op.add_column(TABLE, sa.Column("upload_stall", sa.Text(), nullable=True))
     op.add_column(TABLE, sa.Column("upload_progress", sa.JSON(), nullable=True))
+    op.create_check_constraint(
+        "definition_digest_format",
+        TABLE,
+        "definition_digest IS NULL OR definition_digest ~ '^sha256:[a-f0-9]{64}$'",
+    )
+    for column in ("resume_of", "envelope_run_id"):
+        op.create_foreign_key(
+            f"fk_dataset_pipeline_runs_{column}",
+            TABLE,
+            TABLE,
+            [column],
+            ["run_id"],
+        )
     op.create_unique_constraint("uq_dataset_run_resume_of", TABLE, ["resume_of"])
 
 
 def downgrade() -> None:
     """Remove projections after reverting the worker and API."""
+    for column in ("resume_of", "envelope_run_id"):
+        op.drop_constraint(
+            f"fk_dataset_pipeline_runs_{column}",
+            TABLE,
+            type_="foreignkey",
+        )
+    op.drop_constraint("definition_digest_format", TABLE, type_="check")
     op.drop_constraint("uq_dataset_run_resume_of", TABLE, type_="unique")
     for name in (
         "resume_of",

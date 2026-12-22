@@ -414,11 +414,11 @@ function RunRow({
           <span className="block">
             {run.uploadProgress.confirmed} / {run.uploadProgress.declared} uploaded · {run.uploadProgress.pending} pending · {run.uploadProgress.retrying} retrying · {run.uploadProgress.failed} failed
             <span className="block">{metric(run.uploadProgress.verified_bytes, " B")} verified</span>
-            {run.uploadProgress.last_progress ? <span className="block">Last progress {new Date(run.uploadProgress.last_progress).toLocaleString()}</span> : null}
+            {run.uploadProgress.last_progress ? <span className="block">Last progress {formatViewerTimestamp(run.uploadProgress.last_progress)}</span> : null}
             {run.uploadProgress.failed_digest ? <span className="block" title={run.uploadProgress.failed_digest}>{run.uploadProgress.error_class} · {short(run.uploadProgress.failed_digest)}</span> : null}
           </span>
         ) : null}
-        {run.retryAt ? <span className="block">Retry scheduled for {new Date(run.retryAt).toLocaleString()}</span> : null}
+        {run.retryAt ? <span className="block">Retry scheduled for {formatViewerTimestamp(run.retryAt)}</span> : null}
         {hasTiming ? (
           <span className="block">
             {formatSeconds(run.walkSeconds)} walk · {formatSeconds(run.uploadSeconds)} upload

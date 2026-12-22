@@ -187,6 +187,14 @@ async def test_start_serializes_the_exact_host_path_free_definition() -> None:
             },
         )
     ]
+    retained = {"manifest_digest": "sha256:" + "f" * 64, "attempt": 1, "task_total": 4}
+    await control.start(
+        run_id=uuid4(),
+        definition_id=definition_id,
+        definition=definition,
+        resume=retained,
+    )
+    assert client.calls[1][1]["resume"] == retained
     assert client.calls[0][1]["definition"] == {
         "catalog_dataset_id": "example/ready",
         "dataset_root": "ready",

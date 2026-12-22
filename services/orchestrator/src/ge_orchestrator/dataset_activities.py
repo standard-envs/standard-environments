@@ -57,7 +57,7 @@ from ge_api.services.dataset_source_metadata import (
     source_upstream_url,
 )
 from ge_api.services.dataset_transfers import DeferredUploads
-from ge_api.services.dataset_upload_inventory import RETRY_DELAY
+from ge_api.services.dataset_upload_inventory import RETRY_DELAY, InventoryUnavailable
 from ge_api.services.harbor_dataset_curate import (
     CuratedEnvelope,
     CurationRefused,
@@ -1306,7 +1306,7 @@ class DatasetActivities:
         with record_run(request.run_id) as elapsed:
             try:
                 result = await self._publish_once(context, request.run_id)
-            except DeferredUploads as exc:
+            except (DeferredUploads, InventoryUnavailable) as exc:
                 raise ApplicationError(
                     str(exc),
                     type="dataset_upload_deferred",

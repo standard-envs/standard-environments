@@ -223,7 +223,7 @@ async def resume_dataset_pipeline_run(
             session, workflow, run_id=run_id, requested_by=principal.user_id
         )
     except PipelineRunNotFound as exc:
-        raise HTTPException(404, "dataset pipeline run not found") from exc
+        raise HTTPException(404, {"code": "pipeline_run_not_found"}) from exc
     except PipelineBlocked as exc:
         raise HTTPException(
             409, {"code": "pipeline_blocked", "reasons": exc.reasons}

@@ -730,6 +730,8 @@ async def resume_run(
     prior = await session.get(DatasetPipelineRun, run_id, with_for_update=True)
     if prior is None:
         raise PipelineRunNotFound(run_id)
+    if prior.error_code == "dataset_retry_cancelled":
+        raise PipelineBlocked(["retry_cancelled"])
     if (
         prior.status != "failed"
         or prior.error_code != "dataset_upload_deferred"
@@ -745,12 +747,33 @@ async def resume_run(
     definition = await session.get(
         DatasetPipelineDefinition, prior.definition_id, with_for_update=True
     )
-    if definition is None or not definition.active:
-        raise PipelineBlocked(["catalog_definition_drift"])
-    snapshot = _definition_contract(definition)
-    if definition_digest(snapshot) != prior.definition_digest:
-        raise PipelineBlocked(["catalog_definition_drift"])
+    snapshot = (
+        _definition_contract(definition)
+        if definition is not None and definition.active
+        else None
+    )
     model = DatasetPipelineRun
+    if snapshot is None or definition_digest(snapshot) != prior.definition_digest:
+        # Dispatch may have lost its reply after the queued successor committed.
+        # A late worker observes a finished run before publishing.
+        await session.execute(
+            sa.update(model)
+            .where(
+                model.resume_of == run_id,
+                model.stage == "queued",
+                model.status == "queued",
+                model.started_at.is_(None),
+                model.finished_at.is_(None),
+            )
+            .values(
+                status="failed",
+                error_code="catalog_definition_drift",
+                finished_at=sa.func.now(),
+            )
+        )
+        prior.retry_at = None
+        await session.commit()
+        raise PipelineBlocked(["catalog_definition_drift"])
     child = await session.scalar(sa.select(model).where(model.resume_of == run_id))
     if child is None:
         if prior.retry_at is None:
@@ -811,6 +834,8 @@ async def resume_run(
             raise PipelineBlocked(["superseded"])
         prior.retry_at = None
     await session.commit()
+    if child.status in ("failed", "cancelled"):
+        raise PipelineBlocked([f"successor_{child.status}"])
     if child.status != "queued" or child.started_at is not None:
         return child
     try:
@@ -826,6 +851,10 @@ async def resume_run(
         )
     except PipelineWorkflowClosed:
         await session.refresh(child)
+        if child.finished_at is None:
+            raise PipelineBlocked(["successor_closed_without_result"]) from None
+        if child.status in ("failed", "cancelled"):
+            raise PipelineBlocked([f"successor_{child.status}"]) from None
     except PipelineWorkflowRefused as exc:
         await _fail_refused_start(session, child, exc)
     except Exception as exc:

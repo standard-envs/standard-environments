@@ -141,7 +141,17 @@ def _transient(error: BaseException) -> bool:
             return False
         error = cause
     if isinstance(error, requests.exceptions.SSLError):
-        return False
+        # Retry interrupted TLS records. Refuse certificate and policy errors.
+        detail = str(error).lower()
+        return "certificate" not in detail and any(
+            marker in detail
+            for marker in (
+                "unexpected_eof",
+                "eof occurred",
+                "connection reset",
+                "timed out",
+            )
+        )
     if isinstance(error, OSError) and error.errno in {
         errno.ENETUNREACH,
         errno.EHOSTUNREACH,
@@ -813,7 +823,8 @@ class GcsStorage:
             """The shared write keeps its slot even if a waiter is cancelled."""
             async with self._object_uploads.slot():
                 written = await self._upload_bytes(digest, data, content_type)
-                self._object_uploads.success(len(data) if written else 0)
+                if written:
+                    self._object_uploads.success(len(data))
                 return written
 
         created = await self._active_uploads.create(digest, upload, claim=newly_stored)
@@ -837,7 +848,8 @@ class GcsStorage:
             """Count a file once, including probes, retries and receipt verification."""
             async with self._object_uploads.slot():
                 written = await self._upload_file(digest, source, size, content_type)
-                self._object_uploads.success(size if written else 0)
+                if written:
+                    self._object_uploads.success(size)
                 return written
 
         created = await self._active_uploads.create(

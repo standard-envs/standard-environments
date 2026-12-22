@@ -3229,11 +3229,26 @@ class DatasetPipelineDefinitionRead(ORMModel):
     observed_at: datetime
 
 
+class UploadProgressRead(ORMModel):
+    """Durable counters and one matching failure from the object inventory."""
+
+    declared: int
+    confirmed: int
+    pending: int
+    retrying: int
+    failed: int
+    verified_bytes: int
+    last_progress: datetime | None
+    next_retry: datetime | None
+    error_class: str | None
+    failed_digest: str | None
+
+
 class DatasetPipelineRunRead(ORMModel):
     resume_of: UUID | None = None
     retry_at: datetime | None = None
-    retry_attempt: int | None = None
-    upload_progress: dict[str, object] | None = None
+    retry_attempt: int = 0
+    upload_progress: UploadProgressRead | None = None
     run_id: UUID
     definition_id: UUID
     workflow_id: str | None

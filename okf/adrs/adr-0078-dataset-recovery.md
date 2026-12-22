@@ -30,8 +30,9 @@ the definition's single active slot.
 
 After the independent upload passes, close a deferred attempt as failed.
 Record its due time and start a child timer that survives parent closure.
-The first wait lasts two to four minutes. Subsequent waits add up to
-one hour of jitter to the two-minute minimum. Timers consume no upload slot.
+The first wait lasts two to four minutes. The jitter ceiling doubles on each
+retry, starting at two minutes and capped at an hour. The minimum wait
+stays at two minutes. Timers consume no upload slot.
 
 The timer and the operator command lock the same failed row. One unique
 successor owns the next attempt. A duplicate request can redeliver a
@@ -50,4 +51,6 @@ Keep the envelope available until the chain finishes. Older runs without
 a definition digest need a fresh start. Transport failures can retry
 indefinitely. Stable validation failures stop. A wakeup after cancellation
 or drift cannot create a new publication. The upload window adapts within
-the configured limit. A summary of the inventory follows each checkpoint.
+the configured limit. Receipt commits precede optional inventory summaries. During a busy pass
+the worker refreshes counts at most once every five seconds. Final deferrals
+and verification force a refresh.
