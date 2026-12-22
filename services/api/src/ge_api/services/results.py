@@ -1078,11 +1078,10 @@ def _is_team_payload(payload: Mapping[str, Any] | None) -> bool:
 
 
 def _clean_rubric_revision(value: object) -> str | None:
-    """Return a stripped non-empty rubric revision up to 128 chars, else None."""
+    """Return a stripped non-empty rubric revision string, else None."""
     if not isinstance(value, str):
         return None
-    cleaned = value.strip()
-    return cleaned if cleaned and len(cleaned) <= 128 else None
+    return value.strip() or None
 
 
 def _sidecars_allowed(evidence: _TrialEvidence) -> bool:

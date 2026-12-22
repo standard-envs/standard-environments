@@ -1606,6 +1606,31 @@ async def test_lock_first_rubric_provenance_end_to_end_through_read_trial_result
     assert session.trials[tid_c]["grader_task_digest"] is None
     assert session.trials[tid_c]["rubric_revision"] is None
 
+    # Case D: >128-char lock rubric_revision is preserved and still beats verifier.
+    tid_d = uuid4()
+    dir_d = tmp_path / "case_d"
+    t_d = dir_d / "t1"
+    t_d.mkdir(parents=True)
+    long_rev = "rubric-rev-" + "x" * 160
+    payload_d = _team_payload(trial_id=tid_d)
+    payload_d["verifier_result"] = {
+        "rewards": {"reward": 1.0},
+        "metadata": {"rubric_revision": "short-forged-rev"},
+    }
+    (t_d / "result.json").write_text(json.dumps(payload_d))
+    (t_d / "lock.json").write_text(
+        json.dumps({"task": {"digest": DIGEST_V1}, "rubric_revision": long_rev})
+    )
+    [cand_d] = results._read_trial_results(dir_d).candidates
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], cand_d.result),
+        job_id=uuid4(),
+        _evidence=cand_d.evidence,
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[tid_d]["rubric_revision"] == long_rev
+
 
 async def test_withheld_grade_vs_genuine_zero_vs_incomplete_and_errored(
     monkeypatch: pytest.MonkeyPatch,
