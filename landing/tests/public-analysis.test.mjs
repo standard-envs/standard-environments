@@ -135,6 +135,15 @@ test("on a phone a slice whose name does not fit keeps its share, and a thin one
   }
 });
 
+test("a hovered slice takes the text colour, and a share printed on it the tile's, as in the app", /** Fails if a hovered slice keeps its grey, or its share keeps an ink the new fill hides. */ async () => {
+  const { charts } = await capabilityRing(ROW[390]);
+  const series = chartOf(charts, "pie").last.series[0];
+  assert.deepEqual(series.emphasis.itemStyle, { color: "var(--fg)" });
+  const inside = series.data.filter(slice => slice.label.position !== "outside");
+  assert.ok(inside.length > 0);
+  for (const slice of inside) assert.deepEqual(slice.emphasis, { label: { color: "var(--raised)" } }, slice.name);
+});
+
 test("a ring name is measured at the weight it prints, so no word breaks beside the ring", /** Fails if names are measured lighter than they are drawn. */ async () => {
   // A bold face is wider than a normal one: 9px a character here, against 5.
   const pen = { font: "", measureText: /** *text* at the set weight. */ text => ({ width: text.length * (pen.font.startsWith("600 ") ? 9 : 5) }) };

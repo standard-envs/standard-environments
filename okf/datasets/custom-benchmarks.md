@@ -704,7 +704,7 @@ line, stay within the ring's height less 2 px, as in the app (a shrunk ring stan
 itself where it has room, in whichever of the theme's darkest and lightest tokens reads better there; labels that would collide are dropped. Its centre counts
 only the labelled tasks. It takes no click; a hover or tap, or a chip reached by keyboard, shows the term's name,
 definition, tasks and share (a keyboard focus first scrolls an off-screen ring into view), and the picked term's slice
-is outlined. Tasks with no label on the axis stay out of the ring
+is outlined; the slice under the pointer takes the text colour, as in the app. Tasks with no label on the axis stay out of the ring
 with no line printed about them (`unlabelled` stays in the part). A screen reader reads the ring's figures from a hidden
 domain table and the bars' from a hidden scores table. A bar
 chart shows each model's mean on the picked term, `means[i]` belonging to `models[i]`: one

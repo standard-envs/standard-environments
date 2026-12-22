@@ -322,7 +322,7 @@ const scoreRows = (doc: Document, shown: Shown) =>
     shown.rows.map(/** *row* with its mean and scored tasks as cells. */ row => ({ ...row, cells: [row.mean.toFixed(2), `${row.scored} of ${shown.tasks}`] })));
 
 /** One slice of the ring: a term, its tasks, its colour and where its label goes. */
-interface Slice { name: string; value: number; key: string; itemStyle: object; label: object; labelLine?: object; }
+interface Slice { name: string; value: number; key: string; itemStyle: object; label: object; labelLine?: object; emphasis?: object; }
 
 /** The ring, *size* px tall in a *width* px box: one slice per term of *axis* sized by its tasks, named beside it where the
  *  name fits and else with its share on it, the picked term *pick* outlined, and a hover or tap card with its definition. */
@@ -371,7 +371,7 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
     // A share on its slice takes the theme's darkest or lightest token, whichever reads better on it.
     const [darker, lighter] = t.dark ? [t.bg, t.fg] : [t.fg, t.raised];
     const ink = luminance(color) > DARK_INK_ABOVE ? darker : lighter;
-    return { ...slice, label: { show: sum > 0 && (sector.tasks / sum) * 360 >= least, color: ink } };
+    return { ...slice, label: { show: sum > 0 && (sector.tasks / sum) * 360 >= least, color: ink }, emphasis: { label: { color: t.raised } } };
   });
   return {
     animation: animate,
@@ -387,7 +387,9 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
       labelLayout: { hideOverlap: true },
       label: { show: true, position: "inside", fontFamily: t.font, fontSize: 11, lineHeight: 12, fontWeight: 600, formatter: (point: { data: Slice }) => share(point.data.value) },
       labelLine: { show: false, length: 6, length2: 6, lineStyle: { color: t.muted } },
-      itemStyle: { borderColor: t.raised, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 5 }, data,
+      itemStyle: { borderColor: t.raised, borderWidth: 2 },
+      // The slice under the pointer takes the text colour, which no grey of the ring is, as in the app.
+      emphasis: { scale: true, scaleSize: 5, itemStyle: { color: t.fg } }, data,
     }],
   };
 }

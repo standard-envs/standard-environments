@@ -3384,7 +3384,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   (`aria-live="polite"`, `sr-only`) says the slice the arrow keys reach, its name, tasks and share, and empties on blur
   (2026-11-14); nothing visible changes. Slices run largest first and take three neutral greys per theme by
   place (`board-theme.RING_SHADES`, the landing ring's too), none a run group's colour, parted by a 2 px panel-colour border; a last slice that would meet the
-  first in one grey takes the second grey (with a No label slice after it they do not meet), and the slice hovered or picked takes the text colour (2026-12-22,
+  first in one grey takes the second grey (with a No label slice after it they do not meet), and the slice hovered or picked takes the text colour (on the landing ring the hovered one, its pick staying an outline; 2026-12-22,
   STA-1234; sixteen hues before, which the run group bars wore too). A sector's grey follows its place and says nothing about it. The ring
   keeps its own chart hub, so its hover highlights no run group elsewhere; `EChart` no longer
   takes `onHover`. Every sector name on the Sector tab (the term chips,
