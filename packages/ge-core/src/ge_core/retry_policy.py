@@ -286,6 +286,8 @@ class RetryPolicyRow:
     after_trial: bool = False
     #: The named phase could not start, so its output was not replaced.
     pre_start: bool = False
+    #: A saved environment setup error can precede all agent and verifier work.
+    empty_setup_exception: str | None = None
 
 
 #: 182 scope item 1 -- the single retry-policy registry API and worker both
@@ -343,6 +345,7 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
         SystemErrorKind.SANDBOX_STARTUP_LOSS,
         frozenset({"agent", "grader"}),
         automatic=True,
+        empty_setup_exception="TaskImageBuildSetupError",
     ),
     # 423: an admission-started Studio load that failed or hung; the group's
     # frozen retry budget bounds the automatic retries.
