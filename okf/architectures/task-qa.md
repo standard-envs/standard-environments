@@ -307,7 +307,10 @@ task scope and permits creation while benchmark member discovery is pending or
 failed. Oversized selections and task-only starts wait for member discovery;
 failures expose Retry benchmark tasks. Creation refreshes run evidence; a failed
 refresh or newly empty group cannot use its older evidence. An empty benchmark
-can discuss selected Prompts files.
+can discuss selected Prompts files. When `blocked` is `pick` (missing pick) or
+`closed` (launch switch off or limited to admins) for a normal start without a
+staged precreate, the workspace skips the start-evidence read; saved
+conversations remain available, and the pick notice keeps its setup link.
 Repository proposal permissions use the caller's saved Prompts selection, including
 an explicit empty selection. Without a saved view, enabled skill roots' `SKILL.md`
 entrypoints start selected,
