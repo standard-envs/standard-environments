@@ -508,9 +508,11 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   with no known prompt sends what was written while on.
   A person's text line opens a Claude Code turn. Tool results, `isMeta` lines,
   compaction summaries, interrupt markers, local commands, command output and lines
-  with `promptSource: system` do not. `task_started` opens a Codex turn, so a message
-  typed during a turn does not. A sub-agent's prompt opens one only after a prompt of
-  its direct parent in the same interval (`carried.parent`), and one started in a
+  with `promptSource: system` do not. A prompt queued before tracing came back
+  (`sentAtMs`) counts as typed while off, though Claude Code dates its line when it
+  starts work on it. Codex logs seen so far give no such time. `task_started` opens a
+  Codex turn, so a message typed during a turn does not. A sub-agent's prompt opens
+  one only after a prompt of its direct parent in the same interval (`carried.parent`), and one started in a
   private turn stays private whatever it is sent later. If no hook has named a
   Codex parent's log yet, the sub-agent's own prompts decide.
 - After a switch that follows a session's first prompt, or with switch history and no

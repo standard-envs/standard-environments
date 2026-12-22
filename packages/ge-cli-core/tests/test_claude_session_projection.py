@@ -363,6 +363,10 @@ def _shown(
     return [step["message"] for step in whole.steps]
 
 
+#: What is no time at all, and one past any clock.
+BAD_TIMES = [None, "3000", True, -3000, float("nan"), float("-inf"), 10**400]
+
+
 @pytest.mark.parametrize("prompt", [1, 3], ids=["crossed", "begun-off"])
 def test_a_turn_tracing_was_off_in_shows_nothing_after_the_switch(prompt: int) -> None:
     """Tracing comes back before the reply; only the next prompt is sent again."""
@@ -377,6 +381,39 @@ def test_a_turn_tracing_was_off_in_shows_nothing_after_the_switch(prompt: int) -
     ]
     before = ["open"] + ["ask"] * (prompt == 1)
     assert _shown(lines, 2, 4) == [*before, "next", "answer"]
+
+
+@pytest.mark.parametrize(
+    ("typed", "read", "expected"),
+    [
+        (3000, 5, []),
+        (1000, 5, []),
+        (1000, 3, []),
+        (4500, 5, ["queued", "answer"]),
+        *[(bad, 5, ["queued", "answer"]) for bad in BAD_TIMES],
+    ],
+)
+def test_a_queued_prompt_counts_from_when_it_was_typed(
+    typed: Any, read: int, expected: list[str]
+) -> None:
+    """Claude Code dates the line when it takes the prompt off its queue."""
+    lines = [
+        _said("open", 0),
+        _said("queued", read, sentAtMs=typed, promptSource="queued"),
+        _reply("answer", 6),
+        _said("next", 7),
+    ]
+    assert _shown(lines, 2, 4) == ["open", *expected, "next"]
+    assert _shown(lines[1:], 2, 4) == [*expected, "next"]
+
+
+def test_a_prompt_queued_in_a_private_turn_does_not_let_its_subagent_out() -> None:
+    """Typed at 5, after the switch; the private turn starts a sub-agent at 6."""
+    periods = TracingPeriods((2, 4))
+    lead = _said("private", 3) + _said("queued", 7, sentAtMs=5000)
+    carried = project_claude_session(lead, periods=periods).carried or {}
+    child = [_said("task", 6), _reply("work", 8)]
+    assert _shown(child, 2, 4, carried={"parent": carried["turns"]}) == []
 
 
 def test_the_first_switch_ever_finds_the_prompt_read_before_it() -> None:

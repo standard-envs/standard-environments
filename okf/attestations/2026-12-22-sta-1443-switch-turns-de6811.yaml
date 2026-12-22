@@ -26,3 +26,17 @@
   status: pass
   method: "Read trace-data.md:460-486 against TracingPeriods in claude_code_projection.py, Session.send in _workflow_batches.py and _flush in _workflow_upload.py. The rest was not read again."
   details: "A sub-agent started in a private turn stays private, and a recap is held back when no prompt is known."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:33:17.980764Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:464-481 against TracingPeriods.open_turn and session_lines in claude_code_projection.py and one captured Claude Code 2.1.354 log. The rest was not read again."
+  details: "A prompt queued before tracing came back counts as typed while off."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:33:20.708056Z"
+  kind: reread
+  status: pass
+  method: "Read the tracing switch line of docs-authoring.md against the queued-prompt sentence in docs_seed/cli.json. The rest was not read again."
+  details: "The workflow tracing section says a Claude Code prompt queued while tracing is off is not sent."

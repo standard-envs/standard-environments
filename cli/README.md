@@ -294,13 +294,15 @@ have a saved key for, the project sends sessions there unless you run
 while it is off is never sent.
 Connect again to resume. Once tracing is off at any point of a Claude Code or
 Codex turn, nothing more of that turn is sent, sub-agents included, and sending
-resumes with your next prompt. Pi skips a turn that spans either switch, including its tool results. After a switch, a session's compaction summaries
-and its notices that a sub-agent or background task finished are not sent, since
-they can repeat private work. The agent remembers that work, so a later reply that
-is sent can still mention it. If an uploaded lead session ends while tracing
-is off, its next hook after reconnect sends the end unless the session resumes.
-Without another hook, end the run on the run page. A wholly private session
-sends nothing.
+resumes with your next prompt. Pi skips a turn that spans either switch, including
+its tool results. A prompt queued in Claude Code while tracing is off is not sent,
+even if work on it starts after you reconnect. After a switch, a session's
+compaction summaries and its notices that a sub-agent or background task finished
+are not sent, since they can repeat private work. The agent remembers that work,
+so a later reply that is sent can still mention it. If an uploaded lead session
+ends while tracing is off, its next hook after reconnect sends the end unless the
+session resumes. Without another hook, end the run on the run page. A wholly
+private session sends nothing.
 
 If status reports invalid tracing history, run `se workflow off` and connect
 again. This discards unsent history. If you reconnect while the clock is

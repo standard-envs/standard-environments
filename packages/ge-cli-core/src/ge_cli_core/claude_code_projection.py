@@ -7,7 +7,7 @@ import logging
 from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from ge_cli_core.codex_projection import (
@@ -465,10 +465,16 @@ class TracingPeriods:
         instant = _instant(timestamp)
         return None if instant is None else bisect_right(self.boundaries, instant)
 
-    def open_turn(self, known: dict[str, Any], now: Any) -> None:
+    def open_turn(self, known: dict[str, Any], now: Any, sent: Any = None) -> None:
         """Keep the first prompt of each interval in *known*. A sub-agent's counts only
         after one of its parent's there, and never once its first one did not."""
         here, at = self.interval(now), _instant(now)
+        if here and here % 2 == 0 and type(sent) in (int, float):
+            off, on = self.boundaries[here - 2 : here]
+            if 0 < sent < on * 1000:
+                # Queued before tracing came back: its turn belongs to the off period.
+                here, at = here - 1, max(sent / 1000, off)
+                now = datetime.fromtimestamp(at, UTC).isoformat()
         turns, parent = known.get("turns"), known.get("parent")
         if at is None or turns == [] or self._within(here, turns):
             return
@@ -582,7 +588,8 @@ def session_lines(
         if interval is not None:
             previous = interval
         if _opens_turn(event) and (subagent or not event.get("isSidechain")):
-            periods.open_turn(known, event.get("timestamp"))
+            sent = event.get("sentAtMs")
+            periods.open_turn(known, event.get("timestamp"), sent)
         visible = periods.shows(previous, known, _recaps(event))
         lines.append(SessionLine(event, stop, previous, visible))
         start = stop
