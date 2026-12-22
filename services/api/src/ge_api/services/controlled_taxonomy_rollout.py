@@ -1059,6 +1059,7 @@ def taxonomy_openrouter_route(
     Half a gateway pair is refused; *gateway* off reads OpenRouter's own key only."""
     if gateway:
         url, key = settings.taxonomy_gateway_url, settings.taxonomy_gateway_key
+        # An empty SecretStr is falsy, so a key set to nothing counts as not set.
         if url and key:
             return key.get_secret_value(), url
         if url:

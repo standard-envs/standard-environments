@@ -913,6 +913,7 @@ async def test_activity_sends_both_paid_routes_where_its_settings_say(
     ("url", "key", "missing"),
     [
         (GATEWAY_URL, None, "GE_API_TAXONOMY_GATEWAY_KEY"),
+        (GATEWAY_URL, SecretStr(""), "GE_API_TAXONOMY_GATEWAY_KEY"),
         (None, SecretStr("ge-sk-id.secret"), "GE_API_TAXONOMY_GATEWAY_URL"),
     ],
 )
