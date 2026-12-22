@@ -50,7 +50,7 @@ cross-job object-discovery surface when several routes share one upstream
 provider account.
 
 A named route (2026-11-09) is `/k/<saved key name>` before a route in this table. The facade
-checks the rest of the path against the same allowlist, and it needs an SE key. See "One SE key
+checks the rest of the path against the same allowlist plus the one route below, and it needs an SE key. See "One SE key
 reaches every saved API key" in `okf/architectures/platform-gateway.md`.
 
 One route is served only as a named route (`_NAMED_ONLY_EXACT`, 2026-12-22,
