@@ -96,3 +96,17 @@
   status: pass
   method: "Read the overlay bullets against OVERLAY_SPECS and the LiteLLM Dockerfile. The rest was not re-read."
   details: "Adds that the overlay gained three packages and dropped orjson on 2026-12-22."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:28:40.236153Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for domutils and linkedom, the names in the override added to landing/package.json; neither appears. The rest was not re-read."
+  details: "One more override, domutils 4.1.2; no text change."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:28:46.001266Z"
+  kind: reread
+  status: pass
+  method: "Re-read the note's prose and tables after adding nine alerts, and re-ran the landing, web, ramp-up and motion checks it reports on the final locks. The gateway image and services/zero results are from the earlier runs it describes."
+  details: "Counts move to 262 alerts and 250 fixed; three packages added."
