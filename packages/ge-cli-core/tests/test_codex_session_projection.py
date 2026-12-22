@@ -377,15 +377,20 @@ def _at(log: Log, second: int) -> Log:
     return log
 
 
-def _shown(log: Log, *switches: int, **known: Any) -> list[str]:
+def _shown(log: Log, *switches: int, subagent: bool = False, **known: Any) -> list[str]:
     """What is sent, the same wherever one read ends and the next begins."""
     data = log.data
     periods = TracingPeriods(tuple(START + second for second in switches))
-    whole = project_codex_session(data, force=True, periods=periods, carried=known)
+    whole = project_codex_session(
+        data, subagent=subagent, force=True, periods=periods, carried=known
+    )
     for end in [at + 1 for at, byte in enumerate(data) if byte == ord("\n")][:-1]:
-        first = project_codex_session(data[:end], periods=periods, carried=known)
+        first = project_codex_session(
+            data[:end], subagent=subagent, periods=periods, carried=known
+        )
         rest = project_codex_session(
             data[first.consumed :],
+            subagent=subagent,
             next_step_id=first.next_step_id,
             force=True,
             periods=periods,
@@ -403,6 +408,14 @@ def test_a_turn_tracing_was_off_in_shows_nothing_after_the_switch(prompt: int) -
     _at(log, 5).message("assistant", "late").call("c1").result("c1", "late").close()
     _at(log, 7).prompt("next").message("assistant", "answer").close()
     assert _shown(log, 2, 4) == ["ask"] * (prompt == 1) + ["next", "answer"]
+
+
+def test_a_turn_read_past_a_held_reply_does_not_let_it_out() -> None:
+    """The reply has no closing record yet, so the next read takes it once more."""
+    log = _at(Log().meta(), 3).prompt("private")
+    _at(log, 5).message("assistant", "late").call("c1")
+    _at(log, 7).prompt("next").message("assistant", "answer")
+    assert _shown(log, 2, 4) == ["next", "answer"]
 
 
 def test_the_first_switch_ever_finds_the_prompt_read_before_it() -> None:
@@ -458,6 +471,18 @@ def test_a_subagent_shows_only_what_its_parents_turn_does(
     _at(log, 7).message("assistant", "work").close()
     known = [f"2026-12-22T00:00:{at:02d}.000Z" for at in parent]
     assert _shown(log, 2, 4, parent=known) == expected
+
+
+@pytest.mark.parametrize("parent", [[3, 6], None], ids=["known", "unknown"])
+def test_a_message_does_not_reopen_a_subagent_started_while_off(
+    parent: list[int] | None,
+) -> None:
+    """Its parent's prompt at 3 was private too, and the message at 7 is public."""
+    log = _at(Log().meta("child"), 3).prompt("task")
+    _at(log, 7).prompt("more").message("assistant", "work").close()
+    times = [f"2026-12-22T00:00:{at:02d}.000Z" for at in parent or ()]
+    known = {"parent": times} if parent else {}
+    assert _shown(log, 2, 4, subagent=True, **known) == []
 
 
 def test_malformed_record_does_not_stop_the_reader() -> None:

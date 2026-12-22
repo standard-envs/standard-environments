@@ -504,17 +504,19 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
 - Once tracing is off at any point of a Claude Code or Codex turn, nothing more of
   that turn is sent, sub-agents included, until the next prompt. The saved session's
   `carried.turns` holds the time of the first prompt in each interval between
-  switches, and a record is sent only if one of them is in its own interval. A log
-  with no known prompt sends what was written while on.
+  switches, and a record is sent only if one of them is in its own interval. It is
+  saved as of the last consumed byte, so a held reply is judged again without the
+  turns after it. A log with no known prompt sends what was written while on.
   A person's text line opens a Claude Code turn. Tool results, `isMeta` lines,
   compaction summaries, interrupt markers, local commands, command output and lines
   with `promptSource: system` do not. A prompt queued before tracing came back
   (`sentAtMs`) counts as typed while off, though Claude Code dates its line when it
   starts work on it. Codex logs seen so far give no such time. `task_started` opens a
   Codex turn, so a message typed during a turn does not. A sub-agent's prompt opens
-  one only after a prompt of its direct parent in the same interval (`carried.parent`), and one started in a
-  private turn stays private whatever it is sent later. If no hook has named a
-  Codex parent's log yet, the sub-agent's own prompts decide.
+  one only after a prompt of its direct parent in the same interval
+  (`carried.parent`), and one started in a private turn, or while off, stays private
+  whatever it is sent later. If no hook has named a Codex parent's log yet, the
+  sub-agent's own prompts decide.
 - After a switch that follows a session's first prompt, or with switch history and no
   known prompt, a compaction summary (Claude Code) and a finished task's notice
   (`<task-notification>`, Codex `<subagent_notification>`) are never sent, as they can

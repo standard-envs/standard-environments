@@ -343,16 +343,24 @@ def _reply(text: str, second: int) -> bytes:
 
 
 def _shown(
-    lines: list[bytes], *switches: float, carried: dict[str, Any] | None = None
+    lines: list[bytes],
+    *switches: float,
+    subagent: bool = False,
+    carried: dict[str, Any] | None = None,
 ) -> list[str]:
     """What is sent, the same wherever one read ends and the next begins."""
     data, periods = b"".join(lines), TracingPeriods(switches)
-    whole = project_claude_session(data, force=True, periods=periods, carried=carried)
+    whole = project_claude_session(
+        data, subagent=subagent, force=True, periods=periods, carried=carried
+    )
     for count in range(1, len(lines)):
         end = len(b"".join(lines[:count]))
-        first = project_claude_session(data[:end], periods=periods, carried=carried)
+        first = project_claude_session(
+            data[:end], subagent=subagent, periods=periods, carried=carried
+        )
         rest = project_claude_session(
             data[first.consumed :],
+            subagent=subagent,
             next_step_id=first.next_step_id,
             force=True,
             periods=periods,
@@ -525,6 +533,35 @@ def test_a_message_does_not_reopen_a_private_subagent() -> None:
     known = {"parent": [f"1970-01-01T00:00:{at:02}.000Z" for at in (3, 7)]}
     lines = [_said("task", 5), _said("more", 8), _reply("work", 9)]
     assert _shown(lines, 2, 4, carried=known) == []
+
+
+@pytest.mark.parametrize("parent", [[3, 6], None], ids=["known", "unknown"])
+def test_a_message_does_not_reopen_a_subagent_started_while_off(
+    parent: list[int] | None,
+) -> None:
+    """Its parent's prompt at 3 was private too, and the message at 7 is public."""
+    times = [f"1970-01-01T00:00:{at:02}.000Z" for at in parent or ()]
+    lines = [_said("task", 3), _said("more", 7), _reply("work", 8)]
+    known = {"parent": times} if parent else None
+    assert _shown(lines, 2, 4, subagent=True, carried=known) == []
+
+
+def test_a_prompt_read_past_an_open_reply_does_not_let_it_out() -> None:
+    """The prompt shares its line with one result, and the reply waits for another."""
+    calls = [{"type": "tool_use", "id": i, "name": "Bash", "input": {}} for i in "ab"]
+    message = {"id": "m", "content": calls}
+    done = {"type": "tool_result", "tool_use_id": "a", "content": "late"}
+    other = {**done, "tool_use_id": "b"}
+    lines = [
+        _said("private", 3),
+        _at(5, _line("assistant", message)),
+        _said([done, {"type": "text", "text": "typed"}], 6),
+        _said([other], 6),
+        _said("next", 7),
+        _reply("answer", 8),
+    ]
+    assert _shown(lines, 2, 4)[-2:] == ["next", "answer"]
+    assert "late" not in str(_shown(lines, 2, 4))
 
 
 def test_a_repaired_history_keeps_the_open_turn_private() -> None:

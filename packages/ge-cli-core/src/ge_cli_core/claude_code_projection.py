@@ -465,9 +465,11 @@ class TracingPeriods:
         instant = _instant(timestamp)
         return None if instant is None else bisect_right(self.boundaries, instant)
 
-    def open_turn(self, known: dict[str, Any], now: Any, sent: Any = None) -> None:
+    def open_turn(
+        self, known: dict[str, Any], now: Any, sent: Any = None, *, subagent: bool
+    ) -> None:
         """Keep the first prompt of each interval in *known*. A sub-agent's counts only
-        after one of its parent's there, and never once its first one did not."""
+        after one of its parent's there, and never if its first one was private."""
         here, at = self.interval(now), _instant(now)
         if here and here % 2 == 0 and type(sent) in (int, float):
             off, on = self.boundaries[here - 2 : here]
@@ -479,7 +481,10 @@ class TracingPeriods:
         if at is None or turns == [] or self._within(here, turns):
             return
         turns = known.setdefault("turns", [])
-        if parent is None or any(
+        born = self.interval(turns[0]) if turns else here
+        if (subagent or parent is not None) and born and born % 2:
+            known["turns"] = []
+        elif parent is None or any(
             (_instant(turn) or 0) <= at for turn in self._within(here, parent)
         ):
             known["turns"] = [*turns, now]
@@ -589,7 +594,7 @@ def session_lines(
             previous = interval
         if _opens_turn(event) and (subagent or not event.get("isSidechain")):
             sent = event.get("sentAtMs")
-            periods.open_turn(known, event.get("timestamp"), sent)
+            periods.open_turn(known, event.get("timestamp"), sent, subagent=subagent)
         visible = periods.shows(previous, known, _recaps(event))
         lines.append(SessionLine(event, stop, previous, visible))
         start = stop
@@ -705,7 +710,7 @@ def project_claude_session(
     if force or batched or ended:
         steps.extend(projector.feed([], finalize=True).steps)
         consumed, interval = start, previous
-    # Every prompt read is before `consumed`: each ends the reply it follows.
+    # `known` holds the turns up to `consumed`: each prompt ends the reply before it.
     if sent_id:
         known["sent_id"] = sent_id
     version = projector.agent_version

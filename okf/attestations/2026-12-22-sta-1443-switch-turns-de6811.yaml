@@ -40,3 +40,10 @@
   status: pass
   method: "Read the tracing switch line of docs-authoring.md against the queued-prompt sentence in docs_seed/cli.json. The rest was not read again."
   details: "The workflow tracing section says a Claude Code prompt queued while tracing is off is not sent."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:57:56.457265Z"
+  kind: reread
+  status: pass
+  method: "Read the two switch bullets (from 'Once tracing is off at any point' to 'repeat private work') against open_turn, session_lines and project_claude_session in claude_code_projection.py and the close and read loop of codex_session.py. The rest was not read again."
+  details: "carried.turns is saved as of the last consumed byte, and a sub-agent started while off stays private."

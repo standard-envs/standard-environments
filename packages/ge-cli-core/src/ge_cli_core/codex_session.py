@@ -31,6 +31,8 @@ class _Record:
     stop: int
     interval: int | None
     visible: bool = True
+    #: The turns known here, saved only once the read is done with this record.
+    turns: list[str] | None = None
 
     @property
     def is_input(self) -> bool:
@@ -198,7 +200,6 @@ def project_codex_session(
 ) -> SessionPiece:
     """Project a Codex log from the last piece's end. `final` also takes a finished
     newest reply; `force` takes it, and a last line with no newline, as they are."""
-    del subagent  # a child's file marks its own copied history
     periods = periods or TracingPeriods()
     projector = IncrementalCodexProjector(next_step_id=next_step_id)
     steps: list[dict[str, Any]] = []
@@ -249,6 +250,8 @@ def project_codex_session(
                     step["metrics"] = {**usage, **({"extra": extra} if extra else {})}
             steps.extend(made)
         consumed, interval = group[-1].stop, group[-1].interval
+        if group[-1].turns is not None:
+            known["turns"] = group[-1].turns
         group.clear()
 
     records = _own_records(list(_records(data, periods, previous, force)))
@@ -256,10 +259,13 @@ def project_codex_session(
     if records is None or (periods.boundaries and not dated):
         # Wait for the child's first own record, or a date that says on or off.
         records = []
+    reading = dict(known)  # ahead of `known` while a reply is held
     for index, record in enumerate(records):
         if record.opens_turn:
-            periods.open_turn(known, record.event.get("timestamp"))
-        record.visible = periods.shows(record.interval, known, record.recaps)
+            now = record.event.get("timestamp")
+            periods.open_turn(reading, now, subagent=subagent)
+        record.visible = periods.shows(record.interval, reading, record.recaps)
+        record.turns = reading.get("turns")
         if record.is_input:
             close()
         group.append(record)
