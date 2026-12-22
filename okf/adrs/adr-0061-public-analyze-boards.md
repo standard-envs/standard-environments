@@ -5,7 +5,7 @@ description: "Store a signed-in grant and common status for each readable public
 resource: "services/api/src/ge_api/services/board_keys.py"
 tags: [adr, database, postgres, triggers, locking, analyze, zero]
 status: stable
-timestamp: "2026-12-17"
+timestamp: "2026-12-22"
 sources:
   - "services/api/src/ge_api/services/board_keys.py"
   - "services/api/src/ge_api/services/public_analyze_inputs.py"
@@ -39,7 +39,9 @@ answer when its inputs change and let every signed-in reader use that same answe
 
 Keep one row in `public_analyze_boards` per eligible main board. Use
 `audience:signed_in` and the existing parts. A Model setup stands alone. A Standard
-partition grants its judge only with that partition. Store the exact ids and
+partition grants its judge only with that partition, and since STA-1296 (2026-12-22)
+is granted without it when the judge covers a trial or run a signed-in reader may not
+see. Store the exact ids and
 calculation times of both documents, the selection and default, and the shared
 status. Keep one separate row in `public_analyze_states` (`board_id`, `key`,
 selection columns, `is_default`, `waiting`) for each live public board that gets
@@ -59,7 +61,9 @@ Keep the private input list and the queue out of Zero.
 The worker uses the existing contributor stand-in with a new identity and no
 personal rights. It checks a live publication, a current saved group or setup,
 every covered trial and run in the pair, and whether any task would need an alias.
-A failure leaves no shared grant. The same stand-in supplies the score flags,
+A pair refused for a trial or run is checked again as the main board alone, and
+passing grants that board with null judge ids. Any other failure leaves no shared
+grant. The same stand-in supplies the score flags,
 build state, run progress, regrades, judging and invented-claim counts. An owner's
 private assessments cannot change the common counts. The existing account keys,
 dataset rules and REST refusals remain in force.
@@ -89,7 +93,9 @@ that includes changes committed before registration. Even a refused board of
 a live publication keeps its dependencies so it can regain access.
 
 A short READ COMMITTED transaction takes the same lock and checks request
-generations and document versions. It writes changed answers, removes obsolete
+generations and document versions. A main board is current with its stored judge or
+with none. The left-out judge's ids stay registered as inputs, so opening its run or
+rebuilding it moves the generation and asks again. It writes changed answers, removes obsolete
 ones, upserts non-grant rows in `public_analyze_states` (deleting them when a
 grant is written or the board stops being live), and acknowledges the
 generations it served. Pass five withdraws only grants, and since revision

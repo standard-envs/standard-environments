@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1296"
+  at: "2026-12-22T21:20:35.306170Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this PR edits (board read, dataset board read, stored public benchmark status, opening group, the refusal rule; ADR-0061 Decision and the worker's transaction) against _checked_group, _checked_dataset, _store_judge, public_answers, _versions, benchmark_opening_group and the _INPUTS query. The rest of analyze-board.md was not re-read."
+  details: "STA-1296: a judge comparison the viewer may not read is left out and the board still opens; a public grant may carry no judge, and _versions lists each group board with and without one."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1296"
+  at: "2026-12-22T21:20:35.306170Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this PR edits (board read, dataset board read, stored public benchmark status, opening group, the refusal rule; ADR-0061 Decision and the worker's transaction) against _checked_group, _checked_dataset, _store_judge, public_answers, _versions, benchmark_opening_group and the _INPUTS query. The rest of analyze-board.md was not re-read."
+  details: "STA-1296: a judge comparison the viewer may not read is left out and the board still opens; a public grant may carry no judge, and _versions lists each group board with and without one."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1296"
+  at: "2026-12-22T21:20:38.356921Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for judge pairing, judge comparison, two graders, _checked_group, _checked_dataset, _versions, judge_board, analyze-board and (docs-authoring) analyze.json, and read the matching lines. Neither note was read in full."
+  details: "The board read leaves out a judge comparison its viewer may not read, and the guide's Grader agreement paragraph says so. No matching line in these notes states the old rule."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1296"
+  at: "2026-12-22T21:20:38.356921Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for judge pairing, judge comparison, two graders, _checked_group, _checked_dataset, _versions, judge_board, analyze-board and (docs-authoring) analyze.json, and read the matching lines. Neither note was read in full."
+  details: "The board read leaves out a judge comparison its viewer may not read, and the guide's Grader agreement paragraph says so. No matching line in these notes states the old rule."
