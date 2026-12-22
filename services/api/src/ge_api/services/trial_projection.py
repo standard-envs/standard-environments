@@ -50,8 +50,10 @@ from ge_api.schemas import (
     AttemptFailureRead,
     GradingTaskVersionRead,
     HumanPreferenceRead,
+    ImportedSeatRead,
     TrialCriterionResultRead,
     TrialDetail,
+    TrialImportedRead,
     TrialLatestVersionRerunRead,
     TrialRead,
     TrialRewardRead,
@@ -63,6 +65,7 @@ from ge_api.services.evaluation_config import (
     retained_reasoning_effort,
 )
 from ge_api.services.human_review_results import trial_preference
+from ge_api.services.imported_runs import imported_run_read
 from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
     OWNER_REGRADES_THE_RUN,
@@ -489,4 +492,30 @@ async def load_trial_detail(
             )
     if not detail.redacted and (source_job is None or source_job.purged_at is None):
         detail.harbor_payload = trial.harbor_payload
+    if (
+        source_job is not None
+        and source_job.imported_history is not None
+        and viewer_owns(trial, principal)
+    ):
+        detail.imported = _trial_imported(source_job, trial)
     return detail
+
+
+def _trial_imported(job: JobSubmission, trial: Trial) -> TrialImportedRead | None:
+    """The import record *trial*'s page shows: the shared run facts, the revision
+    and the roster, for a job that carries one."""
+    read = imported_run_read(
+        job, trial.trial_id, trial.model_name, trial.evaluation_config_digest
+    )
+    if read is None:
+        return None
+    history = job.imported_history or {}
+    return TrialImportedRead(
+        **read.model_dump(),
+        revision=history.get("revision"),
+        seats={
+            seat: ImportedSeatRead.model_validate(data)
+            for seat, data in (history.get("roster") or {}).items()
+            if isinstance(data, dict)
+        },
+    )

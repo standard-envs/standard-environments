@@ -5,11 +5,12 @@ import inspect
 import re
 import tomllib
 from pathlib import Path
+from typing import get_args
 
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.routers.runs import run_filters
-from ge_api.schemas import JobSubmitRequest
+from ge_api.schemas import ImportedRunLabel, JobSubmitRequest
 from ge_api.services.docs_content import walk_blocks
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.jobs import NO_STORED_ARCHIVE_REFUSAL
@@ -1155,6 +1156,25 @@ def test_trial_guide_names_the_empty_preview_option_and_what_it_leaves_alone():
     assert "steps/<name>/agent/trajectory.json" in text
     assert "empty 204 instead of a 404" in text
     assert "a purged run, a trial it may not read or a server error" in text
+
+
+def test_trial_guide_says_when_each_imported_trial_fact_shows():
+    """The guide names every import label in the order `import_label` picks, and when
+    the points, the chip and a missing seat trace do and do not show."""
+    text = _inline(_block("read-a-trial", "read-a-trial-imported")["content"])
+    chip = text[text.index("A chip shows for") : text.index("any other import")]
+    labels = get_args(ImportedRunLabel.__value__)
+    places = [chip.index(label) for label in labels]
+    assert places == sorted(places)
+    assert "using the first of those that applies" in chip
+    assert "ungraded means the run succeeded with no points recorded" in chip
+    assert "any other import has no chip" in text
+    assert "when both numbers were recorded" in text
+    assert "every regrade, graded or not" in text
+    assert "once the list has loaded" in text
+    assert "A list that fails to load marks no seat" in text
+    assert "the list is empty, every recorded seat reads trace missing" in text
+    assert "an import that recorded no seats shows only the files it has" in text
 
 
 def test_cli_proxy_guides_separate_agent_judge_and_backend_keys():
