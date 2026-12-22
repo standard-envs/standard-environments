@@ -31,3 +31,10 @@
   status: pass
   method: "Compared the edited CLI sections with Settings, Connection, connect, status, the uploader, Destination and the CLI guide. Checked two local API addresses with synthetic logs. Did not reread unrelated sections or exercise hosted services."
   details: "Each CLI can set a workflow and seat for its projects. The uploader pairs keys with addresses and discards unsent turns through each settings edit."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1272-settings-file"
+  at: "2026-12-22T13:39:17.338048Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited CLI section with project lookup, credentials, settings checks during connect, off, status, uploader selection and the batch switch check. Did not reread unrelated sections or test a hosted service."
+  details: "A clone can select a saved workflow key. Project off works independently of CLI files. Status names broken defaults. Connect rereads settings after verification."

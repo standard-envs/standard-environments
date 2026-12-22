@@ -305,6 +305,11 @@ A nonempty `SE_WORKFLOW_ID` takes precedence over the project's
 Use a UUID. `SE_WORKFLOW_SEAT` overrides `agent_id`. The command keeps an
 existing seat and otherwise uses the CLI name.
 
+If a project's file names a workflow you have a saved key for, the project
+sends sessions there unless you run `se workflow off` for that project.
+This applies even to a fresh clone when tracing is enabled, the project
+ID wins and the key and address match.
+
 By default, the key saved for that workflow goes to the address from `se auth`.
 If the file gives a different address, sending stops. To use the file without
 signing in, add `api_key` privately and use `chmod 600` on the file. Never
@@ -313,8 +318,10 @@ and goes to its own `api_url` only. To change that pairing with the command,
 remove or update the key yourself first. Without a matching key, sending stops.
 
 Run `se workflow status --cli claude-code` or `--cli codex` to see where each
-value came from. Status warns if others can read the file's key. Use the same
-selector with `se workflow done` if the CLIs have different connections.
+value came from. Status warns if others can read the file's key. Without
+`--cli`, status reports a broken file under its CLI name, shows the other
+configurations and exits 1. Use the same selector with `se workflow done`
+if the CLIs have different connections.
 
 Set `enabled` to `false` to pause this CLI in every project, even with an
 environment override. Leave the file in place and set it to `true` to resume.
@@ -335,8 +342,8 @@ checks their hashes, retries one changed save, and reports when a run has not en
 not saved or is being saved again. New directories and files are private to your user.
 Existing directories keep their permissions.
 
-`se workflow off` stops tracing for this project for your user. Work done
-while it is off is never sent.
+`se workflow off` stops tracing for this project for your user, even
+if a CLI settings file is broken. Work done while it is off is never sent.
 Connect again without `--all-projects` to resume. Once tracing is off at any point of a Claude Code or
 Codex turn, nothing more of that turn is sent, sub-agents included, and sending
 resumes with your next prompt. If a Claude Code session that only hooks wake is

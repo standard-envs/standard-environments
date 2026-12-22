@@ -10,7 +10,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from ge_cli import _push
+from ge_cli import _push, _workflow
 from ge_cli import _workflow_state as state
 from ge_cli._workflow_upload import upload
 from ge_cli.main import app
@@ -116,6 +116,46 @@ def _event(settings: Path) -> dict[str, Any]:
     return dict(session_id="session", hook_event_name="Stop", transcript_path=str(path))
 
 
+@pytest.fixture(params=["Invalid JSON", "is a link", "workflow_id"])
+def bad_cli(settings: Path, request: pytest.FixtureRequest) -> str:
+    """Place a bad Codex file next to a working Claude configuration."""
+    path = Path.home() / "codex" / "standardenvs.json"
+    path.parent.mkdir()
+    if request.param == "is a link":
+        path.symlink_to(settings)
+    else:
+        path.write_text("{ broken" if request.param == "Invalid JSON" else "{}")
+    return str(request.param)
+
+
+@pytest.mark.parametrize("project_file", [True, False])
+def test_off_with_bad_cli(
+    settings: Path, bad_cli: str, calls: list[httpx.Request], project_file: bool
+) -> None:
+    """A bad file for another CLI cannot prevent a project pause."""
+    if project_file:
+        state.write_state(Path(".se/workflow.json"), {"workflow_id": WORKFLOW})
+    result = CliRunner().invoke(app, ["workflow", "off"])
+    assert result.exit_code == 0, result.output
+    assert state.off_periods(Path.cwd()).off
+    event = _event(settings)
+    Path(event["transcript_path"]).write_text(
+        _message("private", state.off_periods(Path.cwd()).boundaries[-1] + 1)
+    )
+    upload(event)
+    assert not calls
+
+
+def test_status_with_bad_cli(settings: Path, bad_cli: str) -> None:
+    """Report a broken file under its own CLI, keeping the valid status visible."""
+    result = CliRunner().invoke(app, ["workflow", "status"])
+    assert result.exit_code == 1
+    assert "CLI: claude-code" in result.output and WORKFLOW in result.output
+    assert "CLI: codex" in result.output
+    assert bad_cli in result.output.split("CLI: codex")[1]
+    assert INLINE not in result.output
+
+
 @pytest.mark.parametrize("source", ["home", "project", "environment"])
 @pytest.mark.parametrize(
     ("file_id", "inline", "saved", "login", "address", "expected"),
@@ -207,6 +247,38 @@ def test_recipients(
         assert INLINE not in calls[0].content.decode()
     if saved and workflow == WORKFLOW:
         assert SAVED not in calls[0].content.decode()
+
+
+@pytest.mark.parametrize("change", [{"mine": 1}, {"api_key": SAVED}])
+def test_connect_keeps_edits_during_check(
+    settings: Path,
+    calls: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, Any],
+) -> None:
+    """Keep a new field or leave a conflicting key alone after verification."""
+    _push.save_login(_push.Login(url=URL, key="login-fixture-value"))
+    settings.write_text("{}")
+    verify = _workflow._verify_workflow
+
+    def edit(*args: str) -> str:
+        """Save a manual change before the verification reply arrives."""
+        settings.write_text(json.dumps(change))
+        return verify(*args)
+
+    monkeypatch.setattr(_workflow, "_verify_workflow", edit)
+    args = ["workflow", "connect", WORKFLOW, "--all-projects", "--cli", "claude-code"]
+    result = CliRunner().invoke(app, [*args, "--key-stdin"], input=INLINE)
+    assert len(calls) == 1
+    assert INLINE not in result.output and SAVED not in result.output
+    data = json.loads(settings.read_text())
+    if "api_key" in change:
+        assert data == change
+        assert result.exit_code == 1 and "api_key" in result.output
+        assert not state.key_path(WORKFLOW).exists()
+    else:
+        assert result.exit_code == 0, result.output
+        assert data["workflow_id"] == WORKFLOW and data.get("mine") == 1
 
 
 def test_connect_sets_cli_defaults_only(

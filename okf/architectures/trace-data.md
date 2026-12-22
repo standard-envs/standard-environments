@@ -152,12 +152,16 @@ project and its switch alone, verifies the key, saves it privately and
 sets `enabled`, `api_url` and `workflow_id` in each selected file. It
 defaults `agent_id` to the CLI name and preserves existing fields. An existing
 inline key must agree with the submitted key, address and workflow.
+The command checks this before verification and reads the file again
+before writing to preserve unrelated fields edited during verification.
 The configured home can be linked. The file itself must be regular and unlinked.
 
 The first available ID wins and must be a UUID. Lookup checks nonempty
 `SE_WORKFLOW_ID`, the project file, then the CLI default. A project supplies
-only the ID. For a matching ID, the CLI file's optional `api_key` takes
-precedence and requires its own `api_url`. Otherwise the selected workflow's
+only the ID. A clone naming a workflow uses the key saved for that workflow
+by default unless tracing is off for the project or CLI. Run `se workflow off`
+in the clone to stop sending. For a matching ID, the CLI file's optional
+`api_key` takes precedence and requires its own `api_url`. Otherwise the workflow's
 saved key uses the current login address, as before. If the file also names
 an address it must match, ignoring trailing slashes. The client sends nothing
 on mismatch. Both routes use the selected pair.
@@ -176,7 +180,9 @@ workflow files.
 Workflow commands and connection lookup are refused where the platform cannot
 open relative to a directory fd; the fast hook still exits quietly.
 `se workflow off` starts a private interval in the user's config for that project.
-With a steady clock, repeating it keeps the first start. A successful project
+It needs just the project folder, even if a CLI file is broken. In that case
+`status` reports the error by CLI, shows the other configurations and exits 1.
+With a steady clock, repeating `off` keeps the first start. A successful project
 `connect` closes the interval. The old plain `off` marker uses its modification
 time. New histories are replaced atomically. Unreadable or invalid histories
 disable uploads. `status` explains how to repair one with `se workflow off`

@@ -35,26 +35,38 @@ def _check_platform() -> None:
         raise typer.Exit(1) from exc
 
 
-def _connections(cli: str | None = None) -> list[state.Connection]:
-    """Resolve selected CLI defaults, keeping the ordinary project-only case."""
+def _connections(
+    cli: str | None, *, errors: dict[str, str] | None = None
+) -> list[state.Connection]:
+    """Collect independent CLI errors for status and stop at the first for done."""
     if cli is not None and cli not in WORKFLOW_CLIS:
         raise _push.PushRefused(f"Choose --cli from {', '.join(WORKFLOW_CLIS)}")
+    connections = []
+    for name, row in WORKFLOW_CLIS.items():
+        if cli is not None and name != cli:
+            continue
+        try:
+            file = state.Settings.read(row)
+            if file.changed is not None:
+                connections.append(_connection(file))
+        except (OSError, _push.PushRefused) as exc:
+            if errors is None:
+                raise _push.PushRefused(str(exc)) from exc
+            errors[name] = str(exc)
+    if not connections and not errors:
+        connections.append(_connection())
+    return connections
+
+
+def _connection(file: state.Settings | None = None) -> state.Connection:
+    """Resolve the workflow without exposing malformed configuration values."""
     try:
-        files = [
-            state.Settings.read(row)
-            for name, row in WORKFLOW_CLIS.items()
-            if cli is None or name == cli
-        ]
-        return [
-            state.connection(Path.cwd(), file)
-            for file in files
-            if file.changed is not None
-        ] or [state.connection(Path.cwd())]
-    except _push.PushRefused:
-        raise
+        return state.connection(Path.cwd(), file)
     except (state.WorkflowConfigLink, state.WorkflowUnsupportedPlatform) as exc:
         raise _push.PushRefused(str(exc)) from exc
     except (OSError, ValueError, KeyError, TypeError) as exc:
+        if file:
+            raise _push.PushRefused("Missing or invalid workflow_id") from exc
         raise _push.PushRefused("no workflow connected in this project") from exc
 
 
@@ -158,6 +170,22 @@ def _save_project(
             handle.write("\n")
 
 
+def _checked_settings(
+    name: str, key: str, workflow_id: str, base_url: str
+) -> state.Settings:
+    """Read the current defaults and refuse to reassign an inline key."""
+    file = state.Settings.read(WORKFLOW_CLIS[name])
+    if file.key and (
+        file.key != key
+        or file.data.get("workflow_id") != workflow_id
+        or file.data.get("api_url", "").rstrip("/") != base_url
+    ):
+        raise _push.PushRefused(
+            f"Remove or update api_key privately in {file.path} first"
+        )
+    return file
+
+
 @app.command()
 def connect(
     workflow_id: str,
@@ -212,23 +240,9 @@ def connect(
         installers = [name for name in chosen if name in _INSTALLERS]
         for name in installers:
             _INSTALLERS[name]()
-        defaults = {}
         if all_projects:
             for name in chosen:
-                file = state.Settings.read(WORKFLOW_CLIS[name])
-                data = file.data.copy()
-                if file.key and (
-                    file.key != key
-                    or data.get("workflow_id") != workflow_id
-                    or data.get("api_url", "").rstrip("/") != base_url
-                ):
-                    raise _push.PushRefused(
-                        f"Remove or update api_key privately in {file.path} first"
-                    )
-                data.setdefault("agent_id", name)
-                data.update(enabled=True, workflow_id=workflow_id, api_url=base_url)
-                if data != file.data or file.readable:
-                    defaults[file.path] = data
+                _checked_settings(name, key, workflow_id, base_url)
         for relative in () if all_projects else (".se", ".se/workflow.json"):
             if linked_path(project, relative):
                 raise _push.PushRefused(f"{project / relative} is a symlink")
@@ -237,9 +251,17 @@ def connect(
             raise _push.PushRefused(f"{key_path} is a symlink")
         workflow_name = _verify_workflow(url, address, workflow_id, key)
         if all_projects:
+            # Recheck every file after verification before saving the key.
+            for name in chosen:
+                _checked_settings(name, key, workflow_id, base_url)
             _private_write(key_path, key)
-            for target, data in defaults.items():
-                state.write_state(target, data)
+            for name in chosen:
+                file = _checked_settings(name, key, workflow_id, base_url)
+                data = file.data.copy()
+                data.setdefault("agent_id", name)
+                data.update(enabled=True, workflow_id=workflow_id, api_url=base_url)
+                if data != file.data or file.readable:
+                    state.write_state(file.path, data)
         else:
             _save_project(project, path, key_path, key, workflow_id)
     except (_push.PushRefused, OSError, ValueError) as exc:
@@ -265,10 +287,10 @@ def connect(
 def off() -> None:
     """Stop sending from this project. Work done while it is off is never sent."""
     try:
-        project = _connections()[0].project
+        project = state.project_for(state.project_config(Path.cwd()))
         with state.tracing_switch(project, off=True):
             pass
-    except (_push.PushRefused, OSError) as exc:
+    except (state.WorkflowConfigLink, OSError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     typer.echo("Workflow tracing is off for this project")
@@ -277,9 +299,19 @@ def off() -> None:
 @app.command()
 def status(cli: str | None = None) -> None:
     """Show the source of each setting and the latest upload state."""
+    errors: dict[str, str] = {}
     try:
-        for connection in _connections(cli):
-            _status(connection)
+        for connection in _connections(cli, errors=errors):
+            try:
+                _status(connection)
+            except _push.PushRefused as exc:
+                if not connection.settings:
+                    raise
+                errors[connection.settings.cli] = str(exc)
+        for name, message in errors.items():
+            typer.secho(f"CLI: {name}\nerror: {message}", fg=typer.colors.RED, err=True)
+        if errors:
+            raise typer.Exit(1)
     except _push.PushRefused as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
