@@ -420,7 +420,7 @@ async def test_drain_never_publishes_over_a_new_generation(
     case: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only the observed generation and document pair may publish and acknowledge, and
-    a line counts the boards whose withdrawn grant it put back."""
+    a line counts the boards granted that held no grant."""
     from contextlib import asynccontextmanager
 
     import sqlalchemy as sa
@@ -551,9 +551,7 @@ async def test_drain_never_publishes_over_a_new_generation(
     )
     await board_keys.drain_public_asks(factory)
     restored = case in {"publish", "judge left out", "pruned input"}
-    assert lines == (
-        [("public Analyze grants restored boards=%d", 1)] if restored else []
-    )
+    assert lines == ([("public Analyze grants added boards=%d", 1)] if restored else [])
     ops = [(op, table) for op, table, _, _ in writes]
     if case == "new input":
         assert events == ["read", "write", "locked"]

@@ -304,9 +304,8 @@ def document_parts(
     prefixes: Sequence[Sequence[str]],
     *columns: Any,
 ) -> sa.Select[Any]:
-    """The *columns* of the document parts of these boards, as `read_documents` reads
-    them: no mark, page evidence or values part, and only the parts *prefixes* name
-    when given."""
+    """The *columns* of these boards' document parts, as `read_documents` reads them: no
+    mark, page evidence or values part, and only those *prefixes* name when given."""
     query = sa.select(AnalyzeBoardPart.board_id, AnalyzeBoardPart.part, *columns).where(
         AnalyzeBoardPart.board_id.in_(
             list(board_ids) if isinstance(board_ids, Sequence) else board_ids

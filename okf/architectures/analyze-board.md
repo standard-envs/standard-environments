@@ -3701,7 +3701,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
     family is aliased.
   - `drain_public_asks` (`board_keys.py`) registers a board's new `public_inputs` ids and asks
     again before it answers, so a grant is written only after its watches are registered. Once
-    its write commits it logs `public Analyze grants restored boards=<n>`, the boards it granted
+    its write commits it logs `public Analyze grants added boards=<n>`, the boards it granted
     that held no grant when it wrote, a first grant included. The line gives no time since the
     withdrawal, which nothing stores. The
     member branch of `public_inputs` now covers Model setups' boards too. A board registered before

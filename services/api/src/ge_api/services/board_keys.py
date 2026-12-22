@@ -444,8 +444,8 @@ async def drain_public_asks(
             await writer.execute(
                 sa.delete(ask).where(ask.board_id == sa.any_(uuid_array(done)))
             )
-    if restored := wanted.keys() - kept:
-        _grant_line.info("public Analyze grants restored boards=%d", len(restored))
+    if opened := wanted.keys() - kept:
+        _grant_line.info("public Analyze grants added boards=%d", len(opened))
     return bool(valid), False
 
 
