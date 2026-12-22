@@ -223,8 +223,10 @@ probe_lock() {
   python3 -c 'import fcntl, os, sys; fd=os.open(sys.argv[1], os.O_CREAT|os.O_RDWR); fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB)' "$(cat "$TEST_STATE/probe-swap-lock")" || probed=$?
   printf '%s\\n' "$probed" >"$TEST_STATE/probe-swap-lock-status"
 }
-if [ "$1" = login ] && [ -f "$TEST_STATE/signal-login" ]; then
-  echo "HOOK_LOGIN"
+if [ "$1" = login ]; then
+  # Drain the piped token: under pipefail a writer sees a broken pipe when login exits unread.
+  cat >/dev/null
+  if [ -f "$TEST_STATE/signal-login" ]; then echo "HOOK_LOGIN"; fi
 fi
 case "$service" in
   zero-blue) image="\${GE_ZERO_BLUE_IMAGE-\$(sed -n 's/^GE_ZERO_BLUE_IMAGE=//p' "\$GE_ZERO_CONFIG_DIR/.env" 2>/dev/null | head -n 1)}" ;;
