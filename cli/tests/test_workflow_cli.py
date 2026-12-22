@@ -584,7 +584,7 @@ def test_connect_reports_unsupported_dir_fd(tmp_path, monkeypatch):
         app, ["workflow", "connect", WORKFLOW_ID], input="secret\n"
     )
     assert result.exit_code == 1
-    assert "connecting is not supported on Windows yet" in result.output
+    assert "workflow tracing is not supported on Windows yet" in result.output
     assert not (tmp_path / ".se").exists()
 
 
@@ -616,3 +616,47 @@ def test_linked_workflow_config_is_refused_for_every_lookup(tmp_path, monkeypatc
             result = runner.invoke(app, ["workflow", command])
             assert result.exit_code == 1
             assert "symlink" in result.output
+
+
+def test_every_workflow_command_refuses_unsupported_platform_and_hook_is_quiet(
+    tmp_path, monkeypatch, capsys
+):
+    """All workflow commands share the platform refusal, while the hook stays silent."""
+    import os
+    import subprocess
+    import sys
+
+    import pytest
+
+    from ge_cli import _entry, _workflow, _workflow_state
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv("SE_WORKFLOW_ID", raising=False)
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "run")
+    config = tmp_path / ".se" / "workflow.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps({"workflow_id": WORKFLOW_ID}))
+    monkeypatch.setattr(os, "supports_dir_fd", set())
+    runner = CliRunner()
+    assert _workflow.app.registered_commands
+    for command in _workflow.app.registered_commands:
+        name = command.name or command.callback.__name__.replace("_", "-")
+        args = ["workflow", name]
+        if name == "connect":
+            args.append(WORKFLOW_ID)
+        result = runner.invoke(app, args, input="secret\n")
+        assert result.exit_code == 1, (name, result.output)
+        assert "not supported on Windows yet" in result.output
+        assert "Traceback" not in result.output
+    with pytest.raises(ValueError, match="not supported on Windows yet"):
+        _workflow_state.connection(tmp_path)
+
+    def unavailable(*args, **kwargs):
+        """Simulate a child process that cannot start."""
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(subprocess, "Popen", unavailable)
+    monkeypatch.setattr(sys, "argv", ["se", "workflow", "hook"])
+    assert _entry.main() is None
+    assert capsys.readouterr() == ("", "")

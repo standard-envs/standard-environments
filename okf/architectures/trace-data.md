@@ -75,7 +75,8 @@ the project file and must be a UUID.
 The project's file contains no key or server URL. Lookup walks from the current
 directory to the Git root, or checks only the current directory outside Git;
 linked `.se` directories and workflow files are refused on reads and writes.
-Connecting is refused where the platform cannot open relative to a directory fd.
+Workflow commands and connection lookup are refused where the platform cannot
+open relative to a directory fd; the fast hook still exits quietly.
 `se workflow off` marks the project off in the user's config without changing
 the project file; connecting clears that marker. `status` shows sending off if
 the user's workflow key is absent, and reads the connected

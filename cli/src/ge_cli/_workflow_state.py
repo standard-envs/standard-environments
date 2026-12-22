@@ -19,6 +19,18 @@ class WorkflowConfigLink(ValueError):
     """A project workflow configuration path contains a symlink."""
 
 
+class WorkflowUnsupportedPlatform(ValueError):
+    """The platform cannot open workflow configuration safely."""
+
+
+def require_supported() -> None:
+    """Refuse workflow operations when directory-relative opens are unavailable."""
+    if os.open not in os.supports_dir_fd:
+        raise WorkflowUnsupportedPlatform(
+            "workflow tracing is not supported on Windows yet"
+        )
+
+
 def home() -> Path:
     """Return the user's workflow data folder."""
     return _push.config_path().parent / "workflows"
@@ -53,6 +65,7 @@ def project_for(config: Path) -> Path:
 
 def connection(cwd: Path) -> tuple[Path, str]:
     """Resolve a project and workflow, preferring the environment override."""
+    require_supported()
     path = project_config(cwd)
     value = (
         os.environ.get("SE_WORKFLOW_ID")

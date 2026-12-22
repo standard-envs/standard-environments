@@ -20,11 +20,21 @@ from ge_cli_core.team import linked_path
 app = typer.Typer(help="Connect and manage live agent workflows.", no_args_is_help=True)
 
 
+@app.callback()
+def _check_platform() -> None:
+    """Refuse workflow commands where project configuration is unsupported."""
+    try:
+        state.require_supported()
+    except state.WorkflowUnsupportedPlatform as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from exc
+
+
 def _connection() -> tuple[Path, str]:
     """Read the project workflow ID and its project directory."""
     try:
         return state.connection(Path.cwd())
-    except state.WorkflowConfigLink as exc:
+    except (state.WorkflowConfigLink, state.WorkflowUnsupportedPlatform) as exc:
         raise _push.PushRefused(str(exc)) from exc
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise _push.PushRefused("no workflow connected in this project") from exc
@@ -52,13 +62,6 @@ def connect(
         workflow_id = str(UUID(workflow_id))
     except ValueError as exc:
         raise typer.BadParameter("give a workflow UUID") from exc
-    if os.open not in os.supports_dir_fd:
-        typer.secho(
-            "error: connecting is not supported on Windows yet",
-            fg=typer.colors.RED,
-            err=True,
-        )
-        raise typer.Exit(1)
     key = (
         typer.get_text_stream("stdin").read().strip()
         if key_stdin
