@@ -9,6 +9,7 @@ related:
   - "okf/architectures/run-submission.md"
   - "okf/architectures/task-qa.md"
   - "okf/architectures/prepared-display-reads.md"
+  - "okf/adrs/adr-0078-live-agent-tracing.md"
 depends_on: []
 sources:
   - resource: "packages/ge-core/src/ge_core/trace_convert.py"
@@ -76,6 +77,13 @@ Creation and rename trim surrounding whitespace and reject an empty name.
 Sharing returns an empty 204 for an eligible recipient or an unknown account.
 An unknown account creates no grant. Sharing with the folder's owner, an admin
 or a dev returns 409.
+
+`GET /trace-folders/{folder_id}/api-keys` lists the owner's live SE API keys
+mapped to that folder (`api_keys.workflow_id`, FK `ON DELETE SET NULL`, STA-1138,
+ADR-0078). That route requires a browser session (`SessionUser`, 403 for API keys)
+and exact folder ownership (`TraceFolder.owner_id == principal.user_id`, 404 for
+sharees, strangers, or non-owning operators). Deleting the folder clears
+`api_keys.workflow_id` to `NULL` without revoking the keys.
 
 Group and folder responses omit all CAS digests. Group reads build and encode the
 nested lane tree iteratively, starting at root lanes and preserving ID order.

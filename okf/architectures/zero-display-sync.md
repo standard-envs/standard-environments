@@ -146,7 +146,8 @@ stale_after: "2027-01-01T00:00:00Z"
 
 Since 2026-12-01 (STA-130) the owner's own Settings rows read over Zero too, through
 keyed queries that take no argument and filter on the token's account:
-`viewer.profile`, `apiKeys.own` and `repoSources.own`. The profile row is
+`viewer.profile`, `apiKeys.own` (which includes nullable `workflow_id` since 2026-12-22,
+STA-1138) and `repoSources.own`. The profile row is
 `account_profile_rows`, written by `write_account_profile` in the same transaction as
 the user write (names, links, `profile_complete` from the API's own rule and the
 record switch; no email, hash or token), and the page's email comes from the verified

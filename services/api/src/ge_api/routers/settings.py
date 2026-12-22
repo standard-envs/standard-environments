@@ -110,6 +110,8 @@ from ge_api.services.analyses import analysis_facts
 from ge_api.services.api_keys import (
     ApiKeyLimited,
     ApiKeyRefused,
+    ApiKeyWorkflowNotFound,
+    api_key_read,
     issue_own_key,
     list_own_keys_with_gateway_access,
     revoke_own_key,
@@ -1114,16 +1116,7 @@ def _key_read(
     row: ApiKey, key_prefix: str, *, reaches_models: bool = False
 ) -> ApiKeyRead:
     """One key for Settings, its visible start built from the deployment's prefix."""
-    return ApiKeyRead(
-        prefix=row.prefix,
-        starts_with=f"{key_prefix}{row.prefix}",
-        label=row.label,
-        created_at=row.created_at,
-        last_used_at=row.last_used_at,
-        expires_at=row.expires_at,
-        revoked_at=row.revoked_at,
-        reaches_models=reaches_models,
-    )
+    return api_key_read(row, key_prefix, reaches_models=reaches_models)
 
 
 @router.get(
@@ -1174,7 +1167,12 @@ async def create_api_key(
             key_prefix=services.settings.identity.api_key_prefix,
             label=body.label,
             expires_in_days=body.expires_in_days,
+            workflow_id=body.workflow_id,
         )
+    except ApiKeyWorkflowNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
     except ApiKeyLimited as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)

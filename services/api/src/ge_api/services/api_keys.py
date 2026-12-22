@@ -7,14 +7,16 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import User
+from ge_api.db.tables import TraceFolder, User
 from ge_api.db.tables.gateway_routes import SeKeyAccess
 from ge_api.db.tables.identity import ApiKey, ApiKeyEvent
+from ge_api.schemas import ApiKeyRead
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.last_used import LAST_USED_WINDOW, stamp_last_used
 from ge_api.services.se_key_access import se_key_reaches_models_expr
@@ -52,12 +54,14 @@ def _key_row(
     *,
     label: str | None,
     expires_at: datetime | None,
+    workflow_id: UUID | None = None,
 ) -> ApiKey:
     """*user_id*'s row for *secret* under a fresh prefix; a prefix collision retries
     with another row, and each caller keeps its own transaction and audit."""
     return ApiKey(
         prefix=_generate_prefix(),
         user_id=user_id,
+        workflow_id=workflow_id,
         salt=salt,
         key_hash=_hash(secret, salt),
         label=label,
@@ -81,6 +85,10 @@ class ApiKeyRefused(RuntimeError):
 
 class ApiKeyLimited(ApiKeyRefused):
     """Self-service issuance refused by the hourly rate."""
+
+
+class ApiKeyWorkflowNotFound(Exception):
+    """The named workflow does not exist or is not owned by the caller."""
 
 
 def _live_key_at(now: datetime | sa.ColumnElement[datetime]) -> sa.ColumnElement[bool]:
@@ -210,24 +218,78 @@ def _event(prefix: str, user_id: str, action: str, actor: str) -> ApiKeyEvent:
     return ApiKeyEvent(prefix=prefix, user_id=user_id, action=action, actor=actor)
 
 
+def api_key_read(
+    row: ApiKey, key_prefix: str, *, reaches_models: bool = False
+) -> ApiKeyRead:
+    """Build the public `ApiKeyRead` projection from an `ApiKey` row."""
+    return ApiKeyRead(
+        prefix=row.prefix,
+        starts_with=f"{key_prefix}{row.prefix}",
+        label=row.label,
+        workflow_id=row.workflow_id,
+        created_at=row.created_at,
+        last_used_at=row.last_used_at,
+        expires_at=row.expires_at,
+        revoked_at=row.revoked_at,
+        reaches_models=reaches_models,
+    )
+
+
+async def _require_owned_workflow(
+    session: AsyncSession,
+    user_id: str,
+    workflow_id: UUID,
+    *,
+    for_key_share: bool = False,
+) -> None:
+    """Ensure *workflow_id* exists and is owned by *user_id*, optionally locking it."""
+    stmt = sa.select(TraceFolder.folder_id).where(
+        TraceFolder.folder_id == workflow_id,
+        TraceFolder.owner_id == user_id,
+    )
+    if for_key_share:
+        stmt = stmt.with_for_update(read=True, key_share=True)
+    if await session.scalar(stmt) is None:
+        raise ApiKeyWorkflowNotFound("Workflow not found")
+
+
+async def _list_keys_with_gateway_access(
+    session: AsyncSession, user_id: str, *, workflow_id: UUID | None = None
+) -> list[tuple[ApiKey, bool]]:
+    """*user_id*'s live keys, optionally scoped to *workflow_id*, newest first."""
+    now = datetime.now(UTC)
+    stmt = (
+        sa.select(
+            ApiKey,
+            se_key_reaches_models_expr(now).label("reaches_models"),
+        )
+        .join(User, User.user_id == ApiKey.user_id)
+        .outerjoin(SeKeyAccess, SeKeyAccess.prefix == ApiKey.prefix)
+        .where(ApiKey.user_id == user_id, _live_key_at(now))
+    )
+    if workflow_id is not None:
+        stmt = stmt.where(ApiKey.workflow_id == workflow_id)
+    rows = (
+        await session.execute(stmt.order_by(ApiKey.created_at.desc(), ApiKey.prefix))
+    ).all()
+    return [(row, bool(reaches)) for row, reaches in rows]
+
+
 async def list_own_keys_with_gateway_access(
     session: AsyncSession, user_id: str
 ) -> list[tuple[ApiKey, bool]]:
     """*user_id*'s live keys, newest first, paired with gateway model readiness."""
-    now = datetime.now(UTC)
-    rows = (
-        await session.execute(
-            sa.select(
-                ApiKey,
-                se_key_reaches_models_expr(now).label("reaches_models"),
-            )
-            .join(User, User.user_id == ApiKey.user_id)
-            .outerjoin(SeKeyAccess, SeKeyAccess.prefix == ApiKey.prefix)
-            .where(ApiKey.user_id == user_id, _live_key_at(now))
-            .order_by(ApiKey.created_at.desc(), ApiKey.prefix)
-        )
-    ).all()
-    return [(row, bool(reaches)) for row, reaches in rows]
+    return await _list_keys_with_gateway_access(session, user_id)
+
+
+async def list_workflow_keys_with_gateway_access(
+    session: AsyncSession, user_id: str, workflow_id: UUID
+) -> list[tuple[ApiKey, bool]]:
+    """Owner-only live keys mapped to *workflow_id*, newest first."""
+    await _require_owned_workflow(session, user_id, workflow_id)
+    return await _list_keys_with_gateway_access(
+        session, user_id, workflow_id=workflow_id
+    )
 
 
 async def issue_own_key(
@@ -237,12 +299,15 @@ async def issue_own_key(
     key_prefix: str,
     label: str,
     expires_in_days: int | None,
+    workflow_id: UUID | None = None,
 ) -> tuple[ApiKey, str]:
     """Issue a key for its owner from Settings: rate-limited and audited.
 
     A per-user advisory lock serializes one user's creates, so the count holds."""
     if await DatabasePrincipalRepository.locked_principal(session, user_id) is None:
         raise ApiKeyRefused(f"{user_id!r} cannot authenticate")
+    if workflow_id is not None:
+        await _require_owned_workflow(session, user_id, workflow_id, for_key_share=True)
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"ge:api-key-issue:{user_id}"},
@@ -264,7 +329,14 @@ async def issue_own_key(
         now + timedelta(days=expires_in_days) if expires_in_days is not None else None
     )
     for _ in range(_PREFIX_ATTEMPTS):
-        row = _key_row(user_id, secret, salt, label=label, expires_at=expires_at)
+        row = _key_row(
+            user_id,
+            secret,
+            salt,
+            label=label,
+            expires_at=expires_at,
+            workflow_id=workflow_id,
+        )
         try:
             async with session.begin_nested():
                 session.add(row)

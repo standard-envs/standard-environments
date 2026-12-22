@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createApiKey, fetchApiKeys } from "./api-keys-client";
+import { createApiKey, fetchApiKeys, fetchWorkflowApiKeys } from "./api-keys-client";
 
 /** A fetch response stub with the given JSON body and status. */
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -61,5 +61,42 @@ describe("api-keys-client reaches_models", /** Check reaches_models on both key 
 
     expect(created.reachesModels).toBe(true);
     expect(created.apiKey.reachesModels).toBe(true);
+    expect(created.apiKey.workflowId).toBeNull();
+  });
+
+  it("maps workflow_id on createApiKey and fetchWorkflowApiKeys", /** Send and read optional workflow_id on key routes. */ async () => {
+    const workflowId = "11111111-1111-1111-1111-111111111111";
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            key: "ge-sk-0123456789ab.SECRET",
+            api_key: { ...BASE_WIRE, workflow_id: workflowId, reaches_models: true },
+            reaches_models: true,
+            gateway_base_url: null,
+          },
+          201,
+        ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse([
+          { ...BASE_WIRE, prefix: "aaaaaaaaaaaa", workflow_id: workflowId },
+        ]),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const created = await createApiKey("wf-laptop", 30, workflowId);
+    const listed = await fetchWorkflowApiKeys(workflowId);
+
+    expect(created.apiKey.workflowId).toBe(workflowId);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      label: "wf-laptop",
+      expires_in_days: 30,
+      workflow_id: workflowId,
+    });
+    expect(fetchMock.mock.calls[1][0]).toContain(`/trace-folders/${workflowId}/api-keys`);
+    expect(listed.map(/** Pair prefix and workflowId. */ (key) => [key.prefix, key.workflowId])).toEqual([
+      ["aaaaaaaaaaaa", workflowId],
+    ]);
   });
 });

@@ -103,6 +103,10 @@ STA-1070 adds `GET /runs/imported/{task_id}` as a page read from
 `web/src/data/runs-client.ts`. Expanding a benchmark member reads the
 owner’s imported attempts across versions without fetching the raw traces.
 
+STA-1138 (2026-12-22) adds `GET /trace-folders/{folder_id}/api-keys` (tagged
+`traces`, `page-read`, called by `web/src/data/api-keys-client.ts`) and adds
+optional `workflow_id` to `ApiKeyCreate` and `ApiKeyRead`. [ADR-0078](../adrs/adr-0078-live-agent-tracing.md)
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.

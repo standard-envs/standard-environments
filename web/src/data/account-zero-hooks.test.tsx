@@ -76,12 +76,13 @@ it("reads the profile over REST when the replica holds no row", /** No replica r
 });
 
 it("shows the deployment prefix on a replica key row and reads no REST list", /** The token prefix decorates the replica row. */ async () => {
-  replica.keys = [KEY];
+  replica.keys = [KEY, { ...KEY, prefix: "wf1234", label: "agent", workflowId: "11111111-1111-1111-1111-111111111111" }];
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   const { result } = renderHook(/** Render the key list. */ () => useApiKeys("alice"), { wrapper });
-  await waitFor(() => expect(result.current.data).toHaveLength(1));
-  expect(result.current.data?.[0]).toMatchObject({ prefix: "abc123", startsWith: "ge-sk-abc123", label: "laptop" });
+  await waitFor(() => expect(result.current.data).toHaveLength(2));
+  expect(result.current.data?.[0]).toMatchObject({ prefix: "abc123", startsWith: "ge-sk-abc123", label: "laptop", workflowId: null });
+  expect(result.current.data?.[1]).toMatchObject({ prefix: "wf1234", startsWith: "ge-sk-wf1234", label: "agent", workflowId: "11111111-1111-1111-1111-111111111111" });
   expect(fetchMock).not.toHaveBeenCalled();
 });
 

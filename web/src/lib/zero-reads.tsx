@@ -622,8 +622,8 @@ export function useZeroViewerProfile(enabled: boolean, read?: string): ZeroViewe
 }
 
 /** One of the viewer's own API keys: the public half, its name and dates, never its salt or hash. */
-export type ZeroApiKey = { prefix: string; userId: string; label: string | null; createdAt: number;
-  lastUsedAt: number | null; expiresAt: number | null; revokedAt: number | null };
+export type ZeroApiKey = { prefix: string; userId: string; label: string | null; workflowId?: string | null;
+  createdAt: number; lastUsedAt: number | null; expiresAt: number | null; revokedAt: number | null };
 /** The viewer's own key rows, live. */
 const openApiKeys = (zero: Zero<Schema>) => zero.materialize(queries.apiKeys.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** A key row unchanged; the page decides at each date which rows stay listed. */
