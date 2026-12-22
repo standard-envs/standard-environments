@@ -208,7 +208,7 @@ from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.harness_releases import harness_release, pinned_version
-from ge_core.harbor.image_sources import POLICY
+from ge_core.harbor.image_sources import POLICY, ImageSourceError
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.launch_options import (
     CATALOG_CONTEXT_WINDOWS,
@@ -287,7 +287,7 @@ from ge_core.ports.model_gateway import (
     UsageDisposition,
     bound_price,
 )
-from ge_core.ports.runner import RunStatus
+from ge_core.ports.runner import RunStatus, TeamExecutionDescriptor
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import JUDGE_ROLE, role_route_id
 from ge_core.task_judge import names_no_judge_selector
@@ -4859,6 +4859,30 @@ def task_job_config(
     if team_environment_kwargs:
         config["environment"] = {"kwargs": dict(team_environment_kwargs)}
     return config
+
+
+async def hosted_team_images(
+    storage: ObjectStorage,
+    task: Task,
+    team: TeamExecutionDescriptor,
+    selected: dict[str, str],
+    *,
+    trusted_runtime: bool = False,
+) -> dict[str, str]:
+    """Check the frozen Batch images for a hosted attempt without submitting it."""
+    from ge_api.services.bundles import team_bundle_images
+    from ge_api.services.run_admission import source_build_admitted
+
+    require_stored_archive(task)
+    assert task.archive_digest is not None
+    if not source_build_admitted(task.state, trusted_runtime):
+        raise JobSubmissionRefused(
+            "hosted team source build requires an admitted version"
+        )
+    try:
+        return await team_bundle_images(storage, task.archive_digest, team, selected)
+    except ImageSourceError as exc:
+        raise JobSubmissionRefused(f"hosted team source image approval: {exc}") from exc
 
 
 def source_build_environment(

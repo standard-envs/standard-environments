@@ -1402,6 +1402,43 @@ These codecs do not enable execution. Fresh hosted submissions stop
 before writes, recovered team handles cannot enter placement, and
 `run_phase` stops before materializing a team task.
 
+## Hosted team image preparation
+
+The API helper `jobs.hosted_team_images` takes a stored task, a hosted
+descriptor and the selected Batch image map. It requires an archive and
+an accepted version or trusted runtime. `bundles.team_bundle_images` reads
+the admission files from that archive. It returns the selected dependencies
+for both roles without adding unrelated platform images or creating a job.
+
+The API and VM use `approved_team_images` to check the archive and package
+stamp against [ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md#source-approval-for-one-attempt).
+The version must specify `on_demand`, its build network and the exact
+source approvals. A selected mirror must keep the approved digest.
+The environment must have one main recipe at `environment/Dockerfile`,
+use `environment/` as its context and omit the platform or set it to
+`linux/amd64`. An image-only environment service would add an import
+build and is refused.
+
+Inspection starts at the Compose build target or the last Dockerfile stage
+and follows its `FROM` chain. Each explicit platform there must resolve to
+`linux/amd64`. A tool stage used solely by `COPY --from` may use another
+platform. The separate verifier needs a main recipe or image under the
+`tests` role. Its dependencies cannot include an environment recipe.
+Hosted preparation rejects separate step verifiers even when a fallback
+grader exists under `tests/`.
+
+The VM helper `hosted_team_image` requires the team descriptor and source
+build protocol 3. It materializes the manifest's archive and runs
+`TaskImageBuilder` once with `--platform linux/amd64 --output type=docker`.
+The task image stays in the local daemon. The builder neither exports an
+OCI layout for it nor pushes it. The helper yields the inspected `sha256:`
+image ID and separate verifier pins. It closes the builder by tag on exit.
+A cleanup error propagates on normal exit. During failure or cancellation
+the helper logs the cleanup error and preserves the original exception.
+
+These helpers have no launch path. The VM's `run_phase` still refuses
+hosted teams before it reads the task archive.
+
 ## Hosted team sizing
 
 For [ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md),

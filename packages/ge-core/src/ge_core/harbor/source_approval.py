@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 import tomllib
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from ge_core.harbor.image_sources import (
     ImageSourceError,
@@ -11,9 +13,13 @@ from ge_core.harbor.image_sources import (
     _dockerfile_instructions,
     _leading_flags,
     dockerfile_frontend,
+    inspect_team_sources,
 )
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.task_tree import TaskPath
+
+if TYPE_CHECKING:
+    from ge_core.ports.runner import TeamExecutionDescriptor
 
 #: A tag beside the digest is allowed and ignored, as `docker pull` ignores it.
 _PINNED = re.compile(
@@ -139,6 +145,48 @@ def approved_mirrors(
         result[reference] = mirror
     build_source_policy(result, [])
     return result
+
+
+@dataclass(frozen=True)
+class ApprovedTeamImages:
+    """Verified recipe graph and each role's selection from the frozen Batch pins."""
+
+    sources: ImageSources
+    task_images: dict[str, str]
+    verifier_images: dict[str, str]
+
+
+def approved_team_images(
+    root: TaskPath,
+    archive_digest: str,
+    team: TeamExecutionDescriptor,
+    selected: dict[str, str],
+) -> ApprovedTeamImages:
+    """Check the stored version against the descriptor before selecting role pins."""
+    from ge_cli_core.repo_manifest import authored_package_task
+
+    if archive_digest != team.task_digest:
+        raise ImageSourceError("team archive differs from the frozen version")
+    sources = inspect_team_sources(root)
+    declaration = (root / "task.toml").read_bytes()
+    stamps = declaration.removeprefix(authored_package_task(declaration))
+    if not stamps.startswith(
+        f"\n# se-team-package-sha256={team.package_fingerprint}\n".encode()
+    ):
+        raise ImageSourceError(
+            "team package fingerprint differs from the frozen version"
+        )
+    pins = approved_mirrors(approved_source_images(root, sources), selected)
+    task = ImageSources(sources.ordered("environment"), ())
+    verifier = ImageSources(sources.ordered("tests"), sources.external_images)
+    return ApprovedTeamImages(
+        sources=sources,
+        task_images={name: pins[name] for name in task.base_images},
+        verifier_images={
+            name: pins[name]
+            for name in (*verifier.base_images, *verifier.external_images)
+        },
+    )
 
 
 def mirror_source_images(
