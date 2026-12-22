@@ -744,3 +744,114 @@ def test_runtime_and_plugin_run_are_identical_with_or_without_hosted_checkout(
     assert with_hosted == without_hosted
     assert "private_commit" not in with_hosted
     assert "hosted_profile" not in with_hosted
+
+
+def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
+    tmp_path: Path,
+) -> None:
+    """build-images.yml passes --hosted-* only to control-plane/web/zero when
+    HOSTED_PAIR is set, leaves runtime/plugin-run public-only, and warns on Zero."""
+    import stat
+
+    import yaml
+
+    mod = _load()
+    wf_path = mod.REPO_ROOT / ".github" / "workflows" / "build-images.yml"
+    wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    (build_step,) = [
+        s
+        for s in wf["jobs"]["build"]["steps"]
+        if s.get("name") == "Build and push the release images for this commit"
+    ]
+
+    def run_step(
+        pair_json: str, *, fail_zero: bool = False
+    ) -> tuple[dict[str, list[str]], dict[str, Any]]:
+        run_dir = tmp_path / (f"run_{bool(pair_json)}_{fail_zero}")
+        run_dir.mkdir(parents=True, exist_ok=True)
+        bin_dir = run_dir / "bin"
+        bin_dir.mkdir()
+        calls_log = run_dir / "calls.jsonl"
+        uv_stub = bin_dir / "uv"
+        uv_stub.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "argv = sys.argv[1:]\n"
+            "img = argv[3]\n"
+            f"with open({str(calls_log)!r}, 'a', encoding='utf-8') as f:\n"
+            "    f.write(json.dumps({'image': img, 'args': argv[4:]}) + '\\n')\n"
+            f"if {fail_zero!r} and img == 'zero':\n"
+            "    raise SystemExit(1)\n"
+            "row = {\n"
+            "    'image': img, 'tag': f'r/{img}:t',\n"
+            "    'ref': f'r/{img}@sha256:' + 'a' * 64, 'commit': 'c' * 40,\n"
+            "}\n"
+            "if img == 'control-plane' and '--hosted-dir' in argv:\n"
+            "    row['alembic_head'] = 'b4d81f6a27ce,b6f2c8d41a90'\n"
+            "print(json.dumps(row))\n",
+            encoding="utf-8",
+        )
+        uv_stub.chmod(uv_stub.stat().st_mode | stat.S_IXUSR)
+        runner_temp = run_dir / "temp"
+        runner_temp.mkdir()
+        (runner_temp / "previous-hosted-image-build.json").write_text("[]")
+        done = subprocess.run(
+            ["bash", "-c", build_step["run"]],
+            cwd=run_dir,
+            env={
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "RUNNER_TEMP": str(runner_temp),
+                "COMMIT": "c" * 40,
+                "GITHUB_RUN_ID": "99",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "HOSTED_PAIR": pair_json,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr
+        calls = {
+            row["image"]: row["args"]
+            for row in (json.loads(line) for line in calls_log.read_text().splitlines())
+        }
+        record = json.loads((runner_temp / "hosted-image-build.json").read_text())
+        return calls, record
+
+    priv_sha = "b" * 40
+    pair_payload = json.dumps(
+        {
+            "release_id": "99-1",
+            "public": {
+                "repository": "standard-envs/standard-environments",
+                "sha": "c" * 40,
+                "check_run_id": 1,
+            },
+            "private": {
+                "repository": "standard-envs/standard-environments-cloud",
+                "sha": priv_sha,
+                "check_run_id": 2,
+            },
+        }
+    )
+
+    paired_calls, paired_record = run_step(pair_payload)
+    for pub_img in ("runtime", "plugin-run"):
+        assert "--hosted-dir" not in paired_calls[pub_img]
+    for comb_img in ("control-plane", "web", "zero"):
+        args = paired_calls[comb_img]
+        assert args[args.index("--hosted-dir") + 1] == ".hosted"
+        assert args[args.index("--hosted-sha") + 1] == priv_sha
+        assert args[args.index("--hosted-profile") + 1] == "production"
+    cp_rows = [r for r in paired_record["images"] if r["image"] == "control-plane"]
+    assert cp_rows[0]["alembic_head"] == "b4d81f6a27ce,b6f2c8d41a90"
+
+    # Zero failure stays warning-only (Q3 ruling).
+    _, zero_warn_record = run_step(pair_payload, fail_zero=True)
+    assert all(r["image"] != "zero" for r in zero_warn_record["images"])
+
+    # Public-only run passes no --hosted-* flags to any image.
+    pub_calls, pub_record = run_step("")
+    assert all("--hosted-dir" not in a for a in pub_calls.values())
+    assert "pair" not in pub_record

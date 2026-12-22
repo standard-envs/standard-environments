@@ -128,8 +128,7 @@ jobs:
           owner: standard-envs
           repositories: standard-environments-cloud
           permission-contents: read
-      # The pair records the checked sources. RS-07 composes the images before
-      # RS-08 uses the pair for migrations. Until then Build archives public HEAD.
+      # The pair records the checked sources; Build composes combined images from .hosted.
       - name: Check out the hosted revision
         id: hosted_checkout
         if: needs.pending.outputs.pair != ''
@@ -164,18 +163,26 @@ jobs:
           rows="$(mktemp -d "$RUNNER_TEMP/hosted-image-build.XXXXXX")"
           trap 'rm -rf -- "$rows"' EXIT
           verified="$RUNNER_TEMP/previous-hosted-image-build.json"
+          hosted_args=()
+          if [ -n "${HOSTED_PAIR:-}" ]; then
+            hosted_sha="$(jq -er '.private.sha' <<< "$HOSTED_PAIR")"
+            hosted_args=(--hosted-dir .hosted --hosted-sha "$hosted_sha" --hosted-profile production)
+          fi
           # control-plane and plugin-run build on runtime's image of this commit, so it comes first.
           for image in runtime control-plane web plugin-run; do
             args=(--image-version "sha-${COMMIT}" --reuse --build-record "$verified" --json)
             if [ "$image" = control-plane ] || [ "$image" = plugin-run ]; then
               args+=(--base-ref "$(jq -er '.ref' "$rows/runtime.json")")
             fi
+            if [ "${#hosted_args[@]}" -gt 0 ] && { [ "$image" = control-plane ] || [ "$image" = web ]; }; then
+              args+=("${hosted_args[@]}")
+            fi
             uv run python scripts/build_hosted_image.py "$image" "${args[@]}" \
               | tee /dev/stderr | tail -n 1 > "$rows/$image.json"
           done
           # Zero is a display replica (users read over REST meanwhile): its failure only warns.
           if ! uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse \
-            --build-record "$verified" --json | tee /dev/stderr | tail -n 1 > "$rows/zero.json"; then
+            --build-record "$verified" --json "${hosted_args[@]}" | tee /dev/stderr | tail -n 1 > "$rows/zero.json"; then
             rm -f "$rows/zero.json"
             echo "::warning title=Zero image not built::the next built commit retries"
           fi

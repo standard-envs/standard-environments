@@ -552,7 +552,7 @@ def test_workflow_checks_out_only_the_selected_pair_with_scoped_reader():
     assert images["env"]["HOSTED_PAIR"] == "${{ needs.pending.outputs.pair }}"
     assert "HOSTED_READER_TOKEN" not in images["env"]
     cleanup = next(
-        s for s in steps if "rm -rf" in s.get("run", "") and ".hosted" in s["run"]
+        s for s in steps if "rm -rf" in s.get("run", "") and "/.hosted" in s["run"]
     )
     assert steps.index(cleanup) > steps.index(images)
     assert "always()" in cleanup["if"]
