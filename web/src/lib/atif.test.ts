@@ -859,3 +859,17 @@ describe("thinking token extraction", () => {
     ).toEqual({ total: null, sealed: false });
   });
 });
+
+describe("a step's thinking", () => {
+  it("is masked, marks the step redacted and is searched", () => {
+    const secret = `sk-ant-api03-${"A".repeat(40)}`;
+    const run = deriveRun(
+      trajectoryOf([step({ step_id: 1, reasoning_content: `use ${secret} for the ledger` })]),
+    );
+
+    expect(run.steps[0].reasoning).toContain("«redacted:anthropic-api-key»");
+    expect(run.steps[0].reasoning).not.toContain(secret);
+    expect(run.steps[0].redacted).toBe(true);
+    expect(filterSteps(run.steps, { query: "ledger" })).toHaveLength(1);
+  });
+});

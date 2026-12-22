@@ -326,7 +326,10 @@ deeper. The client validates the tree and builds that list from a queue and a
 stack, never by recursion, because the API serves chains of any depth: a recursive
 schema overflowed the stack near 1,000 levels and nested lists near 2,000. It plays
 the lead lane in the trajectory viewer (`diagnosticsLayout`'s `trajectory` slot),
-or the lane the reader picks. The page body is keyed by group id, because Next keys
+or the lane the reader picks. That viewer shows a step's `reasoning_content`, masked,
+as a closed thinking row that its search reads, and shows a call's whole input under
+its one-line view when an argument is a string over 42 characters, an object or a
+list, or that view is over 110 characters (`previewCuts`). The page body is keyed by group id, because Next keys
 a dynamic segment without its value, and moving to another group would otherwise
 keep the last group's picked lane. Until the group has been read,
 the page shows a "Loading trace group…" status. While the group is `uploaded` or `converting`

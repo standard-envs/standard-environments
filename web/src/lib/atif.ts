@@ -260,6 +260,8 @@ export interface DerivedStep {
   readonly source: AtifSource;
   readonly timestamp: string | null;
   readonly message: string;
+  /** The model's thinking on this step, masked; empty when it recorded none. */
+  readonly reasoning: string;
   readonly modelName: string | null;
   readonly trajectoryName?: string | null;
   readonly toolCalls: readonly DerivedToolCall[];
@@ -472,6 +474,8 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
 
     const rawMessage = step.message ?? "";
     const message = redactSecrets(rawMessage);
+    const rawReasoning = step.reasoning_content ?? "";
+    const reasoning = redactSecrets(rawReasoning);
     const looseResults = loose.map((item) => redactSecrets(item));
 
     return {
@@ -479,6 +483,7 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
       source: step.source,
       timestamp: step.timestamp ?? null,
       message,
+      reasoning,
       modelName: step.model_name ?? null,
       trajectoryName: typeof step.extra?.trajectory_name === "string" ? step.extra.trajectory_name : null,
       toolCalls,
@@ -496,6 +501,7 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
       hasFailure: toolCalls.some((c) => c.failed),
       redacted:
         message !== rawMessage ||
+        reasoning !== rawReasoning ||
         toolCalls.some((c) => c.redacted) ||
         looseResults.some((item, itemIndex) => item !== loose[itemIndex]),
       // A step with no tool calls cannot be a repeat: `every` over an empty
@@ -566,13 +572,15 @@ export interface StepFilter {
   readonly tool?: string | null;
   readonly onlyFailures?: boolean;
   readonly onlyRepeats?: boolean;
-  /** Case-insensitive match over the message, tool names, args, and results. */
+  /** Case-insensitive match over the message, thinking, tool names, args, and results. */
   readonly query?: string;
 }
 
+/** Everything a step shows or can open, lowercased, for the viewer's search. */
 function stepHaystack(step: DerivedStep): string {
   return [
     step.message,
+    step.reasoning,
     ...step.toolCalls.flatMap((c) => [c.name, JSON.stringify(c.args), c.result ?? ""]),
     ...step.looseResults,
   ]

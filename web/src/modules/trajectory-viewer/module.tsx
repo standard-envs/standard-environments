@@ -20,6 +20,7 @@ import { useMemo, useState } from "react";
 
 import { Chip, Glyph } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
+import { ThinkingRow } from "@/components/ui/thinking-row";
 import type { AtifSource } from "@/contracts";
 import {
   deriveRun,
@@ -446,6 +447,7 @@ function Toggle({
 
 /* ── one step ─────────────────────────────────────────────────────────── */
 
+/** One step: its thinking, what it said, and what it called. */
 function Step({
   domId,
   step,
@@ -516,6 +518,12 @@ function Step({
             ) : null}
           </div>
 
+          {step.reasoning.trim() ? (
+            <div className="-mx-3">
+              <ThinkingRow payloadId={`${domId}-thinking`} name="thinking" text={step.reasoning} dense={dense} />
+            </div>
+          ) : null}
+
           {step.message ? (
             <p
               className={cn(
@@ -555,10 +563,11 @@ function Step({
 
 /* ── one tool call ────────────────────────────────────────────────────── */
 
+/** One call: its input, on one line when nothing is left out of it, and its result. */
 function ToolCall({ call, config }: { call: DerivedToolCall; config: TrajectoryViewerConfig }) {
   const args = Object.entries(call.args);
   const inline = args.map(([k, v]) => `${k}=${preview(v)}`).join("  ");
-  const long = inline.length > 110;
+  const cut = previewCuts(call.args, inline);
 
   return (
     <div className="mt-2 border-l-2 border-border pl-2.5">
@@ -572,12 +581,12 @@ function ToolCall({ call, config }: { call: DerivedToolCall; config: TrajectoryV
             ×{call.occurrence}
           </span>
         ) : null}
-        {!long && args.length > 0 ? (
-          <span className="min-w-0 truncate font-mono text-[11px] text-faint">{inline}</span>
+        {!cut && args.length > 0 ? (
+          <span className="min-w-0 break-all font-mono text-[11px] text-faint">{inline}</span>
         ) : null}
       </div>
 
-      {long ? (
+      {cut ? (
         <pre className="mt-1 max-h-[220px] overflow-auto rounded-[var(--radius)] border border-border bg-elev px-2.5 py-2 font-mono text-[11px] leading-[1.65] text-muted">
           {JSON.stringify(call.args, null, 2)}
         </pre>
@@ -592,8 +601,24 @@ function ToolCall({ call, config }: { call: DerivedToolCall; config: TrajectoryV
   );
 }
 
+/** The longest string argument the one-line view shows whole. */
+const PREVIEW_CHARS = 42;
+
+/** Whether the one-line view leaves any of *args* out, so the whole input has to show. */
+function previewCuts(args: Readonly<Record<string, unknown>>, line: string): boolean {
+  return (
+    line.length > 110 ||
+    Object.values(args).some((v) =>
+      typeof v === "string" ? v.length > PREVIEW_CHARS : v !== null && typeof v === "object",
+    )
+  );
+}
+
+/** One argument on the call's one-line view: long strings cut, objects and lists counted. */
 function preview(value: unknown): string {
-  if (typeof value === "string") return value.length > 42 ? `"${value.slice(0, 42)}…"` : `"${value}"`;
+  if (typeof value === "string") {
+    return value.length > PREVIEW_CHARS ? `"${value.slice(0, PREVIEW_CHARS)}…"` : `"${value}"`;
+  }
   if (value === null || typeof value !== "object") return String(value);
   return Array.isArray(value) ? `[${value.length}]` : "{…}";
 }
