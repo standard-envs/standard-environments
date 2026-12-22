@@ -24,6 +24,9 @@ sources:
   - "services/api/src/ge_api/db/tables/display_projections.py"
   - "services/api/src/ge_api/services/sync_reads.py"
   - "web/src/components/read-intent-prefetch.tsx"
+  - "web/src/data/hooks.ts"
+  - "web/src/data/task-preview-query.ts"
+  - "web/src/data/task-preview-recovery.test.tsx"
   - "web/src/data/prepared-display.ts"
   - "web/src/data/prepared-display-hooks.tsx"
   - "web/src/lib/zero-reads.tsx"
@@ -282,7 +285,10 @@ reads a 204 or an older server's 404 as `null`, so the recorded fallback of the 
 the trial page, the Traces panel and live-completion recovery behave alike on every lane and harness.
 A first Zero task digest matching the REST cache confirms that content without another
 workspace request; a first mismatched digest or later revision refreshes the workspace.
-Task projection removal likewise hides cached instruction and criteria until a fresh
-authorized workspace read succeeds; revocation markers survive replica disconnection.
+On task projection removal the workbench cancels the viewer's outstanding preview and
+clears the cached instruction, criteria and run permissions until REST authorizes the task
+again. A cached replica row cannot lift that withdrawal. If a complete row returns while
+the check is pending or after it fails, the workbench requests a fresh preview even for
+the same content. A successful matching check needs no duplicate read (STA-1301).
 Zero's infrastructure is opt-in per deployment; a code change alone does not provision it or
 establish a measured latency improvement.

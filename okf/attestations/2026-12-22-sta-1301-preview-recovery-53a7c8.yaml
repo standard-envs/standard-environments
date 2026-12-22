@@ -1,0 +1,7 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1301"
+  at: "2026-12-22T16:28:46.251077Z"
+  kind: reread
+  status: pass
+  method: "Read the workspace and first-digest paragraphs against task-preview-query.ts, hooks.ts useWorkspace, zero-reads.tsx listener, the task Workbench and the listener regression tests. The trajectory sections were not rechecked."
+  details: "A task withdrawal clears its viewer preview. A complete row after a refusal or outstanding check requests authorization again, including for identical content."

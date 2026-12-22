@@ -1864,16 +1864,22 @@ export function useWorkspace(
     ? syncedTask.archiveDigest : undefined;
   const taskRevokedAt = syncedTask && typeof syncedTask === "object" && "zeroReadRevokedAt" in syncedTask
     ? Number(syncedTask.zeroReadRevokedAt) : undefined;
-  const taskReauthorizing = taskRevokedAt !== undefined && previewWorkspace.dataUpdatedAt < taskRevokedAt;
-  const visibleWorkspace = taskRevokedAt !== undefined && (taskReauthorizing || previewWorkspace.error) ? undefined : previewWorkspace.data;
-  const { refetch: refetchWorkspace } = previewWorkspace;
-  useEffect(() => {
-    if (taskRevokedAt !== undefined) void refetchWorkspace({ cancelRefetch: false });
-  }, [taskRevokedAt, taskId, devUserId, refetchWorkspace]);
-  const observedTaskRevision = useRef<{ taskId: string | undefined; userId: string | undefined; revision: string } | undefined>(undefined);
-  useEffect(() => {
+  const withdrawal = taskRevokedAt === undefined ? undefined : JSON.stringify([taskId, devUserId, taskRevokedAt]);
+  const [checkedWithdrawal, setCheckedWithdrawal] = useState<string>();
+  const taskReauthorizing = withdrawal !== undefined && checkedWithdrawal !== withdrawal;
+  const visibleWorkspace = taskReauthorizing || previewWorkspace.error ? undefined : previewWorkspace.data;
+  useEffect(/** Discard the old preview and cancel reads started before the loss, even within the same millisecond. */ () => {
+    if (!withdrawal) return;
+    let active = true;
+    void queryClient.resetQueries({ queryKey: queryKeys.previewWorkspace(taskId, devUserId), exact: true }).then(() => {
+      if (active) setCheckedWithdrawal(withdrawal);
+    });
+    return () => { active = false; };
+  }, [withdrawal, taskId, devUserId, queryClient]);
+  const observedTaskRevision = useRef<{ taskId: string | undefined; userId: string | undefined; revision?: string } | undefined>(undefined);
+  useEffect(/** A complete replica row can restore access even when the underlying content did not change. */ () => {
     if (!liveWorkspace || authoringMode || taskRevokedAt !== undefined) {
-      observedTaskRevision.current = undefined;
+      observedTaskRevision.current = taskRevokedAt === undefined ? undefined : { taskId, userId: devUserId };
       return;
     }
     const previous = observedTaskRevision.current;
@@ -1881,13 +1887,19 @@ export function useWorkspace(
     if (firstRevision) observedTaskRevision.current = undefined;
     if (!syncedTaskRevision) return;
     if (!firstRevision && previous?.revision === syncedTaskRevision) return;
+    const recovering = !firstRevision && previous?.revision === undefined;
+    if (recovering && (!previewWorkspace.data || previewWorkspace.error || previewWorkspace.isFetching)) {
+      observedTaskRevision.current = { taskId, userId: devUserId, revision: syncedTaskRevision };
+      void queryClient.resetQueries({ queryKey: queryKeys.previewWorkspace(taskId, devUserId), exact: true });
+      return;
+    }
     if (!previewWorkspace.data && previewWorkspace.isFetching) return;
     observedTaskRevision.current = { taskId, userId: devUserId, revision: syncedTaskRevision };
     // The first replica row confirms matching REST content; later revision changes refresh capabilities too.
-    if (firstRevision && syncedTaskDigest === previewWorkspace.data?.task.digest &&
+    if ((firstRevision || recovering) && syncedTaskDigest === previewWorkspace.data?.task.digest &&
       syncedTaskArchiveDigest === (previewWorkspace.data?.task.archiveDigest ?? null)) return;
     void queryClient.invalidateQueries({ queryKey: taskPreviewQuery(taskId as string, devUserId).queryKey });
-  }, [syncedTaskRevision, syncedTaskDigest, syncedTaskArchiveDigest, taskRevokedAt, taskId, devUserId, liveWorkspace, authoringMode, previewWorkspace.data, previewWorkspace.isFetching, queryClient]);
+  }, [syncedTaskRevision, syncedTaskDigest, syncedTaskArchiveDigest, taskRevokedAt, taskId, devUserId, liveWorkspace, authoringMode, previewWorkspace.data, previewWorkspace.error, previewWorkspace.isFetching, queryClient]);
   const task = useQuery({
     queryKey: queryKeys.task(taskId),
     queryFn: () => api.fetchTask(taskId as string),
