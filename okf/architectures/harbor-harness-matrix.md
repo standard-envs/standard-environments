@@ -185,6 +185,8 @@ credential (PR 346).
 lists the executable versions, routes and effort arguments for hosted teams.
 `resolve_team_seat` and `resolve_team_judge` check role-specific selections
 against the supplied catalogs. Compatibility alone grants no launch access.
+`team_cli_route` picks the route from the key's provider and kind, and a hosted launch
+freezes the result ([run submission](run-submission.md#seat-and-judge-credentials-2026-12-22-sta-1073)).
 
 **460:** DeepSeek is the second `LITELLM_BYOK` row (`ModelProvider` in
 `model_providers.py`). A stored DeepSeek key adds a `byo_api_key` route exactly

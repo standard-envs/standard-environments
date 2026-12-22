@@ -14,7 +14,10 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/launch_options.py"
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
   - "packages/ge-core/tests/test_team_credentials.py"
+  - "services/api/src/ge_api/db/tables/jobs.py"
   - "services/api/src/ge_api/routers/team_plans.py"
+  - "services/api/src/ge_api/services/team_submission.py"
+  - "services/api/tests/test_team_jobs.py"
   - "services/api/tests/test_team_plans.py"
 related:
   - "okf/adrs/adr-0040-cli-api-proxy.md"
@@ -95,6 +98,29 @@ draft, review acceptance or curated benchmark status, with no admin bypass.
 A mode choice alone cannot establish private proxy or gateway protection.
 
 These helpers check supplied facts offline. They do not check vault ownership,
-persist bindings, mint keys or start trials. Team preview uses stored prices
+mint keys or start trials.
+
+## Admission, replay and retry
+
+Hosted launches call the helpers for every seat and the judge, on the
+credential and list the API reads itself. Agreed at the plan stop on
+2026-12-22 for STA-1073:
+
+- A model seat needs a saved credential. There is no owner-funded gateway
+  seat and no self-hosted seat in a hosted team.
+- An unpicked release is checked and frozen at the reviewed version. A
+  picked one must equal it. This does not prove what the image contains.
+- The result is frozen on `job_seat_credentials.binding`, beside the key.
+  `job_team_seats.options` feeds the public evaluation digest, so a binding
+  there would have cost every team trial its evaluation identity.
+- A repeated launch and an agent retry compare the binding and refuse a
+  difference. A regrade carries only the judge's credential.
+
+[Run submission](../architectures/run-submission.md#seat-and-judge-credentials-2026-12-22-sta-1073)
+lists the refusals. A proxy's recorded family is the only protocol evidence
+stored, so Responses support is still unproven at admission. The judge CLI's
+version is checked but not stored.
+
+Team preview uses stored prices
 and leaves self-hosted seats and judges unpriced. It cannot prove access.
 [ADR-0080](adr-0080-hosted-team-harness-execution.md) keeps hosted execution disabled.

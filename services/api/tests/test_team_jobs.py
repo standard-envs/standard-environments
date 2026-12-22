@@ -55,6 +55,7 @@ from ge_core.harbor import provider_support
 from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
+from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
@@ -726,7 +727,7 @@ async def test_a_key_kind_picks_its_own_route(
     """An API key and a proxy read the credential's own list, and a proxy's protocol
     comes from its recorded family."""
     key = saved(SPARE_KEY, provider, kind)
-    read = AsyncMock(return_value=listing(key, {model: ()}))
+    read: Any = AsyncMock(return_value=listing(key, {model: ()}))
     monkeypatch.setattr(team_submission, "credential_models_catalog", read)
     seat: Any = SimpleNamespace(cli=cli, model=model, reasoning=None, is_scripted=False)
     catalogs: Any = object()
@@ -803,6 +804,43 @@ async def test_a_replay_compares_what_each_seat_froze(launch: Launch) -> None:
         await launch.submit(_body())
     launch.ceiling.assert_not_awaited()
     assert launch.session.rows == []
+
+
+async def test_a_picked_release_counts_for_a_seat_that_kept_its_command(
+    launch: Launch, review: Callable[[str], None]
+) -> None:
+    """Such a seat stores no release of its own, so its binding holds the difference."""
+    job = await launch.submit(_body())
+    _replay(launch, job)
+    review("0.179.0")
+    with pytest.raises(HTTPException, match="incompatible intent: team lineup$"):
+        await launch.submit(_body(harness_versions={"codex": "0.179.0"}))
+    assert await launch.submit(_body()) is job
+
+
+async def test_a_proxy_of_another_family_is_no_evidence_for_a_seat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A proxy recorded as OpenAI-compatible does not show it speaks Messages."""
+    key = saved(SPARE_KEY, "anthropic", CredentialKind.API_PROXY)
+    monkeypatch.setattr(
+        team_submission,
+        "credential_models_catalog",
+        AsyncMock(return_value=listing(key, {"opus": ()})),
+    )
+    monkeypatch.setattr(
+        team_submission,
+        "proxy_protocol",
+        lambda _provider: GatewayProtocol.OPENAI_COMPATIBLE,
+    )
+    seat: Any = SimpleNamespace(
+        cli="claude", model="opus", reasoning=None, is_scripted=False
+    )
+    catalogs: Any = object()
+    with pytest.raises(jobs_service.JobSubmissionRefused, match="team protocol"):
+        await team_submission._seat_binding(
+            AsyncMock(), catalogs, seat, key, version=None
+        )
 
 
 async def test_a_retry_runs_the_exact_team_with_fresh_state(
@@ -972,7 +1010,7 @@ async def test_a_trial_regrade_carries_only_the_judges_key(
         harbor_payload={},
         trial_name="trial",
     )
-    session = Recorder()
+    session: Any = Recorder()
 
     async def select(statement: Any) -> list[Any]:
         """The locked source job; any seat table read fails the test."""
@@ -981,9 +1019,9 @@ async def test_a_trial_regrade_carries_only_the_judges_key(
 
     session.scalars = AsyncMock(side_effect=select)
     found: Any = AsyncMock(side_effect=[trial, source, source])
-    session.get = found  # type: ignore[attr-defined]
-    session.scalar = AsyncMock(side_effect=[trial, None])  # type: ignore[attr-defined]
-    chosen = AsyncMock(return_value={CredentialRole.JUDGE: SAVED[JUDGE_KEY]})
+    session.get = found
+    session.scalar = AsyncMock(side_effect=[trial, None])
+    chosen: Any = AsyncMock(return_value={CredentialRole.JUDGE: SAVED[JUDGE_KEY]})
     root = SimpleNamespace(
         cyclic=False, trial=trial, source_failure=None, trial_count=1
     )
@@ -1014,7 +1052,7 @@ async def test_a_trial_regrade_carries_only_the_judges_key(
     }.items():
         monkeypatch.setattr(jobs_service, name, value)
     new = await jobs_service.retry_grading_job(
-        session,  # type: ignore[arg-type]
+        session,
         trial.trial_id,
         meter=MagicMock(),
         principal=ALICE,

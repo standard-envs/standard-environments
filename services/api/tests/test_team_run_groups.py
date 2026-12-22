@@ -756,7 +756,11 @@ class RetrySession(Recorder):
         """The launch's row of *kind* under *key*, a saved credential, or none."""
         if kind is UserCredential:
             return SAVED.get(key)
-        name = {RunGroupAttemptSlot: "slot_id", JobTeamLineup: "job_id"}.get(kind)
+        named: dict[type, str] = {
+            RunGroupAttemptSlot: "slot_id",
+            JobTeamLineup: "job_id",
+        }
+        name = named.get(kind)
         rows = self.launch.of(kind) if name else []
         return next((row for row in rows if getattr(row, name or "") == key), None)
 
@@ -921,6 +925,17 @@ async def test_a_retry_refuses_a_seat_whose_model_its_key_dropped(
     slot = launch.of(RunGroupAttemptSlot)[0]
     del listed["openai"]["sol"]
     with pytest.raises(retries.RunGroupCredentialRefused, match="seat 'worker-1': "):
+        await _retry(monkeypatch, grid, slot, operator=False)
+
+
+async def test_a_group_retry_checks_its_judge_again(
+    monkeypatch: pytest.MonkeyPatch, grid: Any, listed: Any
+) -> None:
+    """A judge model its key no longer lists refuses the retry before it spends."""
+    launch, _, _ = grid
+    slot = launch.of(RunGroupAttemptSlot)[0]
+    del listed["openai"]["sol-judge"]
+    with pytest.raises(retries.RunGroupCredentialRefused, match="judge: expected one"):
         await _retry(monkeypatch, grid, slot, operator=False)
 
 
