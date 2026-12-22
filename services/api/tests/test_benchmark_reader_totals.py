@@ -522,16 +522,21 @@ async def test_a_holder_never_read_and_never_written_is_uncovered_and_no_other()
 def test_first_coverage_writes_distinguishes_uncovered_unread_and_covered():
     """Uncovered and unread whole writes are eligible; covered empty owners are not."""
     cov = ReaderState(_manifest(), 0, {"org/h": 1}, stale_owner=False)
+    empty_cov = ReaderState(_manifest(replaced={}), 0, {}, stale_owner=False)
+    assert covered(empty_cov)
     uncov = ReaderState(_manifest(base=-1), 0, {"org/h": 1}, stale_owner=False)
     missing = ReaderState(None, 0, {}, stale_owner=False)
-    b_missing, b_uncov, b_unread, b_empty_cov, b_narrow = (uuid4() for _ in range(5))
+    b_missing, b_uncov, b_unread, b_empty_cov, b_cov_whole, b_narrow = (
+        uuid4() for _ in range(6)
+    )
 
     found = first_coverage_writes(
         {
             b_missing: missing,
             b_uncov: uncov,
             # b_unread absent (e.g. states_before failed -> conservative ask on whole).
-            b_empty_cov: cov,
+            b_empty_cov: empty_cov,
+            b_cov_whole: cov,
             b_narrow: cov,
         },
         {
@@ -539,6 +544,7 @@ def test_first_coverage_writes_distinguishes_uncovered_unread_and_covered():
             b_uncov: None,
             b_unread: None,
             b_empty_cov: None,
+            b_cov_whole: None,
             b_narrow: {H},
         },
     )
