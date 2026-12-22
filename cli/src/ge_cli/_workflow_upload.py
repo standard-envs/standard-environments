@@ -158,66 +158,38 @@ def _flush_end_pending(
     state.write_state(meta_path, meta)
 
 
-def _flush_prior_children(
-    meta_path: Path,
+def _child_run(
+    name: str,
+    group: dict[str, tuple[Session, bytes]],
     meta: dict[str, Any],
-    lead: Session,
-    target: Destination,
-    *,
-    force: bool,
-) -> None:
-    """Flush subagents that started in an earlier cut run into their own run."""
-    from ge_cli import _workflow_state as state
-    from ge_cli._workflow_batches import UploadFailed
-    from ge_cli_core.harbor.safe_read import ConfinedReadRefusedError
+    ending: bool,
+) -> str | None:
+    """Follow a nested child to its ancestor and locate that start between prompts."""
+    from ge_cli._workflow_cli import child_start
 
-    active_children: dict[str, dict[str, Any]] = meta.get("active_children", {})
-    if not active_children:
-        return
-    stopped, root, changed = meta.get("prior_stopped", {}), Path(meta["root"]), False
-    for name, info in list(active_children.items()):
-        if info.get("ended"):
-            continue
-        prior_run = _run_dict({"run": info["run"], "lane": meta.get("lane")})
-        logs = info.get("files") or []
-        *earlier, file = [root / rel for rel in logs] if logs else [Path(info["file"])]
-        child = _session(
-            target.cli,
-            root,
-            file,
-            target.project,
-            meta["workflow_id"],
-            prior_run,
-            name,
-            target.seat,
-        )
-        child.earlier = tuple(earlier)
-        try:
-            data = child.read()
-        except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
-            continue
-        if name in stopped and stopped[name] is None:
-            stopped[name], changed = child.row["offset"] + len(data), True
-        if target.cli.prepare_read is not None:
-            data = target.cli.prepare_read(lead, child, target, data)
-        try:
-            finished, ended = _send_one(
-                child,
-                replace(target, run=prior_run),
-                data,
-                boundary=stopped.get(name),
-                force=force,
-                end_child=True,
-            )
-        except UploadFailed:
-            break
-        if ended:
-            info["ended"] = True
-        if finished or ended:
-            stopped.pop(name, None)
-            changed = True
-    if changed:
-        state.write_state(meta_path, meta)
+    closed = meta.get("closed", [])
+    if not closed:
+        return str(meta["run"])
+    visited = set()
+    while name in group and name not in visited:
+        visited.add(name)
+        child, data = group[name]
+        if child.path.exists():
+            return str(child.row["run"])
+        parent = child.row["parent_session"]
+        if parent == meta["session"]:
+            seen, at = meta.get("first_seen", {}).get(name, (len(closed), None))
+            start = child_start(data)
+            if start is None:
+                if not ending:
+                    return None
+                start = at if at is not None else time.time()
+            for index, (run, prompt) in enumerate(closed):
+                if start < prompt or (start == prompt and seen <= index):
+                    return str(run)
+            return str(meta["run"])
+        name = parent
+    return None
 
 
 def _flush(
@@ -227,6 +199,7 @@ def _flush(
     target: Destination,
     *,
     batches: list[list[str]],
+    waiting: bool = False,
 ) -> list[tuple[Session, bytes]] | None:
     """Flush one run's lead and subagent group; return the group on success."""
     from ge_cli import _workflow_state as state
@@ -235,20 +208,39 @@ def _flush(
     row, named = lead.row, bool(meta.get("named"))
     ending = bool(row.get("ending"))
 
-    def load_session(root: Path, file: Path, name: str) -> Session:
-        """Load a sibling session under this workflow, run and CLI."""
+    def checkpoint(root: Path, file: Path, name: str, run: str) -> Session:
+        """Load one child from a specific run's checkpoint."""
         return _session(
             target.cli,
             root,
             file,
             target.project,
             row["workflow_id"],
-            target.run,
+            dict(target.run, run=run),
             name,
             target.seat,
         )
 
+    def load_session(root: Path, file: Path, name: str) -> Session:
+        """Resume an existing checkpoint even if the lead moved on."""
+        for run, _ in meta.get("closed", ()):
+            child = checkpoint(root, file, name, run)
+            if child.path.exists():
+                return child
+        return checkpoint(root, file, name, row["run"])
+
     group = target.cli.read_group(lead, target, load_session)
+    children = {s.row["session"]: (s, data) for s, data in group if s is not lead}
+    group = [(s, data) for s, data in group if s is lead]
+    if not lead.cutting and not waiting:
+        for name, (child, data) in children.items():
+            run = _child_run(name, children, meta, ending)
+            if run is None or (child.row.get("ended") and not data):
+                continue
+            if run != child.row["run"]:
+                child.row["run"] = run
+                child.path = checkpoint(child.root, child.file, name, run).path
+            group.append((child, data))
 
     stopped = dict(row.get("stopped", {}))
     for active, data in group:
@@ -264,13 +256,13 @@ def _flush(
                 data = target.cli.prepare_read(lead, active, target, data)
             finished, _ = _send_one(
                 active,
-                target,
+                replace(target, run=_run_dict(active.row)),
                 data,
                 boundary=None if active.cutting else stopped.get(name),
                 force=active.cutting or ending,
                 batches=batches,
                 end_child=active is not lead,
-                end_on_force=named,
+                end_on_force=named or active.row["run"] != row["run"],
             )
             if finished:
                 stopped.pop(name, None)
@@ -293,20 +285,25 @@ def _flush(
         return None
     if (not lead.cutting and ending) or stopped != row.get("stopped", {}):
         lead.save(ending=lead.cutting and ending, stopped=stopped)
+    if ending and not lead.cutting and meta.pop("closed", None):
+        meta.pop("first_seen", None)
+        lead.save(
+            exclude_children=sorted(
+                set(row.get("exclude_children", ())) | set(children)
+            )
+        )
+        state.write_state(meta_path, meta)
     return group
 
 
 def _cut_and_flush(
     meta_path: Path, meta: dict[str, Any], lead: Session, target: Destination, batches: list[list[str]]
 ) -> None:
-    """Flush prior children, cut at the next prompt after `done`, then flush."""
+    """Cut at the next prompt after `done` and flush the group."""
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_cli import find_next_prompt
     from ge_cli_core.harbor.safe_read import ConfinedReadRefusedError
 
-    _flush_prior_children(
-        meta_path, meta, lead, target, force=bool(lead.row.get("ending"))
-    )
     done_at = meta.get("done_at")
     if meta.get("done") and isinstance(done_at, (int, float)) and not meta.get("named"):
         if logs := meta.get("files", {}).get(lead.row["session"]):
@@ -326,7 +323,7 @@ def _cut_and_flush(
         )
         # A group read or retry can see bytes appended after this scan.
         split_at = lead.read_through = lead.row["offset"] + checked
-        if found and (
+        if found is not None and (
             float(meta.get("last_prompt_at") or 0.0) >= done_at
             or not target.cli.new_work_events
         ):
@@ -334,22 +331,7 @@ def _cut_and_flush(
             group = _flush(meta_path, meta, lead, target, batches=batches)
             if group is None or lead.row.get("pending"):
                 return
-            active_children: dict[str, dict[str, Any]] = meta.setdefault(
-                "active_children", {}
-            )
-            lead_files = meta.get("files", {})
-            for active, _ in group:
-                if active is not lead:
-                    cname = active.row["session"]
-                    active_children.setdefault(
-                        cname,
-                        {
-                            "run": meta["run"],
-                            "file": str(active.file),
-                            "files": list(lead_files.get(cname, [])),
-                            "ended": bool(active.row.get("ended")),
-                        },
-                    )
+            meta.setdefault("closed", []).append((meta["run"], found))
             lead_sid = meta["session"]
             meta.update(
                 seq=int(meta.get("seq", 1)) + 1,
@@ -383,18 +365,18 @@ def _cut_and_flush(
                 ]
             new_lead.save(
                 carried=lead.row.get("carried"),
-                files={lead_sid: list(lead_files[lead_sid])}
-                if lead_sid in lead_files
-                else {},
-                stopped={lead_sid: None}
-                if lead_sid in lead.row.get("stopped", {})
-                else {},
+                files=lead.row.get("files", {}),
+                stopped=lead.row.get("stopped", {}),
                 ending=bool(lead.row.get("ending")),
-                exclude_children=sorted(active_children),
+                spawned=lead.row.get("spawned", []),
+                exclude_children=lead.row.get("exclude_children", []),
                 **carry,
             )
             state.write_state(meta_path, meta)
             lead, target = new_lead, replace(target, run=_run_dict(meta))
+        elif found is not None:
+            _flush(meta_path, meta, lead, target, batches=batches, waiting=True)
+            return
     _flush(meta_path, meta, lead, target, batches=batches)
 
 
@@ -421,8 +403,6 @@ def _take_wakes(
     after_events = [json.loads(wake.read_text()) for wake in after]
     batches = [event["calls"] for event in after_events if event.get("calls")]
     stopped = lead.row.get("stopped", {}).copy()
-    active_children = meta.get("active_children", {})
-    prior_stopped = meta.setdefault("prior_stopped", {})
     send = False
     for wake in wakes:
         event = json.loads(wake.read_text())
@@ -436,14 +416,13 @@ def _take_wakes(
             mfiles = meta.setdefault("files", {}).setdefault(name, [])
             if file not in mfiles:
                 mfiles.append(file)
-            if name in active_children:
-                pfiles = active_children[name].setdefault("files", [])
-                if file not in pfiles:
-                    pfiles.append(file)
-            else:
-                lfiles = lead.row.setdefault("files", {}).setdefault(name, [])
-                if file not in lfiles:
-                    lfiles.append(file)
+            lfiles = lead.row.setdefault("files", {}).setdefault(name, [])
+            if file not in lfiles:
+                lfiles.append(file)
+        if isinstance(agent := event.get("agent"), str) and agent != meta["session"]:
+            meta.setdefault("first_seen", {}).setdefault(
+                agent, (len(meta.get("closed", [])), event.get("at"))
+            )
         if kind in adapter.new_work_events:
             meta["last_prompt_at"] = max(
                 float(meta.get("last_prompt_at") or 0.0),
@@ -466,17 +445,12 @@ def _take_wakes(
         elif kind == "SubagentStop" and isinstance(event["agent"], str):
             stopped[event["agent"]] = None
     if adapter.peek_wake is not None:
-        seen = set(wakes)
-        for wake, event in zip(after, after_events, strict=True):
-            if wake not in seen:
-                adapter.peek_wake(lead, event)
-            if event["agent"] in active_children:
-                if not active_children[event["agent"]].get("ended"):
-                    prior_stopped[event["agent"]] = None
-            else:
-                stopped[event["agent"]] = None
-    lead.save(stopped=stopped, exclude_children=sorted(active_children))
-    state.write_state(meta_path, meta)
+         seen = set(wakes)
+         for wake, event in zip(after, after_events, strict=True):
+             if wake not in seen:
+                 adapter.peek_wake(lead, event)
+     lead.save(stopped=stopped)
+     state.write_state(meta_path, meta)
     for wake in wakes:
         wake.unlink()
     return batches if send else None

@@ -223,12 +223,28 @@ def _content_text(content: object, block_types: tuple[str, ...]) -> str:
     ).strip()
 
 
+def child_start(data: bytes) -> float | None:
+    """Use the first timestamp on a complete record in a child's own log."""
+    for raw in data.splitlines(keepends=True):
+        if not raw.endswith(b"\n"):
+            break
+        with suppress(ValueError):
+            event = json.loads(raw)
+            if isinstance(event, dict):
+                stamp = _record_timestamp(
+                    event.get("timestamp", event.get("created_at"))
+                )
+                if stamp is not None:
+                    return stamp
+    return None
+
+
 def find_next_prompt(
     cli: WorkflowCli, lead: Session, data: bytes, done_at: float, done_pos: int | None
-) -> tuple[int, bool]:
-    """Return the checked prefix length and whether the next prompt starts there."""
+) -> tuple[int, float | None]:
+    """Return the checked prefix length and the next prompt's time."""
     if cli.prompt_time is None:
-        return len(data), False
+        return len(data), None
     base, pos = lead.row["offset"], 0
     pending: int | None = None
     for raw in data.splitlines(keepends=True):
@@ -245,10 +261,10 @@ def find_next_prompt(
                     pending = pos
             elif ts is not None:
                 if done_pos is not None or ts >= done_at:
-                    return (pending if pending is not None else pos), True
+                    return (pending if pending is not None else pos), ts
                 pending = None
         pos += len(raw)
-    return (pending if pending is not None else pos), False
+    return (pending if pending is not None else pos), None
 
 
 def _claude_prompt_time(event: dict[str, Any], *_rest: Any) -> float | None:

@@ -1273,6 +1273,7 @@ def test_late_child_file_appearing_after_cut_is_sent_once(
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
     assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
 
+    started = _now_iso()
     # Cut happens before the child file exists on disk.
     with path.open("a") as handle:
         handle.write(
@@ -1288,7 +1289,7 @@ def test_late_child_file_appearing_after_cut_is_sent_once(
         json.dumps({"toolUseId": "spawn-late"})
     )
     late.write_text(
-        _line("user", "late child work")
+        _line("user", "late child work", timestamp=started)
         + _assistant("sl1", [{"type": "text", "text": "late child result"}])
     )
     upload(_event(path, "SessionEnd"))
@@ -1296,6 +1297,10 @@ def test_late_child_file_appearing_after_cut_is_sent_once(
     late_batches = [b for b in platform.batches if b["session"] == "late1"]
     late_msgs = [s["message"] for b in late_batches for s in b["steps"]]
     assert late_msgs == ["late child work", "late child result"]
+    assert {b["run"] for b in late_batches} == {path.stem}
+    assert [e["run"] for e in platform.ends if e.get("session") == "late1"] == [
+        path.stem
+    ]
 
 
 def _codex_child_log(root: Path, parent_id: str, child_id: str) -> Path:
@@ -2586,3 +2591,129 @@ def test_missing_previously_sent_run_does_not_retry(
     assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
     upload(_event(path, "Stop"))
     assert platform.ends == [{"run": path.stem}]
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_codex_missing_child(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch, partial: bool
+) -> None:
+    """A named child may have a partial header or no transcript at the cut."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path, sid = _codex_log(root, "parent")
+    child = _codex_child_log(root, sid, "child")
+    header = child.read_text()
+    if partial:
+        child.write_text(header[:-1])
+    else:
+        child.unlink()
+    path.write_text(_codex_user("first") + _codex_assistant("spawn"))
+    upload(_codex_event(path, sid, "Stop"), cli="codex")
+    upload(_codex_event(child, sid, "SubagentStart", agent_id="child"), cli="codex")
+    monkeypatch.setenv("CODEX_THREAD_ID", sid)
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with path.open("a") as f:
+        f.write(_codex_user("second") + _codex_assistant("new reply"))
+    upload(_codex_event(path, sid, "UserPromptSubmit"), cli="codex")
+    child.write_text(
+        header + _codex_user("child question") + _codex_assistant("child answer")
+    )
+    upload(
+        _codex_event(
+            path,
+            sid,
+            "SubagentStop",
+            agent_id="child",
+            agent_transcript_path=str(child),
+        ),
+        cli="codex",
+    )
+    assert {b["run"] for b in platform.batches if b["session"] == "child"} == {sid}
+
+
+def test_codex_grandchild_follows_parent_across_two_cuts(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child started by an older child stays with it, unlike a new sibling."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path, sid = _codex_log(root, "lead")
+    path.write_text(_codex_user("one"))
+    upload(_codex_event(path, sid, "Stop"), cli="codex")
+    parent = _codex_child_log(root, sid, "parent")
+    with parent.open("a") as f:
+        f.write(_codex_user("first child"))
+    upload(_codex_event(parent, sid, "SubagentStart", agent_id="parent"), cli="codex")
+    monkeypatch.setenv("CODEX_THREAD_ID", sid)
+    for prompt in ("two", "three"):
+        assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+        with path.open("a") as f:
+            f.write(_codex_user(prompt))
+        upload(_codex_event(path, sid, "UserPromptSubmit"), cli="codex")
+    for owner, name in (("parent", "grand"), (sid, "sibling")):
+        child = _codex_child_log(root, owner, name)
+        with child.open("a") as f:
+            f.write(_codex_user(name))
+        upload(_codex_event(child, sid, "SubagentStart", agent_id=name), cli="codex")
+    upload(_codex_event(path, sid, "SessionEnd"), cli="codex")
+    assert [
+        (b["run"], b["session"], b["parent_session"])
+        for b in platform.batches
+        if b["session"] != sid
+    ] == [(sid, "parent", sid), (sid, "grand", "parent"), ("lead-3", "sibling", sid)]
+    assert not state.leads(root, WORKFLOW)[0][1].get("closed")
+
+
+def test_antigravity_first_seen_breaks_timestamp_tie(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two child logs share the next prompt's second but appeared on opposite sides."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    lead, early, late = (_ag_log(root, n) for n in ("lead", "early", "late"))
+    monkeypatch.setattr(time, "time", lambda: 300.75)
+    lead.write_text(_ag_rec("USER_INPUT", "one", 299))
+    upload(_ag_event(lead, "lead", "PostInvocation"), cli="antigravity")
+    upload(
+        _ag_event(early, "early", "PostInvocation", root_id="lead"), cli="antigravity"
+    )
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with lead.open("a") as f:
+        f.write(_ag_rec("USER_INPUT", "two", 300))
+    upload(_ag_event(lead, "lead", "PostInvocation"), cli="antigravity")
+    for path, name in ((early, "early"), (late, "late")):
+        path.write_text(_ag_rec("USER_INPUT", name, 300))
+        upload(
+            _ag_event(path, name, "Stop", root_id="lead", fullyIdle=True),
+            cli="antigravity",
+        )
+    assert [
+        (b["run"], b["session"]) for b in platform.batches if b["session"] != "lead"
+    ] == [("lead", "early"), ("lead-2", "late")]
+
+
+def test_new_codex_child_wake_before_prompt_wake(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child from the next job can wake the sender before its lead's prompt hook."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path, sid = _codex_log(root)
+    path.write_text(_codex_user("one"))
+    upload(_codex_event(path, sid, "Stop"), cli="codex")
+    monkeypatch.setenv("CODEX_THREAD_ID", sid)
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with path.open("a") as f:
+        f.write(_codex_user("two"))
+    child = _codex_child_log(root, sid, "child")
+    with child.open("a") as f:
+        f.write(_codex_user("next child"))
+    upload(_codex_event(child, sid, "SubagentStart", agent_id="child"), cli="codex")
+    upload(_codex_event(path, sid, "UserPromptSubmit"), cli="codex")
+    assert [b["run"] for b in platform.batches if b["session"] == "child"] == [
+        sid + "-2"
+    ]
