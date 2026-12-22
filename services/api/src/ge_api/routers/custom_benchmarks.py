@@ -42,10 +42,10 @@ from ge_api.routers.round_completion_http import (
     round_read,
 )
 from ge_api.schemas import (
+    AnalyzeBoardPendingRead,
     AnalyzeBoardQuery,
     AnalyzeBoardRead,
     AnalyzeBoardStatus,
-    AnalyzeBoardStatusQuery,
     AnalyzeNewTrials,
     AnalyzeSetupRefusalRead,
     BehindForkPage,
@@ -54,6 +54,7 @@ from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardSettings,
     BenchmarkLeaderboardSettingsWrite,
+    CustomAnalyzeBoardStatusQuery,
     CustomBenchmarkOrder,
     CustomBenchmarkRead,
     CustomBenchmarkRoundsPage,
@@ -1027,12 +1028,12 @@ async def read_analyze_board(
     # Standard's configurations (analyze_queries PAIRS); only a setup's editors add one.
     try:
         # Review finding (PR 1174, shared viewers refused here) does not hold:
-        # `owned_detail` loads with `edit=False`, which admits View and Edit grants.
-        row = await owned_detail(session, principal, benchmark_id)
+        # `load_owned` reads with `edit=False`, which admits View and Edit grants.
+        found = await load_owned(session, principal, benchmark_id, edit=False)
         body = await read_group_stats(
             session,
             principal,
-            row.benchmark,
+            found,
             board.group_id,
             board.partition_id,
             board.settings_id,
@@ -1046,29 +1047,33 @@ async def read_analyze_board(
 
 @router.get(
     "/{benchmark_id}/analyze/status",
-    response_model=AnalyzeBoardStatus | AnalyzeSetupRefusalRead,
+    response_model=AnalyzeBoardStatus
+    | AnalyzeSetupRefusalRead
+    | AnalyzeBoardPendingRead,
     responses={**_ERRORS, 404: {"description": "No board stored for the group yet"}},
 )
 async def read_analyze_board_status(
     benchmark_id: UUID,
     principal: CurrentUser,
     session: DbSession,
-    board: Annotated[AnalyzeBoardStatusQuery, Query()],
-) -> AnalyzeBoardStatus | AnalyzeSetupRefusalRead:
+    board: Annotated[CustomAnalyzeBoardStatusQuery, Query()],
+) -> AnalyzeBoardStatus | AnalyzeSetupRefusalRead | AnalyzeBoardPendingRead:
     """A group partition's or a model setup's board ids, score flags and regrade
     counts under the board read's rule, for a page with the board from elsewhere."""
     try:
-        row = await owned_detail(session, principal, benchmark_id)
+        found = await load_owned(session, principal, benchmark_id, edit=False)
         return await analyze_status_read(
             read_group_status(
                 session,
                 principal,
-                row.benchmark,
+                found,
                 board.group_id,
                 board.partition_id,
                 board.settings_id,
+                include_pending=board.include_pending,
             ),
             include_refusal=board.include_refusal,
+            include_pending=board.include_pending,
         )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc

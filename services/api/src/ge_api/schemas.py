@@ -4831,6 +4831,13 @@ class AnalyzeBoardStatusQuery(AnalyzeBoardQuery):
     include_refusal: bool = False
 
 
+class CustomAnalyzeBoardStatusQuery(AnalyzeBoardStatusQuery):
+    """A custom benchmark's status read can also opt in to a pending answer while its
+    public selection's shared answer is owed."""
+
+    include_pending: bool = False
+
+
 class AnalyzeBoardRead(BaseModel):
     """A group's or model setup's stored Analyze board and a group's judge pairing; its
     documents are keyed by the metric registry, so they stay open mappings."""
@@ -4873,6 +4880,12 @@ class AnalyzeSetupRefusalRead(BaseModel):
 
     kind: Literal["refused"]
     detail: str
+
+
+class AnalyzeBoardPendingRead(BaseModel):
+    """A public selection's shared answer is owed: an ask or a waiting outcome."""
+
+    kind: Literal["pending"]
 
 
 class AnalyzeNewTrials(BaseModel):

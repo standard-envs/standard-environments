@@ -211,13 +211,17 @@ async def store_parts(
     return await _write_parts(session, board_id, stored, parts, gone)
 
 
-def _document_parts(
-    board_ids: Sequence[UUID], prefixes: Sequence[Sequence[str]], *columns: Any
+def document_parts(
+    board_ids: Sequence[UUID] | sa.Select[Any] | sa.CompoundSelect[Any],
+    prefixes: Sequence[Sequence[str]],
+    *columns: Any,
 ) -> sa.Select[Any]:
     """The *columns* of the document parts of these boards, as `read_documents` reads
     them: no mark, no page evidence, and only the parts *prefixes* name when given."""
     query = sa.select(AnalyzeBoardPart.board_id, AnalyzeBoardPart.part, *columns).where(
-        AnalyzeBoardPart.board_id.in_(list(board_ids)),
+        AnalyzeBoardPart.board_id.in_(
+            list(board_ids) if isinstance(board_ids, Sequence) else board_ids
+        ),
         AnalyzeBoardPart.part != MARK,
         ~AnalyzeBoardPart.part.startswith(EVIDENCE, autoescape=True),
     )
@@ -238,7 +242,7 @@ async def read_documents(
 ) -> dict[UUID, dict[str, Any]]:
     """Each board's document from its parts (only parts whose names start with these
     fields, and the board-wide rest, when named); a board with none is left out."""
-    query = _document_parts(board_ids, prefixes, AnalyzeBoardPart.content)
+    query = document_parts(board_ids, prefixes, AnalyzeBoardPart.content)
     grouped: dict[UUID, list[tuple[str, Any]]] = {}
     for board_id, name, content in await session.execute(query):
         grouped.setdefault(board_id, []).append((name, content))
@@ -250,7 +254,7 @@ async def read_texts(
 ) -> dict[UUID, list[tuple[str, str]]]:
     """Each board's document parts as (name, stored JSON text), never parsed, for
     `assemble_text`; a board with none is left out."""
-    query = _document_parts(board_ids, (), sa.cast(AnalyzeBoardPart.content, sa.Text))
+    query = document_parts(board_ids, (), sa.cast(AnalyzeBoardPart.content, sa.Text))
     grouped: dict[UUID, list[tuple[str, str]]] = {}
     for board_id, name, text in await session.execute(query):
         grouped.setdefault(board_id, []).append((name, text))
@@ -264,7 +268,7 @@ async def read_documents_digested(
 ) -> tuple[dict[UUID, dict[str, Any]], dict[tuple[UUID, str], str]]:
     """`read_documents` and the digest of each part it read, from one statement, so a
     later `read_digests` tells whether any of those parts moved."""
-    query = _document_parts(
+    query = document_parts(
         board_ids, prefixes, AnalyzeBoardPart.digest, AnalyzeBoardPart.content
     )
     grouped: dict[UUID, list[tuple[str, Any]]] = {}
@@ -281,7 +285,7 @@ async def read_digests(
     prefixes: Sequence[Sequence[str]] = (),
 ) -> dict[tuple[UUID, str], str]:
     """The digest of each part `read_documents_digested` reads for these arguments."""
-    query = _document_parts(board_ids, prefixes, AnalyzeBoardPart.digest)
+    query = document_parts(board_ids, prefixes, AnalyzeBoardPart.digest)
     return {
         (board_id, name): digest
         for board_id, name, digest in await session.execute(query)
