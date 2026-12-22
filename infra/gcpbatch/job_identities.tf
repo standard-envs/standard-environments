@@ -98,3 +98,136 @@ output "canary_runner_service_accounts" {
   description = "Job UUID to VM account for GE_GCPBATCH__CANARY_RUNNER_SERVICE_ACCOUNTS."
   value       = { for id, runner in google_service_account.canary_runner : id => runner.email }
 }
+
+variable "retain_team_private_asset_reader_role" {
+  description = "Keep the shared private team asset reader role after removing the last private asset grant."
+  type        = bool
+  default     = false
+}
+
+variable "team_private_asset_buckets" {
+  description = "Restricted private GCS buckets in this project allowed for team_private_asset_grants; empty by default."
+  type        = set(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for bucket in var.team_private_asset_buckets :
+      can(regex("^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$", bucket))
+    ])
+    error_message = "Each team private asset bucket must be a valid lowercase GCS bucket name."
+  }
+}
+
+variable "team_private_asset_grants" {
+  description = "Opt-in per-job private team asset reads keyed by asset id; buckets must be listed in team_private_asset_buckets. Exact-object entries require generation and checksum metadata; trailing-slash entries are prefixes. See ADR-0036 for the contract and unverified metadata caveat."
+  type = map(object({
+    job_id        = string
+    bucket        = string
+    object_prefix = string
+    generation    = optional(string)
+    checksum      = optional(string)
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for asset in values(var.team_private_asset_grants) :
+      contains(var.job_identity_canaries, asset.job_id)
+    ])
+    error_message = "Each private asset grant must name a GE job UUID listed in job_identity_canaries."
+  }
+  # GCP IAM condition titles allow 100 characters; "team-private-asset-" is 19.
+  validation {
+    condition = alltrue([
+      for key in keys(var.team_private_asset_grants) :
+      can(regex("^[a-z0-9][a-z0-9-]{0,80}$", key))
+    ])
+    error_message = "Each private asset id must be lowercase letters, digits or hyphens, at most 81 characters (GCP IAM condition titles allow 100, including the 19-character prefix)."
+  }
+  validation {
+    condition = alltrue([
+      for asset in values(var.team_private_asset_grants) :
+      can(regex("^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$", asset.bucket)) &&
+      contains(var.team_private_asset_buckets, asset.bucket)
+    ])
+    error_message = "Each private asset grant must name a valid lowercase GCS bucket listed in team_private_asset_buckets."
+  }
+  validation {
+    condition = alltrue([
+      for asset in values(var.team_private_asset_grants) :
+      can(regex("^[A-Za-z0-9._/-]+$", asset.object_prefix)) &&
+      !startswith(asset.object_prefix, "/") &&
+      !strcontains(asset.object_prefix, "..") &&
+      alltrue([
+        for segment in split("/", trimsuffix(asset.object_prefix, "/")) :
+        segment != "" && segment != "."
+      ])
+    ])
+    error_message = "Each private asset object_prefix must be a safe relative object path without empty or dot segments, wildcards or CEL characters."
+  }
+  # GCS object generation is an int64; canonical positive decimal is at most 19 digits.
+  validation {
+    condition = alltrue([
+      for asset in values(var.team_private_asset_grants) :
+      endswith(asset.object_prefix, "/")
+      ? (asset.generation == null || can(regex("^[1-9][0-9]{0,18}$", asset.generation)))
+      : (asset.generation != null && can(regex("^[1-9][0-9]{0,18}$", asset.generation)))
+    ])
+    error_message = "Each exact-object private asset grant (object_prefix with no trailing /) needs a canonical positive GCS generation string (at most 19 digits); add a trailing / for a prefix grant that may omit it."
+  }
+  # SHA-256 is 32 bytes, so its lowercase hex digest is 64 characters.
+  validation {
+    condition = alltrue([
+      for asset in values(var.team_private_asset_grants) :
+      endswith(asset.object_prefix, "/")
+      ? (asset.checksum == null || can(regex("^sha256:[0-9a-f]{64}$", asset.checksum)))
+      : (asset.checksum != null && can(regex("^sha256:[0-9a-f]{64}$", asset.checksum)))
+    ])
+    error_message = "Each exact-object private asset grant (object_prefix with no trailing /) needs a sha256:<64 lowercase hex> checksum; add a trailing / for a prefix grant that may omit it."
+  }
+}
+
+resource "google_project_iam_custom_role" "team_private_asset_reader" {
+  count       = var.retain_team_private_asset_reader_role || length(var.team_private_asset_grants) > 0 ? 1 : 0
+  project     = var.project_id
+  role_id     = "geTeamPrivateAssetReader"
+  title       = "GE team private asset reader"
+  permissions = ["storage.objects.get"]
+
+  depends_on = [google_project_service.apis["iam.googleapis.com"]]
+}
+
+locals {
+  # Known project buckets to refuse; Batch and CAS come from this root's data,
+  # and the rest from sibling roots (the Cloud SQL export bucket has no fixed name).
+  team_private_asset_reserved_buckets = toset([
+    google_storage_bucket.batch.name,
+    data.google_storage_bucket.cas.name,
+    "${var.project_id}-gateway-calls",
+    "${var.project_id}-tfstate",
+    "${var.project_id}-vault",
+    "${var.project_id}-workflow-traces",
+    "${var.project_id}-main-vm-release",
+  ])
+}
+
+resource "google_storage_bucket_iam_member" "team_private_asset_read" {
+  for_each = var.team_private_asset_grants
+  bucket   = each.value.bucket
+  role     = google_project_iam_custom_role.team_private_asset_reader[0].id
+  member   = "serviceAccount:${google_service_account.canary_runner[each.value.job_id].email}"
+
+  lifecycle {
+    precondition {
+      condition     = !contains(local.team_private_asset_reserved_buckets, each.value.bucket)
+      error_message = "Private team asset grants cannot target a known project bucket (Batch, CAS, gateway-calls, tfstate, vault, workflow-traces or main-vm-release)."
+    }
+  }
+
+  condition {
+    title       = "team-private-asset-${each.key}"
+    description = "job ${each.value.job_id} ${endswith(each.value.object_prefix, "/") ? "prefix" : "exact object"}"
+    expression  = endswith(each.value.object_prefix, "/") ? "resource.name.startsWith(\"projects/_/buckets/${each.value.bucket}/objects/${each.value.object_prefix}\")" : "resource.name == \"projects/_/buckets/${each.value.bucket}/objects/${each.value.object_prefix}\""
+  }
+}

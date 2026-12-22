@@ -4,7 +4,7 @@ title: "ADR-0036: GCP Batch job write isolation"
 description: "Keyless job identities and managed-folder IAM for Batch run files."
 resource: "infra/gcpbatch/job_identities.tf"
 tags: [adr, gcp-batch, isolation, iam]
-timestamp: "2026-12-15"
+timestamp: "2026-12-22"
 status: stable
 sources:
   - "infra/gcpbatch/main.tf"
@@ -56,6 +56,39 @@ data on the control plane. Downscoped tokens would need a trusted issuer and
 renewal across a phase, and remain an option if per-job account provisioning
 cannot meet the measured workload.
 
+For hosted team harness jobs, `team_private_asset_grants` is an opt-in per-job
+map (default `{}`) of private asset reads, and `team_private_asset_buckets`
+(default empty) allowlists the restricted private bucket names they may use.
+An operator fills both in tfvars and applies them for a job UUID already in
+`job_identity_canaries`; per-run provisioning is not built here and rollout
+step 3 covers the remaining per-job account provisioning. Each entry names a
+lowercase asset id of at most 81 characters (GCP's 100-character condition
+title limit with its 19-character prefix), a bucket from the allowlist, and a
+safe relative `object_prefix` with no leading slash, `..`, empty or dot
+segments, wildcard or CEL characters. A trailing `/` makes a prefix grant;
+otherwise the prefix is an exact object. An exact-object grant requires a
+positive generation string of at most 19 digits (a GCS int64 generation) and a
+`sha256:<64 lowercase hex>` checksum. A custom role `geTeamPrivateAssetReader`
+permits only `storage.objects.get`, and a bucket IAM member conditioned on
+`resource.name ==` for an exact object or `startsWith` for a prefix binds it to
+that job's dedicated account only; no project-level IAM member binds the role,
+and unrelated job accounts get no access. Prefix grants allow get by exact
+object name from the manifest, not listing. The allowlist must name a
+restricted private bucket in this project; validation checks the allowlist and
+bucket name shape, and a lifecycle precondition refuses the known project
+buckets Batch, CAS, gateway-calls, tfstate, vault, workflow-traces and
+main-vm-release. Applying is the only check of project ownership, privacy,
+uniform bucket-level access and other project-owned buckets (such as the Cloud
+SQL export bucket, which has no fixed name here and must not be allowlisted).
+In IAM the grant is name-only: it matches the object name
+and does not pin generation or checksum. Generation and checksum are validated
+contract metadata carried for a VM bootstrap consumer to verify at download;
+they are not part of the IAM condition, so changing them does not replace the
+binding, no consumer is implemented yet, and GCS IAM conditions do not enforce
+them.
+`retain_team_private_asset_reader_role` (default `false`) keeps the role id
+between grants.
+
 ## Rollout
 
 1. Prepare dedicated accounts and managed folders for fresh canary UUIDs
@@ -85,6 +118,13 @@ cannot meet the measured workload.
    bindings, once Cloud Build no longer uses that account; and the shared
    account's access to per-job secrets. Binding each secret only to its
    job's account is what closes the cross-job secret read.
+4. For hosted team jobs, list the restricted private bucket in
+   `team_private_asset_buckets` and declare each private asset in
+   `team_private_asset_grants` with the assigned canary job UUID, then apply it;
+   the bucket must be in the same project with uniform bucket-level access.
+   Verify the real VM account can download the object and another job account
+   is refused. No private bucket or fixture name belongs in this public
+   repository.
 
 While the shared grant exists, a VM on that account can still write the
 canary's objects. A dedicated account still controls files within its own
