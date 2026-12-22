@@ -1154,9 +1154,9 @@ the summary, so one ready releases both. A Standard tab with no group named
 subscribes its page after the summary answers and waits for a second ready. See
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 
-Run scores waits for `scores` and `user_runs:<viewer>` together.
-The graded table reads one family including private imports through
-Zero or the existing REST fallback. It makes no separate history request.
+Run scores and a custom task’s imported history use the same wait for
+`scores` and `user_runs:<viewer>` together. The graded table reads its family
+independently, so it can appear while the history request waits.
 `LiveEvents.whenSubjectsSettle` keeps the first read pending while the tab
 is visible, the stream has not dropped and either subject still awaits the
 current stream, a scheduled replacement or a handover. A ready frame that

@@ -34,6 +34,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.schemas import RunRead
+from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.board_keys import (
     store_board_keys,
@@ -51,7 +52,6 @@ from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     MEMBER_KEY,
     SHARE_KEYS,
-    listed_graded_run,
     run_audience_keys,
     run_family,
     run_lineage,
@@ -77,6 +77,7 @@ from ge_api.services.trial_keys import drop_trial_keys, store_trial_keys
 from ge_api.services.trial_policy import (
     authoritative_trial,
     counted_trial,
+    listed_graded_run,
 )
 from ge_api.services.visibility import job_evidence_allowed, public_task_trial_clause
 
@@ -574,7 +575,7 @@ def _facts(job_ids: Collection[UUID]) -> sa.Select[Any]:
                 JobSubmission.status,
             ).label("status_rank"),
             grouped.label("grouped"),
-            listed_graded_run().label("graded"),
+            sa.and_(listed_graded_run(), ~replaced_by_retry()).label("graded"),
             JobSubmission.job_id.in_(run_live_checks()).label("live_check"),
             sa.func.array_remove(
                 array([sa.func.lower(field) for field in search_fields()]),
@@ -1443,6 +1444,8 @@ async def record_built_shape(session: AsyncSession) -> None:
         )
         .returning(RunListState.id)
     )
+    # New imports already queue their families through the submission and trial
+    # triggers. Only rows from before the list change need this extra refresh.
     if changed:
         from ge_api.services.canonical_task_counts import queue_imported_member_counts
 

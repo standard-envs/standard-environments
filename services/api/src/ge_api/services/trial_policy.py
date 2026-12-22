@@ -280,16 +280,8 @@ def leaderboard_counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bo
 def completed_graded_run(
     *, status: RunStatus | None = RunStatus.SUCCEEDED
 ) -> sa.ColumnElement[bool]:
-    """Platform grades for ranking, publication and other attested-only reads."""
-    return sa.and_(
-        complete_job_grade(status=status), JobSubmission.imported_history.is_(None)
-    )
-
-
-def complete_job_grade(
-    *, status: RunStatus | None = RunStatus.SUCCEEDED
-) -> sa.ColumnElement[bool]:
-    """A full inventory with a counted trial, regardless of where the job ran."""
+    """Jobs of the selected status and full inventory holding a counted trial; `None`
+    skips the status."""
     complete = counted_trial(Trial)
     persisted_count = (
         sa.select(sa.func.count(Trial.trial_id))
@@ -309,7 +301,29 @@ def complete_job_grade(
     retained = (Trial.job_id == JobSubmission.job_id, authoritative_trial(Trial))
     status_matches = JobSubmission.status == status if status is not None else sa.true()
     counted = sa.exists().where(*retained, complete).correlate(JobSubmission)
-    return sa.and_(status_matches, full_inventory, counted)
+    # Review: this predicate feeds public rankings, deletion protection and the
+    # platform grade count. Uploads have no platform attestation. Their owners
+    # see every result via listed_graded_run, including ungraded and control attempts.
+    return sa.and_(
+        status_matches,
+        full_inventory,
+        counted,
+        JobSubmission.imported_history.is_(None),
+    )
+
+
+def listed_graded_rules() -> tuple[sa.ColumnElement[bool], ...]:
+    """The rules a viewer's graded lists and counts admit a run by, no run meeting two:
+    a completed graded run, or any import. Neither says who may read the run."""
+    # Review (cubic, PR 4303): an import on a public task reaches no one else. It is
+    # `owner_only`, and each read's own clause or stored keys drop it for other readers.
+    return completed_graded_run(), JobSubmission.imported_history.is_not(None)
+
+
+def listed_graded_run() -> sa.ColumnElement[bool]:
+    """Whether a viewer's graded lists admit a run; rankings, deletion protection and
+    public visibility keep `completed_graded_run`."""
+    return sa.or_(*listed_graded_rules())
 
 
 def _errored_reward(trial: type[Trial]) -> sa.ColumnElement[bool]:

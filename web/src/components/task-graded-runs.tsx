@@ -1,19 +1,21 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
+import { ImportedAttempts } from "./imported-attempts";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { Button } from "@/components/ui/button";
 import { CompletedRunsTable } from "@/app/(app)/benchmarks/completed-runs-table";
 import {
-  configurationTotalKey, fetchTaskRunBatch, type ConfigurationTotal, type TaskRunBatchPage,
+  configurationTotalKey, fetchImportedAttempts, fetchTaskRunBatch, type ConfigurationTotal, type TaskRunBatchPage,
 } from "@/data/runs-client";
 import { familyTotals } from "@/data/run-family-totals";
 import { createTaskRunPageLoader, type TaskRunPageLoader } from "@/data/task-run-page-loader";
 import { ScoresStatus } from "@/components/scores-status";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { useScoreReadEnabled } from "@/lib/zero-leaderboard-page";
 import { useZeroRunsByFamily } from "@/lib/zero-reads";
 
 const GRADED_RUN_PAGE_SIZE = 20;
@@ -22,7 +24,7 @@ const EXPANSION_ROOT_MARGIN = "200px 0px";
 /** The page's task-expansion state: which tasks are open, the toggles, and each task's expansion row. */
 export function useGradedRunExpansion(
   userId: string, gradedTaskIds: readonly string[], visibleTaskIds: readonly string[],
-  active = true,
+  active = true, includeHistory = false,
 ) {
   const [expansion, setExpansion] = useState<Map<string, "manual" | "bulk">>(() => new Map());
   const [pageLoader, setPageLoader] = useState(() => ({ userId, load: createTaskRunPageLoader() }));
@@ -66,6 +68,7 @@ export function useGradedRunExpansion(
         devUserId={userId}
         active={active}
         loadPage={pageLoader.load}
+        includeHistory={includeHistory}
         defer={mode === "bulk"}
       />
     );
@@ -85,12 +88,14 @@ export function GradedRunsToggle({
   count,
   expanded,
   onToggle,
+  runCount = 0,
 }: {
+  runCount?: number;
   count: number | undefined;
   expanded: boolean;
   onToggle: () => void;
 }) {
-  if (count === undefined || count === 0) {
+  if (count === undefined || (count === 0 && runCount === 0)) {
     return expanded ? (
       <button type="button" className="text-left underline decoration-dotted" aria-expanded aria-label="Hide graded trials" onClick={onToggle}>
         Hide
@@ -114,12 +119,14 @@ export function TaskRunExpansion({
   family,
   devUserId,
   loadPage,
+  includeHistory = false,
   active = true,
   defer = false,
 }: {
   taskId: string;
   family: string;
   devUserId: string;
+  includeHistory?: boolean;
   loadPage?: TaskRunPageLoader;
   active?: boolean;
   defer?: boolean;
@@ -163,6 +170,7 @@ export function TaskRunExpansion({
       family={family}
       devUserId={devUserId}
       loadPage={loadPage}
+      includeHistory={includeHistory}
       active={active}
       deferred={defer}
       restoreFocus={activatedBy === "focus"}
@@ -176,6 +184,7 @@ function TaskRunExpansionBody({
   family,
   devUserId,
   loadPage,
+  includeHistory,
   active,
   deferred,
   restoreFocus,
@@ -184,6 +193,7 @@ function TaskRunExpansionBody({
   family: string;
   devUserId: string;
   loadPage?: TaskRunPageLoader;
+  includeHistory: boolean;
   active: boolean;
   deferred: boolean;
   restoreFocus: boolean;
@@ -196,6 +206,13 @@ function TaskRunExpansionBody({
   const warned = useRef<string | undefined>(undefined);
   const sentinel = useRef<HTMLDivElement>(null);
   const scrollKey = ["runs", "task-scroll", devUserId, taskId];
+  const historyKey = ["runs", "imported", devUserId, taskId];
+  const historyEnabled = useScoreReadEnabled(historyKey, devUserId, active && includeHistory);
+  const history = useQuery({
+    queryKey: historyKey,
+    enabled: historyEnabled,
+    queryFn: ({ signal }) => fetchImportedAttempts(taskId, signal),
+  });
   const replica = useZeroRunsByFamily(family, active);
   // A row this bundle cannot parse leaves the family to REST, as the Runs list's window does.
   const folded = useMemo(() => {
@@ -320,7 +337,9 @@ function TaskRunExpansionBody({
   const loaded = reading ? (pages ?? []).filter((page): page is TaskRunBatchPage => page !== null) : [];
   // An offset continuation can repeat a job a new run shifted across pages; the table takes each job once.
   const restRuns = [...new Map(loaded.flatMap((page) => page.items).map((run) => [run.jobId, run])).values()];
-  const items = folded ? folded.runs : restRuns;
+  const imported = includeHistory ? history.data ?? [] : [];
+  const ids = new Set(imported.map((row) => row.job_id));
+  const items = (folded ? folded.runs : restRuns).filter((item) => !ids.has(item.jobId));
   // Every REST page totals the same runs; a later page only adds configurations.
   const totals = folded?.totals ?? new Map<string, ConfigurationTotal>(loaded.flatMap((page) => page.configurations
     .map((total) => [configurationTotalKey(total.taskId, total.configurationDigest), total] as const)));
@@ -332,6 +351,8 @@ function TaskRunExpansionBody({
     <section className="grid gap-3 font-mono text-[11.5px]" aria-busy={reading && isFetching}>
       <h3 className="section-label">graded runs</h3>
       <ScoresStatus updating={updating} stale={stale} />
+      {includeHistory && history.isError && <p role="alert" className="text-err">Could not load imported attempts.</p>}
+      <ImportedAttempts items={imported} />
       <FourRowScroll
         viewportRef={viewport}
         label={`Graded runs for task ${taskId}`}
@@ -342,7 +363,7 @@ function TaskRunExpansionBody({
         }}
       >
         {items.length === 0 ? (
-          <p className="text-faint">No graded runs.</p>
+          imported.length || (includeHistory && !history.isSuccess) ? null : <p className="text-faint">No graded runs.</p>
         ) : (
           <CompletedRunsTable runs={items} ariaLabel="Graded runs" showVersion scrollContained groupRounds active={active}
             totals={totals} gradeCounts={gradeCounts} onShowAllRounds={() => setLoadAllRounds(true)} />

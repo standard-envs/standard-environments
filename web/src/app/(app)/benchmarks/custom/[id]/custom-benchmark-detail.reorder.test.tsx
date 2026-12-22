@@ -105,6 +105,7 @@ it("drops above a row on its top half", async () => {
 it("lands a drop on an expansion row after its parent", async () => {
   const first = { ...member(1), runCount: 1, gradedTrialCount: 1 };
   serve([first, member(2), member(3)]);
+  vi.spyOn(runsApi, "fetchImportedAttempts").mockResolvedValue([]);
   vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[first.task.id, {
     items: [], configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false,
     hasMore: false, limit: 20, offset: 0,

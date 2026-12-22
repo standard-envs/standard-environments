@@ -15908,6 +15908,147 @@
         "title": "ImportedAttemptRead",
         "type": "object"
       },
+      "ImportedRunLabel": {
+        "enum": [
+          "control",
+          "partial",
+          "regrade",
+          "ungraded"
+        ],
+        "type": "string"
+      },
+      "ImportedRunRead": {
+        "description": "What an imported attempt's own record says, beside its run row's facts.",
+        "properties": {
+          "available": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison"
+          },
+          "earned": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earned"
+          },
+          "executed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executed"
+          },
+          "grader": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grader"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportedRunLabel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "source_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Trial Id"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          },
+          "unpriced": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpriced"
+          },
+          "usage_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Usd"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "trial_id"
+        ],
+        "title": "ImportedRunRead",
+        "type": "object"
+      },
       "ImprovementIssueRead": {
         "description": "A durable issue with the verdicts its reader may read, oldest first.",
         "properties": {
@@ -25962,7 +26103,7 @@
         "type": "string"
       },
       "RunConfigurationTotalRead": {
-        "description": "One task version's configuration totalled over every run the viewer may see,\nkeyed by the public digest the page's run rows carry.",
+        "description": "One task version's configuration totalled over every run the viewer may see,\nkeyed by the public digest or import `comparison` the page's run rows carry.",
         "properties": {
           "best_reward": {
             "anyOf": [
@@ -29167,6 +29308,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/HumanPreferenceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportedRunRead"
               },
               {
                 "type": "null"
@@ -56843,13 +56994,13 @@
             }
           },
           {
-            "description": "Only successful runs holding at least one counted graded trial",
+            "description": "Only successful runs holding at least one counted graded trial, and the viewer's own imported runs",
             "in": "query",
             "name": "graded_only",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Only successful runs holding at least one counted graded trial",
+              "description": "Only successful runs holding at least one counted graded trial, and the viewer's own imported runs",
               "title": "Graded Only",
               "type": "boolean"
             }

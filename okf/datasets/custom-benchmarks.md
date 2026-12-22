@@ -1672,7 +1672,7 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   expansions from Show all load on demand as they enter within 200px of the
   viewport or receive keyboard focus, while individually opened tasks and
   browsers without `IntersectionObserver` load immediately. The Trials column and Show all use the
-  same graded-trial count. On every lane, both counts and the member's graded-runs list leave out a run that a later succeeded run replaced, and any regrade of it, as the rounds do (`agent_receipts.replaced_by_retry`, which hashes the superseded ids once however many there are; `okf/architectures/run-outcome-classification.md`, 2026-11-19); zero or unknown counts stay collapsed. Once a run-list build has finished, both counts come from the stored run rows and equal the live statement's figures for every reader; the live statement answers a family with a run that holds a trial some reader of the run cannot read (`okf/architectures/run-submission.md`, "Member counts", 2026-11-18). Initial and continuation pages use the bounded
+  same graded-trial count. On every lane, both counts and the member's graded-runs list leave out a run that a later succeeded run replaced, and any regrade of it, as the rounds do (`agent_receipts.replaced_by_retry`, which hashes the superseded ids once however many there are; `okf/architectures/run-outcome-classification.md`, 2026-11-19); Show all leaves zero and unknown counts collapsed. Once a run-list build has finished, both counts come from the stored run rows and equal the live statement's figures for every reader; the live statement answers a family with a run that holds a trial some reader of the run cannot read (`okf/architectures/run-submission.md`, "Member counts", 2026-11-18). Initial and continuation pages use the bounded
   task-run batch endpoint, with an offset for older rows. Individually opened
   tasks share the same first-page batch and refresh as Show all. Each expansion fits its header and four measured rows, scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.
@@ -2043,6 +2043,10 @@ places it by its value. Its pass@1 shows where the
 row carries one: Model groups and a saved comparison; Standard's overall and revision pages ask
 no pass@1 (below), so their unfinished rows show none. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
+On Standard, the group bar of a custom benchmark's Leaderboard and of Analyze offers `Create
+model group` beside `Create group` (2026-12-22); ADR-0063 states who is offered it and when a
+draft opens. Standard view reads neither the setup summary nor the editor's choices for it. A
+dataset's Leaderboard and its SE Analyze have no group bar.
 Leaderboard and Analyze share `ModelGroupControls`. Each tab supplies its own summary and
 score rows. Opening an editor loads the current model choices and save token. Saving
 refreshes the setup, its existing Analyze board and the custom benchmark's Task QA choices.
@@ -2628,9 +2632,22 @@ matching jobs and trials; model and harness drill-down affect only that chat.
 
 ## Private job history
 
-A member's Graded trials count, individual expansion and Show all use the
-same eligible trials across hosted and imported runs. Each job appears once
-in the ordinary table. Zero reads the family rows and REST uses the task
-batch. Zero counts stay collapsed. The full Runs list retains ungraded
-attempts. The submitter alone can read imported evidence, including on a
-public task. Public rankings exclude imported grades.
+The task expansion reads the owner's imported attempts from
+`GET /runs/imported/{task_id}` alongside the usual Zero or REST rows.
+On a visible cold expansion, only the imported history waits up to one second
+for the viewer’s run and score subscriptions together. A manual click and
+Show all use the same wait once the expansion loads. The task can show graded
+rows in the meantime. When imports arrive, the table excludes their job IDs.
+Graded trials uses one numeric control on both benchmark pages. A zero
+opens the expansion if the member has visible runs. A zero without runs
+is plain text. Show all still opens only positive graded counts.
+Since 2026-12-22 (STA-1077) that count includes the owner's imports, and the usual rows carry
+them too; this expansion leaves out a usual row whose job the imported list already shows.
+It shows the execution version when known, the digest or unknown version
+otherwise, the earned points and the available points. Matching eligible
+configurations show pass@k. For private imports with no platform credential
+record, the reader matches the recorded agent version, model or seat lineup,
+launch settings and grader lock. Only authoritative scored outcomes count.
+A regrade links back to its source. Controls and partial evidence stay
+available even when no score qualifies. SE keeps imported scores private
+even when the underlying task is public.

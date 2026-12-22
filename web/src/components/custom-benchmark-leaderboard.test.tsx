@@ -13,6 +13,7 @@ import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 import { useLeaderboardComparison } from "./leaderboard-group-bar";
+import { settings as modelSettings } from "./leaderboard-model-groups.test-support";
 
 const ID = "11111111-0000-4000-8000-0000000000aa";
 const CURRENT = `sha256:${"a".repeat(64)}`;
@@ -1048,4 +1049,65 @@ it.each(markCases("custom-benchmark-leaderboard"))("sends $marks page_load with 
   await MARK_STATES[state]!();
   if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
   else expect(loads()).toEqual([]);
+});
+
+/** Answer Standard's reads, and a model setup with no saved group for the reads Model groups makes. */
+function noModelGroups(setup: Record<string, unknown> = {}, saved: Record<string, unknown> = {}) {
+  return (url: string) => {
+    if (url.includes("/model-groups/")) return modelSettings({ groups: [], ...setup });
+    return /\/groups(?:\/summary)?$/.test(url) ? { ...groupSettings(), ...saved } : page();
+  };
+}
+
+it("offers Create model group beside Create group and opens a new model group in one click", async () => {
+  const fetch = mount(noModelGroups());
+  const create = await screen.findByRole("button", { name: "Create group" });
+  const model = screen.getByRole("button", { name: "Create model group" });
+  expect(create.nextElementSibling).toBe(model);
+  // Standard reads nothing about model groups to offer the button.
+  expect(fetch.mock.calls.filter(([url]) => url.includes("/model-groups"))).toEqual([]);
+  fireEvent.click(model);
+  expect(await screen.findByRole("heading", { name: "Create model group" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Group name")).toHaveValue("Model group 1");
+  expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("saves nothing when the new draft closes, and opens none on a later hand switch", async () => {
+  const fetch = mount(noModelGroups());
+  fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  await screen.findByRole("heading", { name: "Create model group" });
+  fireEvent.click(screen.getByRole("button", { name: "Close editor" }));
+  expect(screen.queryByRole("heading", { name: "Create model group" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Standard" }));
+  await screen.findByRole("button", { name: "Create group" });
+  fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
+  await screen.findByRole("region", { name: "Manage model groups" });
+  expect(screen.queryByRole("heading", { name: "Create model group" })).not.toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "PUT")).toEqual([]);
+});
+
+it("opens no draft when the model setup turns out not writable", async () => {
+  const fetch = mount(noModelGroups({ task_count: 0 }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  expect(await screen.findByText(/No visible task families are available/)).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Create model group" })).not.toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([url]) => url.includes("/model-groups/settings"))).toEqual([]);
+});
+
+it.each([
+  ["a viewer without Edit access", false, {}],
+  ["an archived benchmark", true, { archived: true }],
+])("offers no model group to %s", async (_, canEdit, saved) => {
+  mount(noModelGroups({}, saved), canEdit);
+  await screen.findByRole("button", { name: "Create group" });
+  expect(screen.queryByRole("button", { name: "Create model group" })).not.toBeInTheDocument();
+});
+
+it("draws every action of the group bar as an outlined button", async () => {
+  // A legacy group also keeps Leaderboard settings on the bar.
+  mount(noModelGroups({}, { groups: [{ ...groupSettings().groups[0], legacy: true }] }));
+  await screen.findByRole("button", { name: "Create group" });
+  for (const name of ["Create group", "Create model group", "Edit group", "Duplicate group", "Leaderboard settings"]) {
+    expect(screen.getByRole("button", { name })).toHaveClass("border", "border-border", "disabled:opacity-45");
+  }
 });

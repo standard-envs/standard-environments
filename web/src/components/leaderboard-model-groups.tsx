@@ -96,19 +96,35 @@ function useOpeningAudience({ benchmarkId, devUserId, ownerKind = "custom" }: Pr
   return decided ? opening : undefined;
 }
 
+/** Only an admin changes a dataset's public setup; every other setup follows its owner's access. */
+function mayChangeAudience(ownerKind: GroupOwnerKind, audience: ModelGroupAudience, isAdmin = false) {
+  return ownerKind !== "dataset" || audience !== "public" || isAdmin;
+}
+
 /** Use a remembered choice for the same opening setup, otherwise follow the setup's opening view. */
 export function useGroupingChoice(props: Props) {
   const urlAudience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience);
   // With no owner there is no setup to ask about (Task QA outside a benchmark).
   const opening = useOpeningAudience(props, Boolean(props.benchmarkId));
   const { grouping, chooseGrouping: storeChoice } = useLeaderboardGrouping(props.devUserId, props.ownerKind ?? "custom", props.benchmarkId, opening?.identity);
+  // When a Standard bar asked for a new model group, until the model panel takes the request.
+  const [createRequest, setCreateRequest] = useState<number>();
   const chooseGrouping = useCallback(/** Keep a switch made during the opening read and bind it when the answer arrives. */ (value: LeaderboardGroupingMode) => {
+    setCreateRequest(undefined);
     storeChoice(value, opening ? opening.identity ?? undefined : null);
   }, [storeChoice, opening]);
   const choice = grouping && (grouping.opening === null || !props.benchmarkId || (opening && (opening.identity === null || grouping.opening === opening.identity))) ? grouping.mode : null;
   const models = choice ? choice === "models" : opening === undefined ? (props.benchmarkId ? undefined : false) : opening.audience !== null;
   const waiting = models === undefined || (models && props.ownerKind === "dataset" && !urlAudience && opening === undefined);
-  return { models, waiting, opening: opening?.audience ?? "custom", audience: urlAudience ?? opening?.audience ?? "custom", chooseGrouping };
+  const audience = urlAudience ?? opening?.audience ?? "custom";
+  const takeCreateRequest = useCallback(/** Drop a request the model panel now holds. */ () => setCreateRequest(undefined), []);
+  /** Switch to Model groups and ask its panel for a new group. */
+  const startModelGroup = () => { chooseGrouping("models"); setCreateRequest(Date.now()); };
+  // An audience still being read counts as Public for the offer, so only a dataset's non-admin waits for it.
+  const asked = urlAudience ?? (opening ? audience : "public");
+  // Offered without reading the setup summary: the panel opens no draft if the setup turns out not writable.
+  const createModelGroup = mayChangeAudience(props.ownerKind ?? "custom", asked, props.isAdmin) ? startModelGroup : undefined;
+  return { models, waiting, opening: opening?.audience ?? "custom", audience, chooseGrouping, createModelGroup, createRequest, takeCreateRequest };
 }
 
 /** The Standard and Model groups switch, shared by Leaderboard and Analyze through the viewer's remembered choice. */
@@ -125,16 +141,16 @@ export function GroupingControl({ models, chooseGrouping }: Pick<ReturnType<type
 const NO_GROUPS = <p>No model groups yet. Create a group to compare its completed rounds and task coverage.</p>;
 
 /** Keep the original leaderboard mounted only in Standard mode, with independent model settings and sort. */
-export function LeaderboardGrouping({ standard, ...props }: Props & { standard: ReactNode }) {
+export function LeaderboardGrouping({ standard, ...props }: Props & { standard: ReactNode | ((onCreateModelGroup?: () => void) => ReactNode) }) {
   const choice = useGroupingChoice(props);
   return <div className="space-y-3">
     <GroupingControl models={choice.models} chooseGrouping={choice.chooseGrouping} />
-    {choice.waiting ? <p role="status" className="px-4 text-sm text-muted">Loading leaderboard…</p> : choice.models ? <ModelGroupsLeaderboard {...props} openingAudience={choice.opening} /> : standard}
+    {choice.waiting ? <p role="status" className="px-4 text-sm text-muted">Loading leaderboard…</p> : choice.models ? <ModelGroupsLeaderboard {...props} openingAudience={choice.opening} createRequest={choice.createRequest} onCreateTaken={choice.takeCreateRequest} /> : typeof standard === "function" ? standard(choice.createModelGroup) : standard}
   </div>;
 }
 
 /** Read and edit all dedicated model groups against one shared task selection. */
-export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "custom", canEdit = true, canLaunch = canEdit, canConvert = false, isAdmin = false, openingAudience = "custom", keepComparisonFocus = false }: Props & { openingAudience?: ModelGroupAudience }) {
+export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "custom", canEdit = true, canLaunch = canEdit, canConvert = false, isAdmin = false, openingAudience = "custom", keepComparisonFocus = false, createRequest, onCreateTaken }: Props & { openingAudience?: ModelGroupAudience } & CreateRequest) {
   const queryClient = useQueryClient();
   const audience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience) ?? openingAudience;
   const { sort, setSort } = useLeaderboardSort("leaderboard_models_sort");
@@ -224,7 +240,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     {summaryQuery.isError && <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">Could not load model group settings: {summaryQuery.error.message} <button type="button" className="rounded-[var(--radius)] border border-border bg-elev px-3 py-1 text-xs font-semibold hover:border-accent focus-visible:outline-2 focus-visible:outline-accent" onClick={/** Retry reading the setup. */ () => void retrySummary()}>Retry model group settings</button></p>}
     <ModelGroupControls benchmarkId={benchmarkId} devUserId={devUserId} ownerKind={ownerKind} audience={audience} canEdit={canEdit} isAdmin={isAdmin}
       keepComparisonFocus={keepComparisonFocus} summary={summary} scopeUnavailable={scopeUnavailable} refetchSummary={summaryQuery.refetch}
-      pageScope={pageScope} page={query.data} storedAt={live.updatedAt} />
+      pageScope={pageScope} page={query.data} storedAt={live.updatedAt} createRequest={createRequest} onCreateTaken={onCreateTaken} />
     {noPage ? NO_GROUPS : settingsId === undefined && summaryQuery.isError ? null : query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void (summaryRefused ? retrySummary() : query.refetch())}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data?.building ? <p role="status">{BUILDING_PAGE}</p> : !scopeUnavailable && query.data && <>
       <BenchmarkFreshness query={query} />
       <ScoresStatus updating={query.data.scores_updating ?? false} stale={query.data.scores_stale ?? false} />
@@ -244,7 +260,10 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   </section>;
 }
 
-type ControlProps = Pick<Props, "benchmarkId" | "devUserId" | "canEdit" | "isAdmin" | "keepComparisonFocus"> & {
+/** A Standard bar's pending request for a new model group: when it was clicked, and how to take it. */
+type CreateRequest = { createRequest?: number; onCreateTaken?: () => void };
+
+type ControlProps = Pick<Props, "benchmarkId" | "devUserId" | "canEdit" | "isAdmin" | "keepComparisonFocus"> & CreateRequest & {
   ownerKind: GroupOwnerKind; audience: ModelGroupAudience; summary?: ModelGroupSummary;
   scopeUnavailable: boolean; refetchSummary: () => Promise<unknown>;
   pageScope: string; page?: BenchmarkLeaderboardPage; storedAt?: number;
@@ -252,7 +271,7 @@ type ControlProps = Pick<Props, "benchmarkId" | "devUserId" | "canEdit" | "isAdm
 
 /** Manage the selected setup independently of the scores each tab can currently show. */
 export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience, canEdit = true, isAdmin, keepComparisonFocus,
-  summary, scopeUnavailable, refetchSummary, pageScope, page, storedAt }: ControlProps) {
+  summary, scopeUnavailable, refetchSummary, pageScope, page, storedAt, createRequest, onCreateTaken }: ControlProps) {
   const queryClient = useQueryClient();
   const ownerKey = modelGroupKey(ownerKind, devUserId, benchmarkId, audience);
   const ownerScope = JSON.stringify(ownerKey);
@@ -261,6 +280,11 @@ export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience
   const editReset = useContext(CustomBenchmarkEditReset);
   const editorScope = JSON.stringify([ownerScope, editReset]);
   if (editing && editing.scope !== editorScope) setEditing(undefined);
+  // The request this panel mounted with, held until the summary says whether the setup may change.
+  // Review findings (a failed read holds it; a mounted panel misses a later one) shown invalid: Retry here
+  // opens what was asked, leaving Model groups drops it, and the bar that asks shows only without this panel.
+  const [requested, setRequested] = useState(createRequest);
+  useEffect(/** Take the request once, so a later mount opens no draft. */ () => { if (createRequest !== undefined) onCreateTaken?.(); }, [createRequest, onCreateTaken]);
   // Only the editor pays for its choices, and it opens on an answer newer than the click;
   // swapping one open draft for another keeps `since`, as no new read follows that click.
   const settingsQuery = useBenchmarkQuery({
@@ -288,7 +312,12 @@ export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience
   const accessScope = JSON.stringify([ownerScope, canEdit, summary?.editable, summary?.archived, summary?.task_count, settingsQuery.data?.tasks.map(/** Track access to each visible task family and version. */ (task) => [task.task_id, ...task.versions]).sort()]);
   const [access, setAccess] = useState({ scope: accessScope, unavailable: scopeUnavailable, generation: 0 });
   if (access.scope !== accessScope || access.unavailable !== scopeUnavailable) setAccess({ scope: accessScope, unavailable: scopeUnavailable, generation: access.generation + 1 });
-  const writable = canEdit && summary?.editable && !summary.archived && summary.task_count > 0 && (ownerKind !== "dataset" || audience !== "public" || isAdmin);
+  const writable = canEdit && summary?.editable && !summary.archived && summary.task_count > 0 && mayChangeAudience(ownerKind, audience, isAdmin);
+  if (requested !== undefined && summary) {
+    setRequested(undefined);
+    // Dated at the click, so the draft waits for choices read since then.
+    if (writable) setEditing({ create: true, key: requested, since: requested, scope: editorScope });
+  }
 
   /** Open a draft, or replace the open one, which keeps the choices already read. */
   function openDraft(draft: { groupId?: string; copyId?: string; create?: boolean }) {
@@ -322,7 +351,7 @@ export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience
   function chooseAudience(value: ModelGroupAudience) {
     const url = new URL(window.location.href);
     url.searchParams.set("leaderboard_models_audience", value);
-    window.history.pushState(window.history.state, "", url); window.dispatchEvent(new Event(AUDIENCE_EVENT)); setEditing(undefined);
+    window.history.pushState(window.history.state, "", url); window.dispatchEvent(new Event(AUDIENCE_EVENT)); setEditing(undefined); setRequested(undefined);
   }
 
   return <>

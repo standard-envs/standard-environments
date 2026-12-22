@@ -1,0 +1,77 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T02:32:29.287208Z"
+  kind: reread
+  status: pass
+  method: "Read the grouping paragraphs around the changed lines against BenchmarkAnalyze, useGroupingChoice, ModelGroupControls and the Standard group bar. Other sections were not rechecked."
+  details: "The Standard group bar offers Create model group."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T02:32:29.287208Z"
+  kind: reread
+  status: pass
+  method: "Read the grouping paragraphs around the changed lines against BenchmarkAnalyze, useGroupingChoice, ModelGroupControls and the Standard group bar. Other sections were not rechecked."
+  details: "The Standard group bar offers Create model group."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T02:32:32.147136Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0063 and the guide paragraphs list of docs-authoring around the Analyze entry against the two changed guide paragraphs and the web diff. Other sections of docs-authoring were not rechecked."
+  details: "Recorded the Standard entry point and the guides that describe it."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T02:32:32.147136Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0063 and the guide paragraphs list of docs-authoring around the Analyze entry against the two changed guide paragraphs and the web diff. Other sections of docs-authoring were not rechecked."
+  details: "Recorded the Standard entry point and the guides that describe it."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T02:32:35.318191Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md for Create model group, Create group, group bar, Grouping, leaderboard-group-bar and leaderboard-model-groups, no matches. The note was not otherwise read."
+  details: "Named because it depends on analyze-board.md; round conversion is unchanged."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T04:01:51.405435Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited Create model group passages against leaderboard-group-bar.tsx:326, leaderboard-model-groups.tsx mayChangeAudience, useGroupingChoice and writable, benchmark-analyze.tsx:603, custom_benchmarks.py:108 and dataset_groups.py:210. Other sections were not rechecked."
+  details: "Review round: ADR-0063 states who is offered Create model group and when a draft opens; the other two notes point to it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T04:01:51.405435Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited Create model group passages against leaderboard-group-bar.tsx:326, leaderboard-model-groups.tsx mayChangeAudience, useGroupingChoice and writable, benchmark-analyze.tsx:603, custom_benchmarks.py:108 and dataset_groups.py:210. Other sections were not rechecked."
+  details: "Review round: ADR-0063 states who is offered Create model group and when a draft opens; the other two notes point to it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T04:01:51.405435Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited Create model group passages against leaderboard-group-bar.tsx:326, leaderboard-model-groups.tsx mayChangeAudience, useGroupingChoice and writable, benchmark-analyze.tsx:603, custom_benchmarks.py:108 and dataset_groups.py:210. Other sections were not rechecked."
+  details: "Review round: ADR-0063 states who is offered Create model group and when a draft opens; the other two notes point to it."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/STA-1078"
+  at: "2026-12-22T04:41:55.099489Z"
+  kind: reread
+  status: pass
+  method: "Printed the reworded sentence in each note and read it against useGroupingChoice and useOpeningAudience in web/src/components/leaderboard-model-groups.tsx and the callers of the summary and settings reads; the rest of the note was not re-read"
+  details: "The Standard view does read /leaderboard/model-groups/default (the opening audience); it reads neither the setup summary (useModelGroupSummary, enabled only in the model view) nor the editor's choices (settings query, enabled only with a draft open)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/STA-1078"
+  at: "2026-12-22T04:41:55.099489Z"
+  kind: reread
+  status: pass
+  method: "Printed the reworded sentence in each note and read it against useGroupingChoice and useOpeningAudience in web/src/components/leaderboard-model-groups.tsx and the callers of the summary and settings reads; the rest of the note was not re-read"
+  details: "The Standard view does read /leaderboard/model-groups/default (the opening audience); it reads neither the setup summary (useModelGroupSummary, enabled only in the model view) nor the editor's choices (settings query, enabled only with a draft open)."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/STA-1078"
+  at: "2026-12-22T04:57:30.157990Z"
+  kind: reread
+  status: pass
+  method: "Printed the paragraph and read its offer sentence against useGroupingChoice (asked, mayChangeAudience) in web/src/components/leaderboard-model-groups.tsx; the rest of the note was not re-read"
+  details: "With no URL audience and the opening read pending the audience counts as Public for the offer, so a dataset's non-admin sees no Create model group until it answers."

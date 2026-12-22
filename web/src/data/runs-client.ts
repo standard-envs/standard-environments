@@ -175,6 +175,7 @@ const trialSummaryWireSchema = z.object({
 export type RunTrialSummary = z.infer<typeof trialSummaryWireSchema>;
 
 const runWireSchema = z.object({
+  imported: z.object({ version: z.number().int().nullish() }).nullish(),
   job_id: z.string().uuid(),
   task_id: z.string().uuid().nullable().default(null),
   task_name: z.string().nullable().default(null),
@@ -287,6 +288,7 @@ const taskRunBatchWireSchema = z.object({
 });
 
 export interface Run {
+  readonly imported?: { readonly version?: number | null } | null;
   readonly jobId: string;
   readonly taskId: string | null;
   readonly taskName: string | null;
@@ -562,7 +564,9 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     jobId: wire.job_id,
     taskId: wire.task_id,
     taskName: wire.task_name,
-    taskVersion: wire.task_version,
+    // An unmatched import is attached to a fallback task whose version never ran.
+    imported: wire.imported,
+    taskVersion: wire.imported ? wire.imported.version ?? null : wire.task_version,
     org: wire.task_org,
     /* Group by the human name, fall back to the id — a run whose task left
        its dataset still lands in a bucket rather than vanishing. */
@@ -909,4 +913,20 @@ export function displayRunModels(model: string | null | undefined): string | nul
  *  else full marks (a grader with no pass dimension, or a bundled corpus run). */
 export function passes(reward: number, solved: boolean | null | undefined): boolean {
   return solved ?? reward >= 1;
+}
+
+const importedAttempt = z.object({
+  trial_id: z.string(), job_id: z.string(), source_trial_id: z.string().nullable(),
+  version: z.number().nullable(), executed: z.string().nullable(), grader: z.string().nullable(),
+  revision: z.string().nullable(), status: z.string(), agent: z.string(), models: z.array(z.string()),
+  started_at: z.string().nullable(), earned: z.number().nullable(), available: z.number().nullable(),
+  cost_usd: z.number().nullable(), unpriced: z.number().nullable(), comparison: z.string().nullable(),
+  pass_at_k: z.record(z.string(), z.number()),
+});
+
+export type ImportedAttempt = z.infer<typeof importedAttempt>;
+
+/** Fetch only the signed-in owner's imported trial summaries for this family. */
+export async function fetchImportedAttempts(taskId: string, signal: AbortSignal) {
+  return z.array(importedAttempt).parse(await runsJson(`/runs/imported/${encodeURIComponent(taskId)}`, signal));
 }

@@ -4,8 +4,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useState, type ComponentProps } from "react";
 import * as api from "@/data/runs-client";
 import type { Run } from "@/data/runs-client";
+import { createQueryClient } from "@/lib/query-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, FakeSource, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { useZeroRunsByFamily } from "@/lib/zero-reads";
 import type { ZeroRunRow } from "@/lib/zero-run-types";
 import { TaskRunExpansion, useGradedRunExpansion } from "./task-graded-runs";
@@ -269,6 +270,14 @@ it("stops reading REST once a replica answers, dropping its pages and their scor
   expect(load).toHaveBeenCalledTimes(reads);
 });
 
+it("waits for imported history before claiming a family is empty", async () => {
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([]);
+  const history = vi.spyOn(api, "fetchImportedAttempts").mockReturnValueOnce(new Promise(() => {}));
+  setup({ includeHistory: true });
+  await waitFor(() => expect(history).toHaveBeenCalled());
+  expect(screen.queryByText("No graded runs.")).toBeNull();
+});
+
 it("shows an empty family as no graded runs", async () => {
   vi.mocked(useZeroRunsByFamily).mockReturnValue([]);
   setup();
@@ -464,14 +473,14 @@ function installControlledObserver() {
 }
 
 /** Harness exercising `useGradedRunExpansion` across multiple tasks for demand-loading tests. */
-function BulkHarness({ active = true }: { active?: boolean }) {
+function BulkHarness({ active = true, includeHistory = false }: { active?: boolean; includeHistory?: boolean }) {
   const tasks = [
     { id: "task-1", family: "apex-agents/task-1" },
     { id: "task-2", family: "apex-agents/task-2" },
     { id: "task-3", family: "apex-agents/task-3" },
   ];
   const ids = tasks.map((item) => item.id);
-  const graded = useGradedRunExpansion("viewer", ids, ids, active);
+  const graded = useGradedRunExpansion("viewer", ids, ids, active, includeHistory);
   return (
     <div>
       <button type="button" onClick={graded.toggleAll}>
@@ -489,6 +498,85 @@ function BulkHarness({ active = true }: { active?: boolean }) {
     </div>
   );
 }
+
+/** Flush the live subscription and the query notifications following a frame. */
+async function deliver(frame?: () => void, elapsed = 1) {
+  await act(/** Dispatch one event. */ async () => { frame?.(); });
+  await act(/** Let observers see the response. */ async () => { await vi.advanceTimersByTimeAsync(elapsed); });
+}
+
+/** A completed family row can paint before the viewer's imported attempts arrive. */
+function openHistory() {
+  installFakeEventSource();
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([zeroRow(1, { outcomes: { [TRIALS[0]]: outcome(true) } })]);
+  return vi.spyOn(api, "fetchImportedAttempts").mockResolvedValue([]);
+}
+
+it.each(["manual", "bulk"])("opens imported history once on %s expansion without delaying the table", /** Exercise the real subscription. */ async (mode) => {
+  const observer = installControlledObserver();
+  const history = openHistory();
+  render(<LiveQueryProvider client={createQueryClient()}><BulkHarness includeHistory /></LiveQueryProvider>);
+  fireEvent.click(screen.getByRole("button", { name: mode === "bulk" ? "Show all graded runs" : "Toggle task-1" }));
+  if (mode === "bulk") observer.intersect(0);
+  await deliver();
+  expect(screen.getByRole("table", { name: "Graded runs" })).toBeVisible();
+  expect(streamSubjects()).toEqual(["scores", "user_runs:viewer"]);
+  const early = history.mock.calls.length;
+  await deliver(markReady);
+  expect(history).toHaveBeenCalledTimes(1);
+  expect(early).toBe(0);
+  expect(history).toHaveBeenCalledWith("task-1", expect.any(AbortSignal));
+  await deliver(/** The user started a run. */ () => emitChange(["user_runs:viewer"]));
+  expect(history).toHaveBeenCalledTimes(2);
+  await deliver(/** The score committed. */ () => emitChange(["scores"]));
+  expect(history).toHaveBeenCalledTimes(3);
+});
+
+it("keeps imported history scoped to the current viewer during startup", /** Switch accounts before the first ready. */ async () => {
+  const history = openHistory();
+  const client = createQueryClient();
+  /** Render the same task for the signed-in viewer. */
+  const expansion = (viewer: string) => <LiveQueryProvider client={client}>
+    <TaskRunExpansion taskId={TASK_ID} family="apex-agents/apex-1" devUserId={viewer} includeHistory />
+  </LiveQueryProvider>;
+  const view = render(expansion("first"));
+  await deliver();
+  view.rerender(expansion("second"));
+  await deliver();
+  expect(streamSubjects()).toEqual(["scores", "user_runs:second"]);
+  await deliver(markReady);
+  expect(history).toHaveBeenCalledTimes(1);
+  expect(client.getQueryData(["runs", "imported", "first", TASK_ID])).toBeUndefined();
+  expect(client.getQueryData(["runs", "imported", "second", TASK_ID])).toEqual([]);
+});
+
+it("recovers imported history after a late ready and a refused refresh", /** Only the late stream needs a catch-up. */ async () => {
+  const item = {
+    trial_id: TRIALS[1], job_id: zeroRow(1).jobId, source_trial_id: null, version: 1, executed: null,
+    grader: null, revision: null, status: "partial", agent: "codex", models: [], started_at: null,
+    earned: 3, available: 4, cost_usd: null, unpriced: null, comparison: null, pass_at_k: {},
+  };
+  const history = openHistory().mockResolvedValueOnce([item])
+    .mockRejectedValueOnce(new api.RunRequestError("Access lost", 403))
+    .mockResolvedValueOnce([{ ...item, earned: 4 }]);
+  render(<LiveQueryProvider client={createQueryClient()}>
+    <TaskRunExpansion taskId={TASK_ID} family="apex-agents/apex-1" devUserId="viewer" includeHistory />
+  </LiveQueryProvider>);
+  await deliver(undefined, 999);
+  expect(history).not.toHaveBeenCalled();
+  await deliver();
+  expect(history).toHaveBeenCalledTimes(1);
+  await deliver();
+  expect(screen.getByText("3/4")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "View run" })).toBeNull();
+  await deliver(markReady);
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not load imported attempts.");
+  expect(screen.queryByText("3/4")).toBeNull();
+  await deliver(/** The stream reports a gap after access returns. */ () => FakeSource.instances[0].emit("resync"));
+  expect(screen.getByText("4/4")).toBeVisible();
+  expect(history).toHaveBeenCalledTimes(3);
+});
 
 it("demand-loads bulk expansions only when intersecting, including late rows", async () => {
   const observer = installControlledObserver();
@@ -646,4 +734,58 @@ it("keeps manual eager loading free of deferred placeholder height and focus wra
   const loading = await screen.findByText("loading…");
   expect(loading.closest(".min-h-48")).toBeNull();
   expect(loading.closest("[tabindex='-1']")).toBeNull();
+});
+
+it("suppresses offscreen imported attempts on bulk Show all while keeping manual, intersection and focus eager", async () => {
+  const observer = installControlledObserver();
+  let resolveFocusRuns!: (value: Map<string, ReturnType<typeof page>>) => void;
+  vi.spyOn(api, "fetchTaskRunBatch").mockImplementation(async (taskIds) => {
+    if (taskIds.includes("task-3")) {
+      return new Promise((resolve) => { resolveFocusRuns = resolve; });
+    }
+    return new Map(taskIds.map((id) => [id, page(0, 1, 1)]));
+  });
+  const history = vi.spyOn(api, "fetchImportedAttempts").mockResolvedValue([]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BulkHarness includeHistory /></QueryClientProvider>);
+
+  // Manual toggle loads imported attempts immediately even when observer has not intersected.
+  fireEvent.click(screen.getByRole("button", { name: "Toggle task-2" }));
+  await waitFor(() => expect(history).toHaveBeenCalledWith("task-2", expect.anything()));
+  expect(history).toHaveBeenCalledTimes(1);
+
+  // Bulk Show all suppresses imported attempts for offscreen task-1 and task-3.
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  expect(observer.entries).toHaveLength(2);
+  expect(history).not.toHaveBeenCalledWith("task-1", expect.anything());
+  expect(history).not.toHaveBeenCalledWith("task-3", expect.anything());
+
+  // Intersecting task-1 triggers imported attempts only for task-1; task-3 stays suppressed.
+  observer.intersect(0);
+  await waitFor(() => expect(history).toHaveBeenCalledWith("task-1", expect.anything()));
+  expect(history).not.toHaveBeenCalledWith("task-3", expect.anything());
+
+  // Keyboard focus on deferred task-3 triggers imported attempts and preserves focus through delayed load.
+  const deferred3 = screen.getByRole("region", { name: "Graded runs for task task-3" });
+  act(() => { deferred3.focus(); });
+  await waitFor(() => expect(history).toHaveBeenCalledWith("task-3", expect.anything()));
+  expect(await within(screen.getByTestId("row-task-3")).findByText("loading…")).toBeInTheDocument();
+  await act(async () => { resolveFocusRuns(new Map([["task-3", page(0, 1, 1)]])); });
+  const loaded3 = await screen.findByRole("region", { name: "Graded runs for task task-3" });
+  await waitFor(() => expect(within(loaded3).getByRole("table", { name: "Graded runs" })).toBeInTheDocument());
+  expect(loaded3).toHaveFocus();
+});
+
+it("loads imported attempts immediately on bulk Show all when IntersectionObserver is unavailable", async () => {
+  vi.stubGlobal("IntersectionObserver", undefined);
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([]);
+  const history = vi.spyOn(api, "fetchImportedAttempts").mockResolvedValue([]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BulkHarness includeHistory /></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  await waitFor(() => expect(history).toHaveBeenCalledTimes(3));
+  expect(history).toHaveBeenCalledWith("task-1", expect.anything());
+  expect(history).toHaveBeenCalledWith("task-2", expect.anything());
+  expect(history).toHaveBeenCalledWith("task-3", expect.anything());
 });

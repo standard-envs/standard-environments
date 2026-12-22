@@ -1349,6 +1349,7 @@ describe("BenchmarkDetail", () => {
     renderDetail(APEX_AGENTS_ID);
     expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
     expect(screen.getAllByLabelText("0 graded trials")).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "0 graded trials" })).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
     await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
     expect(batch).toHaveBeenCalledWith([tasks[0].id], 20, expect.anything(), 0);

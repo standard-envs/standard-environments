@@ -27,6 +27,30 @@ it.each(["custom", "dataset"] as const)("lets a successful %s setup replace a le
   expect(await screen.findByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
 });
 
+/** Draw the button a Standard group bar offers, from the hook that bar is given. */
+function Offer({ kind, isAdmin }: { kind: "custom" | "dataset"; isAdmin: boolean }) {
+  const choice = useGroupingChoice({ benchmarkId: OWNER, devUserId: "viewer", ownerKind: kind, isAdmin });
+  return <><GroupingControl {...choice} />{choice.createModelGroup ? <button type="button">Create model group</button> : null}</>;
+}
+
+it.each([
+  ["a dataset's non-admin", "dataset", false, "", false],
+  ["a dataset's non-admin whose link names Yours", "dataset", false, "?leaderboard_models_audience=custom", true],
+  ["a dataset admin", "dataset", true, "", true],
+  ["a custom benchmark", "custom", false, "", true],
+] as const)("offers %s Create model group only once its audience allows it", async (_, kind, isAdmin, search, whilePending) => {
+  window.history.replaceState(null, "", `/${search}`);
+  let answer!: (value: { audience: "custom"; settings_ids: { custom: string } }) => void;
+  vi.mocked(fetchModelGroupDefault).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Offer kind={kind} isAdmin={isAdmin} /></QueryClientProvider>);
+  await waitFor(() => expect(answer).toBeTypeOf("function"));
+  fireEvent.click(screen.getByRole("button", { name: "Standard" }));
+  expect(screen.queryByRole("button", { name: "Create model group" }) !== null).toBe(whilePending);
+  await act(async () => { answer({ audience: "custom", settings_ids: { custom: SETUP } }); });
+  expect(await screen.findByRole("button", { name: "Create model group" })).toBeInTheDocument();
+});
+
 it("does not show a legacy choice while its opening setup is unresolved", () => {
   localStorage.setItem(`ge.leaderboard-grouping:viewer:custom:${OWNER}`, "standard");
   vi.mocked(fetchModelGroupDefault).mockImplementation(() => new Promise(() => {}));

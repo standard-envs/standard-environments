@@ -3451,6 +3451,12 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+The [private workflow bucket](gcp-control-plane.md#live-workflow-traces)
+`<project>-workflow-traces` is reserved for external agents' live runs.
+The API in #4293 names each batch under its workflow, lane and dated run folder,
+`users/<owner>/workflows/<workflow>/<lane>/<YYYY-MM-DD-HHMMSS>-<id8>/live/<session_id>/batches/NNNNNNNN.jsonl`.
+Existing `se traces push` uploads stay in the shared CAS.
+
 2026-12-21. Only the owner can read an imported job in the shared CAS.
 The CLI stages identical history files once. The API checks each dotenv
 template and package config for credentials under its own filename, even
@@ -4575,8 +4581,9 @@ visitor, three to an operator (four when the page holds their own runs) and six 
 account (two for keys, one for live shares, the total, the page, retry access). By-tasks sends
 eleven to a signed-in account: those five less the total, one statement that reads the build
 and the asked runs, the two that pin its plan (`plan_as`, below), and the three of
-`task_run_totals`. A budget test holds each route to these
-counts, by-tasks over every task of its corpus, and the page orders by `runs._order_by` over
+`task_run_totals` (states, configurations and, when the page has trial ids, grades). A page
+holding a comparable import sends one more, for the import totals. A budget test holds each
+route to these counts, by-tasks over every task of its corpus, and the page orders by `runs._order_by` over
 the row's columns, the order `list_runs` uses.
 
 `GET /runs/active` takes a `cursor` and returns `next_cursor` (`ActiveRunPage`). The cursor
@@ -4661,9 +4668,8 @@ signed-in account could, for admins too.
 
 ### Member counts (2026-11-18)
 
-Run-list calculation version 10 uses `listed_graded_run` for stored and live
-reads. A completed import counts for its submitter on the same terms as
-other attempts. When the build records its new shape, it queues member
+On 2026-12-22, STA-1070 updates run-list calculation version 10 to refresh
+existing imports. When the build records its new shape, it queues member
 counts for families with imports, including the parents of returned forks.
 The existing score drain refreshes the viewer overrides.
 

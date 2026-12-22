@@ -513,36 +513,6 @@ async def test_regrade_results_are_read_one_at_a_time_after_originals(monkeypatc
     assert events == ["read", "original", "read", "grade", "read", "grade"]
 
 
-def test_visible_graded_lists_use_the_same_trial_rules_for_imported_jobs():
-    """Live and stored grade lists count visible imports."""
-    from uuid import uuid4
-
-    from sqlalchemy.dialects.postgresql import dialect
-
-    from ge_api.services import run_list_rows, run_visibility, runs
-    from ge_api.services.visibility import trial_visible_to
-    from ge_core.ports.identity import Principal, Role
-
-    owner = Principal(user_id="one", role=Role.CONTRIBUTOR)
-    counts = run_visibility._graded_counts_select(
-        [("owner", "task")],
-        run_visibility.job_visible_to(owner),
-        trial_visible_to(owner),
-    )
-    for statement in (
-        counts,
-        runs.graded_run_conditions(owner),
-        runs.run_conditions(owner, runs.RunFilters(graded_only=True)),
-        run_list_rows._facts([uuid4()]).selected_columns.graded,
-    ):
-        sql = str(statement.compile(dialect=dialect()))
-        assert "job_submissions.imported_history IS NULL" not in sql
-        assert "jobs.n_total_trials" in sql
-        assert "trial_rewards" in sql
-    visitor = str(run_visibility.job_visible_to(None).compile(dialect=dialect()))
-    assert "job_submissions.imported_history IS NULL" in visitor
-
-
 async def test_run_list_rebuild_refreshes_imported_member_counts_once():
     """A finished rebuild queues the owner counts that the replica reads."""
     from unittest.mock import AsyncMock

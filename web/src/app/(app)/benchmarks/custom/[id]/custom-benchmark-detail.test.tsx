@@ -1886,6 +1886,8 @@ it("expands a member's graded runs into the completed runs table", async () => {
 
   renderDetail();
   expect(await screen.findByLabelText("0 graded trials")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "0 graded trials" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "History" })).toBeNull();
   await user.click(await screen.findByRole("button", { name: "2 graded trials" }));
 
   const table = await screen.findByRole("table", { name: "Graded runs" });
@@ -1966,6 +1968,7 @@ it("batches custom trial counts independently of zero or unknown job counts", as
   expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
   expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "History" })).toBeNull();
+  expect(screen.getByRole("button", { name: "0 graded trials" })).toHaveTextContent(/^0$/);
   await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
   await waitFor(() => expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything(), 0));
   expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(1);

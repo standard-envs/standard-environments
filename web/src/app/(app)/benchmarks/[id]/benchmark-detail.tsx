@@ -69,7 +69,7 @@ function withSelectedOption(
 }
 
 
-const EMPTY_GRADED_TRIAL_COUNTS: ReadonlyMap<string, { readonly gradedTrialCount: number }> = new Map();
+const EMPTY_GRADED_TRIAL_COUNTS: ReadonlyMap<string, { readonly gradedTrialCount: number; readonly runCount: number }> = new Map();
 const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
 /* The server's page cap, so a whole-benchmark fork pages its ids in few calls. */
 const FORK_RESOLVE_PAGE_SIZE = 500;
@@ -670,6 +670,7 @@ function BenchmarkDetailForDataset({
                   cell: ({ task }) => (
                     <GradedRunsToggle
                       count={gradedTrialCounts.get(task.id)?.gradedTrialCount}
+                      runCount={gradedTrialCounts.get(task.id)?.runCount}
                       expanded={graded.isExpanded(task.id)}
                       onToggle={() => graded.toggleTask(task.id)}
                     />

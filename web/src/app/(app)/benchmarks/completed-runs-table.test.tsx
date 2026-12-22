@@ -1123,3 +1123,8 @@ it("keeps the close control on an open votes row after a revision leaves no judg
   await user.click(screen.getByRole("button", { name: "Awaiting review: hide votes" }));
   expect(screen.queryByRole("table", { name: "Votes" })).toBeNull();
 });
+
+it("labels an unmatched imported version without inventing a task version", () => {
+  renderTable(<CompletedRunsTable ariaLabel="Runs" showVersion runs={[run({ imported: { version: null } })]} />);
+  expect(screen.getByText("Version unknown")).toBeVisible();
+});
