@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1356-service-adr"
+  at: "2026-12-22T18:26:07.585655Z"
+  kind: reread
+  status: pass
+  method: "Compared the note with the approved design for STA-1241, ADR-0062, ADR-0083 and the status and decision of ADR-0046. Read _authorize in routers/internal_gateway.py for the shared token, and searched every .py file for verify_oauth2_token: no hit. The service does not exist yet, so nothing was run."
+  details: "Allows one private service with its own build, deploy and database."
