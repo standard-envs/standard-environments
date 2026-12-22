@@ -71,7 +71,11 @@ from ge_api.services.analyze_cells import (
     store_inputs,
 )
 from ge_api.services.analyze_invented_claims import board_invented_claims
-from ge_api.services.analyze_judging import board_judging, visible_grades
+from ge_api.services.analyze_judging import (
+    board_judging,
+    scored_grades,
+    visible_grades,
+)
 from ge_api.services.analyze_new_trials import new_trials
 from ge_api.services.analyze_parts import (
     BOARD_PART,
@@ -4127,9 +4131,9 @@ async def _hidden_tasks(
 
 
 def _regrades(grades: Sequence[Any]) -> dict[str, int]:
-    """How many runs have a grade, and more than one, over `visible_grades`' rows: the
-    grades this viewer may read, null rewards included, as the leaderboard counts."""
-    per_run = Counter(g.run_trial_id for g in grades)
+    """How many runs have a scored grade, and more than one, over the `visible_grades`
+    rows this viewer may read, as Judges compared counts them."""
+    per_run = Counter(g.run_trial_id for g in scored_grades(grades))
     return {
         "regraded": sum(n > 1 for n in per_run.values()),
         "graded": len(per_run),

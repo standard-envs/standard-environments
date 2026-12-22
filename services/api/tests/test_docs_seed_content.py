@@ -483,7 +483,8 @@ def test_analyze_and_trial_guides_explain_byok_model_labels():
     judge = _inline(_block("analyze", "analyze-judge-p")["content"]).lower()
     alone = "a judge label shows the model alone, without the openai/byok/ route"
     assert f"{alone} or the provider" in judge
-    assert "recorded backend, model and effort" in judge
+    assert "one judge for each model and recorded reasoning effort" in judge
+    assert "count only grades that gave a score" in judge
     trial = _inline(_block("read-a-trial", "read-a-trial-grades-p")["content"]).lower()
     assert f"{alone} or the provider" in trial
     assert "grading record keeps the full route" in trial

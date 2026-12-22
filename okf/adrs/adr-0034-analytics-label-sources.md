@@ -100,7 +100,9 @@ candidate with that reference on the same agent output. Use the run root
 task version and scoring contract. Retained-output references must agree with each
 other, as must local evidence digests; the two namespaces are not compared to each
 other. Distinct agent attempts, unrelated revisions and grades of unknown judge identity are not pairs. The board's `no judge` label does not identify a reference judge.
-Do not pair a judge with itself. Missing, errored or non-finite rewards do not
+Do not pair a judge with itself. A judge configuration is its model and recorded
+effort, whatever route reached it (principal, 2026-11-28; STA-1230), so two routes
+of one model are never paired with each other. Missing, errored or non-finite rewards do not
 supply labels. A grade that counts toward the leaderboard is not necessarily
 the reference grade.
 
