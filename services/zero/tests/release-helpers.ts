@@ -228,6 +228,7 @@ esac
 function dockerStub(dockerFailsOn?: string): string {
   return `#!/usr/bin/env bash
 started() { n=$(( $(cat "$TEST_STATE/starts" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$TEST_STATE/starts"; echo "$n" >"$TEST_STATE/started-$1"; }
+port_of() { case "$1" in zero-green) echo 24848 ;; zero-blue) echo 14848 ;; *) echo 4848 ;; esac; }
 service=""
 for arg in "$@"; do arg="\${arg#container=}"; case "$arg" in zero-blue|zero-green|ge-zero-zero-1) service="$arg" ;; "name=^/ge-zero-zero-1$") service="ge-zero-zero-1" ;;
   ge-zero-zero-blue-1|"name=^/ge-zero-zero-blue-1$") service=zero-blue ;;
@@ -304,7 +305,11 @@ case "$verb" in
     if [[ " $* " == *" --follow "* ]]; then
       prev=; for a in "$@"; do [ "$prev" = --since ] && since="$a"; prev="$a"; done
       if [ -f "$TEST_STATE/drained-$service" ] && [[ "$since" != 2026-12-17T10:* ]]; then echo "zero log of $service, draining"; exit 0; fi
-      [ -f "$TEST_STATE/unhealthy-$service" ] && echo "zero log of $service, never listening" || echo "zero-dispatcher listening at http://[::]:4848"
+      [ -f "$TEST_STATE/unhealthy-$service" ] && { echo "zero log of $service, never listening"; exit 0; }
+      # zero-cache logs the line once it listens, so its port answers /keepalive first, unless
+      # drains-<service> has it drain just after the line.
+      [ -f "$TEST_STATE/drains-$service" ] || touch "$TEST_STATE/listening-$(port_of "$service")"
+      echo "zero-dispatcher listening at http://[::]:4848"
       exit 0
     fi
     [ -f "$TEST_STATE/log-$service" ] && { cat "$TEST_STATE/log-$service"; exit 0; }
@@ -316,6 +321,7 @@ case "$verb" in
     if [ "$verb" = rm ] && { [ -f "$TEST_STATE/stop-fails-$service" ] || [ -f "$TEST_STATE/rm-fails-$service" ]; }; then exit 1; fi
     rm -f "$TEST_STATE/restarting-$service"
     if [ -f "$TEST_STATE/stay-running-$service" ]; then exit 0; fi
+    rm -f "$TEST_STATE/listening-$(port_of "$service")"
     if [ "$verb" = stop ] && [ -f "$TEST_STATE/symlink-litestream-on-stop" ]; then rm -rf "$GE_ZERO_DATA_DIR/litestream"; ln -s "$(cat "$TEST_STATE/symlink-litestream-on-stop")" "$GE_ZERO_DATA_DIR/litestream"; fi
     if [ "$verb" = stop ]; then
       [ -f "$containers/$service" ] && mv "$containers/$service" "$containers/$service.stopped"

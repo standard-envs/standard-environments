@@ -476,6 +476,17 @@ test('a slot that stopped accepting is not ready on the listening line it logged
     assert.match(zero.calls(), /^logs --follow --since \d+\.\d+ ge-zero-zero-blue-1 \|/m);
   });
 
+test('a slot that logs it listens and drains during that read is not ready',
+  /** Verify a listening line counts only when one more /keepalive read answers after it (zero-cache's SelfDrain fails it). */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    writeFileSync(join(zero.directory, 'drains-zero-blue'), '');
+    const result = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(zero.curls().match(/:14848\/keepalive$/gm)?.length, 2);
+  });
+
 test('a slot that never gets ready leaves its log in the journal for start.sh',
   /** Verify a failed --wait-ready writes the slot's container log to stderr, as `up --wait` once wrote compose's error. */
   t => {

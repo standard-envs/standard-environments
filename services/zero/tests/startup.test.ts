@@ -7,11 +7,16 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {spawnScript} from './release-helpers.ts';
 
-/** Docker's answers to the readiness wait: the slot runs, and zero-cache logged that it listens. */
+/** Docker's answers to the readiness wait: the slot runs, and zero-cache logged that it listens, after which
+ * its /keepalive answers (KEEPALIVE in the curl stub). */
 const READY = `case "$1" in
   inspect) case "$*" in *StartedAt*) echo 2026-12-17T10:00:00.000000000Z ;; *) echo running ;; esac; exit 0 ;;
-  logs) echo 'zero-dispatcher listening at http://[::]:4848'; exit 0 ;;
+  logs) touch "$TEST_STATE/listening"; echo 'zero-dispatcher listening at http://[::]:4848'; exit 0 ;;
 esac
+`;
+
+/** The curl stub's answer to a slot's /keepalive: only once READY's log said it listens. */
+const KEEPALIVE = `  http://127.0.0.1:*/keepalive) test -f "$TEST_STATE/listening" || exit 7 ;;
 `;
 
 test('first boot installs a retrying service before attempting to retrieve an unpublished secret', () => {
@@ -49,7 +54,7 @@ case "$url" in
   */versions/latest:access)
     test -f "$TEST_STATE/published" || exit 22
     cat "$TEST_STATE/published" ;;
-  *) exit 99 ;;
+${KEEPALIVE}  *) exit 99 ;;
 esac
 `;
   const docker = `#!/usr/bin/env bash
@@ -196,7 +201,7 @@ case "$url" in
   */attributes/ge-zero-env-secret) echo env ;;
   */attributes/ge-zero-registry) echo registry.example.test ;;
   */versions/latest:access) echo '{"payload":{"data":"WkVST19BRFBXPTFcbgo="}}' ;;
-  *) exit 99 ;;
+${KEEPALIVE}  *) exit 99 ;;
 esac
 `;
   const nft = `#!/usr/bin/env bash
@@ -310,7 +315,7 @@ case "$url" in
   */attributes/ge-zero-env-secret) echo env ;;
   */attributes/ge-zero-registry) echo us-east1-docker.pkg.dev ;;
   */versions/latest:access) echo '{"payload":{"data":"WkVST19BRFBXPTFcbgo="}}' ;;
-  *) exit 99 ;;
+${KEEPALIVE}  *) exit 99 ;;
 esac
 `);
     writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$TEST_STATE/docker-calls"\nif test "$1" = login; then cat >/dev/null; fi\n${READY}`);
